@@ -375,10 +375,10 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       zoomReset: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / view.heading.z)),
       zoomIn: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
       zoomOut: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
-      library: () => void goTo(store, { home: true }),
+      library: () => goTo(store, { home: true }),
       settings: () => openPlace(store, 'settings'),
     },
-    runCommand: act.runPluginCommand,
+    runCommand: (id) => void act.runPluginCommand(id),
     dropTool: () => {
       if (cancelGesture() || focus?.putDown()) return true
       if (!t.page?.do.putAway()) return false

@@ -48,6 +48,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})
 })
+vi.mock(import('../../unsaved'), async (original) => (await import('../../fakeUnsaved')).forgetful(await original()))
 
 /** The frames asked for and not yet drawn, by their ids; `frames(n)` draws n of them, 50 ms apart on the page's clock. */
 let asked = new Map<number, (now: number) => void>()
@@ -252,13 +253,13 @@ it.each([
   expect(store.state.workspace).toBe(workspace)
 })
 
-it('a picture’s page opened from the storyboard stays while something on it cannot be saved', async () => {
+it('a picture’s page opened from the storyboard goes back there though something on it cannot be saved, which stays with the writer', async () => {
   const { store, modes, editing } = canvas()
   act(() => void modes().openPicture({ node: 'p', from: 'board' }))
   const release = register({ left: () => '局部重绘：磁盘已满', save: () => Promise.resolve(false) })
   await act(async () => modes().exitEdit())
   release()
-  expect([store.state.workspace, editing()?.node]).toEqual(['canvas', 'p'])
+  expect([store.state.workspace, editing()]).toEqual(['board', null])
 })
 
 it('an input opened from the 3D view opens in 3D itself, starting where the camera is, and leads back to where the first was opened', async () => {
@@ -381,8 +382,7 @@ it('a tool that works at once runs what was set while its last change ran, once 
   const { store, modes, page } = canvas(new Map([['test.steps:turn', turn as unknown as Contribution<'editSteps'>]]))
   act(() => void modes().openPicture({ node: 'p', tool: 'test.steps:turn' }))
   act(() => store.set({ runs: new Map([['p', { node: 'p', state: 'running', kind: 'steps', progress: 0 }]]) } as never))
-  page()?.writer.set({ by: 90 })
-  await act(async () => void (await page()?.writer.flush()))
+  await act(async () => page()?.set.now({ by: 90 }))
   expect(runSteps).not.toHaveBeenCalled()
   await act(async () => store.set({ runs: new Map() }))
   expect(runSteps.mock.calls).toEqual([['p', page()?.hand?.id, { free: true }]])

@@ -18,7 +18,7 @@ import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
 import { tokenRequestSchema, type TokenRequest } from './shared/admin'
-import { ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
+import { actorOf, ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
 import { AGENT_SCOPES, DEVICE_KINDS } from './shared/gateway'
 import { KernelError } from './shared/rpc'
@@ -87,12 +87,7 @@ export function requireScope(principal: Principal | undefined, scope: Needs): vo
   if (why) throw new KernelError('forbidden', why)
 }
 
-/**
- * Who a page's commands, undos and redos are by: the owner, and an in-process caller with no principal, are `user`;
- * anyone else is `user:<id>`, so each person's steps are told apart and they undo only their own.
- */
-export const actorOf = (principal: Principal | undefined): Actor =>
-  !principal || principal.kind === 'owner' ? 'user' : `user:${principal.id}`
+export { actorOf }
 
 /** The account of the kernel's owner: on a single-user kernel every token's holder, the launch token's included. */
 export const OWNER = 'owner'

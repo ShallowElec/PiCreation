@@ -136,7 +136,7 @@ export function openPeerLink(
       fail(error)
     } finally {
       polling = false
-      if (live && !paused) timer = setTimeout(poll, POLL_MS)
+      if (live && !paused) timer = setTimeout(() => void poll(), POLL_MS)
     }
   }
 

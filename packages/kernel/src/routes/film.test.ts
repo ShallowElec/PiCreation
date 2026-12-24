@@ -11,6 +11,7 @@ import { aiLabel, APP } from '../shared/aiLabel'
 import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type FilmExport, type OpenFilm } from '../shared/film'
 import type { FilmJob } from '../shared/filmExport'
 import { storedCut } from '../shared/followCut'
+import { NO_ROOM } from '../shared/reason'
 import type { Principal } from '../shared/auth'
 import { emptyCut, type Cut, type FilmSource } from '../shared/timeline'
 import { createKernel, type Kernel } from '../kernel'
@@ -201,8 +202,10 @@ it('answers an edit its file has no room for as not saved, and once it is sent a
   const { document, documentId, rev, project } = await kernel.session()
   const args = filmEdit(readFilm(document.nodes).film, replaceEpisode(film, { ...activeEpisode(film), name: '启航' }), document.nodes, 1)
   const request = { command: 'film.save', args, id: 'save-1', baseRev: rev, documentId }
-  vi.spyOn(Project.prototype, 'save').mockRejectedValueOnce(new Error('磁盘已满'))
-  expect(await kernel.execute(request)).toMatchObject({ ok: false, code: 'unsaved', rev: rev + 1 })
+  const detail = 'ENOSPC: no space left on device, write'
+  vi.spyOn(Project.prototype, 'save').mockRejectedValueOnce(new Error(detail))
+  const message = `项目未保存到磁盘：${NO_ROOM}`
+  expect(await kernel.execute(request)).toEqual({ ok: false, code: 'unsaved', message, detail, rev: rev + 1 })
   expect(await kernel.execute(request)).toMatchObject({ ok: true, rev: rev + 1 })
   const file = JSON.parse(await readFile(join(project.dir, 'project.json'), 'utf8')) as { document: typeof document }
   expect(readFilm(file.document.nodes).film.episodes[0]!.name).toBe('启航')

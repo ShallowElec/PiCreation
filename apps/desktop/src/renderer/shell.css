@@ -6067,6 +6067,10 @@ input.frame-name {
   cursor: cell;
 }
 
+.mask-tool.loading {
+  cursor: progress;
+}
+
 .mask-paint {
   display: block;
   width: 100%;

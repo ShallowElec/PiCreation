@@ -16,7 +16,6 @@ import {
   olderMade,
   placeOf,
   readImage,
-  remakesSame,
   shownResult,
   stepChain,
   sumCosts,
@@ -39,7 +38,7 @@ import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
 import { amounts, awayTip, declared, unpricedRun, waitLabel, waitTip } from './RecipeBar'
-import { knownStepChecks, lastStepChecks, staleCosts, stepChecksKey, sumSteps, type StepsSum } from './stepState'
+import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
 
 /** What an action's label says it costs, if anything. */
 const about = ({ costs, unpriced }: StepsSum): string => {
@@ -154,20 +153,21 @@ function openInEngine(store: Store, id: string, recipe: Recipe): CardAction | nu
   const standing = page ? null : placeBlocker(info, envs, recipe.model, b.id)
   const state = page?.state ?? (standing?.refused ? 'invalidKey' : standing && NOT_OPEN[standing.state])
   const why = page?.why ?? standing?.why
-  const open = () =>
-    void api.engineEdit(id).then(({ url }) => {
-      const refused = pageBlocked(b, url, server)
-      if (refused) return void toast(blockedTip(refused.state, refused.why))
-      window.open(url, '_blank', 'noopener')
-      toast(`已在 ${engine} 中打开`)
-    }, act.failed)
+  const open = async () => {
+    if (!(await act.written(store, [id], '打开'))) return
+    const { url } = await api.engineEdit(id)
+    const refused = pageBlocked(b, url, server)
+    if (refused) return void toast(blockedTip(refused.state, refused.why))
+    window.open(url, '_blank', 'noopener')
+    toast(`已在 ${engine} 中打开`)
+  }
   return {
     id: 'openInEngine',
     label: `在 ${engine} 中打开`,
     group: 'export',
     icon: <icon.ExternalLink />,
     ...(state ? { disabled: blockedTip(state, why), badge: BLOCKED[state] } : {}),
-    run: open,
+    run: () => void open().catch(act.failed),
   }
 }
 
@@ -229,11 +229,11 @@ export function cardActions(
   const lostSteps = first !== undefined && holds(store.state, 'run') ? lostJob(store.state, first, 'steps') : undefined
   const links = p ? stepChain(p) : []
   const checks = p && links.length && knownStepChecks(store.state.contributions.entries, first ?? '', stepChecksKey(p, store.state))
-  const rest = checks ? staleCosts(links, checks) : sumSteps([])
-  // Making the picture anew runs its steps after it, at what the page last said they cost then, which the run carries.
-  const same = first !== undefined && remakesSame(doc, first)
-  const made = links.length ? lastStepChecks(store.state.contributions.entries, first ?? '', true)?.checks : undefined
-  const after = made ? staleCosts(same ? links : links.map((l) => ({ ...l, fresh: false })), made) : sumSteps([])
+  const rest = countSteps(links, checks || new Map())
+  // Making the picture anew runs its steps after it, at what the page last said they cost then.
+  const { entries } = store.state.contributions
+  const made = links.length ? (lastStepChecks(entries, first ?? '', true) ?? lastStepChecks(entries, first ?? '')) : undefined
+  const after = countSteps(remadeLinks(doc, first ?? ''), made?.checks ?? new Map())
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -260,7 +260,7 @@ export function cardActions(
         group: 'make',
         about: ORDERS_AGAIN,
         icon: <icon.Again />,
-        run: () => void act.runAnew(store, first),
+        run: () => void act.runAnew(store, first, after.places),
       },
     // A job of its edit steps that was lost is waited for alone, as the edit view's button does.
     one &&
@@ -288,7 +288,7 @@ export function cardActions(
         about: '只运行待更新的编辑步骤',
         icon: <icon.Play playing={false} />,
         bar: true,
-        run: () => void act.runSteps(store, first),
+        run: () => void act.runSteps(store, first, undefined, { shown: rest.places }),
       },
     one &&
       mayEdit &&

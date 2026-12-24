@@ -1,4 +1,5 @@
 /** Who may do what: the scopes a call or channel needs, the roles that bundle them, and who holds a token. */
+import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import type { DeviceKind } from './gateway'
 
@@ -84,6 +85,13 @@ export interface Principal {
  * `.` for a member, whose paths all come from it (`ownFolder.ts`), the whole path for the server's owner.
  */
 export type PrincipalInfo = Pick<Principal, 'id' | 'name' | 'kind' | 'scopes' | 'account' | 'root'>
+
+/**
+ * Who a page's commands, undos and redos are by: the owner, and an in-process caller with no principal, are `user`;
+ * anyone else is `user:<id>`, so each person's steps are told apart and they undo only their own.
+ */
+export const actorOf = (principal: Pick<Principal, 'id' | 'kind'> | undefined): Actor =>
+  !principal || principal.kind === 'owner' ? 'user' : `user:${principal.id}`
 
 /** A device signed in to a server, as a request from it names it. */
 export interface DeviceRef {

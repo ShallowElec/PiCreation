@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { catalogOffer, installFromCatalog, updateFromCatalog, type CatalogOffer } from './plugins'
+import { register } from '../unsaved'
+import { catalogOffer, installFromCatalog, repairPlugin, updateFromCatalog, type CatalogOffer } from './plugins'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -97,4 +98,15 @@ it('an update shows as installing until the page lists the new version, whatever
   store.set({ plugins: { plugins: [updated], problems: [], allowsUnlisted: false } })
   await updating
   expect(store.state.installing.has('someone.notes')).toBe(false)
+})
+
+it('has the agent repair a plugin only once what it would not see of the project is saved', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+  const forget = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) })
+  const [store, failing] = [storeWith(), { id: 'someone.notes', name: '便签本', repair: { docs: 'https://api.example', errors: ['出错'] } }]
+  await repairPlugin(store, failing)
+  forget()
+  expect([prompt.mock.calls.length, vi.mocked(toast).mock.lastCall]).toEqual([0, ['剧本：未连接，未发送']])
+  await repairPlugin(store, failing)
+  expect(prompt).toHaveBeenCalledOnce()
 })

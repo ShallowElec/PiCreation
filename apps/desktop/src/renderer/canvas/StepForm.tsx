@@ -192,7 +192,7 @@ function StepField({
               placeholder={f.placeholder}
               autoFocus={'required' in f && area === undefined}
               onCommit={set}
-              onDraft={(words, composing) => onType({ [key]: words }, composing)}
+              onDraft={(words, _was, composing) => onType({ [key]: words }, composing)}
             />
           </span>
         </Field>
@@ -373,7 +373,7 @@ function Turns({ turned: { rotate, flip }, onChange }: { turned: Turned; onChang
 type Plain = Extract<StepField, { type: 'text' | 'number' | 'boolean' | 'choice' }>
 
 /** A field of a kind every form has, as a step's panel and the inspector's plugin fields draw it. */
-export function PlainField({ field: f, value, onChange }: { field: Plain; value: unknown; onChange(value: unknown): void }) {
+export function PlainField({ field: f, value, onChange }: { field: Plain; value: unknown; onChange(value: unknown, was?: unknown): void }) {
   switch (f.type) {
     case 'text':
       return (

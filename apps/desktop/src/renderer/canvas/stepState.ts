@@ -3,7 +3,7 @@
  * page's panel, and a run's progress on the card and in the inspector.
  */
 import type { Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
+import { currentResult, readImage, remakesSame, stepChain, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Offer, ShownPlaces } from '@picreation/kernel/shared/places'
 import {
   isChanged,
@@ -18,6 +18,7 @@ import {
 } from '@picreation/kernel/shared/steps'
 import type { Cost } from '@picreation/plugin-api'
 import { api } from '../bridge'
+import { cardsSaved } from '../film/project'
 import type { State, Store } from '../store'
 import { BLOCKED, stateTip } from '../ui/labels'
 
@@ -171,12 +172,12 @@ export function insteadUpTo(
   for (const check of due) {
     if (!check || check.blocker !== undefined || (check.waits && !check.waits.instead)) return undefined
     if (check.waits?.instead) offers.push(offerOf(check.waits.instead, check.id))
-    else if (isPaid(check)) offers.push({ cost: check.unpriced ? [] : check.costs, places: placesOf([check]) })
+    else if (isPaid(check)) offers.push({ cost: check.unpriced ? [] : check.costs, places: {} })
   }
   return {
     to: [...new Set(offers.flatMap((o) => (o.to === undefined ? [] : [o.to])))].join('、'),
     cost: offers.every((o) => o.cost.length) ? sumCosts(offers.flatMap((o) => o.cost)) : [],
-    places: Object.assign({}, ...offers.map((o) => o.places)) as ShownPlaces,
+    places: Object.assign(placesOf(due as StepCheck[]), ...offers.map((o) => o.places)) as ShownPlaces,
   }
 }
 
@@ -198,13 +199,32 @@ export const sumSteps = (checks: readonly (StepCheck | undefined)[]): StepsSum =
 })
 
 /**
- * What the steps of `links` that a run asked for as `how` runs cost together, as `checks` say, before the first that
- * cannot run, where the run stops.
+ * What a button that runs edit steps counts of them: what they cost together, as it says, and where each goes and at
+ * what price, which its press carries, so that a run pays for nothing the person was not told.
  */
-export function staleCosts(links: Link[], checks: ReadonlyMap<string, StepCheck>, how?: StepsRun): StepsSum {
+export interface StepsCount extends StepsSum {
+  places: ShownPlaces
+}
+
+/**
+ * What the steps of `links` that a run asked for as `how` runs come to, as `checks` say, before the first that cannot
+ * run, where the run stops.
+ */
+export function countSteps(links: Link[], checks: ReadonlyMap<string, StepCheck>, how?: StepsRun): StepsCount {
   const due = stepsToRun(links, how).map((l) => checks.get(l.step.id))
   const stop = due.findIndex((check) => check?.blocker !== undefined)
-  return sumSteps(stop < 0 ? due : due.slice(0, stop))
+  const counted = (stop < 0 ? due : due.slice(0, stop)).flatMap((check) => check ?? [])
+  return { ...sumSteps(counted), places: placesOf(counted) }
+}
+
+/**
+ * Picture `id`'s steps as a run that makes it again comes to them: all out of date, or, when it makes the same picture
+ * (`remakesSame`), as they are.
+ */
+export function remadeLinks(doc: State['doc'], id: string): Link[] {
+  const p = readImage(doc.nodes[id])
+  const links = p ? stepChain(p) : []
+  return remakesSame(doc, id) ? links : links.map((l) => ({ ...l, fresh: false }))
 }
 
 /** Whether run `run` waits for an engine to start (`RunState.waits`). */
@@ -263,10 +283,11 @@ export function runStepOf(
 
 /**
  * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
- * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
- * what and where each model runs, which say who runs a step, what it costs and whether it can run yet, and which of
- * these and of the steps' own plugins are starting, so a check made meanwhile is made again once they are up. Not the
- * backend's downloads, which change often and none of that.
+ * steps, the picture they start from, what those that are current made, which the next one reads, its recipe (the model
+ * that redraws, the description), which backends can run what, at which prices, and where each model runs, which say who
+ * runs a step, what it costs and whether it can run yet, and which of these and of the steps' own plugins are starting,
+ * so a check made meanwhile is made again once they are up. Not the backend's downloads, which change often and none of
+ * that.
  */
 export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 'backend' | 'plugins'>): string {
   const backends = backend.backends.map((b) => [b.id, b.ready, !!b.starting || b.busy !== undefined, b.missing ?? null])
@@ -277,10 +298,11 @@ export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 
   return JSON.stringify([
     steps,
     currentResult(p)?.asset ?? null,
+    stepChain(p).map((l) => (l.fresh ? l.output?.asset : null)),
     p.recipe ?? null,
     backends,
     starting,
-    backend.models.map((m) => m.id),
+    backend.models.map((m) => [m.id, m.prices ?? null]),
     backend.runsOn,
     backend.starting ?? null,
   ])
@@ -309,11 +331,11 @@ export function noteStepChecks(plugins: object, id: string, key: string, checks:
 }
 
 /**
- * The last answer to a check of picture `id`'s steps with `plugins`, though they were changed since; with `anew`, the one
- * its run button said, if it did.
+ * The last answer to a check of picture `id`'s steps with `plugins`, though they were changed since; with `anew`, what
+ * its run button counted of them, if it did.
  */
 export const lastStepChecks = (plugins: object, id: string, anew?: true): StepAnswer | undefined =>
-  answered.get(plugins)?.get(answerAt(id, anew)) ?? answered.get(plugins)?.get(id)
+  answered.get(plugins)?.get(answerAt(id, anew))
 
 /**
  * What the last check of picture `id`'s steps with `plugins` said, by step id, while it was of the picture as `key` says
@@ -330,8 +352,9 @@ const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
 /**
  * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the row of
  * states, the page's panel and the run button of one picture each check its steps, and as their timers end together, the
- * first one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
- * once (`knownStepChecks`). With `anew`, it is of the steps after a run that makes the picture first (`pictureToCome`).
+ * first one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked
+ * out at once (`knownStepChecks`). With `anew`, it is of the steps after a run that makes the picture first
+ * (`pictureToCome`), of which the run button keeps what it counts.
  */
 export function checkStepsOnce(store: Store, id: string, key: string, anew?: true): Promise<StepCheck[]> {
   const plugins = store.state.contributions.entries
@@ -340,9 +363,10 @@ export function checkStepsOnce(store: Store, id: string, key: string, anew?: tru
   const at = `${answerAt(id, anew)}\n${key}`
   const asked =
     open.get(at) ??
-    (anew ? api.checkSteps(id, { anew }) : api.checkSteps(id))
+    cardsSaved(store, [id])
+      .then(() => (anew ? api.checkSteps(id, { anew }) : api.checkSteps(id)))
       .then((checks) => {
-        noteStepChecks(plugins, id, key, checks, anew)
+        if (!anew) noteStepChecks(plugins, id, key, checks)
         return checks
       })
       .finally(() => open.delete(at))
