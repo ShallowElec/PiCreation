@@ -1594,20 +1594,20 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
   }
 })
 
-it('says once that cloud tasks may still be billed when the runs kept for the project cannot be read', async () => {
+it('says once, as the project opens, that some of its tasks are lost, though it was exported before', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const [dataDir, projectsDir] = [join(dir, 'data'), join(dir, 'projects')]
-  const said: (string | undefined)[] = []
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  const lost = async () => (await kernel.session()).lostTasks
   try {
-    for (let start = 0; start < 3; start++) {
-      const kernel = await createKernel({ dataDir, projectsDir, version: '1.2.3' })
-      const { notice, project } = await kernel.session()
-      said.push(notice)
-      await kernel.close()
-      if (!start) await writeFile(KeptRuns.fileOf(dataDir, project.dir), '[{"paid":')
-    }
-    expect(said).toEqual([undefined, expect.stringContaining('云端任务可能仍在计费'), undefined])
+    const { project } = await kernel.session()
+    await kernel.newProject()
+    await writeFile(KeptRuns.fileOf(join(dir, 'data'), project.dir), '[{"paid":')
+    await kernel.exportProject({ dir: project.dir, folder: dir })
+    expect(await lost()).toBeUndefined()
+    await kernel.openProject(project.dir)
+    expect([await lost(), await lost()]).toEqual([{ project: project.name, mayBill: true }, undefined])
   } finally {
+    await kernel.close()
     await rm(dir, { recursive: true, force: true })
   }
 })

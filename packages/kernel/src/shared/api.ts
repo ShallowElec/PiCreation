@@ -215,6 +215,14 @@ export interface RunLane {
 /** Making a picture from its recipe, or running its edit steps. */
 export type RunKind = 'generate' | 'steps'
 
+/** The project whose kept runs were damaged as it was opened, so that some of its tasks are lost. */
+export interface LostTasks {
+  /** Its name. */
+  project: string
+  /** One of a platform may be among them, which goes on charging for it. */
+  mayBill: boolean
+}
+
 /**
  * A request that cost money, or may, and whose run is over: only the account that sent it sees it. `unknown`: whether the
  * platform got it is not known. `lost`: the platform has it, and no run waits for it. `cancelling` and `stopped`: the
@@ -886,6 +894,8 @@ export interface Session {
   server?: { name: string; role: 'owner' | 'member' }
   /** Something to tell the user once, when the page loads. */
   notice?: string
+  /** Told once likewise, of the project last opened with some of its tasks lost. */
+  lostTasks?: LostTasks
   /** The server's worker, as `server` is on the channel; only a kernel that runs on one has it (`KernelOptions.clientOf`). */
   serverState?: ServerInfo
 }

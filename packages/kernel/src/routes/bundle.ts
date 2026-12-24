@@ -83,7 +83,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
   async function saved(dir: string): Promise<{ project: Project; document: ProjectDocument }> {
     if (!projects.isOpen(dir)) {
       const project = await projects.other(dir, version)
-      const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, project.dir), (error) =>
+      const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, project.dir), (error) =>
         logs.add(
           'kernel',
           'warn',

@@ -231,23 +231,66 @@ export function lacks(document: ProjectDocument, made: Finished): boolean {
 /** What the name of a file kept as it was damaged has after the file's own (`KeptRuns.open`). */
 const DAMAGED = '.damaged-'
 
-/** The entries of a list of objects in `text` that is no JSON as a whole, such as one cut short, each read by itself. */
-function readable(text: string): unknown[] {
+/** Before each entry of the file: none of these stands so in a prompt, whose quotes are escaped. */
+const ENTRY = /(?=\{"(?:job|finished|failed|paid|due|cancellation)":)/
+
+/**
+ * The entries in `text` that is no JSON as a whole, such as a list cut short, each read by itself, and what of it could
+ * not be read: '' for an end that is missing, with whatever came after.
+ */
+function readable(text: string): { entries: unknown[]; lost: string[] } {
   const entries: unknown[] = []
-  let [from, depth] = [0, 0]
-  // A string is one token, so the braces in a prompt count for nothing.
-  for (const { 0: token, index } of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}]/g)) {
-    if (token === '{' && depth++ === 0) from = index
-    if (token !== '}' || depth === 0 || --depth > 0) continue
-    const entry = text.slice(from, index + 1)
-    try {
-      entries.push(JSON.parse(entry))
-    } catch {
-      // The damage is in this one; the file, which has it, is kept.
-      continue
+  const lost: string[] = []
+  /** What stands outside the entries is lost but for what parts them: whether there was any. */
+  const drop = (between: string) => /[^\s,[\]]/.test(between) && lost.push(between) > 0
+  let isCut = false
+  // Each from its own start on, so a quote missing in one leaves those after it whole.
+  for (const part of text.split(ENTRY)) {
+    let [read, from, depth] = [0, 0, 0]
+    // A string is one token, so the braces in a prompt count for nothing.
+    for (const { 0: token, index } of part.matchAll(/"(?:[^"\\]|\\.)*"|[{}]/g)) {
+      if (token === '{' && depth++ === 0) {
+        from = index
+        drop(part.slice(read, from))
+      }
+      if (token !== '}' || depth === 0 || --depth > 0) continue
+      const entry = part.slice(from, index + 1)
+      read = index + 1
+      try {
+        entries.push(JSON.parse(entry))
+      } catch {
+        lost.push(entry)
+      }
     }
+    isCut = drop(part.slice(read))
   }
-  return entries
+  if (isCut || !text.trimEnd().endsWith(']')) lost.push('')
+  return { entries, lost }
+}
+
+/**
+ * Whether `entry`, which could not be read, may have been of a request that a platform charges for: only what a run, its
+ * results or its failure is kept as surely is not, but for a run of an unreleased build, which kept its job beside it.
+ */
+const mayBill = (entry: string): boolean => !/^\{"(job|finished|failed)":/.test(entry) || entry.includes('"lookup":')
+
+/** What the name of the file that takes a damaged one's place has after that one's, until it does. */
+const NEXT = '.next'
+
+/** The names of what stands beside `file` as it was damaged. */
+async function besideOf(file: string): Promise<string[]> {
+  const there = await readdir(dirname(file)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  return there.filter((name) => name.startsWith(basename(file) + DAMAGED))
+}
+
+/** Where the damaged `file` was put as the app was killed before the new one took its place; undefined when it was not. */
+async function takenAside(file: string): Promise<string | undefined> {
+  const names = await besideOf(file)
+  const name = names.find((name) => names.includes(name + NEXT))
+  return name && join(dirname(file), name)
 }
 
 export class KeptRuns {
@@ -263,6 +306,9 @@ export class KeptRuns {
   readonly #due = new Map<string, Due>()
   #saving: Promise<void> = Promise.resolve()
   #unsaved = false
+  /** Where the file goes as it was damaged, before the next write takes its place. */
+  #aside: string | undefined
+  #lost: { mayBill: boolean } | undefined
 
   private constructor(file: string) {
     this.#file = file
@@ -288,43 +334,54 @@ export class KeptRuns {
   static async drop(dataDir: string, project: string): Promise<void> {
     const file = KeptRuns.fileOf(dataDir, project)
     await rm(file, { force: true })
-    const there = await readdir(dirname(file)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
-    })
-    const damaged = there.filter((name) => name.startsWith(basename(file) + DAMAGED))
-    await Promise.all(damaged.map((name) => rm(join(dirname(file), name), { force: true })))
+    const beside = await besideOf(file)
+    await Promise.all(beside.map((name) => rm(join(dirname(file), name), { force: true })))
   }
 
   /**
-   * Reads the runs kept in `file`; none when it is not there. What cannot be read of it, as the file is damaged or an
-   * older app kept a run differently, is reported to `damaged` and given up, so the project still opens, with the runs
-   * that can be read. The file as it was then stays beside the new one, which is written at once, as what was given up
-   * may be a request a platform charges for; the next opening finds nothing damaged.
+   * `read`s the runs kept in `file` for the project to go on with. A damaged file then stays beside the new one, which is
+   * written at once, as what was given up may be a request a platform charges for; the next opening finds nothing
+   * damaged. Where that cannot be written, as on a full disk, `trouble` hears why: the damaged file stays as it is, for
+   * the next write to try again.
    */
-  static async open(file: string, damaged: (error: unknown) => void): Promise<KeptRuns> {
-    const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return '[]'
-      throw error
+  static async open(file: string, trouble: (error: unknown) => void): Promise<KeptRuns> {
+    const kept = await KeptRuns.read(file, trouble)
+    if (kept.#aside !== undefined) await kept.#save().catch(trouble)
+    return kept
+  }
+
+  /**
+   * Reads the runs kept in `file`, which it leaves as it is; none when it is not there. What cannot be read of it, as the
+   * file is damaged or an older app kept a run differently, is reported to `trouble` and given up (`lost`), so the project
+   * still opens, with the runs that can be read.
+   */
+  static async read(file: string, trouble: (error: unknown) => void): Promise<KeptRuns> {
+    let aside: string | undefined
+    const text = await readFile(file, 'utf8').catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      aside = await takenAside(file)
+      return aside === undefined ? '[]' : readFile(aside, 'utf8')
     })
     let entries: unknown[]
+    const kept = new KeptRuns(file)
     let whole = true
-    const gaveUp = (error: unknown) => {
+    const gaveUp = (error: unknown, ...lost: string[]) => {
       whole = false
-      damaged(error)
+      if (lost.length) kept.#lost = { mayBill: lost.some(mayBill) || !!kept.#lost?.mayBill }
+      trouble(error)
     }
     try {
       const list: unknown = JSON.parse(text)
       if (!Array.isArray(list)) throw new Error(`${file} holds no list of runs`)
       entries = list
     } catch (error) {
-      gaveUp(error)
-      entries = readable(text)
+      const found = readable(text)
+      entries = found.entries
+      gaveUp(error, ...found.lost)
     }
-    const kept = new KeptRuns(file)
     for (const entry of entries) {
       const read = entrySchema.safeParse(entry)
-      if (!read.success) gaveUp(read.error)
+      if (!read.success) gaveUp(read.error, JSON.stringify(entry))
       else if ('finished' in read.data) kept.#finished.add(read.data.finished)
       else if ('failed' in read.data) kept.#failures.push(read.data.failed)
       else if ('due' in read.data) kept.owe(read.data.due)
@@ -346,10 +403,7 @@ export class KeptRuns {
         kept.#paid.set(id, { id, status: 'sent', at: Date.now(), to, title: '生成', node, of, state, ...(origin ? { origin } : {}) })
       }
     }
-    if (!whole) {
-      // Renamed, not copied, as that needs no room on a full disk.
-      await rename(file, `${file}${DAMAGED}${randomUUID()}`).then(() => kept.#save(), damaged)
-    }
+    if (!whole) kept.#aside = aside ?? `${file}${DAMAGED}${randomUUID()}`
     return kept
   }
 
@@ -360,6 +414,11 @@ export class KeptRuns {
   /** The requests that cost money, in the order they were made. */
   paid(): PaidRequest[] {
     return [...this.#paid.values()]
+  }
+
+  /** Whether something in the file could not be read, and a request that a platform charges for may have been among it. */
+  get lost(): { mayBill: boolean } | undefined {
+    return this.#lost
   }
 
   /** Whether the app was stopped as paid request `id` left, in the run before this one. */
@@ -465,11 +524,24 @@ export class KeptRuns {
       ...this.paid().map((paid) => ({ paid })),
       ...this.due().map((due) => ({ due })),
     ])
-    const saved = this.#saving.then(() => writeAtomic(this.#file, data))
+    const saved = this.#saving.then(() => this.#write(data))
     this.#saving = saved.then(
       () => void (this.#unsaved = false),
       () => void (this.#unsaved = true),
     )
     return saved
+  }
+
+  /** Writes `data` to the file, one that was damaged first put `#aside`: only once the new one is whole beside it (`takenAside`). */
+  async #write(data: string): Promise<void> {
+    const aside = this.#aside
+    if (aside === undefined) return writeAtomic(this.#file, data)
+    await writeAtomic(aside + NEXT, data)
+    await rename(this.#file, aside).catch((error: NodeJS.ErrnoException) => {
+      // Put there already, before the write of the new one was cut short.
+      if (error.code !== 'ENOENT') throw error
+    })
+    await rename(aside + NEXT, this.#file)
+    this.#aside = undefined
   }
 }

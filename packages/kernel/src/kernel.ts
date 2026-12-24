@@ -132,6 +132,7 @@ import {
   type Channel,
   type Events,
   type History,
+  type LostTasks,
   type Preferences,
   type Session as SessionInfo,
   type Settings,
@@ -592,6 +593,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     : null
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
+  let lostTasks: LostTasks | undefined
 
   const logs = new Logs((batch) => emit('log', batch), {
     file: join(dataDir, 'logs', 'kernel.log'),
@@ -1424,7 +1426,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'home' : 'shared')
     let opened: Session
     try {
-      const start = await openSession(parts, dir, name, (said) => void (notice = notice ? `${notice}；${said}` : said))
+      const start = await openSession(parts, dir, name, (lost) => void (lostTasks = lost))
       const closing = session
       if (closing !== leaving?.givenUp) await refuseUnsaved(closing)
       await closing?.close(false, leaving?.now)
@@ -1573,8 +1575,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     serverCancel,
   }
   const takeNotice = () => {
-    const once = notice
-    notice = undefined
+    const once = { ...(notice && { notice }), ...(lostTasks && { lostTasks }) }
+    notice = lostTasks = undefined
     return once
   }
 
@@ -2041,7 +2043,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         .catch((error: unknown) => logs.add('kernel', 'warn', `could not tell the gateway the project's name: ${messageOf(error)}`))
     }
   }
-  notice = [...notices, notice].filter((said) => said !== undefined).join('；') || undefined
+  notice = notices.filter((said) => said !== undefined).join('；') || undefined
   const { sharesChanged } = options
   // Set by `openProject` above, which the narrowing of `session` cannot see.
   const started = session as Session | null
