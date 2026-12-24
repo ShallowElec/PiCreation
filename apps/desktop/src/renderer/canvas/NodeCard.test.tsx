@@ -3109,6 +3109,17 @@ it('a card with room for one of her two pictures says 1/2, and no 超上限', ()
   expect(page.text()).not.toContain('超上限')
 })
 
+it('a card whose lines fill its model says whose picture stays behind, and how many it takes', () => {
+  const store = withLin(['text-to-image', 'references'])
+  const models = store.state.backend.models.map((m) => ({ ...m, imageInputs: { mode: 'references', maxImages: 1 } }))
+  const { nodes } = store.state.doc
+  const pic = { ...picture({ results: [{ asset: `${'e'.repeat(64)}.png`, width: 8, height: 8 }] }), id: 'pic' }
+  const line = { id: 'e', from: { node: 'pic', port: 'out' }, to: { node: 'n2', port: 'reference' } }
+  store.set({ backend: { ...store.state.backend, models } as never, doc: { nodes: { ...nodes, pic }, edges: { e: line } } })
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.tagged('span').map((span) => span['data-tip'])).toContain('超上限：不带林夏的图，参考图最多 1 张')
+})
+
 it.each<[string, Partial<ImageParams>, object]>([
   ['its shot', {}, { command: 'film.save', args: { put: [{ params: { references: [{ entityId: 'lin', revisionId: 'v2' }] } }] } }],
   [
