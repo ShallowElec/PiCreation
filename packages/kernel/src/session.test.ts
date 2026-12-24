@@ -40,7 +40,7 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type Unpriced } from './shared/steps'
+import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type Unpriced } from './shared/steps'
 import type { NamedPlaces, ShownPrice } from './shared/places'
 import { Backends, nothing, type BackendCalls, type Job } from './backend'
 import { codec } from './codec'
@@ -2745,9 +2745,9 @@ describe('Session', () => {
   })
 
   /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
-  async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }, using = backends) {
+  async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }, using = backends, steps: Step[] = []) {
     const opened = await open()
-    const id = opened.create(params({ model: 'cloud', count: 1 }))
+    const id = opened.create({ ...params({ model: 'cloud', count: 1 }), steps })
     await opened.session.close(true)
     const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
     await kept.set({
@@ -2907,6 +2907,19 @@ describe('Session', () => {
       [4, [0.25]],
       [4, [0.25]],
     ])
+  })
+
+  it('asks again what a held run costs while the check of its edit step failed, naming no price without the step', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const check = vi.fn(async (job: StepJob): Promise<StepCheck[]> => job.steps.map(({ id }) => ({ id, costs: [yuan(0.5)] })))
+    check.mockImplementationOnce(async (job) => job.steps.map(({ id }) => ({ id, costs: [], blocker: 'fetch failed', cause: 'fault' })))
+    const using = { ...backends, steps: { ...stepsOf(), check } }
+    const { runs } = await heldAfterRestart(false, undefined, using, step('test.steps:draw'))
+    const costs = () => runs().map((r) => (r.state === 'queued' ? r.cost?.amount : undefined))
+    await vi.advanceTimersByTimeAsync(0)
+    const failed = costs()
+    await vi.advanceTimersByTimeAsync(400)
+    expect({ failed, answered: costs() }).toEqual({ failed: [undefined], answered: [0.75] })
   })
 
   it('on a server, lets a held run go only for the person who started it, as it spends their money', async () => {

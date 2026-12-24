@@ -1142,7 +1142,9 @@ export class Session {
     const told = stop < 0 ? checks : checks.slice(0, stop)
     const plans = told.map((c) => ({ id: c.id, cost: c.costs, unpriced: c.unpriced ?? [], hourly: c.hourly ?? [] }))
     const sum = together(plans.map((plan) => ({ ...plan, ...left.get(plan.id)!(plan) })))
-    return { ...sum, cost: sumCosts(sum.cost), untold: told.length < left.size, missed: !all, asks: { steps: stepsShown(told) } }
+    // A step's failed check comes back as its blocker, so it is as worth making again as one that rejected.
+    const missed = !all || checks[stop]?.cause === 'fault'
+    return { ...sum, cost: sumCosts(sum.cost), untold: told.length < left.size, missed, asks: { steps: stepsShown(told) } }
   }
 
   /**

@@ -338,6 +338,19 @@ it('a run under way shows its progress as a bar, with the time left and its cost
   })
 })
 
+it('a run held after a restart says beside the price it knows that nobody knows the rest', () => {
+  const run: RunState = {
+    node: 'n',
+    state: 'queued',
+    kind: 'generate',
+    paused: true,
+    cost: { amount: 1.2, currency: 'USD' },
+    unpriced: true,
+  }
+  const page = mount(<RunStatus store={storeWith(['view'])} status={statusOf(run, 'fresh')} run={run} className="bar-status" />)
+  expect(page.text()).toContain('约 US$1.20价格未知')
+})
+
 it('a run waiting in the queue shows its place in words and when it starts, each as a value of its own', () => {
   const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })

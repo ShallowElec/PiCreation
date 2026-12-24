@@ -825,6 +825,8 @@ export interface StatusLine {
   /** It has run past its estimate with nothing left to say of the time (`RunState.overdue`). */
   late?: true
   cost?: Cost
+  /** Nobody knows what the rest of it costs (`RunState.unpriced`). */
+  unpriced?: true
   queue?: QueuePlace
 }
 
@@ -884,7 +886,8 @@ export function statusOf(
     const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}
     return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
-  if (run?.state === 'queued' && run.paused) return { text: PAUSED, bad: false, ...(run.cost && { cost: run.cost }) }
+  if (run?.state === 'queued' && run.paused)
+    return { text: PAUSED, bad: false, ...(run.cost && { cost: run.cost }), ...(run.unpriced && { unpriced: true as const }) }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   // A run the app was closed on did not fail, so it says so in words alone, without the failure's colour and badge.
   if (run?.state === 'failed')

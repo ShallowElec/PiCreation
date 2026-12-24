@@ -135,6 +135,7 @@ export function RunStatus({
         </Stat>
       )}
       {status?.cost && <Chip tone="warn">约 {money(status.cost)}</Chip>}
+      {status?.unpriced && <Chip tone="warn">价格未知</Chip>}
       {vram && <span className="run-vram">{vram}</span>}
       <OrderedBy store={store} run={run} />
       {first}
