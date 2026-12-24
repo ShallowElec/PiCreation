@@ -765,9 +765,9 @@ export function BoardWorkspace({
             </datalist>
           </label>
           <label className="detail-field">
-            <span>人物</span>
+            <span>角色</span>
             <input
-              aria-label="人物"
+              aria-label="角色"
               placeholder="选填"
               readOnly={!mayEdit}
               value={detailShot.people}

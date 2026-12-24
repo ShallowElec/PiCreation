@@ -22,7 +22,7 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     await expect(shots.getByText('缺参考图', { exact: true })).toHaveCount(2)
     // The board opens with its first shot selected.
     const detail = board.getByRole('complementary', { name: '镜头详情' })
-    await expect(detail.getByLabel('人物')).toHaveValue('阿遥')
+    await expect(detail.getByLabel('角色')).toHaveValue('阿遥')
     await expect(detail.getByLabel('场景')).toHaveValue('海岛码头，黄昏')
     await detail.getByRole('button', { name: '关闭镜头详情' }).click()
     await shots.first().getByLabel('画面').fill('阿遥沿海堤跑向灯塔。')

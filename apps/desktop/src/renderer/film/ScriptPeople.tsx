@@ -27,10 +27,10 @@ export function ScriptPeople({ store, film }: { store: Store; film: OpenFilm }) 
   if (!names.length) return null
   const add = (added: readonly string[]) => void changeFilm(store, (now) => withPeople(now, added))
   return (
-    <div className="film-library-naming" role="group" aria-label="剧本里的人物">
-      <span>剧本里的人物</span>
+    <div className="film-library-naming" role="group" aria-label="剧本里的角色">
+      <span>剧本里的角色</span>
       {names.map((name) => (
-        <button key={name} type="button" aria-label={`添加人物「${name}」`} onClick={() => add([name])}>
+        <button key={name} type="button" aria-label={`添加角色「${name}」`} onClick={() => add([name])}>
           ＋ {name}
         </button>
       ))}

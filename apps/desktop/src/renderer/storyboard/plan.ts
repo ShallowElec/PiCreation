@@ -218,7 +218,7 @@ function manualShots(text: string): Shot[] {
       actionSinceScene = false
       continue
     }
-    const cast = /^(人物|people)\s*[:：]\s*(.+)$/i.exec(line)
+    const cast = /^(角色|人物|people)\s*[:：]\s*(.+)$/i.exec(line)
     if (cast) {
       people = cast[2]?.trim() ?? ''
       continue

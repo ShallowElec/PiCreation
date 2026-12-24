@@ -2632,6 +2632,22 @@ it('connected inputs keep order, count legacy aliases toward the declared slot, 
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e2' } })
 })
 
+it('a card says 超上限 of the fifth reference on a model that takes four, not of the picture it starts from', async () => {
+  const able = { capabilities: ['text-to-image', 'image-to-image', 'references'], imageInputs: { maxReferences: 4 } }
+  const store = storeWith(picture(), [], undefined, { ...backend, models: [{ ...backend.models[0], ...able }] })
+  const roles = ['reference', 'reference', 'reference', 'reference', 'init', 'reference']
+  const nodes = Object.fromEntries(roles.map((_, i) => [`s${i}`, picture({ name: `图${i}`, recipe: null })]))
+  const edges = Object.fromEntries(
+    roles.map((port, i) => [`e${i}`, { id: `e${i}`, from: { node: `s${i}`, port: 'out' }, to: { node: 'n1', port } }]),
+  )
+  store.set({ doc: { nodes: { n1: picture(), ...nodes }, edges } })
+  const page = mount(soloCard(store, { wired: 'reference:e0 reference:e1 reference:e2 reference:e3 init:e4 reference:e5' }))
+  await page.settle()
+  expect(page.tagged('span').filter((s) => s.class?.startsWith('card2d-input-chip') && s.class.includes('warn'))).toHaveLength(1)
+  expect(page.text().match(/超上限/g)).toHaveLength(1)
+  expect(page.text()).toContain('最多添加 4 张参考图')
+})
+
 it.each<[TextMode | undefined, string, string, string]>([
   ['after', '有雾', '加在后面', '海边的灯塔，有雾'],
   ['before', '有雾', '加在前面', '有雾，海边的灯塔'],
@@ -3072,7 +3088,7 @@ it('a card of a shot shows who comes along from it, and 去掉 leaves her out of
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
   const page = mount(soloCard(withLin(['text-to-image', 'references']), { id: 'n2' }))
-  expect(page.text()).toContain('林夏人物')
+  expect(page.text()).toContain('林夏角色')
   await page.click('去掉「林夏」')
   expect(commandsOf(execute)).toEqual([{ command: 'image.takeSettingOff', args: { id: 'n2', entityId: 'lin' } }])
 })
@@ -3089,7 +3105,7 @@ it('a card with room for one of her two pictures says 1/2, and no 超上限', ()
     doc: { nodes: { ...nodes, [lin.id]: { ...lin, params: { ...lin.params, revisions } } }, edges: {} },
   })
   const page = mount(soloCard(store, { id: 'n2' }))
-  expect(page.text()).toContain('林夏人物1/2')
+  expect(page.text()).toContain('林夏角色1/2')
   expect(page.text()).not.toContain('超上限')
 })
 
@@ -3117,13 +3133,13 @@ it.each<[string, Partial<ImageParams>, object]>([
 it('a card whose model takes no reference says that of her, with the way to another model', async () => {
   const store = withLin(['text-to-image'])
   const page = mount(soloCard(store, { id: 'n2' }))
-  expect(page.text()).toMatch(/林夏人物不支持.*这个模型不支持参考图/)
+  expect(page.text()).toMatch(/林夏角色不支持.*这个模型不支持参考图/)
   await page.click('换模型')
   expect(store.state.choosingModel).toBe('n2')
 })
 
 it.each([
-  ['who she is', {}, '人物：林夏'],
+  ['who she is', {}, '角色：林夏'],
   ['that its model leaves out what she is to be without', { takes: ['prompt'] }, '不支持反向提示词：不带「林夏」的避免项'],
 ])('a card says of her %s', (_, more, tip) => {
   const store = withLin(['text-to-image', 'references'])

@@ -1194,7 +1194,7 @@ it('缺参考 offers the people the script has speak, and adds them all in one s
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
   await shown.click('缺参考 1')
-  expect(shown.said()).toContain('添加人物「陈伯」')
+  expect(shown.said()).toContain('添加角色「陈伯」')
   await shown.click('全部添加')
   await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
   const { put } = execute.mock.lastCall![0].args as { put: { params: { name?: string; kind?: string } }[] }

@@ -51,7 +51,7 @@ const detail = (shot: Shot, seconds: number): string =>
   [
     shot.size && `景别：${shot.size}`,
     shot.camera && `运镜：${shot.camera}`,
-    shot.people && `人物：${shot.people}`,
+    shot.people && `角色：${shot.people}`,
     shot.scene && `场景：${shot.scene}`,
     shot.sound && `声音：${shot.sound}`,
     shot.duration && `时长：${lengthText(seconds)}`,

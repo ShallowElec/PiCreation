@@ -2,7 +2,7 @@ import { activeEpisode, type Entity, type EntityRevision, type OpenFilm } from '
 import type { StoryShot } from '@picreation/kernel/shared/story'
 
 export const kindName: Record<Entity['kind'], string> = {
-  character: '人物',
+  character: '角色',
   place: '场景',
   prop: '道具',
   voice: '声音',

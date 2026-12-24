@@ -143,6 +143,11 @@ describe('readShots', () => {
     expect(() => shotsIn('海边\n镜号\t画面\n1\t回头\n\t留白')).toThrow('第 4 行缺少镜号')
   })
 
+  it.each(['角色', '人物'])('reads who is in a shot under %s, in a script and in a table', (word) => {
+    expect(shotsIn(`${word}：林\n远处的汽笛响起。`)).toMatchObject([{ people: '林', action: '远处的汽笛响起。' }])
+    expect(shotsIn(`| 镜号 | 画面 | ${word} |\n| --- | --- | --- |\n| 1 | 码头 | 林 |`)).toMatchObject([{ people: '林' }])
+  })
+
   it('keeps explicit scene, people and speech when making a manual first pass', () => {
     expect(shotsIn('场景：雨夜码头\n人物：林\n林：船要开了。\n远处的汽笛响起。')).toEqual([
       {

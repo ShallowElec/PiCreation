@@ -658,7 +658,7 @@ it('设为参考 gives the picture to the person picked under it, and greys one 
   const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
   await toolbar.click('更多')
   await toolbar.click('设为设定图')
-  await toolbar.click('林夏人物')
+  await toolbar.click('林夏角色')
   await vi.waitFor(() => expect(given).toHaveBeenCalled())
   const { put } = (given.mock.lastCall![0] as { args: { put: { params: Entity }[] } }).args
   expect(put[0]?.params.revisions[0]?.references).toEqual([{ asset: shown, kind: 'image', name: '灯塔', nodeId: 'p' }])
