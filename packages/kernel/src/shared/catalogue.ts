@@ -30,6 +30,7 @@ export const PLACES: Readonly<Record<Place, string>> = {
   models: '模型库',
   engines: '引擎与平台',
   plugins: '插件',
+  activity: '活动',
   settings: '设置',
   members: '成员',
   servers: '服务器',

@@ -38,7 +38,7 @@ function setup(answer: (caller: CallerContext) => ToolResult = () => ({ text: 'd
   tool('rename', 'edit')
   tool('think', 'read', ['builtin'])
   const called: Called[] = []
-  const dispatcher: Pick<Dispatcher, 'call' | 'taskTurn'> = {
+  const dispatcher: Pick<Dispatcher, 'call' | 'taskTurn' | 'turnedAway'> = {
     call: (name, args, caller, scope) => {
       called.push({ name, args, caller, scope })
       return Promise.resolve(answer(caller))
@@ -47,6 +47,7 @@ function setup(answer: (caller: CallerContext) => ToolResult = () => ({ text: 'd
       if (actor === 'external:a1' && handle === 't1') return 'turn-1'
       throw new KernelError('invalid', `task: ${handle} is not a task handle any tool has given.`)
     },
+    turnedAway: () => undefined,
   }
   const spent: Actor[] = []
   const mcp = mcpHandler({
@@ -59,6 +60,7 @@ function setup(answer: (caller: CallerContext) => ToolResult = () => ({ text: 'd
       return [{ amount: 1, currency: 'CNY' }]
     },
     assetPath: async () => null,
+    activity: () => ({ entries: [], more: false, turns: {}, unsaved: false }),
     skills: NO_SKILLS,
     warn: () => undefined,
   })
@@ -221,6 +223,7 @@ describe('asking the person in the agent’s client', () => {
           return { text: 'started' }
         },
         taskTurn: () => 'turn',
+        turnedAway: () => undefined,
       },
     })
     return { mcp, ran, asks }

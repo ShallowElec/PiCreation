@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { Activity, callUnderWay } from '../activity'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -113,6 +114,7 @@ async function setup(o: {
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
     o.account !== undefined,
+    await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
   )
   const add = () => {
     const outcome = session.execute(
@@ -268,6 +270,32 @@ describe('PluginTools', () => {
     expect(session.ledger.turn('t1').total).toEqual(ledger)
   })
 
+  it('keeps a secret the plugin was given out of the activity, also where its error repeats it', async () => {
+    const text = { type: 'string' }
+    const input = {
+      type: 'object',
+      properties: { passphrase: text, door: { ...text, format: 'password' }, code: { ...text, writeOnly: true }, note: text },
+    }
+    const tool = declared('open', 'edit')
+    const { call } = await setup({
+      tools: [{ ...tool, data: { ...tool.data, input } }],
+      invoke: async () => {
+        throw new PluginError(
+          'login refused for "say \\"friend\\"" at https://a.test/?q=blue%20moon with green-lamp, for 灯塔',
+          'acme.paint',
+          'failed',
+          undefined,
+        )
+      },
+    })
+    await call('paint_open', { passphrase: 'say "friend"', door: 'blue moon', code: 'green-lamp', note: '灯塔' })
+    const [entry] = session.activity!.list(1).entries
+    expect(entry).toMatchObject({ outcome: 'failed', args: { passphrase: '••••', door: '••••', code: '••••', note: '灯塔' } })
+    const said = JSON.stringify(entry)
+    expect(said).toContain('login refused')
+    for (const secret of ['friend', 'moon', 'lamp']) expect(said).not.toContain(secret)
+  })
+
   it('puts what the plugin writes in the calling turn, so one undo takes back the turn with it', async () => {
     const set = await setup({
       tools: [declared('rename', 'edit')],
@@ -283,6 +311,28 @@ describe('PluginTools', () => {
     expect(nameOf(a)).toBe('夜景')
     expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
+  })
+
+  it('has the activity tell what the plugin’s process wrote and asked for with the call it did it in', async () => {
+    let during: string | undefined
+    const { call } = await setup({
+      tools: [declared('dub', 'run')],
+      invoke: async (_plugin, _target, _method, [args, id], options) => {
+        // As a message from the process, which comes in none of the kernel's own calls.
+        await callUnderWay.exit(async () => {
+          for (const each of (args as { items: string[] }).items)
+            tools.execute('test.paint', id as string, 'node.setParams', { id: each, params: { name: '夜景' } })
+          const dub = { kind: 'spend' as const, title: '生成配音', estimate: async () => [yuan(0.5)] }
+          await options.spend?.({ ...dub, spend: async () => ((during = callUnderWay.getStore()?.id), [yuan(0.6)]) })
+        })
+        return { text: 'ok' }
+      },
+    })
+    await call('paint_dub', { items: ['p1'] })
+    const [dubbed, ...others] = session.activity!.list(9).entries.filter((e) => e.tool !== 'look' && e.actor !== 'user')
+    expect(others).toEqual([])
+    expect(dubbed).toMatchObject({ tool: 'paint_dub', changes: [{ field: 'name', after: { text: '夜景' } }] })
+    expect(during).toBe(dubbed?.id)
   })
 
   it("takes back on a server what a plugin wrote in a person's agent turn with that person's undo, and not with another's", async () => {

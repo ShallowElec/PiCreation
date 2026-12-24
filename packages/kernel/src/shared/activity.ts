@@ -1,0 +1,107 @@
+/** What agents and people did, as 活动 shows it: the kernel records it (`activity.ts`), the page groups and words it. */
+import type { Actor, Effect } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
+import { z } from 'zod'
+
+/**
+ * `tool`, a call of an agent's; `edit`, a step of the undo history made otherwise, by a person or a plugin; `undo` and
+ * `redo` of a step; `run`, what one picture's run made; `setting`, a change of a setting or a key.
+ */
+export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting'] as const
+export type ActivityKind = (typeof activityKinds)[number]
+
+/** `refused`, not allowed; `declined`, a person said no; `unanswered`, nobody said anything. */
+export const activityOutcomes = ['done', 'failed', 'refused', 'declined', 'unanswered'] as const
+export type ActivityOutcome = (typeof activityOutcomes)[number]
+
+/** A value before or after: words, `length` characters long when only their head and tail are kept; a file of the project; or a setting's own. */
+export type ActivityValue = { text: string; length?: number } | { asset: string } | { value: unknown }
+
+export interface ActivityChange {
+  /** The card, line's card or film record it is of; none for a setting. */
+  node?: string
+  /**
+   * What changed: `card` for one that came or went, `picture` for what it shows, `recipe.<field>`, `input.<role>`, a param
+   * of its own; for a setting, its path, as `agent.effort`, `new.width` or `plugin.<plugin>.<key>`.
+   */
+  field: string
+  /** Its name, where only the kernel knows it, as a plugin's setting. */
+  title?: string
+  before?: ActivityValue
+  after?: ActivityValue
+  /** For a key or a token, of which nothing else is kept. */
+  secret?: 'replaced' | 'removed'
+}
+
+export interface ActivityEntry {
+  id: string
+  /** When it began, in ms since the epoch, and how long it took. */
+  at: number
+  ms?: number
+  kind: ActivityKind
+  actor: Actor
+  /** The agent's name, or the person's on a server, as it was then. */
+  name?: string
+  account?: string
+  /** The agent's turn or task, and what that is called. */
+  turn?: string
+  task?: string
+  /** What was done, in words for the person. */
+  title: string
+  /** For a call: the tool's name, what it does to the project, and its arguments, for 「详情」. */
+  tool?: string
+  effect?: Effect
+  args?: unknown
+  targets?: { id: string; name: string }[]
+  changes?: ActivityChange[]
+  /** How many more changes there were. */
+  more?: number
+  /** None while it goes on, and for good when the app ended before it did. */
+  outcome?: ActivityOutcome
+  /** Why it did not come to `done`, in a sentence, and what the system said. */
+  reason?: string
+  detail?: string
+  /** A person said yes to it, and how long it waited for their answer in all, in ms. */
+  agreed?: boolean
+  waited?: number
+  /** For an undo or redo, the entries whose step it was; for a run, the call that started it. */
+  of?: string[]
+  /** What it did was undone since. */
+  undone?: boolean
+}
+
+/** An entry as a page gets it. `cost` is from the ledger, and only of what the person asking may see. */
+export interface ActivityView extends Omit<ActivityEntry, 'outcome'> {
+  /** `running` while it goes on; `paused`, a run held since a restart; `unfinished` when the app ended before it did. */
+  outcome: ActivityOutcome | 'running' | 'paused' | 'unfinished'
+  /**
+   * The steps of the undo history it was made in, while the project is not closed: `rev` is the revision a step had last
+   * written at by then (`History.undoRev`), which a later entry of the same step may know better.
+   */
+  steps?: { id: number; rev: number }[]
+  cost?: Cost[]
+}
+
+/** Entries, the newest first. */
+export interface ActivityPage {
+  entries: ActivityView[]
+  /** Whether there are older ones, which `before` the last of these gives. */
+  more: boolean
+  /** What each turn among the entries has spent, its model calls and runs included, by turn. */
+  turns: Record<string, Cost[]>
+  /** Some entries could not be written to the disk so far. */
+  unsaved: boolean
+}
+
+/** One entry that is new or changed, or how the file stands. `own` is of the person's own settings, not of the project. */
+export interface ActivityNews {
+  own?: { account: string }
+  entry?: ActivityView
+  unsaved?: boolean
+}
+
+export const activityQuery = z.object({
+  /** The entry whose older ones are wanted. */
+  before: z.string().optional(),
+  limit: z.int().min(1).max(500).default(200),
+})

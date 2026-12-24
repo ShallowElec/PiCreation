@@ -274,6 +274,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: place === 'plugins',
       ...(repair ? { mark: '!' } : {}),
     },
+    activity: {
+      label: PLACE_NAMES.activity,
+      name: PLACE_NAMES.activity,
+      icon: <icon.Activity />,
+      onClick: () => again('activity'),
+      on: place === 'activity',
+    },
     settings: {
       label: PLACE_NAMES.settings,
       name: PLACE_NAMES.settings,
@@ -492,7 +499,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 }
 
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
-const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'members', 'servers'])
+const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'activity', 'settings', 'members', 'servers'])
 
 /**
  * What a toast must not hide, along the bottom's middle where toasts show: the card selected, which a toast about it,

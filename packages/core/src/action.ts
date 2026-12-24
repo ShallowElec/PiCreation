@@ -24,6 +24,7 @@ export type Place =
   | 'models'
   | 'engines'
   | 'plugins'
+  | 'activity'
   | 'settings'
   | 'members'
   | 'servers'

@@ -1,11 +1,12 @@
 import type { Actor, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { chineseIssues } from '@picreation/plugin-api/issues'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { Activity, callUnderWay } from '../activity'
 import { Ask, type AskVia } from '../ask'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
@@ -14,6 +15,7 @@ import { Grants } from '../permissions'
 import { Project } from '../project'
 import { LOCAL_LANE, type RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
+import { shownSaid } from '../said'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
@@ -153,6 +155,8 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     grants,
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => shownSaid(text, []), warn: (e) => expect.fail(e) }),
   )
   const add = () => {
     const outcome = session.execute(
@@ -185,6 +189,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const ask = async (request: AskRequest, ...rest: [AbortSignal?, AskVia?]): Promise<AskAnswer> => {
     asked.push(request)
     if (via) return asks.ask(request, ...rest)
+    callUnderWay.getStore()?.answered(answer, 5)
     return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
   }
   const errors: string[] = []
@@ -252,6 +257,166 @@ describe('Dispatcher', () => {
       asked: expected === 'asks',
       isError: expected === 'refused',
     })
+  })
+
+  it.each<[string, string, unknown, AskAnswer['action'], object]>([
+    [
+      'one that worked',
+      'remove',
+      { items: ['p1'] },
+      'accept',
+      { title: '删除图片', outcome: 'done', agreed: true, targets: [{ name: '灯塔' }] },
+    ],
+    ['one the person declined', 'remove', { items: ['p1'] }, 'decline', { outcome: 'declined' }],
+    ['one nobody answered', 'remove', { items: ['p1'] }, 'timeout', { outcome: 'unanswered', reason: '超时没有回答' }],
+    ['one with wrong arguments', 'rename', { items: [] }, 'accept', { outcome: 'failed', reason: '参数不正确' }],
+    ['one of a tool there is none of', 'paint', {}, 'accept', { title: '未知工具', tool: 'paint', outcome: 'failed' }],
+    ['one the connection may not make', 'make', { items: ['p1'] }, 'accept', { outcome: 'refused', reason: '没有权限' }],
+  ])('leaves an entry in the activity of %s', async (_, name, args, answer, expected) => {
+    const { call } = await setup(answer)
+    await call(name, args, { tier: 'edit' })
+    expect(session.activity!.list(1).entries[0]).toMatchObject({ kind: 'tool', actor: 'agent:a', turn: 't1', ...expected })
+  })
+
+  it('keeps no key, token or path of the arguments in the activity, nor a field the tool does not declare', async () => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'connect',
+      title: '连接',
+      description: 'Connects.',
+      effect: 'edit',
+      input: z.object({ url: z.string(), note: z.string(), apiKey: z.string(), auth: z.object({ password: z.string() }) }),
+      source: 'builtin',
+      does: [],
+      run: () => Promise.reject(new KernelError('invalid', 'cannot read /home/lin/secret-folder/a.png with sk-live-51AbCdEfGh')),
+    })
+    await call('connect', {
+      url: 'https://lin:hunter2@example.com/x?sign=abc123def',
+      note: `/home/lin/secret-folder/b.png ${'长'.repeat(150)} hf_abcdefghijklmnopqrstuvwxyz0123456789`,
+      apiKey: 'plain-key-value',
+      auth: { password: 'letmein' },
+      undeclared: 'whatever-it-was',
+    })
+    await session.activity!.saved()
+    const file = await readFile(join(dir, 'agent', 'activity.jsonl'), 'utf8')
+    expect(file).toContain('b.png')
+    for (const secret of ['hunter2', 'abc123def', 'secret-folder', '0123456789', 'plain-key', 'letmein', 'whatever', '51AbCd'])
+      expect(file).not.toContain(secret)
+  })
+
+  it.each<[string, unknown, boolean]>([
+    ['passphrase', 'plain-words', true],
+    ['hf_key', 'plain-words', true],
+    ['bearer', 'plain-words', true],
+    ['headers', [{ name: 'X-Api-Key', value: 'plain-words' }], true],
+    ['headers', [{ name: 'Accept', value: 'plain-words' }], false],
+    ['settings', [{ key: 'theme', value: 'plain-words' }], false],
+    ['headers', [{ name: 'X-Api-Key', content: 'plain-words' }], true],
+    ['arguments', ['--api-key', 'plain-words'], true],
+    ['arguments', ['a secret garden', 'plain-words'], false],
+    ['密码', 'plain-words', true],
+    ['maxTokens', 4321, false],
+    ['keyframe', 'plain-words', false],
+    ['author', 'plain-words', false],
+  ])('tells a secret by its name: %s %j, hidden %s', async (field, given, hidden) => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'connect',
+      title: '连接',
+      description: 'Connects.',
+      effect: 'edit',
+      input: z.object({
+        [field]: Array.isArray(given)
+          ? z.array(
+              z.union([z.string(), z.object({ name: z.string(), key: z.string(), value: z.string(), content: z.string() }).partial()]),
+            )
+          : z.union([z.string(), z.number()]),
+      }),
+      source: 'builtin',
+      does: [],
+      run: async () => ({ text: 'ok' }),
+    })
+    await call('connect', { [field]: given })
+    const said = JSON.stringify(session.activity!.list(1).entries[0]?.args)
+    expect(said.includes(typeof given === 'number' ? '4321' : 'plain-words')).toBe(!hidden)
+  })
+
+  it('makes a call whose arguments cannot be told, and has the activity say that it was made', async () => {
+    const { call, registry, errors } = await setup()
+    const input = z.object({ a: z.string() })
+    registry.register({
+      name: 'odd',
+      title: '改动',
+      description: 'Edits.',
+      effect: 'edit',
+      input,
+      source: 'builtin',
+      does: [],
+      run: async () => ({ text: 'ok' }),
+    })
+    vi.spyOn(registry, 'marked').mockImplementationOnce(() => {
+      throw new RangeError('Maximum call stack size exceeded')
+    })
+    expect(await call('odd', { a: 'x' })).toEqual({ text: 'ok' })
+    expect(session.activity!.list(1).entries[0]).toMatchObject({ title: '改动', outcome: 'done' })
+    expect(errors.join()).toContain('could not record tool odd')
+  })
+
+  it('keeps what a call’s program does once the call has ended out of its entry', async () => {
+    const { a, call, registry } = await setup()
+    let later = () => {}
+    registry.register({
+      name: 'start',
+      title: '启动',
+      description: 'Starts a program.',
+      effect: 'edit',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: async () => {
+        const go = new Promise<void>((resolve) => (later = resolve))
+        void go.then(() =>
+          session.bus.execute({ command: 'node.move', args: { moves: [{ id: a, position: { x: 9, y: 9 } }] }, actor: 'plugin:p' }),
+        )
+        return { text: 'started' }
+      },
+    })
+    await call('start', {})
+    later()
+    await vi.waitFor(() => expect(session.bus.document.nodes[a]?.position.x).toBe(9))
+    const [moved, started] = session.activity!.list(2).entries
+    expect(started).not.toHaveProperty('changes')
+    expect(moved).toMatchObject({ kind: 'edit', actor: 'plugin:p' })
+  })
+
+  it('has the person’s own activity tell of a call made while no project is open', async () => {
+    const { registry } = await setup()
+    const own = await Activity.open(join(dir, 'own.jsonl'), { cut: (text) => text, warn: unused })
+    const alone = new Dispatcher({
+      registry,
+      session: unused,
+      own: async () => own,
+      grants: new Grants(),
+      plans: new Plans(),
+      spend: { run: unused },
+      ask: unused,
+      error: () => undefined,
+      newId: unused,
+    })
+    const caller = { actor: 'external:a' as Actor, signal: new AbortController().signal, progress: () => undefined }
+    const result = await alone.call('look', {}, caller, { audience: 'mcp', tier: 'read' })
+    expect(result.isError).toBe(true)
+    expect(own.list(9).entries).toMatchObject([{ kind: 'tool', actor: 'external:a', tool: 'look', outcome: 'failed' }])
+    await own.saved()
+  })
+
+  it('has the activity of an undone delete say so', async () => {
+    const { call } = await setup()
+    await call('remove', { items: ['p1'] })
+    session.bus.undo({ actor: 'user' })
+    const [undo, removed] = session.activity!.list(2).entries
+    expect(removed).toMatchObject({ kind: 'tool', undone: true, changes: [{ field: 'card' }] })
+    expect(undo).toMatchObject({ kind: 'undo', of: [removed!.id] })
   })
 
   it('runs no delete the person declined, and the pictures stay', async () => {
@@ -401,7 +566,7 @@ describe('Dispatcher', () => {
   it('starts runs through the gate as the caller in its turn, not as the person', async () => {
     const { a, call, started } = await setup('accept', 0.5)
     await call('make', { items: ['p1'] })
-    expect(started).toEqual([{ nodes: [a], origin: { actor: 'agent:a', turn: 't1' } }])
+    expect(started).toEqual([{ nodes: [a], origin: { actor: 'agent:a', call: expect.any(String), turn: 't1' } }])
   })
 
   it('puts each call that ran in the ledger under the caller’s turn, with what it acted on', async () => {

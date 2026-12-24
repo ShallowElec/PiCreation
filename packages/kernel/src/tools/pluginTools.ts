@@ -7,6 +7,7 @@
  * pictures its arguments name, with the grant that approval gives the caller. What the plugin spends during a call
  * (`context.spend`) goes through the budget gate as the caller's, which only a `run` tool may do.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import type { Effect, Outcome } from '@picreation/core'
 import { z } from 'zod'
@@ -33,6 +34,8 @@ interface Call {
   ctx: ToolContext
   /** The pictures the call's arguments name: all an approved destructive tool may delete. */
   targets: string[]
+  /** Runs something as part of the call, which a message from the plugin's process is not by itself (`callUnderWay`). */
+  within: ReturnType<typeof AsyncLocalStorage.snapshot>
 }
 
 /** A tool in the registry, with the declaration it was built from. */
@@ -53,7 +56,8 @@ const BY_NAME = ['properties', 'patternProperties', '$defs', 'definitions'] as c
 
 /**
  * `schema` with every object that does not say what other fields it takes closed to them, as the app's own tools are:
- * strict tool use asks for it, and a field the model made up is refused rather than passed to the plugin.
+ * strict tool use asks for it, and a field the model made up is refused rather than passed to the plugin. A password is
+ * marked `writeOnly`, which 活动 keeps it out by, as zod forgets a `format` it does not check.
  */
 function closed(schema: JsonSchema | boolean): JsonSchema | boolean {
   if (typeof schema === 'boolean') return schema
@@ -65,6 +69,7 @@ function closed(schema: JsonSchema | boolean): JsonSchema | boolean {
     if (typeof at[key] === 'object' && at[key] !== null)
       at[key] = Object.fromEntries(Object.entries(at[key] as Record<string, JsonSchema>).map(([name, sub]) => [name, closed(sub)]))
   if ((out.type === 'object' || out.properties !== undefined) && out.additionalProperties === undefined) out.additionalProperties = false
+  if (out.format === 'password') out.writeOnly = true
   return out
 }
 
@@ -123,7 +128,7 @@ export class PluginTools {
   execute(plugin: string, call: string, command: string, args: unknown): Outcome | undefined {
     const running = this.#calls.get(call)
     if (running?.plugin !== plugin || running.ctx.signal.aborted) return undefined
-    const { ctx, effect, targets } = running
+    const { ctx, effect, targets, within } = running
     const { session } = ctx
     const denied = (message: string): Outcome => ({ ok: false, code: 'denied', message, rev: session.bus.rev })
     // A command the session does not know goes on to the bus, which refuses it by name.
@@ -138,7 +143,7 @@ export class PluginTools {
         return denied(`${command} may delete only pictures the tool's arguments name`)
       grant = { grant: ctx.grant(command) }
     }
-    return session.bus.execute({
+    const invocation = {
       command,
       args,
       actor: ctx.actor,
@@ -147,7 +152,8 @@ export class PluginTools {
       ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
       ...session.stepAccount(ctx.account),
       ...grant,
-    })
+    }
+    return within(() => session.bus.execute(invocation))
   }
 
   /** Whether `entry` is in the registry as it is declared now. */
@@ -175,7 +181,8 @@ export class PluginTools {
   async #run({ plugin, id, data }: Contribution<'agentTools'>, def: ToolDef, args: unknown, ctx: ToolContext): Promise<ToolResult> {
     const { name } = def
     const call = randomUUID()
-    this.#calls.set(call, { plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [] })
+    const within = AsyncLocalStorage.snapshot()
+    this.#calls.set(call, { within, plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [] })
     let answer: unknown
     try {
       answer = await this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
@@ -187,7 +194,7 @@ export class PluginTools {
         },
         // What the plugin spends during the call is the caller's, weighed against what its turn may spend; what it asks
         // goes to the person the caller acts for.
-        spend: async (spend) => ctx.spend(spend),
+        spend: async (spend) => within(() => ctx.spend(spend)),
         ...(ctx.account === undefined ? {} : { account: ctx.account }),
       })
     } catch (error) {

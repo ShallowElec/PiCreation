@@ -4,6 +4,7 @@
  * ends as `timeout`, so a caller that goes ahead only on `accept` never acts without the user.
  */
 import { randomUUID } from 'node:crypto'
+import { callUnderWay } from './activity'
 import { accountOf, refusal } from './auth'
 import type { Principal, Scope } from './shared/auth'
 import { validateAnswer, type AskAnswer, type AskReply, type AskRequest, type PendingAsk } from './shared/ask'
@@ -62,7 +63,15 @@ export class Ask {
    * it goes `via` instead, when given; a page that comes meanwhile is shown it too, and the first answer wins. A
    * question for a scope never goes `via`: whoever answers there is not a page that holds it.
    */
-  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
+  async ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
+    const at = Date.now()
+    const answer = await this.#ask(request, signal, via)
+    // Whatever tool call it was asked for: about a delete, a plan, or what a run costs.
+    callUnderWay.getStore()?.answered(answer.action, Date.now() - at)
+    return answer
+  }
+
+  #ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
     if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
     if (this.#options.accountNeeded && request.account === undefined) return Promise.resolve({ action: 'unavailable' })
     const shown = this.#options.present(request.client, request.scope, request.account)

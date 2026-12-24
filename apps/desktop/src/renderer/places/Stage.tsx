@@ -7,6 +7,7 @@
 import { StarField } from '@picreation/starry'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import * as act from '../actions'
+import { Activity } from '../activity/Activity'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import { Backdrop } from './Backdrop'
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -172,6 +173,7 @@ export function Stage({ store, children }: { store: Store; children: ReactNode }
 function PlacePage({ store, where, place, inert }: { store: Store; where: Where; place: Away; inert: boolean }) {
   const sections = useSections(store)
   const home = useStore(store, (s) => s.home)
+  const documentId = useStore(store, (s) => s.documentId)
   const workspace = useStore(store, (s) => s.workspace)
   const backLabel = home
     ? '回到项目'
@@ -321,7 +323,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                   </button>
                 )}
               </header>
-              {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 has none. */}
+              {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 and 活动 have none. */}
               {place === 'plugins' ? (
                 <div className="place-main single">
                   <Part id="place plugins" at={where}>
@@ -332,6 +334,12 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                 <div className="place-main single">
                   <Part id="place servers">
                     <ServersPlace store={store} />
+                  </Part>
+                </div>
+              ) : place === 'activity' ? (
+                <div className="place-main single">
+                  <Part id="place activity">
+                    <Activity key={documentId} store={store} />
                   </Part>
                 </div>
               ) : (

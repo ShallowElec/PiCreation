@@ -81,7 +81,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'shot.replace',
     'shot.join',
   ],
-  queue: ['cancel', 'continueRuns', 'dismissRequest', 'saveRequests'],
+  queue: ['cancel', 'restartEngine', 'continueRuns', 'dismissRequest', 'saveRequests'],
   export: ['exportPictures', 'saveSheet', 'saveRecipes', 'createShare', 'listShares', 'revokeShare', 'lanShare.set'],
   agent: ['agentAbort', 'agentNew', 'agentPrompt', 'undoTurn', 'answerAsk'],
   projects: [
@@ -184,6 +184,8 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'runPluginCommand',
     'page.plugins',
   ],
+  // An external agent reads the project's without a tool, at picreation://activity.
+  activity: ['activity', 'ownActivity', 'page.activity'],
   settings: [
     'agentLogin',
     'agentLogout',

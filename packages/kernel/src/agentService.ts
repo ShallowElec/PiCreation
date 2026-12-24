@@ -369,9 +369,9 @@ export class AgentService {
 
   /**
    * Logs the caller's account in with provider `id`, asking the calling page what the login needs; refused when the
-   * person says no.
+   * person says no. Resolves to the provider's name.
    */
-  async login(id: string, type: 'api_key' | 'oauth', caller: CallContext = {}): Promise<void> {
+  async login(id: string, type: 'api_key' | 'oauth', caller: CallContext = {}): Promise<string> {
     const { client } = caller
     const account = accountOf(caller.principal)
     const { models, logins, refused } = this.#person(account)
@@ -421,6 +421,7 @@ export class AgentService {
     try {
       await models.login(id, type, interaction)
       refused.delete(id)
+      return provider.name
     } catch (error) {
       if (ended !== undefined) throw new KernelError('refused', NOT_LOGGED_IN[ended])
       throw error
@@ -430,13 +431,15 @@ export class AgentService {
     }
   }
 
-  /** Logs `account` out of provider `id`. */
-  async logout(id: string, account: string): Promise<void> {
+  /** Logs `account` out of provider `id`, and gives its name. */
+  async logout(id: string, account: string): Promise<string> {
     const { models, refused } = this.#person(account)
-    if (!(await models.status()).some((p) => p.id === id)) throw new KernelError('not-found', `没有登录方式 ${id}`)
+    const provider = (await models.status()).find((p) => p.id === id)
+    if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
     await models.logout(id)
     refused.delete(id)
     this.#changed()
+    return provider.name
   }
 
   /** The agent as `account` has it: their logins, and their turns running and ended in the open project. */

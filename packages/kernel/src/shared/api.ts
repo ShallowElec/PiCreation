@@ -44,6 +44,8 @@ import { machinesCalls, type MachineInstallStep, type MachineServeStep, type Mac
 import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
+import { activityCalls } from './calls/activity'
+import type { ActivityNews } from './activity'
 import type { ExportProgress, ShareInfo } from './delivery'
 import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
@@ -1036,6 +1038,7 @@ export const CALLS = {
   ...collaborationCalls,
   ...sitesCalls,
   ...viewCalls,
+  ...activityCalls,
 } satisfies CallTable
 
 export type Calls = ClientCalls<typeof CALLS> & {
@@ -1080,6 +1083,8 @@ export const EVENTS = {
    * a server, what the hearer spent there.
    */
   spent: person<Cost[]>('view'),
+  /** An entry of 活动 that is new or changed, of the open project or of the hearer's own settings. */
+  activity: person<ActivityNews>('view'),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
   error: machine<string>('view'),
   backend: person<BackendInfo>('view'),

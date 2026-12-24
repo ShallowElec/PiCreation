@@ -18,7 +18,11 @@ import {
   type Invocation,
   type Outcome,
   type ProjectDocument,
+  type StepNews,
 } from '@picreation/core'
+import { callUnderWay, type Activity } from './activity'
+import { atMost, changesOf, joined, nameOf as nameIn } from './activityChanges'
+import type { ActivityChange, ActivityEntry, ActivityPage, ActivityView } from './shared/activity'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -42,7 +46,9 @@ import {
   runRecipe,
   sendable,
   shownAsset,
+  shownResult,
   stepChain,
+  stillOf,
   sumCosts,
   type GridAxis,
   type ImageParams,
@@ -340,6 +346,8 @@ export class Session {
   readonly project: Project
   /** What was spent here, which the budget weighs: the document's records go when a picture does. */
   readonly ledger: Ledger
+  /** What agents and people did here; none in a session nobody looks back on, as a test's. */
+  readonly activity: Activity | undefined
   /** What the project does with FFmpeg for its film. */
   readonly films = new FilmJobs()
   /** How often the plugins changed (`pluginsChanged`). */
@@ -404,6 +412,16 @@ export class Session {
    * back to the settings that made one to find it again: kept as long as that history is, until the project closes.
    */
   readonly #left = new Map<string, StepResult[]>()
+  readonly #nameOf: (actor: Actor) => string | undefined
+  /** The entries of 活动 each step of the undo history was made in, by the step. */
+  readonly #stepEntries = new Map<number, string[]>()
+  /** The steps each of those entries was made in, and the revision each step last wrote at (`ActivityView.steps`). */
+  readonly #entrySteps = new Map<string, Set<number>>()
+  readonly #stepRevs = new Map<number, number>()
+  /** All changes of the entries that leave some out (`atMost`). */
+  readonly #long = new Map<string, ActivityChange[]>()
+  /** The runs under way that 活动 follows, by their picture, with what that showed as they began. */
+  readonly #runEntries = new Map<string, { call: string; at: number; shown: string | undefined; held: boolean; cancelled?: true }>()
   readonly #unsubscribe: () => void
   readonly #saveDocument: (again?: boolean) => void
   #lastWrite = Promise.resolve()
@@ -447,7 +465,8 @@ export class Session {
    * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
    * against `nodeTypes` and the settings of the edit steps it writes, and as the document opens, a node whose type can raise its params is raised to that type's
    * version. `ledger` is the project's. `accountNeeded` makes it a server's session: every run names the account it is
-   * for, which its spend is put down to and its picture records as who started it.
+   * for, which its spend is put down to and its picture records as who started it. `activity` is where the project's
+   * steps and runs are recorded, and `nameOf` the name of an actor at a page of a server.
    */
   constructor(
     project: Project,
@@ -459,8 +478,12 @@ export class Session {
     nodeTypes: NodeTypes,
     ledger: Ledger,
     accountNeeded = false,
+    activity?: Activity,
+    nameOf: (actor: Actor) => string | undefined = () => undefined,
   ) {
     this.project = project
+    this.activity = activity
+    this.#nameOf = nameOf
     this.#depth = new DepthMaps(project)
     this.ledger = ledger
     this.#accountNeeded = accountNeeded
@@ -478,6 +501,7 @@ export class Session {
       idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
       document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
       onListenerError: events.error,
+      onStep: (step) => this.#recordStep(step),
       authorize: authorizer(grants),
       check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
       basis: (node) => nodeTypes.basis(node),
@@ -529,7 +553,12 @@ export class Session {
       cancelWaiting: (node) => {
         if (!this.#keeping) this.#callOff(node)
       },
+      cancelled: (node) => {
+        const run = this.#runEntries.get(node)
+        if (run) run.cancelled = true
+      },
       changed: open((runs) => {
+        this.#recordRuns(runs)
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         if (!this.#resuming) this.#kept.forget((node) => live.has(node)).catch(events.error)
@@ -546,6 +575,8 @@ export class Session {
     if (!accountNeeded) this.#carryOver()
     ledger.listen(
       open((entry) => {
+        if (entry.call !== undefined && entry.cost.length)
+          for (const id of [entry.call, ...(entry.targets ?? []).map((node) => runEntry(entry.call!, node))]) activity?.retell(id)
         if (!entry.cost.length) return
         if (entry.kind !== 'run') events.llmSpent()
         events.spent()
@@ -1408,7 +1439,7 @@ export class Session {
     if (this.#saved.state === 'failed') this.#saveDocument()
     // Written first, as what is kept until then (`#onDisk`) is let go of only after.
     await this.project.saved()
-    await Promise.all([this.#kept.saved(), this.ledger.saved()])
+    await Promise.all([this.#kept.saved(), this.ledger.saved(), this.activity?.saved()])
     if (this.#kept.unsaved) await this.#kept.save().catch(this.#keepError)
   }
 
@@ -3093,6 +3124,156 @@ export class Session {
     this.#system(node, { startedBy: { account: origin.account, name: origin.accountName ?? origin.account } })
   }
 
+  /**
+   * Has 活动 say what became of a step: a command of a tool call's is part of that call's entry, another starts an entry
+   * or goes with the step's, and an undo or redo is one of its own, which the entries of its step then say.
+   */
+  #recordStep({ id, kind, label, actor, turn, account, changes }: StepNews): void {
+    const { activity } = this
+    if (!activity) return
+    const of = changesOf(changes, this.bus.document, activity.cut)
+    this.#stepRevs.set(id, this.bus.rev)
+    const call = callUnderWay.getStore()
+    if (kind === 'done' && call?.wrote(of)) return this.#madeIn(id, call.id)
+    const at = Date.now()
+    const entries = this.#stepEntries.get(id) ?? []
+    const [last] = entries.slice(-1)
+    const known = last === undefined ? undefined : activity.get(last)
+    if (kind === 'done' && known?.kind === 'edit') {
+      const targets = [...new Map([...(known.targets ?? []), ...(of.targets ?? [])].map((target) => [target.id, target])).values()]
+      const all = joined(this.#long.get(known.id) ?? known.changes ?? [], of.changes ?? [])
+      activity.amend(known.id, { ms: at - known.at, targets, ...this.#shortened(known.id, all) })
+      return
+    }
+    const entry = randomUUID()
+    const name = this.#nameOf(actor)
+    if (kind === 'done') this.#madeIn(id, entry)
+    activity.add({
+      id: entry,
+      at,
+      kind: kind === 'done' ? 'edit' : kind,
+      actor,
+      ...(name === undefined ? {} : { name }),
+      ...(account === undefined ? {} : { account }),
+      // A visit to a field is the page's own turn, which says nothing to anyone.
+      ...(turn === undefined || turn.startsWith(visitTurn('')) ? {} : { turn }),
+      title: label,
+      targets: of.targets ?? [],
+      ...this.#shortened(entry, of.changes ?? []),
+      outcome: 'done',
+      ...(kind === 'done' || !entries.length ? {} : { of: entries }),
+    })
+    if (kind !== 'done') for (const each of entries) activity.amend(each, { undone: kind === 'undo' })
+  }
+
+  #madeIn(step: number, entry: string): void {
+    const entries = this.#stepEntries.get(step) ?? []
+    if (!entries.includes(entry)) this.#stepEntries.set(step, [...entries, entry])
+    this.#entrySteps.set(entry, (this.#entrySteps.get(entry) ?? new Set()).add(step))
+  }
+
+  /** `changes` as `entry` holds them, all of which are remembered where it leaves some out, for those that join them. */
+  #shortened(entry: string, changes: ActivityChange[]): Pick<ActivityEntry, 'changes' | 'more'> {
+    const kept = atMost(changes)
+    if (kept.more !== undefined) this.#long.set(entry, changes)
+    return kept
+  }
+
+  /** Has 活动 say of each run that something asked for how it goes: as it begins, and once it is over what it made or why not. */
+  #recordRuns(runs: readonly RunState[]): void {
+    const { activity } = this
+    if (!activity) return
+    const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
+    const shows = (node: string) => {
+      const p = readImage(this.bus.document.nodes[node])
+      const result = p && shownResult(p)
+      return (result && stillOf(result)) ?? undefined
+    }
+    for (const [node, run] of this.#runEntries) {
+      if (live.has(node) && this.runs.origin(node)?.call === run.call) continue
+      this.#runEntries.delete(node)
+      const failed = runs.find((r) => r.node === node && r.state === 'failed')
+      const is = shows(node)
+      activity.end(runEntry(run.call, node), {
+        ms: Date.now() - run.at,
+        ...(is !== undefined && is !== run.shown
+          ? {
+              changes: [
+                { node, field: 'picture', ...(run.shown === undefined ? {} : { before: { asset: run.shown } }), after: { asset: is } },
+              ],
+            }
+          : {}),
+        ...(failed?.state === 'failed'
+          ? { outcome: 'failed' as const, reason: failed.message }
+          : run.cancelled
+            ? { outcome: 'failed' as const, reason: '已取消' }
+            : { outcome: 'done' as const }),
+      })
+    }
+    for (const r of runs) {
+      if (r.state === 'failed') continue
+      // One held from before a restart goes on only once its person lets it.
+      const held = r.state === 'queued' && !!r.paused
+      const followed = this.#runEntries.get(r.node)
+      if (followed && (held || !followed.held)) continue
+      const origin = this.runs.origin(r.node)
+      if (origin?.call === undefined) continue
+      const at = Date.now()
+      this.#runEntries.set(r.node, { call: origin.call, at, shown: shows(r.node), held })
+      if (held) {
+        activity.hold(runEntry(origin.call, r.node))
+        continue
+      }
+      const by = activity.get(origin.call)
+      const name = by?.name ?? origin.accountName
+      activity.begin({
+        id: runEntry(origin.call, r.node),
+        at,
+        kind: 'run',
+        actor: origin.actor,
+        ...(name === undefined ? {} : { name }),
+        ...(origin.account === undefined ? {} : { account: origin.account }),
+        ...(origin.turn === undefined ? {} : { turn: origin.turn }),
+        ...(by?.task === undefined ? {} : { task: by.task }),
+        title: r.kind === 'steps' ? '运行编辑步骤' : '生成',
+        targets: [{ id: r.node, name: nameIn(this.bus.document, r.node) }],
+        ...(by ? { of: [by.id] } : {}),
+      })
+    }
+  }
+
+  /**
+   * The project's activity as the person `account` may see it: all of it but what others spent, on a server. `before` and
+   * `limit` say which part.
+   */
+  activityFor(account: string, { limit, before }: { limit: number; before?: string | undefined }): ActivityPage {
+    const { entries, more } = this.activity?.list(limit, before) ?? { entries: [], more: false }
+    const turns = new Set(entries.flatMap((e) => (e.turn !== undefined && this.#theirs(e, account) ? [e.turn] : [])))
+    return {
+      entries: entries.map((entry) => this.viewOf(entry, account)),
+      more,
+      turns: Object.fromEntries([...turns].map((turn) => [turn, this.ledger.turn(turn).total])),
+      unsaved: this.activity?.unsaved ?? false,
+    }
+  }
+
+  /** `entry` with the steps it was made in and, where `account` may see that, with what it cost, as the ledger has it. */
+  viewOf(entry: ActivityView, account: string): ActivityView {
+    const steps = [...(this.#entrySteps.get(entry.id) ?? [])].flatMap((id) => {
+      const rev = this.#stepRevs.get(id)
+      return rev === undefined ? [] : [{ id, rev }]
+    })
+    if (steps.length) entry = { ...entry, steps }
+    if (!this.#theirs(entry, account)) return entry
+    const [call, node] = entry.kind === 'run' ? callOfRun(entry.id) : [entry.id, undefined]
+    const cost = this.ledger.call(call, node)
+    return cost.length ? { ...entry, cost } : entry
+  }
+
+  #theirs(entry: ActivityView, account: string): boolean {
+    return !this.#accountNeeded || entry.account === account
+  }
+
   /** Stores what a run made. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */
   #system(node: string, params: object): void {
     const outcome = this.bus.execute({ command: 'node.setParams', args: { id: node, params }, actor: 'system' })
@@ -3201,6 +3382,10 @@ const askedFor = (requests: PaidRequest[]): Estimate => ({
   cost: requests.flatMap((r) => r.cost ?? []),
   unpriced: requests.filter((r) => !r.cost).map(unpricedOf),
 })
+
+/** The id in 活动 of the run of picture `node` that `call` asked for, the same after a restart, and the two of such an id. */
+const runEntry = (call: string, node: string): string => `${call}/${node}`
+const callOfRun = (entry: string): [call: string, node: string] => [entry.slice(0, entry.indexOf('/')), entry.slice(entry.indexOf('/') + 1)]
 
 /** The person whose request `r` is. */
 const ownerOf = (r: PaidRequest): string => r.origin?.account ?? OWNER

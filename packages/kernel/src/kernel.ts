@@ -36,6 +36,7 @@ import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { KeptRuns } from './keptRuns'
 import { KeptSources } from './keptSources'
+import { OwnActivity } from './ownActivity'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, serverRelease, type Bundle } from './machines/bundle'
@@ -103,6 +104,7 @@ import { projectRoutes } from './routes/project'
 import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
+import { activityRoutes } from './routes/activity'
 import { thisMachine } from './runtimes'
 import { shownWith } from './said'
 import {
@@ -905,6 +907,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     (message) => logs.add('kernel', 'warn', message),
   )
+  const ownActivity = new OwnActivity({
+    file(account) {
+      if (account === OWNER) return join(dataDir, PERSON_FILES.activity)
+      const folder = options.people === undefined ? null : personFolder(options.people, account)
+      return folder && join(folder, PERSON_FILES.activity)
+    },
+    cut: shown,
+    warn: (message) => logs.add('kernel', 'warn', message),
+    heard: (account, entry, unsaved) => emit('activity', { own: { account }, ...(entry ? { entry } : { unsaved }) }),
+    shared: options.people !== undefined,
+  })
   /** The source of model `model` from `account`'s kept copy, put into the open project (`KeptSources.into`). */
   const keptSource = (model: string, account: string) => {
     const plugins = backends.info(account).models.flatMap((m) => (m.id === model ? [backends.pluginOf(m.backend) ?? ''] : []))
@@ -1166,6 +1179,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spent: (account) => spend.spent(account),
     openRequests: (account) => session?.openRequests(account) ?? [],
     llmSpent: (account) => spend.outsideRuns(account),
+    activity: (entry, account) => session?.viewOf(entry, account) ?? entry,
   })
   const asks = new Ask({
     present: (client, scope, account) => clients.present(client, scope, account),
@@ -1238,6 +1252,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     served: options.principalHeader !== undefined,
+    own: (account = OWNER) => ownActivity.of(account),
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })
@@ -1277,6 +1292,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
     assetPath: handed,
+    activity: (account, limit) => current().activityFor(account, { limit }),
     skills,
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1554,6 +1570,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     carried,
     keptSources,
     keptSource,
+    ownActivity,
     personAt: (actor) => {
       const principal = clients.principalOf(actor)
       return principal && namedAccount(principal)
@@ -1603,7 +1620,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway && !options.worker)
   const handlers = {
-    ...agentRoutes(agent),
+    ...agentRoutes(agent, parts),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
@@ -1630,6 +1647,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...accessRoutes(parts),
     ...siteHandlers,
     ...viewRoutes(parts),
+    ...activityRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const refused = Object.fromEntries(
     Object.entries(clientOf ? SERVER_OWNED : {}).map(([name, why]) => [name, () => Promise.reject(new KernelError('unavailable', why))]),
@@ -1889,6 +1907,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await part('the library of materials', materialsClosed)
       await part('the Python environments', envs.close())
       await part('the plugins’ calls', requests.close())
+      await part('the record of settings', ownActivity.saved())
       await part('the tokens', principals.close())
       await part('the log', logs.close())
     },

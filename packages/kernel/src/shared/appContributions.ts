@@ -92,6 +92,7 @@ export const APP_COMMANDS = [
   // A member's shows the cloud platforms with their own keys.
   { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.own' },
   { id: 'plugins', title: '插件', effect: 'read', when: 'scope.admin' },
+  { id: 'activity', title: '活动', effect: 'read' },
   { id: 'settings', title: '设置', effect: 'read' },
   // Only a server's page offers it, as the people are its gateway's.
   { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
@@ -187,6 +188,7 @@ export const APP_COMMAND_ACTIONS: Record<AppCommand, Omit<Action, 'title'> | { o
   models: look('models'),
   engines: look('engines'),
   plugins: look('plugins'),
+  activity: look('activity'),
   settings: look('settings'),
   members: look('members'),
   servers: look('servers'),
@@ -301,6 +303,7 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['models'],
   ['engines'],
   ['plugins'],
+  ['activity'],
   ['settings'],
   ['members'],
   ['servers'],

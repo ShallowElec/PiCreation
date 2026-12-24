@@ -58,6 +58,8 @@ export interface Spender {
    */
   account?: string
   accountName?: string
+  /** What spends it, by its id in 活动 (`RunOrigin.call`). */
+  call?: string
   /** The page to ask; any page when left out. */
   client?: string
   /** How to ask the person when no page can; see `Ask.ask`. */
@@ -457,12 +459,13 @@ export class SpendGate {
     const session = this.#options.session()
     const held = request.kind === 'spend' ? undefined : heldByOthers(session, request)
     if (held !== undefined) throw new KernelError('forbidden', `未${verb}：${held}`)
-    const { actor, turn, account, accountName } = request
+    const { actor, turn, account, accountName, call } = request
     const origin: RunOrigin = {
       actor,
       ...(turn === undefined ? {} : { turn }),
       ...(account === undefined ? {} : { account }),
       ...(accountName === undefined ? {} : { accountName }),
+      ...(call === undefined ? {} : { call }),
     }
     const weigh: WeighMore['weigh'] = (node, weighed, past, signal, aside) =>
       this.run(
@@ -533,13 +536,14 @@ export class SpendGate {
       // A spend that was not weighed, as one of the person's with no budget is not, has no estimate yet.
       const cost = sumCosts(actual ?? (adds.length ? adds : await request.estimate()))
       if (!cost.length) return
-      const { actor, turn, account, title, targets } = request
+      const { actor, turn, account, call, title, targets } = request
       session.ledger
         .add({
           at: Date.now(),
           actor,
           ...(turn === undefined ? {} : { turn }),
           ...(account === undefined ? {} : { account }),
+          ...(call === undefined ? {} : { call }),
           kind: 'tool',
           title,
           ...(targets?.length ? { targets } : {}),

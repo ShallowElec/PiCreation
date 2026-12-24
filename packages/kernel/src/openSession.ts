@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { ACTIVITY, Activity } from './activity'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
 import { onceAMinute } from './faults'
@@ -47,7 +48,10 @@ export async function openSession(
     name: project.name,
     async start() {
       const kept = await keptRuns(parts, keptFile, project, tell)
-      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
+      const warn = (message: string) => logs.add('kernel', 'warn', message)
+      // Unlike the ledger it opens whatever its file is like, so it is not tried before.
+      const activity = await Activity.open(join(dir, ACTIVITY), { cut: logs.shown, warn })
+      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity)
     },
   }
 }
@@ -82,7 +86,7 @@ async function keptRuns(
   return kept
 }
 
-function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
+function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger, activity: Activity): Session {
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
@@ -198,7 +202,10 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     parts.nodeTypes,
     ledger,
     parts.accountNeeded,
+    activity,
+    (actor) => parts.personAt(actor)?.name,
   )
+  activity.listen((entry) => emit('activity', entry ? { entry: session.viewOf(entry, OWNER) } : { unsaved: activity.unsaved }))
   session.films.listen((job) => emit('filmJob', job))
   resuming = true
   session.resume()

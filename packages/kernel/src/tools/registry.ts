@@ -22,6 +22,8 @@ const EFFECTS: readonly Effect[] = ['read', 'edit', 'run', 'destructive']
 /** Who calls a tool, as its caller knows it. */
 export interface CallerContext {
   actor: Actor
+  /** The agent's name, as its person gave it, for 活动; none for the built-in one. */
+  name?: string
   /** The page the caller acts for, which questions go to; any page when left out. */
   client?: string
   /** The agent turn or MCP task the call belongs to; its writes undo as one step. */

@@ -23,25 +23,28 @@ import {
 } from '@modelcontextprotocol/server'
 import { isLoopback } from '../admin'
 import { accountOf, namedAccount } from '../auth'
+import type { ActivityPage } from '../shared/activity'
 import type { Principal } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
 import type { JsonSchema, ToolDef, ToolRegistry, ToolResult } from '../tools/registry'
 import { HeldCalls, takesForms } from './elicit'
-import { assetType, assetUri, serveAssets } from './resources'
+import { assetType, assetUri, serveActivity, serveAssets } from './resources'
 import type { Skills } from './skills'
 
 export interface McpOptions {
   /** The app's version, which the server names itself with. */
   version: string
   registry: Pick<ToolRegistry, 'get' | 'list' | 'schema'>
-  dispatcher: Pick<Dispatcher, 'call' | 'taskTurn'>
+  dispatcher: Pick<Dispatcher, 'call' | 'taskTurn' | 'turnedAway'>
   /** The page the calls of `account`'s agent are for, which questions go to: the one they focused last, if any is open. */
   client(account: string): string | undefined
   /** What `actor` has spent in the open project, its runs under way included, which its allowance is weighed against. */
   spent(actor: Actor): Cost[]
   /** The file to hand on for one of the open project's assets, which `picreation://asset/<id>` reads; null for anything else. */
   assetPath(id: string): Promise<string | null>
+  /** The newest `limit` entries of the open project's activity, as `account` may see them. */
+  activity(account: string, limit: number): ActivityPage
   /** The skills agents are offered, `skill://picreation/…` among them. */
   skills: Skills
   /** Hears a request the SDK refused or an error it met outside a call, for the log. */
@@ -151,6 +154,14 @@ export function mcpHandler(options: McpOptions): Mcp {
       const given = params.arguments ?? {}
       const own = def !== undefined && registry.schema(def).properties?.[TASK] !== undefined
       const { [TASK]: task, ...rest } = given
+      const caller = {
+        actor,
+        name: principal.name,
+        account: accountOf(principal),
+        ...(principal.account === undefined ? {} : { accountName: namedAccount(principal).name }),
+        signal: ctx.mcpReq.signal,
+        progress: report,
+      }
       let turn: string | undefined
       if (!own && task !== undefined) {
         try {
@@ -158,27 +169,27 @@ export function mcpHandler(options: McpOptions): Mcp {
         } catch (error) {
           // Said to the model as a tool's own refusal is, so it starts a task or looks again.
           if (!(error instanceof KernelError)) throw error
+          dispatcher.turnedAway(params.name, rest, caller, error)
           return { content: [{ type: 'text', text: error.message }], isError: true }
         }
       }
       const client = options.client(accountOf(principal))
       const capabilities = (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY]
       const elicit = principal.limits?.elicit === true && takesForms(capabilities as ClientCapabilities | undefined)
-      return held.start(principal, params.name, elicit, { signal: ctx.mcpReq.signal, report }, async (caller) => {
+      return held.start(principal, params.name, elicit, { signal: ctx.mcpReq.signal, report }, async (kept) => {
         // What it spends weighs on the budget of the person whose token it holds.
         const context = {
-          actor,
-          account: accountOf(principal),
-          ...(principal.account === undefined ? {} : { accountName: namedAccount(principal).name }),
+          ...caller,
           ...(client === undefined ? {} : { client }),
           ...(turn === undefined ? {} : { turn }),
-          ...caller,
+          ...kept,
         }
         const result = await dispatcher.call(params.name, own ? given : rest, context, scope)
         return { content: content(result), ...(result.isError ? { isError: true } : {}) }
       })
     })
     serveAssets(mcp, options.assetPath)
+    serveActivity(mcp, (limit) => options.activity(accountOf(principal), limit))
     await options.skills.attach(mcp)
     return mcp
   }

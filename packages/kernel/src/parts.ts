@@ -15,6 +15,7 @@ import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
 import type { KeptSources } from './keptSources'
+import type { OwnActivity } from './ownActivity'
 import type { Logs } from './logs'
 import type { MachineDrafts } from './machines/adding'
 import type { Machines } from './machines/machines'
@@ -77,6 +78,8 @@ export interface KernelParts {
   workspace: Workspace
   /** Every project, for the library, and the trash. */
   projects: Projects
+  /** What was changed of each person's settings. */
+  ownActivity: OwnActivity
   /** What is being written into folders of the person's. */
   unfinished: Unfinished
   /** The open project's session; throws KernelError('unavailable') when none is open. */

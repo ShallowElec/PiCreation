@@ -22,10 +22,11 @@ export const testServer = (options: Partial<McpOptions>): Mcp =>
   mcpHandler({
     version: '1.2.3',
     registry: new ToolRegistry(),
-    dispatcher: { call: () => Promise.reject(new Error('no tool is called')), taskTurn: () => 'turn' },
+    dispatcher: { call: () => Promise.reject(new Error('no tool is called')), taskTurn: () => 'turn', turnedAway: () => undefined },
     client: () => undefined,
     spent: () => [],
     assetPath: async () => null,
+    activity: () => ({ entries: [], more: false, turns: {}, unsaved: false }),
     skills: NO_SKILLS,
     warn: () => undefined,
     ...options,

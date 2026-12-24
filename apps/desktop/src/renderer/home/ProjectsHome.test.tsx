@@ -714,5 +714,6 @@ it.each([
 
   expect(page.tagged('span').some((span) => span['aria-label'] === '已连接')).toBe(dot)
   await page.click('外部 Agent')
+  await page.click('接入与管理')
   expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
 })

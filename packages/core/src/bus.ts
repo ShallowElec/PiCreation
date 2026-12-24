@@ -138,6 +138,21 @@ export interface Broadcast {
   changes: readonly Change[]
 }
 
+/** What came of a step of the undo history, as `BusOptions.onStep` hears it. */
+export interface StepNews {
+  /** The same for the step's every command, undo and redo. */
+  id: number
+  /** `done` also as a further command joins the step. */
+  kind: 'done' | 'undo' | 'redo'
+  label: string
+  /** Who did this: for an undo, whoever undid the step. */
+  actor: Actor
+  turn?: string
+  account?: string
+  /** What the command, undo or redo changed, which of a step several commands joined is not all of it. */
+  changes: readonly Change[]
+}
+
 export interface BusOptions {
   /** Makes record ids; the host passes crypto.randomUUID, tests pass something predictable. */
   newId: () => string
@@ -150,6 +165,11 @@ export interface BusOptions {
    * that would leave the remaining subscribers waiting for the next change.
    */
   onListenerError: (error: unknown) => void
+  /**
+   * Hears each step as a command makes it or joins it, and as it is undone or redone, before the subscribers hear of the
+   * change. An error it throws goes to `onListenerError`.
+   */
+  onStep?: (step: StepNews) => void
   /**
    * Decides whether an invocation, an undo or a redo may run, before it runs: null lets it, a reason refuses it as
    * `denied`. The host's policy lives here, so a caller that skips the host's own checks is still stopped at the one
@@ -357,15 +377,19 @@ export class CommandBus {
         return this.#staleOutcome(baseRev, this.#writerSince(changes, baseRev, invocation.actor))
       const problem = this.#rules.check(changes, tx.document)
       if (problem !== null) return this.#fail('invalid_args', problem)
-      if (invocation.actor !== 'system')
-        this.#record({
+      let step: StepNews | undefined
+      if (invocation.actor !== 'system') {
+        const entry = this.#record({
+          id: this.#rev + 1,
           actor: invocation.actor,
           label: invocation.turnLabel ?? command.label?.(parsed.data, this.#doc) ?? command.title,
           changes: written(changes, this.#rev + 1, (change) => this.#shownFor(change, this.#doc)),
           ...turnOf(invocation),
           ...(invocation.account === undefined ? {} : { account: invocation.account }),
         })
-      this.#commit(tx.document, invocation.actor, command.id, changes)
+        step = { ...entry, kind: 'done', changes }
+      }
+      this.#commit(tx.document, invocation.actor, command.id, changes, step)
     }
     return { ok: true, result, rev: this.#rev }
   }
@@ -470,7 +494,8 @@ export class CommandBus {
     const rest = release(doc, taken, this.#undo, this.#redo, this.#rules.shown)
     // Every turn ends here: a command after an undo or redo is a step of its own.
     this.#open.clear()
-    this.#commit(rest.doc, actor, command, compact([...applied, ...rest.released]))
+    const { id, label } = entry
+    this.#commit(rest.doc, actor, command, compact([...applied, ...rest.released]), { id, label, kind: command, actor, changes: applied })
     const nodes = applied.flatMap((change) => (change.table === 'nodes' ? change.id : []))
     const result: Undone = {
       label: entry.label,
@@ -538,7 +563,8 @@ export class CommandBus {
     return before || !after ? undefined : this.#rules.shown(after, document)
   }
 
-  #record(entry: HistoryEntry): void {
+  /** Puts `entry` in history, as the step of its own it is or as more of its turn's, which it answers. */
+  #record(entry: HistoryEntry): HistoryEntry {
     const touched = new Set(entry.changes.flatMap(touches))
     const open = entry.turn ? [...this.#open].find((e) => e.turn === entry.turn && e.actor === entry.actor) : undefined
     if (open) {
@@ -561,9 +587,10 @@ export class CommandBus {
     for (const [key, { command, target }] of this.#steps)
       if (command === 'undo' ? matches(entry, target) : redo.length < this.#redo.length) this.#steps.delete(key)
     this.#redo = redo
+    return entry
   }
 
-  #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
+  #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[], step?: StepNews): void {
     // Frozen, and history keeps its own copies, so no subscriber can rewrite history.
     deepFreeze(changes)
     for (const change of changes)
@@ -580,6 +607,13 @@ export class CommandBus {
       const now = { actor, rev: this.#rev }
       const before = last && last.actor !== actor ? last : other
       this.#writers.set(key, before ? [now, before] : [now])
+    }
+    if (step) {
+      try {
+        this.#options.onStep?.(step)
+      } catch (error) {
+        this.#options.onListenerError(error)
+      }
     }
     this.#pending.push({ rev: this.#rev, actor, command, changes })
     this.#deliver()

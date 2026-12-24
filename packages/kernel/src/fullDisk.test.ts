@@ -106,6 +106,18 @@ it('stops with the disk still full, though nothing it keeps can be saved', async
   await expect(kernel.close()).resolves.toBeUndefined()
 })
 
+it('makes an edit whose activity cannot be written, and says that some entries are not saved until they are', async () => {
+  const kernel = await start()
+  const unsaved = async () => (await kernel.activity({ limit: 1 })).unsaved
+  disk.refuses = 'ENOSPC'
+  await addPicture(kernel)
+  await vi.waitFor(async () => expect(await unsaved()).toBe(true))
+  expect(Object.keys((await kernel.session()).document.nodes)).toHaveLength(1)
+  disk.refuses = ''
+  await addPicture(kernel)
+  await vi.waitFor(async () => expect(await unsaved()).toBe(false))
+})
+
 it('fails to bring a picture over from another project for the full disk, not as one that is missing', async () => {
   const picture = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
   const asset = `${createHash('sha256').update(picture).digest('hex')}.png`

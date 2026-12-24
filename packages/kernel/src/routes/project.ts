@@ -17,6 +17,9 @@ export function projectRoutes({
   machines,
   machinePreferences,
   gateway,
+  settings,
+  preferences,
+  ownActivity,
 }: KernelParts): Handlers<typeof projectCalls> {
   return {
     async newProject(ctx) {
@@ -71,7 +74,9 @@ export function projectRoutes({
       const account = accountOf(ctx.principal)
       // The kernel's projects folder is its owner's; anyone else's is theirs to keep.
       if (account === OWNER) workspace.projects = folder
+      const before = persons.get(account).projects
       await persons.patch(account, { projects: folder })
+      await ownActivity.record(ctx.principal, [ownActivity.change('projects', before, folder)])
       return folder
     },
     relocateProjects: async (dirs, folder, ctx) =>
@@ -86,7 +91,12 @@ export function projectRoutes({
     restoreProject: (batch, ctx) => projects.restore(batch, accountOf(ctx.principal)),
     forgetProject: (dir, ctx) => projects.forget(dir, accountOf(ctx.principal)),
     installs: () => prefs.value.installs?.findLast((i) => i.version !== version) ?? null,
-    saveSettings: (next, ctx) => persons.patch(accountOf(ctx.principal), { settings: next }),
+    async saveSettings(next, ctx) {
+      const account = accountOf(ctx.principal)
+      const before = settings(account)
+      await persons.patch(account, { settings: next })
+      await ownActivity.record(ctx.principal, ownActivity.changes({ ...before }, next, 'new.'))
+    },
     async savePreferences(patch, ctx) {
       // Some are the machine's and change it for everyone, so only a principal who may change the machine changes them;
       // from anyone else they are left out rather than refuse the person's own.
@@ -95,9 +105,12 @@ export function projectRoutes({
       const machine = { remoteMachines, pluginsNoticed }
       const changes =
         refusal(ctx.principal, 'admin') === null && !(remoteMachines === now.remoteMachines && pluginsNoticed === now.pluginsNoticed)
+      const account = accountOf(ctx.principal)
+      const before = preferences(account)
       // Before the person's own, which has their pages told of both.
       if (changes) await prefs.update({ machine })
-      await persons.patch(accountOf(ctx.principal), { preferences: own })
+      await persons.patch(account, { preferences: own })
+      await ownActivity.record(ctx.principal, ownActivity.changes({ ...before }, { ...own, ...(changes ? machine : {}) }))
       if (changes) await machines.sync()
     },
   }
