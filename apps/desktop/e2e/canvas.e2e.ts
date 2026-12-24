@@ -1375,8 +1375,11 @@ test("dragging the crop frame's right handle moves only its right edge, reading 
     await expect(window.locator('.crop-size')).toHaveText(/^\d+×\d+$/)
     await window.mouse.up()
     await expect(window.locator('.crop-size')).toHaveCount(0)
+    // The crop runs once let go. The picture's box on the canvas changes with it, but not where the picture shows, but
+    // for the rounding of its size to the browser's layout units.
+    await expect(editStates(window).getByRole('button', { name: '裁剪', exact: true })).toBeVisible()
     const after = (await keep.boundingBox())!
-    expect([after.x, after.y, after.height]).toEqual([before.x, before.y, before.height])
+    for (const side of ['x', 'y', 'height'] as const) expect(Math.abs(after[side] - before[side])).toBeLessThan(0.5)
     expect(after.width).toBeLessThan(before.width * 0.85)
   } finally {
     await app.close()

@@ -110,7 +110,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
       // its size back once the camera settles: a new --inv on every frame of a zoom restyled and redrew all of it each
       // time, and none at all left lines a tenth as thick after a long zoom out.
       const drift = view.camera.z * inv.current
-      if (settle.current === undefined || drift > DRIFT || drift < 1 / DRIFT) setInv(world)
+      if (view.resized || settle.current === undefined || drift > DRIFT || drift < 1 / DRIFT) setInv(world)
       sky.follow(view.camera)
     }
     apply()

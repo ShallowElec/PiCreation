@@ -53,7 +53,8 @@ const laidOut = (b: Rect) => ({
 /**
  * Pictures `a` and `b`, drawn where React has them, counting how often they render and how often the wires are told
  * something moved, with what the last render drew as away; `land(b)` renders them again with the document having `b` at
- * `b`, and with `anew` each render from then on lays them out anew.
+ * `b`, and with `anew` each render from then on lays them out anew. `edit(b)` opens
+ * `b` on its page, with the document having it at `b`.
  */
 function world() {
   const view = new View()
@@ -62,16 +63,23 @@ function world() {
   const root = { querySelectorAll: () => [drawn.a, drawn.b] }
   const said = { renders: 0, moved: 0, away: [] as string[] }
   let placed: PositionGlide | undefined
-  function Probe({ b, anew }: { b: Rect; anew?: boolean }) {
+  function Probe({ b, anew, edited }: { b: Rect; anew?: boolean; edited?: string | null }) {
     said.renders++
     const kept = useMemo(() => laidOut(b), [b])
     const world = useRef(root as unknown as HTMLElement)
-    placed = usePositionGlide(view, gesture, anew ? laidOut(b) : kept, world, () => said.moved++)
+    placed = usePositionGlide(view, gesture, anew ? laidOut(b) : kept, world, () => said.moved++, edited)
     said.away = placed.away()
     return null
   }
   const { show } = mount(<Probe b={B} />)
-  return { gesture, drawn, said, placed: () => placed!, land: (b: Rect, anew = false) => show(<Probe b={b} anew={anew} />) }
+  return {
+    gesture,
+    drawn,
+    said,
+    placed: () => placed!,
+    land: (b: Rect, anew = false) => show(<Probe b={b} anew={anew} />),
+    edit: (b: Rect) => show(<Probe b={b} edited="b" />),
+  }
 }
 
 it('a dragged picture follows the drag without rendering the canvas, telling the wires of each frame', () => {
@@ -103,6 +111,19 @@ it.each([
   frames(40)
   land({ ...B, y: 900 }, anew)
   expect(seen()).toEqual({ away: [], shifted: false })
+})
+
+it.each([
+  ['', false],
+  [', though it was gliding as its page opened', true],
+])('the picture being edited is drawn at once where the document has it, as the camera keeps it still%s', (_, gliding) => {
+  const { drawn, placed, land, edit } = world()
+  if (gliding) {
+    land({ ...B, x: 600 })
+    frames(1)
+  }
+  edit({ ...B, x: 900 })
+  expect([placed().away(), drawn.b.style.translate]).toEqual([[], ''])
 })
 
 it('once the document has a dropped picture where it was let go, it keeps no shift of its own', () => {
