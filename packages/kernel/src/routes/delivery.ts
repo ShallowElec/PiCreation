@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { accountOf, OWNER } from '../auth'
 import {
@@ -174,17 +174,35 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
     async saveFilm(id, given, ctx) {
       const dir = await jailed(ctx.principal, given)
       const { path, name, extension, subtitles } = filmOf(id)
-      const base = await freeName(dir, name, extension)
-      const file = join(dir, `${base}.${extension}`)
-      await copyFile(path, file, constants.COPYFILE_EXCL).catch(async (error: NodeJS.ErrnoException) => {
-        // Part of a film, as a full disk leaves it, is not to pass for all of it.
-        if (error.code !== 'EEXIST') await rm(file, { force: true })
+      await mkdir(dir, { recursive: true })
+      // Part of a film is not to pass for all of it: the files get their names once they are whole.
+      const temporary = () => join(dir, `.picreation-${randomUUID()}`)
+      const parts = [{ extension, part: temporary(), write: (to: string) => copyFile(path, to, constants.COPYFILE_EXCL) }]
+      if (subtitles) parts.push({ extension: 'srt', part: temporary(), write: (to) => writeFile(to, subtitles, { flag: 'wx' }) })
+      const written = new Set<string>()
+      try {
+        let bytes = 0
+        for (const { part, write } of parts) {
+          written.add(part)
+          await write(part)
+          bytes += (await stat(part)).size
+        }
+        // Players find a film's captions by its name.
+        const base = await freeName(dir, name, ...parts.map((one) => one.extension))
+        for (const { extension, part } of parts) {
+          const file = join(dir, `${base}.${extension}`)
+          // The name is taken with an empty file, as a move goes over one that came there meanwhile.
+          await writeFile(file, '', { flag: 'wx' })
+          written.add(file)
+          await rename(part, file)
+          written.delete(part)
+        }
+        return { files: parts.length, bytes, folder: dir }
+      } catch (error) {
+        // What the save failed for is what the person is told, not that a file of it stayed, too.
+        await Promise.allSettled([...written].map((file) => rm(file, { force: true })))
         throw error
-      })
-      const { size } = await stat(file)
-      if (!subtitles) return { files: 1, bytes: size, folder: dir }
-      await writeFile(join(dir, `${await freeName(dir, base, 'srt')}.srt`), subtitles, { flag: 'wx' })
-      return { files: 2, bytes: size + Buffer.byteLength(subtitles), folder: dir }
+      }
     },
     async prepareFilm(id) {
       const { path, name, extension } = filmOf(id)

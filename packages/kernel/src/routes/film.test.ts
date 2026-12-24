@@ -19,6 +19,26 @@ import { loadSharp } from '../loadSharp'
 import { ProcessSupervisor } from '../processes'
 import { Project } from '../project'
 
+/** What the disk does in place of a write of `text`, or as a file is copied, while a test says so. */
+const disk = vi.hoisted(() => ({
+  write: undefined as ((data: unknown) => void) | undefined,
+  copy: undefined as (() => Promise<void>) | undefined,
+}))
+vi.mock(import('node:fs/promises'), async (original) => {
+  const actual = await original()
+  return {
+    ...actual,
+    writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
+      disk.write?.(args[1])
+      return actual.writeFile(...args)
+    },
+    copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
+      await actual.copyFile(...args)
+      await disk.copy?.()
+    },
+  }
+})
+
 let root: string
 let kernel: Kernel
 let film: OpenFilm
@@ -662,7 +682,8 @@ it('says why an export failed, with what the system said but for its folders, an
   expect(JSON.stringify(await kernel.dispatch('logs', [], { principal: owner }))).toContain('ENOSPC')
 })
 
-it('saves an exported film and its captions into a folder, beside what is there, and readies the film as a download', async () => {
+/** A film exported with its captions, and a folder to save it into. */
+async function captioned() {
   cut = { ...cut, captions: [{ id: 'caption', start: 0, frames: 12, text: '潮声' }] }
   film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
   await save()
@@ -670,13 +691,18 @@ it('saves an exported film and its captions into a folder, beside what is there,
   finish()
   expect(await ended()).toMatchObject({ state: 'done' })
   const { video, subtitles } = (await saved()).exports[0]!
-  const made = await readFile(kernel.assetPath(video.asset)!)
   const folder = join(root, '成片')
   await mkdir(folder)
+  const saveFilm = () => kernel.dispatch('saveFilm', [job.id, folder], { principal: owner })
+  return { job, made: await readFile(kernel.assetPath(video.asset)!), subtitles: subtitles!, folder, saveFilm }
+}
+
+it('saves an exported film and its captions into a folder, beside what is there, and readies the film as a download', async () => {
+  const { job, made, subtitles, folder, saveFilm } = await captioned()
   await writeFile(join(folder, '验片.webm'), 'kept')
 
-  const bytes = made.length + Buffer.byteLength(subtitles!)
-  expect(await kernel.dispatch('saveFilm', [job.id, folder], { principal: owner })).toEqual({ files: 2, bytes, folder })
+  const bytes = made.length + Buffer.byteLength(subtitles)
+  expect(await saveFilm()).toEqual({ files: 2, bytes, folder })
   expect((await readdir(folder)).toSorted()).toEqual(['验片 (2).srt', '验片 (2).webm', '验片.webm'])
   expect(await readFile(join(folder, '验片 (2).webm'))).toEqual(made)
   expect(await readFile(join(folder, '验片.webm'), 'utf8')).toBe('kept')
@@ -686,4 +712,31 @@ it('saves an exported film and its captions into a folder, beside what is there,
   const chunks: Uint8Array[] = []
   await download.send(async (chunk) => void chunks.push(chunk))
   expect([download.name, Buffer.concat(chunks)]).toEqual(['验片.webm', made])
+})
+
+it('gives a film and its captions one name, which neither has in the folder yet, as players pair them by it', async () => {
+  const { folder, saveFilm } = await captioned()
+  await writeFile(join(folder, '验片.srt'), 'of another film')
+  await saveFilm()
+  expect((await readdir(folder)).toSorted()).toEqual(['验片 (2).srt', '验片 (2).webm', '验片.srt'])
+})
+
+it('leaves nothing of a film whose captions the disk has no room for, and what was there', async () => {
+  const { subtitles, folder, saveFilm } = await captioned()
+  await writeFile(join(folder, '验片.webm'), 'kept')
+  onTestFinished(() => void (disk.write = undefined))
+  disk.write = (data) => {
+    if (data === subtitles) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+  }
+  await expect(saveFilm()).rejects.toThrow()
+  expect(await readdir(folder)).toEqual(['验片.webm'])
+})
+
+it('shows no film under its name before all of it is copied', async () => {
+  const { folder, saveFilm } = await captioned()
+  const seen: string[] = []
+  onTestFinished(() => void (disk.copy = undefined))
+  disk.copy = async () => void seen.push(...(await readdir(folder)))
+  await saveFilm()
+  expect([seen.length, seen.filter((name) => name.includes('验片'))]).toEqual([1, []])
 })
