@@ -34,13 +34,13 @@ function stopCounts({ cancelled, submitted, unsure, downloads, kept }: AgentStop
 
 export function stoppedText(stopped: AgentStopped): string {
   const counts = stopCounts(stopped)
-  return counts ? `已停止：${counts}` : '已停止'
+  return `${stopped.wants ? '想开始新任务，' : ''}已停止${counts && `：${counts}`}`
 }
 
 /** What it does now, in a line: 「移动「灯塔」」. */
 export function doingText({ step, stopped, silent, runs }: AgentAtWork): string {
   if (stopped) return stoppedText(stopped)
-  if (silent) return '2 分钟没有动静'
+  if (silent) return '一段时间没有动静'
   if (!step) return '正在思考'
   const name = step.target?.name
   const what = step.id.startsWith('run:') ? '正在生成' : step.title
@@ -62,13 +62,14 @@ const AWAY: Partial<Record<Place, Where>> = {
 
 export function AtWork({ store }: { store: Store }) {
   const agents = useStore(store, (s) => s.agents)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const following = useStore(store, (s) => s.following)
   // The one followed is the one the page shows.
   const first = agents.find((a) => a.id === following) ?? agents[0]
   const doing = first && (first.stopped ? stopCounts(first.stopped) : doingText(first))
   return (
     <>
-      <Told agents={agents} />
+      {mayEdit && <Told agents={agents} />}
       {first && (
         <span className="at-work">
           <MenuButton
@@ -83,7 +84,7 @@ export function AtWork({ store }: { store: Store }) {
             {following === first.id && <Chip tone="info">跟随中</Chip>}
             {first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
             {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
-            {first.stopped && <Chip>已停止</Chip>}
+            {first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
             {first.waiting === undefined && doing && (
               <span className={first.silent ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
             )}
@@ -105,20 +106,40 @@ const Who = ({ agent }: { agent: AgentAtWork }) => (
   </span>
 )
 
+/** How long news stays for a screen reader. */
+const SAID_MS = 1000
+/** Within how long two presses are one double click. */
+const DOUBLE_MS = 500
+
 /** 停止, or 继续 for one that was stopped and may go on; nothing for whoever may not. */
 function Stop({ store, agent: { id, stopped, locked, actor } }: { store: Store; agent: AgentAtWork }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const stoppedAt = useRef(0)
   if (!mayEdit || locked) return null
   if (!stopped)
     return (
-      <button type="button" className="btn small" onClick={() => void api.stopAgent(id).catch(act.failed)}>
+      <button
+        type="button"
+        className="btn small"
+        onClick={() => {
+          stoppedAt.current = Date.now()
+          void api.stopAgent(id).catch(act.failed)
+        }}
+      >
         停止
       </button>
     )
   // A turn of the built-in agent is over once stopped: it goes on with the next thing it is asked.
   if (actor.startsWith('agent:')) return null
   return (
-    <button type="button" className="btn small" onClick={() => void api.resumeAgent(id).catch(act.failed)}>
+    <button
+      type="button"
+      className="btn small"
+      onClick={() => {
+        // It takes the place of 停止, so the second press of a double click falls on it.
+        if (Date.now() - stoppedAt.current >= DOUBLE_MS) void api.resumeAgent(id).catch(act.failed)
+      }}
+    >
       继续
     </button>
   )
@@ -226,7 +247,13 @@ function Told({ agents }: { agents: readonly AgentAtWork[] }) {
   const before = useRef<ReadonlyMap<string, string> | null>(null)
   useEffect(() => {
     const now = new Map(
-      agents.map((a) => [a.id, `${agentName(a)} ${a.stopped ? '已停止' : a.waiting ? '需要你决定' : '开始工作'}`] as const),
+      agents.map(
+        (a) =>
+          [
+            a.id,
+            `${agentName(a)} ${a.stopped ? (a.stopped.wants ? '想开始新任务' : '已停止') : a.waiting ? '需要你决定' : '开始工作'}`,
+          ] as const,
+      ),
     )
     const was = before.current
     before.current = now
@@ -234,8 +261,15 @@ function Told({ agents }: { agents: readonly AgentAtWork[] }) {
     const news = was && [...now].filter(([id, word]) => was.get(id) !== word && (!was.has(id) || !word.endsWith('开始工作')))
     if (news?.length) setSaid(news.map(([, word]) => word).join('，'))
   }, [agents])
+  useEffect(() => {
+    if (!said) return
+    // The same news a second time is read out only if the words went in between.
+    const timer = setTimeout(() => setSaid(''), SAID_MS)
+    return () => clearTimeout(timer)
+  }, [said])
   return (
-    <span className="sr-only" role="status">
+    // Not a status: that is the page's toasts.
+    <span className="sr-only" aria-live="polite">
       {said}
     </span>
   )

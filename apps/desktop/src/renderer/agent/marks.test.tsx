@@ -67,6 +67,17 @@ it('keeps the mark a while after a call too quick to see, and once gone it does 
   expect(text()).not.toContain('Codex')
 })
 
+it('lets the mark of a finished picture go when the call it came from is all there is to tell again', () => {
+  const { text, say } = page()
+  const call = codex(at('a', { over: true }))
+  say(call)
+  say(codex(at('b', { id: 'run:b' })))
+  expect(text()).toContain('正在生成')
+  say(codex(at('a', { over: true })))
+  act(() => void vi.advanceTimersByTime(LINGER_MS + FADE_MS))
+  expect(text()).not.toContain('Codex')
+})
+
 it('shows no mark of a call that was over before the page was opened', () => {
   expect(page([codex(at('a', { over: true }))]).text()).not.toContain('Codex')
 })

@@ -68,6 +68,8 @@ class Marks {
       }
       if (step.over && (first || this.#over.get(id) === step.id)) {
         this.#over.set(id, step.id)
+        // The mark of what it had made since, which is over too, goes as that step's own did.
+        if (this.#at.has(id) && !this.#timers.has(id)) this.#fade(id)
         continue
       }
       clearTimeout(this.#timers.get(id))
@@ -81,13 +83,18 @@ class Marks {
       })
       if (!step.over) continue
       this.#over.set(id, step.id)
-      this.#later(id, LINGER_MS, () => {
-        const now = this.#at.get(id)
-        if (!now) return
-        this.#put(id, now.places, { ...now.mark, fading: true })
-        this.#later(id, FADE_MS, () => this.#clear(id))
-      })
+      this.#fade(id)
     }
+  }
+
+  /** Lets the mark of agent `id` go once it was seen. */
+  #fade(id: string): void {
+    this.#later(id, LINGER_MS, () => {
+      const now = this.#at.get(id)
+      if (!now) return
+      this.#put(id, now.places, { ...now.mark, fading: true })
+      this.#later(id, FADE_MS, () => this.#clear(id))
+    })
   }
 
   of(place: string): Mark | undefined {

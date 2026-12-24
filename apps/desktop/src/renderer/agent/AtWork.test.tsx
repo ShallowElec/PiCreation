@@ -62,6 +62,38 @@ it('lets an external agent that was stopped go on, and says what came of the sto
   expect(resume).toHaveBeenCalledWith('external:Codex')
 })
 
+it('says that a stopped agent wants to begin a new task, beside 继续', () => {
+  const stopped = { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0, wants: true as const }
+  const { text, said } = page([agent('Codex', { stopped })])
+  expect(text()).toContain('Codex想开始新任务')
+  expect(said()).toContain('继续')
+})
+
+it('does not let an agent go on at the second press of a double click on 停止', async () => {
+  vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
+  const resume = vi.spyOn(api, 'resumeAgent').mockResolvedValue(undefined as never)
+  resume.mockClear()
+  const now = vi.spyOn(Date, 'now').mockReturnValue(10_000)
+  const { click, say } = page([agent('Codex', moving)])
+  await click('停止')
+  say(agent('Codex', { stopped: { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0 } }))
+  now.mockReturnValue(10_200)
+  await click('继续')
+  expect(resume).not.toHaveBeenCalled()
+  now.mockReturnValue(11_000)
+  await click('继续')
+  expect(resume).toHaveBeenCalledOnce()
+  now.mockRestore()
+})
+
+it.each([
+  ['speaks of agents to whoever may edit, not as a second status of the page', ['view', 'edit'], [undefined]],
+  ['has nothing that speaks where one may only look', ['view'], []],
+])('%s', (_, scopes, roles) => {
+  const spoken = page([], scopes).tagged('span')
+  expect(spoken.filter((a) => a['aria-live'] || a.role).map((a) => a.role)).toEqual(roles)
+})
+
 it.each([
   ['stopped', 'ui-chip', { stopped: { cancelled: 2, submitted: 0, unsure: 0, downloads: 0, kept: 5 } }],
   ['silent', 'at-work-doing', { silent: true }],
@@ -130,7 +162,7 @@ it.each([
 })
 
 it.each([
-  ['nothing for two minutes', { silent: true, ...moving }, '2 分钟没有动静'],
+  ['nothing for two minutes', { silent: true, ...moving }, '一段时间没有动静'],
   ['several pictures being made', { runs: 3, step: { ...moving.step, id: 'run:a', title: '生成' } }, '正在生成「灯塔」 等 3 项'],
   ['no call yet', {}, '正在思考'],
   ['its last call over', { step: { ...moving.step, over: true } }, '上一步：移动「灯塔」'],
