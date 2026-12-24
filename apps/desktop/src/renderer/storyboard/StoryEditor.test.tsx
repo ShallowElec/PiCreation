@@ -1182,14 +1182,20 @@ it.each([
   expect(shown.text().match(/镜头 \d/g)).toEqual(shows)
 })
 
-it('缺参考 offers the people the script has speak, and adds them all in one step', async () => {
+it('缺参考 offers the people the script has speak who are not there yet in any case, and adds them all in one step', async () => {
   const execute = takeCommands()
   const shot = { ...makeShot({ action: '林夏回头', people: '林夏' }), id: 's1' }
-  const script = '林夏：等等。\n陈伯：没有船了。'
+  const script = '林夏：等等。\n陈伯：没有船了。\nMARY: Wait.\nMary: Please.\nANNA: No.'
   draftHarness.initial = { title: '潮声', script, shots: [shot] }
-  const nodes = storyOf('s1', '林夏回头')
-  const [story] = Object.values(nodes)
-  const document = { nodes: { [story!.id]: { ...story!, params: { ...story!.params, script } } }, edges: {} }
+  const [story] = Object.values(storyOf('s1', '林夏回头'))
+  const [anna] = Object.values(linOf(asset('a')))
+  const document = {
+    nodes: {
+      [story!.id]: { ...story!, params: { ...story!.params, script } },
+      [anna!.id]: { ...anna!, params: { ...anna!.params, name: 'Anna' } },
+    },
+    edges: {},
+  }
   const store = storyStore({ document })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
@@ -1198,5 +1204,5 @@ it('缺参考 offers the people the script has speak, and adds them all in one s
   await shown.click('全部添加')
   await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
   const { put } = execute.mock.lastCall![0].args as { put: { params: { name?: string; kind?: string } }[] }
-  expect(put.flatMap(({ params }) => (params.kind === 'character' ? [params.name] : []))).toEqual(['林夏', '陈伯'])
+  expect(put.flatMap(({ params }) => (params.kind === 'character' ? [params.name] : []))).toEqual(['林夏', '陈伯', 'Mary'])
 })
