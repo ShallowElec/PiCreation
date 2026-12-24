@@ -6,8 +6,8 @@ import type { JobCheck, NamedPlace, Offer } from '@picreation/kernel/shared/plac
 import { callOf, type StepCheck } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
-import { expect, it, vi } from 'vitest'
-import { run, stopRun } from '../actions'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { commandsOf, mount } from '../fakeDom'
@@ -22,6 +22,7 @@ import { drawnCost } from './prices'
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -66,6 +67,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
       document: { nodes: { n1: node }, edges: {} },
       project: { dir: '/projects/sea' },
       rev: 0,
+      history: {},
       runs,
       backend: info,
       settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
@@ -267,6 +269,23 @@ it('a card keeps showing its thumbnail until the larger one it steps up to has d
   expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 256)])
   await page.settle(() => decoded.resolve())
   expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 512)])
+})
+
+it('the card of a picture just brought in shows it as the page has it until its thumbnail has decoded', async () => {
+  const decoded = Promise.withResolvers<void>()
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => decoded.promise
+    },
+  )
+  vi.spyOn(act, 'inMemory').mockReturnValue('blob:1')
+  const page = mount(card(storeWith()))
+  await page.settle()
+  const first = page.tagged('img').map((a) => a.src)
+  await page.settle(() => decoded.resolve())
+  expect([first, page.tagged('img').map((a) => a.src)]).toEqual([['blob:1'], [thumbUrl(ASSET, 256)]])
 })
 
 /** Each connected input anchor of a card: its class, edge end, optional port-in and aria-label. */
@@ -896,7 +915,7 @@ it('重新生成 with a fixed seed agrees to pay only for the edit steps its but
   const page = mount(soloCard(store))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  await run(store, ['n1'])
+  await act.run(store, ['n1'])
   const agreed = started.mock.calls.map(([, options]) => options?.shown?.['n1'])
   expect({ said: page.text().includes('US$0.08'), agreed }).toEqual({ said: true, agreed: [{ s2: { places: shown, cost: [cost] } }] })
 })
@@ -912,7 +931,7 @@ it('Enter in the prompt agrees to the price its run button said, not to a higher
   void endsInEdit({ name: '局部重绘', card: 'n1', place: 'x', store: () => stored.promise })
   const started = vi.spyOn(api, 'run').mockResolvedValue({})
   const store = caughtUp(storeWith(picture({ results: [], steps: [step('s1')] })))
-  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
+  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void act.run(store, [id]) } }))
   await page.settle(() => vi.advanceTimersByTime(400))
   await page.type('描述你想要的画面，回车生成', '江上的渡轮')
   await page.press('描述你想要的画面，回车生成', 'Enter')
@@ -942,9 +961,9 @@ it('a card’s run button agrees to no price of an edit step after one that cann
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const said = page.text().includes('US$0.08')
-  await run(store, ['n1'])
+  await act.run(store, ['n1'])
   await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: { n1: at(false) } } }))
-  await run(store, ['n1'])
+  await act.run(store, ['n1'])
   const agreed = started.mock.calls.map(([, options]) => Object.keys(options?.shown?.['n1'] ?? {}))
   expect({ said, agreed }).toEqual({ said: true, agreed: [['s1'], []] })
 })
@@ -962,7 +981,7 @@ it.each<[string, { check?: () => Promise<JobCheck>; steps?: () => Promise<StepCh
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
   const started = vi.spyOn(api, 'run').mockResolvedValue({})
   const store = caughtUp(storeWith(picture({ results: [], steps: [step('s1')] })))
-  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
+  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void act.run(store, [id]) } }))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const said = page.text().includes('US$')
@@ -978,7 +997,7 @@ it('a card with no words yet names its price, so typing them and Enter makes it 
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
   const started = vi.spyOn(api, 'run').mockResolvedValue({})
   const store = caughtUp(storeWith(picture({ recipe: { ...recipe, prompt: '' }, results: [] })))
-  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
+  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void act.run(store, [id]) } }))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const said = page.text().includes('US$0.04')
@@ -1118,7 +1137,7 @@ it.each<[string, RunState, string]>([
 it('a card’s stop is its run button, worded, in that place, which says 已停止 once the stop has ended the run', async () => {
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.9 }])
-  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => act.stopRun(store, id) } }))
   await page.settle()
   const inPlace = () => page.tagged('button').filter((b) => b.class === 'card2d-run').length
   const running = { inPlace: inPlace(), stop: page.said().filter((b) => b === '停止生成').length }
@@ -1145,8 +1164,8 @@ it('cards whose runs the person stopped one after the other each say so in their
     </>,
   )
   // As each card's stop does.
-  stopRun(store, 'n1')
-  stopRun(store, 'n2')
+  act.stopRun(store, 'n1')
+  act.stopRun(store, 'n2')
   await page.settle()
   await page.settle(() => store.set({ runs: new Map() }))
   expect(page.text().match(/已停止|已取消/g)).toEqual(['已停止', '已取消'])
@@ -1156,7 +1175,7 @@ it('a card whose run has not ended 30 s after its stop shows the run as it is fr
   vi.useFakeTimers()
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }])
-  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => act.stopRun(store, id) } }))
   await page.settle()
   await page.click('停止生成')
   await page.settle(() => vi.advanceTimersByTime(30_000))
@@ -1177,7 +1196,7 @@ it.each<[string, Partial<ImageParams>, RunState, Partial<ComponentProps<typeof P
 ])('%s, shows no control row but keeps its stop, which says 已停止 once it has ended the run', async (_, params, run, props, hovered) => {
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const store = storeWith(picture(params), [run])
-  const page = mount(card(store, { ...props, actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  const page = mount(card(store, { ...props, actions: { ...actions, cancel: (id: string) => act.stopRun(store, id) } }))
   await page.settle()
   if (hovered) await page.fire('pointerover', 'card2d-stack')
   await page.click('停止生成')
@@ -2265,6 +2284,71 @@ it.each(['full', 'compact'] as const)('a text just added at %s shows its field, 
   expect({ fields: page.tagged('textarea').length, asking: store.state.writeText }).toEqual({ fields: 1, asking: null })
 })
 
+it('a text the kernel did not make keeps its words, says why, and can be written on, asked for again or closed', async () => {
+  const store = fed()
+  const retry = vi.fn()
+  const node = { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 2', text: '雾中灯塔' } }
+  store.set({
+    added: [{ key: 'k', asks: { command: 'node.create', args: node, id: 'r' }, node, notMade: { message: '磁盘空间不足', retry } }],
+  })
+  const page = mount(
+    <TextCard store={store} id="k" rect={{ x: 0, y: 0, ...textBox('') }} tier="full" selected={false} feeds={false} dimmed={false} />,
+  )
+  await page.settle()
+  expect([page.valueOf('写下可复用的提示词'), page.text().includes('磁盘空间不足')]).toEqual(['雾中灯塔', true])
+  await page.type('写下可复用的提示词', '雾中的灯塔')
+  await page.fire('focusout', 'card2d-field')
+  expect(store.state.added[0]?.node?.params.text).toBe('雾中的灯塔')
+  await page.click('重试')
+  await page.click('关闭')
+  expect([retry.mock.calls.length, store.state.added]).toEqual([1, []])
+})
+
+it('a card whose run waits for the words of a text says 排队中, with why in the tip, over what its last run came to', async () => {
+  const store = storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }])
+  store.set({ starting: new Map([['n1', '提示词片段 1 正在保存']]) })
+  const page = mount(card(store))
+  await page.settle()
+  const badges = page.tagged('span').filter((s) => s.class?.split(' ').includes('card2d-state'))
+  expect(badges.map((b) => b['data-tip'])).toEqual(['排队中：提示词片段 1 正在保存'])
+  expect(page.text()).toContain('排队中')
+})
+
+it('a text the kernel takes long to make can be closed', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const store = fed()
+  const node = { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 2', text: '' } }
+  store.set({ added: [{ key: 'k', asks: { command: 'node.create', args: node, id: 'r' }, node }] })
+  const page = mount(
+    <TextCard store={store} id="k" rect={{ x: 0, y: 0, ...textBox('') }} tier="full" selected feeds={false} dimmed={false} />,
+  )
+  await page.settle()
+  const early = page.said().includes('关闭')
+  await page.settle(() => vi.advanceTimersByTime(300))
+  const late = page.text().includes('提示词片段 2')
+  await page.click('关闭')
+  expect([early, late, page.text()]).toEqual([false, true, ''])
+})
+
+it('what is typed on a text not made yet as someone else signs in goes with the text, unsent', async () => {
+  const store = fed()
+  const node = { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 2', text: '' } }
+  store.set({ added: [{ key: 'k', asks: { command: 'node.create', args: node, id: 'r' }, node }] })
+  let leave: () => void = () => undefined
+  vi.spyOn(store, 'beforeHandover').mockImplementation((call) => {
+    leave = call
+    return () => undefined
+  })
+  const page = mount(
+    <TextCard store={store} id="k" rect={{ x: 0, y: 0, ...textBox('') }} tier="full" selected feeds={false} dimmed={false} />,
+  )
+  await page.settle()
+  await page.type('写下可复用的提示词', '雾中灯塔')
+  await page.settle(() => leave())
+  expect(store.state.added[0]?.node?.params.text).toBe('雾中灯塔')
+})
+
 it('a text’s card grows with the lines written in it before they are sent, and only the page knows of them', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
@@ -2762,6 +2846,19 @@ it('a new picture the kernel did not make says why on its card, with 重试', as
   expect(page.text()).toContain('Failed to fetch')
   await page.click('重试')
   expect(retry).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['takes the keys back', null, true],
+  ['leaves them to another field being typed in by then', 'TEXTAREA', false],
+])('a new picture the kernel did not make %s', async (_, tagName, takes) => {
+  const store = storeWith(picture({ recipe }))
+  const page = mount(drafted(store, { making: true }))
+  await page.settle()
+  Object.assign(document, { activeElement: tagName && Object.assign(new HTMLElement(), { tagName, matches: () => false }) })
+  page.show(drafted(store, { notMade: { message: '操作未完成，请重试' } }))
+  await page.settle()
+  expect(page.focused() !== undefined).toBe(takes)
 })
 
 it('a draft card folds its submission preview inside 更多设置 without repeating unlinked prompts on the card face', async () => {

@@ -178,13 +178,13 @@ export function Clip({
 /**
  * `url`, the address of picture `asset` at some size. Another size of the same picture takes its place only once it is
  * decoded, and the size before stays shown until then: swapping at once would blank the picture while the new size
- * loads, and then decode it inside a frame.
+ * loads, and then decode it inside a frame. So does the first size that of `first`, where the page has the picture already.
  */
-export function useDecodedSrc(asset: string | undefined, url: string | undefined): string | undefined {
-  const [shown, setShown] = useState({ asset, url })
+export function useDecodedSrc(asset: string | undefined, url: string | undefined, first = url): string | undefined {
+  const [shown, setShown] = useState({ asset, url: first })
   // Another picture, such as a new result, shows at once: the veil develops it from the element as it is.
   const same = shown.asset === asset
-  if (!same) setShown({ asset, url })
+  if (!same) setShown({ asset, url: first })
   useEffect(() => {
     if (!same || !url || url === shown.url) return
     let wanted = true
@@ -199,7 +199,7 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
       wanted = false
     }
   }, [same, asset, url, shown.url])
-  return same ? shown.url : url
+  return same ? shown.url : first
 }
 
 function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {

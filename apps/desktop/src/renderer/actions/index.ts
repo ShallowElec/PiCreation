@@ -44,8 +44,8 @@ export {
 export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
-  allRects,
   applyFix,
+  askedForLess,
   cancelRuns,
   continueRuns,
   createPicture,
@@ -84,7 +84,7 @@ export {
   type RecipeEdit,
   type RunsWith,
 } from './image'
-export { importPictures, placeIncoming, replacePicture } from './incoming'
+export { giveUp, importPictures, inMemory, placeIncoming, replacePicture, seenFromKernel, type Arriving } from './incoming'
 export {
   bringProjects,
   copyImage,
@@ -98,7 +98,8 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { createNote, createText, setText, textFor } from './text'
+export { allRects, cardKey, named, withAdded, type Added } from './added'
+export { createNote, createText, dropAdded, setText, textFor, writeAdded } from './text'
 export { saveView } from './views'
 export {
   catalogOffer,

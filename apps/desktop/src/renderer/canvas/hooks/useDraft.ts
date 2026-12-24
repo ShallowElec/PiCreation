@@ -20,7 +20,6 @@ import type { Worded } from '@picreation/kernel/shared/reason'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
-import { randomId } from '../../bridge'
 import { isPaused } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
@@ -94,6 +93,19 @@ const refusals = new WeakMap<
   Worded & { start: boolean; others: act.ModelPick[]; cost: SaidCost | undefined; isCut(): boolean }
 >()
 
+/** Has draft `d` be `next` wherever it is kept, once what the kernel is asked for it changes; the page may go before the answer. */
+function keepAs(store: Store, d: act.Draft, next: act.Draft): act.Draft {
+  const { drafts, making } = store.state
+  const [answer, why] = [asking.get(d), refusals.get(d)]
+  if (why) refusals.set(next, why)
+  if (answer) {
+    asking.set(next, answer)
+    const kept = (list: readonly act.Draft[]) => list.map((other) => (other === d ? next : other))
+    store.set({ drafts: kept(drafts), making: kept(making) })
+  }
+  return next
+}
+
 /** The new picture a canvas is to go on with: the one written last of those the kernel is not asked for. */
 const unmade = ({ drafts }: Store['state']): act.Draft | null => drafts.findLast((d) => !asking.has(d)) ?? null
 
@@ -106,8 +118,8 @@ let writing: { draft(): act.Draft | null; leave(): Promise<void> } | undefined
  */
 export function keepDrafts(store: Store): () => void {
   /**
-   * The next to make: the first that is none yet, else the words no picture was begun of. It is in the list under a name
-   * as it is asked for, so that asked for again as the window closes, its answer lost, it makes no second picture.
+   * The next to make: the first that is none yet, else the words no picture was begun of. It is in the list with what is
+   * asked for it, so that asked for again as the window closes, its answer lost, it makes no second picture.
    */
   const next = (): act.Draft | undefined => {
     const {
@@ -135,9 +147,9 @@ export function keepDrafts(store: Store): () => void {
     save: async () => {
       if (writing?.draft()) await writing.leave()
       for (let d = next(); d && !writing?.draft(); d = next()) {
-        const named = d.ask ? d : { ...d, ask: randomId() }
+        let named = d
         // The canvas goes on with none that is being made.
-        const making = asking.get(d) ?? act.createPicture(store, named)
+        const making = asking.get(d) ?? act.createPicture(store, d, { asks: (ask) => (named = keepAs(store, named, { ...named, ask })) })
         asking.set(named, making)
         if (named !== d) store.set({ drafts: [named, ...store.state.drafts.filter((other) => other !== d)] })
         const id = await making
@@ -218,6 +230,11 @@ export interface DraftState {
    * the selection back from what was selected meanwhile.
    */
   setSelection(ids: ReadonlySet<string>): void
+  /**
+   * For what comes later than it is asked for, as files brought in: what selects it then, unless by then a draft has
+   * started, or something else was selected or asked for.
+   */
+  selectLater(): (ids: string[]) => void
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
   /**
@@ -313,11 +330,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   /** The names of the cards that feed the draft, to say which one was deleted. */
   const names = useRef(new Map<string, string>())
   const doc = useStore(store, (s) => s.doc)
-  const backend = useStore(store, (s) => s.backend)
   const sent = useStore(store, (s) => s.making)
   const making = useMemo(
-    () => (elsewhere ? [] : sent.filter((d) => d !== draft && !act.draftPicture({ doc, backend }, d))),
-    [sent, doc, backend, draft, elsewhere],
+    () => (elsewhere ? [] : sent.filter((d) => d !== draft && !act.draftPicture({ doc }, d))),
+    [sent, doc, draft, elsewhere],
   )
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
@@ -329,6 +345,17 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [store],
   )
+  // What the one before was writing goes with them as someone else signs in: it is not the next one's to read, or to
+  // run. First of what listens here, as the next one's own drafts are in the list by then.
+  useEffect(() => {
+    let person = personOf(store.state)
+    return store.subscribe(() => {
+      if (personOf(store.state) === person) return
+      person = personOf(store.state)
+      kept.current = ''
+      setDraft(null)
+    })
+  }, [store, setDraft])
   const free = draft === null
   // A draft that is no picture yet and shows nowhere (`unmade`) goes on here once the canvas alone shows, with no other
   // on it. In a picture opened over it, it waits: there it would take each press and Escape for its own.
@@ -410,6 +437,12 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [select],
   )
+  const selectLater = useCallback(() => {
+    const mark = ++moves.current
+    return (ids: string[]) => {
+      if (ids.length) selectUnmoved(mark, ids)
+    }
+  }, [selectUnmoved])
   const withModels = useCallback(
     async (id: string, others: act.ModelPick[], mark: number, said?: SaidCosts) => {
       const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
@@ -488,9 +521,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     async (draft: act.Draft, start: boolean, others: act.ModelPick[], cost?: SaidCost, isCut = act.watchConnection(store)) => {
       // Not the canvas's draft but one kept in the list, whose picture had been made after all.
       const listed = store.state.drafts.includes(draft)
-      const d = draft.ask ? draft : { ...draft, ask: randomId() }
-      /** What is written on where no picture is made of it. */
-      let left = d
+      /** It as it is kept. One to run is made whole: asked for less an input before, it is another. */
+      let d = start && act.askedForLess(draft) ? { ...draft, ask: undefined } : draft
+      const again = d.ask !== undefined
+      /** What is written on where no picture is made of it, unless that is `d`. */
+      let instead: act.Draft | undefined
       const several = start && others.length > 0
       const said = (id: string): SaidCosts => (cost ? { [id]: cost } : {})
       const hidden = act.hiddenWords(store.state, d)
@@ -502,14 +537,15 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, {
           whole: start,
           refused: (why) => refusals.set(d, { ...why, start, others, cost, isCut }),
+          asks: (ask) => (d = keepAs(store, d, { ...d, ask })),
         })
         if (!id) return null
         // Its answer may be that of the first time, or another person be signed in once the page has caught up, as after
         // the connection was lost.
-        if (draft.ask || several) await store.caughtUp()
-        if (draft.ask && !store.state.doc.nodes[id] && !undone(id)) {
-          left = { ...d, ask: randomId() }
-          refusals.set(left, { message: '图片已被删除，请重试', start, others, cost, isCut })
+        if (again || several) await store.caughtUp()
+        if (again && !store.state.doc.nodes[id] && !undone(id)) {
+          instead = { ...d, ask: undefined }
+          refusals.set(instead, { message: '图片已被删除，请重试', start, others, cost, isCut })
           return null
         }
         // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
@@ -538,6 +574,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const id = await made
       const settled = () => store.set({ making: store.state.making.filter((other) => other !== d) })
       if (id) void store.caughtUp().then(settled)
+      const left = instead ?? d
       const answered = asking.get(d) === made
       if (answered) asking.delete(d)
       const now = store.state
@@ -624,15 +661,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   // One the kernel had made after all, its answer lost, goes on by itself once its picture shows, as if answered.
   useEffect(() => {
-    let person = personOf(store.state)
     const hear = () => {
-      if (personOf(store.state) !== person) {
-        // What the one before was writing goes with them: it is not the next one's to read, or to run.
-        person = personOf(store.state)
-        kept.current = ''
-        setDraft(null)
-        return
-      }
       const { doc, drafts, making } = store.state
       const stands = (d: act.Draft) => act.draftPicture(store.state, d) !== undefined
       // Seen once, a picture gone again is not still being made, as one undone before the kernel answered.
@@ -641,19 +670,19 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         return
       }
       const here = draftRef.current
-      const heard = [...drafts, ...(here ? [here] : [])].find((d) => d.ask && !asking.has(d) && stands(d))
+      const heard = [...drafts, ...(here ? [here] : [])].find((d) => !asking.has(d) && stands(d))
       const retyped = heard && heard === here && (typed() ?? act.draftPrompt(doc, heard)) !== act.draftPrompt(doc, heard)
       if (heard && !retyped) {
         const why = refusals.get(heard)
         void ask(heard, why?.start ?? false, why?.others ?? [], why?.cost, why?.isCut)
-      } else if (here && act.picturesAt(doc, here).length) {
+      } else if (here && act.picturesAt(doc, draftRect(here)).length) {
         // Written otherwise since, it is another picture, beside that one.
         changeDraft((d) => ({ ...d, at: clearSpot(d.at, draftSize(d.recipe), act.allRects(store)) }))
       }
     }
     hear()
     return store.subscribe(hear)
-  }, [store, ask, changeDraft, setDraft])
+  }, [store, ask, changeDraft])
   const finishDraft = useCallback(
     (start: boolean, others?: act.ModelPick[], cost?: SaidCost) => {
       leaveField()
@@ -689,7 +718,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     return () => void (writing = undefined)
   }, [finishDraft])
   // Loaded anew by anything else, as when another window opens another project, this window keeps the draft for when the
-  // project is open in it again; one with no words and no line goes, as a press away drops it.
+  // project is open in it again, and as someone else signs in, for when the person is back; one with no words and no
+  // line goes, as a press away drops it.
   useEffect(() => {
     const keep = () => {
       if (!draftRef.current) return
@@ -702,7 +732,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     }
     window.addEventListener('pagehide', keep)
     window.addEventListener('pageshow', back)
+    const stay = store.beforeHandover(keep)
     return () => {
+      stay()
       window.removeEventListener('pagehide', keep)
       window.removeEventListener('pageshow', back)
     }
@@ -768,6 +800,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     draftRef,
     draftRun,
     setSelection: select,
+    selectLater,
     ghost: draft ? draftRect(draft) : null,
     notMade: gone
       ? { message: gone, disconnect: () => changeDraft((d) => ({ ...d, inputs: d.inputs.filter((i) => store.state.doc.nodes[i.from]) })) }
@@ -797,8 +830,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         dropStart()
         return
       }
-      await finishDraft(false)
+      const left = finishDraft(false)
+      // At once, so that neither its picture is selected once made nor what the person selects meanwhile let go.
       select(NOTHING)
+      await left
     },
     startDraft,
     finishDraft,

@@ -179,11 +179,9 @@ export function useAdding(a: Adding) {
         if (frame) setSelection(new Set([frame]))
       })
     } else if (action.do === 'text' || action.do === 'note') {
-      void (action.do === 'text' ? act.createText : act.createNote)(store, world, inView()).then((id) => {
-        if (!id) return
-        setSelection(new Set([id]))
-        store.set({ writeText: id })
-      })
+      const words = (action.do === 'text' ? act.createText : act.createNote)(store, world, inView())
+      setSelection(new Set([words]))
+      store.set({ writeText: words })
     } else if (action.do === 'import') {
       // From an empty port, what is imported feeds it, as a file dropped on the port does.
       const into = from.from === 'input' ? { node: from.node, zone: from.role } : undefined
