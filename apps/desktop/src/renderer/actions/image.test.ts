@@ -12,11 +12,12 @@ import { useDrawn, variantOf, type SaidCost, type SaidCosts } from '../canvas/pr
 import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
 import { mount } from '../fakeDom'
 import { noteSending, Store } from '../store'
-import { toast } from '../toast'
+import { dismiss, toast } from '../toast'
 import { storyOf } from '../storyboard/fakeStory'
 import { dropFiles, endsInEdit, register } from '../unsaved'
 import {
   applyFix,
+  cancelRuns,
   continueRuns,
   createPicture,
   createSweep,
@@ -33,7 +34,7 @@ import {
   type Draft,
 } from './image'
 
-vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(), dismiss: vi.fn() }))
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -275,6 +276,23 @@ it('a paid variant whose price is not in sight starts nothing but says it, and t
   expect(sent.mock.lastCall).toEqual([['v'], { prices: { v: { cost: usd(0.8) } } }])
 })
 
+it.each<[string, (key: () => Promise<unknown>, button: () => void) => void | Promise<unknown>]>([
+  ['the key and, while that is on its way, the button', (key, button) => (void key(), button())],
+  ['the key and then the button', (key, button) => key().then(button)],
+  ['the button and, while that is on its way, the key', (key, button) => (button(), void key())],
+])('a price told in a toast is paid once by %s, and the toast goes', async (_, press) => {
+  const { store, added } = paidVariants()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.8) })
+  vi.mocked(toast).mockReturnValue(7)
+  await createVariant(store, 'p')
+  const { run } = vi.mocked(toast).mock.lastCall![2]!
+  await press(() => createVariant(store, 'p'), run)
+  // A second one would come as the first did, a few promises after the press.
+  await vi.waitFor(() => expect(added).toHaveBeenCalled())
+  await new Promise((resolve) => setImmediate(resolve))
+  expect([added.mock.calls.length, vi.mocked(dismiss).mock.lastCall]).toEqual([1, [7]])
+})
+
 it('presses of 变体 while one is on its way start one card, at the one price shown', async () => {
   const { store, added } = paidVariants()
   drawing(store, saying({ cost: usd(0.8) }))
@@ -304,6 +322,42 @@ it('a run stopped says what came of it, even after the stop, and what that cost'
   store.set({ doc: { ...store.state.doc, nodes: { p: { ...node, params: { ...p, results: [...p.results, came] } } } } })
   store.set({ runs: new Map() })
   await vi.waitFor(() => expect(vi.mocked(toast).mock.calls).toEqual([['已停止，完成 1 张，花费 US$0.20']]))
+})
+
+it('stopping two says what they made till they ended, not a new run of one meanwhile, and what is still unconfirmed', async () => {
+  const { store } = paidVariants()
+  vi.spyOn(api, 'cancel').mockReset().mockResolvedValue(undefined)
+  const going = (node: string): RunState => ({ node, state: 'running', kind: 'generate', progress: 0.5 })
+  const node = store.state.doc.nodes['p']!
+  const nodes = { p: node, q: { ...node, id: 'q' } }
+  store.set({
+    doc: { ...store.state.doc, nodes },
+    runs: new Map([
+      ['p', going('p')],
+      ['q', going('q')],
+    ]),
+  })
+  /** Card `id` with one more result, `asset`, which cost 0.2. */
+  const made = (id: 'p' | 'q', asset: string) => {
+    const at = store.state.doc.nodes[id]!
+    const p = readImage(at)!
+    const came = { asset: `${asset.repeat(64)}.png`, width: 4, height: 4, made: { recipe: p.recipe!, inputs: [], seed: 1, cost: usd(0.2) } }
+    const next = { ...at, params: { ...p, results: [...p.results, came] } }
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [id]: next } } })
+  }
+  await cancelRuns(store, [going('p'), going('q')])
+  made('p', 'c')
+  store.set({ runs: new Map([['q', going('q')]]) })
+  // Run again, and done, before the other has stopped.
+  store.set({
+    runs: new Map([
+      ['p', going('p')],
+      ['q', going('q')],
+    ]),
+  })
+  made('p', 'd')
+  store.set({ openRequests: [{ id: 'r', title: '生成', node: 'q', at: 1, status: 'stopped' }], runs: new Map() })
+  expect(vi.mocked(toast).mock.calls).toEqual([['已停止，完成 1 张，花费 US$0.20，另有任务可能仍会计费']])
 })
 
 it('a run of several pictures carries what the button says of each, of those it names a price of', async () => {

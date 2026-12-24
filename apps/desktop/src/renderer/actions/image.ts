@@ -33,6 +33,7 @@ import {
   videoOf,
   type ImageParams,
   type Recipe,
+  type Result,
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
@@ -59,7 +60,7 @@ import { variantCost } from '../canvas/hooks/useCheck'
 import { offerOf } from '../canvas/stepState'
 import { cardsSaved, savedDoc } from '../film/project'
 import type { State, Store } from '../store'
-import { toast } from '../toast'
+import { dismiss, toast } from '../toast'
 import { leftFiles, LONGEST, lostMasks, lostSoFar, saveAll } from '../unsaved'
 import { allRects, awaitedBy } from './added'
 import { allSaved, createdId, failed, send, setRecipe, setRecipes, tell, written } from './commands'
@@ -385,6 +386,9 @@ export function hearDrafts(store: Store): void {
 /** The pictures a variant of which is on its way: another press meanwhile, as of its key, was shown no other price. */
 const varying = new Set<string>()
 
+/** The toast that offers each picture's variant at a price (`showPrice`), which one press pays, by its button or the key. */
+const offers = new Map<string, number>()
+
 /**
  * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it, at what 变体 says
  * that costs (`variantOf`). Where it may cost money and no price of it is in sight, as in the 3D view or on a card out of
@@ -392,9 +396,16 @@ const varying = new Set<string>()
  * they join the original's. The budget weighs it before it is added: declined, it is not.
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
+  return pressVariant(store, id, drawnCost(store, variantOf(id)))
+}
+
+/** `createVariant` at what `said` is all it was shown to cost. */
+async function pressVariant(store: Store, id: string, said: SaidCost | undefined): Promise<string | null> {
   if (varying.has(id)) return null
-  const said = drawnCost(store, variantOf(id))
   const recipe = readImage(store.state.doc.nodes[id])?.recipe
+  const offer = offers.get(id)
+  if (offer !== undefined) dismiss(offer)
+  offers.delete(id)
   varying.add(id)
   try {
     if (!said && recipe && mayCharge(store.state.backend, recipe.model) && (await showPrice(store, id, recipe))) return null
@@ -415,8 +426,13 @@ async function showPrice(store: Store, id: string, recipe: Recipe): Promise<bool
     const cost = variantCost(recipe, [{ result }], store.state.backend)
     if (!cost) return false
     const hide = showing(store, { [variantOf(id)]: cost.said })
-    const press = { label: '生成', run: () => (hide(), void vary(store, id, cost.said.price)), lapse: hide }
-    toast(`变体：${amounts(cost.costs, cost.unpriced)}，再按一次生成`, PRICE_SHOWS_MS, press)
+    const taken = () => {
+      hide()
+      if (offers.get(id) === shown) void pressVariant(store, id, cost.said)
+    }
+    const press = { label: '生成', run: taken, lapse: hide }
+    const shown = toast(`变体：${amounts(cost.costs, cost.unpriced)}，再按一次生成`, PRICE_SHOWS_MS, press)
+    offers.set(id, shown)
   } catch (error) {
     failed(error)
   }
@@ -782,20 +798,27 @@ const STOP_ENDS_MS = 30_000
  * is, and has `over` hear whether they did in time.
  */
 function cameSince(store: Store, ids: readonly string[]) {
-  const results = () => ids.flatMap((id) => readImage(store.state.doc.nodes[id])?.results ?? [])
-  const before = new Set(results().map((r) => r.asset))
+  const results = (id: string) => readImage(store.state.doc.nodes[id])?.results ?? []
+  const before = new Set(ids.flatMap(results).map((r) => r.asset))
+  /** What each had once its run ended: run again while another still stops, what it makes then is none of the stopped. */
+  const ended = new Map<string, Result[]>()
   const say = () => {
-    const came = results().filter((r) => !before.has(r.asset))
+    const came = [...ended.values()].flat().filter((r) => !before.has(r.asset))
     if (!came.length) return
     const videos = came.filter((r) => r.kind === 'video').length
     const unit = !videos ? '张' : videos === came.length ? '段' : '项'
     const cost = amounts(sumCosts(came.flatMap((r) => r.made?.cost ?? [])), false)
-    toast(`已停止，完成 ${came.length} ${unit}${cost && `，花费 ${cost}`}`)
+    const isOpen = store.state.openRequests.some(
+      ({ node, status }) => node !== undefined && ids.includes(node) && (status === 'cancelling' || status === 'stopped'),
+    )
+    toast(`已停止，完成 ${came.length} ${unit}${cost && `，花费 ${cost}`}${isOpen ? '，另有任务可能仍会计费' : ''}`)
   }
   return {
     tell(over: (inTime: boolean) => void): void {
       const look = () => {
-        if (ids.some((id) => ['running', 'queued'].includes(store.state.runs.get(id)?.state ?? ''))) return
+        for (const id of ids)
+          if (!ended.has(id) && !['running', 'queued'].includes(store.state.runs.get(id)?.state ?? '')) ended.set(id, results(id))
+        if (ended.size < new Set(ids).size) return
         off()
         clearTimeout(deadline)
         say()
