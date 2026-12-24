@@ -1315,7 +1315,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
-  principals.onRevoke((id) => mcp.revoke(id))
+  principals.onRevoke((id) => {
+    mcp.revoke(id)
+    live.gone(`external:${id}`)
+  })
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
   // Remote access stays on the port the owner set; share links have no port to set, so they move off a taken one.

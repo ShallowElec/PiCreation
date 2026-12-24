@@ -146,7 +146,7 @@ export class Dispatcher {
     // A person who stops the agent ends the call as its own client's going away does.
     const heard = live ? { ...caller, signal: AbortSignal.any([caller.signal, live.signal(caller, session)]) } : caller
     const { record, ended } = this.#recorded(activity, session, name, rawArgs, heard)
-    const stopped = live?.isStopped(caller, name) ?? false
+    const stopped = live?.refuses(caller, name) ?? false
     const def = this.#options.registry.get(name)
     const over = stopped ? undefined : live?.began(caller, session!, record, def?.title ?? '未知工具', def?.does)
     let failure: unknown

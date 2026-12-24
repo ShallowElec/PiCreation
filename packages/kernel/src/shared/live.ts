@@ -28,6 +28,8 @@ export interface AgentStopped {
   downloads: number
   /** Pictures it had made. */
   kept: number
+  /** It asked to begin a new task since, which waits for 继续. */
+  wants?: true
 }
 
 export interface AgentAtWork {

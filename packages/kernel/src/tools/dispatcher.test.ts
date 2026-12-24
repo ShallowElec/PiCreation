@@ -299,11 +299,13 @@ describe('Dispatcher', () => {
     const call = (name: string) => dispatcher.call(name, {}, codex, { audience: 'mcp', tier: 'run' })
     const waiting = call('wait')
     live.stop('external:codex')
-    expect(await waiting).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了这个任务') })
+    expect(await waiting).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
     ran.length = 0
-    expect(await call('look')).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了这个任务') })
+    expect(await call('look')).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
     expect(ran).toEqual([])
-    expect(session.activity!.list(1).entries[0]).toMatchObject({ outcome: 'refused', reason: '用户停止了这个任务' })
+    expect(session.activity!.list(1).entries[0]).toMatchObject({ outcome: 'refused', reason: '用户停止了这个 Agent' })
+    live.resume('external:codex')
+    expect(await call('look')).not.toHaveProperty('isError')
   })
 
   it.each<[string, string, unknown, AskAnswer['action'], object]>([

@@ -170,6 +170,28 @@ describe('SpendGate', () => {
     expect({ ordered, asked }).toEqual({ ordered: ['a'], asked: [] })
   })
 
+  const done = { count: 0 }
+  it.each<[string, SpendRequest | OutsideSpend]>([
+    ['a generation', agent(['a'])],
+    ['edit steps', { ...agent(['a']), kind: 'steps' }],
+    ['what a plugin spends', outside('agent:built-in', 1, [], done)],
+  ])('begins nothing of %s stopped while it is priced, nor of one waiting behind it', async (_, request) => {
+    const { session, queued } = project()
+    const priced = Promise.withResolvers<void>()
+    const late = async () => (await priced.promise, { cost: [yuan(1)], unpriced: [] })
+    const { spend } = gate({ ...session, estimate: late }, null)
+    const stop = new AbortController()
+    const { signal } = stop
+    const held = request.kind === 'spend' ? { ...request, estimate: async () => (await late()).cost } : request
+    const runs = [held, held].map((r) => spend.run({ ...r, signal }, allowance(5)))
+    const ended = Promise.allSettled(runs)
+    await Promise.resolve()
+    stop.abort(new Error('stopped'))
+    priced.resolve()
+    expect((await ended).map((r) => r.status)).toEqual(['rejected', 'rejected'])
+    expect({ queued, done: done.count }).toEqual({ queued: [], done: 0 })
+  })
+
   it.each([
     ['a picture not under way', user(['a']), [], [yuan(1)]],
     ['nothing for a picture already queued or running', user(['a', 'b']), ['b'], [yuan(1)]],

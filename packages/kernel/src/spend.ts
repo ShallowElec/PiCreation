@@ -492,6 +492,8 @@ export class SpendGate {
     this.#meanwhile.add(made)
     let outside: Promise<void> | undefined
     const start = (adds: Cost[], { each, jobs, waiting, agreed }: Priced) => {
+      // Stopped while it was priced, waited for its turn or was asked about, it orders nothing: this is the last step before.
+      request.signal?.throwIfAborted()
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       const more = isPerson(actor) ? undefined : { whole: allowance !== undefined && !agreed, weigh }

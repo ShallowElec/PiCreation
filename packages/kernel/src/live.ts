@@ -20,9 +20,10 @@ export const OVER_MS = 10 * 60_000
 export const TELL_MS = 100
 
 /** Why a call of a stopped agent is refused, in words for the person. */
-export const STOPPED_BY_PERSON = '用户停止了这个任务'
+export const STOPPED_BY_PERSON = '用户停止了这个 Agent'
 /** What the agent is told then, in the person's words too, as it may quote them. */
-export const STOPPED = `${STOPPED_BY_PERSON}。The person stopped this task: do not go on with it, and do not call again for it. They can let you go on in PiCreation (继续); only for something new they ask of you, call start_task first.`
+export const STOPPED =
+  '用户停止了你在这里的工作，等用户点「继续」。The person stopped your work in PiCreation: every call you make is refused, start_task as well, until they press 继续 there. Tell them so, and call nothing until they say you may go on.'
 
 /** Who calls, as far as it matters here. */
 export interface LiveCaller {
@@ -37,16 +38,22 @@ export interface LiveCaller {
 interface CalledOff {
   node: string
   requests: string[]
+  /** Counted as submitted once: that stays so when the person takes its request off the list. */
+  submitted?: true
 }
 
 interface Stop {
   at: number
+  caller: LiveCaller
+  /** The project it was stopped in, whose requests say what became of `runs`, until another is open. */
+  session?: Session
+  /** What it came to, as last counted. */
+  counts?: AgentStopped
   runs: CalledOff[]
   downloads: number
   kept: number
-  /** Whatever it calls is refused, but for a new task; once it began one, only what is of these tasks. */
-  all: boolean
-  turns: Set<string>
+  /** It called `start_task` since, which was refused as well. */
+  wants?: true
 }
 
 interface Work {
@@ -56,8 +63,6 @@ interface Work {
   since: number
   /** When it last did anything. */
   last: number
-  /** The turns and tasks it has called in. */
-  turns: Set<string>
   /** The pictures it had made before this task (`Session.generated`). */
   before: number
   task?: string
@@ -77,16 +82,18 @@ interface Work {
  * for a run since, have it: a request that is gone and was not charged was called off in time. The rest is told as given.
  */
 export function stoppedOf(
-  runs: readonly CalledOff[],
+  runs: CalledOff[],
   requests: readonly Pick<PaidRequest, 'id' | 'status' | 'charged'>[],
   charged: (node: string) => boolean,
   { downloads, kept }: Pick<AgentStopped, 'downloads' | 'kept'>,
 ): AgentStopped {
   const by = new Map(requests.map((r) => [r.id, r]))
   const counts = { cancelled: 0, submitted: 0, unsure: 0, downloads, kept }
-  for (const { node, requests: ids } of runs) {
+  for (const run of runs) {
+    const { node, requests: ids } = run
     const open = ids.flatMap((id) => by.get(id) ?? [])
-    if (charged(node) || open.some((r) => r.charged || r.status === 'lost' || r.status === 'stopped')) counts.submitted += 1
+    if (charged(node) || open.some((r) => r.charged || r.status === 'lost' || r.status === 'stopped')) run.submitted = true
+    if (run.submitted) counts.submitted += 1
     else if (open.some((r) => ['sending', 'sent', 'cancelling', 'unknown'].includes(r.status))) counts.unsure += 1
     else counts.cancelled += 1
   }
@@ -115,7 +122,7 @@ export class Live {
   readonly #open: () => Session | null
   readonly #downloads: LiveDownloads
   readonly #works = new Map<string, Work>()
-  /** The stops still held, which outlast their agent's being listed, by who it is. */
+  /** The external agents a person stopped, by who each is: in whatever project is open, until they let it go on. */
   readonly #stops = new Map<string, Stop>()
   readonly #heard = new WeakSet<Session>()
   #telling: NodeJS.Timeout | undefined
@@ -147,10 +154,13 @@ export class Live {
     return this.#workOf(caller, session).halt.signal
   }
 
-  /** Whether a person stopped what `caller` is at, so its call `name` is refused; one that begins a new task goes through. */
-  isStopped({ actor, turn }: LiveCaller, name: string): boolean {
+  /** Whether a person stopped `caller`, so its call `name` is refused; the pages then have its 继续 to press. */
+  refuses({ actor }: LiveCaller, name: string): boolean {
     const stop = this.#stops.get(actor)
-    return !!stop && name !== 'start_task' && (stop.all || (turn !== undefined && stop.turns.has(turn)))
+    if (!stop) return false
+    if (name === 'start_task') stop.wants = true
+    this.#tell()
+    return true
   }
 
   /** `caller` calls a tool that does `does`; answers what hears that the call ended. */
@@ -171,7 +181,7 @@ export class Live {
       work.last = Date.now()
       if (work.step?.id === record.id) work.step.over = true
       // What the call still started while it was being stopped is called off too.
-      if (work.stop?.all) this.#callOff(work, work.stop)
+      if (work.stop) this.#callOff(work, work.stop)
       this.#tell()
     }
   }
@@ -183,30 +193,21 @@ export class Live {
     for (const id of ids) work?.downloads.add(id)
   }
 
-  /** A new task of `actor` begins, so what it calls next is no longer of the one a person stopped. */
+  /** A new task of `actor` begins, which has its own time, cost and pictures. */
   taskBegan(actor: Actor, title: string): void {
-    const stop = this.#stops.get(actor)
     const work = this.#works.get(actor)
-    if (stop) stop.all = false
     if (!work) return
-    // A task has its own time, cost and pictures.
     Object.assign(work, { task: title, since: Date.now(), before: work.session.generated(actor) })
-    delete work.stop
     this.#tell()
   }
 
   /** Stops agent `id`: what it does is aborted, its runs that are not over are called off, and what it calls next is refused. */
   stop(id: string): void {
     const work = this.#mine(id)
+    // From another page, or by a second press: what the first came to stays told.
+    if (work.stop) return
     const { session, caller } = work
-    const stop: Stop = {
-      at: Date.now(),
-      runs: [],
-      downloads: 0,
-      kept: session.generated(id) - work.before,
-      all: true,
-      turns: new Set([...(this.#stops.get(caller.actor)?.turns ?? []), ...work.turns]),
-    }
+    const stop: Stop = { at: Date.now(), caller, session, runs: [], downloads: 0, kept: session.generated(id) - work.before }
     work.stop = stop
     work.last = stop.at
     // A turn of the built-in agent is over once stopped, so there is nothing of it to refuse later.
@@ -222,8 +223,9 @@ export class Live {
   #callOff(work: Work, stop: Stop): void {
     const { session } = work
     const nodes = this.#runsOf(work)
-    const paid = session.paidRequests()
-    stop.runs.push(...nodes.map((node) => ({ node, requests: paid.flatMap((r) => (r.node === node && !r.charged ? [r.id] : [])) })))
+    // Not one a run before it left open, which no run waits for.
+    const out = session.paidRequests().filter((r) => !r.charged && ['sending', 'sent', 'cancelling'].includes(r.status))
+    stop.runs.push(...nodes.map((node) => ({ node, requests: out.flatMap((r) => (r.node === node ? [r.id] : [])) })))
     for (const node of nodes) session.runs.cancel(node)
     for (const id of this.#downloadsOf(work)) {
       // The files of one model are one download, so the first of them called off takes the rest along.
@@ -234,25 +236,33 @@ export class Live {
     work.downloads.clear()
   }
 
-  /** Lets agent `id` go on that was stopped. */
+  /** Lets agent `id` go on that was stopped, whichever project it was stopped in. */
   resume(id: string): void {
-    const work = this.#mine(id)
-    this.#stops.delete(work.caller.actor)
-    delete work.stop
-    work.last = Date.now()
+    if (!this.#stops.delete(id as Actor)) throw new KernelError('not-found', '这个 Agent 没有被停止')
+    const work = this.#works.get(id)
+    if (work) {
+      delete work.stop
+      work.last = Date.now()
+    }
     this.#tell()
   }
 
-  /** The person whose agent `id` is, for whoever wants to stop it. */
-  ownerOf(id: string): string | undefined {
-    return this.#mine(id).caller.account
+  /** Forgets that `actor` was stopped, whose token is no more. */
+  gone(actor: Actor): void {
+    if (this.#stops.delete(actor) && this.#works.delete(actor)) this.#tell()
   }
 
-  /** The agents at work in the open project: those that wait for an answer first, then those with something under way, each the one begun last. */
+  /** The person whose agent `id` is, for whoever wants to stop it or let it go on. */
+  ownerOf(id: string): string | undefined {
+    return (this.#stops.get(id) ?? this.#mine(id)).caller.account
+  }
+
+  /** The agents at work in the open project and those stopped: those that wait for an answer first, then those with something under way, each the one begun last. */
   list(): AgentAtWork[] {
     const session = this.#open()
     const now = Date.now()
     for (const [id, work] of this.#works) if (work.session !== session || this.#isOver(work, now)) this.#works.delete(id)
+    if (session) for (const [actor, stop] of this.#stops) if (!this.#works.has(actor)) this.#workOf(stop.caller, session)
     return [...this.#works.values()]
       .sort((a, b) => b.since - a.since)
       .map((work) => this.#viewOf(work, now))
@@ -277,7 +287,6 @@ export class Live {
     const had = this.#works.get(id)
     if (had && had.session === session && !this.#isOver(had, now)) {
       had.caller = { ...had.caller, ...caller }
-      if (turn !== undefined) had.turns.add(turn)
       had.last = now
       return had
     }
@@ -288,12 +297,11 @@ export class Live {
       session,
       since: now,
       last: now,
-      turns: new Set(turn === undefined ? [] : [turn]),
       before: session.generated(id),
       downloads: new Set(),
       calls: new Map(),
       halt: new AbortController(),
-      ...(stop?.all ? { stop } : {}),
+      ...(stop ? { stop } : {}),
     }
     this.#works.set(id, work)
     if (!this.#heard.has(session)) {
@@ -334,8 +342,20 @@ export class Live {
 
   #isOver(work: Work, now: number): boolean {
     if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
-    if (!isBuiltin(work.caller.actor)) return now - work.last >= OVER_MS
+    if (!isBuiltin(work.caller.actor)) return !work.stop && now - work.last >= OVER_MS
     return !work.stop || now - work.stop.at >= SILENT_MS
+  }
+
+  /** What `stop` came to by now, as far as `session` can say; once another project is open, as it was last told. */
+  #countsOf(stop: Stop, session: Session): AgentStopped {
+    // A closed project is not held in memory for its counts.
+    if (stop.session !== session) delete stop.session
+    if (stop.session || !stop.counts) {
+      const chargedSince = (node: string) =>
+        session.ledger.runs().some((e) => e.at >= stop.at && !!e.targets?.includes(node) && e.cost.some((c) => c.amount > 0))
+      stop.counts = stoppedOf(stop.runs, session.paidRequests(), chargedSince, stop)
+    }
+    return { ...stop.counts, ...(stop.wants ? { wants: true } : {}) }
   }
 
   #viewOf(work: Work, now: number): AgentAtWork {
@@ -358,8 +378,6 @@ export class Live {
         : !calls.size && downloads.length
           ? { id: 'downloads', title: '正在下载模型', at: 'models' }
           : undefined
-    const chargedSince = (node: string) =>
-      session.ledger.runs().some((e) => e.at >= (stop?.at ?? 0) && !!e.targets?.includes(node) && e.cost.some((c) => c.amount > 0))
     return {
       id,
       actor: caller.actor,
@@ -372,7 +390,7 @@ export class Live {
       ...(waiting === undefined ? {} : { waiting }),
       ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: true } : {}),
       spent: builtin ? session.ledger.turn(id).total : session.ledger.spent(caller.actor, work.since),
-      ...(stop ? { stopped: stoppedOf(stop.runs, session.paidRequests(), chargedSince, stop) } : {}),
+      ...(stop ? { stopped: this.#countsOf(stop, session) } : {}),
     }
   }
 
