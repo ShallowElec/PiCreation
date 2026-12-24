@@ -83,6 +83,30 @@ const CHECK_AFTER_MS = 400
 const CHECK_AGAIN_MAX_MS = 15_000
 
 /**
+ * Asks `ask` once nothing has changed for a while and hands its answers to `tell`, again, after a wait that doubles each
+ * time, while one of them could not be had: a plugin that restarts or a lost connection comes back, and no change of the
+ * picture would ask again. Returns what calls it off.
+ */
+function untilAnswered(ask: () => Promise<JobCheck>[], tell: (answers: PromiseSettledResult<JobCheck>[]) => void): () => void {
+  let live = true
+  let timer: ReturnType<typeof setTimeout>
+  const askAfter = (ms: number) => {
+    timer = setTimeout(() => {
+      void Promise.allSettled(ask()).then((answers) => {
+        if (!live) return
+        tell(answers)
+        if (answers.some((a) => a.status === 'rejected')) askAfter(Math.min(ms * 2, CHECK_AGAIN_MAX_MS))
+      })
+    }, ms)
+  }
+  askAfter(CHECK_AFTER_MS)
+  return () => {
+    live = false
+    clearTimeout(timer)
+  }
+}
+
+/**
  * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it
  * would not run, or about how long it would take and what it would cost, whether or not it has its words yet.
  */
@@ -108,11 +132,10 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const [result, setResult] = useState<{ key: string; checks: ModelCheck[] } | null>(null)
   useEffect(() => {
     if (!key || !recipe) return
-    let live = true
-    const timer = setTimeout(() => {
-      const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
-      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))).then((settled) => {
-        if (!live) return
+    const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
+    return untilAnswered(
+      () => picks.map((pick, i) => api.check(id, i ? fitChange(recipe, pick, backend) : undefined)),
+      (settled) => {
         const checks = settled.map((s, i): ModelCheck => {
           const pick = picks[i]!
           const model = modelName(backend, library, { ...pick, refs: recipe.refs })
@@ -123,12 +146,8 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
           return { pick, model, result: { ok: false, ...why }, unavailable: true }
         })
         setResult({ key, checks })
-      })
-    }, CHECK_AFTER_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
+      },
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key, id])
   return result?.key === key ? result.checks : null
@@ -201,24 +220,14 @@ export function useNewCost(
   const asks = paid.includes(true)
   useEffect(() => {
     if (!asks) return
-    let live = true
-    let timer: ReturnType<typeof setTimeout>
-    const askAfter = (ms: number) => {
-      timer = setTimeout(() => {
-        const checks = recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true })))
-        Promise.all(checks).then(
-          (answers) => live && setResult({ key, checks: answers }),
-          // A plugin that restarts or a lost connection comes back, and no change of the picture would ask again. Without
-          // a price it is not made, and its run says what is wrong there.
-          () => live && askAfter(Math.min(ms * 2, CHECK_AGAIN_MAX_MS)),
-        )
-      }, ms)
-    }
-    askAfter(CHECK_AFTER_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
+    return untilAnswered(
+      () => recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true }))),
+      (settled) => {
+        const checks = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
+        // Without all of them there is no price, so it is not made, and its run says what is wrong there.
+        if (checks.length === settled.length) setResult({ key, checks })
+      },
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key, asks])
   const checks = asks ? (result?.key === key ? result.checks : null) : recipes.map(() => ({ ok: true }))
@@ -329,40 +338,43 @@ const NO_STEPS: StepsEstimate = { costs: [], places: {} }
  * after it (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel runs and weighs
  * them, and that step, where the run stops. They are checked from the picture the run makes; none while no step is on.
  * A check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong. Null until they are
- * checked as they are now.
+ * checked as they are now; what they said before the picture got its first words stays until they say it again, unless
+ * one of them could not run, as it may have needed those.
  */
 export function useStepsCost(store: Store, id: string): StepsEstimate | null {
   const kinds = useEditSteps(store)
   const key = useStore(store, (s) => stepsCostKey(s, id))
-  const [result, setResult] = useState<{ key: string; estimate: StepsEstimate } | null>(null)
+  const worded = useStore(store, ({ doc }) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return !!recipe && !!runRecipe(doc, id, recipe).prompt.trim()
+  })
+  const [result, setResult] = useState<{ key: string; worded: boolean; estimate: StepsEstimate } | null>(null)
   useEffect(() => {
     if (key === null) return
     let live = true
     const timer = setTimeout(() => {
       void stepsCost(store, id, kinds).then(
-        (estimate) => live && setResult({ key, estimate }),
-        () => live && setResult({ key, estimate: NO_STEPS }),
+        (estimate) => live && setResult({ key, worded, estimate }),
+        () => live && setResult({ key, worded, estimate: NO_STEPS }),
       )
     }, CHECK_AFTER_MS)
     return () => {
       live = false
       clearTimeout(timer)
     }
-  }, [store, id, key, kinds])
+  }, [store, id, key, worded, kinds])
   if (key === null) return NO_STEPS
-  return result?.key === key ? result.estimate : null
+  return result?.key === key && (result.worded === worded || !result.estimate.stop) ? result.estimate : null
 }
 
 /**
- * What `stepsCost` of picture `id` is worked out from, which changes as it does; null while no step is on. Whether the
- * run makes the picture it has again counts too (`remakesSame`), and of its words only whether it has any, which a step
- * may need (`butWords`).
+ * What `stepsCost` of picture `id` is worked out from but its words (`butWords`), which changes as it does; null while no
+ * step is on. Whether the run makes the picture it has again counts too (`remakesSame`).
  */
 function stepsCostKey(s: Store['state'], id: string): string | null {
   const p = readImage(s.doc.nodes[id])
   if (!p?.steps.some((step) => step.on)) return null
-  const words = !!p.recipe?.prompt.trim()
-  return `${remakesSame(s.doc, id)} ${words}\n${stepChecksKey({ ...p, recipe: p.recipe && butWords(p.recipe) }, s)}`
+  return `${remakesSame(s.doc, id)}\n${stepChecksKey({ ...p, recipe: p.recipe && butWords(p.recipe) }, s)}`
 }
 
 /**

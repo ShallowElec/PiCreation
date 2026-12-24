@@ -1065,6 +1065,26 @@ it('a new picture’s run button names its price once a check that failed can be
   expect({ calls, said, after: asked.mock.calls.length }).toEqual({ calls: [1, 2, 3, 3], said: true, after: 4 })
 })
 
+it('a new picture compared with another model names no price while only one of the two could be checked', async () => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const { backend } = store.state
+  store.set({ backend: { ...backend, models: backend.models.flatMap((m) => [m, { ...m, id: 'other', name: 'other' }]) } })
+  const asks = async (r: Recipe) => {
+    if (r.model === 'other') throw new Error('fetch failed')
+    return { ok: true, cost: { amount: 0.23, currency: 'USD' } }
+  }
+  const asked = vi.spyOn(api, 'checkNew').mockImplementation(asks as typeof api.checkNew)
+  const recipe = { ...act.newRecipe(store, '猫'), ...large, count: 1 }
+  const { page } = drafting(store, { recipe, also: [{ model: 'other', tier: 'high' }] })
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const half = page.text().includes('US$')
+  asked.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await page.settle(() => vi.advanceTimersByTime(800))
+  vi.useRealTimers()
+  expect([half, page.text().includes('US$0.46')]).toEqual([false, true])
+})
+
 it('a new picture on this computer is ready to press at once, no price asked for', async () => {
   const store = firstRun()
   store.set({ backend: reported(true) })

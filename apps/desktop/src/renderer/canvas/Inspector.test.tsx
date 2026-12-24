@@ -2171,9 +2171,9 @@ it('参数网格 on a platform’s model offers only what the model takes, 种�
 })
 
 it.each([
-  ['none, is held back, as each cell would be refused', '', true],
-  ['some, is made', '渡轮', false],
-])('the grid of a picture whose words are %s', async (_, prompt, held) => {
+  ['with no words is held back for that, not as one that lacks a file', '', { says: true, held: true }],
+  ['with words is made', '渡轮', { says: false, held: false }],
+])('the grid of a picture %s', async (_, prompt, expected) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const recipe = made({ prompt })
   const page = mount(
@@ -2181,7 +2181,8 @@ it.each([
   )
   await page.settle()
   await page.type('横轴的值', '3, 5')
-  expect([page.text().includes('无法生成'), 'disabled' in (gridButton(page) ?? {})]).toEqual([held, held])
+  const [text, held] = [page.text(), 'disabled' in (gridButton(page) ?? {})]
+  expect({ says: text.includes('还没有提示词'), held, lacks: /缺 \d 项|无法生成/.test(text) }).toEqual({ ...expected, lacks: false })
 })
 
 it('a sweep of a video counts its cells in 段', async () => {

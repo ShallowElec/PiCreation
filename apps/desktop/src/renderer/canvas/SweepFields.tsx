@@ -394,16 +394,17 @@ export function SweepFields({
   const plugins = useStore(store, (s) => s.plugins)
   const envs = useStore(store, (s) => s.envs)
   const principal = useStore(store, (s) => s.principal)
-  const silent = useStore(store, (s) => wordsBlocker(s.doc, id, s.backend))
   // What keeps a cell from running here, as a card says it, which the grid then adds without starting.
   const stop = (r: Recipe) => {
     const why = recipeStop({ backend, models: library, plugins, envs, principal }, r)
-    return why === 'lacking' ? '缺少的模型和插件' : (why?.reason ?? silent)
+    return why === 'lacking' ? '缺少的模型和插件' : (why?.reason ?? null)
   }
   const rate = useServerRate(store, 'cells' in plan ? fitting(plan.cells).map((c) => c.recipe.model) : [])
+  // The picture's own lack, not a model's: with no words none of its cells would be made.
+  const wordless = useStore(store, (s) => wordsBlocker(s.doc, id, s.backend))
   const status =
     'cells' in plan
-      ? summary(plan, recipe, { backend, rate }, checks, stop, (r) => modelName(backend, library.models, r))
+      ? summary(plan, recipe, { backend, rate, wordless }, checks, stop, (r) => modelName(backend, library.models, r))
       : // An axis waiting for its values is not a mistake: its empty field already hints what goes there.
         { facts: [], prices: [], lacks: null, unsupported: null, notes: 'refused' in plan ? plan.refused : '', bad: 'refused' in plan }
   return (
@@ -499,7 +500,7 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
 function summary(
   { cells, skipped }: { cells: Cell[]; skipped: string[] },
   recipe: Recipe,
-  { backend, rate }: { backend: BackendInfo; rate: Cost | null },
+  { backend, rate, wordless }: { backend: BackendInfo; rate: Cost | null; wordless: string | null },
   checks: ModelCheck[] | null,
   stop: (r: Recipe) => string | null,
   nameOf: (r: Recipe) => string,
@@ -543,6 +544,7 @@ function summary(
     ...(rate ? [{ text: `${money(rate)}/显卡小时` }] : []),
   ]
   const notes = [
+    wordless,
     out.length ? `${outNames.map((name) => `「${name}」`).join('')}的 ${out.length * count} ${unit}无法生成` : '',
     skipped.length ? `跳过 ${skipped.join('；')}` : '',
   ]
@@ -554,6 +556,6 @@ function summary(
     lacks: lacks.size ? { count: lacks.size, tip: [...lacks].map(([name, why]) => `${name}：${why}`).join('\n') } : null,
     unsupported: unfit.length ? unfit.join('；') : null,
     notes,
-    bad: out.length === cells.length,
+    bad: wordless !== null || out.length === cells.length,
   }
 }

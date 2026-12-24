@@ -2,6 +2,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, OUT, PROMPT, readImage } from '@picreation/kernel/shared/image'
 import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -176,6 +177,29 @@ it.each<[string, (store: Store) => void, (store: Store) => void]>([
   expect(shown.text()).toBe('0.3')
 })
 
+it('a card’s check that could not be made is asked again, less often each time, until it answers', async () => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'cloud' }))
+  const check = vi.spyOn(api, 'check').mockRejectedValue(new Error('fetch failed'))
+  const Said = () => {
+    const [own] = useCheck(store, 'p', []) ?? []
+    return <p>{own?.unavailable ? '未能预检' : own?.result.cost?.amount}</p>
+  }
+  const shown = mount(<Said />)
+  const said: [string, number][] = []
+  for (const ms of [400, 800, 1600, 1600]) {
+    await shown.settle(() => vi.advanceTimersByTime(ms))
+    said.push([shown.text(), check.mock.calls.length])
+  }
+  check.mockResolvedValue({ ok: true, cost: { amount: 0.3, currency: 'CNY' } })
+  for (const ms of [1600, 60_000]) {
+    await shown.settle(() => vi.advanceTimersByTime(ms))
+    said.push([shown.text(), check.mock.calls.length])
+  }
+  const failed = (times: number) => ['未能预检', times]
+  expect(said).toEqual([failed(1), failed(2), failed(3), failed(3), ['0.3', 4], ['0.3', 4]])
+})
+
 const made = { asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }
 it.each<[string, (store: Store) => void, (store: Store) => void]>([
   ['a picture that feeds it is made', (s) => fed(s, {}, source([]), 'reference'), (s) => fed(s, {}, source([made]), 'reference')],
@@ -212,20 +236,28 @@ function withStep() {
   return { store, Said }
 }
 
-it.each([
-  ['stays there as its words change', '渡轮', '江上的渡轮', ['1', '1']],
-  ['is asked again as it gets its first, which a step may need', '', '渡轮', ['', '2']],
-])('what the edit steps after a picture cost %s', async (_, before, after, says) => {
+const costing = (amount: number): StepCheck => ({ id: 's', costs: [{ amount, currency: 'CNY' }] })
+const needsWords: StepCheck = { id: 's', costs: [], blocker: '原图没有提示词' }
+const own = (store: Store, prompt: string) => fed(store, { prompt })
+const byText = (store: Store, words: string) => fed(store, { prompt: '' }, text(words))
+it.each<[string, typeof own, [string, string], StepCheck, string[]]>([
+  ['stays as its words change', own, ['渡轮', '江上的渡轮'], costing(1), ['1', '1']],
+  ['stays as it gets its first words, until it is told again', own, ['', '渡轮'], costing(1), ['1', '2']],
+  ['is not known as it gets the words a step needs, until it is told', own, ['', '渡轮'], needsWords, ['未知', '2']],
+  ['is not known as a text gets those', byText, ['', '渡轮'], needsWords, ['未知', '2']],
+])('what the edit steps after a picture cost %s', async (_, say, [before, after], first, says) => {
   vi.useFakeTimers()
   const { store } = withStep()
-  fed(store, { prompt: before })
-  const costs = (amount: number) => [{ id: 's', costs: [{ amount, currency: 'CNY' }] }]
-  const check = vi.spyOn(api, 'checkSteps').mockResolvedValue(costs(1))
-  const Price = () => <p>{useStepsCost(store, 'p')?.costs[0]?.amount}</p>
+  say(store, before)
+  const check = vi.spyOn(api, 'checkSteps').mockResolvedValue([first])
+  const Price = () => {
+    const estimate = useStepsCost(store, 'p')
+    return <p>{estimate ? estimate.costs[0]?.amount : '未知'}</p>
+  }
   const shown = mount(<Price />)
   await shown.settle(() => vi.advanceTimersByTime(400))
-  check.mockResolvedValue(costs(2))
-  await shown.settle(() => fed(store, { prompt: after }))
+  check.mockResolvedValue([costing(2)])
+  await shown.settle(() => say(store, after))
   const at = shown.text()
   await shown.settle(() => vi.advanceTimersByTime(400))
   expect([at, shown.text()]).toEqual(says)
