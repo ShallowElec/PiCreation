@@ -68,7 +68,7 @@ import { CALLS, PROTOCOL } from '../shared/api'
 import { RESERVE } from '../shared/calls/machines'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
-import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
+import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type ProjectRole, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
 import { DISK_FULL } from '../shared/reason'
 import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
@@ -443,17 +443,21 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const res of open.get(id) ?? []) res.destroy()
       queueMicrotask(() => revoking.delete(id))
     }
-    /** The requests passed on to the projects' kernels and not answered yet, by whom, and which are event streams (`passOn`). */
-    const passing = new Map<ServerResponse, { account: string; events: boolean }>()
+    /** The requests passed on to the projects' kernels and not answered yet, by whom, where to and what they are (`passOn`). */
+    const passing = new Map<ServerResponse, { account: string; project: string; events: boolean; upload: boolean }>()
     /**
-     * Ends what `account` has yet to send whole to any project's kernel, as they may do less than when it began: what they
-     * might do then went ahead of it, and with that the folders shared with them. What came whole runs on to its end, but
-     * for an event stream its kernel has not opened yet, which would go on until its page closes; an open one the kernel
-     * ends itself, saying why.
+     * Ends what `account` has under way with their rights from before, which went ahead of it, as they are `role` in
+     * `project` now, or with null nothing any more; without `project`, as they are disabled. That is what has not come
+     * whole, unless they may do more now; what came whole runs on to its end, but for an event stream its kernel has not
+     * opened yet, which would go on until its page closes. An open one the kernel ends itself, saying why.
      */
-    const endPending = (account: string) => {
-      for (const [res, { account: of, events }] of passing)
-        if (of === account && (events ? !res.headersSent : !res.req.complete)) res.destroy()
+    const endPending = (account: string, project?: string, role: ProjectRole | null = null) => {
+      for (const [res, to] of passing) {
+        if (to.account !== account) continue
+        // The folder of a project no longer shared with them went ahead of a call to another too. An upload names no path.
+        if (project !== undefined && to.project !== project && (role !== null || to.upload)) continue
+        if (to.events ? !res.headersSent : role !== 'edit' && !res.req.complete) res.destroy()
+      }
     }
     // Before the handlers listen to revocations too, so a device signed out is gone before anyone is told of it.
     const stopRevoke = devices.onRevoke(close)
@@ -489,7 +493,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         projects,
         kernels,
         workerAccounts: (project) => worker.nameAccounts(project),
-        lessened: endPending,
+        roleChanged: endPending,
         shared: (account, project) => streams.emit('projectShared', (c) => (c.account.id === account ? project : undefined)),
         log,
       }),
@@ -542,11 +546,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       project: string,
       kernel: { port: number; token: string },
       person: Person | AgentPerson,
-      { events = false, body }: { events?: boolean; body?: { stream: Readable; length: number } | undefined } = {},
+      {
+        events = false,
+        upload = false,
+        body,
+      }: { events?: boolean; upload?: boolean; body?: { stream: Readable; length: number } | undefined } = {},
     ) => {
       if (res.destroyed) return
       track(res, 'agent' in person ? person.agent.id : person.device.id)
-      passing.set(res, { account: person.account.id, events })
+      passing.set(res, { account: person.account.id, project, events, upload })
       const request = workerAdmin.open(project, person, events)
       res.on('close', () => {
         passing.delete(res)
@@ -922,7 +930,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         )
       // Below the floor the server takes no more pictures, projects and plugins in: they would fill what everyone saves
       // to. An upload in parts is checked whole too: the kernel writes all of it again.
-      if ((body || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)) {
+      const upload = (body !== undefined || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)
+      if (upload) {
         const length = body ? body.length : Number(req.headers['content-length']) || 0
         if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
         // They may have been disabled, or this device signed out, meanwhile, as for an agent (`agentMcp`).
@@ -936,7 +945,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The project may have been unshared from them while the disk was checked.
       const person = personIn(project, who)
       if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
-      passOn(req, res, `${url.pathname}${url.search}`, id, state, person, { events: rest === '/events', body })
+      passOn(req, res, `${url.pathname}${url.search}`, id, state, person, { events: rest === '/events', upload, body })
     }
 
     /**

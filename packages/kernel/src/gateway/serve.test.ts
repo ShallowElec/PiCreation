@@ -2162,20 +2162,23 @@ describe('sharing a project', () => {
   })
 
   it.each([
-    ['ends a call to the project once it is no longer shared with them', 'rpc/execute', 'edit', 'unshared', 'cut'],
-    ['ends an upload to the project once it is no longer shared with them', 'assets', 'edit', 'unshared', 'cut'],
-    ['ends a call to the project once they may only view it', 'rpc/execute', 'edit', 'view', 'cut'],
-    ['ends an upload to the project once they may only view it', 'assets', 'edit', 'view', 'cut'],
-    ['ends a call to their own project, which could read the one no longer shared with them', 'own', 'view', 'unshared', 'cut'],
-    ['ends a call to their own project once they are disabled', 'own', 'view', 'disabled', 'cut'],
-    ['lets a call to the project go on once they may edit it', 'rpc/execute', 'view', 'edit', 200],
-  ] as const)('%s, of someone who has yet to send its body', async (_, path, from, to, ends) => {
+    ['ends a call to the project once it is no longer shared with them', 'shared', 'rpc/execute', 'edit', 'unshared', 'cut'],
+    ['ends an upload to the project once it is no longer shared with them', 'shared', 'assets', 'edit', 'unshared', 'cut'],
+    ['ends a call to the project once they may only view it', 'shared', 'rpc/execute', 'edit', 'view', 'cut'],
+    ['ends an upload to the project once they may only view it', 'shared', 'assets', 'edit', 'view', 'cut'],
+    ['lets a call to the project go on once they may edit it', 'shared', 'rpc/execute', 'view', 'edit', 200],
+    ['ends a call to their own project, which could read the one unshared', 'own', 'rpc/listProjects', 'view', 'unshared', 'cut'],
+    ['lets an upload to their own project go on as another is unshared', 'own', 'assets', 'view', 'unshared', 200],
+    ['lets a call to their own project go on as they may only view another', 'own', 'rpc/listProjects', 'edit', 'view', 200],
+    ['ends a call to their own project once they are disabled', 'own', 'rpc/listProjects', 'view', 'disabled', 'cut'],
+    ['ends an upload to their own project once they are disabled', 'own', 'assets', 'view', 'disabled', 'cut'],
+  ] as const)('%s, of someone who has yet to send its body', async (_, where, path, from, to, ends) => {
     const { url, owner, project } = await ownerAndMember()
     const c = await another(url, owner, '小蓝')
     await callGateway(url, owner, 'projects.share', project, c.id, from)
-    const at = path === 'own' ? c.project : project
+    const at = where === 'own' ? c.project : project
     await opened(url, at, c.cookie)
-    const send = await heldBack(url, `/p/${at}/${path === 'own' ? 'rpc/listProjects' : path}`, c.cookie)
+    const send = await heldBack(url, `/p/${at}/${path}`, c.cookie)
     // Sent as early as it can be: the change is made, and not written down yet.
     const [file, name, ...args] = {
       unshared: ['projects.json', 'projects.unshare', project, c.id] as const,
@@ -2192,11 +2195,12 @@ describe('sharing a project', () => {
   })
 
   it.each([
-    ['it is no longer shared with them', 'projects.unshare', []],
-    ['they may only view it', 'projects.share', ['view']],
-  ])('opens no event stream of someone with their rights from before %s', async (_, name, role) => {
+    ['it is no longer shared with them', 'edit', 'projects.unshare', []],
+    ['they may only view it', 'edit', 'projects.share', ['view']],
+    ['they may edit it, which would not hear what they are asked', 'view', 'projects.share', ['edit']],
+  ])('opens no event stream of someone with their rights from before %s', async (_, from, name, role) => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()
-    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await callGateway(url, owner, 'projects.share', project, memberId, from)
     await opened(url, project, owner)
     const stream = get(url, `/p/${project}/events?late`, cookie).then(
       (answer) => answer.status,

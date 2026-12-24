@@ -4,7 +4,7 @@
  * the project at once: its kernel ends the streams of the person whose rights changed, so their pages open them again
  * with what they may do now, or close when they lost it; and its client of the worker names only who may open it.
  */
-import type { GatewayCall, ProjectShared } from '../shared/gateway'
+import type { GatewayCall, ProjectRole, ProjectShared } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Accounts } from './accounts'
 import type { Kernels } from './kernels'
@@ -19,8 +19,8 @@ export interface SharingOptions {
   kernels: Kernels
   /** Names the people who may open `project` to its kernel's client of the worker (`GatewayWorker.nameAccounts`). */
   workerAccounts(project: ProjectEntry): Promise<void>
-  /** Hears that a project is no longer shared with the person `account`, or only to view, as that is so and before it is written. */
-  lessened(account: string): void
+  /** Hears that the person `account` is `role` in `project` now, or with null nothing any more, before that is written. */
+  roleChanged(account: string, project: string, role: ProjectRole | null): void
   /** Tells the person `account` of a project newly shared with them, which otherwise only turns up on their project page. */
   shared(account: string, project: ProjectShared): void
   log(line: string): void
@@ -63,7 +63,7 @@ export function sharingHandlers(o: SharingOptions): Pick<GatewayHandlers, Sharin
       if (before === 'owner') throw new KernelError('invalid', '这是你自己的项目')
       if (before === role) return
       const written = o.projects.setMember(project, account, role)
-      if (before === 'edit') o.lessened(account)
+      o.roleChanged(account, project.id, role)
       await written
       o.log(`shared the project ${project.id} with ${account} to ${role}`)
       await changed(project, account)
@@ -73,7 +73,7 @@ export function sharingHandlers(o: SharingOptions): Pick<GatewayHandlers, Sharin
       const project = owned(id, caller)
       if (!project.members.some((member) => member.account === account)) throw new KernelError('not-found', '这个项目没有共享给这个人')
       const written = o.projects.setMember(project, account, null)
-      o.lessened(account)
+      o.roleChanged(account, project.id, null)
       await written
       o.log(`stopped sharing the project ${project.id} with ${account}`)
       await changed(project, account, GONE)

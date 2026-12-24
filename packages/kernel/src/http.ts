@@ -629,6 +629,8 @@ export async function serve(
       res.setHeader('www-authenticate', 'Bearer')
       return failCall(res, 401, 'forbidden', NO_AGENT_TOKEN)
     }
+    // Its client may have left while its person was read, as a page may (`events`).
+    if (res.destroyed) return
     // A call can wait minutes on the person; its client leaving, or its token revoked, stops it there.
     const exchange = new AbortController()
     res.on('close', () => exchange.abort())
