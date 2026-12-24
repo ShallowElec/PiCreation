@@ -833,6 +833,13 @@ it('rejects an invalid input before allocating a session', async () => {
   expect(commands.calls).toEqual([])
 })
 
+it('says why the CLI cannot be used, with what the system said behind it', async () => {
+  const run = () => Promise.reject(Object.assign(new Error('spawn colab EACCES'), { code: 'EACCES' }))
+  const colab = new ColabCli({ dataDir: dir, runner: { run } })
+
+  expect(await colab.add()).toMatchObject({ available: false, reason: '无法检查 Google Colab CLI', detail: 'spawn colab EACCES' })
+})
+
 it('does not start OAuth while checking the installed CLI version', async () => {
   const commands = new Commands()
   const colab = new ColabCli({ dataDir: dir, runner: commands })

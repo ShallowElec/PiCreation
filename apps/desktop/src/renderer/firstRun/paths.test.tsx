@@ -297,12 +297,35 @@ it('the finds and the folder show while the model site has not answered, whose d
   expect(page.said()).toEqual(expect.arrayContaining(['下载', '更改模型位置', '使用找到的模型']))
 })
 
-it('a plan whose files cannot be read says why and does not start', async () => {
+it.each([
+  ['the kernel’s words', '没有读到「SDXL Turbo」的文件', '没有读到「SDXL Turbo」的文件'],
+  ['words for the browser’s', 'Failed to fetch', '无法读取模型文件，请检查网络'],
+])('a plan whose files cannot be read says why in %s and does not start', async (_, raw, why) => {
   const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
-  const { page } = await ways({ site: new Error('没有读到「SDXL Turbo」的文件') })
-  expect(page.text()).toContain('没有读到「SDXL Turbo」的文件')
+  const { page } = await ways({ site: new Error(raw) })
+  expect(page.text()).toContain(why)
+  expect(page.text()).not.toContain('Failed to fetch')
   await page.click('下载')
   expect(start).not.toHaveBeenCalled()
+})
+
+it('reads a plan’s files again on 重试, which then can start', async () => {
+  const { page } = await ways({ site: new Error('Failed to fetch') })
+  vi.mocked(api.starterSize).mockResolvedValue({ bytes: 7e9 })
+  await page.click('重试')
+  expect(page.text()).not.toContain('无法读取模型文件')
+  const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  await page.click('下载 9.0 GB')
+  expect(start).toHaveBeenCalledOnce()
+})
+
+it('looks at the machine again on 重试 after that failed, and then offers what it can run', async () => {
+  const store = firstRun()
+  vi.mocked(api.firstRun).mockRejectedValueOnce(new Error('spawn nvidia-smi: failed'))
+  const { page } = await ways(store)
+  expect(page.text()).toContain('操作未完成，请重试')
+  await page.click('重试')
+  expect([page.text().includes('操作未完成'), white(page)]).toEqual([false, ['下载 9.0 GB']])
 })
 
 it('a plan larger than the free space says what it needs and offers another folder in place of the download', async () => {

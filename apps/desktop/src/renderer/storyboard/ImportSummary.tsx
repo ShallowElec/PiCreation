@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { wordsOf } from '../../shared/failure'
 import { readShots } from './plan'
 
 function summaryOf(text: string): string[] {
@@ -7,7 +8,8 @@ function summaryOf(text: string): string[] {
     const { shots, leftOut } = readShots(text)
     return [`${shots.length} 个镜头`, ...(leftOut.length ? [`不导入：${leftOut.join('、')}`] : [])]
   } catch (reason) {
-    return [reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式']
+    // The import itself, once pressed, says the same with what is behind it.
+    return [wordsOf(reason, '无法读取分镜表，请检查格式').message]
   }
 }
 

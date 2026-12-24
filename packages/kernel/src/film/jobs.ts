@@ -5,6 +5,7 @@
  */
 import type { CancelSignal } from '@picreation/plugin-api'
 import { accountOf } from '../auth'
+import { behindSentence } from '../installFailure'
 import type { Principal } from '../shared/auth'
 import { filmUnderWay, type FilmJob } from '../shared/filmExport'
 import { inWords, UNKNOWN } from '../shared/reason'
@@ -106,7 +107,10 @@ export class FilmJobs {
       },
       (error: unknown) => {
         if (signal.aborted) tell({ state: this.#closed ? 'interrupted' : 'cancelled' })
-        else tell({ state: 'failed', error: inWords(error) ?? UNKNOWN })
+        else {
+          const { message, detail } = behindSentence(inWords(error) ?? UNKNOWN, error)
+          tell({ state: 'failed', error: message, ...(detail && { detail }) })
+        }
         throw signal.aborted ? new KernelError('refused', `已取消${NAMES[job.kind]}`) : error
       },
     )

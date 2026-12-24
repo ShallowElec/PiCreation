@@ -44,7 +44,7 @@ async function again(store: Store, { output }: FilmJob): Promise<void> {
  */
 export function followExports(store: Store, storage: Pick<Storage, 'getItem' | 'setItem'>): void {
   const told = () => projectKey('toldExport', store.state)
-  const say = (text: string, action?: ToastAction) => keep(toast(text, ACTION_MS, action))
+  const say = (text: string, action?: ToastAction, detail?: string) => keep(toast(text, ACTION_MS, action, detail))
   const retry = (job: FilmJob): ToastAction => ({ label: '重试', run: () => void again(store, job) })
   const tell = (job: FilmJob) => {
     storage.setItem(told(), job.id)
@@ -52,7 +52,7 @@ export function followExports(store: Store, storage: Pick<Storage, 'getItem' | '
     if (exportDialog && !exportDialog.record && place.place === 'canvas') return
     // Its cut is in the project open before.
     if (job.state === 'interrupted') say(`导出「${job.cut}」已中断`)
-    else if (job.error !== undefined) say(`导出「${job.cut}」失败：${job.error}`, retry(job))
+    else if (job.error !== undefined) say(`导出「${job.cut}」失败：${job.error}`, retry(job), job.detail)
     else if (job.state === 'done')
       say(`已导出「${job.cut}」`, {
         label: '查看',

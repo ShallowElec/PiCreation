@@ -652,11 +652,12 @@ it('finishes an export that is cancelled once its film is in the project', async
   expect((await saved()).exports).toHaveLength(1)
 })
 
-it('says why an export failed, and leaves what the system said to the log', async () => {
+it('says why an export failed, with what the system said but for its folders, and logs that', async () => {
   const { finish } = await exporting()
-  const full = Object.assign(new Error('ENOSPC: no space left on device, copyfile'), { code: 'ENOSPC' })
+  const full = Object.assign(new Error("ENOSPC: no space left on device, copyfile '/films/a.mp4'"), { code: 'ENOSPC' })
   vi.spyOn(Project.prototype, 'putFile').mockRejectedValue(full)
   finish()
-  expect(await ended()).toMatchObject({ state: 'failed', error: '磁盘空间不足，腾出空间后重试' })
+  const detail = "ENOSPC: no space left on device, copyfile 'a.mp4'"
+  expect(await ended()).toMatchObject({ state: 'failed', error: '磁盘空间不足，腾出空间后重试', detail })
   expect(JSON.stringify(await kernel.dispatch('logs', [], { principal: owner }))).toContain('ENOSPC')
 })

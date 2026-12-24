@@ -1,4 +1,5 @@
 import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
+import { failureOf } from '../shared/failure'
 import { DEVICE_BACKGROUND_IMAGE_LIMIT, type DeviceBackground } from '../shared/shell'
 import { shell } from './shell'
 import type { Store } from './store'
@@ -216,6 +217,7 @@ export function saveBackground(store: Store, patch: Partial<CanvasBackground>): 
         : write(key, next, patch.image !== undefined),
     )
     .catch((error: unknown) => {
-      toast('无法保存此设备的背景', 8000, undefined, error instanceof Error ? error.message : String(error))
+      const { message, detail } = failureOf('无法保存此设备的背景', error)
+      toast(message, 8000, undefined, detail)
     })
 }

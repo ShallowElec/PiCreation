@@ -13,6 +13,7 @@ import {
   type FilmPreflight,
 } from '@picreation/kernel/shared/filmExport'
 import { followCut } from '@picreation/kernel/shared/followCut'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { audible, captionLines, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
@@ -20,6 +21,7 @@ import { api } from '../bridge'
 import { runtimeAt } from '../chrome/settings/Components'
 import { useEscapeBack } from '../modal'
 import { jump } from '../places/places'
+import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import { Switch } from '../ui/inputs'
 import { Chip, Unavailable } from '../ui/labels'
@@ -57,7 +59,6 @@ const duration = (frames: number, fps: number) => {
   const seconds = frames / fps
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 }
-const errorText = (error: unknown) => (error instanceof Error ? error.message : '导出失败，请重试')
 
 function Choice<T extends string>({
   label,
@@ -133,9 +134,9 @@ function Preflight({
   output: Output
   preflight: FilmPreflight | null
   checking: boolean
-  problem: string | null
-  /** Why the export just made failed. */
-  failure: string | undefined
+  problem: Worded | null
+  /** The export just made, which failed. */
+  failure: FilmJob | undefined
   onSelectIssue(id: string | undefined): void
 }) {
   const played = playedCut(cut)
@@ -161,16 +162,18 @@ function Preflight({
         {captionSummary(output.captions, captionLines(played).length)}
       </p>
       {failure && (
-        <p className="film-export-errors" role="alert">
-          导出失败：{failure}
-        </p>
+        <div className="film-export-errors" role="alert">
+          导出失败：{failure.error}
+          <Said text={failure.detail} />
+        </div>
       )}
       {checking ? (
         <p className="film-export-note">正在检查…</p>
       ) : problem ? (
-        <p className="film-export-errors" role="alert">
-          {problem}
-        </p>
+        <div className="film-export-errors" role="alert">
+          {problem.message}
+          <Said text={problem.detail} />
+        </div>
       ) : errors.length ? (
         <div className="film-export-errors" role="alert">
           {errors.map((issue) => (
@@ -354,7 +357,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const mark = useStore(store, (s) => s.preferences.aiMark)
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
   const [checking, setChecking] = useState(editable)
-  const [problem, setProblem] = useState<string | null>(null)
+  const [problem, setProblem] = useState<Worded | null>(null)
   // The export looked at: the one under way, through to its record, or one chosen from 记录.
   const [at, setAt] = useState<string | null>(null)
   const online = useStore(store, (s) => s.serverState?.online)
@@ -396,7 +399,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       },
       (error: unknown) => {
         if (!live) return
-        setProblem(errorText(error))
+        setProblem(act.wordsOf(error, '检查失败，请重试'))
         setPreflight(null)
         setChecking(false)
       },
@@ -427,14 +430,14 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       const { id } = await api.exportFilm({ ...payload, mark })
       setAt(id)
     } catch (error) {
-      setProblem(errorText(error))
+      setProblem(act.wordsOf(error, '导出失败，请重试'))
     } finally {
       setChecking(false)
     }
   }
-  // The server's disk may have room again once 导出 is pressed, which checks anew.
+  // Once 导出 is pressed, which checks anew, the server's disk may have room again, or a check that failed go through.
   const wrong = preflight?.errors.some(({ code }) => code !== 'room')
-  const blocked = checking || busy || !preflight || wrong
+  const blocked = checking || busy || !(preflight ?? problem) || wrong
   const lacking = checking ? undefined : preflight?.errors.find(lacksFfmpeg)
 
   return (
@@ -473,7 +476,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
             preflight={preflight}
             checking={checking}
             problem={problem}
-            failure={job?.id === at ? job?.error : undefined}
+            failure={job?.id === at && job?.state === 'failed' ? job : undefined}
             onSelectIssue={selectIssue}
           />
         )}
