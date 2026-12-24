@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { editCut } from '@picreation/kernel/shared/editCut'
 import { inPointAfter, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
@@ -486,4 +486,55 @@ it('splits selected caption text with a visible action', async () => {
       captions: [expect.objectContaining({ text: '等潮水' }), expect.objectContaining({ text: '退去。' })],
     }),
   )
+})
+
+describe('a transition', () => {
+  /** The cut with a clip of `frames` frames, the selected one, after one of `before`. */
+  const after = (before: number, frames: number, change: Partial<Cut['clips'][number]> = {}): Cut => {
+    const [clip] = cut.clips
+    return {
+      ...cut,
+      sounds: [],
+      captions: [],
+      clips: [
+        { ...clip!, id: 'before', frames: before },
+        { ...clip!, frames, ...change },
+      ],
+    }
+  }
+  const chosen = (props: ReturnType<typeof render>['props']) => vi.mocked(props.onChange).mock.lastCall![0].clips[1]
+
+  it.each([
+    ['dissolve', 48, 48, 12],
+    ['dissolve', 48, 5, 5],
+    ['dissolve', 4, 48, 4],
+    ['fade', 48, 48, 12],
+    ['fade', 10, 48, 5],
+  ])('%s from %i to %i frames begins %i frames long', async (transition, before, frames, transitionFrames) => {
+    const { props, page } = render({ cut: after(before, frames) })
+    await page.fire('change', '转场', {}, { value: transition })
+    expect(chosen(props)).toMatchObject({ transition, transitionFrames })
+  })
+
+  it('of 0 frames is none', async () => {
+    const { props, set } = render({ cut: after(48, 48, { transition: 'dissolve', transitionFrames: 12 }) })
+    await set('转场帧', '0')
+    expect(chosen(props)).toMatchObject({ transition: 'cut', transitionFrames: 0 })
+  })
+
+  it('keeps its length when it becomes another', async () => {
+    const { props, page } = render({ cut: after(48, 48, { transition: 'dissolve', transitionFrames: 20 }) })
+    await page.fire('change', '转场', {}, { value: 'fade' })
+    expect(chosen(props)).toMatchObject({ transition: 'fade', transitionFrames: 20 })
+  })
+})
+
+it('sets the size and the height of all captions beside the words of one', async () => {
+  const caption = { id: 'line', start: 0, frames: 24, text: '潮水' }
+  const { props, page, set } = render({ cut: { ...cut, captions: [caption] }, selected: 'line' })
+  expect(page.valueOf('字幕高度')).toBe('8')
+  await set('字幕高度', '40')
+  expect(props.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ captionHeight: 40 }))
+  await set('字幕大小', '6')
+  expect(props.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ captionSize: 6 }))
 })

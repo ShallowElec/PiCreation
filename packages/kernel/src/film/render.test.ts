@@ -787,17 +787,19 @@ describe('real FFmpeg export', () => {
     ])
   })
 
-  it('keeps a single burned-in caption in the lower safe area at HD resolution', async () => {
-    const timeline = cut(a, b, voice)
-    timeline.width = 1280
-    timeline.height = 720
+  it.each([
+    ['at the foot of the picture', 1280, 720, undefined],
+    ['where the person put it', 1280, 720, 50],
+    ['as high in an upright picture', 720, 1280, 50],
+  ])('burns a caption in %s, %i × %i, as the preview shows it', async (_, width, height, captionHeight) => {
+    const timeline: Cut = { ...cut(a, b, voice), width, height, ...(captionHeight !== undefined && { captionHeight }) }
     // Which FFmpeg takes for a tag, and would leave out.
     timeline.captions[0]!.text = '<Ferry>'
     const exported = await renderCut({
       cut: timeline,
       runtime: runtime(),
       resolve: (asset) => paths.get(asset),
-      dir: join(directory, 'hd-caption'),
+      dir: await mkdtemp(join(directory, 'caption-')),
       format: 'webm',
       captions: 'burn',
     })
@@ -811,9 +813,12 @@ describe('real FFmpeg export', () => {
     for (let i = 0; i < data.length; i += info.channels) {
       if (Math.min(data[i]!, data[i + 1]!, data[i + 2]!) > 180) lines.add(Math.floor(i / info.channels / info.width))
     }
+    // The line of text is 1.28 × 4.4 % high and ends at the height asked for; its letters stand inside it.
+    const foot = height * (1 - (captionHeight ?? 8) / 100)
     expect(lines.size).toBeGreaterThan(5)
-    expect(Math.min(...lines)).toBeGreaterThan(580)
-    expect(Math.max(...lines)).toBeLessThan(690)
+    expect(Math.min(...lines)).toBeGreaterThan(foot - height * 0.07)
+    expect(Math.max(...lines)).toBeLessThan(foot)
+    expect(Math.max(...lines)).toBeGreaterThan(foot - height * 0.03)
   })
 
   it('joins a dissolve followed by a dip to black without skipping its outgoing fade', async () => {

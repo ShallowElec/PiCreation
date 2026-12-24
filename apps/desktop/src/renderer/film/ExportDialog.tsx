@@ -43,6 +43,9 @@ export interface ExportDialogProps {
 
 type Output = { format: ExportFormat; captions: CaptionExport }
 
+/** What the person chose to do with the captions of a cut, for as long as the window is open. */
+const captionsChosen = new WeakMap<Store, Readonly<Record<string, CaptionExport>>>()
+
 const formats: readonly { value: ExportFormat; label: string }[] = [
   { value: 'mp4', label: 'MP4' },
   { value: 'webm', label: 'WebM' },
@@ -418,7 +421,13 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const ongoing = filmUnderWay(job) ? job : undefined
   const exporting = useStore(store, exportUnderWay)?.id
   const editable = holds(store.state, 'edit')
-  const [chosen, setChosen] = useState<Output>({ format: 'mp4', captions: 'none' })
+  const [format, setFormat] = useState<ExportFormat>('mp4')
+  const [choices, setChoices] = useState(() => captionsChosen.get(store) ?? {})
+  const chosenOf = JSON.stringify([store.state.documentId, episode.id, cut.id])
+  // Captions hidden in the preview are in no picture unless asked for.
+  const shows = useMemo(() => !cut.muted.includes('captions') && captionLines(playedCut(cut)).length > 0, [cut])
+  const captions = choices[chosenOf] ?? (shows ? 'burn' : 'none')
+  const chosen = useMemo<Output>(() => ({ format, captions }), [format, captions])
   const mark = useStore(store, (s) => s.preferences.aiMark)
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
   const [checking, setChecking] = useState(editable)
@@ -480,10 +489,6 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     onClose()
     onSelect(id)
   }
-  const choose = <K extends keyof Output>(key: K, value: Output[K]) => {
-    setChosen((current) => ({ ...current, [key]: value }))
-    setAt(null)
-  }
   const start = async () => {
     setAt(null)
     setProblem(null)
@@ -509,13 +514,27 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     <Frame size={[`${cut.width} × ${cut.height}`, `${cut.fps} fps`]} onClose={onClose}>
       <div className="film-export-body">
         <div className="film-export-options">
-          <Choice label="格式" value={output.format} options={formats} disabled={busy} onChange={(format) => choose('format', format)} />
+          <Choice
+            label="格式"
+            value={output.format}
+            options={formats}
+            disabled={busy}
+            onChange={(next) => {
+              setFormat(next)
+              setAt(null)
+            }}
+          />
           <Choice
             label="字幕"
             value={output.captions}
             options={captionOptions}
             disabled={busy}
-            onChange={(captions) => choose('captions', captions)}
+            onChange={(next) => {
+              const all = { ...choices, [chosenOf]: next }
+              captionsChosen.set(store, all)
+              setChoices(all)
+              setAt(null)
+            }}
           />
           <div className="film-export-switch">
             AI 标识

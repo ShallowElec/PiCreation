@@ -637,7 +637,17 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               </div>
             )}
             {length ? (
-              <Monitor cut={played} frame={Math.min(frame, length - 1)} playing={playing} onSeek={setFrame} onPause={pause} />
+              <Monitor
+                cut={played}
+                frame={Math.min(frame, length - 1)}
+                playing={playing}
+                onSeek={setFrame}
+                onPause={pause}
+                {...(!readOnly &&
+                  !cut.locked.includes('captions') && {
+                    onCaptionHeight: (captionHeight: number) => update({ ...cut, captionHeight }),
+                  })}
+              />
             ) : (
               <div className="film-start">
                 <icon.Film />
@@ -770,18 +780,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                         <option key={f}>{f}</option>
                       ))}
                     </select>
-                  </label>
-                  <label>
-                    字幕大小
-                    <input
-                      disabled={readOnly}
-                      type="range"
-                      min={1}
-                      max={12}
-                      step=".1"
-                      value={cut.captionSize ?? 4.4}
-                      onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
-                    />
                   </label>
                   {!readOnly && <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />}
                   {cut.clips

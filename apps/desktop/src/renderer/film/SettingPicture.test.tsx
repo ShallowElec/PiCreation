@@ -224,6 +224,8 @@ it('orders one picture however often 生成 is pressed, and says 生成中 until
   await board.settle(() => vi.advanceTimersByTime(400))
   const press = board.tagged('button').find((b) => b.class === 'card2d-run')!
   expect(press['disabled']).toBeUndefined()
+  // Ctrl+Enter runs what is selected on the canvas, not this.
+  expect(press['data-tip']).toBe('生成，预计US$0.03')
   await board.click('生成')
   for (const page of [board, library]) expect(page.text()).toContain('生成中')
   await board.settle(() => {
@@ -235,6 +237,7 @@ it('orders one picture however often 生成 is pressed, and says 生成中 until
   await board.click('生成')
   expect(ran.mock.calls.map(([ids]) => ids)).toEqual([['made'], ['made']])
   await board.settle(() => store.set({ runs: new Map([['made', { node: 'made', state: 'queued', kind: 'generate' }]]) }))
+  expect(board.text()).toContain('排队中')
   await board.click('取消排队')
   expect(cancel).toHaveBeenCalledWith('made')
   await board.settle(() => store.set({ runs: new Map() }))

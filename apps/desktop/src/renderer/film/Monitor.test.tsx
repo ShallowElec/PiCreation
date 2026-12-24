@@ -226,3 +226,21 @@ it('seeks a paused video even when moving just one frame', async () => {
   page.show(<Monitor {...props} frame={1} />)
   expect(times.at(-1)).toBeCloseTo(1 / 24)
 })
+
+it.each([
+  ['up', 100, 0, 33],
+  ['down past the foot', 100, 10_000, 0],
+  ['up until the text meets the top', 100, -10_000, 80],
+])('drags the captions %s, and tells their height once they are let go', async (_, from, to, height) => {
+  const onCaptionHeight = vi.fn()
+  const page = mount(
+    <Monitor cut={cut()} frame={12} playing={false} onSeek={vi.fn()} onPause={vi.fn()} onCaptionHeight={onCaptionHeight} />,
+  )
+  const box = { offsetParent: { clientHeight: 400 }, offsetHeight: 80 }
+  await page.fire('pointerdown', 'film-monitor-captions', { button: 0, pointerId: 1, clientY: from })
+  await page.fire('pointermove', 'film-monitor-captions', { pointerId: 1, clientY: to }, box)
+  expect(page.styleOf('film-monitor-captions')).toMatchObject({ bottom: `${height}%` })
+  expect(onCaptionHeight).not.toHaveBeenCalled()
+  await page.fire('pointerup', 'film-monitor-captions', { pointerId: 1 })
+  expect(onCaptionHeight).toHaveBeenCalledExactlyOnceWith(height)
+})

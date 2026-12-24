@@ -91,7 +91,7 @@
 .film-monitor-captions {
   position: absolute;
   z-index: 2;
-  inset: 0 8% 8%;
+  inset: auto 8%;
   display: flex;
   align-items: end;
   justify-content: center;
@@ -105,6 +105,14 @@
   text-shadow:
     0 1px 3px #000,
     0 0 8px #000;
+}
+
+/* Dragged up and down, all captions of the cut stand there. */
+.film-monitor-captions.movable {
+  pointer-events: auto;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
 }
 
 .film-monitor-captions p {

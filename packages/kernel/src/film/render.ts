@@ -9,6 +9,7 @@ import {
   audible,
   captionLines,
   cutSchema,
+  CAPTION_HEIGHT,
   fadeFrames,
   ownSounds,
   pictureLength,
@@ -541,7 +542,7 @@ function captionStyle(cut: PlayedCut, font: CaptionFont | undefined): string {
   // FFmpeg converts SRT to ASS at PlayResY 288. Pixel values here would scale twice on HD exports.
   const height = 288
   const size = number(((cut.captionSize ?? 4.4) * height * (font?.line ?? 1)) / 100)
-  const margin = Math.round(height * 0.08)
+  const margin = Math.round((height * (cut.captionHeight ?? CAPTION_HEIGHT)) / 100)
   const name = font?.name === undefined ? '' : `Fontname=${font.name},`
   return `${name}Fontsize=${size},MarginV=${margin},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
 }

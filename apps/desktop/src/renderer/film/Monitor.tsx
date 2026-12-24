@@ -1,7 +1,7 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { audible, type PlayedCut } from '@picreation/kernel/shared/timeline'
+import { audible, CAPTION_HEIGHT, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import { Said } from '../said'
 import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
@@ -14,6 +14,8 @@ export interface MonitorProps {
   playing: boolean
   onSeek(frame: number): void
   onPause(): void
+  /** Takes how high the captions were dragged, for who may change it. */
+  onCaptionHeight?(height: number): void
 }
 
 type Media = HTMLMediaElement
@@ -34,7 +36,8 @@ const stopMedia = (media: Media) => {
 }
 
 /** A real-time programme monitor. Parent owns transport UI; this owns HTML media synchronization and cleanup. */
-export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) {
+export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight }: MonitorProps) {
+  const [dragged, setDragged] = useState<{ y: number; from: number; to: number } | null>(null)
   const visual = useMemo(() => activeVisuals(cut, frame), [cut, frame])
   const sounds = useMemo(() => activeSounds(cut, frame), [cut, frame])
   const captions = useMemo(() => activeCaptions(cut, frame), [cut, frame])
@@ -191,6 +194,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   }, [cut.fps, length, onPause, onSeek, playing, stopAll])
 
   const aspect = `${cut.width} / ${cut.height}`
+  const height = cut.captionHeight ?? CAPTION_HEIGHT
   const screenStyle = { '--film-aspect': aspect } as CSSProperties
   return (
     <section className="film-monitor" aria-label="节目监视器">
@@ -269,7 +273,28 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
           </div>
         ))}
         {captions.length > 0 && (
-          <div className="film-monitor-captions" style={{ '--caption-size': `${cut.captionSize ?? 4.4}cqh` } as CSSProperties}>
+          <div
+            className={`film-monitor-captions${onCaptionHeight ? ' movable' : ''}`}
+            style={{ '--caption-size': `${cut.captionSize ?? 4.4}cqh`, bottom: `${dragged?.to ?? height}%` } as CSSProperties}
+            onPointerDown={(event) => {
+              if (!onCaptionHeight || event.button) return
+              event.preventDefault()
+              event.currentTarget.setPointerCapture(event.pointerId)
+              setDragged({ y: event.clientY, from: height, to: height })
+            }}
+            onPointerMove={(event) => {
+              if (!dragged) return
+              const { offsetParent, offsetHeight } = event.currentTarget
+              const share = 100 / (offsetParent?.clientHeight || 1)
+              const to = Math.round(dragged.from + (dragged.y - event.clientY) * share)
+              setDragged({ ...dragged, to: Math.max(0, Math.min(90, Math.floor(100 - offsetHeight * share), to)) })
+            }}
+            onPointerUp={() => {
+              if (dragged && dragged.to !== dragged.from) onCaptionHeight?.(dragged.to)
+              setDragged(null)
+            }}
+            onPointerCancel={() => setDragged(null)}
+          >
             {captions.map((text, index) => (
               <p key={`${index}:${text}`}>{text}</p>
             ))}

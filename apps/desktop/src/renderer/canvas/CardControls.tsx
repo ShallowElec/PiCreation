@@ -2395,6 +2395,7 @@ export function DraftGo({
   put,
   apart,
   wordless,
+  keyless,
 }: {
   store: Store
   recipe: Recipe
@@ -2404,6 +2405,8 @@ export function DraftGo({
   apart?: boolean
   /** That it has no words to be made from, or what to do about that. */
   wordless?: boolean | string
+  /** Ctrl+Enter does not press it. */
+  keyless?: boolean
   go(): void
   menu: readonly [boolean, (open: boolean) => void]
   put(model: string): void
@@ -2421,7 +2424,7 @@ export function DraftGo({
     blocked?.reason ??
     (inputLabel ? issue : null) ??
     (typeof wordless === 'string' ? wordless : null) ??
-    `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
+    `生成${estimateTip(estimated, unknownCost, rate)}${keyless ? '' : ` ${key('run')}`}`
   const took = estimate && <span className="card2d-estimate">{estimate}</span>
   return (
     <>
