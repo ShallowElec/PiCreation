@@ -17,10 +17,10 @@ it.each<[string, string[], number, Role[], (string[] | string)[][]]>([
   [
     'everyone’s main picture before anyone’s second',
     ['references'],
-    3,
+    2,
     [],
     [
-      ['', ['lin-main', 'lin-side']],
+      ['full', ['lin-main']],
       ['full', ['chen-main']],
     ],
   ],

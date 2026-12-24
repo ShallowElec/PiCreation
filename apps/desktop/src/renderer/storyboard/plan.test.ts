@@ -223,6 +223,6 @@ describe('agentRequest', () => {
 
 it.each([
   ['each who speaks once, without how they say it', '林夏：等等。\n陈伯（低声）：没有船了。\n林夏: 我等的不是船。', ['林夏', '陈伯']],
-  ['no field of a storyboard and no voice of nobody', '场景：码头\n人物：林夏\n旁白：夜里。\n时间：夜\n声音：海浪', []],
+  ['no field of a storyboard and no voice of nobody', '场景：码头\n人物：林夏\n旁白：夜里。\n字幕：三年后\n声音：海浪', []],
   ['nobody out of prose', '她回头，说：等等。\n他低声说：走吧。\n林夏看着陈伯。', []],
 ])('speakersIn finds %s', (_, script, names) => expect(speakersIn(script)).toEqual(names))
