@@ -14,7 +14,7 @@ import type { ComponentId } from '@picreation/plugin-api'
 import { extract } from './extract'
 import type { Gpu } from './gpu/probe'
 import { driverProblem } from './gpu/torch'
-import { installFailure, UvError } from './installFailure'
+import { behindSentence, installFailure, UvError } from './installFailure'
 import type { Net, Progress } from './net/service'
 import { worded } from './shared/reason'
 
@@ -90,6 +90,13 @@ export interface Found {
  */
 export type RuntimeNet = Pick<Net, 'download' | 'fetch' | 'json' | 'envsToTry'>
 
+/** Why a runtime cannot be used on this machine at all: what to do about it, and what the system said, for 「详情」. */
+export interface Unusable {
+  reason: string
+  detail?: string | undefined
+  link?: string
+}
+
 /** A download that is running: how to report it, and how to call it off. */
 interface Job {
   signal: AbortSignal
@@ -111,7 +118,7 @@ export interface Runtime {
   /** Where its downloads live; removing it deletes this folder. */
   dir: string
   /** Why it cannot be used on this machine at all (e.g. no NVIDIA driver, or one too old), or null when it can. */
-  unusable?(): Promise<{ reason: string; link?: string } | null>
+  unusable?(): Promise<Unusable | null>
   /** For one of NVIDIA's libraries, the CUDA major it is built for. */
   cuda?: number
 }
@@ -330,7 +337,12 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet, shipped?: string): Ru
     async unusable() {
       // Where the app has none to download, the machine's own is used.
       if (ffmpegAsset(m.platform, m.arch) || (await system())) return null
-      if (shipped) return { reason: '应用内置的 FFmpeg 无法运行：请重新安装 PiCreation' }
+      if (shipped) {
+        let said = ''
+        await m.run(join(shipped, exe(m, 'ffmpeg')), ['-version'], { failed: (stderr) => (said = stderr.trim()) })
+        const { message, detail } = behindSentence('应用内置的 FFmpeg 无法运行：请重新安装 PiCreation', new Error(said))
+        return { reason: message, detail }
+      }
       return {
         reason:
           m.platform === 'darwin'
@@ -511,15 +523,18 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
     cuda: row.major,
     async unusable() {
       // A driver that does not answer in time cannot be used either; its message says to try again.
-      const { driver, reason } = await gpu.devices().then(
+      const { driver, reason, detail } = await gpu.devices().then(
         (devices) => {
           const found = devices.find((d) => d.vendor === 'nvidia')?.driver ?? null
-          return { driver: found, reason: driverProblem(found, `${row.major}`, m.platform) }
+          return { driver: found, reason: driverProblem(found, `${row.major}`, m.platform), detail: undefined }
         },
-        (error: unknown) => ({ driver: 'unknown', reason: worded(error).message }),
+        (error: unknown) => {
+          const { message, detail } = worded(error)
+          return { driver: 'unknown', reason: message, detail }
+        },
       )
       // With no NVIDIA driver there is no NVIDIA GPU to update one for.
-      return reason ? { reason, ...(driver ? { link: DRIVER_PAGE } : {}) } : null
+      return reason ? { reason, detail, ...(driver ? { link: DRIVER_PAGE } : {}) } : null
     },
     async system() {
       const cache = m.platform === 'linux' ? ((await m.run('ldconfig', ['-p'])) ?? (await m.run('/sbin/ldconfig', ['-p'])) ?? '') : ''

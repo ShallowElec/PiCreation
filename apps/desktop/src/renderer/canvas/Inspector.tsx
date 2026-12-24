@@ -508,7 +508,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
           ) : null}
           {!asset && <p className="quiet">先在项目中选择一张图片。</p>}
           <Problem why={error} />
-          {colab?.unread && <p className="engine-problem bad">{colab.unread}</p>}
+          <Problem why={colab?.unread} />
           {colab?.pending.map((gpu) => (
             <ColabLeft key={gpu.id} gpu={gpu} onStatus={setColab} />
           ))}
