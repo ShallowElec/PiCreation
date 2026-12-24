@@ -1224,6 +1224,16 @@ it('a card whose run is stopping says so, with nothing more to press', async () 
   })
 })
 
+it('a card whose engine does not answer the stop says so and restarts the engine at a press', async () => {
+  const restarted = vi.spyOn(api, 'restartEngine').mockResolvedValue(undefined)
+  const run: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5, stopping: true, unanswered: true }
+  const page = mount(soloCard(storeWith(picture(), [run])))
+  await page.settle()
+  expect(page.text()).toContain('引擎没有响应')
+  await page.click('重新启动引擎')
+  expect(restarted).toHaveBeenCalledOnce()
+})
+
 it('cards whose runs the person stopped one after the other each say so in their run button’s place', async () => {
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const store = storeWith(picture(), [

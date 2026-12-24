@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { OWNER } from './auth'
@@ -17,6 +17,7 @@ import { Logs } from './logs'
 import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
 import { PluginCatalog, type CatalogEntry } from './pluginCatalog'
+import { ENGINE_GRACE_MS } from './pluginHost'
 import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
@@ -277,6 +278,7 @@ async function start(
     agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),
+    silent: () => {},
     catalog,
     ...options,
   })
@@ -650,6 +652,32 @@ describe('PluginManager', () => {
     const pid = await program()
     await plugins!.enable('test.proc', false)
     expect(alive(pid)).toBe(false)
+  })
+
+  it('restarts a plugin that does not answer a cancel once the person asks, and no other', async () => {
+    const deaf = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, check: () => ({ ok: true, pid: process.pid }), generate: () => new Promise(() => {}) })
+}`
+    const silent = vi.fn()
+    const { plugins, calls } = await start({ a: deaf, b: WAITS_FOR_MODELS }, { silent })
+    const pids = async () => [((await calls.check('a', REQUEST, {})) as unknown as { pid: number }).pid, await pidOf(calls)]
+    const before = await pids()
+    await plugins.restartSilent()
+    expect(await pids()).toEqual(before)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const stop = new AbortController()
+    const none = { credentials: {}, progress: () => {}, submitted: () => {} }
+    const run = expect(calls.generate('a', REQUEST, { ...none, signal: stop.signal })).rejects.toThrow('cancelled')
+    stop.abort(new Error('cancelled'))
+    vi.advanceTimersByTime(ENGINE_GRACE_MS)
+    vi.useRealTimers()
+    expect(silent.mock.calls).toEqual([[stop.signal.reason]])
+    await plugins.restartSilent()
+    await run
+    await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
+    const after = await pids()
+    expect([after[0] !== before[0], after[1] === before[1]]).toEqual([true, true])
   })
 
   it('a program the plugin replaced is listed no more', async () => {

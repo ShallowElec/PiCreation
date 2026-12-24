@@ -1876,6 +1876,7 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   const started = going.filter((r) => r.state === 'running' && !waiting(r))
   const share = started.reduce((sum, r) => sum + (r.state === 'running' ? r.progress : 0), done) / Math.max(counted.length, 1)
   const ending = going.every(isStopping)
+  const restart = ending && going.some(isUnanswered)
   const label = ending ? '正在停止' : `全部${cancelLabel(going.find((r) => r.state !== 'queued' && !isStopping(r)) ?? going[0])}`
   return (
     <>
@@ -1889,9 +1890,13 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
         )}
       </span>
       <span className="card2d-go">
-        <button className="card2d-run" disabled={ending} onClick={() => void act.cancelRuns(store, going)}>
-          <Stop />
-          <span className="card2d-value">{label}</span>
+        <button
+          className="card2d-run"
+          disabled={ending && !restart}
+          onClick={() => (restart ? act.restartEngine() : void act.cancelRuns(store, going))}
+        >
+          {restart ? <Again /> : <Stop />}
+          <span className="card2d-value">{restart ? RESTART : label}</span>
         </button>
       </span>
     </>
@@ -2514,6 +2519,12 @@ export const cancelLabel = (run: RunState | undefined): string =>
 /** Whether `run` was called off and has yet to end, as a platform takes its time to say so: there is nothing more to stop. */
 export const isStopping = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.stopping
 
+/** What the button of a run whose engine does not answer its stop (`RunState.unanswered`) says. */
+export const RESTART = '重新启动引擎'
+
+/** Whether `run` was called off, and its engine does not answer that. */
+export const isUnanswered = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.unanswered
+
 /**
  * The controls of `run`, which waits or is under way, in its run button's place, worded, as a bare stop sign could be
  * read as clearing the description or closing a panel: its stop, and for one held after a restart that the page may let
@@ -2535,6 +2546,15 @@ export function BusyRun({ store, id, run, actions }: { store: Store; id: string;
         </button>
         <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
           <Stop />
+        </button>
+      </span>
+    )
+  if (isUnanswered(run))
+    return (
+      <span className="card2d-go">
+        <button className="card2d-run" onClick={act.restartEngine}>
+          <Again />
+          <span className="card2d-value">{RESTART}</span>
         </button>
       </span>
     )

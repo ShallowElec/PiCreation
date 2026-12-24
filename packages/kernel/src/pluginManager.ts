@@ -323,6 +323,8 @@ export interface PluginManagerOptions {
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
   event(event: PluginEvent): void
+  /** An engine or an edit step told to stop for `reason` has not answered in time (`HostEvents.silent`). */
+  silent(reason: unknown): void
 }
 
 export class PluginManager {
@@ -395,6 +397,7 @@ export class PluginManager {
       restarting: (backend) => backends.restarting(backend),
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
+      silent: options.silent,
       log: (source, level, message) => logs.add(source, level, message),
       ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
@@ -688,6 +691,14 @@ export class PluginManager {
       await this.#discover()
       await this.#start(restart)
     })
+  }
+
+  /**
+   * Restarts the plugins that did not answer a cancel (`PluginHost.silent`), with their engines, as the person asks: every
+   * one, as an edit step that does not end may only be waiting for its engine.
+   */
+  async restartSilent(): Promise<void> {
+    await Promise.all([...this.#hosts].flatMap(([id, host]) => (host.silent ? [this.start(id)] : [])))
   }
 
   #serially<T>(work: () => Promise<T>): Promise<T> {

@@ -855,7 +855,11 @@ export const LATE = '比预计久'
  * that step alone; else the backend's phase, or when it reports none, making or editing the picture.
  */
 export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
-  run.stopping ? '正在停止' : (run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中'))
+  run.unanswered
+    ? '引擎没有响应'
+    : run.stopping
+      ? '正在停止'
+      : (run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中'))
 
 /**
  * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says: while it makes them too when edit

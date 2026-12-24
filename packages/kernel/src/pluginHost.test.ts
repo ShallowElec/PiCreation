@@ -12,7 +12,7 @@ import { Net } from './net/service'
 import { oomKills } from './oomKills'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
-import { PluginError, PluginHost, type HostEvents } from './pluginHost'
+import { ENGINE_GRACE_MS, PluginError, PluginHost, type HostEvents } from './pluginHost'
 import { StartError } from './processes'
 import { STRUCK_REASON } from './shared/api'
 import type { Aside } from './runs'
@@ -47,6 +47,7 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     api: async () => undefined,
     emit: () => {},
     exited: () => {},
+    silent: () => {},
     ...overrides,
   }
 }
@@ -524,6 +525,26 @@ export function activate(context) {
       expect(await pending()).toBe('pending')
       await vi.advanceTimersByTimeAsync(1)
       expect(await pending()).toBe('over')
+    })
+
+    it('tells of an engine that has not answered a cancel after a minute, and still takes its answer', async () => {
+      const silent = vi.fn()
+      const host = await active(events({ silent }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const abort = new AbortController()
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'hang' }, {}], { signal: abort.signal, timeoutMs: null })
+      const over = expect(running).rejects.toThrow('插件已停止')
+      vi.advanceTimersByTime(ENGINE_GRACE_MS)
+      const reason = new Error('插件已停止')
+      abort.abort(reason)
+      vi.advanceTimersByTime(ENGINE_GRACE_MS - 1)
+      expect([silent.mock.calls, host.silent]).toEqual([[], false])
+      vi.advanceTimersByTime(1)
+      expect([silent.mock.calls, host.silent]).toEqual([[[reason]], true])
+      vi.useRealTimers()
+      await host.stop()
+      await over
+      expect(host.silent).toBe(false)
     })
 
     it('cancels a call the plugin leaves unanswered for 60 s, rejects it as unavailable and logs it under the plugin', async () => {
