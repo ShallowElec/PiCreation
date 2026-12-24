@@ -4401,6 +4401,17 @@ p.start-words {
   color: var(--sr-t4);
 }
 
+.context-menu button.menu-choice-row,
+.menu-item.menu-choice-row {
+  padding-left: 30px;
+}
+
+.context-menu button > svg,
+.menu-action > svg {
+  width: 12px;
+  margin-left: auto;
+}
+
 .add-where {
   display: grid;
   color: var(--sr-t3);

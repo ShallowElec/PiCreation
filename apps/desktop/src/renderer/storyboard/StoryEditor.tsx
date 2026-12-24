@@ -4,7 +4,7 @@
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
 import { CommandError, type ProjectDocument } from '@picreation/core'
-import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
+import { activeEpisode, filmId, openFilm, readFilm, type Entity, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { castOf, kindOf, readImage, shownResult, stillOf, type CastMember } from '@picreation/kernel/shared/image'
 import { withJoined } from '@picreation/kernel/shared/editCut'
@@ -58,7 +58,8 @@ export interface ShotRefStatus {
   staleIds: string[]
   /** The settings whose pictures go along. */
   withNames: string[]
-  missingNames: string[]
+  /** Those of its settings that have no picture. */
+  missing: Entity[]
   olderNames: string[]
   /** The model of its card takes no reference. */
   unsupported: boolean
@@ -91,12 +92,12 @@ export function shotRefStatus(
     : visualSettings.flatMap(({ entity, missingPicture }) => (missingPicture || entity.kind === 'world' ? [] : [entity]))
   const withNames = names.map(({ name }) => name)
   const unsupported = !!cast?.some((one) => one.lacks === 'unsupported')
-  const missingNames = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity.name)
+  const missing = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity)
   const olderNames = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity.name)
   const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
   const labels = [
     ...(staleIds.length > 0 ? ['参考图已失效'] : []),
-    ...(missingNames.length > 0 ? [`${missingNames.join('、')}缺图`] : []),
+    ...(missing.length > 0 ? [`${missing.map(({ name }) => name).join('、')}缺图`] : []),
     ...(olderNames.length > 0 ? [`${olderNames.join('、')}旧版`] : []),
     ...(visualSettings.length === 0 && validCount === 0 && !staleIds.length && wantsRef ? ['缺参考图'] : []),
   ]
@@ -104,7 +105,7 @@ export function shotRefStatus(
     validCount,
     staleIds,
     withNames,
-    missingNames,
+    missing,
     olderNames,
     unsupported,
     needsAttention: labels.length > 0,
@@ -706,6 +707,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             doc={doc}
             plan={plan}
+            film={film}
             refOf={refOf}
             choices={choices}
             validChoiceIds={validChoiceIds}

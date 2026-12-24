@@ -4,6 +4,7 @@
  * canvas-linked thumbnails. Never requires shot numbers or optional fields.
  */
 import type { ProjectDocument } from '@picreation/core'
+import type { OpenFilm } from '@picreation/kernel/shared/film'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
@@ -14,6 +15,9 @@ import { PanelButton } from '../chrome/PanelButton'
 import { SidePart } from '../chrome/Part'
 import { SidePanel } from '../chrome/SidePanel'
 import { Item } from '../chrome/ViewMenu'
+import { SettingPicture } from '../film/SettingPicture'
+import { changeFilm } from '../film/project'
+import { givePicture, lacksPicture, withCurrent } from '../film/settingPictures'
 import * as icon from '../icons'
 import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
@@ -62,6 +66,7 @@ function CutLength({ runs: { seconds, clips }, readOnly, onSet }: { runs: ShotRu
 export function BoardWorkspace({
   store,
   doc,
+  film,
   plan,
   refOf,
   choices,
@@ -108,6 +113,7 @@ export function BoardWorkspace({
   store: Store
   doc: ProjectDocument
   plan: StoryDraft
+  film: OpenFilm
   /** What a shot's picture is made with, and what that lacks. */
   refOf(shot: StoryShot): ShotRefStatus
   choices: readonly { id: string; name: string }[]
@@ -178,6 +184,22 @@ export function BoardWorkspace({
   const canReorder = editable && filter === 'all'
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
+  /** The settings of `shots` that have no picture, each once, with the ways to give it one. */
+  const pictureless = (shots: readonly StoryShot[], named = true) =>
+    mayEdit &&
+    [...new Map(shots.flatMap((shot) => refOf(shot).missing).map((entity) => [entity.id, entity])).values()].map((entity) => (
+      <div key={entity.id} className="board-lacking">
+        {named && <b>{entity.name}</b>}
+        {named && <Status tone="warn">缺图</Status>}
+        {lacksPicture(entity) ? (
+          <SettingPicture store={store} film={film} entity={entity} give={(source) => void givePicture(store, entity, source)} />
+        ) : (
+          <button type="button" className="story-btn xs" onClick={() => void changeFilm(store, (now) => withCurrent(now, entity.id))}>
+            更新版本
+          </button>
+        )}
+      </div>
+    ))
   const missingCount = plan.shots.filter((shot) => refOf(shot).needsAttention).length
   const total = lengthText(plan.shots.reduce((sum, shot) => sum + lengthOf(shot).seconds, 0))
 
@@ -792,6 +814,7 @@ export function BoardWorkspace({
             {refStatus.withNames.length > 0 && <Chip>参考：{refStatus.withNames.join('、')}</Chip>}
             {refStatus.unsupported && <Status tone="warn">不支持参考图</Status>}
           </div>
+          {pictureless([detailShot], refStatus.missing.length > 1)}
           {editable && choices.length > 0 && (
             <select
               aria-label="选择参考图"
@@ -1044,6 +1067,8 @@ export function BoardWorkspace({
               )}
             </div>
           </header>
+
+          {filter === 'missing' && pictureless(plan.shots)}
 
           {importOpen && mayEdit && (
             <section className="story-import-panel" aria-label="粘贴分镜表">

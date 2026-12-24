@@ -58,7 +58,7 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { api, randomId } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
-import { besides, draftRect, nodeRect } from '../canvas/geometry'
+import { besides, clearSpot, draftRect, draftSize, nodeRect } from '../canvas/geometry'
 import { drawnCost, showing, variantOf, type SaidCost, type SaidCosts } from '../canvas/prices'
 import { amounts, mayCharge } from '../canvas/RecipeBar'
 import { variantCost } from '../canvas/hooks/useCheck'
@@ -731,6 +731,14 @@ export async function run(store: Store, ids: string[], said = saidNow(store, ids
   const more = runnable.filter((id) => !store.state.starting.has(id))
   const goes = runnable.length ? await ready(store, more.length ? more : runnable) : null
   if (goes) await started(goes, { said })
+}
+
+/** Adds a picture of `recipe` where the canvas has room and starts it, at what its button `said`; its id once it is there. */
+export async function makePicture(store: Store, recipe: Recipe, said: SaidCost | undefined): Promise<string | null> {
+  const draft: Draft = { at: clearSpot({ x: 0, y: 0 }, draftSize(recipe), allRects(store)), recipe, inputs: [] }
+  const id = await createPicture(store, draft, { whole: true })
+  if (id) void runDraft(store, id, draft, said ? { [id]: said } : {})
+  return id
 }
 
 /** Starts picture `id`, just made of `draft`, at what its button `said`: what feeds it can still wait to be saved. */

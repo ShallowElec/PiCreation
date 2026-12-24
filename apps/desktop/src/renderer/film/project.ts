@@ -715,6 +715,9 @@ export const resumeEdits = (store: Store): void => writerOf(store).resume()
 /** Sets params of cards, which show at once and are saved as soon as they can be; whether the person may. */
 export const changeCards = (store: Store, changes: readonly CardChange[]): boolean => writerOf(store).changeCards(changes)
 
+/** Edits the film from outside its pages, as `useFilm`'s `change` does; whether it may. */
+export const changeFilm = (store: Store, next: (film: OpenFilm) => OpenFilm): Promise<boolean> => writerOf(store).change(next)
+
 /**
  * A tool in the person's hand that is no step of its picture yet, as it was taken, to work on step `after`. `over` is the
  * draft it was taken in place of.

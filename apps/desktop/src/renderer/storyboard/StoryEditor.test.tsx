@@ -12,6 +12,7 @@ import { Header } from '../chrome/Header'
 import { makePicture } from '../film/assemble'
 import { Store, useStore } from '../store'
 import { register } from '../unsaved'
+import { linOf, storyOf } from './fakeStory'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotRefStatus, StoryEditor } from './StoryEditor'
@@ -941,7 +942,7 @@ it('checks every matching visual setting without treating another entity referen
   const shot = { ...makeShot({ people: '林遥', scene: '防波堤', action: '林遥握紧录音机', sound: '父亲旁白' }), id: 's1' }
   const status = shotRefStatus(shot, new Set(), openFilm(configured, { cuts: {} }))
 
-  expect(status.missingNames).toEqual(['林遥'])
+  expect(status.missing.map(({ name }) => name)).toEqual(['林遥'])
   expect(status.olderNames).toEqual(['林遥'])
   expect(status.label).toBe('林遥缺图，林遥旧版')
   expect(status.label).not.toContain('防波堤')
@@ -962,6 +963,35 @@ it('checks every matching visual setting without treating another entity referen
   const scriptStore = storyStore({ document })
   const script = mount(<StoryEditor store={scriptStore} mode="script" />)
   expect(script.text()).toContain('林遥缺图，林遥旧版')
+})
+
+it('缺参考 lists who has no picture, and a picture of the canvas picked there is theirs', async () => {
+  const execute = takeCommands()
+  const shot = { ...makeShot({ action: '她回头' }), id: 's1' }
+  draftHarness.initial = { title: '潮声', script: '', shots: [shot] }
+  const document = {
+    nodes: { ...storyOf('s1', '她回头'), ...linOf(undefined, 's1'), pic: pictureNode('pic', '定妆', asset('d')) },
+    edges: {},
+  }
+  const store = storyStore({ document })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('缺参考')
+  await shown.click('添加图片：定妆')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
+  expect(execute.mock.lastCall![0]).toMatchObject({
+    command: 'film.save',
+    args: {
+      put: [{ params: { name: '林夏', revisions: [{ id: 'v1', references: [{ asset: asset('d'), name: '定妆', nodeId: 'pic' }] }] } }],
+    },
+  })
+})
+
+it('says what a shot takes along by the settings it is bound to, not by names in its words', () => {
+  const shot = { ...makeShot({ action: '林夏回头' }), id: 's1' }
+  const filmWith = (bound?: string) => openFilm(readFilm({ ...storyOf('s1', ''), ...linOf(asset('a'), bound) }).film, { cuts: {} })
+  expect(shotRefStatus(shot, new Set(), filmWith()).withNames).toEqual([])
+  expect(shotRefStatus(shot, new Set(), filmWith('s1')).withNames).toEqual(['林夏'])
 })
 
 it('locks the workspace content with inert while cards are added and unlocks for retry on failure', async () => {

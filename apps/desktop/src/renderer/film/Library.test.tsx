@@ -2,7 +2,8 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store, type State } from '../store'
-import { canvasMedia, Library } from './Library'
+import { Library } from './Library'
+import { canvasMedia } from './settingPictures'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
 
 const bridge = vi.hoisted(() => ({
@@ -60,7 +61,10 @@ const film: OpenFilm = {
 }
 /** A page's store that holds `state` besides what every one does. */
 const storeOf = ({ state }: { state: Partial<State> }) => {
-  const store = new Store({ document: { nodes: {}, edges: {} }, runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const store = new Store(
+    { document: { nodes: {}, edges: {} }, runs: [], preferences: {}, principal: { scopes: ['view', 'edit'] } } as unknown as Session,
+    { state: 'idle' },
+  )
   store.set(state)
   return store
 }
@@ -532,6 +536,22 @@ it('shows the selected reference and removes it without deleting its material', 
   const next = edited()
   expect(next.entities[0]!.revisions[0]!.references).toEqual([])
   expect(next.materials).toEqual(film.materials)
+})
+
+it('a file uploaded where a person lacks a picture is theirs, though a shot has them already', async () => {
+  const uploaded = `${'f'.repeat(64)}.png`
+  bridge.api.importImage.mockResolvedValue(uploaded)
+  const revision = { id: 'rev-1', created: 1, notes: '', avoid: '', references: [], variant: '' }
+  const bound: OpenFilm = {
+    ...film,
+    entities: [{ id: 'lin', name: '林遥', kind: 'character', current: 'rev-1', revisions: [revision] }],
+    episodes: [{ ...film.episodes[0]!, shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }] }] }],
+  }
+  const { onChange, edited, page } = render({ film: bound })
+  await page.click('设定')
+  await page.fire('change', '上传「林遥」的参考图', {}, { files: [new File(['x'], '定妆.png', { type: 'image/png' })], value: '' })
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+  expect(edited().entities[0]!.revisions).toEqual([{ ...revision, references: [{ asset: uploaded, kind: 'image', name: '定妆' }] }])
 })
 
 it('freezes a referenced setting revision and copies it before later edits', async () => {

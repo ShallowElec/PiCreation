@@ -62,6 +62,7 @@ export {
   hearDrafts,
   hiddenWords,
   modelRecipe,
+  makePicture,
   newCast,
   newRecipe,
   newSettings,

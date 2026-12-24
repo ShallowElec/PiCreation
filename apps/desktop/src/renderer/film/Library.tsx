@@ -1,5 +1,4 @@
 import { assetUrl, libraryThumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
-import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import {
   activeEpisode,
   replaceEpisode,
@@ -19,6 +18,8 @@ import { closesOnEscape, useEscapeBack } from '../modal'
 import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import { useStore, type Store } from '../store'
+import { SettingPicture } from './SettingPicture'
+import { canvasMedia, isFrozen, lacksPicture, takesPictures, withPicture } from './settingPictures'
 import { kindName } from './shotSettings'
 import './library.css'
 
@@ -88,25 +89,6 @@ async function mediaInfo(file: File): Promise<Pick<FilmSource, 'kind' | 'duratio
   }
 }
 
-export function canvasMedia(store: Store): FilmSource[] {
-  return Object.entries(store.state.doc.nodes).flatMap(([nodeId, node]) => {
-    const image = readImage(node)
-    const shown = image && shownResult(image)
-    if (!image || !shown) return []
-    const kind = kindOf(shown)
-    return [
-      {
-        asset: shown.asset,
-        kind,
-        name: image.name,
-        nodeId,
-        ...('poster' in shown && shown.poster ? { poster: shown.poster } : {}),
-        ...('duration' in shown && shown.duration ? { duration: shown.duration } : {}),
-      },
-    ]
-  })
-}
-
 function VideoPreview({ source }: { source: FilmSource }) {
   const seek = (event: MouseEvent<HTMLVideoElement>) => {
     const element = event.currentTarget
@@ -143,9 +125,6 @@ function MediaPreview({ source }: { source: FilmSource }) {
 }
 
 /** A setting that has no picture to go by yet, which a voice has no use for. */
-export const lacksPicture = ({ kind, revisions, current }: Entity): boolean =>
-  kind !== 'voice' && kind !== 'world' && !revisions.find(({ id }) => id === current)?.references.some((source) => source.kind === 'image')
-
 const compatibleReference = (entity: Entity, source: FilmSource) =>
   entity.kind === 'voice' ? source.kind === 'audio' : source.kind === 'image'
 
@@ -668,7 +647,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                   return [(film.episodes.length > 1 ? item.name + ' · ' : '') + '镜头 ' + number]
                 })
               })
-              const frozen = used.length > 0
+              const frozen = isFrozen(film, store.state.doc.nodes, entity)
               const assigned = shot?.references.find((reference) => reference.entityId === entity.id)
               const usableMaterials = film.materials.filter(
                 ({ source }) => compatibleReference(entity, source) && !current.references.some((ref) => ref.asset === source.asset),
@@ -729,7 +708,15 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       )}
                     </div>
                   )}
-                  {!readOnly && !frozen && usableMaterials.length > 0 && (
+                  {!readOnly && !frozen && takesPictures(entity) && (
+                    <SettingPicture
+                      store={store}
+                      film={film}
+                      entity={entity}
+                      give={(source) => void commit((now) => withPicture(now, store.state.doc.nodes, entity.id, source, newId('rev')))}
+                    />
+                  )}
+                  {!readOnly && !frozen && !takesPictures(entity) && usableMaterials.length > 0 && (
                     <details className="film-entity-available">
                       <summary>
                         添加{entity.kind === 'voice' ? '音频' : '参考图'} · {usableMaterials.length}
