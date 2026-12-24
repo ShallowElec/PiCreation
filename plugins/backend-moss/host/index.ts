@@ -189,10 +189,10 @@ class MossBackend implements Backend {
     const caps = this.#hello?.capabilities ?? {}
     const values = this.#hello?.values ?? {}
     const f = this.#found
-    const noModels = this.#hello && !this.#busy && f.models.length === 0
+    const noModels = this.#hello && !this.#busy && f.sources.size === 0
     const busy = this.#phase ?? this.#busy
     return {
-      ready: !this.#problem && !this.#phase && !noModels && f.models.length > 0,
+      ready: !this.#problem && !this.#phase && !noModels && f.sources.size > 0,
       ...(this.#problem
         ? { problem: this.#problem }
         : noModels

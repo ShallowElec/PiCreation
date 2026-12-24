@@ -37,6 +37,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     }
     const refused = { 'bad.safetensors': 'model', 'busy.safetensors': 'busy' }[path.basename(params.path)]
     if (refused) send({ id, error: { code: refused, message: refused } })
+    else if (path.basename(params.path) === 'lone.safetensors') send({ id, result: { path: params.path, kind: 'dit', loadable: true, tiers: ['high'] } })
     else send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
   }
   if (['load', 'generate', 'release', 'unload'].includes(method)) {
@@ -240,6 +241,12 @@ describe('the moss backend', () => {
     const { backend: b } = backend(['die', 'a', 'b', 'c'].map((name) => file(`${name}.safetensors`)))
     await vi.waitFor(() => expect(b.catalog().problem).toMatch(/^引擎无法启动：/), { timeout: 3000 })
     expect(b.catalog().busy).toBeUndefined()
+  })
+
+  it('is not ready with nothing but a model that lacks a part, which it lists with why', async () => {
+    const { backend: b } = backend([file('lone.safetensors')])
+    await vi.waitFor(() => expect(b.catalog().models).toMatchObject([{ unfit: expect.stringContaining('缺少模型包') }]))
+    expect(b.catalog()).toMatchObject({ ready: false, noModels: true })
   })
 
   it('logs why its engine cannot start once, not again at each rescan that runs into it', async () => {

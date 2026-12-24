@@ -88,7 +88,7 @@ export interface Found {
   controls: ControlChoice[]
   /** LoRAs that make reference pictures work (an edit adapter); the first is added when references are used. */
   edits: string[]
-  /** Why the engine cannot use a file, by its path. */
+  /** Why the engine cannot use a file, by its path; a model among them stands in `models` too, as `unfit`. */
   skipped: Map<string, string>
 }
 
@@ -146,6 +146,18 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
     if (!file.loadable && file.kind !== 'unknown' && file.kind !== 'text_encoder') found.skipped.set(file.path, file.note ?? '')
     return file.loadable
   })
+  // Listed all the same, or whoever imported it would look for it in vain.
+  const unfit = (file: Inspected, why: string) =>
+    found.models.push({
+      id: file.path,
+      name: nameOf(file.path),
+      tiers: file.tiers?.length ? file.tiers : ['high'],
+      capabilities: [],
+      file: file.path,
+      unfit: why,
+    })
+  // What the engine says of such a file is in English, for the log.
+  for (const file of inspected) if (file.kind === 'dit' && !file.loadable) unfit(file, 'MOSS 本地引擎无法加载这个模型文件')
   const encoders = usable.filter((f) => f.kind === 'text_encoder')
   const encoder = encoders.find((f) => /int8/i.test(basename(f.path))) ?? encoders[0]
   for (const file of usable) {
@@ -162,11 +174,14 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
     const missing = !bundle ? '模型包（分词器和配置）' : bundle.complete ? null : !encoder ? '文本编码器文件' : !vae ? 'VAE 文件' : null
     if (missing) {
       found.skipped.set(file.path, `单文件 DiT 缺少${missing}`)
+      unfit(file, `缺少${missing}，请在「模型库」中下载或导入`)
       continue
     }
     const tiers = tiersFor(file.tiers ?? [], file.precision, bundle!.complete ? 'bf16' : encoder!.precision, card)
     if (file.tiers?.length && !tiers.length) {
-      found.skipped.set(file.path, `这张显卡不能运行 ${file.precision ?? ''} 权重`)
+      const why = `这张显卡不能运行 ${file.precision ?? ''} 权重`
+      found.skipped.set(file.path, why)
+      unfit(file, why)
       continue
     }
     const note = [file.precision, gib(file.size)].filter(Boolean).join(' · ')

@@ -322,6 +322,18 @@ describe('the models sd-server runs', () => {
       'Qwen-Image-Edit 2511 以外的版本',
     ],
     [
+      'a Qwen-Image GGUF file the library knows nothing of',
+      entry('/m/x.gguf', ofNoKind),
+      tensors({ 'txt_norm.weight': [3584] }, 'qwen_image'),
+      'Qwen-Image 和较早的 Qwen-Image-Edit',
+    ],
+    [
+      'a Z-Image GGUF file whose header names no family',
+      entry('/m/x.gguf', { format: 'gguf' }),
+      tensors({ 'noise_refiner.0.attention.qkv.weight': [3840] }),
+      'Z-Image 和 Lumina 2',
+    ],
+    [
       'SD 3.5 without its text encoders',
       entry('/m/x.safetensors', { architecture: 'sd3' }),
       tensors({ 'joint_blocks.0.x': [1] }),
