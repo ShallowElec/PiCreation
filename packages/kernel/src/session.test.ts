@@ -350,6 +350,8 @@ async function open(
   return { session, create, idle, runs: () => runs, reported, grants, llm, spent, saves }
 }
 
+const noteAt = (x: number) => ({ type: TEXT, position: { x, y: 0 }, params: { name: '文本 1', text: '水彩' } })
+
 describe('Session', () => {
   it('rejects edits left in flight by a different project even when both are at revision zero', async () => {
     const { session } = await open()
@@ -373,6 +375,28 @@ describe('Session', () => {
     expect(session.bus.rev).toBe(1)
     const saved = JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))
     expect(saved.document.nodes['story/episode-1'].params.script).toBe('潮声')
+  })
+
+  it.each<[string, (x: number) => object]>([
+    ['canvas.paste', (x) => ({ nodes: ['a', 'b'].map((key) => ({ key, ...noteAt(x) })), edges: [] })],
+    ['node.create', noteAt],
+  ])('%s sent again after a restart adds nothing, and answers with the cards the first made', async (command, args) => {
+    const send = (session: Session, id: string, x = 0) => {
+      const outcome = session.execute({ command, args: args(x), id }, undefined)
+      return outcome.ok ? outcome.result : outcome.message
+    }
+    const { session } = await open()
+    const first = send(session, 'r1') as { id?: string; ids?: string[] }
+    await session.close(true)
+    const { session: again } = await open()
+    expect(send(again, 'r1')).toEqual(first)
+    const there = Object.keys(again.bus.document.nodes)
+    expect(there).toEqual(first.ids ?? [first.id])
+    // A sender may count its ids anew at each start.
+    const { session: other } = await open()
+    send(other, 'r1', 900)
+    send(other, 'r2')
+    expect(Object.keys(other.bus.document.nodes)).toHaveLength(3 * there.length)
   })
 
   it('has a card of a shot keep its words when undoing what added the shot takes that away', async () => {
@@ -2302,6 +2326,62 @@ describe('Session', () => {
     session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)
     await idle()
     expect(named?.['s']?.[task]).toMatchObject({ backend: 'acme', name: 'ACME', paid: {} })
+  })
+
+  it.each<[string, 'later' | 'meanwhile' | 'priced', (session: Session, id: string) => void]>([
+    ['was run again before that', 'later', (session, id) => session.runSteps(id)],
+    ['was connected to again before that', 'later', (session) => session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)],
+    ['was run again as that came', 'meanwhile', (session, id) => session.runSteps(id)],
+    ['was run again and refused for a price that was not shown before', 'priced', (session, id) => session.runSteps(id)],
+  ])('a lost job of an edit step goes on by itself once its plugin is up, when the step %s', async (_, comes, press) => {
+    const did: string[] = []
+    let up = true
+    const own = stepsOf()
+    const steps: SessionBackends['steps'] = {
+      ...own,
+      check: async (job) => {
+        if (up) return own.check(job)
+        if (comes === 'meanwhile') comeUp()
+        return job.steps.map(({ id }) => ({ id, costs: [], blocker: '正在启动「抠图」', cause: 'starting' as const }))
+      },
+      run: async (job, hooks) => {
+        const [one] = job.steps
+        if (!one) return
+        if (comes === 'priced' && did.length && !hooks.collects)
+          throw new RunFailure('重试约 ¥0.50。运行前未显示「ACME」的价格', { retry: { places: {} } })
+        const call = await hooks.pay(one)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
+        if (!('sending' in call)) throw new Error('nothing was made before')
+        if (call.state === undefined) {
+          did.push('ordered')
+          await call.sending(yuan(0.5))
+          call.submitted({ job: 1 })
+          throw call.failed(new Error('断开'), new Error('断开'))
+        }
+        did.push('fetched')
+        const { made } = await makeOne(one, job.input)
+        const file = made.outputs[0]!.path
+        await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', width: 96, height: 64 }], cost: yuan(0.5) })
+        await hooks.store(one, made, job.input.asset, [])
+      },
+    }
+    const platforms = { ...backends.platforms, holds: () => up }
+    const { session, create, idle, runs } = await open(APP_NODE_TYPES, { ...backends, steps, platforms, running: () => up })
+    const id = create({ ...params(), results: [{ asset: await photo(session), width: 96, height: 64 }], steps: step(PAID) })
+    session.runSteps(id)
+    await idle()
+    const comeUp = () => {
+      up = true
+      session.pluginsChanged()
+    }
+    up = comes === 'priced'
+    press(session, id)
+    if (comes === 'later') {
+      await idle()
+      // Not up yet, the plugin is not asked.
+      session.pluginsChanged()
+      comeUp()
+    }
+    await vi.waitFor(() => expect({ did, runs: runs() }).toEqual({ did: ['ordered', 'fetched'], runs: [] }))
   })
 
   it('a run counts no more at an edit step it was weighed at and that was turned off since', async () => {

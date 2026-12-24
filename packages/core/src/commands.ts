@@ -16,6 +16,11 @@ export type Actor = 'user' | `user:${string}` | `agent:${string}` | `external:${
 export interface Sender {
   actor: Actor
   account?: string
+  /**
+   * The id of what this one invocation makes, the same each time it is sent (`Invocation.id`, `BusOptions.idFor`): sent
+   * again to a bus made since, which remembers no answer, the command finds its record there and adds none.
+   */
+  named?(): string | undefined
 }
 
 export interface CommandDef<A = unknown, R = unknown> {

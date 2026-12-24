@@ -3,7 +3,7 @@
  * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -91,7 +91,7 @@ import {
   type ShownRun,
 } from './shared/places'
 import type { Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile } from '@picreation/plugin-api'
-import { drawsAlike, type Backends, type CallCheck, type Job, type Runner, type TaskCall } from './backend'
+import { drawsAlike, Starting, type Backends, type CallCheck, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { DepthMaps } from './depthMaps'
@@ -340,6 +340,10 @@ export class Session {
   readonly ledger: Ledger
   /** What the project does with FFmpeg for its film. */
   readonly films = new FilmJobs()
+  /** How often the plugins changed (`pluginsChanged`). */
+  #pluginNews = 0
+  /** The nodes whose run ended on a plugin that came meanwhile: once they left the queue, their lost jobs go on. */
+  readonly #unheard = new Set<string>()
   readonly #depth: DepthMaps
   /** The last look at a picture of each account (`#lookAt`). */
   readonly #looking = new Map<string | undefined, AbortController>()
@@ -469,6 +473,7 @@ export class Session {
     const { nodes, edges } = project.document
     this.bus = new CommandBus([...builtinCommands, ...appCommands((kind) => backends.steps.contribution(kind))], {
       newId,
+      idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
       document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
       onListenerError: events.error,
       authorize: authorizer(grants),
@@ -530,6 +535,9 @@ export class Session {
         for (const of of [this.#charged, this.#bought, this.#held, this.#over, this.#weighedAt, this.#toMake])
           for (const node of of.keys()) if (!live.has(node)) of.delete(node)
         report(runs)
+        const over = [...this.#unheard].filter((node) => !live.has(node))
+        for (const node of over) this.#unheard.delete(node)
+        if (over.length) this.#goOnWhereBack()
       }),
     })
     this.#keepError = events.error
@@ -1634,6 +1642,11 @@ export class Session {
    * did not keep where they went. Called once the project is the one open, too, which an edit step reads its files from.
    */
   pluginsChanged(): void {
+    this.#pluginNews++
+    this.#goOnWhereBack()
+  }
+
+  #goOnWhereBack(): void {
     for (const request of this.#paid.all()) {
       const { to, of, status, gone, node } = request
       if (to) {
@@ -2737,6 +2750,7 @@ export class Session {
     // The step a failure stops on: the first not stored or left out yet, reading what the one before it made.
     let at = 0
     let read = input.asset
+    const news = this.#pluginNews
     const taken = new Set<string>()
     const job = this.#stepJob(node, p, input, steps)
     try {
@@ -2832,8 +2846,9 @@ export class Session {
           failed: charge,
         },
       )
-      const { id, blocker, detail, retry } = checks[stop] ?? {}
-      if (id !== undefined && blocker !== undefined && !free && stands(id)) throw new RunFailure(blocker, { detail, retry })
+      const { id, blocker, cause, detail, retry } = checks[stop] ?? {}
+      if (id !== undefined && blocker !== undefined && !free && stands(id))
+        throw cause === 'starting' ? new Starting(blocker) : new RunFailure(blocker, { detail, retry })
       for (const s of steps.slice(runnable.length)) leftOut.add(s.id)
     } catch (error) {
       this.#ends(node, signal)
@@ -2845,6 +2860,16 @@ export class Session {
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
       const { message: why, detail } = worded(ends, this.#accountNeeded)
       const account = origin?.account ?? OWNER
+      // Asked for before its plugin was up, a job lost earlier is waited for once that is (`pluginsChanged`). So is one of
+      // a step refused for its price, as where the platform came after the page asked: what that orders was paid already.
+      const refused = error instanceof RunFailure && error.retry !== undefined && !collects
+      if ((error instanceof Starting || refused) && !signal.aborted) {
+        for (const r of this.#paid.all())
+          if (r.status === 'lost' && r.state !== undefined && r.node === node && ownerOf(r) === account)
+            if (r.of?.kind === 'step' && r.of.step === failed.id && (!refused || this.#asksStill(r))) this.#paid.keep({ ...r, gone: true })
+        // Those it waits for may be there by now, and tell nothing more.
+        if (refused || this.#pluginNews !== news) this.#unheard.add(node)
+      }
       const kept = (r: PaidRequest) => r.status === 'made' && r.node === node && ownerOf(r) === account && this.#asksStill(r)
       // What was paid for is not lost with the plugin: the step takes it as it runs again (`#payStep`).
       const bought = ends instanceof PluginGone && this.#paid.all().some(kept)

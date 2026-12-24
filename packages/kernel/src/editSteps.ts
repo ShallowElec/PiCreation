@@ -424,7 +424,7 @@ export class EditSteps implements StepRuns {
       if (!path) throw new Error('要编辑的图在项目里找不到了')
       const media = { ...this.#media(input), path }
       const prepared = await this.#prepare(step, media, job, hooks.origin.account)
-      if ('blocker' in prepared) throw new Error(prepared.blocker)
+      if ('blocker' in prepared) throw prepared.cause === 'starting' ? new Starting(prepared.blocker) : new Error(prepared.blocker)
       if (prepared.lacks !== undefined) throw new Error(prepared.lacks)
       // What its card says stops a run too, so no step starts work it cannot finish, such as a picture past the size cap.
       const plan = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))

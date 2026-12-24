@@ -46,7 +46,7 @@ const WAITED_MS = 2 * 60_000
 const AGAIN_MS = 5_000
 /** After how many refusals whoever follows a job hears that it ended, though its journal does not say so yet. */
 const HEARD_AFTER = 3
-/** How many jobs one account may have queued at once. */
+/** How many jobs one account may have queued at once in each line. */
 const QUEUED_MAX = 20
 
 /** Only categories the controller understands cross the worker boundary. */
@@ -386,7 +386,8 @@ export class WorkerJobs {
     const made = [...this.#jobs.values()].find((job) => job.client === client && job.key === key)
     if (made) return made.id
     if (this.#closing) throw new KernelError('refused', '服务器即将关闭，不再接受新任务')
-    if (this.#queue.filter((job) => job.account.id === account.id).length >= QUEUED_MAX)
+    const line = this.#deps.processorOnly(backend, request.model) ? this.#processor : this.#gpu
+    if (this.#waiting(line).filter((job) => job.account.id === account.id).length >= QUEUED_MAX)
       throw new KernelError('refused', '你的排队任务已达上限')
     const missing = inputs.filter((sha256) => !held.has(sha256))
     if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
@@ -420,6 +421,11 @@ export class WorkerJobs {
     this.#pump()
     this.#deps.activity?.()
     return id
+  }
+
+  /** What a backend offers changed, as once it told it after a start: a queued job may be the processor's line's only now. */
+  offersChanged(): void {
+    this.#pump()
   }
 
   /** What runs now, at most one of each line. */

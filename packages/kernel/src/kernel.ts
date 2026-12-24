@@ -645,6 +645,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
       session?.renameModels()
       session?.pluginsChanged()
+      jobs?.offersChanged()
       renameDefaultModel()
       // A download that finished shows here once the library has its file and a backend offers it.
       session?.fillRefs(info, library.list())
