@@ -18,6 +18,10 @@ import type { Remainder, Texts, Words } from './words'
 export interface HistoryEntry {
   /** The revision its first write was made at, which an undo and a redo keep: it names the step while the document is open. */
   id: number
+  /** The other steps it holds writes of, by their ids, once an undo of parts of several took them back as one. */
+  also?: readonly number[]
+  /** For a part of a step taken back and brought back, the nodes it is of. */
+  nodes?: readonly string[]
   actor: Actor
   label: string
   /** Set for a turn's commands; they form one entry until the turn ends. */
@@ -58,6 +62,8 @@ export interface Rules {
   prose: (record: AnyRecord) => readonly string[] | undefined
   texts: Texts
   shown: (record: AnyRecord, document: ProjectDocument) => AnyRecord | undefined
+  /** Whether a record the step made stays though the step goes back; none does without it. */
+  holds?: (record: AnyRecord) => boolean
 }
 
 /** `ends`, which say things as the first of `versions` does, with the same said the way the last does; see `BusOptions.restate`. */
@@ -70,11 +76,12 @@ export type Writes = (table: Table, id: string) => readonly Write[]
  * A record whose undo meets someone else's later write. `kept`: a value the step wrote now holds a later one, which
  * stays, or the step's old values do not go with the later ones (`Rules`), and the record stays whole.
  * `removes-edited`: the undo deletes a record that another step changed after the step made it, or that another step made.
+ * `held`: a record the step made stays, as the host will not have an undo delete it (`Rules.holds`).
  */
 export interface Conflict {
   table: Table
   id: string
-  kind: 'kept' | 'removes-edited'
+  kind: 'kept' | 'removes-edited' | 'held'
 }
 
 const keyOf = ({ table, id }: Pick<Change, 'table' | 'id'>): string => `${table}:${id}`
@@ -158,7 +165,7 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
   // Nothing of a record the undo deletes is kept, so `removes-edited` wins over `kept`.
   const conflict = (table: Table, id: string, kind: Conflict['kind']) => {
     const key = keyOf({ table, id })
-    if (kind === 'removes-edited' || !conflicts.has(key)) conflicts.set(key, { table, id, kind })
+    if (kind !== 'kept' || !conflicts.has(key)) conflicts.set(key, { table, id, kind })
   }
   for (const write of joined(changes, since).reverse()) {
     const { table, id } = write
@@ -170,7 +177,14 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     let next: AnyRecord | undefined
     /** Whether someone else's later value stands where the write put its own. */
     let stays = false
-    if (!before || (!write.before && !stored)) {
+    // A line the step took from a card that stays was one of its own, whose place another has by now.
+    const gone = before && !after && 'from' in before ? before : undefined
+    if ((!before && stored && rules.holds?.(stored)) || (gone && !stored && rules.holds?.(gone))) {
+      next = stored
+      stays = true
+      conflict(table, id, 'held')
+      refused.add(keyOf(write))
+    } else if (!before || (!write.before && !stored)) {
       // The record ends up gone, whoever deleted it, so nothing of it stays.
       conflicts.delete(keyOf(write))
       refused.delete(keyOf(write))
@@ -247,6 +261,34 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     taken: taken.filter(({ write }) => !refused.has(keyOf(write))),
     words,
   }
+}
+
+/**
+ * Puts back in `doc`, the document an undo of `changes` leaves, what the step replaced in the `kept` records, whatever was
+ * written there since: the values the undo let stand. A record that would be one its type cannot read stays.
+ */
+export function replace(
+  doc: ProjectDocument,
+  changes: Write[],
+  kept: readonly Conflict[],
+  rules: Rules,
+): Pick<Reverted, 'doc' | 'applied'> {
+  const applied: Change[] = []
+  for (const { table, id, kind } of kept) {
+    const current = doc[table][id]
+    if (kind !== 'kept' || !current) continue
+    let next = current
+    for (const write of changes.filter((one) => one.table === table && one.id === id).reverse()) {
+      const [before, after] = ends(write)
+      if (before && after) next = share(next, merge(after, before, next, { clash: ({ mine }) => mine })) as AnyRecord
+    }
+    const change: Change = { table, id, before: current, after: next }
+    const changed = withRecord(doc, table, id, deepFreeze(next))
+    if (equal(current, next) || rules.check([change], changed) !== null) continue
+    doc = changed
+    applied.push(change)
+  }
+  return { doc, applied }
 }
 
 /** What a write replaced and what it left. A record the document showed without holding it was there all the same. */

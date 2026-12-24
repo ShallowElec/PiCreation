@@ -10,7 +10,7 @@ const rethrow = (error: unknown) => {
   throw error
 }
 
-function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'prose' | 'shown' | 'onStep'> = {}) {
+function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'prose' | 'shown' | 'onStep' | 'holds'> = {}) {
   let n = 0
   const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow, ...options })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
@@ -454,6 +454,103 @@ describe('CommandBus', () => {
     expect(preview?.conflicts).toHaveLength(3)
     expect(bus.document).toBe(document)
     expect(bus.rev).toBe(rev)
+  })
+
+  /** A turn that made cards `a` and `b` with a line from one to the other, and changed one there was. */
+  function task(options: Parameters<typeof setup>[0] = {}) {
+    const made = setup(options)
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const old = made.create()
+    made.run('node.setParams', { id: old, params: { prompt: 'day', seed: 1 } })
+    const [a, b] = [made.create(agent), made.create(agent)]
+    made.run('edge.connect', { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } }, agent)
+    made.run('node.setParams', { id: old, params: { prompt: 'night' } }, agent)
+    const [line] = Object.keys(made.bus.document.edges)
+    return { ...made, agent, old, a, b, line: line! }
+  }
+  const undoing = { actor: 'user' } as const
+
+  it('keeps a card an undone step made that the host holds, with the lines the step drew to it, and takes back the rest', () => {
+    const { bus, run, agent, old, a, b, line } = task({
+      holds: (node, made) => 'image' in node.params && !('image' in (made?.params ?? {})),
+    })
+    run('node.setParams', { id: b, params: { image: 'x' } }, { actor: 'system' })
+    run('node.setParams', { id: b, params: { seed: 7 } }, agent)
+    expect(bus.undo(undoing)).toMatchObject({ ok: true, result: { held: [b] } })
+    expect(bus.document.nodes).toEqual({
+      [old]: expect.objectContaining({ params: { prompt: 'day', seed: 1 } }),
+      [b]: expect.objectContaining({ params: { image: 'x', seed: 7 } }),
+    })
+    expect([bus.document.nodes[a], bus.document.edges[line]]).toEqual([undefined, undefined])
+  })
+
+  it('does not put back a line a step had replaced on a card that stays', () => {
+    const { bus, run, agent, old, b, line } = task({ holds: (node) => 'image' in node.params })
+    run('edge.disconnect', { id: line }, agent)
+    run('edge.connect', { from: { node: old, port: 'image' }, to: { node: b, port: 'reference' } }, agent)
+    run('node.setParams', { id: b, params: { image: 'x' } }, { actor: 'system' })
+    bus.undo(undoing)
+    expect(Object.values(bus.document.edges).map((e) => e.from.node)).toEqual([old])
+  })
+
+  it('takes back what a turn did to one card, with the lines of one it made, and redoes that alone', () => {
+    const { bus, old, a, b, line } = task()
+    const [whole, id] = [bus.document, 3]
+    expect(bus.undoParts({ steps: [id], nodes: [b] }, undoing)).toMatchObject({ ok: true })
+    expect([Object.keys(bus.document.nodes), bus.document.edges, bus.document.nodes[old]!.params.prompt]).toEqual([[old, a], {}, 'night'])
+    expect(bus.redo(undoing)).toMatchObject({ ok: true })
+    expect(bus.document).toEqual(whole)
+    expect(bus.document.edges[line]).toBeDefined()
+  })
+
+  it('leaves the rest of a turn to undo once a part of it was taken back', () => {
+    const { bus, old, b } = task()
+    bus.undoParts({ steps: [3], nodes: [b] }, undoing)
+    expect(bus.undoTurn('t1', undoing)).toMatchObject({ ok: true })
+    expect(bus.document.nodes).toEqual({ [old]: expect.objectContaining({ params: { prompt: 'day', seed: 1 } }) })
+  })
+
+  it('takes back several steps as one, which one redo brings back', () => {
+    const steps = new Set<number>()
+    const { bus, run, old, agent } = task({ onStep: ({ id }) => steps.add(id) })
+    bus.endTurn('t1')
+    run('node.setParams', { id: old, params: { prompt: 'dusk' } }, agent)
+    const whole = bus.document
+    bus.undoParts({ steps: [...steps].slice(-2) }, undoing)
+    expect(bus.document.nodes).toEqual({ [old]: expect.objectContaining({ params: { prompt: 'day', seed: 1 } }) })
+    bus.redo(undoing)
+    expect(bus.document).toEqual(whole)
+  })
+
+  it.each([
+    ['lets a later edit stand', undefined, 'mine', false],
+    ['keeps it and a card the turn made that was edited', 'keep', 'mine', true],
+    ['puts back what the turn replaced and deletes the card', 'replace', 'day', false],
+  ] as const)('%s, as it is told to, and redoes to what there was', (_, edited, prompt, stays) => {
+    const { bus, run, old, a, b, line } = task()
+    run('node.setParams', { id: old, params: { prompt: 'mine' } })
+    run('node.setParams', { id: b, params: { prompt: 'mine' } })
+    const whole = bus.document
+    expect(bus.undoParts({ steps: [3] }, undoing, edited)).toMatchObject({ ok: true })
+    expect([bus.document.nodes[old]!.params.prompt, bus.document.nodes[a], !!bus.document.nodes[b]]).toEqual([prompt, undefined, stays])
+    bus.redo(undoing)
+    expect(bus.document.nodes).toEqual(whole.nodes)
+    expect(bus.document.edges[line]).toBeDefined()
+  })
+
+  it('keeps a card the turn made that someone has drawn a line to', () => {
+    const { bus, run, old, a } = task()
+    run('edge.connect', { from: { node: a, port: 'image' }, to: { node: old, port: 'reference' } })
+    bus.undoParts({ steps: [3] }, undoing, 'keep')
+    expect([Object.keys(bus.document.nodes), Object.values(bus.document.edges).map((e) => e.to.node)]).toEqual([[old, a], [old]])
+  })
+
+  it('refuses a write its sender says goes over what it has not seen, by what the write changes', () => {
+    const { bus, run, old } = task()
+    const unseen: Invocation['unseen'] = (changes) => (changes.some((c) => c.id === old) ? 'not seen' : null)
+    const before = bus.document
+    expect(run('node.setParams', { id: old, params: { seed: 2 } }, { unseen })).toMatchObject({ code: 'stale', message: 'not seen' })
+    expect(bus.document).toBe(before)
   })
 
   it.each([
