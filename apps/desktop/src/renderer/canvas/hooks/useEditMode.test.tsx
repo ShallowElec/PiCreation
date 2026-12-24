@@ -23,7 +23,7 @@ import { Store } from '../../store'
 import { linOf, storyOf } from '../../storyboard/fakeStory'
 import { register } from '../../unsaved'
 import type { AddRow } from '../addRows'
-import { toScreen, type Camera, type Rect } from '../camera'
+import { stateBox, toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { TOOLBAR_EDGE } from '../geometry'
@@ -651,21 +651,25 @@ it('a picture the editor shows at another shape, as a crop makes it, is framed a
 })
 
 it.each([
-  ['as fitted', 20, false],
-  ['where a person panned it', 20, true],
-  ['on its way there as the page opens', 4, false],
-])('a picture whose box on the canvas changes under it, as once a crop has run, stays %s on screen', (_, opened, panned) => {
+  ['as fitted', 20, false, 768, 763],
+  ['where a person panned it', 20, true, 768, 763],
+  ['on its way there as the page opens', 4, false, 768, 763],
+  // 0.84375, which the arithmetic of the box puts now below and now above.
+  ['as fitted, in a shape on the edge of rounding', 20, false, 864, 616],
+])('a picture whose box on the canvas changes under it, as once a crop has run, stays %s on screen', (_, opened, panned, height, crop) => {
   const { view, modes, rebox, item } = canvas()
+  const boxed = (width: number) => stateBox({ ...item.rect, h: (item.rect.w * height) / width }, height / 1024)
+  const whole = boxed(1024)
+  rebox(whole)
   act(() => void modes().enterEdit('p'))
   frames(opened)
   if (panned) act(() => view.setCamera({ ...view.camera, x: view.camera.x - 90 }))
-  const { x, y, w, h } = item.rect
-  const grown = { x: x - 30, y: y + 20, w: w * 1.25, h: h * 1.25 }
+  const grown = boxed(crop)
   const seen = (camera: Camera, r: Rect) => {
     const at = [toScreen(camera, r), toScreen(camera, { x: r.x + r.w, y: r.y + r.h })]
     return at.flatMap((p) => [Math.round(p.x), Math.round(p.y)])
   }
-  const [now, end] = [seen(view.camera, item.rect), seen(view.heading, item.rect)]
+  const [now, end] = [seen(view.camera, whole), seen(view.heading, whole)]
   rebox(grown)
   expect(seen(view.camera, grown)).toEqual(now)
   frames(20)

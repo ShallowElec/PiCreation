@@ -329,18 +329,19 @@ export function useEditMode(m: EditMode) {
     }
     if (editing.held || editing.peek !== null) return
     const { rect } = item
-    const key = JSON.stringify([editing.node, (rect.h / rect.w).toFixed(4), border, unfolded, library, viewport])
+    const key = JSON.stringify([editing.node, border, unfolded, library, viewport])
     const was = framed.current
     framed.current = { key, rect }
-    const same = was?.key === key && rect.x === was.rect.x && rect.y === was.rect.y && rect.w === was.rect.w
-    if (same) return
+    // Within what the box's own arithmetic rounds off.
+    const alike = was?.key === key && Math.abs(rect.h / rect.w - was.rect.h / was.rect.w) < 1e-4
+    if (alike && rect.x === was.rect.x && rect.y === was.rect.y && rect.w === was.rect.w) return
     // On the way out of the 3D view the camera is on a flight, which ends where the picture is now.
-    if (key !== was?.key || view.open) {
+    if (!alike || view.open) {
       fitEdit()
       return
     }
     const { camera, heading } = view
-    view.setCamera(sameSight(camera, was.rect, rect))
+    view.setCamera(sameSight(camera, was.rect, rect), { resized: true })
     if (heading !== camera) view.glide(sameSight(heading, was.rect, rect), FLATTEN_MS)
   })
 

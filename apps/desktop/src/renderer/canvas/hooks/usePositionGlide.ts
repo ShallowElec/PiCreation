@@ -166,6 +166,7 @@ export function usePositionGlide(
       ...[...frameById].map(([id, f]): [string, Rect] => [id, f.box]),
       ...[...cardById].map(([id, c]): [string, Rect] => [id, c.rect]),
     ]
+    if (edited !== null) shown.current.delete(edited)
     let started = false
     for (const [id, rect] of all) {
       now.set(id, { x: rect.x, y: rect.y })
