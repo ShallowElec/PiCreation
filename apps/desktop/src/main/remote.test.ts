@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dialog } from 'electron'
@@ -221,6 +221,24 @@ it('asking to install into an agent says that it found no configuration of its, 
   }
   const said = [shown(0), shown(1)].map((words) => words.includes('没有找到 Codex 的配置，将新建 ~/.codex/config.toml'))
   expect(said).toEqual([true, false])
+})
+
+it('asking to install into an agent names the copy of its configuration to be made, or the one there is with its date', async () => {
+  ask.mockResolvedValue(CANCEL)
+  const home = await homeFolder()
+  const config = join(home, '.claude.json')
+  const { access } = calls(OFF, undefined, LAN_OFF, home)
+  try {
+    await writeFile(config, '{"a":1}')
+    await access.installAgent({ client: 'claude-code', scopes: ['view'] })
+    await writeFile(`${config}.before-picreation`, '{}')
+    await utimes(`${config}.before-picreation`, 0, new Date(2026, 10, 5))
+    await access.installAgent({ client: 'claude-code', scopes: ['view'] })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+  expect(shown(0)).toContain('原文件先备份到 ~/.claude.json.before-picreation。')
+  expect(shown(1)).toContain('已有备份 ~/.claude.json.before-picreation（2026/11/5），不会覆盖。')
 })
 
 /**

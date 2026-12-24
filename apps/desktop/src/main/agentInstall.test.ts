@@ -113,7 +113,7 @@ it.each<AgentClient>(['codex', 'claude-code'])(
     const copy = `${config}.before-picreation`
     const held = client === 'codex' ? '# mine\na = 1\n' : '{ "a": 1 }'
     await put(config, held)
-    const asked: (string | undefined)[] = []
+    const asked: unknown[] = []
     const confirm: AgentInstallation['confirm'] = (plan) => Promise.resolve(asked.push(plan.copy) > 0)
     await install(client, { confirm })
     await install(client, { confirm })
@@ -121,9 +121,50 @@ it.each<AgentClient>(['codex', 'claude-code'])(
     await put(config, held.replace('1', '2'))
     await install(client, { confirm })
     expect([await readFile(copy, 'utf8'), statSync(copy).mode & 0o777]).toEqual([held, 0o600])
-    expect(asked).toEqual([copy, undefined, undefined])
+    const since = statSync(copy).mtime
+    expect(asked).toEqual([{ path: copy }, { path: copy, since }, { path: copy, since }])
   },
 )
+
+it('killed while it copies the configuration, leaves nothing that the next install takes for the copy', async () => {
+  const logged = vi.spyOn(console, 'error').mockReturnValue()
+  const config = join(home, CONFIG.codex)
+  const held = 'a = 1\nb = 2\n'
+  await put(config, held)
+  let killed = false
+  disk.before = (call, path, data) => {
+    if (call === 'writeFile' && data === held) {
+      writeFileSync(path, 'a =')
+      killed = true
+    }
+    if (killed) throw new Error('killed')
+  }
+  await expect(install('codex')).rejects.toThrow('killed')
+  disk.before = undefined
+  logged.mockRestore()
+  expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(`${config}.before-picreation`, 'utf8')).toBe(held)
+  expect((await readdir(dirname(config))).sort()).toEqual(['config.toml', 'config.toml.before-picreation', 'skills'])
+})
+
+it.each<[string, (path: string) => Promise<unknown>]>([
+  ['a file', (path) => put(path, 'mine')],
+  ['a link to nowhere', (path) => symlink(join(root, 'gone'), path)],
+])('stops at %s that takes the name of the copy after the person agreed, and leaves it as it is', async (_, appear) => {
+  const config = join(home, CONFIG.codex)
+  const copy = `${config}.before-picreation`
+  await put(config, 'a = 1\n')
+  let there = {}
+  const confirm = async () => {
+    await appear(copy)
+    there = await tree(home)
+    return true
+  }
+  expect(await install('codex', { confirm })).toEqual({ state: 'conflict', kind: 'busy', path: copy })
+  expect(await tree(home)).toEqual(there)
+  expect(existsSync(join(root, 'gone'))).toBe(false)
+  expect(token.undo).toHaveBeenCalledOnce()
+})
 
 it('writes the token for the person alone to read, on its way to the configuration too', async () => {
   const config = join(home, '.codex', 'config.toml')
@@ -253,6 +294,13 @@ it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
     () => symlink(join(root, 'gone.json'), join(home, '.claude.json')),
     'link',
     '.claude.json',
+  ],
+  [
+    'a link to nowhere where its copy goes',
+    'codex',
+    () => codex('a = 1\n')().then(() => symlink(join(root, 'gone'), join(home, '.codex/config.toml.before-picreation'))),
+    'link',
+    '.codex/config.toml.before-picreation',
   ],
   ['a folder linked to nowhere', 'codex', () => symlink(join(root, 'gone'), join(home, '.codex')), 'link', '.codex'],
   ['a file where its folder goes', 'codex', () => put(join(home, '.codex'), ''), 'denied', '.codex/config.toml'],

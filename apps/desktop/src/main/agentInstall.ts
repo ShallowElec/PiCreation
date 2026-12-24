@@ -7,8 +7,8 @@
  */
 import { isUtf8 } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, renameSync } from 'node:fs'
-import { access, constants, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { existsSync, linkSync, readFileSync, renameSync } from 'node:fs'
+import { access, constants, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
@@ -63,8 +63,8 @@ interface AgentPlan {
   config: string
   /** Whether it is there: when it is not, the agent may not be on this computer, or keep its things elsewhere. */
   found: boolean
-  /** Where the configuration is kept as it is now, before the first change to it. */
-  copy: string | undefined
+  /** Its copy from before a connection was added to it: made now, or `since` when there is one; undefined for none. */
+  copy: { path: string; since?: Date } | undefined
   /** The folder the skills go to. */
   skills: string
   /** How many go there. */
@@ -145,9 +145,11 @@ function placesOf(client: AgentClient, home: string, env: AgentInstallation['env
   }
 }
 
+/** Turns a failed look through a link that leads nowhere into undefined, too. */
+const missing = (error: unknown) => (codeOf(error) === 'ELOOP' ? undefined : absent(error))
+
 /** Where `path` really is, every link on the way followed; one not there yet is where it would be made. */
 async function real(path: string): Promise<string> {
-  const missing = (error: unknown) => (codeOf(error) === 'ELOOP' ? undefined : absent(error))
   const found = await realpath(path).catch(missing)
   if (found !== undefined) return found
   const above = dirname(path)
@@ -277,6 +279,37 @@ async function read(file: string): Promise<Buffer> {
   return bytes
 }
 
+/** The copy of `config` there is, or, when one is `needed`, the one to make; a conflict where it could not be. */
+async function copyOf(config: string, needed: boolean): Promise<AgentPlan['copy']> {
+  const path = `${config}.before-picreation`
+  const there = await stat(path).catch(missing)
+  if (there?.isFile()) return { path, since: there.mtime }
+  if (!needed) return undefined
+  if (there) throw new Conflict('denied', path)
+  // A link that leads nowhere is the person's all the same.
+  await real(path)
+  return { path }
+}
+
+/** A copy that an install makes of a configuration before it changes that, and whether it has. */
+interface Copy {
+  path: string
+  made: boolean
+}
+
+/** Moves the copy written at `temporary` to its place: only ever over one that this install made. */
+function placeCopy(temporary: string, copy: Copy): void {
+  if (copy.made) return renameSync(temporary, copy.path)
+  try {
+    // Unlike a rename, this replaces nothing, nor does it follow a link there.
+    linkSync(temporary, copy.path)
+  } catch (error) {
+    // Not there when the person was asked: asked again, they are told of it.
+    throw codeOf(error) === 'EEXIST' ? new Conflict('busy', copy.path) : error
+  }
+  copy.made = true
+}
+
 /** Makes `lock`, once whoever has it lets go of it; false when it stays, as a program that was cut off leaves it, or may not be made. */
 async function take(lock: string): Promise<boolean> {
   for (let tries = 0; tries < LOCK_TRIES; tries++) {
@@ -300,12 +333,12 @@ async function holding<T>(lock: string | undefined, work: () => Promise<T>): Pro
 
 /**
  * Writes configuration `file`, which `link` leads to, as `edit` makes it of what it holds, and answers that; undefined, with
- * the file left alone, when it was saved meanwhile. What it held goes to `copy` first, if that is given.
+ * the file left alone, when it was saved meanwhile. What it held is kept as `copy` first, if that is given.
  */
 async function writeOnce(
   link: string,
   file: string,
-  copy: string | undefined,
+  copy: Copy | undefined,
   edit: (current: string) => Edited,
 ): Promise<Edited | undefined> {
   // The person agreed to this file: a link put in its place since would be lost, and its own file not agreed to.
@@ -313,19 +346,22 @@ async function writeOnce(
   const current = await read(file)
   const edited = edit(current.toString())
   const temporary = temporaryIn(dirname(file))
+  const copied = temporaryIn(dirname(file))
   let placed = false
   try {
     // For the person alone to read, as the agents write it: it holds a token.
     await writeFile(temporary, edited.text, { mode: 0o600, flush: true })
     // As private: what it holds of other servers may be tokens too.
-    if (copy !== undefined) await writeFile(copy, current, { mode: 0o600, flush: true })
+    if (copy) await writeFile(copied, current, { mode: 0o600, flush: true })
     // Synchronous, so that only a save in the instant between the two could be missed.
     if (!current.equals(existsSync(file) ? readFileSync(file) : Buffer.alloc(0))) return undefined
+    if (copy) placeCopy(copied, copy)
     renameSync(temporary, file)
     placed = true
     return edited
   } finally {
     if (!placed) await rm(temporary, { force: true }).catch(failed)
+    if (copy) await rm(copied, { force: true }).catch(failed)
   }
 }
 
@@ -341,7 +377,7 @@ async function stays(file: string, token: string): Promise<boolean> {
 async function writeConfig(
   { config, lock }: Places,
   file: string,
-  copy: string | undefined,
+  copy: Copy | undefined,
   edit: (current: string) => Edited,
   token: string,
 ): Promise<string | undefined> {
@@ -363,26 +399,26 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
     // What stops the install is better said now than after the person agreed to it.
     const current = await permitted(config, () => read(config))
     const { added } = edit(config, current.toString(), { url: '', token: '' })
-    const before = `${config}.before-picreation`
-    // One there already is from before the app's first change, which a later install must not lose.
-    const copy = added && current.length > 0 && !existsSync(before) ? before : undefined
-    const plan = { config, found: existsSync(config), copy, skills, count: AGENT_SKILLS.length }
+    const kept = await permitted(config, () => copyOf(config, added && current.length > 0))
+    const plan = { config, found: existsSync(config), copy: kept, skills, count: AGENT_SKILLS.length }
     if (!(await installation.confirm(plan))) return { state: 'cancelled' }
 
     await clearLeftovers(dirname(config)).catch(failed)
-    const kept = await putSkills(skillSource, AGENT_SKILLS, skills, steps)
+    const keptSkills = await putSkills(skillSource, AGENT_SKILLS, skills, steps)
     const { undo, done, ...connection } = await installation.connect(config)
     steps.push({ undo })
     const connected = (current: string) => edit(config, current, connection)
-    if (copy !== undefined) steps.push({ undo: () => remove(copy) })
+    // One there already is from before the app added a connection, which a later install must not lose.
+    const copy = kept && !kept.since ? { path: kept.path, made: false } : undefined
+    steps.push({ undo: async () => copy?.made && remove(copy.path) })
     const replaced = await permitted(config, () => writeConfig(places, config, copy, connected, connection.token))
     // All is in place: a token before it that goes on working is no reason to take that back, but one to say so.
     try {
       await done(replaced)
     } catch (error) {
       failed(error)
-      return { state: 'installed', kept, unrevoked: true }
+      return { state: 'installed', kept: keptSkills, unrevoked: true }
     }
-    return { state: 'installed', kept }
+    return { state: 'installed', kept: keptSkills }
   })
 }
