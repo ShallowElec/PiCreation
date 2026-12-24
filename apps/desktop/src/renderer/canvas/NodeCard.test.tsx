@@ -16,6 +16,7 @@ import { Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
 import { endsInEdit } from '../unsaved'
 import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
+import { drawnCost } from './prices'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -1196,6 +1197,18 @@ it.each([
   expect({ continued: going.mock.calls, cancelled: actions.cancel.mock.calls }).toEqual({ continued, cancelled })
 })
 
+it('继续 on a card says what the run costs, which its press and the run key carry where nothing held the run to a price', async () => {
+  const going = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
+  const price = { cost: { amount: 0.04, currency: 'USD' } }
+  const steps = { s: { places: {}, cost: [{ amount: 0.1, currency: 'USD' }] } }
+  const store = storeWith(picture(), [{ ...paused, cost: { amount: 0.14, currency: 'USD' }, asks: { price, steps } } as RunState])
+  const page = mount(soloCard(store))
+  await page.settle()
+  expect({ says: page.said().includes('继续US$0.14'), key: drawnCost(store, 'n1') }).toEqual({ says: true, key: { price, steps } })
+  await page.click('继续US$0.14')
+  expect(going.mock.calls).toEqual([[['n1'], { prices: { n1: price }, shown: { n1: steps } }]])
+})
+
 it('a failed card, selected or not, says why with 重试 and the kernel’s fixes, each of which it hands to the canvas', async () => {
   actions.run.mockClear()
   actions.fix.mockClear()
@@ -1208,7 +1221,7 @@ it('a failed card, selected or not, says why with 重试 and the kernel’s fixe
   expect({ why: page.text().includes('显存不足'), run: actions.run.mock.calls, fix: actions.fix.mock.calls }).toEqual({
     why: true,
     run: [['n1']],
-    fix: [['n1', 0]],
+    fix: [['n1', 0, undefined]],
   })
 })
 

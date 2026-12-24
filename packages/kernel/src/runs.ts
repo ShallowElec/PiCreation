@@ -21,7 +21,7 @@ import {
   type RunLane,
   type RunState,
 } from './shared/api'
-import { givesWay, type Offer, type ShownPlaces, type ShownPrice } from './shared/places'
+import { givesWay, type Offer, type ShownPlaces, type ShownPrice, type ShownRun } from './shared/places'
 import { failedAt, stepsToRun, type FailedStep, type Link, type StepsRun } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -133,9 +133,15 @@ export class RunFailure extends Error {
   }
 }
 
-/** A fix as a page sees it: its label, and what the page opens for one the person does there, a machine's card or an address. */
-const shownFix = ({ label, action }: Fix): { label: string; machine?: string; url?: string } =>
-  action.kind === 'machineCard' ? { label, machine: action.machine } : action.kind === 'link' ? { label, url: action.url } : { label }
+/**
+ * A fix as a page sees it: its label, whether it `runs` the picture again, and what the page opens for one the person does
+ * there, a machine's card or an address.
+ */
+const shownFix = ({ label, action }: Fix): { label: string; runs?: true; machine?: string; url?: string } => {
+  if (action.kind === 'machineCard') return { label, machine: action.machine }
+  if (action.kind === 'link') return { label, url: action.url }
+  return action.kind === 'machineDownload' ? { label } : { label, runs: true }
+}
 
 /**
  * Who started a run, and in which agent turn or task, so what it spends is put down to them; and the account
@@ -265,7 +271,7 @@ interface Job {
   /** What the person said yes to for it (`RunHooks.agreed`). */
   agreed?: Cost[] | null | undefined
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
-  cost?: { cost: Cost; spent: boolean }
+  cost?: { cost: Cost; spent: boolean; asks?: ShownRun | undefined }
   /**
    * Held: it was queued when the app or kernel stopped, and starts only once the person lets it go (`unpause`), as it
    * would spend their time and money on a run they may have closed the app to stop.
@@ -393,6 +399,7 @@ export class RunQueue {
           state: 'queued',
           kind: job.kind,
           ...(job.cost ? { cost: job.cost.cost } : {}),
+          ...(job.cost?.asks ? { asks: job.cost.asks } : {}),
           ...(job.partial ? { partial: job.partial } : {}),
           ...shownLane(job),
           paused: true,
@@ -613,12 +620,13 @@ export class RunQueue {
 
   /**
    * Shows about what `run` will cost beside it while it is queued or running. It is found by the run itself, not its
-   * node, so an estimate for a run cancelled meanwhile never lands on the node's next one.
+   * node, so an estimate for a run cancelled meanwhile never lands on the node's next one. One that is held says with it
+   * what the press that lets it go carries (`RunState.asks`).
    */
-  estimated(run: Run, cost: Cost): void {
+  estimated(run: Run, cost: Cost, asks?: ShownRun): void {
     const job = this.#jobOf(run)
     if (!job || job.cost?.spent) return
-    job.cost = { cost, spent: false }
+    job.cost = { cost, spent: false, asks }
     this.#changed()
   }
 

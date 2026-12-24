@@ -4,7 +4,7 @@
  */
 import type { Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, remakesSame, stepChain, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
-import type { Offer, ShownPlaces } from '@picreation/kernel/shared/places'
+import { stepsShown, type Offer, type ShownPlaces } from '@picreation/kernel/shared/places'
 import {
   isChanged,
   staleSteps,
@@ -177,16 +177,12 @@ export function insteadUpTo(
   return {
     to: [...new Set(offers.flatMap((o) => (o.to === undefined ? [] : [o.to])))].join('、'),
     cost: offers.every((o) => o.cost.length) ? sumCosts(offers.flatMap((o) => o.cost)) : [],
-    places: Object.assign(placesOf(due as StepCheck[]), ...offers.map((o) => o.places)) as ShownPlaces,
+    places: Object.assign(stepsShown(due as StepCheck[]), ...offers.map((o) => o.places)) as ShownPlaces,
   }
 }
 
 /** Whether a step checked so costs money, though its price may not be known. */
 const isPaid = ({ costs, shown = {} }: StepCheck): boolean => costs.length > 0 || Object.values(shown).some((place) => place?.paid)
-
-/** Where the steps of `checks` go and what they cost, by step, as a run of them carries it. */
-export const placesOf = (checks: Iterable<StepCheck>): ShownPlaces =>
-  Object.fromEntries([...checks].flatMap((c) => (c.shown ? [[c.id, { places: c.shown, cost: c.costs, hourly: c.hourly }]] : [])))
 
 /** What several steps cost together, by currency, and whether one of them asks what nobody knows (`unpriced`). */
 export interface StepsSum {
@@ -214,7 +210,7 @@ export function countSteps(links: Link[], checks: ReadonlyMap<string, StepCheck>
   const due = stepsToRun(links, how).map((l) => checks.get(l.step.id))
   const stop = due.findIndex((check) => check?.blocker !== undefined)
   const counted = (stop < 0 ? due : due.slice(0, stop)).flatMap((check) => check ?? [])
-  return { ...sumSteps(counted), places: placesOf(counted) }
+  return { ...sumSteps(counted), places: stepsShown(counted) }
 }
 
 /**

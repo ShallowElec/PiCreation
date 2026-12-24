@@ -95,9 +95,19 @@ export const documentCalls = {
   /**
    * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on
    * a server, someone else's stays held, as it spends their money. It asks past the budget as `run` does, weighing each
-   * at what is left of it.
+   * at what is left of it. `shown` and `prices` are, as `run` takes them, what the page said it costs, of a run that was
+   * held to none as it was started (`RunState.asks`).
    */
-  continueRuns: call('run', nodeIds).returns(),
+  continueRuns: call(
+    'run',
+    nodeIds,
+    z
+      .strictObject({
+        shown: z.record(z.string(), shownSchema).optional(),
+        prices: z.record(z.string(), shownPriceSchema).optional(),
+      })
+      .optional(),
+  ).returns(),
   /** Goes on waiting for the job of one of the caller's open requests (`OpenRequest.reconnects`), at no cost. */
   reconnect: call('run', z.uuid()).returns(),
   /** Asks the platform where the job of an open request stands, and fetches what it made when it is done. */
