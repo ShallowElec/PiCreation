@@ -241,6 +241,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const answer = tool && asTool.checks.get(tool.step.id)
   if (tool && (answer || before.current?.step.id === tool.step.id)) before.current = answer && { step: tool.step, check: answer }
   const last = before.current
+  const lastCheck = last?.check
   const isNext =
     !!last &&
     !!c &&
@@ -248,8 +249,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     tool.step.kind === last.step.kind &&
     equal(kept(c, tool.step.settings), kept(c, last.step.settings))
   const now = own ? asSteps : asTool
-  const goesOn = last && step !== null && !now.checks.has(step) && (own ? last.step.id === step : isNext && !now.checked)
-  const checks = goesOn ? { ...now, checks: new Map(now.checks).set(step, { ...last.check, id: step }), checked: false } : now
+  const goesOn = !!last && step !== null && !now.checks.has(step) && (own ? last.step.id === step : isNext && !now.checked)
+  // The same map until one of them changes: the canvas lays its pictures out anew for another (`useScene`).
+  const told = useMemo(
+    () => (goesOn && lastCheck ? new Map(now.checks).set(step, { ...lastCheck, id: step }) : now.checks),
+    [goesOn, lastCheck, now.checks, step],
+  )
+  const checks = { ...now, checks: told, checked: now.checked && !goesOn }
   const check = step === null ? undefined : checks.checks.get(step)
   const current = !!link && !staleBefore(links, link).length
   const instant = current && !!c && atOnce(c) && !check?.blocker && !check?.waits && !check?.costs.length
@@ -575,13 +581,15 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     })
   }, [store, id, acts])
 
+  // The same objects until one of them changes, as the canvas lays its pictures out anew for another here, too.
+  const results = useMemo((): readonly Frame[] => (step === null ? (doc?.results ?? []) : resultsOf(link?.output)), [doc, step, link])
+
   if (!editing || !doc || !place || !p) {
     latest.current = { page: null, who, kinds }
     return null
   }
   const { hand } = place
   const shown = hand && !own ? links.find((l) => l.step.id === place.step) : link
-  const results: readonly Frame[] = step === null ? doc.results : resultsOf(link?.output)
   const peek = editing.peek === null ? undefined : results.find((r) => r.asset === editing.peek)
   const comparable = !!shown?.in && (!!shown.used || !own)
   const held = editing.held && comparable

@@ -5,11 +5,14 @@ import { KernelError } from '@picreation/kernel/shared/rpc'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import background from '../../../../../plugins/step-background/manifest.json'
+import instruct from '../../../../../plugins/step-instruct/manifest.json'
+import basic from '../../../../../plugins/steps-basic/manifest.json'
 import { undo } from '../actions'
 import { api } from '../bridge'
 import { commandsOf, mount } from '../fakeDom'
 import { SaveProblem } from '../film/SaveProblem'
-import { Store } from '../store'
+import { Store, useStore } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
 import { toast } from '../toast'
 import { endsInEdit, left, saveAll } from '../unsaved'
@@ -17,6 +20,8 @@ import { EditHead, HeldName } from './EditHead'
 import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
+import { usePositionGlide } from './hooks/usePositionGlide'
+import { NOTHING, useScene } from './hooks/useScene'
 import { MarkStrip } from './MarkStrip'
 import { chooseMaskMode, invertMask, workAtOnce } from './MaskTool'
 import { markedPart, tilePart } from './PictureResults'
@@ -25,6 +30,8 @@ import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+// Starlight draws on a canvas of its own over the window, which the fake DOM has no body for.
+vi.mock(import('../sparkle'), async (original) => ({ ...(await original()), sparkleTrail: () => undefined }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 vi.mock(import('./MaskTool'), async (original) => ({ ...(await original()), invertMask: vi.fn() }))
 
@@ -32,6 +39,8 @@ vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => setTimeout(() => draw(performance.now()), 16))
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => clearTimeout(frame))
 })
 
 afterEach(() => {
@@ -152,9 +161,13 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   vi.useFakeTimers()
   const view = new View()
   let state: ReturnType<typeof useEditing> | null = null
+  const [gesture, world] = [{ current: null }, { current: null }]
   function Page() {
     state = useEditing(store, kinds)
     const { page } = state
+    const doc = useStore(store, (s) => s.doc)
+    // As the canvas does, which draws again for whatever glides: a scene that is new each time would never come to rest.
+    usePositionGlide(view, gesture, useScene(doc, page, NOTHING, view, kinds), world)
     return (
       page && (
         <div>
@@ -1954,7 +1967,8 @@ function kernelOf(store: Store) {
   const change = (step: Step | null, more: object = {}) => {
     const { doc } = store.state
     const node = doc.nodes['p']!
-    store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: step ? [step] : [], ...more } } } } })
+    const params = { ...node.params, steps: step ? [step] : [], ...more }
+    store.set({ doc: { ...doc, nodes: { ...doc.nodes, p: { ...node, params } } } })
   }
   const execute = vi.spyOn(api, 'execute').mockImplementation((sent) => {
     const { step, steps: [only] = [step] } = sent.args as { step: Step; steps?: Step[] }
@@ -1972,6 +1986,52 @@ function kernelOf(store: Store) {
   }
   return { change, made, execute, run, step: () => readImage(store.state.doc.nodes['p'])!.steps[0]! }
 }
+
+const TOOLS = [...basic.contributes.editSteps, ...background.contributes.editSteps, ...instruct.contributes.editSteps]
+const crop = TOOLS.find((tool) => tool.id === 'crop')!
+
+it('turns a picture with 裁剪, which stays in hand while its step has not been checked', async () => {
+  const { page, store, at, later } = await open({ steps: [], state: null, data: crop })
+  const kernel = kernelOf(store)
+  vi.mocked(api.checkSteps).mockImplementation((_, about) => Promise.resolve([{ ...FREE, id: about!.tool!.step.id }]))
+  await page.settle(() => at()!.do.take(KIND))
+  await later()
+  await page.click('右转 90°')
+  expect([kernel.step().settings['rotate'], at()!.own, page.said().includes('完成')]).toEqual([90, true, true])
+})
+
+it.each(TOOLS.map((tool) => [tool.name, tool] as const))(
+  'comes to rest while another picture glides, with %s in hand, just made a step, and a result of it looked at or compared',
+  async (_, data) => {
+    const { page, store, at, later } = await open({ steps: [], state: null, data })
+    const kernel = kernelOf(store)
+    vi.mocked(api.checkSteps).mockImplementation((_, about) =>
+      about?.tool ? Promise.resolve([{ ...FREE, id: about.tool.step.id }]) : new Promise(() => undefined),
+    )
+    let x = 0
+    /** Does `next` on the page, then moves another picture, which glides there from where it was. */
+    const then = async (next: () => void) => {
+      await page.settle(next)
+      await later()
+      const { doc } = store.state
+      const other = { ...doc.nodes['p']!, id: 'q', position: { x: (x += 900), y: 0 } }
+      await page.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, q: other } } }))
+    }
+    await then(() => undefined)
+    await then(() => at()!.do.take(KIND))
+    const settings = data.defaults as object as Step['settings']
+    const step: Step = { id: at()!.hand!.id, on: true, kind: KIND, version: data.version, settings }
+    await then(() => kernel.change({ ...step, on: false, draft: 'owner' }))
+    await then(() => kernel.change(step))
+    const variants = [ran(step), { ...ran(step, 'c'), width: 300, height: 400 }]
+    await then(() => kernel.change(step, { outputs: { [step.id]: { ...variants[0]!, variants } } }))
+    await then(() => at()!.do.look(step.id))
+    await then(() => at()!.do.peek(asset('c')))
+    const peeked = at()!.look.peek?.asset
+    await then(() => void at()!.do.compare(0))
+    expect([peeked, at()!.at.card, at()!.look.held]).toEqual([asset('c'), step.id, true])
+  },
+)
 
 it('looks at what a tool made once its run ends, and the tool pressed again works on that, with its settings but no words', async () => {
   const words = { text: { type: 'text', title: '提示词', required: '还没有提示词' } }
