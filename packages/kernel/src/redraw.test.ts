@@ -583,13 +583,16 @@ describe('a selection shown to a model that takes no mask', () => {
       expect([grounds.length, phases]).toEqual([2, ['启动引擎']])
     })
 
-    it.each([
-      ['a second drawing would cost', false, false, 1],
-      ['the second drawing fails', true, true, 2],
-    ])('stays solid as it was first drawn, a green thing too, when %s', async (_, free, fails, drawings) => {
-      const { grounds, shield: kept, hat: seen } = await drawn((x, y) => (shield(x, y) ? null : inHat([70, 150, 50])(x, y)), free, fails)
-      expect([grounds.length, kept[3], seen[3]]).toEqual([drawings, 255, 255])
+    it('stays solid as it was first drawn, a green thing too, when the second drawing fails', async () => {
+      const both = (x: number, y: number) => (shield(x, y) ? null : inHat([70, 150, 50])(x, y))
+      const { grounds, shield: kept, hat: seen } = await drawn(both, true, true)
+      expect([grounds.length, kept[3], seen[3]]).toEqual([2, 255, 255])
       expect(Math.max(...[70, 150, 50].map((v, n) => Math.abs(v - seen[n]!)))).toBeLessThanOrEqual(8)
+    })
+
+    it('is drawn once, and not laid on a colour, where a drawing costs', async () => {
+      const { grounds, hat: seen } = await drawn(inHat([70, 150, 50]), false)
+      expect([grounds, seen]).toEqual([[[0, 0, 0]], [70, 150, 50, 255]])
     })
   })
 

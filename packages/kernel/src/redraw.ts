@@ -707,7 +707,9 @@ export async function instruct(
   const kept = within(input)
   const blendMask = mask && within(mask)
   // What is taken out or added at the sides goes by what is round it, not by the ground.
-  const ground = tools.plain && blendMask && !shown?.margins && !shown?.erased ? await groundFor(kept, spec.prompt) : null
+  // On a colour a thing of its hue may need a second drawing to be told from it, so what costs by the run stays on white.
+  const lays = tools.free && tools.plain && blendMask && !shown?.margins && !shown?.erased
+  const ground = lays ? await groundFor(kept, spec.prompt) : null
   // The gray beside a margin is the old picture; of a selection all that is not black counts, as with an erase.
   const part = blendMask && shown && (await solid(blendMask, shown.margins ? 255 : 1))
   const small = part && (await maskAt(codec, part, size))
