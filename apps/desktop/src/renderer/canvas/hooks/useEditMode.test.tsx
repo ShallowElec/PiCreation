@@ -177,6 +177,11 @@ function canvas(
     items = new Map([['p', { ...item, rect: { ...item.rect, h }, frame }]])
     page.show(<Probe />)
   }
+  /** The picture's box on the canvas drawn at `rect`, as when a step has run that changes the shape of its card. */
+  const rebox = (rect: Rect) => {
+    items = new Map([['p', { ...item, rect }]])
+    page.show(<Probe />)
+  }
   /** The kernel has made the text added, as node `id`. */
   const made = (id: string) => {
     act(() => store.set({ added: [{ key: text ?? '', asks: { command: 'node.create', args: null, id: 'r' }, id }] }))
@@ -203,6 +208,7 @@ function canvas(
     held,
     add,
     reshape,
+    rebox,
     write,
     made,
     select,
@@ -642,6 +648,28 @@ it('a picture the editor shows at another shape, as a crop makes it, is framed a
   frames(20)
   const reshaped = middle()
   expect({ x: Math.round(reshaped.x), y: Math.round(reshaped.y) }).toEqual({ x: Math.round(entered.x), y: Math.round(entered.y) })
+})
+
+it.each([
+  ['as fitted', 20, false],
+  ['where a person panned it', 20, true],
+  ['on its way there as the page opens', 4, false],
+])('a picture whose box on the canvas changes under it, as once a crop has run, stays %s on screen', (_, opened, panned) => {
+  const { view, modes, rebox, item } = canvas()
+  act(() => void modes().enterEdit('p'))
+  frames(opened)
+  if (panned) act(() => view.setCamera({ ...view.camera, x: view.camera.x - 90 }))
+  const { x, y, w, h } = item.rect
+  const grown = { x: x - 30, y: y + 20, w: w * 1.25, h: h * 1.25 }
+  const seen = (camera: Camera, r: Rect) => {
+    const at = [toScreen(camera, r), toScreen(camera, { x: r.x + r.w, y: r.y + r.h })]
+    return at.flatMap((p) => [Math.round(p.x), Math.round(p.y)])
+  }
+  const [now, end] = [seen(view.camera, item.rect), seen(view.heading, item.rect)]
+  rebox(grown)
+  expect(seen(view.camera, grown)).toEqual(now)
+  frames(20)
+  expect(seen(view.camera, grown)).toEqual(end)
 })
 
 it('a picture padded on one side, shown as its result with the pad tool down, is framed again in the middle with no room for the border', () => {

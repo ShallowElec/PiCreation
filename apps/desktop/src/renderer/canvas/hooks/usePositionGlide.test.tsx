@@ -53,9 +53,9 @@ const laidOut = (b: Rect) => ({
 /**
  * Pictures `a` and `b`, drawn where React has them, counting how often they render and how often the wires are told
  * something moved, with what the last render drew as away; `land(b)` renders them again with the document having `b` at
- * `b`, and with `anew` each render from then on lays them out anew.
+ * `b`, and with `anew` each render from then on lays them out anew. `edited` is the one open on its page.
  */
-function world() {
+function world(edited: string | null = null) {
   const view = new View()
   const gesture: { current: Parameters<typeof usePositionGlide>[1]['current'] } = { current: null }
   const drawn = { a: element({ node: 'a' }), b: element({ node: 'b' }) }
@@ -66,7 +66,7 @@ function world() {
     said.renders++
     const kept = useMemo(() => laidOut(b), [b])
     const world = useRef(root as unknown as HTMLElement)
-    placed = usePositionGlide(view, gesture, anew ? laidOut(b) : kept, world, () => said.moved++)
+    placed = usePositionGlide(view, gesture, anew ? laidOut(b) : kept, world, () => said.moved++, edited)
     said.away = placed.away()
     return null
   }
@@ -103,6 +103,12 @@ it.each([
   frames(40)
   land({ ...B, y: 900 }, anew)
   expect(seen()).toEqual({ away: [], shifted: false })
+})
+
+it('the picture being edited is drawn at once where the document has it, as the camera keeps it still', () => {
+  const { drawn, said, land } = world('b')
+  land({ ...B, x: 900 })
+  expect([said.away, drawn.b.style.translate]).toEqual([[], ''])
 })
 
 it('once the document has a dropped picture where it was let go, it keeps no shift of its own', () => {

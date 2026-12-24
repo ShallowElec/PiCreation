@@ -35,7 +35,7 @@ import { isNarrow, isSheet } from '../../narrow'
 import { goTo } from '../../pages'
 import { usePanel } from '../../panels'
 import { drafterOf, holds, NO_FOCUS, useStore, type PictureAsked, type Store } from '../../store'
-import { fitInto, toScreen, type Camera, type Rect } from '../camera'
+import { fitInto, sameSight, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
 import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
@@ -298,6 +298,8 @@ export function useEditMode(m: EditMode) {
   }
 
   // Keep a manual pan or zoom until the space available, shape or border changes. A comparison never moves the camera.
+  // The picture's box on the canvas follows what its steps make, so it changes under a picture that looks the same, as
+  // when a crop has run: the camera goes along at once, and nothing moves on screen.
   const item = page && byId.get(page.node)
   const pad = page?.hand ? padOf(page.p, page.hand.id, steps) : null
   const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
@@ -309,7 +311,7 @@ export function useEditMode(m: EditMode) {
     if (view.open) view.closeDepth(FLATTEN_MS, target)
     else view.glide(target, FLATTEN_MS)
   }
-  const framed = useRef<string | null>(null)
+  const framed = useRef<{ key: string; rect: Rect } | null>(null)
   const opened = useView(view, (v) => !!v.open && !v.open.closing)
   useLayoutEffect(() => {
     if (!editing) {
@@ -326,10 +328,20 @@ export function useEditMode(m: EditMode) {
       return
     }
     if (editing.held || editing.peek !== null) return
-    const key = JSON.stringify([editing.node, item.rect, border, unfolded, library, viewport])
-    if (key === framed.current) return
-    framed.current = key
-    fitEdit()
+    const { rect } = item
+    const key = JSON.stringify([editing.node, (rect.h / rect.w).toFixed(4), border, unfolded, library, viewport])
+    const was = framed.current
+    framed.current = { key, rect }
+    const same = was?.key === key && rect.x === was.rect.x && rect.y === was.rect.y && rect.w === was.rect.w
+    if (same) return
+    // On the way out of the 3D view the camera is on a flight, which ends where the picture is now.
+    if (key !== was?.key || view.open) {
+      fitEdit()
+      return
+    }
+    const { camera, heading } = view
+    view.setCamera(sameSight(camera, was.rect, rect))
+    if (heading !== camera) view.glide(sameSight(heading, was.rect, rect), FLATTEN_MS)
   })
 
   /** Makes a draft only with the explicitly selected, runnable model and its selected run location. */
