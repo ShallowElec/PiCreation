@@ -47,11 +47,11 @@ export function cut(b: Bitmap, size: Size): Bitmap {
 const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)))
 
 /**
- * Goes over `count` lines of `length` pixels in bands of about a megapixel, with a turn for whatever else waits after
+ * Goes over `count` lines of `length` pixels in bands of an eighth of a megapixel, with a turn for whatever else waits after
  * each: the kernel does this work on its one thread, where all of a photo at once would hold up everything for seconds.
  */
 export async function inBands(count: number, length: number, work: (from: number, to: number) => void): Promise<void> {
-  const band = Math.ceil(2 ** 20 / length)
+  const band = Math.ceil(2 ** 17 / length)
   for (let at = 0; at < count; at += band) {
     work(at, Math.min(count, at + band))
     await turn()
@@ -157,6 +157,13 @@ async function matchChannel(kept: Bitmap, drawn: Bitmap, mask: Bitmap, c: number
       }
     }
   })
+}
+
+/** `b` with pixels of its own to write on. */
+export async function copied(b: Bitmap): Promise<Bitmap> {
+  const data = new Uint8Array(b.data.length)
+  await inBands(b.height, b.width, (from, to) => data.set(b.data.subarray(from * b.width * 4, to * b.width * 4), from * b.width * 4))
+  return { ...b, data }
 }
 
 /** The pixels of `b` inside `box`. */
