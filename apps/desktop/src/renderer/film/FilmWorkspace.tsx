@@ -24,6 +24,7 @@ import * as act from '../actions'
 import { api, randomId } from '../bridge'
 import { IconMenu, MenuAction } from '../canvas/controls'
 import { PanelButton } from '../chrome/PanelButton'
+import { SidePart } from '../chrome/Part'
 import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
 import { held } from '../modal'
@@ -572,16 +573,18 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       )}
       <div className="film-upper">
         {library && (
-          <Library
-            store={store}
-            film={film}
-            onChange={editor.change}
-            readOnly={!mayEdit}
-            useLabel={chosen ? (chosen.source ? '替换画面' : '填入镜头') : '追加到末尾'}
-            onUse={(source) => add(source)}
-            onClose={() => setLibrary(false)}
-            {...(chosen?.shotId ? { shotId: chosen.shotId } : {})}
-          />
+          <SidePart id="panel library" label="设定与素材" close={() => setLibrary(false)}>
+            <Library
+              store={store}
+              film={film}
+              onChange={editor.change}
+              readOnly={!mayEdit}
+              useLabel={chosen ? (chosen.source ? '替换画面' : '填入镜头') : '追加到末尾'}
+              onUse={(source) => add(source)}
+              onClose={() => setLibrary(false)}
+              {...(chosen?.shotId ? { shotId: chosen.shotId } : {})}
+            />
+          </SidePart>
         )}
         <section className="film-program">
           <div className="film-monitor-wrap" {...dropEvents(true)}>
@@ -663,107 +666,115 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           </div>
         </section>
         {panel === 'inspector' && selected && (
-          <Inspector
-            cut={cut}
-            selected={selected}
-            onChange={update}
-            onEdit={edit}
-            readOnly={readOnly}
-            onShot={() => showShot(selected)}
-            onClose={closeSide}
-            versions={chosen?.shotId ? shotVersions(doc, chosen.shotId) : []}
-            soundSources={film.materials.map((material) => material.source)}
-            onDetachAudio={detachAudio}
-            silent={silent}
-            {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
-          />
+          <SidePart id="panel inspector" label="检视器" at={selected} close={closeSide}>
+            <Inspector
+              cut={cut}
+              selected={selected}
+              onChange={update}
+              onEdit={edit}
+              readOnly={readOnly}
+              onShot={() => showShot(selected)}
+              onClose={closeSide}
+              versions={chosen?.shotId ? shotVersions(doc, chosen.shotId) : []}
+              soundSources={film.materials.map((material) => material.source)}
+              onDetachAudio={detachAudio}
+              silent={silent}
+              {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
+            />
+          </SidePart>
         )}
         {panel === 'versions' && (
-          <Versions
-            store={store}
-            episode={episode}
-            seen={seen}
-            frame={frame}
-            author={author}
-            readOnly={readOnly}
-            onChange={changeEpisode}
-            onSeek={seek}
-            onReview={(review, target) => {
-              const at = reviewFrame(review, target, episode)
-              if (target.id === cut.id) return seek(at)
-              void changeEpisode({ ...episode, activeCut: target.id })
-              setFrame(Math.min(at, pictureLength(target)))
-            }}
-            onClose={closeSide}
-          />
+          <SidePart id="panel versions" label="版本与审阅" at={episode.id} close={closeSide}>
+            <Versions
+              store={store}
+              episode={episode}
+              seen={seen}
+              frame={frame}
+              author={author}
+              readOnly={readOnly}
+              onChange={changeEpisode}
+              onSeek={seek}
+              onReview={(review, target) => {
+                const at = reviewFrame(review, target, episode)
+                if (target.id === cut.id) return seek(at)
+                void changeEpisode({ ...episode, activeCut: target.id })
+                setFrame(Math.min(at, pictureLength(target)))
+              }}
+              onClose={closeSide}
+            />
+          </SidePart>
         )}
         {panel === 'settings' && (
-          <SidePanel label="剪辑设置" name="剪辑设置" close={closeSide}>
-            <div className="film-settings">
-              <label>
-                分辨率
-                <select
-                  disabled={readOnly}
-                  value={cut.width + 'x' + cut.height}
-                  onChange={(e) => {
-                    const [width, height] = e.target.value.split('x').map(Number)
-                    update({ ...cut, width: width!, height: height! })
-                  }}
-                >
-                  {sizes.map(([w, h]) => (
-                    <option key={w + 'x' + h} value={w + 'x' + h}>
-                      {w} × {h}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                帧率
-                <select
-                  aria-label="帧率"
-                  value={cut.fps}
-                  disabled={readOnly || cut.locked.length > 0}
-                  onChange={(e) => {
-                    try {
-                      update(changeRate(cut, Number(e.target.value)))
-                    } catch (error) {
-                      message(error)
-                    }
-                  }}
-                >
-                  {[24, 25, 30, 48, 50, 60].map((f) => (
-                    <option key={f}>{f}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                字幕大小
-                <input
-                  disabled={readOnly}
-                  type="range"
-                  min={1}
-                  max={12}
-                  step=".1"
-                  value={cut.captionSize ?? 4.4}
-                  onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
-                />
-              </label>
-              {!readOnly && <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />}
-              {cut.clips
-                .filter((c) => c.excluded)
-                .map((c) => (
-                  <button
-                    type="button"
-                    className="film-tool"
-                    key={c.id}
-                    disabled={readOnly}
-                    onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
-                  >
-                    恢复「{c.name}」
-                  </button>
-                ))}
-            </div>
-          </SidePanel>
+          <SidePart id="panel settings" label="剪辑设置" at={cut.id} close={closeSide}>
+            {() => (
+              <SidePanel label="剪辑设置" name="剪辑设置" close={closeSide}>
+                <div className="film-settings">
+                  <label>
+                    分辨率
+                    <select
+                      disabled={readOnly}
+                      value={cut.width + 'x' + cut.height}
+                      onChange={(e) => {
+                        const [width, height] = e.target.value.split('x').map(Number)
+                        update({ ...cut, width: width!, height: height! })
+                      }}
+                    >
+                      {sizes.map(([w, h]) => (
+                        <option key={w + 'x' + h} value={w + 'x' + h}>
+                          {w} × {h}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    帧率
+                    <select
+                      aria-label="帧率"
+                      value={cut.fps}
+                      disabled={readOnly || cut.locked.length > 0}
+                      onChange={(e) => {
+                        try {
+                          update(changeRate(cut, Number(e.target.value)))
+                        } catch (error) {
+                          message(error)
+                        }
+                      }}
+                    >
+                      {[24, 25, 30, 48, 50, 60].map((f) => (
+                        <option key={f}>{f}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    字幕大小
+                    <input
+                      disabled={readOnly}
+                      type="range"
+                      min={1}
+                      max={12}
+                      step=".1"
+                      value={cut.captionSize ?? 4.4}
+                      onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
+                    />
+                  </label>
+                  {!readOnly && <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />}
+                  {cut.clips
+                    .filter((c) => c.excluded)
+                    .map((c) => (
+                      <button
+                        type="button"
+                        className="film-tool"
+                        key={c.id}
+                        disabled={readOnly}
+                        onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
+                      >
+                        恢复「{c.name}」
+                      </button>
+                    ))}
+                </div>
+              </SidePanel>
+            )}
+          </SidePart>
         )}
       </div>
       <div

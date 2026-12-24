@@ -12,6 +12,7 @@ import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { PanelButton } from '../chrome/PanelButton'
+import { SidePart } from '../chrome/Part'
 import { SidePanel } from '../chrome/SidePanel'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
@@ -1181,7 +1182,11 @@ export function BoardWorkspace({
         </section>
       </div>
 
-      {detailOpen && any && renderDetailPanel()}
+      {detailOpen && any && (
+        <SidePart id="panel shot" label="镜头详情" at={detailShot?.id} close={closeDetail}>
+          {renderDetailPanel}
+        </SidePart>
+      )}
     </main>
   )
 }
