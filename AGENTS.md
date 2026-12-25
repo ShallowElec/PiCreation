@@ -2,7 +2,7 @@
 
 Rules for coding agents in this repository. `CLAUDE.md` imports this file. Read [CONTRIBUTING.md](CONTRIBUTING.md) first; this file adds the detail.
 
-PiCreation is a local-first AI image workbench (an Electron app with a node canvas). [ARCHITECTURE.md](ARCHITECTURE.md) describes what is built.
+PiCreation is an agent-native studio for AI images and film (an Electron app with a node canvas). [ARCHITECTURE.md](ARCHITECTURE.md) describes what is built.
 
 ## Working
 

@@ -1,6 +1,6 @@
 # PiCreation
 
-PiCreation is a local-first AI image workbench. A project is one infinite canvas of pictures that feed each other: each picture carries the recipe that makes it, and lines between pictures carry one picture into another's run. People drive it with the mouse and with one-sentence requests to an agent; both change the same document, and every change, yours included, goes through the same commands and the same undo.
+PiCreation is an agent-native studio for AI images and film. A project is one infinite canvas of pictures that feed each other: each picture carries the recipe that makes it, and lines between pictures carry one picture into another's run. People drive it with the mouse and with one-sentence requests to an agent; both change the same document, and every change, yours included, goes through the same commands and the same undo.
 
 ## The canvas
 
