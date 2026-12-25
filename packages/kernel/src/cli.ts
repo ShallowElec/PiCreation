@@ -48,6 +48,7 @@ import { chineseIssues } from '@picreation/plugin-api/issues'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
+import type { ModeSet } from './shared/agentMode'
 import { catchFaults, type FaultSink } from './faults'
 import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from './gatewayLink'
 import { serveCommand } from './gateway/serve'
@@ -99,6 +100,8 @@ export type ShellMessage =
   | { type: 'person'; account: string; person: Person }
   /** An agent token of the person `account`, called `name`, was stopped at `at`, or let go on with null, on any kernel of theirs. */
   | { type: 'agentStopped'; account: string; accountName: string; agent: string; name: string; at: number | null }
+  /** An agent token of a person's was set to go by `mode`, on any kernel of theirs. */
+  | { type: 'agentMode'; agent: string; mode: ModeSet }
   /** A server's gateway has the open project renamed `name`, and hears an answer with the same `id`. */
   | { type: 'rename'; id: number; name: string }
   /** A server's gateway shuts its machine down at `at`, as it reached the cost cap its owner set; pages are told. */

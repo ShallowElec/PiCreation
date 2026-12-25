@@ -1,7 +1,7 @@
 /** Calls of the built-in agent; what it does reaches the pages on the `agent` channel, its questions on `asks`. */
 import { z } from 'zod'
 import type { AgentState } from '../agent'
-import { modeRequestSchema } from '../agentMode'
+import { modeRequestSchema, type ModeSet } from '../agentMode'
 import { call, type CallTable } from '../rpc'
 
 export const agentCalls = {
@@ -21,6 +21,10 @@ export const agentCalls = {
     at: 'agent',
     risks: ['rights'],
     undo: { by: 'setAgentMode' },
+  }),
+  /** The modes that win over their own in the open project, of those of the caller's agents named that have one. */
+  agentModesHere: call('own', z.array(z.string().min(1)).max(100)).returns<Record<string, ModeSet>>({
+    plumbing: 'What the page draws the mode of an agent from that is not at work',
   }),
   /** Logs the agent in with a provider; what the login asks reaches the calling page as questions. */
   agentLogin: call('own', z.string().min(1), z.enum(['api_key', 'oauth'])).returns({

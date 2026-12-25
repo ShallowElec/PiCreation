@@ -18,7 +18,7 @@ import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
 import { type TokenRequest } from './shared/admin'
-import { inPlaceOf, modeSetSchema, type ModeSet } from './shared/agentMode'
+import { inPlaceOf, modeSetSchema, type AgentMode, type ModeSet } from './shared/agentMode'
 import { actorOf, ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
 import { costSchema } from './shared/steps'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
@@ -288,10 +288,14 @@ export class Principals {
     return shown(stored)
   }
 
-  /** Makes a token, for agent configuration `installedIn` if any; keeps its hash, the token itself is in this answer only. */
+  /**
+   * Makes a token, for agent configuration `installedIn` if any, whose agent goes by `mode`; keeps its hash, the token
+   * itself is in this answer only.
+   */
   async create(
     { name, kind, scopes, ttlMs, limits }: TokenRequest,
     installedIn?: string,
+    mode?: AgentMode,
   ): Promise<{ principal: Principal; token: string }> {
     const id = randomBytes(8).toString('hex')
     const secret = randomBytes(32).toString('base64url')
@@ -302,6 +306,7 @@ export class Principals {
       kind,
       scopes: [...new Set(scopes)],
       ...(limits ? { limits } : {}),
+      ...(mode && kind === 'agent' ? { mode: { is: mode } } : {}),
       createdAt: now,
       expiresAt: ttlMs === null ? null : now + ttlMs,
     }
@@ -378,7 +383,12 @@ export class Principals {
   async setMode(_account: string, id: string, mode: ModeSet | null, keep: boolean): Promise<{ name: string; mode: ModeSet | null }> {
     const token = this.#agent(id)
     if (keep && mode) await this.#change(token, { mode: inPlaceOf(mode, token.mode) })
-    return { name: token.name, mode }
+    return { name: token.name, mode: (keep || !mode ? token.mode : mode) ?? null }
+  }
+
+  /** Has agent token `id` reach all there is for one, keeping its limits, its end and its mode. */
+  async raise(id: string): Promise<void> {
+    await this.#change(this.#agent(id), { scopes: [...AGENT_SCOPES] })
   }
 
   /** `AgentStandings.setStopped`. */
@@ -393,11 +403,11 @@ export class Principals {
   }
 
   /** Has `token` hold `change`, and as before again when that cannot be saved. */
-  async #change(token: Stored, change: { mode?: ModeSet; stoppedAt?: number | undefined; lastStop?: number }): Promise<void> {
-    const { mode, stoppedAt, lastStop } = token
+  async #change(token: Stored, change: Partial<Pick<Stored, 'mode' | 'stoppedAt' | 'lastStop' | 'scopes'>>): Promise<void> {
+    const { mode, stoppedAt, lastStop, scopes } = token
     Object.assign(token, change)
     await this.#save().catch((error: unknown) => {
-      Object.assign(token, { mode, stoppedAt, lastStop })
+      Object.assign(token, { mode, stoppedAt, lastStop, scopes })
       throw error
     })
   }

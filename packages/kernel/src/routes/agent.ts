@@ -3,6 +3,7 @@ import { accountOf, originOf, OWNER } from '../auth'
 import { ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { SetMode } from '../modeSetter'
+import type { ModeSet } from '../shared/agentMode'
 import type { Principal } from '../shared/auth'
 import type { agentCalls } from '../shared/calls/agent'
 import { KernelError, type Handlers } from '../shared/rpc'
@@ -18,6 +19,7 @@ export function agentRoutes(
   agent: AgentService,
   { ownActivity, live }: Pick<KernelParts, 'ownActivity' | 'live'>,
   setAgentMode: SetMode,
+  modesHere: (principal: Principal | undefined, agents: string[]) => Record<string, ModeSet>,
 ): Handlers<typeof agentCalls> {
   return {
     stopAgent(id, ctx) {
@@ -30,6 +32,7 @@ export function agentRoutes(
     },
     setAgentMode: ({ forMs, ...request }, { principal }) =>
       setAgentMode(principal, { ...request, ...(forMs === undefined ? {} : { until: Date.now() + forMs }) }),
+    agentModesHere: (agents, { principal }) => modesHere(principal, agents),
     async agentLogin(provider, type, ctx) {
       const title = await agent.login(provider, type, ctx)
       await ownActivity.record(ctx.principal, [{ field: `agentLogin.${provider}`, title, secret: 'replaced' }], '登录')

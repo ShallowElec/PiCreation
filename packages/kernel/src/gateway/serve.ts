@@ -515,9 +515,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         accounts,
         projects,
         origin: inviteOrigin,
-        made: (account, device, name) =>
+        newMode: async (account) => (await people.get(account)).preferences?.newAgentMode,
+        made: (account, device, name, raised) =>
           streams.emit('agentTokenMade', (c) =>
-            c.account.id === account && c.device.id !== device.id ? { name, device: device.name } : undefined,
+            c.account.id === account && c.device.id !== device.id ? { name, device: device.name, ...(raised && { raised }) } : undefined,
           ),
         log,
       }),

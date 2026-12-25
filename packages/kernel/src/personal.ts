@@ -99,11 +99,11 @@ function ownServer(info: ServerInfo, account: string): ServerInfo {
   }
 }
 
-/** The agents at work as `account` sees them: of another person's, whose it is, and not what it spends; only the project's owner may stop that. */
+/** The agents at work as `account` sees them: of another person's, whose it is, and neither its mode nor what it spends; only the project's owner may stop that. */
 const agentsFor = (list: AgentAtWork[], account: string, principal: Principal | undefined): AgentAtWork[] =>
-  list.map(({ spent, person, ...agent }) =>
+  list.map(({ spent, mode, person, ...agent }) =>
     (agent.account ?? OWNER) === account
-      ? { ...agent, ...(spent ? { spent } : {}) }
+      ? { ...agent, ...(spent ? { spent } : {}), ...(mode ? { mode } : {}) }
       : {
           ...agent,
           ...(person === undefined ? {} : { person }),

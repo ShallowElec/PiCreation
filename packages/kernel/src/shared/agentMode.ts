@@ -12,7 +12,7 @@ export const modeSetSchema = z.strictObject({
   is: z.enum(AGENT_MODES),
   /** 限时: in ms since the epoch, past which it goes by `then` again. */
   until: z.number().optional(),
-  /** What it was set to before 限时, for good; left out where it was set to nothing. */
+  /** What it was set to for good before 限时 or 全部放行, never 全部放行 itself; left out where it was set to nothing. */
   then: z.enum(AGENT_MODES).optional(),
 })
 export type ModeSet = z.infer<typeof modeSetSchema>
@@ -21,11 +21,36 @@ export type ModeSet = z.infer<typeof modeSetSchema>
 export const modeNow = (set: ModeSet | undefined, now = Date.now()): AgentMode | undefined =>
   set && (set.until === undefined || now < set.until ? set.is : set.then)
 
-/** `mode` as it takes the place of `was`: one for a time goes back to what was set for good before. */
+/** `mode` as it takes the place of `was`: one for a time, and 全部放行, keep what was set for good before, to go back to. */
 export function inPlaceOf({ is, until }: ModeSet, was: ModeSet | undefined): ModeSet {
-  if (until === undefined) return { is }
-  const then = was?.until === undefined ? was?.is : was.then
-  return { is, until, ...(then ? { then } : {}) }
+  if (until === undefined && is !== 'bypass') return { is }
+  const then = was?.until === undefined && was?.is !== 'bypass' ? was?.is : was?.then
+  return { is, ...(until === undefined ? {} : { until }), ...(then ? { then } : {}) }
+}
+
+/** The mode an agent goes by now, as a page shows it. */
+export interface ModeShown {
+  is: AgentMode
+  /** When its 限时 is over, in ms since the epoch. */
+  until?: number
+  /** Set for the open project alone. */
+  here?: true
+  /** What one press goes back to from 限时 or 全部放行, as `setAgentMode` takes it. */
+  back?: AgentMode | null
+}
+
+/** What an agent goes by of `here`, its mode in the open project, and `own`, that as a whole. */
+export function modeShown(here: ModeSet | undefined, own: ModeSet | undefined, now = Date.now()): ModeShown {
+  const isHere = modeNow(here, now)
+  const set = isHere ? here : own
+  const is = isHere ?? modeNow(own, now) ?? 'auto'
+  const timed = set?.until !== undefined && now < set.until
+  return {
+    is,
+    ...(timed ? { until: set.until } : {}),
+    ...(isHere ? { here: true as const } : {}),
+    ...(timed || is === 'bypass' ? { back: set?.then ?? (isHere ? null : 'auto') } : {}),
+  }
 }
 
 export const modeRequestSchema = z

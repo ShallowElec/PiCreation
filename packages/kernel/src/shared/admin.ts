@@ -111,6 +111,13 @@ export const ADMIN_CALLS = {
     plumbing: 'The shell and the CLI read them; the page’s list is devices',
     of: 'devices',
   }),
+  /** Has an agent's token reach all there is for one, keeping its limits and its end. */
+  'tokens.raise': call('admin', z.strictObject({ id: z.string() })).returns({
+    title: '把访问令牌的权限改为「全部」',
+    at: 'settings',
+    risks: ['rights', 'expose'],
+    undo: { by: 'tokens.revoke' },
+  }),
   'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns({
     title: '撤销访问令牌',
     at: 'settings',

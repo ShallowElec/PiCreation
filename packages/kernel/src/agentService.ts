@@ -358,9 +358,8 @@ export class AgentService {
     this.#turns.set(running.turn, running)
     this.#listen(session)
     const { turn, actor, accountName } = running
-    this.#o.live?.turnBegan({ turn, actor, account, ...(accountName === undefined ? {} : { accountName }) }, session, () =>
-      this.#stop(running),
-    )
+    const agent = { turn, actor, account, standing: this.#o.mode(account), ...(accountName === undefined ? {} : { accountName }) }
+    this.#o.live?.turnBegan(agent, session, () => this.#stop(running))
     this.#changed()
     void this.#run(running, text, choice)
     return { turn: running.turn }

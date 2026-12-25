@@ -39,6 +39,8 @@ export const preferencesSchema = z.object({
   }),
   // The built-in agent's; apart from `agent`, which a page saves whole, and one from before would put an old mode back.
   agentMode: modeSetSchema.meta(risks('rights')),
+  // Not 全部放行, which is one agent's, given with how long and where.
+  newAgentMode: z.enum(['review', 'auto']).meta(risks('rights')),
   // An empty list is a command the user took every chord from.
   keys: z.record(z.string().min(1), z.array(z.string().min(1))).meta(risks()),
   // The person has read what a third-party plugin may do, which nobody else can say for them.
@@ -114,6 +116,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     budget: null,
     agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
     agentMode: { is: 'auto' },
+    newAgentMode: 'auto',
     keys: {},
     pluginsNoticed: false,
     navNoticed: false,

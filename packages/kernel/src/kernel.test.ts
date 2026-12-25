@@ -195,6 +195,27 @@ it('has 停止 in one project end what the agent asked in another, though it goe
   }
 })
 
+it('has an agent connected from then on begin with the mode chosen for new ones, and none before it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  const made = async () => {
+    const answer = await kernel.admin('tokens.create', [{ name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs: null }])
+    return (answer as { principal: Principal }).principal.id
+  }
+  try {
+    const before = await made()
+    await kernel.savePreferences({ newAgentMode: 'review' })
+    const after = await made()
+    await kernel.admin('tokens.raise', [{ id: after }])
+    const tokens = (await kernel.admin('tokens.list', [])) as Principal[]
+    const of = (id: string) => tokens.find((t) => t.id === id)
+    expect([of(before)?.mode?.is ?? 'auto', of(after)?.mode?.is, of(after)?.scopes.length]).toEqual(['auto', 'review', 5])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('holds a mode set among the preferences to all that setting one does, and one sent as it is to nothing', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })

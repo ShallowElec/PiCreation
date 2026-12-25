@@ -2142,6 +2142,8 @@ describe('the MCP endpoint', () => {
     expect(await deletes()).toBe(true)
     await mode('review', false)
     expect(await deletes()).toBe(false)
+    const here = async () => (await call('agentModesHere', [principal.id, 'builtin'])).body
+    expect(await here()).toEqual({})
     const asked = async () =>
       ((await call('session')).body as Session).questions.filter((q) => q.lines[0]?.objects[0]?.name.startsWith('模式'))
     expect(await asked()).toHaveLength(1)
@@ -2149,8 +2151,9 @@ describe('the MCP endpoint', () => {
     // What it asked about it may do now.
     expect(await asked()).toEqual([])
     expect(await deletes()).toBe(true)
+    expect(await here()).toEqual({ [principal.id]: { is: 'bypass' } })
     await mode(null, true)
-    expect(await deletes()).toBe(false)
+    expect([await deletes(), await here()]).toEqual([false, {}])
   })
 
   it('has a delete that no page is open for wait for the person, whose yes later lets it through once', { timeout: 20_000 }, async () => {

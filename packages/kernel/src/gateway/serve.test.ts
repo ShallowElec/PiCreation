@@ -2536,9 +2536,29 @@ describe("a person's agent tokens", () => {
     await ask(url, own, cookie, { op: 'agentMode', ...ofAgent, mode: { is: 'bypass' }, keep: true })
     await ask(url, own, cookie, { op: 'agentStopped', ...ofAgent, at: 5 })
     await ask(url, own, cookie, { op: 'agentLetLoose', account: memberId, device: { id: 'd', name: '书房的电脑' }, name: 'Claude Code' })
-    const heard = (await (await mcp(url, own, { authorization: `Bearer ${token}` })).json()) as { headers: Record<string, string> }
-    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ mode: { is: 'bypass' }, stoppedAt: 5, lastStop: 5 })
+    const passed = (await (await mcp(url, own, { authorization: `Bearer ${token}` })).json()) as { headers: Record<string, string> }
+    expect(JSON.parse(passed.headers['x-picreation-principal']!)).toMatchObject({ mode: { is: 'bypass' }, stoppedAt: 5, lastStop: 5 })
     expect(await other.next('agentLetLoose')).toEqual({ name: 'Claude Code', device: '书房的电脑' })
+    // Every kernel of theirs it may be at work at goes by it.
+    await vi.waitFor(async () => expect(await heard(own)).toContainEqual({ type: 'agentMode', agent: info.id, mode: { is: 'bypass' } }))
+  })
+
+  it('has a new token begin with the mode its person chose for new agents, and one raised by them reach all they may', async () => {
+    const { url, cookie, desktop, own, memberId } = await withDesktop()
+    await opened(url, own, cookie)
+    await ask(url, own, cookie, { op: 'patch', account: memberId, patch: { preferences: { newAgentMode: 'review' } } })
+    const { token, info } = await agentOf(url, desktop)
+    const raised = await fetch(new URL('/gateway/rpc/agentTokens.raise', url), {
+      method: 'POST',
+      headers: { 'x-picreation-client': 'desktop', authorization: `Bearer ${desktop}`, ...SHELL },
+      body: JSON.stringify([info.id]),
+    })
+    expect(raised.status).toBe(200)
+    const heard = (await (await mcp(url, own, { authorization: `Bearer ${token}` })).json()) as { headers: Record<string, string> }
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({
+      mode: { is: 'review' },
+      scopes: ['view', 'edit', 'run', 'own'],
+    })
   })
 
   it("tells the person's other devices of a token made on a page, and not the device that made it", async () => {

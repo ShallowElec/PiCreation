@@ -14,7 +14,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AgentStandings } from './agentModes'
-import { modeSetter } from './modeSetter'
+import { modeHeld, modeSetter, modesHere } from './modeSetter'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, Principals, refusal } from './auth'
@@ -1668,6 +1668,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const setAgentMode = modeSetter({
     ...{ standings, persons, ownActivity, preferences },
     open: () => session,
+    hold: (key, own) => modeHeld(session, live, key, own),
     letLoose: (principal, name) => {
       const { account, device } = principal ?? {}
       // Whoever has the server's other devices at hand is told; a computer of one person has none.
@@ -1676,7 +1677,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
   })
   const handlers = {
-    ...agentRoutes(agent, parts, setAgentMode),
+    ...agentRoutes(agent, parts, setAgentMode, (principal, agents) => modesHere(session?.modes, principal, agents)),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts, setAgentMode),
@@ -2012,6 +2013,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const { account, accountName, agent, name, at } = message
       live.heardStopped({ actor: `external:${agent}`, name, account, accountName }, at)
     }
+    if (message.type === 'agentMode')
+      modeHeld(session, live, `external:${message.agent}`, message.mode).catch((error: unknown) =>
+        logs.add('kernel', 'warn', `could not go by an agent's mode set elsewhere: ${messageOf(error)}`),
+      )
     if (message.type !== 'rename') return
     const renamed = (async () => {
       const s = current()

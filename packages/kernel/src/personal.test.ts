@@ -136,7 +136,7 @@ it.each([
   })
 })
 
-it('tells everyone in a shared project which agents are at work, whose they are, and what one spends to its person alone', () => {
+it('tells everyone in a shared project which agents are at work and whose they are, and how far one goes and what it spends to its person alone', () => {
   const agent = {
     id: 'external:x',
     actor: 'external:x',
@@ -146,10 +146,11 @@ it('tells everyone in a shared project which agents are at work, whose they are,
     colour: 0,
     runs: 0,
     spent: spentOf('a'),
+    mode: { is: 'bypass' },
   } as const
   const heard = (principal: Principal) => personal('agents', [agent], { principal, client: undefined })[0]
-  const { person, spent, ...bare } = agent
-  expect(heard(of('a'))).toEqual({ ...bare, spent })
+  const { person, spent, mode, ...bare } = agent
+  expect(heard(of('a'))).toEqual({ ...bare, spent, mode })
   expect(heard(of('b'))).toEqual({ ...bare, person })
   expect(heard({ ...of('b'), projectOwner: '小林' })).toEqual({ ...bare, person, locked: true })
 })

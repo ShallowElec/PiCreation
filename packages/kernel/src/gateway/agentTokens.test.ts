@@ -104,4 +104,28 @@ describe('agent tokens', () => {
     await expect(tokens.setMode('b', info.id, { is: 'bypass' }, true)).rejects.toThrow('没有这个令牌')
     await expect(tokens.setStopped('b', info.id, 1)).rejects.toThrow('没有这个令牌')
   })
+
+  it.each<[string, TokenRequest, boolean, string]>([
+    ['raises one on the desktop app, however long it lasts', request(), false, 'raised'],
+    [
+      'raises on a page one that could be made there',
+      { ...request(DAY), limits: { allowance: { amount: 5, currency: 'CNY' } } },
+      true,
+      'raised',
+    ],
+    ['refuses on a page one that has no end', request(), true, '在浏览器里创建的访问令牌最长 30 天有效'],
+    ['refuses on a page one that has no allowance', request(DAY), true, '在浏览器里创建可生成的访问令牌要设额度'],
+  ])('%s', async (_, asked, onPage, said) => {
+    const { info } = await tokens.add('a', asked, false, 'review')
+    const outcome = await tokens.raise('a', info.id, onPage).then(
+      () => 'raised',
+      (error: Error) => error.message,
+    )
+    expect(outcome).toBe(said)
+    const loaded = new AgentTokens(join(dir, 'agent-tokens.json'), () => undefined)
+    await loaded.load()
+    const scopes = said === 'raised' ? ['view', 'edit', 'run', 'own', 'admin'] : info.scopes
+    expect(loaded.get(info.id)).toEqual({ ...info, mode: { is: 'review' }, scopes, onPage: onPage && said === 'raised' })
+    await expect(tokens.raise('b', info.id, false)).rejects.toThrow('没有这个令牌')
+  })
 })

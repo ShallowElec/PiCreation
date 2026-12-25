@@ -13,6 +13,8 @@ import type { PaidRequest } from './keptRuns'
 import { askerOf } from './questions'
 import type { RunOrigin } from './runs'
 import type { Session } from './session'
+import { agentKey } from './agentModes'
+import { modeShown, type ModeSet } from './shared/agentMode'
 import { CALLS } from './shared/api'
 import { filmPlace } from './shared/film'
 import { type AgentAtWork, type AgentStep, type AgentStopped } from './shared/live'
@@ -42,6 +44,8 @@ export interface LiveCaller {
   stoppedAt?: number
   /** Its token says it was last stopped then, let go on since or not. */
   lastStop?: number
+  /** The mode its person set for it as a whole, as its token or their preferences have it. */
+  standing?: ModeSet
 }
 
 /** A run a stop called off, by its number in the queue (`RunQueue.latest`), as it goes on ending after the stop. */
@@ -208,6 +212,12 @@ export class Live {
     const work = this.#works.get(turn)
     if (!work) return
     delete work.end
+    this.#tell()
+  }
+
+  /** A person set the mode of the agent `key` (`agentKey`): `own` as a whole, or for the open project alone where left out. */
+  modeSet(key: string, own?: ModeSet): void {
+    if (own) for (const { caller } of this.#works.values()) if (agentKey(caller) === key) caller.standing = own
     this.#tell()
   }
 
@@ -648,6 +658,7 @@ export class Live {
       ...(caller.name === undefined ? {} : { name: caller.name }),
       ...(caller.account === undefined ? {} : { account: caller.account }),
       ...(caller.accountName === undefined ? {} : { person: caller.accountName }),
+      mode: modeShown(session.modes?.of(agentKey(caller)), caller.standing, now),
       ...(task === undefined ? {} : { task }),
       ...((made ?? step) ? { step: { ...(made ?? step)! } } : {}),
       runs: runs.length,
@@ -678,8 +689,12 @@ export class Live {
   #wake(): void {
     clearTimeout(this.#waking)
     const now = Date.now()
-    const next = [...this.#works.values()].flatMap(({ last, stop }) => [last + SILENT_MS, last + OVER_MS, (stop?.at ?? 0) + SILENT_MS])
+    const next = [...this.#works.values()].flatMap(({ last, stop, caller, session }) => [
+      ...[last + SILENT_MS, last + OVER_MS, (stop?.at ?? 0) + SILENT_MS],
+      modeShown(session.modes?.of(agentKey(caller)), caller.standing, now).until ?? 0,
+    ])
     const at = Math.min(...next.filter((t) => t > now))
-    if (at < Infinity) this.#waking = setTimeout(() => this.#tell(), at - now).unref()
+    // Node takes a longer time for none at all; it looks again by then.
+    if (at < Infinity) this.#waking = setTimeout(() => this.#tell(), Math.min(at - now, 2 ** 31 - 1)).unref()
   }
 }

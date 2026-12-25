@@ -19,7 +19,7 @@ const fileSchema = z.object({ modes: z.record(z.string(), modeSetSchema) })
 export interface AgentStandings {
   /**
    * Has agent `id` of the person `account` go by `mode`, kept with its token with `keep`; answers its name and the mode
-   * it may have, or refuses one it may not.
+   * it has by then, or may have in a project, and refuses one it may not. With null it only answers.
    */
   setMode(account: string, id: string, mode: ModeSet | null, keep: boolean): Promise<{ name: string; mode: ModeSet | null }>
   /** Has agent `id` stay stopped, since `at`, until it is let go on with null. */

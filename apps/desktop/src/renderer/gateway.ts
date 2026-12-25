@@ -92,15 +92,19 @@ export function followGateway(store: Store): void {
       }),
     ),
   )
-  onGateway('agentTokenMade', ({ name, device }) =>
+  onGateway('agentTokenMade', ({ name, device, raised }) =>
     keep(
-      toast(`新令牌已创建：「${name}」，来自「${device}」；不是本人创建的请撤销`, 10_000, {
-        label: '查看',
-        // A page that shows something once, such as a token just made, is not left by it.
-        run: () => {
-          if (!stayed()) jump(store, placeAt('external-agents'))
+      toast(
+        `${raised ? '令牌的权限已改为「全部」' : '新令牌已创建'}：「${name}」，来自「${device}」；不是本人${raised ? '操作' : '创建'}的请撤销`,
+        10_000,
+        {
+          label: '查看',
+          // A page that shows something once, such as a token just made, is not left by it.
+          run: () => {
+            if (!stayed()) jump(store, placeAt('external-agents'))
+          },
         },
-      }),
+      ),
     ),
   )
   // A project shared with the person turns up on their project page without a word otherwise; 打开 goes to its page.

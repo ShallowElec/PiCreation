@@ -16,7 +16,7 @@ import type {
   ProcessState,
   RequestDescription,
 } from '@picreation/plugin-api'
-import type { ModeSet } from './agentMode'
+import type { AgentMode, ModeSet } from './agentMode'
 import type { AgentState } from './agent'
 import type { PendingAsk } from './ask'
 import type { Presence, PrincipalInfo, Scope } from './auth'
@@ -472,6 +472,8 @@ export interface Preferences {
   agent: AgentPreferences
   /** How far the built-in agent goes by itself, where a project has no mode of its own for it. */
   agentMode: ModeSet
+  /** The mode an external agent begins with, one connected from then on. */
+  newAgentMode: Exclude<AgentMode, 'bypass'>
   /**
    * The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its
    * keys, and one with none here has no key.

@@ -274,3 +274,19 @@ it('keeps the mode an agent goes by and that it was stopped past a restart, and 
   expect(kept).toMatchObject({ mode: { is: 'bypass', until: 9, then: 'review' }, lastStop: 5 })
   expect(kept).not.toHaveProperty('stoppedAt')
 })
+
+it('raises an agent’s token to 「全部」 past a restart, keeping its limits, its end and its mode, and no device’s', async () => {
+  const store = await principals()
+  const limits = { allowance: { amount: 5, currency: 'CNY' } }
+  const { principal, token } = await store.create({ ...request(60_000), kind: 'agent', scopes: ['view'], limits }, undefined, 'review')
+  const device = await store.create({ ...request(null), kind: 'device', scopes: ['view'] })
+  await store.raise(principal.id)
+  await expect(store.raise(device.principal.id)).rejects.toThrow('没有这个 Agent')
+  const kept = (await principals()).verify(token)
+  expect(kept).toEqual({
+    ...principal,
+    mode: { is: 'review' },
+    scopes: ['view', 'edit', 'run', 'own', 'admin'],
+    lastUsedAt: expect.any(Number),
+  })
+})

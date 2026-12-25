@@ -1,6 +1,7 @@
 /** Which agents are at work in the open project, as a page shows it: the kernel knows it (`live.ts`), and writes none of it down. */
 import type { Actor, Place } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import type { ModeShown } from './agentMode'
 
 /** How many colours there are to tell agents at work apart by; the page has them (`renderer/agent/marks.ts`). */
 export const COLOURS = 6
@@ -48,6 +49,8 @@ export interface AgentAtWork {
   account?: string
   /** On a server, the name of the person whose agent it is; a page is told it of others' alone. */
   person?: string
+  /** How far it goes by itself now; left out for whoever may not set that. */
+  mode?: ModeShown
   /** What it was asked for, where it said so. */
   task?: string
   step?: AgentStep

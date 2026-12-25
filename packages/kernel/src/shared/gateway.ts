@@ -326,6 +326,16 @@ export const GATEWAY_CALLS = {
     risks: [],
     undo: 'look',
   }),
+  /**
+   * Has an agent token of the caller's reach all they may themselves (`AGENT_SCOPES`), keeping its limits and its end; on
+   * a page, one that could be made there.
+   */
+  'agentTokens.raise': call('own', z.string()).returns({
+    title: '把访问令牌的权限改为「全部」',
+    at: 'settings',
+    risks: ['rights', 'expose'],
+    undo: { by: 'agentTokens.revoke' },
+  }),
   /** Revokes an agent token of the caller's, or the owner anyone's: it stops working at once, and its open MCP streams close. */
   'agentTokens.revoke': call('own', z.string()).returns({
     title: '撤销访问令牌',
@@ -367,7 +377,7 @@ export const GATEWAY_EVENTS = {
    * who lists everyone's, and no one else's.
    */
   agentTokens: { scope: 'own' },
-  /** An agent token of the person's was made, heard by their devices other than the one that made it. */
+  /** An agent token of the person's was made, or raised to 「全部」, heard by their devices other than the one that made it. */
   agentTokenMade: { scope: 'own' },
   /** An agent of the person's was set to 全部放行, heard as `agentTokenMade` is. */
   agentLetLoose: { scope: 'own' },
@@ -382,8 +392,8 @@ export interface GatewayEvents {
   members: MemberInfo[]
   server: DiskInfo
   agentTokens: { account: string; tokens: AgentTokenInfo[] }
-  /** The token's name, and the name of the device it was made on. */
-  agentTokenMade: { name: string; device: string }
+  /** The token's name, and the name of the device it was made on, or `raised` on (`agentTokens.raise`). */
+  agentTokenMade: { name: string; device: string; raised?: true }
   /** The agent's name, and the name of the device it was done on. */
   agentLetLoose: { name: string; device: string }
   projectShared: ProjectShared

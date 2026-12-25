@@ -22,6 +22,7 @@ import { Offers } from '../sites/registry'
 import { deleteEmpty, hasProject, holdsProject, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { EXPORTING_NOW } from '../shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH, UNTITLED } from '../shared/calls/project'
+import type { ModeSet } from '../shared/agentMode'
 import { KernelError } from '../shared/rpc'
 import { Shares } from '../shares'
 import { newBatch } from '../trash'
@@ -79,6 +80,13 @@ export class Lifecycle {
     this.#o = options
   }
 
+  /** It may be at work in another project of theirs too, which then goes by the mode at once. */
+  async #mode(account: string, { agent, mode, keep }: { agent: string; mode: ModeSet | null; keep: boolean }): Promise<GatewayAnswer> {
+    const held = await this.#o.agentTokens.setMode(account, agent, mode, keep)
+    if (keep && held.mode) this.#o.kernels.tell({ type: 'agentMode', agent, mode: held.mode })
+    return held
+  }
+
   /** Answers what `project`'s kernel asks. */
   async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk>): Promise<GatewayAnswer> {
     if (ask.op === 'renamed') {
@@ -94,7 +102,7 @@ export class Lifecycle {
       case 'patch':
         return this.#patch(account, ask.patch)
       case 'agentMode':
-        return this.#o.agentTokens.setMode(account, ask.agent, ask.mode, ask.keep)
+        return this.#mode(account, ask)
       case 'agentStopped': {
         const { agent, at } = ask
         const name = await this.#o.agentTokens.setStopped(account, agent, at)

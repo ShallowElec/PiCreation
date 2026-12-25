@@ -3,6 +3,7 @@ import { callUnderWay, CallRecord } from './activity'
 import { AgentColours } from './agentColours'
 import { Live, OVER_MS, SILENT_MS, stoppedOf, TELL_MS } from './live'
 import type { Session } from './session'
+import type { ModeSet } from './shared/agentMode'
 import { COLOURS } from './shared/live'
 
 const person = { actor: 'user:lin', account: 'lin', accountName: '小林' } as const
@@ -524,4 +525,24 @@ it('gives an agent the colour it had, once it comes back and in every turn of th
   expect(colours()).toMatchObject({ 'external:codex': had, t2: t1 })
   turn('t3')
   expect(colours()['t3']).not.toBe(t1)
+})
+
+it('says how far an agent goes, as soon as that is set, and again once its time is over', () => {
+  const { live, session, call, told } = project()
+  const here: Record<string, ModeSet> = {}
+  Object.assign(session, { modes: { of: (key: string) => here[key] } })
+  call('1', '移动', ['a'], { ...codex, standing: { is: 'review' } }).over()
+  const mode = () => live.list()[0]?.mode
+  expect(mode()).toEqual({ is: 'review' })
+  const until = Date.now() + 60_000
+  live.modeSet('external:codex', { is: 'bypass', until, then: 'review' })
+  expect(mode()).toEqual({ is: 'bypass', until, back: 'review' })
+  vi.advanceTimersByTime(59_000)
+  const before = told()
+  vi.advanceTimersByTime(1000)
+  expect(told()).toBeGreaterThan(before)
+  expect(mode()).toEqual({ is: 'review' })
+  here['external:codex'] = { is: 'auto' }
+  live.modeSet('external:codex')
+  expect(mode()).toEqual({ is: 'auto', here: true })
 })
