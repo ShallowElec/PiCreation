@@ -21,6 +21,25 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 - Change code in place: no `fooNew` or `foo_v2` beside the old one, and no compatibility code for something that never shipped.
 - Bigger work lands in slices, each working on its own, unfinished parts behind a setting that is off by default. Do not stack PRs.
 
+## Code Review Rules
+
+Focus on defects introduced by the diff. For each finding, cite the changed lines, give a concrete trigger and its impact, and suggest a fix. Distinguish what you reproduced from what you inferred. Skip speculation and leave formatting and lint to CI.
+
+### What to trace
+
+- **Permissions and data.** Trace the caller's authority across the renderer, kernel, gateway and plugins. Check [package boundaries](ARCHITECTURE.md#package-boundaries), including relative imports into another package's internals. A project kernel may ask the gateway to perform an authorized worker operation but must never receive the worker admin token. Flag credentials in logs, errors or diagnostics and user content sent beyond the scope of consent.
+- **Runtimes and failures.** Compare UI choices and engine requests with the selected model, precision, hardware and OS on the machine that runs the job. Flag known incompatible combinations offered as runnable. A failed install or repair must tell the user what failed and how to recover, even if an older runtime still works. Treat cancellation separately.
+- **Projects and tasks.** Check that migrations preserve existing projects and assets. After a restart, unsent runs must stay paused until their owner resumes them, even across another restart. Distinguish retrieving an existing paid result from resubmitting a job that can charge twice. Check for stale writes, leaked processes and duplicate subscriptions after cancellation, reconnection or a project switch.
+
+### Priority
+
+Rank by the demonstrated impact. These labels guide review and do not change merge permissions.
+
+- **P0** — data loss, exposed credentials or a critical authorization bypass.
+- **P1** — a crash, broken core workflow, materially wrong result or unintended spend.
+- **P2** — a narrower compatibility regression, misleading failure state or resource leak.
+- **P3** — an optional improvement with a concrete maintenance or usability benefit. Keep it separate from defects.
+
 ## Code
 
 - Comments say why, not what. No `TODO`, `FIXME`, commented-out code, or comments that pass off unfinished work ("for now", "in a real implementation"): a missing piece is an issue.
