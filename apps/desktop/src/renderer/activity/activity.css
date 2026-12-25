@@ -390,6 +390,21 @@ button.change-text:not([aria-expanded='true']) {
   margin: 0;
 }
 
+/* Of the whole of both, what differs. */
+.change-text[aria-expanded='true'] del {
+  text-decoration: none;
+}
+
+.change-text mark {
+  border-radius: 3px;
+  background: var(--sr-line-hi);
+  color: inherit;
+}
+
+.change-text del mark {
+  text-decoration: line-through;
+}
+
 /* A narrow window has one column: the tasks over the chosen one, and the page scrolls. */
 @media (width < 900px) {
   .activity {

@@ -36,6 +36,7 @@ function lines(was: object, is: object) {
   return mount(<Changed changes={changes} names={NAMES as unknown as Names} />)
 }
 
+const COUNTED = Array.from({ length: 3000 }, (_, i) => i).join(' ')
 const LONG = '海边的灯塔，浪花拍打着礁石，远处有一艘归航的渔船，天空布满厚厚的云层，画面安静而辽阔'
 
 it('has a line for each field, with what it was and is', () => {
@@ -47,6 +48,14 @@ it.each([
   ['at the end', LONG, `${LONG}，月光`, '…，画面安静而辽阔，月光'],
   ['in the middle', LONG, LONG.replace('归航', '远去'), '…礁石，远处有一艘归航远去的渔船，天空布满…'],
   ['past what fits a line', 'a'.repeat(900) + '日' + 'b'.repeat(900), 'a'.repeat(900) + '月' + 'b'.repeat(900), '…aaaaaaaa日月bbbbbbbb…'],
+  ['in two places', LONG, `清晨${LONG}，黄昏`, '清晨海边的灯塔，浪花…，画面安静而辽阔，黄昏'],
+  [
+    'in two places within it',
+    LONG,
+    LONG.replace('浪花', '海鸥').replace('厚厚', '薄薄'),
+    '海边的灯塔，浪花海鸥拍打着礁石，远处…的渔船，天空布满厚厚薄薄的云层，画面安静…',
+  ],
+  ['near the start of a text not kept whole', `日${COUNTED}`, `月光${COUNTED}`, '日月光0 1 2 3 …'],
   ['deep in a text not kept whole', 'a'.repeat(9000) + '日', 'a'.repeat(9000) + '月', '…aaaaaaaa日月'],
 ])('shows of a long text only what differs, %s, and the whole of it at a press', async (_, was, is, shown) => {
   const view = lines({ prompt: was }, { prompt: is })
@@ -54,4 +63,10 @@ it.each([
   if (is.length > 2000) return
   await view.fire('click', 'change-text')
   expect(view.text()).toBe(`提示词${was}${is}`)
+})
+
+it('marks in the whole of a long text each place that differs', async () => {
+  const view = lines({ prompt: LONG }, { prompt: `清晨${LONG.replace('归航', '远去')}` })
+  await view.fire('click', 'change-text')
+  expect(view.tagged('mark')).toHaveLength(3)
 })
