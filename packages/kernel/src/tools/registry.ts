@@ -8,11 +8,10 @@ import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Session } from '../session'
 import type { KernelParts } from '../parts'
-import type { Principal } from '../shared/auth'
 import type { ActionCall, ActionAnswer } from './general'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AgentMode } from '../shared/agentMode'
-import { KernelError } from '../shared/rpc'
+import { KernelError, type CallContext } from '../shared/rpc'
 import type { Act } from './acts'
 import { ASKED_KEYWORD, type Words } from './asked'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
@@ -51,9 +50,7 @@ export interface CallerContext {
 }
 
 /** What a tool runs with, once the dispatcher has let the call through. */
-export interface ToolContext extends CallerContext {
-  /** The authenticated caller, including the folders and scopes its account actually holds. */
-  principal?: Principal
+export interface ToolContext extends CallerContext, Pick<CallContext, 'principal' | 'remote'> {
   /** A loopback connection to the owner's desktop, not a request forwarded by a server. */
   local?: boolean
   keptSource?: KernelParts['keptSource']
@@ -70,7 +67,7 @@ export interface ToolContext extends CallerContext {
   stands(): boolean
   /** The caller's handles in that project. */
   handles: Handles
-  /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */
+  /** A single-use bus grant for a destructive command that the dispatcher let through. */
   grant(command: string): string
   /**
    * Starts runs, or does a spend outside them, through the budget gate as the caller, in its turn, weighed against its
@@ -115,6 +112,8 @@ export interface ToolResult {
   /** A separate block so a structured reply is still one complete JSON value. */
   news?: string
   images?: ToolImage[]
+  /** Files of the project to fetch separately, such as a finished film. */
+  links?: { asset: string; name: string; mime: string }[]
   isError?: boolean
   /** What the call spent outside any run, such as a trial request to a provider, for the ledger; never shown to the model. */
   spent?: { cost: Cost[]; estimated: boolean }
@@ -141,6 +140,8 @@ interface ToolBase<A> {
   maxImages?: number
   /** The node ids the call acts on, which its question and its entry in 活动 name. */
   targets?(args: A, ctx: ToolContext): string[]
+  /** The item inside the first film record that its page should mark while the call is under way. */
+  piece?(args: A, ctx: ToolContext): string | undefined
   /**
    * What this call does, each action with what the kernel knows of it here and now, by which the agent's mode has it done
    * or asked about first. Left out, it does all the tool is for (`does`), whatever its arguments.

@@ -2,16 +2,11 @@ import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
 import { withNamedShots } from '@picreation/kernel/shared/shotNames'
 import { randomId } from '../bridge'
 import type { Store } from '../store'
-import { speakersIn } from '../storyboard/plan'
+import { speakersIn } from '@picreation/kernel/shared/shotTable'
+import { newSetting } from '@picreation/kernel/shared/settingPictures'
 import { changeFilm } from './project'
 import { kindName } from './shotSettings'
 import './library.css'
-
-const blank = (name: string, kind: Entity['kind']): Entity => {
-  const [id, version] = [randomId(), randomId()]
-  const revision = { id: version, created: Date.now(), notes: '', avoid: '', references: [], variant: '' }
-  return { id, name, kind, revisions: [revision], current: version }
-}
 
 const keyOf = (name: string) => name.trim().toLowerCase()
 
@@ -36,7 +31,7 @@ const placeOf = (scene: string): string =>
 const withSettings = (film: OpenFilm, names: readonly string[], kind: Entity['kind']): OpenFilm =>
   names.reduce((now, name) => {
     if (now.entities.some((entity) => keyOf(entity.name) === keyOf(name))) return now
-    const added = blank(name, kind)
+    const added = newSetting(randomId(), kind, name, randomId(), Date.now())
     return withNamedShots({ ...now, entities: [...now.entities, added] }, added.id)
   }, film)
 

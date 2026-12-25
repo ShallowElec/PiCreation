@@ -6,7 +6,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { draftRect } from '../canvas/geometry'
 import { Store } from '../store'
-import { applyShots, referenceChoices, type StoryPlan } from './apply'
+import { referenceChoices } from '@picreation/kernel/shared/storyboard'
+import { applyShots, type StoryPlan } from './apply'
 import { linOf, storyOf } from './fakeStory'
 
 vi.hoisted(() => {

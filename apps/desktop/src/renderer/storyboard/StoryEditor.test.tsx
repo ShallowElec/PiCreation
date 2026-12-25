@@ -14,7 +14,7 @@ import { makePicture } from '../film/assemble'
 import { Store, useStore } from '../store'
 import { register } from '../unsaved'
 import { linOf, storyOf } from './fakeStory'
-import type { Shot } from './plan'
+import type { Shot } from '@picreation/kernel/shared/shotTable'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotRefStatus, StoryEditor } from './StoryEditor'
 

@@ -24,7 +24,7 @@ import { agentKey } from '../agentModes'
 import { OWNER } from '../auth'
 import { modeNow, type AgentMode } from '../shared/agentMode'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
-import { KernelError, type ErrorCode } from '../shared/rpc'
+import { KernelError, type CallContext, type ErrorCode } from '../shared/rpc'
 import { actions } from './actionIndex'
 import { told } from '../told'
 import { aboutOf, actsOf, judge, type Judged } from './acts'
@@ -50,10 +50,8 @@ const TIERS: [Tier, TokenScope[]][] = [
 export const tierOf = (scopes: readonly TokenScope[]): Tier | null =>
   TIERS.find(([, needs]) => needs.every((scope) => scopes.includes(scope)))?.[0] ?? null
 
-export interface Scope {
+export interface Scope extends Pick<CallContext, 'principal' | 'remote'> {
   audience: Audience
-  principal?: Principal
-  remote?: true
   tier: Tier
   /** What the caller may spend on runs without asking. */
   allowance?: Allowance
@@ -425,6 +423,7 @@ export class Dispatcher {
       deferred: (waits) => (consent.waits ??= waits),
       ...(name === 'do_actions' && { action: (call: ActionCall) => this.#action(call, record.id, session, caller, scope) }),
       ...(turnLabel === undefined ? {} : { turnLabel }),
+      ...(scope.remote && { remote: scope.remote }),
       session,
       get mode() {
         return modeOf()
@@ -487,7 +486,9 @@ export class Dispatcher {
             : action && history
               ? action.historyRev !== undefined
               : session.effectOf(command) === 'destructive'
-        if (!approved || def.effect !== 'destructive' || !allowed) throw new Error(`no approval to grant ${command}`)
+        const declared =
+          def.source === 'builtin' && def.effect === 'edit' && def.does.includes(command) && doing.some((a) => a.does === command)
+        if (!approved || !allowed || (def.effect !== 'destructive' && !declared)) throw new Error(`no approval to grant ${command}`)
         return grants.issue(caller.actor, command)
       },
       spend: (request) => {
@@ -516,6 +517,7 @@ export class Dispatcher {
     }
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
+    record.piece = def.piece?.(args, ctx)
     record.tell()
     const doing = await (def.acts?.(args, ctx) ?? actsOf(def))
     const acts = doing.map((act) => judge(act, mode))
@@ -547,6 +549,7 @@ export class Dispatcher {
       return { text: title }
     }
     const digest = (made: Readonly<Record<string, string>> = {}) => callDigest(def, marked, args, doing, made)
+    const loose = resultsAside(def, doing)
     const wanted: Wanted = {
       who: askerOf(caller),
       ...taskOf(caller),
@@ -560,7 +563,7 @@ export class Dispatcher {
       joins: !!batch || (mode === 'review' && def.effect !== 'destructive' && asked.every((act) => act.ordinary)),
       free: !asked.length,
       as: digest,
-      planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, resultsAside(def))])),
+      planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, loose)])),
       line: {
         title,
         effect: def.effect,

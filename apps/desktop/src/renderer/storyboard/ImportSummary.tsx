@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { wordsOf } from '../../shared/failure'
-import { readShots } from './plan'
+import { readShots } from '@picreation/kernel/shared/shotTable'
 
 function summaryOf(text: string): string[] {
   if (!text.trim()) return []

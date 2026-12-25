@@ -46,7 +46,7 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   tool: z.string().optional(),
   effect: z.enum(['read', 'edit', 'destructive', 'run']).optional(),
   args: z.unknown().optional(),
-  targets: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+  targets: z.array(z.object({ id: z.string(), name: z.string(), piece: z.string().optional() })).optional(),
   changes: z.array(changeSchema).optional(),
   more: z.number().optional(),
   outcome: z.enum(activityOutcomes).optional(),
@@ -392,6 +392,8 @@ export class CallRecord {
   targets: NonNullable<ActivityEntry['targets']> = []
   /** The records it was pointed at. */
   given: string[] = []
+  /** On the film pages, which item inside the first record it is working on. */
+  piece: string | undefined
   /** The task it is of, or started. */
   task: Pick<ActivityEntry, 'turn' | 'task'> = {}
   /** How the last question ended. */

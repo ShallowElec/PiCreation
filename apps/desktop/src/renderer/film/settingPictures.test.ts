@@ -3,7 +3,7 @@ import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { NodeRecord } from '@picreation/core'
 import { expect, it, vi } from 'vitest'
 import { storyOf, linOf } from '../storyboard/fakeStory'
-import { isFrozen, olderShots, withLatest, withPicture } from './settingPictures'
+import { isFrozen, olderShots, withLatest, withPicture } from '@picreation/kernel/shared/settingPictures'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })

@@ -15,7 +15,7 @@ export interface AgentStep {
   /** Where in the app that is; none for a tool of a plugin's. */
   at?: Place
   /** The one card or film record it is at, by its id and name, and how many more it is of. */
-  target?: { id: string; name: string }
+  target?: { id: string; name: string; piece?: string }
   more?: number
   over?: true
 }

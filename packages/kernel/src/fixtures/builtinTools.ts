@@ -4,6 +4,7 @@ import { siteTools } from '../sites/tools'
 import { startTask } from '../tools/dispatcher'
 import { editTools } from '../tools/edit'
 import { editPicture } from '../tools/editPicture'
+import { registerFilmTools } from '../tools/film'
 import { registerGeneral } from '../tools/general'
 import { checkQuestion } from '../tools/questions'
 import { Drafts, providerTools } from '../tools/provider'
@@ -51,6 +52,16 @@ export function builtinTools() {
   for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, has: unused, download: unused })) registry.register(tool)
   registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
   registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
+  registerFilmTools(registry, {
+    newId: unused,
+    now: unused,
+    views,
+    catalog: unused,
+    newRecipe: unused,
+    keptSource: unused,
+    routes: { checkFilm: unused, cancelFilm: unused, exportFilm: unused, transcribeFilmSound: unused, filmHasSound: unused },
+    render: { missing: unused, preview: unused, export: unused },
+  })
   registerRunTools(registry, { spend: { estimate: unused } })
   registerGeneral(registry, unused)
   return registry

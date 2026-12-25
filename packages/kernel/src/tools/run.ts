@@ -6,9 +6,12 @@
 import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
+import { assetType, assetUri } from '../mcp/resources'
 import type { RunPlace, RunQueue } from '../runs'
 import { SETTLED, type OpenRequest, type RunKind } from '../shared/api'
 import type { Session } from '../session'
+import { readFilm } from '../shared/film'
+import { filmUnderWay } from '../shared/filmExport'
 import { kindOf, money, readImage, stepChain, stillOf, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { costSchema, resultsOf, staleSteps } from '../shared/steps'
@@ -91,8 +94,8 @@ function placeText(place: RunPlace, made: number, runs: RunQueue, node: string):
   return made ? `done, ${plural(made, 'new result')}` : 'stopped without a result: it was cancelled, or its picture was deleted'
 }
 
-/** Waits until `done` holds after a change to `runs`, `ms` have passed, or `signal` aborts, whichever comes first. */
-function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSignal, listeners: Set<() => void>[] = []): Promise<void> {
+/** Waits until `done` holds after a change, `ms` have passed, or `signal` aborts, whichever comes first. */
+function until(runs: Pick<RunQueue, 'listen'>, done: () => boolean, ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (done() || signal.aborted) {
       resolve()
@@ -101,7 +104,6 @@ function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSig
     const end = () => {
       clearTimeout(timer)
       stop()
-      for (const set of listeners) set.delete(check)
       signal.removeEventListener('abort', end)
       resolve()
     }
@@ -110,7 +112,6 @@ function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSig
       if (done()) end()
     }
     const stop = runs.listen(check)
-    for (const set of listeners) set.add(check)
     signal.addEventListener('abort', end, { once: true })
   })
 }
@@ -311,13 +312,12 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     name: 'wait_for_run',
     title: '等待结果',
     description:
-      `Waits up to ${MAX_WAIT_S} s for pictures, downloads, installs, exports and checks (r handles), and reports each. ` +
-      'New pictures come as small images (the ' +
-      `first ${MAX_IMAGES}) and as picreation://asset links to the full files.`,
+      `Waits up to ${MAX_WAIT_S} s for pictures, downloads, installs, exports and checks (r…) and film jobs (j…), and reports each. ` +
+      `New pictures come as small images (the first ${MAX_IMAGES}). Full files, including exported films, have picreation://asset links.`,
     effect: 'read',
     maxImages: MAX_IMAGES,
     input: z.object({
-      runs: z.array(handle('r')).min(1),
+      runs: z.array(z.union([handle('r'), handle('j')])).min(1),
       timeout_s: z.int().min(1).max(MAX_WAIT_S).default(MAX_WAIT_S).describe('How long to wait at most, in seconds'),
     }),
     source: 'builtin',
@@ -325,40 +325,70 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     async run({ runs, timeout_s }, ctx) {
       const { session, handles } = ctx
       const known = startedIn(session)
-      const list = runs.map((id) => {
-        const job = jobOf(ctx, id)
-        if (job) return { id, job }
-        const run = known.get(id)
-        if (!run) throw new KernelError('not-found', `${handles.of('r', id)} is no run of this project. Look up the work again.`)
-        return { id, ...run }
-      })
-      await until(
-        session.runs,
-        () => !list.some((r) => (r.job ? !r.job.over : going(session.runs.where(r.node, r.seq)))),
-        timeout_s * 1000,
-        ctx.signal,
-        list.flatMap((r) => (r.job && !r.job.over ? [r.job.listeners] : [])),
-      )
+      // The dispatcher has resolved the r and j handles. Only a film can outlive both in-memory run tables.
+      const list = runs.map((id) => ({ id, run: known.get(id), work: jobOf(ctx, id) }))
+      const films = list.some(({ run, work }) => !run && !work)
+      const done = () =>
+        list.every(({ id, run, work }) => {
+          if (work) return work.over
+          if (run) return !going(session.runs.where(run.node, run.seq))
+          return !filmUnderWay(session.films.get(id))
+        })
+      const listen = (check: () => void) => {
+        const stopRuns = list.some(({ run }) => run) ? session.runs.listen(check) : undefined
+        const stopFilms = films ? session.films.watch(check) : undefined
+        for (const { work } of list) if (work && !work.over) work.listeners.add(check)
+        return () => {
+          stopRuns?.()
+          stopFilms?.()
+          for (const { work } of list) work?.listeners.delete(check)
+        }
+      }
+      await until({ listen }, done, timeout_s * 1000, ctx.signal)
       const lines: string[] = []
       const shown: Made[] = []
       let more = 0
       const still: string[] = []
-      for (const run of list) {
-        if (run.job) {
-          const handle = handles.of('r', run.id)
-          if (!run.job.over) still.push(handle)
-          lines.push(`${handle} ${run.job.action}: ${run.job.status()}`)
+      const links: NonNullable<ToolResult['links']> = []
+      const records = films
+        ? new Map(readFilm(session.bus.document.nodes).film.episodes.flatMap((e) => e.exports.map((item) => [item.id, item] as const)))
+        : undefined
+      for (const { id, run, work } of list) {
+        const handle = handles.of(run || work ? 'r' : 'j', id)
+        if (work) {
+          if (!work.over) still.push(handle)
+          lines.push(`${handle} ${work.action}: ${work.status()}`)
+          continue
+        }
+        if (!run) {
+          const job = session.films.get(id)
+          const record = records?.get(id)
+          if (job && (job.state === 'running' || job.state === 'queued')) {
+            still.push(handle)
+            lines.push(`${handle}: ${job.state} ${job.progress}%.`)
+          } else if (job && job.state !== 'done') {
+            // The bus may already hold the record when saving it to disk failed.
+            lines.push(`${handle}: ${job.state}${job.error ? `: ${excerpt(job.error, 200)}` : ''}. Check read_film before retrying.`)
+          } else if (record) {
+            const { asset } = record.video
+            const name = `${handle}.${asset.split('.').at(-1)}`
+            links.push({ asset, name, mime: assetType(asset) })
+            lines.push(`${handle}: done, ${record.frames} frames at ${record.fps} fps. ${assetUri(asset)}`)
+            for (const warning of record.warnings ?? []) lines.push(`  ${excerpt(warning.message, 200)}`)
+            if (record.subtitles) lines.push(`  SRT: ${JSON.stringify(record.subtitles)}`)
+          } else if (job?.kind === 'transcribe') lines.push(`${handle}: transcription done.`)
+          else throw new KernelError('not-found', `${handle} has no file in this project. Use read_film for current exports.`)
           continue
         }
         const p = readImage(session.bus.document.nodes[run.node])
         const made = p ? madeSince(p, run.kind, run.since) : []
         const place = session.runs.where(run.node, run.seq)
-        if (going(place)) still.push(handles.of('r', run.id))
-        lines.push(`${handles.of('r', run.id)} for ${handles.of('p', run.node)}: ${placeText(place, made.length, session.runs, run.node)}.`)
+        if (going(place)) still.push(handle)
+        lines.push(`${handle} for ${handles.of('p', run.node)}: ${placeText(place, made.length, session.runs, run.node)}.`)
         for (const m of made) {
           lines.push(
             [
-              `  picreation://asset/${m.asset}`,
+              `  ${assetUri(m.asset)}`,
               `${m.width}×${m.height}`,
               ...(m.seed === undefined ? [] : [`seed ${m.seed}`]),
               ...(m.cost ? [`cost ${money(m.cost)}`] : []),
@@ -371,7 +401,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       }
       if (still.length) lines.push(`Still under way after ${timeout_s} s: ${still.join(' ')}. Call wait_for_run again to keep waiting.`)
       if (more) lines.push(`Images of the first ${MAX_IMAGES} new results are attached; ${more} more are only linked.`)
-      return { text: lines.join('\n'), images: await imagesOf(session, shown) }
+      return { text: lines.join('\n'), images: await imagesOf(session, shown), ...(links.length && { links }) }
     },
   })
 

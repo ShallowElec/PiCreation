@@ -159,14 +159,14 @@ function indexOf(ctx: ToolContext, episode: Episode) {
   }
 }
 
-// A single selected shot may contain more reference notes than the dispatcher can return in one result.
-function scenePage(text: string, rev: number, offset: number) {
-  if (!offset && text.length <= MAX_TEXT) return { text }
-  if (offset >= text.length) throw new KernelError('invalid', 'The scene page is outside the selected text.')
+/** Even a single shot can hold more notes than a result takes. Keep each page valid JSON and count offsets in the original. */
+export function scenePage(text: string, rev: number, offset: number) {
+  if (!offset && text.length <= MAX_TEXT) return { text, next: undefined }
+  if (offset >= text.length) throw new KernelError('invalid', 'The offset is outside this selection. Start again without rev or offset.')
   let end = Math.min(text.length, offset + MAX_TEXT - 128)
   for (;;) {
     const page = JSON.stringify({ rev, chunk: text.slice(offset, end), ...(end < text.length ? { nextOffset: end } : {}) })
-    if (page.length <= MAX_TEXT) return { text: page }
+    if (page.length <= MAX_TEXT) return { text: page, next: end === text.length ? undefined : end }
     end = offset + Math.floor((end - offset) / 2)
   }
 }
@@ -249,7 +249,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         const offering = options.catalog(ctx.account ?? OWNER)
         const settings = await pinnedSettings(ctx, located, shots, offering)
         if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
-        return scenePage(
+        const { text } = scenePage(
           JSON.stringify({
             episodeId: episode.id,
             episode: episode.name,
@@ -269,6 +269,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
           initial,
           offset ?? 0,
         )
+        return { text }
       },
     }
 

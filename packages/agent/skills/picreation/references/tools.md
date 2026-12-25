@@ -43,6 +43,12 @@ Examples:
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
 - "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.
 
+## Making a film
+
+Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look. `edit_shots` turns passages into shots and adds their cards; pass those `p` handles to `generate`, then `wait_for_run`. For a proposal the person will review instead of live edits, use `read_story` and `suggest_storyboard`.
+
+`edit_cut` and `edit_captions_and_sound` take timeline positions in frames. To work on a copy, name it in `edit_cut` and pass the returned cut handle in later calls. `look_at_film` takes seconds and shows the rendered frames. `export_film` checks the cut first; fix any missing media, then use `wait_for_run` on the `j` handle for the file link.
+
 ## Running
 
 | Tool           | Use it to                                                                                                                               |

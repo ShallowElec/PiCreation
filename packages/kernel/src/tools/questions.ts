@@ -3,6 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { askerOf, cardState, type News, type Question, type Ruling } from '../questions'
 import { nameIn } from '../plain'
+import { filmName, filmPlace } from '../shared/film'
 import { readImage } from '../shared/image'
 import type { Audience, ToolDef, ToolResult } from './registry'
 
@@ -56,6 +57,7 @@ export const readFacts = (outside: readonly string[]): string[] =>
 
 /** What the person knows card `id` by. */
 export function cardName(document: ProjectDocument, id: string): string {
+  if (filmPlace(id)) return nameIn(filmName(document.nodes, id))
   const node = document.nodes[id]
   const name = node && (readImage(node)?.name ?? node.params.name)
   return (typeof name === 'string' && nameIn(name)) || '未命名图片'

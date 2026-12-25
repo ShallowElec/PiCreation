@@ -103,6 +103,7 @@ const content = (result: ToolResult): CallToolResult['content'] => [
     { type: 'image' as const, data, mimeType: mime, annotations: { audience: ['assistant' as const] } },
     ...(asset === undefined ? [] : [{ type: 'resource_link' as const, uri: assetUri(asset), name: asset, mimeType: assetType(asset) }]),
   ]),
+  ...(result.links ?? []).map(({ asset, name, mime }) => ({ type: 'resource_link' as const, uri: assetUri(asset), name, mimeType: mime })),
 ]
 
 const NO_VIEW = '这个 Agent 令牌不能查看项目'
@@ -117,6 +118,7 @@ export function mcpHandler(options: McpOptions): Mcp {
       audience: 'mcp',
       tier,
       principal,
+      ...(principal.account === undefined ? {} : { remote: true }),
       admin: principal.scopes.includes('admin'),
       ...(cap ? { allowance: { cap, used: () => options.spent(actor) } } : {}),
     }

@@ -35,13 +35,15 @@ import { openPanel, usePanel, useUnsent } from '../panels'
 import { Said } from '../said'
 import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { boardsOf, referenceChoices } from './apply'
+import { boardsOf } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { ConfirmBar, type Question } from './ConfirmBar'
 import { newShot, useStory, type StoryShot } from './draft'
-import { agentRequest, agentSelectionRequest, readShots } from './plan'
+import { readShots } from '@picreation/kernel/shared/shotTable'
+import { referenceChoices, shotDisplayNumber, withShotAdded, withShotSplit } from '@picreation/kernel/shared/storyboard'
+import { agentRequest, agentSelectionRequest } from './plan'
 import { ScriptWorkspace, type SelectionSpan, type StoryRequestAgent } from './ScriptWorkspace'
-import { reorderShots, splitShot } from './shotEditing'
+import { reorderShots } from './shotEditing'
 import './storyEditor.css'
 
 const THUMB_WIDTH: ThumbWidth = 512
@@ -70,9 +72,6 @@ export interface ShotRefStatus {
 
 /** Said where no answer came to a request, which the project may have. */
 const UNKNOWN = '未连接，提交状态待确认'
-
-/** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
-export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
 /**
  * Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. `cast`
@@ -508,12 +507,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const addBlankShot = (afterIndex?: number) => {
     if (!mayEdit || busy) return
     const fresh = newShot()
-    change((prev) => {
-      const next = [...prev.shots]
-      const at = afterIndex === undefined ? next.length : Math.min(next.length, afterIndex + 1)
-      next.splice(at, 0, fresh)
-      return { ...prev, shots: next }
-    })
+    change((prev) => withShotAdded(prev, fresh, afterIndex))
     setLocalError('')
   }
 
@@ -568,16 +562,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const splitBoardShot = (id: string, at: number) => {
     if (!mayEdit || busy) return
     const newId = newShot().id
-    editEpisode((_, episode) => {
-      const current = episode.story.shots.find((shot) => shot.id === id)
-      const split = current && splitShot(current, at, newId)
-      if (!split) return { episode }
-      const shots = episode.story.shots.flatMap((shot) => (shot === current ? [split.before, split.after] : [shot]))
-      // Both parts have the people and places of the one, as far as somebody said or its words name them.
-      const { references, chosen } = episode.shots.find((record) => record.id === id) ?? {}
-      const record = references && { id: newId, references, ...(chosen !== undefined && { chosen }) }
-      return { episode: { ...episode, story: { ...episode.story, shots }, shots: [...episode.shots, ...(record ? [record] : [])] } }
-    })
+    editEpisode((_, episode) => ({ episode: withShotSplit(episode, id, at, newId) }))
   }
 
   const mergeBoardShot = (id: string) => {

@@ -17,6 +17,7 @@ import { agentKey } from './agentModes'
 import { modeShown, type ModeSet } from './shared/agentMode'
 import { CALLS } from './shared/api'
 import { filmPlace } from './shared/film'
+import { filmUnderWay } from './shared/filmExport'
 import { type AgentAtWork, type AgentStep, type AgentStopped } from './shared/live'
 import { KernelError, type CallTable } from './shared/rpc'
 
@@ -74,6 +75,8 @@ interface Stop {
   entry: string
   runs: CalledOff[]
   downloads: number
+  /** The exports asked to stop. Only a terminal cancellation counts. */
+  films?: string[]
   /** The files of those downloads, by their ids, which take a moment to end. */
   files: Set<string>
   /** The pictures the agent had made in the task that was stopped by then. */
@@ -90,6 +93,7 @@ interface Work {
   since: number
   /** When it last did anything. */
   last: number
+  film?: { stop(): string[]; done: Promise<void> }
   /** The pictures it had made before this task (`Session.generated`). */
   before: number
   task?: string
@@ -283,10 +287,11 @@ export class Live {
     if (record.task.task !== undefined) work.task = record.task.task
     const at = placeOf(does)
     work.calls.set(record.id, { record, title, ...(at === undefined ? {} : { at }) })
+    const { signal } = work.halt
     startedBy.set(record, (step) => {
       work.jobs.set(step.id, { call: record.id, step })
       return {
-        signal: work.halt.signal,
+        signal,
         stopped: () => {
           if (!work.stop) return
           work.stop.downloads++
@@ -332,6 +337,23 @@ export class Live {
     const fetched = this.#fetched.get(work.id) ?? { caller: work.caller, files: new Set() }
     fetched.files.add(id)
     this.#fetched.set(work.id, fetched)
+  }
+
+  /** The export outlives the call. A later stop is of this batch alone, not another of the person's exports. */
+  filming(batch: NonNullable<Work['film']>): void {
+    const call = callUnderWay.getStore()?.id
+    const work = call === undefined ? undefined : [...this.#works.values()].find(({ calls }) => calls.has(call))
+    if (!work) return
+    work.film = batch
+    const unwatch = work.session.films.watch(() => this.changed())
+    void batch.done.then(() => {
+      unwatch()
+      if (work.film !== batch) return
+      delete work.film
+      if (work.stop && work.session === this.#open()) this.#count(work.stop, work.session)
+      work.last = Date.now()
+      this.#tell()
+    })
   }
 
   /** A new task of `actor` begins, which has its own time, cost and pictures. */
@@ -421,6 +443,7 @@ export class Live {
   /** Calls off the runs and downloads of `work` that are not over, and counts each to `stop` once, however often it looks. */
   #callOff(work: Work, stop: Stop): void {
     const { session } = work
+    if (work.film && !stop.films) stop.films = work.film.stop()
     // Not one a run before it left open, which no run waits for.
     const out = session.paidRequests().filter((r) => !r.charged && ['sending', 'sent', 'cancelling'].includes(r.status))
     for (const node of this.#runsOf(work)) {
@@ -502,6 +525,9 @@ export class Live {
 
   /** Forgets that `actor` was stopped, whose token is no more. */
   gone(actor: Actor): void {
+    const work = this.#works.get(actor)
+    work?.halt.abort(new Error('stopped'))
+    work?.film?.stop()
     if (this.#stops.has(actor)) this.#fetched.delete(actor)
     if (this.#stops.delete(actor) && this.#works.delete(actor)) this.#tell()
   }
@@ -622,7 +648,8 @@ export class Live {
     if (!call) return
     const given = record.given.map((id) => ({ id, name: nameOf(work.session.bus.document, id) }))
     const all = record.targets.length ? record.targets : given
-    const target = record.targets.at(-1) ?? given[0]
+    const changed = record.targets.findLast(({ piece }) => piece) ?? record.targets.at(-1)
+    const target = changed ?? (given[0] && { ...given[0], ...(record.piece && { piece: record.piece }) })
     work.step = {
       id: record.id,
       title: call.title,
@@ -645,7 +672,8 @@ export class Live {
   #downloadsOf = (work: Work): string[] => [...(this.#fetched.get(work.id)?.files ?? [])].filter((id) => this.#downloads.underWay(id))
 
   #isOver(work: Work, now: number): boolean {
-    if (work.end || work.calls.size || work.jobs.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
+    if (work.end || work.film || work.calls.size || work.jobs.size || this.#runsOf(work).length || this.#downloadsOf(work).length)
+      return false
     if (this.#asked(work) !== undefined) return false
     if (!isBuiltin(work.caller.actor)) return (!work.stop && !!work.done) || now - work.last >= OVER_MS
     return !work.stop || now - work.stop.at >= SILENT_MS
@@ -671,35 +699,36 @@ export class Live {
       (run) => late(run) > 0,
       { downloads, kept: runs.reduce((sum, run) => sum + late(run), stop.made) },
     )
+    if (stop.films) for (const id of stop.films) if (session.films.get(id)?.state === 'cancelled') counts.cancelled++
     if (stop.entry && !isDeepStrictEqual(counts, stop.counts)) session.activity?.amend(stop.entry, { stopped: counts })
     stop.counts = counts
   }
 
   #viewOf(work: Work, now: number): AgentAtWork {
-    const { id, caller, session, step, task, stop, calls } = work
+    const { id, caller, session, step, task, stop, calls, jobs } = work
     const waiting = this.#asked(work)
     const runs = this.#runsOf(work)
-    // Those being made come first, so none is where the first only waits.
-    const making = session.runs.states().some((r) => r.node === runs[0] && r.state === 'running')
     const downloads = this.#downloadsOf(work)
-    const job = work.jobs.values().next().value
-    const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || !!job || work.end !== undefined
+    const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || jobs.size > 0 || !!work.film || work.end !== undefined
     const builtin = isBuiltin(caller.actor)
     // With no call under way, what it does is what it had made.
-    const made: AgentStep | undefined =
-      !calls.size && runs[0] !== undefined
-        ? {
-            id: `run:${runs[0]}`,
-            title: making ? '正在生成' : '排队中',
-            at: 'canvas',
-            target: { id: runs[0], name: nameOf(session.bus.document, runs[0]) },
-            ...(runs.length > 1 ? { more: runs.length - 1 } : {}),
-          }
-        : !calls.size && downloads.length
-          ? { id: 'downloads', title: '正在下载模型', at: 'models' }
-          : !calls.size
-            ? job?.step
-            : undefined
+    let made: AgentStep | undefined
+    if (!calls.size) {
+      const film = work.film && session.films.job
+      if (runs[0] !== undefined) {
+        // Those being made come first, so none is where the first only waits.
+        const making = session.runs.states().some((r) => r.node === runs[0] && r.state === 'running')
+        made = {
+          id: `run:${runs[0]}`,
+          title: making ? '正在生成' : '排队中',
+          at: 'canvas',
+          target: { id: runs[0], name: nameOf(session.bus.document, runs[0]) },
+          ...(runs.length > 1 ? { more: runs.length - 1 } : {}),
+        }
+      } else if (filmUnderWay(film)) made = { id: film.id, title: film.state === 'queued' ? '排队导出' : '正在导出', at: 'film' }
+      else if (downloads.length) made = { id: 'downloads', title: '正在下载模型', at: 'models' }
+      else made = jobs.values().next().value?.step
+    }
     return {
       id,
       actor: caller.actor,

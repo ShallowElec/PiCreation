@@ -6,8 +6,10 @@ import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { accountOf, namedAccount, requireScope } from '../auth'
 import { belowFloor } from '../diskFloor'
+import { workUnderWay } from '../downloadWork'
 import { NoFfmpeg } from '../film/ffmpeg'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
+import { preview } from '../film/preview'
 import { diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import { watched } from '../film/watched'
@@ -20,11 +22,21 @@ import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { followCut } from '../shared/followCut'
 import type { Offering } from '../shared/image'
 import { DISK_FULL, isFull, messageOf } from '../shared/reason'
-import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
+import { KernelError, type ArgsOut, type CallContext, type Handlers } from '../shared/rpc'
 import { audible, laidOut, pictureLength, playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { pathCutter } from '../withoutPaths'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
+type Choice = Pick<Output, 'format' | 'captions'> & { mark?: boolean | undefined }
+type Checked = { output: Omit<Output, 'mark'> & Choice; expected: Cut }
+
+/** Only internal tool calls have these. In particular an installed FFmpeg going away is no consent to download another. */
+type Caller = CallContext & { signal?: AbortSignal; stands?: () => boolean; install?: boolean }
+
+function allowed(ctx: Caller): void {
+  ctx.signal?.throwIfAborted()
+  if (ctx.stands && !ctx.stands()) throw new KernelError('refused', '审核模式已更改，请重新调用')
+}
 
 const changed = () => new KernelError('conflict', '剪辑已更改，请重新检查')
 
@@ -68,11 +80,15 @@ function resolveAsset(s: Session, inspect = false) {
   }
 }
 
+/** The checks that can be made before even asking to install FFmpeg. */
+export const checkFilmMedia = (s: Session, cut: Cut, captions: Output['captions'], signal?: AbortSignal) =>
+  preflightCut(cut, resolveAsset(s, true), { captions, signal })
+
 /**
  * The AI label of a film: the app's own, once a model made anything that is seen or heard in it. Its id comes from what the
  * film is made of and how, so the same film exported again is the same file, which the project holds once.
  */
-async function filmLabel(s: Session, cut: Cut, { format, captions, mark }: Output): Promise<string | undefined> {
+async function filmLabel(s: Session, cut: Cut, { format, captions, mark }: Choice): Promise<string | undefined> {
   const { clips, sounds } = playedCut(cut)
   const used = [...clips, ...sounds.filter((sound) => audible(cut, sound.track))]
   const made = await s.labelOf(
@@ -107,9 +123,9 @@ function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRunti
 const CHECK_MEDIA = '请检查媒体文件和 FFmpeg'
 
 export function filmRoutes(
-  { current, backends, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway }: KernelParts,
+  { current, backends, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway, live, preferences }: KernelParts,
   processes: ProcessSupervisor,
-): Handlers<typeof filmCalls> {
+) {
   // On a server a film gives way to its project's kernel, and names no one's folders in the log the server's owner reads.
   const owner: ProcessOwner = {
     id: 'picreation.film',
@@ -159,44 +175,55 @@ export function filmRoutes(
     work: (at: FilmWork) => Promise<T>,
     turn?: () => Promise<unknown>,
   ) => s.films.start(about, (at) => explained(said, () => work(at), at.signal), turn)
-  return {
-    async checkFilm(output, ctx) {
+  const routes: Handlers<typeof filmCalls> = {
+    async checkFilm(output, ctx: Caller) {
       requireScope(ctx.principal, 'edit')
       const session = current()
       const cut = savedCut(session, output, backends.info(accountOf(ctx.principal)))
-      const resolve = resolveAsset(session, !!ctx.agent)
-      return explained(CHECK_MEDIA, async () => {
-        const media = await preflightCut(cut, resolve, { captions: output.captions })
-        if (await belowFloor(dataDir, diskFloor)) media.errors.push({ code: 'room', message: DISK_FULL })
-        if (media.errors.length) return media
-        // An agent's read-only preflight may report a missing FFmpeg, never install it.
-        const tools = await runtime(undefined, !ctx.agent).catch((error: unknown) => {
-          if (!(error instanceof NoFfmpeg)) throw error
-          media.errors.push({ code: error.state, message: error.message })
-          return null
-        })
-        if (!tools) return media
-        return preflightCut(cut, resolve, { format: output.format, captions: output.captions, runtime: tools })
-      })
+      const resolve = resolveAsset(session, !!ctx.agent || ctx.install !== undefined)
+      const signal = ctx.signal ?? workUnderWay.getStore()?.signal
+      return explained(
+        CHECK_MEDIA,
+        async () => {
+          const media = await preflightCut(cut, resolve, { captions: output.captions, signal })
+          if (await belowFloor(dataDir, diskFloor)) media.errors.push({ code: 'room', message: DISK_FULL })
+          if (media.errors.length) return media
+          allowed(ctx)
+          // Only the film tool can carry approval to install. A read_app check never does.
+          const tools = await runtime(signal, ctx.install ?? !ctx.agent).catch((error: unknown) => {
+            if (!(error instanceof NoFfmpeg)) throw error
+            media.errors.push({ code: error.state, message: error.message })
+            return null
+          })
+          if (!tools) return media
+          return preflightCut(cut, resolve, { format: output.format, captions: output.captions, runtime: tools, signal })
+        },
+        signal,
+      )
     },
-    async filmHasSound(asset, fetch = false, ctx) {
-      return explained(CHECK_MEDIA, async () => {
-        const path = await resolveAsset(current(), !!ctx.agent)(asset)
-        if (!path) throw new KernelError('not-found', '找不到视频媒体')
-        const tools = await runtime(undefined, fetch).catch((error: unknown) => {
-          if (fetch || !(error instanceof NoFfmpeg)) throw error
-          return null
-        })
-        if (!tools) return null
-        const source = await probe(tools, path)
-        if (!source) throw new KernelError('unavailable', '视频无法读取')
-        return source.audio
-      })
+    async filmHasSound(asset, fetch = false, ctx: Caller) {
+      return explained(
+        CHECK_MEDIA,
+        async () => {
+          const path = await resolveAsset(current(), !!ctx.agent || ctx.install !== undefined)(asset)
+          if (!path) throw new KernelError('not-found', '找不到视频媒体')
+          allowed(ctx)
+          const tools = await runtime(ctx.signal, fetch && (ctx.install ?? !ctx.agent)).catch((error: unknown) => {
+            if (fetch || !(error instanceof NoFfmpeg)) throw error
+            return null
+          })
+          if (!tools) return null
+          const source = await probe(tools, path, ctx.signal)
+          if (!source) throw new KernelError('unavailable', '视频无法读取')
+          return source.audio
+        },
+        ctx.signal,
+      )
     },
     async cancelFilm(job, ctx) {
       await current().films.cancel(job, ctx.principal)
     },
-    async transcribeFilmSound(request, job, ctx) {
+    async transcribeFilmSound(request, job, ctx: Caller) {
       requireScope(ctx.principal, 'edit')
       requireScope(ctx.principal, 'run')
       if (ctx.remote) throw new KernelError('refused', '请在本机转写')
@@ -209,10 +236,15 @@ export function filmRoutes(
       const { asset } = sound.source
       if (cut.locked.includes(sound.track) || cut.locked.includes('captions')) throw new KernelError('refused', '轨道已锁定')
       const about = { id: job, kind: 'transcribe' as const, cut: cut.name, by: namedAccount(ctx.principal) }
-      return start(session, about, '转写失败，请检查音频和 Whisper 模型', async ({ signal }) => {
+      allowed(ctx)
+      return start(session, about, '转写失败，请检查音频和 Whisper 模型', async (at) => {
+        const signal = ctx.signal ? AbortSignal.any([at.signal, ctx.signal]) : at.signal
         const source = await resolveAsset(session)(asset)
         if (!source) throw new KernelError('not-found', '找不到音频文件')
-        const using = () => runtime(signal)
+        const using = () => {
+          allowed(ctx)
+          return runtime(signal, ctx.install)
+        }
         const text = await transcribe({ source, sound, fps: cut.fps, language, models: library.dir, temp, signal, runtime: using })
         // The clip it is the sound of may play another version of its shot by now, which says something else.
         if (!equal(laidOut(now()).sounds.get(soundId)?.drawn, sound)) throw changed()
@@ -223,59 +255,118 @@ export function filmRoutes(
       requireScope(ctx.principal, 'edit')
       await explained(CHECK_MEDIA, room)
       const s = current()
-      const cut = savedCut(s, output, backends.info(accountOf(ctx.principal)))
-      const { episodeId, format, captions, mark } = output
-      const id = randomUUID()
-      const of = { episodeId, cutId: cut.id, format, captions, mark }
-      const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
-      const make = async ({ signal, progress }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {
-        const tools = await runtime(signal)
-        await inFolder('film-', async (dir) => {
-          const label = await filmLabel(s, cut, output)
-          const as = { format, captions, label, mark: mark && label !== undefined }
-          const used = { ...tools, process: heard(tools.process) }
-          const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), ...as, signal, progress, room })
-          const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
-          signal.throwIfAborted()
-          const stills = await Promise.all(
-            [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
-              kind: 'image',
-              asset: await s.project.putFile(path, label),
-              name: ['首帧', '中间帧', '尾帧'][i]!,
-            })),
-          )
-          const subtitles = rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}
-          const video: FilmSource = {
-            kind: 'video',
-            // Last, and not to be stopped after: a film without a record stays until the project's unused files are cleaned.
-            asset: await s.project.takeFile(rendered.output, signal),
-            poster: stills[0]!.asset,
-            width,
-            height,
-            duration,
-            name: cut.name,
-          }
-          const record: FilmExport = {
-            id,
-            created: Date.now(),
-            cutId: cut.id,
-            name: cut.name,
-            video,
-            stills,
-            frames,
-            fps: cut.fps,
-            audio,
-            black,
-            warnings: rendered.inspection.warnings,
-            ...subtitles,
-          }
-          await keepRecord(s, episodeId, record)
-        })
-      }
-      if (!gateway) return start(s, about, CHECK_MEDIA, make).job
-      const filmMs = (pictureLength(cut) / cut.fps) * 1000
-      const turn = () => gateway.ask('filmTurn', {})
-      return start(s, about, CHECK_MEDIA, (at) => watched(at, filmMs, room, make), turn).job
+      const { about, work, turn } = prepare(s, output, ctx)
+      return s.films.start(about, work, turn).job
     },
   }
+
+  function prepare(s: Session, output: Output, ctx: Caller, expected?: Cut) {
+    const saved = () => savedCut(s, output, backends.info(accountOf(ctx.principal)))
+    const cut = saved()
+    if (expected && !equal(cut, expected)) throw changed()
+    const { episodeId, format, captions, mark } = output
+    const id = randomUUID()
+    const of = { episodeId, cutId: cut.id, format, captions, mark }
+    const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
+    const make = async ({ signal, progress }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {
+      if (expected) {
+        // A different take may be showing by the time this export reaches the front of its batch.
+        if (!equal(saved(), cut)) throw changed()
+        if (!ctx.stands?.()) throw new KernelError('refused', '审核模式已更改，请重新调用')
+      }
+      const tools = await runtime(signal, ctx.install)
+      await inFolder('film-', async (dir) => {
+        const label = await filmLabel(s, cut, output)
+        const as = { format, captions, label, mark: mark && label !== undefined }
+        const used = { ...tools, process: heard(tools.process) }
+        const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), ...as, signal, progress, room })
+        const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
+        signal.throwIfAborted()
+        const stills = await Promise.all(
+          [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
+            kind: 'image',
+            asset: await s.project.putFile(path, label),
+            name: ['首帧', '中间帧', '尾帧'][i]!,
+          })),
+        )
+        const subtitles = rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}
+        const video: FilmSource = {
+          kind: 'video',
+          // Last, and not to be stopped after: a film without a record stays until the project's unused files are cleaned.
+          asset: await s.project.takeFile(rendered.output, signal),
+          poster: stills[0]!.asset,
+          width,
+          height,
+          duration,
+          name: cut.name,
+        }
+        const record: FilmExport = {
+          id,
+          created: Date.now(),
+          cutId: cut.id,
+          name: cut.name,
+          video,
+          stills,
+          frames,
+          fps: cut.fps,
+          audio,
+          black,
+          warnings: rendered.inspection.warnings,
+          ...subtitles,
+        }
+        await keepRecord(s, episodeId, record)
+      })
+    }
+    const filmMs = (pictureLength(cut) / cut.fps) * 1000
+    return {
+      about,
+      ...(gateway && { turn: () => gateway.ask('filmTurn', {}) }),
+      work: (at: FilmWork) => explained(CHECK_MEDIA, () => (gateway ? watched(at, filmMs, room, make) : make(at)), at.signal),
+    }
+  }
+
+  const render = {
+    async missing(signal?: AbortSignal) {
+      try {
+        await untilStopped(() => ffmpeg(false), signal)
+        return null
+      } catch (error) {
+        if (error instanceof NoFfmpeg && error.state === 'uninstalled') return { name: 'FFmpeg' }
+        throw error
+      }
+    },
+    async preview(s: Session, cut: Cut, frames: number[], choice: Choice, ctx: Caller & { signal: AbortSignal }) {
+      allowed(ctx)
+      const tools = await runtime(ctx.signal, false)
+      await room()
+      const mark = choice.mark ?? preferences(accountOf(ctx.principal)).aiMark
+      return explained(
+        CHECK_MEDIA,
+        () =>
+          inFolder('stills-', async (dir) => {
+            const marked = mark && (await filmLabel(s, cut, choice)) !== undefined
+            const image = await preview(
+              { cut, dir, runtime: tools, resolve: resolveAsset(s, true), ...choice, mark: marked, signal: ctx.signal },
+              frames,
+            )
+            ctx.signal.throwIfAborted()
+            return image
+          }),
+        ctx.signal,
+      )
+    },
+    async export(checked: Checked[], ctx: Caller) {
+      requireScope(ctx.principal, 'own')
+      requireScope(ctx.principal, 'edit')
+      await explained(CHECK_MEDIA, room)
+      allowed(ctx)
+      const s = current()
+      const defaultMark = preferences(accountOf(ctx.principal)).aiMark
+      const entries = checked.map(({ output, expected }) => prepare(s, { ...output, mark: output.mark ?? defaultMark }, ctx, expected))
+      const batch = s.films.batch(entries)
+      live.filming(batch)
+      return batch.jobs
+    },
+  }
+  return { routes, render }
 }

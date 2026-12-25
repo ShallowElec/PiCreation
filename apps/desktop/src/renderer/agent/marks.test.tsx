@@ -1,3 +1,5 @@
+import { changesOf } from '@picreation/kernel/testing'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import type { Session } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
@@ -87,6 +89,17 @@ it('marks a shot by its own id, whichever episode its record is of', () => {
   const { text, say } = page()
   say(codex(at('shot/e1/s1')))
   expect(text()).toBe('abfilm:s1Codex 移动')
+})
+
+it('marks the caption the kernel changed inside a cut, not the entire cut', () => {
+  const { id: _cut, ...fields } = emptyCut('cut-1')
+  const id = 'cut/episode-1/cut-1'
+  const before = { id, type: 'cut', position: { x: 0, y: 0 }, params: { ...fields, created: 0 } }
+  const after = { ...before, params: { ...before.params, captions: [{ id: 's1', text: '下雨了。', start: 0, frames: 12 }] } }
+  const entry = changesOf([{ table: 'nodes', id, before, after }], { nodes: { [id]: after }, edges: {} }, (text) => text)
+  const { text, say } = page()
+  say(codex({ at: 'film', target: entry.targets![0], title: '编辑字幕' }))
+  expect(text()).toBe('abfilm:s1Codex 编辑字幕')
 })
 
 it('marks the shot too that a card is for, where the storyboard shows it', () => {

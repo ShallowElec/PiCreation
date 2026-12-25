@@ -98,6 +98,15 @@ describe('Handles', () => {
     expect(resolveHandles(z.toJSONSchema(schema, { io: 'input' }), input, handles)).toEqual(expected)
   })
 
+  it('accepts a displayed shot number beside a handle, never a raw shot id in its place', () => {
+    const handles = new Handles()
+    const id = 'shot-id-on-disk'
+    const shot = handles.of('h', id)
+    const schema = z.toJSONSchema(z.object({ shot: z.union([handle('h'), z.string().regex(/^\d+$/)]) }), { io: 'input' })
+    expect(resolveHandles(schema, { shot }, handles)).toEqual({ shot: id })
+    expect(resolveHandles(schema, { shot: '01' }, handles)).toEqual({ shot: '01' })
+    expect(() => resolveHandles(schema, { shot: id }, handles)).toThrow('not a handle')
+  })
   it.each([
     ['a raw id', 'id-a', /"id-a" is not a handle/],
     ['a handle of no kind', 'q9', /q9 names no kind of record/],

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Cut } from '@picreation/kernel/shared/timeline'
-import { markCaptionsForReview, selectedTimelineItem, splitCaption, tracksLocked } from './clipProperties'
+import { markCaptionsForReview, selectedTimelineItem, splitCaption, tracksLocked } from '@picreation/kernel/shared/clipProperties'
 
 const cut: Cut = {
   id: 'cut',

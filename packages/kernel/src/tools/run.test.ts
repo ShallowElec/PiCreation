@@ -23,6 +23,7 @@ import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentMode } from '../shared/agentMode'
 import { ROLES } from '../shared/auth'
+import { filmId } from '../shared/film'
 import type { AgentQuestion } from '../shared/question'
 import { IMAGE, PROMPT, type ImageParams, type Recipe } from '../shared/image'
 import { TEXT, TEXT_OUT } from '../shared/text'
@@ -210,16 +211,16 @@ async function setup(
   registry.register({
     name: 'look',
     title: '查看',
-    description: 'Gives the pictures their handles.',
+    description: 'Gives the pictures and the current film job their handles.',
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
     does: [],
-    run: async (_args, ctx) => ({
-      text: Object.keys(session.bus.document.nodes)
-        .map((id) => ctx.handles.of('p', id))
-        .join(' '),
-    }),
+    async run(_args, ctx) {
+      const seen = Object.keys(session.bus.document.nodes).map((id) => ctx.handles.of('p', id))
+      if (session.films.job) seen.push(ctx.handles.of('j', session.films.job.id))
+      return { text: seen.join(' ') }
+    },
   })
   let meanwhile = () => {}
   registry.register({
@@ -424,6 +425,64 @@ describe('wait_for_run across tools', () => {
     expect(text).toContain('r1 exportProject: done {"download":"/export/one"}')
     expect(text).toContain('r2 for p1: done')
     expect(text).toContain('picreation://asset/')
+  })
+
+  it('uses one deadline for a picture, a film and catalogue work and lists unfinished handles in input order', async () => {
+    const { call, addWork } = await setup(['local'])
+    hold = new Promise(() => undefined)
+    const project = Promise.withResolvers<void>()
+    addWork('exportProject', () => project.promise)
+    await call('start_work')
+    await call('generate', { items: ['p1'] })
+    const about = { id: 'film', kind: 'export' as const, cut: 'scene', by: { id: OWNER, name: 'owner' } }
+    session.films.start(about, unused, () => new Promise(() => undefined))
+    await call('look')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const waiting = call('wait_for_run', { runs: ['r2', 'j1', 'r1'], timeout_s: 1 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await waiting).text).toMatch(
+      /^r2 for p1: running.*\nj1: queued 0%\.\nr1 exportProject: running\nStill under way after 1 s: r2 j1 r1\./,
+    )
+    project.resolve()
+    await session.films.cancel(about.id, undefined)
+  })
+
+  it('wakes on film cancellation and keeps earlier picture and film results beside it', async () => {
+    const { call, addWork } = await setup(['local'])
+    await call('generate', { items: ['p1'] })
+    const { images } = await call('wait_for_run', { runs: ['r1'] })
+    const still = { kind: 'image', asset: images![0]!.asset, name: 'still' }
+    const asset = `${'a'.repeat(64)}.webm`
+    const about = { id: 'first', kind: 'export' as const, cut: 'scene', by: { id: OWNER, name: 'owner' } }
+    await session.films.start(about, async () => {
+      const params = {
+        cutId: 'cut-1',
+        name: 'scene',
+        created: 1,
+        video: { kind: 'video', asset, name: 'scene' },
+        frames: 24,
+        fps: 12,
+        stills: [still, still, still],
+        audio: false,
+        black: [],
+      }
+      const put = [{ id: filmId('export', 'episode-1', about.id), params }]
+      expect(session.bus.execute({ command: 'film.save', args: { put, remove: [] }, actor: 'system' })).toMatchObject({ ok: true })
+    }).done
+    await call('look')
+    session.films.start({ ...about, id: 'second' }, unused, () => new Promise(() => undefined))
+    await call('look')
+    addWork('exportProject', async () => ({ download: '/export/one' }))
+    await call('start_work')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const waiting = call('wait_for_run', { runs: ['j1', 'r2', 'j2', 'r1'] })
+    await vi.advanceTimersByTimeAsync(0)
+    await session.films.cancel('second', undefined)
+    const result = await waiting
+    expect(result.text).toMatch(/^j1: done, 24 frames at 12 fps\..*\nr2 exportProject: done .*\nj2: cancelled.*\nr1 for p1: done/)
+    expect(result.text).toContain(`picreation://asset/${asset}`)
+    expect(result.links).toEqual([{ asset, name: 'j1.webm', mime: 'video/webm' }])
+    expect(result.images).toEqual(images)
   })
 
   it('follows the actual film job past the client disconnect and can wait again after a timeout or failure', async () => {
