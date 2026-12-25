@@ -15,6 +15,7 @@ import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { Changed } from './Changed'
 import { hasFailed, isAwaited, pictureBefore, runWord, undoOf, workOn, type Line } from './outcome'
+import { isYours } from './tasks'
 import { changedSince, isSettingBack, settingNow, undoableSetting, undoSetting } from './undoSetting'
 import { changeText, fieldName, settingPlace, valueText, type Names } from './words'
 
@@ -325,8 +326,8 @@ export function UndoAll({
     const ids = cards.map(({ id }) => id)
     const making = ids.some((id) => isAwaited(state, id)) ? '正在生成' : undefined
     const edited = () => {
-      const work = workOn(ids, project, state.doc)
-      return { ids: work.ids, mine: work.entries.every(({ account }) => account === undefined || account === drafterOf(state)) }
+      const { entries, ...work } = workOn(ids, project, state.doc)
+      return { ...work, mine: entries.every((entry) => isYours(entry, drafterOf(state))) }
     }
     return (
       <DeleteButton store={store} ids={ids} why={making} edited={edited}>

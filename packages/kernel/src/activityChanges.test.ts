@@ -1,6 +1,6 @@
 import type { NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
-import { briefly, changesOf } from './activityChanges'
+import { atMost, briefly, changesOf } from './activityChanges'
 
 /** What an entry keeps of a card's text that was `was` and is `is`. */
 function kept(was: string, is: string) {
@@ -29,4 +29,11 @@ it('cuts what is kept of a text down to where it differs for whoever is given ma
   expect(briefly({ changes: [{ field: 'text', before: before!, after: after! }, other] })).toEqual({
     changes: [{ field: 'text', before: part('白天'), after: part('夜景') }, other],
   })
+})
+
+it('leaves moves out of an entry before any other change', () => {
+  const moves = Array.from({ length: 60 }, (_, i) => ({ node: `n${i}`, field: 'position' }))
+  const words = Array.from({ length: 5 }, (_, i) => ({ node: `n${i}`, field: 'text' }))
+  const { changes = [], more } = atMost([...moves, ...words])
+  expect([changes.length, changes.slice(-5), more]).toEqual([40, words, 25])
 })

@@ -353,19 +353,20 @@ async function removeResults(store: Store, id: string, assets: string[], said: (
  * Deletes the cards `ids` as one undo step, and says so with 撤销, as a key or a menu leaves nothing in sight where
  * they were: 「已删除「name」」 for one card, 「已删除 N 张」 for more. 撤销 takes the step back while it is still the
  * person's newest (`undoNotice`). Those gone already are left out, for which all would be refused. The notice also says
- * which of them were `edited`, `mine` where nobody but this person did that.
+ * which of them were `edited`: `unsure` where there may be more, `mine` where nobody but this person did that.
  */
-export async function removeCards(store: Store, ids: string[], edited?: { ids: string[]; mine: boolean }): Promise<void> {
+export async function removeCards(store: Store, ids: string[], edited?: { ids: string[]; unsure: boolean; mine: boolean }): Promise<void> {
   const nodes = ids.flatMap((id) => store.state.doc.nodes[id] ?? [])
   if (!nodes.length) return
   const outcome = await remove(nodes.map(({ id }) => id))
   if (!outcome.ok) return
   const changed = nodes.filter(({ id }) => edited?.ids.includes(id))
-  const also = !changed.length
-    ? ''
-    : nodes.length === 1
-      ? `，含${edited?.mine ? '你' : ''}之后的修改`
-      : `，含${edited?.mine ? '你' : '之后'}改过的 ${howMany(changed)}`
+  const also =
+    !changed.length && !edited?.unsure
+      ? ''
+      : nodes.length === 1
+        ? `，含${edited?.mine ? '你' : ''}之后的修改`
+        : `，含${edited?.mine ? '你' : '之后'}改过的${edited?.unsure ? '卡片' : ` ${howMany(changed)}`}`
   const name = nodes.length === 1 ? (nodes[0]!.params as { name?: unknown }).name : undefined
   undoNotice(store, `${typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`}${also}`, outcome.rev)
 }

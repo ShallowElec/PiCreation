@@ -875,10 +875,12 @@ it('删除 beside the kept new pictures deletes those that are left where one is
 })
 
 it.each([
-  [['p', 'q'], { ids: ['q'], mine: true }, '已删除 2 张，含你改过的 1 张'],
-  [['p', 'q'], { ids: ['p', 'q'], mine: false }, '已删除 2 张，含之后改过的 2 张'],
-  [['p', 'q'], { ids: [], mine: true }, '已删除 2 张'],
-  [['p'], { ids: ['p'], mine: true }, '已删除「图」，含你之后的修改'],
+  [['p', 'q'], { ids: ['q'], unsure: false, mine: true }, '已删除 2 张，含你改过的 1 张'],
+  [['p', 'q'], { ids: ['p', 'q'], unsure: false, mine: false }, '已删除 2 张，含之后改过的 2 张'],
+  [['p', 'q'], { ids: ['q'], unsure: true, mine: true }, '已删除 2 张，含你改过的卡片'],
+  [['p', 'q'], { ids: [], unsure: true, mine: false }, '已删除 2 张，含之后改过的卡片'],
+  [['p', 'q'], { ids: [], unsure: false, mine: true }, '已删除 2 张'],
+  [['p'], { ids: ['p'], unsure: false, mine: true }, '已删除「图」，含你之后的修改'],
 ])('the notice of a deletion of %j says what of them was edited: %j', async (ids, edited, said) => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
   await removeCards(cardsPage(), ids, edited)

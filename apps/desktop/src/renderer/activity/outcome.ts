@@ -180,17 +180,27 @@ export function undoOf(line: Line, state: Pick<State, 'doc' | 'runs' | 'openRequ
 
 /**
  * What people did to `cards` and their lines, by the project's entries `all`, as far as it was not undone: which cards,
- * and in which entries. Where a card lies is no work on it.
+ * in which entries, and whether it is `unsure` that these are all, as an entry leaves out what is over its most. Where a
+ * card lies is no work on it.
  */
 export function workOn(cards: readonly string[], all: readonly ActivityView[], { edges }: State['doc']) {
   const works = all.filter((e) => !isAgent(e) && (e.kind === 'edit' || e.kind === 'run') && !e.undone)
+  // Moves are the first to be left out (`atMost`): an entry that holds one has all else.
+  const cut = works.filter(({ more, changes = [] }) => more && !changes.some(({ field }) => field === 'position'))
   const found = cards.map((id) => {
-    const lines = new Set(Object.values(edges).flatMap((edge) => (edge.from.node === id || edge.to.node === id ? [edge.id] : [])))
+    const lines = Object.values(edges).filter((edge) => edge.from.node === id || edge.to.node === id)
     const isOf = ({ node, field, line }: ActivityChange) =>
-      line === undefined ? node === id && field !== 'position' && field !== 'card' : lines.has(line)
-    return { id, entries: works.filter(({ changes = [] }) => changes.some(isOf)) }
+      line === undefined ? node === id && field !== 'position' && field !== 'card' : lines.some((edge) => edge.id === line)
+    const entries = works.filter(({ changes = [] }) => changes.some(isOf))
+    // An entry names the card that a line leads to, not the one it comes from.
+    const near = new Set([id, ...lines.map((edge) => edge.to.node)])
+    return { id, entries, maybe: entries.length ? [] : cut.filter(({ targets = [] }) => targets.some((target) => near.has(target.id))) }
   })
-  return { ids: found.flatMap(({ id, entries }) => (entries.length ? [id] : [])), entries: found.flatMap(({ entries }) => entries) }
+  return {
+    ids: found.flatMap(({ id, entries }) => (entries.length ? [id] : [])),
+    unsure: found.some(({ maybe }) => maybe.length > 0),
+    entries: found.flatMap(({ entries, maybe }) => [...entries, ...maybe]),
+  }
 }
 
 export const hasFailed = ({ run }: Line): boolean => run?.outcome === 'failed' && run.reason !== CANCELLED

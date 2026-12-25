@@ -3377,7 +3377,8 @@ export class Session {
    */
   activityFor(account: string, { limit, before }: { limit: number; before?: string | undefined }): ActivityPage {
     const { entries, more } = this.activity?.list(limit, before) ?? { entries: [], more: false }
-    const turns = new Set(entries.flatMap((e) => (e.turn !== undefined && this.#theirs(e, account) ? [e.turn] : [])))
+    // That someone stopped an agent is theirs to see, and not what its turn cost the person whose agent it is.
+    const turns = new Set(entries.flatMap((e) => (e.turn !== undefined && e.kind !== 'agent' && this.#theirs(e, account) ? [e.turn] : [])))
     return {
       entries: entries.map((entry) => this.viewOf(entry, account)),
       more,

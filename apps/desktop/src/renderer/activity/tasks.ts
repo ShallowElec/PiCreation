@@ -8,6 +8,10 @@ export const PAUSE_MS = 10 * 60_000
 
 export const isAgent = ({ actor }: Pick<ActivityView, 'actor'>): boolean => actor.startsWith('agent:') || actor.startsWith('external:')
 
+/** Whether the person whose account is `account` did it themselves. */
+export const isYours = (e: Pick<ActivityView, 'actor' | 'account'>, account: string): boolean =>
+  !isAgent(e) && !e.actor.startsWith('plugin') && (e.account === undefined || e.account === account)
+
 /** Something an agent looked at and nothing more, which a row counts together with those beside it. */
 const isLook = (e: ActivityView) => e.kind === 'tool' && e.effect === 'read' && e.outcome === 'done' && !e.outside
 
@@ -75,7 +79,7 @@ export function stepsOf(entries: readonly ActivityView[]): Step[] {
 
 /** What a task cost: what its turn spent, its model's calls too, else what its entries did; a call's runs say its cost already. */
 export function costOf(entries: readonly ActivityView[], turns: Readonly<Record<string, Cost[]>>): Cost[] {
-  const turn = entries.find(({ turn }) => turn !== undefined && turns[turn])?.turn
+  const turn = entries.map(turnOf).find((turn) => turn !== undefined && turns[turn])
   const ran = startedRuns(entries)
   return (turn !== undefined && turns[turn]) || sumCosts(entries.flatMap((e) => (ran.has(e.id) ? [] : (e.cost ?? []))))
 }
