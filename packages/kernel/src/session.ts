@@ -16,13 +16,15 @@ import {
   type Change,
   type Effect,
   type Invocation,
+  type NodeRecord,
   type Outcome,
   type ProjectDocument,
   type StepNews,
 } from '@picreation/core'
 import { callUnderWay, type Activity } from './activity'
-import { atMost, changesOf, joined, nameOf as nameIn } from './activityChanges'
-import type { ActivityChange, ActivityEntry, ActivityPage, ActivityView } from './shared/activity'
+import { atMost, changesOf, nameOf as nameIn } from './activityChanges'
+import { AgentColours } from './agentColours'
+import { CANCELLED, joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -365,6 +367,16 @@ function sentTo({ to, request }: PaidRequest, { output, model, tier, width, heig
   return Object.fromEntries(tasks.map((task) => [task, place]))
 }
 
+/** Whether a card has got pictures, or edit steps of it have, since a step made it as `made`: a run may have been paid for them. */
+function hasMadeSince(node: NodeRecord, made: NodeRecord | undefined): boolean {
+  const filesOf = (record: NodeRecord | undefined) => {
+    const p = readImage(record)
+    return p ? [...p.results, ...Object.values(p.outputs)].map((result) => result.asset) : []
+  }
+  const had = new Set(filesOf(made))
+  return filesOf(node).some((asset) => !had.has(asset))
+}
+
 export class Session {
   readonly bus: CommandBus
   readonly runs: RunQueue
@@ -372,6 +384,7 @@ export class Session {
   readonly project: Project
   /** What was spent here, which the budget weighs: the document's records go when a picture does. */
   readonly ledger: Ledger
+  readonly colours = new AgentColours()
   /** What agents and people did here; none in a session nobody looks back on, as a test's. */
   readonly activity: Activity | undefined
   /** What the project does with FFmpeg for its film. */
@@ -444,6 +457,8 @@ export class Session {
   /** The steps each of those entries was made in, and the revision each step last wrote at (`ActivityView.steps`). */
   readonly #entrySteps = new Map<string, Set<number>>()
   readonly #stepRevs = new Map<number, number>()
+  /** The cards each step was taken back of one by one (`UndoParts.nodes`). */
+  readonly #partsUndone = new Map<number, Set<string>>()
   /** All changes of the entries that leave some out (`atMost`). */
   readonly #long = new Map<string, ActivityChange[]>()
   /** The runs under way that 活动 follows, by their picture, with what that showed as they began. */
@@ -534,6 +549,7 @@ export class Session {
       restate: (node) => nodeTypes.restate(node),
       prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
+      holds: (node, made, maker) => /^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || this.#awaits(node.id)),
     })
     keepWordsOnUndo(this.bus)
     this.#runner = backends.runner((asset) => project.assetPath(asset))
@@ -542,7 +558,7 @@ export class Session {
       kept,
       open(events.openRequests),
       events.error,
-      ({ id, origin, title, node, cost, late }) => this.#charge(origin, title, node, cost ? [cost] : [], late, id),
+      ({ origin, title, node, late }, owed) => this.#charge(origin, title, node, owed.cost, late, owed.entry),
       accountNeeded,
     )
     const report = throttleRuns(open(events.runs))
@@ -665,6 +681,19 @@ export class Session {
         for (const change of broadcast.changes) if (change.table === 'nodes') this.#bringBack(change.id)
       this.#saveDocument()
     })
+  }
+
+  /**
+   * Whether a picture may yet come for card `id` that is being made or was asked of a platform, which may charge for it
+   * whatever becomes of the card: not of one that gave nothing, charged for or not. A run still in the queue has cost
+   * nothing, and is cancelled with its card.
+   */
+  #awaits(id: string): boolean {
+    const over: ReadonlySet<PaidRequest['status']> = new Set(['completed', 'expired', 'failed'])
+    return (
+      this.runs.states().some((run) => run.node === id && run.state === 'running') ||
+      this.#paid.all().some((request) => request.node === id && !over.has(request.status) && !request.empty)
+    )
   }
 
   /** Whether the project's file has the changes, as the pages were last told on `save`. */
@@ -1533,6 +1562,7 @@ export class Session {
           ...(r.charged && (status === 'lost' || status === 'stopped') ? { unfetched: true as const } : {}),
           ...(own && this.#reconnects(r) ? { reconnects: true as const } : {}),
           ...(this.#outdated(r) ? { outdated: true as const } : {}),
+          ...(r.empty ? { empty: r.charged ? ('charged' as const) : ('unsure' as const) } : {}),
           ...(status === 'unknown' && state !== undefined ? { missing: true as const } : {}),
           ...(own && state !== undefined && ['lost', 'stopped', 'unknown'].includes(status) ? { checkable: true as const } : {}),
           ...(this.#kept.unsaved ? { unsaved: true as const } : {}),
@@ -1870,7 +1900,8 @@ export class Session {
         // The project closed meanwhile takes nothing more: the job is fetched again once it is open. Nor does a card or a
         // step deleted meanwhile, until an undo brings it back.
         if (!followed || this.#closed) return
-        this.#charge(origin, title, job.node, followed.owed(made), late, followed.id)
+        const owed = followed.owed(made)
+        this.#charge(origin, title, job.node, owed.cost, late, owed.entry)
         if (!this.#placeFor(request)) return
         if (of?.kind === 'step') {
           await this.#buy(followed, made, request, late || signal.aborted)
@@ -2445,7 +2476,8 @@ export class Session {
           made: async (index, made) => {
             const { job, named } = kept
             // Before it is stored, which may fail, and before the run goes on, which a restart may cut off.
-            this.#charge(origin, '生成', job.node, call ? call.owed(made) : made.cost ? [made.cost] : [], false, call?.id)
+            const owed = call?.owed(made) ?? { cost: made.cost ? [made.cost] : [], entry: undefined }
+            this.#charge(origin, '生成', job.node, owed.cost, false, owed.entry)
             const asked = call && this.#paid.find(call.id)
             if (asked && !this.#placeFor(asked)) {
               // Its card was deleted meanwhile. An undo brings that back, so a job stays at its platform to be fetched
@@ -2614,7 +2646,8 @@ export class Session {
    * writes down what it cost: a step whose later request fails pays for this one all the same, and only once.
    */
   async #buy(call: Followed, made: Made, { origin, title, node }: About, late: boolean): Promise<void> {
-    this.#charge(origin, title, node, call.owed(made), late, call.id)
+    const owed = call.owed(made)
+    this.#charge(origin, title, node, owed.cost, late, owed.entry)
     try {
       const outputs = made.outputs.map(async (o): Promise<MadeFile> => {
         const file = await this.project.putFile(o.file)
@@ -3131,7 +3164,7 @@ export class Session {
    * Puts what a run of `node` just spent down to `origin` in the ledger, whoever that is: the budget weighs the ledger,
    * so what a picture's results record and lose when it is deleted, or gain again when it is pasted, does not count. A
    * run nobody named, as the kernel's own on a single-user kernel, is the owner's. What was spent `beside` the queue is
-   * no part of a run `node` may have under way. What paid `request` cost is put down once, however often it is fetched.
+   * no part of a run `node` may have under way. What a paid request owes is put down once, by its `request` (`Owed`).
    */
   #charge(origin: RunOrigin | undefined, verb: string, node: string | undefined, cost: Cost[], beside = false, request?: string): void {
     if (!cost.length) return
@@ -3203,15 +3236,18 @@ export class Session {
    * Has 活动 say what became of a step: a command of a tool call's is part of that call's entry, another starts an entry
    * or goes with the step's, and an undo or redo is one of its own, which the entries of its step then say.
    */
-  #recordStep({ id, kind, label, actor, turn, account, changes }: StepNews): void {
+  #recordStep({ id, also = [], nodes, kept, kind, label, actor, turn, account, changes }: StepNews): void {
     const { activity } = this
     if (!activity) return
     const of = changesOf(changes, this.bus.document, activity.cut)
-    this.#stepRevs.set(id, this.bus.rev)
+    const steps = [id, ...also]
+    for (const step of steps) this.#stepRevs.set(step, this.bus.rev)
     const call = callUnderWay.getStore()
     if (kind === 'done' && call?.wrote(of)) return this.#madeIn(id, call.id)
     const at = Date.now()
-    const entries = this.#stepEntries.get(id) ?? []
+    const entries = [...new Set(steps.flatMap((step) => this.#stepEntries.get(step) ?? []))].filter(
+      (each) => !nodes || !!activity.get(each)?.targets?.some((target) => nodes.includes(target.id)),
+    )
     const [last] = entries.slice(-1)
     const known = last === undefined ? undefined : activity.get(last)
     if (kind === 'done' && known?.kind === 'edit') {
@@ -3236,9 +3272,27 @@ export class Session {
       targets: of.targets ?? [],
       ...this.#shortened(entry, of.changes ?? []),
       outcome: 'done',
+      ...(kept ? { kept: [...kept] } : {}),
       ...(kind === 'done' || !entries.length ? {} : { of: entries }),
     })
-    if (kind !== 'done') for (const each of entries) activity.amend(each, { undone: kind === 'undo' })
+    if (kind === 'done') return
+    for (const step of steps) {
+      const undone = this.#partsUndone.get(step) ?? new Set()
+      for (const node of nodes ?? []) {
+        if (kind === 'undo') undone.add(node)
+        else undone.delete(node)
+      }
+      this.#partsUndone.set(step, undone)
+    }
+    for (const each of entries) activity.amend(each, { undone: kind === 'undo' && (!nodes || this.#allUndone(each)) })
+  }
+
+  /** Whether nothing that `entry` changed is left to undo, once its steps were taken back card by card. */
+  #allUndone(entry: string): boolean {
+    const steps = [...(this.#entrySteps.get(entry) ?? [])]
+    const left = changesOf(this.bus.partsChanges({ steps }), this.bus.document, this.activity!.cut).targets ?? []
+    const undone = new Set(steps.flatMap((step) => [...(this.#partsUndone.get(step) ?? [])]))
+    return !this.activity!.get(entry)?.targets?.some(({ id }) => !undone.has(id) && left.some((target) => target.id === id))
   }
 
   #madeIn(step: number, entry: string): void {
@@ -3281,7 +3335,7 @@ export class Session {
         ...(failed?.state === 'failed'
           ? { outcome: 'failed' as const, reason: failed.message }
           : run.cancelled
-            ? { outcome: 'failed' as const, reason: '已取消' }
+            ? { outcome: 'failed' as const, reason: CANCELLED }
             : { outcome: 'done' as const }),
       })
     }
@@ -3339,6 +3393,7 @@ export class Session {
       return rev === undefined ? [] : [{ id, rev }]
     })
     if (steps.length) entry = { ...entry, steps }
+    if (/^(?:agent|external):/.test(entry.actor)) entry = { ...entry, colour: this.colours.of(entry) }
     if (!this.#theirs(entry, account)) return entry
     const [call, node] = entry.kind === 'run' ? callOfRun(entry.id) : [entry.id, undefined]
     const cost = this.ledger.call(call, node)

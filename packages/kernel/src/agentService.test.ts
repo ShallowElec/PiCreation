@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { Activity } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { OWNER } from './auth'
@@ -23,6 +24,7 @@ import type { AskReply, PendingAsk } from './shared/ask'
 import { Dispatcher, Plans } from './tools/dispatcher'
 import { ToolRegistry } from './tools/registry'
 import { LOCAL_LANE } from './runs'
+import { undoTask } from './undo'
 
 const unused = () => {
   throw new Error('not used by these tests')
@@ -102,6 +104,8 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
     grants,
     new NodeTypes([]),
     await Ledger.open(join(at, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    await Activity.open(join(at, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
   )
   sessions.push(opened)
   return opened
@@ -333,8 +337,9 @@ describe('AgentService', () => {
       reply: '加好了。',
       label: 'Agent：在画布上加两张便签，一张灯塔一张海，然后',
     })
-    expect(session.bus.undoLabel).toBe('Agent：在画布上加两张便签，一张灯塔一张海，然后')
-    session.bus.undo({ actor: 'user' })
+    const steps = session.bus.stepsOf(turn)
+    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, 'Agent：在画布上加两张便签，一张灯塔一张海，然后'])
+    undoTask(session, { actor: 'user' }, { task: turn })
     expect(session.bus.document.nodes).toEqual({})
   })
 
@@ -395,6 +400,22 @@ describe('AgentService', () => {
     },
   )
 
+  it.each<[string, FauxResponseStep, object]>([
+    ['with what the agent said last', fauxAssistantMessage('加好了。'), { outcome: 'done', said: '加好了。' }],
+    [
+      'with why it failed',
+      fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'OpenAI API error (401): no' }),
+      { outcome: 'failed', reason: '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥', detail: 'OpenAI API error (401): no' },
+    ],
+  ])('has the activity say that a turn is over, %s', async (_, reply, expected) => {
+    const { agent, session, receipt } = await setup({ models: fauxAgentModels([reply]) })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await receipt(turn)
+    expect(session.activity!.list(1).entries).toMatchObject([
+      { kind: 'end', account: 'owner', turn, task: expect.stringContaining('在画布上'), ...expected },
+    ])
+  })
+
   it('a turn the kernel itself could not run ends in words, what the system said kept for 明细 without its paths', async () => {
     const broken = Object.assign(new Error("EROFS: read-only file system, open '/home/owner/data/agent.json'"), { code: 'EROFS' })
     const error = vi.fn()
@@ -414,17 +435,6 @@ describe('AgentService', () => {
     expect(await refused()).toEqual([true])
     await agent.login('faux', 'api_key', { client: 'tab' })
     expect(await refused()).toEqual([undefined])
-  })
-
-  it.each<[string, FauxResponseStep[], boolean]>([
-    ['one that only deleted a node, which it counts nowhere, wrote', [calls(['remove', { id: 'node-1' }])], true],
-    ['one that only looked wrote nothing', [calls(['canvas_view', {}])], false],
-  ])('says on the receipt whether the turn has anything to undo: %s', async (_, steps, wrote) => {
-    const models = fauxAgentModels([...steps, fauxAssistantMessage('好')])
-    const { agent, session, receipt } = await setup({ models, reply: () => ({ action: 'accept', values: {} }) })
-    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
-    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
-    expect(await receipt(turn)).toMatchObject({ counts: { created: 0, changed: 0 }, wrote })
   })
 
   it("acts on a server as the asking person's own agent, putting what it spends down to their account", async () => {
@@ -450,7 +460,7 @@ describe('AgentService', () => {
       turn,
       turnLabel: 'Agent：后来的',
     })
-    expect(session.bus.undoLabel).toBe('Agent：后来的')
+    expect([session.bus.stepsOf(turn).length, session.bus.undoPreview({ turn })?.label]).toEqual([2, 'Agent：后来的'])
   })
 
   it.each<[string, { cost: number; first: FauxResponseStep; plan?: Cost }]>([

@@ -8,6 +8,8 @@ import { OwnActivity } from './ownActivity'
 import { createKernel, type Kernel } from './kernel'
 import { shownSaid } from './said'
 import type { ActivityEntry } from './shared/activity'
+import { filmEdit, readFilm, type Entity } from './shared/film'
+import { defaultRecipe, IMAGE } from './shared/image'
 import { TEXT } from './shared/text'
 
 const entry = (id: string, more: Partial<ActivityEntry> = {}): ActivityEntry => ({
@@ -67,6 +69,20 @@ describe('Activity', () => {
     expect(kept.at(-1)).not.toHaveProperty('changes')
     expect(kept.length).toBeLessThan(400)
     expect(listed(activity)).toEqual(kept)
+  })
+
+  it('cuts the long texts of older entries short before it leaves their details out', async () => {
+    const limit = 100_000
+    const activity = await open(limit)
+    const details = { changes: [{ field: 'recipe.prompt', after: { text: '海'.repeat(1990) } }] }
+    for (let i = 0; i < 60; i++) activity.add(entry(`e${i}`, details))
+    await activity.saved()
+    const lengths = listed(await open(limit)).map((e) => {
+      const [value] = (e.changes ?? []).map(({ after }) => after)
+      return value && 'text' in value ? value.text.length : undefined
+    })
+    expect(lengths[0]).toBe(1990)
+    expect(lengths).toContain(161)
   })
 
   it('pages back from an entry to the ones before it', async () => {
@@ -131,6 +147,33 @@ describe('what a person does', () => {
       outcome: 'done',
       changes: [{ node: id, field: 'text', before: { text: '水彩' }, after: { text: '水彩画，夜' } }],
     })
+  })
+
+  it('says by name which of the film’s settings a picture goes by, and of one on its newer version that it changed', async () => {
+    const entity = (id: string, name: string, current: string): Entity => ({
+      id,
+      name,
+      kind: 'character',
+      current,
+      revisions: ['1', '2'].map((v) => ({ id: v, created: 1, notes: '', avoid: '', variant: '', references: [] })),
+    })
+    const { document } = await kernel.session()
+    const { film } = readFilm(document.nodes)
+    const entities = [entity('lin', '林夏', '2'), entity('su', '苏晴', '1')]
+    await write('film.save', filmEdit(film, { ...film, entities }, document.nodes, 1))
+    const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, { models: [], backends: [] }, '')
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 300 }
+    const { id } = await write('node.create', { type: IMAGE, position: { x: 0, y: 0 }, params })
+    await write('image.setCast', { id, cast: ['lin', 'su'].map((entityId) => ({ entityId, revisionId: '1' })) })
+    await write('image.takeSettingOff', { id, entityId: 'su' })
+    await write('image.updateSetting', { id, entityId: 'lin' })
+    const [updated, taken, given] = (await entries()).map(({ changes }) => changes)
+    const both = { text: '林夏、苏晴' }
+    expect([given, taken, updated]).toEqual([
+      [{ node: id, field: 'cast', after: both }],
+      [{ node: id, field: 'cast', before: both, after: { text: '林夏' } }],
+      [{ node: id, field: 'cast' }],
+    ])
   })
 
   it('says an undone step was undone, and no longer once it is redone', async () => {

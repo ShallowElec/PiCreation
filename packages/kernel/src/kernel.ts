@@ -153,7 +153,7 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
-import { Dispatcher, Plans, startTask } from './tools/dispatcher'
+import { Dispatcher, finishTask, Plans, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
 import { PluginTools } from './tools/pluginTools'
@@ -1290,6 +1290,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     error: (message) => logs.add('kernel', 'error', message),
   })
   tools.register(startTask)
+  tools.register(finishTask)
   for (const tool of editTools({
     views,
     catalog: (account) => backends.info(account),

@@ -5,7 +5,7 @@
  * for every picture that names it at once and undone in one step (ModelLine), as the 缺 N 项 menu of a card offers
  * them; a LoRA or VAE is taken out of the pictures that name it, in one step too (RemovePart). It stays until closed
  * while a line offers a way forward, and with none left it closes by itself once it has been read. It folds away while
- * it would cover the card selected or the Agent's receipt, and folded it is not being read, so its time to close starts
+ * it would cover the card selected, and folded it is not being read, so its time to close starts
  * again once it unfolds.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
@@ -27,9 +27,9 @@ export const READ_MS = 12_000
 
 /**
  * What the notice must not hide where it opens, beside the ✦: the card selected or being drafted, which is what the
- * person works on, and the Agent's receipt, which is read as its turn ends.
+ * person works on.
  */
-const UNDER_NOTICE = '.node.selected, .draft-card, .flyout.receipt'
+const UNDER_NOTICE = '.node.selected, .draft-card'
 
 export function ImportNotice({ store, view, report, close }: { store: Store; view: View; report: ImportReport; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
@@ -114,7 +114,7 @@ function ModelLine({ store, pictures }: { store: Store; pictures: { id: string; 
 
 /**
  * Whether the notice covers what it must not hide, so it folds: measured once a frame at most, after anything on the page
- * changes class or comes or goes (a card selected, a receipt shown), the camera moves the cards, or the window resizes.
+ * changes class or comes or goes (a card selected), the camera moves the cards, or the window resizes.
  */
 function useYielding(notice: RefObject<HTMLElement | null>, view: View): boolean {
   const [folded, setFolded] = useState(false)

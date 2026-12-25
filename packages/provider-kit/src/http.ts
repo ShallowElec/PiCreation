@@ -3,7 +3,7 @@
  * message for the user, and a "too many requests" is waited out and tried again a few times.
  */
 import { subscribe } from 'node:diagnostics_channel'
-import type { CancelSignal, Json, Progress } from '@picreation/plugin-api'
+import type { CancelSignal, Cost, Json, Progress } from '@picreation/plugin-api'
 import type { ProviderCall, ProviderDefinition } from './definition.ts'
 import { render, select } from './template.ts'
 
@@ -56,6 +56,23 @@ export const MESSAGES = {
   unfetched: '平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
   missing: '平台已找不到这个任务，可能已经计费',
   unnumbered: '平台没有给出任务编号，可能已经计费',
+  nothing: '平台没有返回结果',
+}
+
+/** The amount an answer states as a charge by `value`, a number or a text that is one; undefined for anything else, or below zero. */
+export function statedAmount(value: unknown): number | undefined {
+  const amount = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  return Number.isFinite(amount) && amount >= 0 ? amount : undefined
+}
+
+/**
+ * What a run's error says besides (`RunError`) of a request the platform answered, for the kernel's books: `cost` is what
+ * the answer says was charged. `empty` is of one that made nothing: `over`, refused or failed there, which only its charge
+ * is told of; `done`, told as done with nothing in it, which costs nobody knows what where the answer names no charge.
+ */
+export interface Outcome {
+  cost?: Cost
+  empty?: 'done' | 'over'
 }
 
 /**

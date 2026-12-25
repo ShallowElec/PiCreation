@@ -4,6 +4,7 @@
  * cost put in the project's ledger and weighed against the turn's caps, and its logins asked of the person through
  * Ask. `@picreation/agent` holds no policy; everything a turn may do is decided here, by the dispatcher and by the bus.
  */
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost, type TurnSummary } from '@picreation/agent'
 import type { Actor, Change, ProjectDocument } from '@picreation/core'
@@ -98,6 +99,9 @@ interface Conversation {
   agent: BuiltInAgent
   running?: Running
 }
+
+/** The most of an agent's last reply that 活动 keeps. */
+const MAX_REPLY = 2_000
 
 interface Running {
   turn: string
@@ -600,6 +604,22 @@ export class AgentService {
       this.#o.live?.turnEnded(turn)
       if (conversation.running === running) delete conversation.running
     }
+    const { actor, account, label } = running
+    session.activity?.add({
+      id: randomUUID(),
+      at: Date.now(),
+      kind: 'end',
+      actor,
+      account,
+      turn,
+      task: label.replace(/^Agent：/, ''),
+      title: ended.outcome === 'done' ? '完成任务' : '任务结束',
+      // Stopped by the person, it was their no to the rest.
+      outcome: ended.outcome === 'done' ? 'done' : ended.outcome === 'aborted' ? 'declined' : 'failed',
+      ...(ended.outcome === 'aborted' ? { reason: '已停止' } : ended.message === undefined ? {} : { reason: ended.message }),
+      ...(ended.detail === undefined ? {} : { detail: ended.detail }),
+      ...(ended.reply ? { said: ended.reply.slice(0, MAX_REPLY) } : {}),
+    })
     const changes = session.bus.turnChanges(turn)
     const receipt: Ended = {
       turn,
@@ -610,7 +630,6 @@ export class AgentService {
       ...ended,
       // Taken as the turn ends, so undoing the turn afterwards leaves the receipt saying what the turn did.
       counts: nodeCounts(changes, session.bus.document),
-      wrote: changes.length > 0,
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()

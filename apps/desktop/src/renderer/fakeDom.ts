@@ -128,6 +128,8 @@ class FakeNode {
   getBoundingClientRect() {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
+  declare offsetHeight: number
+  declare offsetParent: object | null
   setPointerCapture = () => undefined
   hasPointerCapture = () => false
   releasePointerCapture = () => undefined
@@ -181,6 +183,8 @@ class FakeNode {
   // A canvas draws nothing, and what it shows is blank.
   getContext = () => new Proxy({}, { get: (_, name) => (name === 'getImageData' ? blank : () => undefined) })
 }
+// Of every element at once, as a browser's are, so that a test can give all of them a size.
+Object.assign(FakeNode.prototype, { offsetHeight: 0, offsetParent: null })
 
 const blank = (_x: number, _y: number, width: number, height: number) => ({
   data: new Uint8ClampedArray(width * height * 4),
@@ -232,13 +236,12 @@ export function mount(first: ReactNode) {
   const show = (node: ReactNode) => act(() => root.render(node))
   const under = (node: FakeNode): FakeNode[] => [node, ...node.childNodes.flatMap(under)]
   const elements = () => [...under(page), ...under(body)]
-  // An event goes to the listeners of the page or the body, whichever the element is in, where React hears most; one
-  // that does not bubble, as a video's, React hears on the element itself.
+  // An event goes to the listeners of the element and of all it is in: React hears most at the page or the body, in what
+  // is drawn into an element of another part (a portal) at that element, and one that does not bubble, as a video's, on
+  // its own.
   const send = (event: { type: string; target: FakeNode | undefined; [more: string]: unknown }) => {
-    let at = event.target ?? page
-    if (at !== page) for (const listener of at.listeners[event.type] ?? []) listener(event)
-    while (at.parentNode) at = at.parentNode
-    for (const listener of at.listeners[event.type] ?? []) listener(event)
+    for (let at: FakeNode | null = event.target ?? page; at; at = at.parentNode)
+      for (const listener of at.listeners[event.type] ?? []) listener(event)
   }
   const buttons = () => elements().filter((n) => n.nodeName === 'BUTTON')
   // As a browser names it: by its label, else by what it shows, else, showing only an icon, by its tip.

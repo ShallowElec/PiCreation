@@ -39,10 +39,12 @@ export {
   tell,
   tidy,
   undo,
+  undoTask,
+  type Since,
   undoStep,
-  undoTurn,
   written,
 } from './commands'
+export { askAgent } from './agent'
 export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
@@ -51,7 +53,9 @@ export {
   cancelRuns,
   continueRuns,
   createPicture,
+  comparisonOf,
   createSweep,
+  gridOf,
   createVariant,
   draftOf,
   draftPicture,
@@ -64,6 +68,8 @@ export {
   hiddenWords,
   modelRecipe,
   makePicture,
+  once,
+  unansweredSet,
   newCast,
   newRecipe,
   newSettings,

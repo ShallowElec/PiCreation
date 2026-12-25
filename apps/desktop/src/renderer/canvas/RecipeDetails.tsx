@@ -42,7 +42,7 @@ import { holds, useStore, type Store } from '../store'
 import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { DenoiseEnds, hueOf, RoleItems, RoleTag } from './EdgeChip'
-import { castLack, castTip, chooseModel, OlderVersion } from './CardControls'
+import { castLack, castTip, chooseModel, mostReferences, OlderVersion } from './CardControls'
 import { updateOnCard } from '../film/settingPictures'
 import { useCast } from './hooks/useCast'
 import { FirstUse, useTaskNeed } from './FirstUse'
@@ -349,7 +349,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
         )
       })}
       {cast.map((one) => {
-        const lack = castLack(one)
+        const lack = castLack(one, mostReferences(backend, recipe))
         const [still] = one.pictures
         return (
           <div key={one.entityId} className="input-row">

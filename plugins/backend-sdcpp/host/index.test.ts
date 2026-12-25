@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { gguf, localGpu, localProcesses, modelOffers, readHeader, safetensors, type LocalGpu } from '@picreation/kernel/testing'
@@ -51,7 +51,8 @@ const entry = (path: string, rest: Partial<ModelEntry>): ModelEntry => ({
   modified: 1,
   downloaded: false,
   source: {},
-  card: { name: path.slice(1) },
+  // Not the path: the random letters of its folder may spell a part's name.
+  card: { name: basename(path) },
   ...rest,
 })
 

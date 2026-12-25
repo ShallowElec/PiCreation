@@ -398,7 +398,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...frames.slice(0, MAX_FRAMES).map((f) => f.id),
           ...textsShown.map((t) => t.id),
         ],
-        rev,
+        { rev, document: doc },
       )
 
       if (!image) return { text: lines.join('\n') }
@@ -476,7 +476,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           doc,
           shown.map((s) => s.id),
         ),
-        rev,
+        { rev, document: doc },
       )
       if (page < pages) lines.push(`Call find_items again with page: ${page + 1} for more.`)
       return { text: lines.join('\n') }
@@ -506,7 +506,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const text = note ?? scene.texts.find((x) => x.id === item)
       if (text) {
         const feeds = feedsOf(doc, item).map((id) => handles.of('p', id))
-        handles.saw([item], rev)
+        handles.saw([item], { rev, document: doc })
         return {
           text: [
             [
@@ -603,7 +603,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           )
         })
       }
-      handles.saw(withSources(doc, [item]), rev)
+      handles.saw(withSources(doc, [item]), { rev, document: doc })
       if (!images) return { text: lines.join('\n') }
       const result = shownResult(p)
       const still = result && stillOf(result)

@@ -40,6 +40,10 @@ export function undoableSetting(state: State, change: ActivityChange): boolean {
   return settable && known && !change.secret && !equal(settingNow(state, change.field), before(change))
 }
 
+/** Whether the setting is again what it was before `change`. */
+export const isSettingBack = (state: State, change: ActivityChange): boolean =>
+  !!change.before && 'value' in change.before && equal(settingNow(state, change.field), change.before.value)
+
 const before = ({ before }: ActivityChange): unknown => (before && 'value' in before ? before.value : undefined)
 
 /** Whether the setting was changed again since `change`, so that putting it back takes back more than that. */

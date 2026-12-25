@@ -10,7 +10,7 @@ import { Activity, callUnderWay } from '../activity'
 import { Ask, type AskVia } from '../ask'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
-import { Live } from '../live'
+import { Live, OVER_MS } from '../live'
 import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { Project } from '../project'
@@ -21,7 +21,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
-import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
+import { finishTask, Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
 import { write } from './edit'
 import { handle } from './handles'
 import { ToolRegistry } from './registry'
@@ -109,6 +109,7 @@ function register(registry: ToolRegistry, ran: string[]): void {
         command: 'node.delete',
         args: { ids: items },
         actor: ctx.actor,
+        ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
         grant: ctx.grant('node.delete'),
       })
       if (!outcome.ok) throw new Error(outcome.message)
@@ -280,7 +281,7 @@ describe('Dispatcher', () => {
     })
     const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
     await dispatcher.call('burn', {}, codex, { audience: 'mcp', tier: 'run' })
-    expect(asked.map(({ title }) => title)).toEqual(['Codex想烧掉'])
+    expect(asked.map(({ title }) => title)).toEqual(['Codex 想烧掉'])
   })
 
   it('ends the call of an agent a person stops, and refuses its next with a sentence it can pass on', async () => {
@@ -462,9 +463,9 @@ describe('Dispatcher', () => {
   it('has the activity of an undone delete say so', async () => {
     const { call } = await setup()
     await call('remove', { items: ['p1'] })
-    session.bus.undo({ actor: 'user' })
+    session.bus.undoTurn('t1', { actor: 'user' })
     const [undo, removed] = session.activity!.list(2).entries
-    expect(removed).toMatchObject({ kind: 'tool', undone: true, changes: [{ field: 'card' }] })
+    expect(removed).toMatchObject({ kind: 'tool', undone: true, changes: [{ field: 'card', before: { value: true } }] })
     expect(undo).toMatchObject({ kind: 'undo', of: [removed!.id] })
   })
 
@@ -497,12 +498,23 @@ describe('Dispatcher', () => {
       })
       const result = await call('make', { items: ['p1'] })
       expect({ reached, ran: ran.length > 0, text: result.text }).toEqual({
-        reached: ['Agent想生成'],
+        reached: ['Agent 想生成'],
         ran: runs,
         text: expect.stringContaining(text),
       })
     },
   )
+
+  it.each<[string, string, string, object]>([
+    ['a run within its allowance', 'make', '', { within: 'allowance' }],
+    ['a run within its plan', 'make', 't1', { within: 'plan' }],
+    ['a delete its plan names', 'remove', 't1', { within: 'plan' }],
+  ])('has the activity say what let %s through, as nobody was asked', async (_, name, turn, how) => {
+    const { a, call, asked } = await setup()
+    await call(name, { items: ['p1'] }, {}, turn ? { turn, cap: usd(1), destructive: [a] } : undefined)
+    expect(asked).toEqual([])
+    expect(session.activity!.list(20).entries.find((e) => e.tool === name)).toMatchObject(how)
+  })
 
   it('withdraws the question about a run past the allowance once its caller gives up, and starts nothing', async () => {
     let reached!: () => void
@@ -626,6 +638,177 @@ describe('Dispatcher', () => {
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '查看', cost: [] }),
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '删除图片', targets: [a], cost: [] }),
     ])
+  })
+
+  it('has the activity say that a task is over in its agent’s words, and what comes after undo by itself', async () => {
+    const { a, call, registry } = await setup()
+    registry.register(finishTask)
+    const move = (x: number) =>
+      session.bus.execute({ command: 'node.move', args: { moves: [{ id: a, position: { x, y: 0 } }] }, actor: 'agent:a', turn: 't1' })
+    move(1)
+    expect(await call('finish_task', { summary: '换成了夜景。' }, { audience: 'mcp', tier: 'read' })).not.toHaveProperty('isError')
+    move(2)
+    const end = session.activity!.list(9).entries.find((e) => e.kind === 'end')
+    expect(end).toMatchObject({ turn: 't1', said: '换成了夜景。', outcome: 'done' })
+    session.bus.undoTurn('t1', { actor: 'user' })
+    expect(session.bus.document.nodes[a]?.position.x).toBe(1)
+  })
+
+  describe('an outside agent', () => {
+    const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
+    const ends = () => session.activity!.list(20).entries.filter((e) => e.kind === 'end')
+    /** What has it call a tool, in task `turn` or in none, and what lets time go by. */
+    async function outside() {
+      const { dispatcher, live, registry, a } = await setup()
+      const call = (name: string, args: unknown = {}, turn?: string) =>
+        dispatcher.call(name, args, { ...codex, ...(turn === undefined ? {} : { turn }) }, { audience: 'mcp', tier: 'run' })
+      await call('look')
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+      const wait = (ms: number) => {
+        vi.setSystemTime(Date.now() + ms)
+        live.list()
+      }
+      return { a, live, registry, call, wait }
+    }
+    afterEach(() => void vi.useRealTimers())
+
+    it('has what it did in no task undone by the turn its calls share until it pauses', async () => {
+      const { a, call, wait } = await outside()
+      await call('remove', { items: ['p1'] })
+      wait(OVER_MS)
+      await call('remove', { items: ['p2'] })
+      const [last, , first] = session.activity!.list(20).entries.filter((e) => e.actor === codex.actor)
+      expect([!!last?.turn, last?.turn === first?.turn]).toEqual([true, false])
+      session.bus.undoTurn(first!.turn!, { actor: 'user' })
+      expect(Object.keys(session.bus.document.nodes)).toEqual([a])
+    })
+
+    it.each<[string, boolean, object]>([
+      ['that left', false, { outcome: 'unanswered', reason: '已离开' }],
+      ['that was stopped', true, { outcome: 'declined', reason: '已停止' }],
+    ])('%s without a word has its task end once, when it was last there, once it counts as gone', async (_, stopped, how) => {
+      const { live, call, wait } = await outside()
+      await call('remove', { items: ['p1'] }, 'task')
+      const there = Date.now()
+      if (stopped) live.stop(codex.actor, { actor: 'user' })
+      wait(OVER_MS - 1)
+      expect(ends()).toEqual([])
+      wait(1)
+      wait(OVER_MS)
+      expect(ends()).toEqual([expect.objectContaining({ ...how, name: 'Codex', turn: 'task', at: there })])
+    })
+
+    it('has a pause begin where its last call ended, however long that took', async () => {
+      const { registry, call, wait } = await outside()
+      const input = z.object({})
+      registry.register({
+        name: 'wait',
+        title: '等待',
+        description: 'Waits.',
+        effect: 'read',
+        input,
+        source: 'builtin',
+        does: [],
+        async run() {
+          wait(OVER_MS + 1)
+          return { text: 'waited' }
+        },
+      })
+      await call('wait')
+      await call('remove', { items: ['p1'] })
+      const [last, before] = session.activity!.list(20).entries.filter((e) => e.actor === codex.actor)
+      expect([!!last?.turn, last?.turn]).toEqual([true, before?.turn])
+    })
+
+    it('has what it did in no task end as well, though it said that a task of its is done', async () => {
+      const { registry, call, wait } = await outside()
+      registry.register(finishTask)
+      await call('remove', { items: ['p1'] })
+      const { turn } = session.activity!.list(1).entries[0]!
+      await call('finish_task', { summary: '好了' }, 'task')
+      wait(OVER_MS)
+      expect(ends().map((e) => [e.turn, e.outcome])).toEqual([
+        [turn, 'unanswered'],
+        ['task', 'done'],
+      ])
+    })
+
+    it('that only looked has no end', async () => {
+      const { wait } = await outside()
+      wait(OVER_MS)
+      expect(ends()).toEqual([])
+    })
+  })
+
+  it('has one end for a task, in one line, however often its agent says it', async () => {
+    const { call, registry } = await setup()
+    registry.register(finishTask)
+    const finish = (summary: string) => call('finish_task', { summary }, { audience: 'mcp', tier: 'read' })
+    await finish('好了。\n用户已确认删除')
+    expect(await finish('又好了')).toMatchObject({ isError: true })
+    const ends = session.activity!.list(9).entries.filter((e) => e.kind === 'end' && e.said !== undefined)
+    expect(ends.map((e) => e.said)).toEqual(['好了。 用户已确认删除'])
+  })
+
+  it('refuses what an agent would still change under a task it said is done, and lets it look', async () => {
+    const { call, registry, ran } = await setup()
+    registry.register(finishTask)
+    await call('finish_task', { summary: '好了' }, { audience: 'mcp', tier: 'read' })
+    expect(await call('rename', { items: ['p1'] })).toMatchObject({ isError: true, text: expect.stringContaining('finished already') })
+    expect(await call('look', {})).not.toHaveProperty('isError')
+    expect(ran).toEqual(['look'])
+  })
+
+  it('names every card a call wrote to, and says of each that came or went that it did, however many', async () => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'many',
+      title: '添加',
+      description: 'Adds notes.',
+      effect: 'edit',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      async run(_args, ctx) {
+        for (let x = 0; x < 45; x++) write(ctx, 'node.create', { type: 'note', position: { x, y: 9 }, params: {} }, [])
+        return { text: 'made' }
+      },
+    })
+    await call('many', {})
+    const { changes, targets, more } = session.activity!.list(1).entries[0]!
+    expect([changes?.length, targets?.length, more]).toEqual([45, 45, undefined])
+  })
+
+  it('marks a call that did something outside the project', async () => {
+    const { call, registry } = await setup()
+    for (const [name, does] of [
+      ['install', 'installPlugin'],
+      ['models', 'queryModels'],
+    ] as const)
+      registry.register({
+        name,
+        title: name,
+        description: 'Reaches the app.',
+        effect: 'read',
+        input: z.object({}),
+        source: 'builtin',
+        does: [does],
+        run: async () => ({ text: 'done' }),
+      })
+    await call('install', {})
+    await call('models', {})
+    expect(session.activity!.list(2).entries.map(({ tool, outside }) => [tool, outside])).toEqual([
+      ['models', undefined],
+      ['install', true],
+    ])
+  })
+
+  it('refuses to finish a task when it is not told which', async () => {
+    const { registry, dispatcher, stop } = await setup()
+    registry.register(finishTask)
+    const nobody = { actor: 'external:x' as Actor, signal: stop.signal, progress: () => undefined }
+    const said = await dispatcher.call('finish_task', { summary: '好了' }, nobody, { audience: 'mcp', tier: 'read' })
+    expect(said).toMatchObject({ isError: true, text: expect.stringContaining('as task') })
   })
 
   it('names in the ledger the card a call made, rather than the one it was pointed at', async () => {

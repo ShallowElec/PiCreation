@@ -1,7 +1,7 @@
 import type { NodeRecord } from '@picreation/core'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
-import { intersects } from '@picreation/kernel/shared/layout'
+import { cardFootprint, CONTROL_ROW, intersects } from '@picreation/kernel/shared/layout'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { draftRect } from '../canvas/geometry'
@@ -141,5 +141,7 @@ it('leaves each person who comes along with a shot room between its card and its
     return laid.find(({ type }) => type === 'note')!.position.y - laid.find(({ type }) => type === IMAGE)!.position.y
   }
   const alone = await between(storyOf('station', '船靠岸'))
+  // Under the card its words, the controls it shows while selected, and the note's name.
+  expect(alone).toBeCloseTo(cardFootprint({ x: 0, y: 0, w: 320, h: (320 * 768) / 1344 }).h + CONTROL_ROW)
   expect(await between({ ...storyOf('station', '船靠岸'), ...linOf(undefined, 'station') })).toBe(alone + 32)
 })

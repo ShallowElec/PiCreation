@@ -1,5 +1,13 @@
 /** For the page's tests: a project others work in too, with its kernel, and the page that has it open. */
-import { CommandBus, CommandError, defineCommand, type CommandDef, type ProjectDocument, type Transaction } from '@picreation/core'
+import {
+  CommandBus,
+  CommandError,
+  defineCommand,
+  type Actor,
+  type CommandDef,
+  type ProjectDocument,
+  type Transaction,
+} from '@picreation/core'
 import type { Session, Update } from '@picreation/kernel/shared/api'
 import { readImage } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
@@ -66,7 +74,7 @@ export function openProject(commands: readonly Pick<CommandDef, 'id'>[], documen
   }
   start(document)
   /** Does what someone else asks for. */
-  const others = (command: string, args: unknown) => act(() => void bus.execute({ command, args, actor: 'user:other' }))
+  const others = (command: string, args: unknown, actor: Actor = 'user:other') => act(() => void bus.execute({ command, args, actor }))
   /** Has whoever else is there undo what they did last. */
   const undoTheirs = () => act(() => void bus.undoByActor('user:other', { actor: 'user:other' }))
   const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))

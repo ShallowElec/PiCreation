@@ -2,11 +2,14 @@ export type { Action, Place, Risk, Said, Undo } from './action'
 export {
   CommandBus,
   type Broadcast,
+  type Edited,
   type Invocation,
   type Outcome,
   type StepNews,
   type Travel,
+  type Beside,
   type Undone,
+  type UndoParts,
   type UndoPreview,
   type UndoTarget,
 } from './bus'

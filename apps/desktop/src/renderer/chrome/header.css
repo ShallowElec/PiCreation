@@ -312,7 +312,7 @@ span.header-project > span {
   display: none;
 }
 
-.header-right[data-tight~='8'] .at-work-button > :not(.agent-who, .ui-chip),
+.header-right[data-tight~='8'] .at-work-button:has(> .agent-who) > :not(.agent-who, .ui-chip),
 .header-right[data-tight~='9']:has(.at-work) .queue-pill,
 .header-right[data-tight~='10'] .at-work-button > .ui-chip {
   display: none;

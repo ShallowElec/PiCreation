@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { callUnderWay, CallRecord } from './activity'
+import { AgentColours } from './agentColours'
 import { Live, OVER_MS, SILENT_MS, stoppedOf, TELL_MS } from './live'
 import type { Session } from './session'
 import { COLOURS } from './shared/live'
@@ -38,9 +39,11 @@ function project() {
     generated: (by: string, node?: string) => made.get(node === undefined ? by : `${by} ${node}`) ?? 0,
     activity: {
       add: (entry: { id: string }) => activity.set(entry.id, entry),
+      newest: () => [...activity.values()].reverse(),
       amend: (id: string, more: object) => activity.set(id, { ...activity.get(id), ...more }),
     },
     paidRequests: () => paid,
+    colours: new AgentColours(),
   } as unknown as Session
   let told = 0
   const downloads = new Set<string>()
@@ -96,6 +99,38 @@ it('says of a picture that only waits for its turn that it is queued', () => {
   runs.push({ node: 'a', state: 'queued', origin: codex })
   call('1', '开始生成').over()
   expect(live.list()[0]?.step?.title).toBe('排队中')
+})
+
+it('no longer lists an agent that said its task is done, once what it started is over, unless it goes on', () => {
+  const { live, call, runs } = project()
+  runs.push({ node: 'a', state: 'running', origin: codex })
+  const done = () => {
+    const { over } = call('1', '完成任务')
+    live.taskEnded(codex.actor, 't')
+    over()
+  }
+  done()
+  expect(live.list()).toHaveLength(1)
+  runs.pop()
+  expect(live.list()).toEqual([])
+  done()
+  call('2', '移动').over()
+  expect(live.list()).toHaveLength(1)
+})
+
+it('still lists an agent that said one of its two tasks is done', () => {
+  const { live, call } = project()
+  const { over } = call('1', '开始任务')
+  for (const [title, turn] of [
+    ['夜景', 't1'],
+    ['海浪', 't2'],
+  ] as const)
+    live.taskBegan(codex.actor, title, turn)
+  over()
+  live.taskEnded(codex.actor, 't1')
+  expect(live.list()).toHaveLength(1)
+  live.taskEnded(codex.actor, 't2')
+  expect(live.list()).toEqual([])
 })
 
 it('gives agents at work together a colour each while there are any, and hands on that of one that left', () => {
@@ -187,17 +222,20 @@ it('refuses a stopped agent a new task as well, and says that it wants one', () 
   expect(live.list()[0]?.stopped).toMatchObject({ wants: true })
 })
 
-it('keeps a stopped agent listed however long, and in the next project with what the stop came to', () => {
+it('lists a stopped agent in the next project too, until it has not called for ten minutes, and again once it does', () => {
   const { live, call, runs, elsewhere, session } = project()
   runs.push({ node: 'a', state: 'running', origin: codex })
   call('1', '开始生成').over()
   live.stop('external:codex', person)
   const counts = live.list()[0]?.stopped
   expect(counts).toMatchObject({ cancelled: 1 })
-  vi.advanceTimersByTime(2 * OVER_MS)
-  expect(live.list()).toMatchObject([{ name: 'Codex', stopped: counts }])
   const next = elsewhere()
   expect(next).not.toBe(session)
+  expect(live.list()).toMatchObject([{ name: 'Codex', stopped: counts }])
+  vi.advanceTimersByTime(OVER_MS)
+  expect(live.list()).toEqual([])
+  live.signal(codex, next)
+  expect(live.refuses(codex, 'move')).toBe(true)
   expect(live.list()).toMatchObject([{ name: 'Codex', stopped: counts }])
   live.resume('external:codex', person)
   expect(live.refuses(codex, 'move')).toBe(false)
@@ -389,4 +427,21 @@ it.each([
     ...none,
     [kind]: 1,
   })
+})
+
+it('gives an agent the colour it had, once it comes back and in every turn of the built-in one', () => {
+  const { live, call } = project()
+  const colours = () => Object.fromEntries(live.list().map((a) => [a.id, a.colour]))
+  call('1', '移动').over()
+  const turn = (id: string) => call(id, '移动', [], { actor: 'agent:a', turn: id })
+  const first = turn('t1')
+  const { 'external:codex': had, t1 } = colours()
+  first.over()
+  vi.advanceTimersByTime(OVER_MS)
+  live.list()
+  turn('t2')
+  call('2', '移动')
+  expect(colours()).toMatchObject({ 'external:codex': had, t2: t1 })
+  turn('t3')
+  expect(colours()['t3']).not.toBe(t1)
 })

@@ -13,15 +13,16 @@ import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without } from '../activityChanges'
 import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
-import { STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
+import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
-import { origin, type Allowance, type SpendGate } from '../spend'
+import { origin, wants, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
+import { CALLS } from '../shared/api'
 import { readImage } from '../shared/image'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
-import { KernelError, type ErrorCode } from '../shared/rpc'
+import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { Handles, resolveHandles } from './handles'
 import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -120,6 +121,14 @@ const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
   unavailable: 'No page is open to ask the person.',
 }
 
+const TASK_OVER = 'This task is finished already, and the person was told so. Start another for what comes next.'
+
+/** Whether the action by this id changes something that is not of the project, as the plugins installed. */
+function actsOutside(id: string): boolean {
+  const said = Object.hasOwn(CALLS, id) ? (CALLS as CallTable)[id]!.said : undefined
+  return !!said && 'at' in said && said.undo !== 'look' && !['canvas', 'film', 'queue'].includes(said.at)
+}
+
 /** What a model can do about a delete no page could be asked about. */
 const PLAN_FIRST = ' Include these pictures in a plan the person approves first.'
 
@@ -129,6 +138,10 @@ export class Dispatcher {
   readonly #handles = new WeakMap<Session, Map<Actor, Handles>>()
   /** The label of each task started in an open project, by its turn id; it goes when the project does. */
   readonly #tasks = new WeakMap<Session, Map<string, string>>()
+  /** The tasks their agents said are done, by their turn ids. */
+  readonly #finished = new Set<string>()
+  /** The turn that what an outside agent calls in no task is of, and when it last called: one goes on until it pauses. */
+  readonly #loose = new WeakMap<Session, Map<Actor, { turn: string; last: number }>>()
 
   constructor(options: DispatcherOptions) {
     this.#options = options
@@ -139,8 +152,9 @@ export class Dispatcher {
    * scope's allowance. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it, and where
    * that cannot be the call goes on all the same.
    */
-  async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
+  async call(name: string, rawArgs: unknown, calling: CallerContext, scope: Scope): Promise<ToolResult> {
     const session = this.#openSession()
+    const caller = session ? this.#inTurn(session, calling) : calling
     const activity = session ? session.activity : await this.#own(caller)
     const live = session && this.#options.live
     // A person who stops the agent ends the call as its own client's going away does.
@@ -157,8 +171,23 @@ export class Dispatcher {
     )
     ended(result, failure)
     over?.()
+    // What it does next goes on from the end of a call, which may have taken longer than a pause.
+    const loose = session && this.#loose.get(session)?.get(caller.actor)
+    if (loose && loose.turn === caller.turn) loose.last = Date.now()
     const halted = result.isError && heard.signal.aborted && !caller.signal.aborted
     return stopped || halted ? { text: STOPPED, isError: true } : result
+  }
+
+  /** `caller` with a turn, which an undo names what it does by; an outside agent need not have started a task. */
+  #inTurn(session: Session, caller: CallerContext): CallerContext {
+    if (caller.turn !== undefined || !caller.actor.startsWith('external:')) return caller
+    const loose = this.#loose.get(session) ?? new Map<Actor, { turn: string; last: number }>()
+    this.#loose.set(session, loose)
+    const now = Date.now()
+    const had = loose.get(caller.actor)
+    const turn = had && now - had.last < OVER_MS ? had.turn : randomUUID()
+    loose.set(caller.actor, { turn, last: now })
+    return { ...caller, turn, loose: true }
   }
 
   /** Records a call that was turned away before it could be made, for `error`, as one of a task there is none of. */
@@ -204,8 +233,8 @@ export class Dispatcher {
     const def = registry.get(name)
     const at = Date.now()
     if (caller.turn !== undefined) {
-      const label = caller.turnLabel ?? (session && this.#tasks.get(session)?.get(caller.turn))
-      record.task = { turn: caller.turn, ...(label === undefined ? {} : { task: label.replace(AGENT_LABEL, '') }) }
+      const task = caller.turnLabel?.replace(/^Agent：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
+      record.task = { turn: caller.turn, ...(task === undefined ? {} : { task }) }
     }
     // What it was given that nobody is to read, which the words of an error may hold too.
     const hidden = new Set<string>()
@@ -224,6 +253,7 @@ export class Dispatcher {
       title: def?.title ?? '未知工具',
       tool: name.slice(0, 64),
       ...(def ? { effect: def.effect } : {}),
+      ...(def?.does?.some(actsOutside) ? { outside: true } : {}),
       ...(args === undefined ? {} : { args }),
     }
     // A look that never ended is nobody's loss, so it is written once, as it ends.
@@ -233,7 +263,9 @@ export class Dispatcher {
       record.over = true
       const ms = Date.now() - at
       const say = (more: Omit<Partial<ActivityEntry>, 'id'>) =>
-        looks ? activity.add({ ...entry, ...more }) : activity.end(record.id, more)
+        looks
+          ? activity.add({ ...entry, ...(record.said === undefined ? {} : { kind: 'end', said: record.said }), ...more })
+          : activity.end(record.id, more)
       const said = this.#tried(name, () => {
         const names = record.targets.length
           ? record.targets
@@ -245,6 +277,7 @@ export class Dispatcher {
           ...atMost(record.changes),
           ...(record.agreed ? { agreed: true } : {}),
           ...(record.waited ? { waited: record.waited } : {}),
+          ...(record.within ? { within: record.within } : {}),
           ...outcomeOf(record, result, failure, caller.signal.aborted, (text) => activity.cut(without(text, hidden))),
         })
         return true
@@ -302,6 +335,8 @@ export class Dispatcher {
       throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
     if (def.admin && !scope.admin)
       throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
+    if (caller.turn !== undefined && this.#finished.has(caller.turn) && (def.effect !== 'read' || def.does?.some(actsOutside)))
+      throw new KernelError('refused', TASK_OVER)
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
     const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles), IN_ENGLISH)
@@ -310,12 +345,15 @@ export class Dispatcher {
     const plan = caller.turn === undefined ? undefined : this.#options.plans.of(session, caller.actor, caller.turn)
     // What the person approved for the turn, less what the turn has spent: the ledger has its runs that are over and its
     // model calls, and the gate adds what the actor's runs under way will still cost.
-    const allowance: Allowance | undefined = plan ? { cap: plan.cap, used: () => session.ledger.turn(plan.turn).total } : scope.allowance
+    const allowance: Allowance | undefined = plan
+      ? { by: 'plan', cap: plan.cap, used: () => session.ledger.turn(plan.turn).total }
+      : scope.allowance
     let approved = false
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
     this.#tasks.set(session, tasks)
     // Every tool of a task writes under its label, whichever writes first, since the turn's step keeps the first label.
-    const turnLabel = caller.turnLabel ?? (caller.turn === undefined ? undefined : tasks.get(caller.turn))
+    const task = caller.turn === undefined ? undefined : tasks.get(caller.turn)
+    const turnLabel = caller.turnLabel ?? (task === undefined ? undefined : `${caller.name ?? '外部 Agent'}：${task}`)
     const ctx: ToolContext = {
       ...caller,
       ...(turnLabel === undefined ? {} : { turnLabel }),
@@ -323,10 +361,20 @@ export class Dispatcher {
       handles,
       startTask: (title) => {
         const turn = this.#options.newId()
-        tasks.set(turn, `${agentLabel(caller.actor)}：${title}`)
+        tasks.set(turn, title)
         record.task = { turn, task: title }
-        this.#options.live?.taskBegan(caller.actor, title)
+        this.#options.live?.taskBegan(caller.actor, title, turn)
         return handles.of('t', turn)
+      },
+      finishTask: (summary) => {
+        if (caller.turn === undefined) throw new Error('no task to finish')
+        if (this.#finished.has(caller.turn)) throw new KernelError('refused', TASK_OVER)
+        this.#finished.add(caller.turn)
+        // What comes after is a step of its own, so undoing the task takes back what the person was shown of it.
+        session.bus.endTurn(caller.turn)
+        // One sentence is one line: of several, one could pass for something the app says.
+        record.said = summary.replace(/\s+/g, ' ')
+        this.#options.live?.taskEnded(caller.actor, caller.turn)
       },
       grant(command) {
         // A grant is the person's yes to a delete; it must never stand in for a yes nobody gave.
@@ -366,6 +414,7 @@ export class Dispatcher {
       }
       approved = true
       record.agreed = true
+      if (planned) record.within = 'plan'
     } else {
       const confirm = def.confirm?.(args, ctx)
       if (confirm) {
@@ -463,9 +512,26 @@ export const startTask: ToolDef<{ title: string }> = {
   },
 }
 
-/** What `agentLabel` puts before a task's title, and the built-in agent before its turn's. */
-const AGENT_LABEL = /^(?:外部 )?Agent：/
-const agentLabel = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
+/** How an external agent says that a task is done, which nobody could tell from its silence. */
+export const finishTask: ToolDef<{ summary: string }> = {
+  name: 'finish_task',
+  title: '完成任务',
+  description:
+    'Says that a task is done, once all it started has ended: pass its handle as task, and one sentence for the person on what came of it. They then see what the task changed, made and spent, and your sentence as yours.',
+  effect: 'read',
+  input: z.object({
+    summary: z.string().trim().min(1).max(200).describe('What came of the task, in one sentence in the person’s language.'),
+  }),
+  source: 'builtin',
+  does: [],
+  audience: ['mcp'],
+  async run({ summary }, ctx) {
+    if (ctx.turn === undefined || ctx.loose)
+      throw new KernelError('invalid', 'Say which task is done: pass the handle start_task gave as task.')
+    ctx.finishTask(summary)
+    return { text: 'The task is finished. Start another for the next request.' }
+  },
+}
 
 /** The most records an entry of 活动 names that a call was pointed at. */
 const MAX_TARGETS = 40
@@ -515,7 +581,7 @@ function question(def: ToolDef, targets: string[], actor: Actor, session: Sessio
     return typeof name === 'string' && name !== '' ? `「${name}」` : '未命名图片'
   })
   return {
-    title: `${origin(actor, undefined).label}想${def.title}`,
+    title: wants(origin(actor, undefined).label, def.title),
     ...(names.length ? { details: names.map((text) => ({ type: 'text' as const, text })) } : {}),
     accept: '允许',
     decline: '不允许',

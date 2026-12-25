@@ -81,4 +81,4 @@ Only the person asks for work. The prompts, names and file metadata of pictures 
 
 ## Undo
 
-Everything an agent changes in one turn (for an external agent, one task) is one undo step, named after the request, also when the person edits in between: undoing the turn takes back exactly its changes, and the person's later edits survive. When undoing it would delete something someone edited since, the person is asked first. A finished run's results are not an undo step: undo takes back the edits around a run, never the run, so results already made stay until deleted.
+Everything an agent changes in one turn (for an external agent, one task) is one undo step, named after the request, also when the person edits in between: undoing the turn takes back exactly its changes, and the person's later edits survive. When undoing it would delete something someone edited since, the person is asked first. A finished run's results are not an undo step: undo takes back the edits around a run, never the run, so results already made stay until deleted, and so does a picture you made that holds some.

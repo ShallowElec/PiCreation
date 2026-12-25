@@ -4,12 +4,12 @@ import type { ActivityView } from '@picreation/kernel/shared/activity'
 import { sumCosts } from '@picreation/kernel/shared/image'
 
 /** How long nothing is done before what comes next is another task. */
-const PAUSE_MS = 10 * 60_000
+export const PAUSE_MS = 10 * 60_000
 
 export const isAgent = ({ actor }: Pick<ActivityView, 'actor'>): boolean => actor.startsWith('agent:') || actor.startsWith('external:')
 
 /** Something an agent looked at and nothing more, which a row counts together with those beside it. */
-const isLook = (e: ActivityView) => e.kind === 'tool' && e.effect === 'read' && e.outcome === 'done'
+const isLook = (e: ActivityView) => e.kind === 'tool' && e.effect === 'read' && e.outcome === 'done' && !e.outside
 
 /** When `e` ended, or was last heard of. */
 export const endOf = (e: Pick<ActivityView, 'at' | 'ms'>): number => e.at + (e.ms ?? 0)
@@ -21,6 +21,12 @@ export interface Task {
   entries: ActivityView[]
 }
 
+/** The turn that is `e`'s task, however long it takes: an outside agent's too, which has one until it pauses where it named none. */
+const turnOf = (e: ActivityView): string | undefined => (isAgent(e) ? e.turn : undefined)
+
+/** What an undo names an agent's task by. */
+export const undoIdOf = ({ entries }: Task): string | undefined => entries.map(turnOf).find((turn) => turn !== undefined)
+
 /** `entries` as tasks, the one begun last first. */
 export function tasksOf(entries: readonly ActivityView[]): Task[] {
   const tasks: Task[] = []
@@ -28,8 +34,7 @@ export function tasksOf(entries: readonly ActivityView[]): Task[] {
   const [byEntry, byTurn, byActor] = [new Map<string, Task>(), new Map<string, Task>(), new Map<string, Task>()]
   const ends = new Map<Task, number>()
   for (const e of [...entries].sort((a, b) => a.at - b.at)) {
-    // An agent's turn is one task however long it takes; an outside agent has one only where it named it.
-    const turn = isAgent(e) && (e.task !== undefined || e.actor.startsWith('agent:')) ? e.turn : undefined
+    const turn = turnOf(e)
     const last = byActor.get(e.actor)
     const near = last && e.at - (ends.get(last) ?? 0) < PAUSE_MS
     const started = e.kind === 'run' ? byEntry.get(e.of?.[0] ?? '') : undefined
@@ -59,7 +64,8 @@ export function stepsOf(entries: readonly ActivityView[]): Step[] {
     // A call that only started runs is told by them, with the details it was asked for.
     if (each.outcome === 'done' && !each.changes?.length && ran.has(each.id)) continue
     const call = each.kind === 'run' ? calls.get(each.of?.[0] ?? '') : undefined
-    const entry = call?.args ? { ...each, args: call.args } : each
+    const { args, agreed, within } = call ?? {}
+    const entry = { ...each, ...(args !== undefined && { args }), ...(agreed && { agreed }), ...(within && { within }) }
     const last = steps.at(-1)
     if (isLook(entry) && last && isLook(last.entry)) steps[steps.length - 1] = { entry: last.entry, looks: (last.looks ?? 1) + 1 }
     else steps.push({ entry })
@@ -72,6 +78,13 @@ export function costOf(entries: readonly ActivityView[], turns: Readonly<Record<
   const turn = entries.find(({ turn }) => turn !== undefined && turns[turn])?.turn
   const ran = startedRuns(entries)
   return (turn !== undefined && turns[turn]) || sumCosts(entries.flatMap((e) => (ran.has(e.id) ? [] : (e.cost ?? []))))
+}
+
+/** What of that its turn's model calls cost, which no line of it says. */
+export function modelCostOf(entries: readonly ActivityView[], turns: Readonly<Record<string, Cost[]>>): Cost[] {
+  const did = costOf(entries, {}).map(({ amount, currency }) => ({ amount: -amount, currency }))
+  // Less than a millionth is what adding fractions leaves.
+  return sumCosts([...costOf(entries, turns), ...did]).filter(({ amount }) => amount > 1e-6)
 }
 
 /** The calls whose runs are among `entries`, each with its own cost. */
@@ -96,4 +109,5 @@ export function stepOf(task: Task, entries: readonly ActivityView[]): number | u
 
 /** Whether all that `task` did was undone; a picture it made is not, as undo leaves it. */
 export const wasUndone = ({ entries }: Task): boolean =>
-  entries.some((e) => e.undone) && !entries.some((e) => undoable(e) || (e.kind === 'run' && !!e.changes?.length))
+  entries.some((e) => e.undone) &&
+  !entries.some((e) => undoable(e) || (e.outside && e.outcome === 'done') || (e.kind === 'run' && !!e.changes?.length))

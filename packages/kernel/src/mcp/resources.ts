@@ -5,6 +5,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { ResourceNotFoundError, ResourceTemplate, type McpServer } from '@modelcontextprotocol/server'
+import { briefly } from '../activityChanges'
 import type { ActivityPage } from '../shared/activity'
 import { ASSET_TYPES } from '../shared/image'
 
@@ -25,7 +26,7 @@ export function serveActivity(mcp: McpServer, read: (limit: number) => ActivityP
       description: 'What agents and people did in the open project, the newest first, as JSON.',
       mimeType: 'application/json',
     },
-    (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(read(ENTRIES).entries) }] }),
+    (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(read(ENTRIES).entries.map(briefly)) }] }),
   )
 }
 

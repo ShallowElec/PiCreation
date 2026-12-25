@@ -731,11 +731,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       .map((r) => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }))
   }
   // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
-  // and the Agent's line and its receipt while they show (an empty dock has no size).
+  // and the Agent's line while it shows (an empty dock has no size).
   const floating = (): Rect[] =>
     measured([
       ...(rootRef.current?.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster') ?? []),
-      ...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt'),
+      ...document.querySelectorAll('.agent-dock'),
     ])
   const inWorld = (r: Rect): Rect => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z })
   const onScreen = (r: Rect | null): Rect | null => r && { ...toScreen(view.camera, r), w: r.w * view.camera.z, h: r.h * view.camera.z }

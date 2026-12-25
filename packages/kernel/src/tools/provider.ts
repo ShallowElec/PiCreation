@@ -296,7 +296,7 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
   return { draft: { definition: d, credentials: declared.data, hosts: [...hosts], docsUrl: args.docsUrl } }
 }
 
-type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'client'>
+type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'loose' | 'client'>
 
 export interface ProviderToolsOptions {
   net: Pick<Net, 'fetch'>
@@ -317,10 +317,12 @@ export function providerTools({ net, drafts, ask }: ProviderToolsOptions) {
    * host the text could go to.
    */
   function allowed(url: URL, ctx: ReadContext): Promise<AskAnswer['action']> {
-    const hosts = ctx.turn === undefined ? new Map<string, Promise<AskAnswer['action']>>() : (tasks.get(ctx.turn) ?? new Map())
-    if (ctx.turn !== undefined) {
-      tasks.delete(ctx.turn)
-      tasks.set(ctx.turn, hosts)
+    // What an outside agent calls in no task asks each time.
+    const task = ctx.loose ? undefined : ctx.turn
+    const hosts = task === undefined ? new Map<string, Promise<AskAnswer['action']>>() : (tasks.get(task) ?? new Map())
+    if (task !== undefined) {
+      tasks.delete(task)
+      tasks.set(task, hosts)
       const oldest = tasks.keys().next()
       if (tasks.size > KEPT_TASKS && !oldest.done) tasks.delete(oldest.value)
     }

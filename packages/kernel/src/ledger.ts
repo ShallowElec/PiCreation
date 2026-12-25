@@ -39,7 +39,10 @@ export interface LedgerEntry {
   estimated: boolean
   /** `plan`, paid by a subscription the person holds, which costs nothing per call. */
   billing?: 'metered' | 'plan'
-  /** The paid request it was spent on, by id (`PaidRequest`), of which there is one entry. */
+  /**
+   * The paid request it was spent on, by id (`PaidRequest`), of which there is one entry; what its platform said later
+   * that it charged above that has one of its own (`Owed`).
+   */
   request?: string
   /** What it was spent for, by its id in 活动 (`RunOrigin.call`). Entries from before have none. */
   call?: string

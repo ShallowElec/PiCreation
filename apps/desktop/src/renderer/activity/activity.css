@@ -97,8 +97,7 @@
   font-weight: 600;
 }
 
-.activity time,
-.activity-cost {
+:is(.activity time, .activity-cost) {
   flex: none;
   color: var(--sr-t3);
   font-size: 12.5px;
@@ -125,7 +124,7 @@
 }
 
 .activity-mark.agent {
-  background: var(--sr-info);
+  background: oklch(var(--agent));
 }
 
 .activity-panel {
@@ -237,6 +236,60 @@ button.activity-what:hover {
   font-size: 12.5px;
 }
 
+/* The lines of what a task came to, here and in its sheet (Lines.tsx): the picture, what it is, and the ways there and back. */
+.task-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-panel > .task-lines {
+  margin-bottom: 20px;
+}
+
+.task-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+}
+
+.task-line-what {
+  flex: 1 1 160px;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.task-line-what strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.task-line > .activity-side {
+  margin-left: auto;
+}
+
+.task-line .btn {
+  background: var(--sr-s3);
+}
+
+.task-line .btn:hover:not([aria-disabled='true']) {
+  background: var(--sr-s4);
+}
+
+.task-line .activity-picture {
+  width: 72px;
+  height: 48px;
+}
+
 .activity-picture {
   width: 52px;
   height: 34px;
@@ -264,6 +317,10 @@ button.activity-what:hover {
   overflow-wrap: anywhere;
 }
 
+.activity-details > .link {
+  justify-self: start;
+}
+
 .activity-details code {
   max-height: 240px;
   overflow: auto;
@@ -272,6 +329,80 @@ button.activity-what:hover {
   background: var(--sr-s0);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* What changed, a field to a line (Changed.tsx). */
+.changes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.changes > li {
+  display: flex;
+  gap: 8px;
+}
+
+.change-name {
+  flex: none;
+  color: var(--sr-t3);
+}
+
+.change-text {
+  min-width: 0;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* A text that is new from end to end shows its first lines. */
+button.change-text:not([aria-expanded='true']) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.change-text[aria-expanded='true'] {
+  display: grid;
+  gap: 6px;
+  white-space: pre-wrap;
+}
+
+.change-text del {
+  color: var(--sr-t3);
+}
+
+.change-text ins {
+  color: var(--sr-t1);
+  text-decoration: none;
+}
+
+.change-text del + ins {
+  margin-left: 4px;
+}
+
+.change-text[aria-expanded='true'] ins {
+  margin: 0;
+}
+
+/* Of the whole of both, what differs. */
+.change-text[aria-expanded='true'] del {
+  text-decoration: none;
+}
+
+.change-text mark {
+  border-radius: 3px;
+  background: var(--sr-line-hi);
+  color: inherit;
+}
+
+.change-text del mark {
+  text-decoration: line-through;
 }
 
 /* A narrow window has one column: the tasks over the chosen one, and the page scrolls. */

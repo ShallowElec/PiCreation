@@ -1,5 +1,7 @@
 # PiCreation
 
+![PiCreation：女孩穿过三个画框，从海边跃过夜晚的港口，跑进樱花里](.github/images/cover.zh-CN.webp)
+
 [English](README.md) | 简体中文
 
 本地优先的 AI 图像创作工作台：在一张无限画布上，用节点组织生成、编辑和参考，模型以插件形式接入，内置 Agent 可以完成你在画布上能做的一切。

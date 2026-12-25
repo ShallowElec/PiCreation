@@ -4,11 +4,12 @@
 
 ## How you checked it
 
-<!-- What you ran or tried, and what you could not check. Screenshots for UI changes. -->
+<!-- Give the command or steps, the result and what remains untested. For a fix, what failed before? Include screenshots for UI changes. -->
+<!-- For runtime changes, name the affected engines, models and platforms. Say which you tested on real hardware and which you simulated. -->
 
 ## Notes for the reviewer
 
-<!-- Optional: where to start reading, anything risky or left out. -->
+<!-- Optional. Where should the reviewer look first? Mention any changes to permissions, data sent off the device, project migration or recovery. -->
 
 ## Author's declaration
 

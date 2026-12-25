@@ -43,7 +43,9 @@ import {
   redact,
   said,
   send,
+  statedAmount,
   wordsOf,
+  type Outcome,
   type Paid,
   type Transport,
 } from './http.ts'
@@ -240,7 +242,11 @@ interface Following {
   job: JobContext
   /** Aborts CANCEL_MS after the run is called off (`graceAfter`). */
   grace: AbortSignal
+  empty: Empty
 }
+
+/** What a run ends on for `error`, whose request made nothing by its platform's `answer`: refused or failed, if `over`. */
+type Empty = (error: Error, answer: Json, over?: boolean) => Error
 
 /**
  * The backend `definition` describes. Throws when the definition is not valid. `transport` is for tests: a fake
@@ -328,16 +334,22 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   /** How a call of run `job` waits between two tries, whichever signal ends a request half sent. */
   const waits = (job: JobContext) => ({ progress: job.progress, during: job.signal })
 
-  /** Sends a call and runs the answer through the hook. */
+  /** Sends a call and runs the answer through the hook; one the hook refuses ends as `unread` says, where that is given. */
   async function call(
     operation: string,
     c: ProviderCall,
     variables: Record<string, unknown>,
     signal: CancelSignal,
     options?: Parameters<typeof send>[4],
+    unread?: Empty,
   ): Promise<Json> {
     const answer = await send(def, net, await build(def, c, variables), signal, options)
-    return hooks.response ? hooks.response(operation, answer) : answer
+    if (!hooks.response) return answer
+    try {
+      return hooks.response(operation, answer)
+    } catch (error) {
+      throw unread && error instanceof Error ? unread(error, answer) : error
+    }
   }
 
   /** Uploads a picture through the definition's `upload` and answers its address. */
@@ -484,10 +496,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         await net.wait(interval * 1000, job.signal)
         const answer = await persist(job, () => look(f, job.signal, job))
         const { status, reason } = standing(poll, answer)
-        if (status === 'failed') {
-          job.ended?.()
-          throw Object.assign(new Error(reason), { said: wordsOf(def, answer) || undefined })
-        }
+        if (status === 'failed') throw f.empty(Object.assign(new Error(reason), { said: wordsOf(def, answer) || undefined }), answer, true)
         if (status === 'completed') return await resultOf(f, answer, job.signal)
         job.progress({ phase: among(poll.queued, first(answer, poll.status)) ? '排队中' : '生成中' })
         interval = Math.min(poll.max, interval * 1.5)
@@ -496,7 +505,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       if (job.signal.aborted && !unwatched(job.signal)) return callOff(f)
       // It took the job, so what became of that, and what it cost, is only not known any more.
       if (unknownJob(error)) throw ending('missing', error)
-      if (error instanceof Error && error.message === MESSAGES.refused) job.ended?.()
+      if (error instanceof CallFailed && error.message === MESSAGES.refused) job.ended?.()
       throw error
     }
   }
@@ -534,15 +543,18 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     for (const wait of [0, ...CONFIRM_EVERY]) {
       if (wait) await net.wait(wait * 1000, grace)
       let status: JobStatus = 'unknown'
+      let last: Json = null
       try {
         const answer = await look(f, grace)
+        last = answer
         status = standing(poll, answer).status
         if (status === 'completed') return await resultOf(f, answer, grace)
       } catch (error) {
         if (grace.aborted || status === 'completed') throw error
       }
       if (status === 'failed') {
-        job.ended?.()
+        const charged = f.empty(new Error(MESSAGES.nothing), last, true) as Outcome
+        if (charged.empty) throw charged
         break
       }
       if (!op.cancel) break
@@ -651,6 +663,23 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     let found = resumed?.job ?? {}
     const vars = variables(r, params, job, found)
     const grace = graceAfter(job.signal)
+    /** What `answer` says was charged, and what the platform said of that as it took the job, `of`; undefined where it says nothing. */
+    const stated = (answer: Json, of?: Record<string, Json>): Cost | undefined => {
+      const where = { response: answer, ...(of && { job: of }) }
+      const values = (model?.cost ?? op.cost ?? []).flatMap(({ path, rate }) => {
+        const amount = statedAmount(first(where, path))
+        return amount === undefined ? [] : [amount * rate]
+      })
+      return values.length ? { amount: Math.round(values.reduce((sum, v) => sum + v, 0) * 1e6) / 1e6, currency: def.currency } : undefined
+    }
+    const empty: Empty = (error, answer, over = false) => {
+      // What the platform said as it took the job was a price, which one that fails may not be charged.
+      const cost = stated(answer, over ? undefined : found)
+      if (cost ? cost.amount > 0 : !over)
+        return Object.assign(error, { empty: over ? 'over' : 'done', ...(cost && { cost }) } satisfies Outcome)
+      job.ended?.()
+      return error
+    }
     const paid: Paid = {
       sending: async () => {
         if (job.signal.aborted) throw job.signal.reason
@@ -660,7 +689,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       once: !op.job,
     }
     // A request half sent when the run is called off is let end, so what became of it is known.
-    const submit = (answerMs: number) => call(name, op.submit, vars, grace, { ...waits(job), answerMs, paid })
+    const submit = (answerMs: number) => call(name, op.submit, vars, grace, { ...waits(job), answerMs, paid }, op.job ? undefined : empty)
     let answer: Json
     let following: Following | undefined
     if (resumed?.answer !== undefined) answer = resumed.answer
@@ -687,7 +716,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           throw Object.assign(new CallFailed(MESSAGES.unnumbered), { code: 'missing', said: `no ${lacks[1]} in the answer to the request` })
         await job.submitted({ operation: name, job: found })
       }
-      following = { name, op, poll: op.poll, vars, job, grace }
+      following = { name, op, poll: op.poll, vars, job, grace, empty }
       answer = await follow(following)
     }
     job.progress({ phase: '下载结果' })
@@ -702,28 +731,20 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       // Nothing at the platform says again where a file is that came with no job, so it is tried for as long as may be.
       following ? job.signal : grace,
     ).catch((error: unknown) => {
-      throw unwatched(job.signal) ? error : unfetched(error, job.signal)
+      const cost = stated(answer, found)
+      throw unwatched(job.signal) ? error : Object.assign(unfetched(error, job.signal) as Error, cost && ({ cost } satisfies Outcome))
     })
     if (!outputs.length) {
-      const nothing = new Error(invalid ? '平台返回的结果文件无效，请重试' : refused(op, answer) ? MESSAGES.refused : '平台没有返回结果')
+      const over = !invalid && !!refused(op, answer)
+      const nothing = new Error(invalid ? '平台返回的结果文件无效，请重试' : over ? MESSAGES.refused : MESSAGES.nothing)
       // What has a job or an address can be fetched again; what came with the answer to its request cannot.
-      if (invalid && (op.job || linked(op.outputs, answer))) throw unfetched(nothing, job.signal)
-      job.ended?.()
-      throw nothing
+      if (invalid && (op.job || linked(op.outputs, answer)) && !stated(answer, found)) throw unfetched(nothing, job.signal)
+      throw empty(nothing, answer, over)
     }
-    const where = { response: answer, job: found }
-    const seed = op.seed ? Number(first(where, op.seed)) : NaN
+    const seed = op.seed ? Number(first({ response: answer, job: found }, op.seed)) : NaN
     // The actual cost where the answer says it, else the estimate: some providers send it only now and then. The app knows
     // at what price it sent what is only fetched now, which may be another by now.
-    const values = (model?.cost ?? op.cost ?? []).map((t) => ({ value: first(where, t.path), rate: t.rate }))
-    const cost: Cost | undefined = values.some((v) => v.value !== undefined)
-      ? {
-          amount: Math.round(values.reduce((sum, v) => sum + Number(v.value ?? 0) * v.rate, 0) * 1e6) / 1e6,
-          currency: def.currency,
-        }
-      : model && !resumed
-        ? estimate(model, r)
-        : undefined
+    const cost = stated(answer, found) ?? (model && !resumed ? estimate(model, r) : undefined)
     return { outputs, ...(Number.isFinite(seed) ? { seed } : {}), ...(cost ? { cost } : {}) }
   }
 

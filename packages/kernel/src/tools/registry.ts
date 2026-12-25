@@ -28,6 +28,8 @@ export interface CallerContext {
   client?: string
   /** The agent turn or MCP task the call belongs to; its writes undo as one step. */
   turn?: string
+  /** That turn is none its agent named: what it calls in no task, until it pauses. */
+  loose?: true
   /**
    * The person (`accountOf`) the caller acts for: what it spends weighs on their budget and is put down to them. The
    * owner's when left out, except on a server, whose spend gate refuses a spend that names nobody.
@@ -62,6 +64,8 @@ export interface ToolContext extends CallerContext {
   spend(request: (Omit<SpendRequest, keyof Spender> | Spend) & Pick<Spender, 'signal'>): Promise<{ grant?: string }>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
+  /** Ends the caller's task, of which it says `summary`; see `finish_task`. */
+  finishTask(summary: string): void
 }
 
 interface ToolImage {

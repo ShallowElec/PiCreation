@@ -149,6 +149,10 @@ interface Running {
   preview?: Uint8Array
   /** Cancelled, and its engine has not answered that in time (`unanswered`). */
   unanswered?: true
+  /** Its engine is done, and what it made is on its way into the store: `close` waits for its end. */
+  keeping?: true
+  /** Settles once its end is recorded. */
+  over?: Promise<void>
 }
 
 /** The SHA-256s of the store's files `request` reads. */
@@ -329,8 +333,8 @@ export class WorkerJobs {
       const events = job.unwritten.splice(0)
       const [first] = events
       // A run that ends because the worker is stopping stays running in the journal, so the next start says it was
-      // interrupted rather than failed.
-      if (!first || this.#closed) return
+      // interrupted rather than failed. One whose files `close` waited for is done.
+      if (!first || (this.#closed && !events.some((event) => event.type === 'done'))) return
       const lines = (some: JobEvent[]) => some.map((event) => `${JSON.stringify(event)}\n`).join('')
       try {
         await appendWhole(this.#file(job.id), lines(events), {
@@ -458,7 +462,10 @@ export class WorkerJobs {
     if (!job) return
     this.#queue = this.#queue.filter((queued) => queued !== job)
     line.started.set(job.account.id, now)
-    void this.#run(job, line)
+    const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
+    // Before anything is waited for, so no other job starts while a refusal is recorded.
+    line.running = running
+    running.over = this.#run(running)
       .catch((error: unknown) => this.#deps.log(`job ${job.id} could not be recorded: ${String(error)}`))
       .finally(() => {
         delete line.running
@@ -476,10 +483,8 @@ export class WorkerJobs {
     return line === this.#gpu ? { model: request.model, at: this.#deps.now() } : undefined
   }
 
-  async #run(job: Job, line: Line): Promise<void> {
-    const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
-    // Before anything is waited for, so no other job starts while a refusal is recorded.
-    line.running = running
+  async #run(running: Running): Promise<void> {
+    const { job } = running
     const refused = this.#deps.refused?.(job.backend, job.request.model, job.account)
     if (refused !== undefined) return this.#recordSurely(job, { type: 'failed', reason: refused, gpuSeconds: 0 })
     this.gpuChanged()
@@ -508,7 +513,7 @@ export class WorkerJobs {
             this.#noted(job, { type: 'preview' })
           },
         },
-        (made) => this.#keep(made),
+        (made) => this.#keep(running, made),
       )
     } catch (error) {
       const status = signal.aborted ? 'cancelled' : 'failed'
@@ -559,7 +564,10 @@ export class WorkerJobs {
   }
 
   /** Puts what a run made into the store, numbering its files in order, a video's poster after the video. */
-  async #keep(made: Made): Promise<Kept> {
+  async #keep(running: Running, made: Made): Promise<Kept> {
+    // The next start says it was interrupted, so nothing is to come into the store after `close`.
+    if (this.#closed) throw new Error(INTERRUPTED)
+    running.keeping = true
     let index = 0
     const keep = async (file: string): Promise<JobFile> => ({ index: index++, ...(await this.#deps.store.keep(file)) })
     const outputs: JobOutput[] = []
@@ -775,11 +783,12 @@ export class WorkerJobs {
   }
 
   /**
-   * Stops recording: the worker is stopping, and what is running is reported interrupted at the next start. Settles once
-   * nothing more is written to the journals.
+   * Stops recording: the worker is stopping, and what is running is reported interrupted at the next start, but for a job
+   * whose engine is done, which ends first. Settles once nothing more is written to the store or the journals.
    */
   async close(): Promise<void> {
     this.#closed = true
+    await Promise.all(this.#running().flatMap(({ keeping, over }) => (keeping && over ? [over] : [])))
     await Promise.all([...this.#jobs.values()].map((job) => job.writing))
   }
 }

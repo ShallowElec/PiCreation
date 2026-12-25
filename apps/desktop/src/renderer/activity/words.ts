@@ -2,13 +2,15 @@
 import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Cost } from '@picreation/plugin-api'
 import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
+import { joinName } from '../canvas/wires'
 import { SETTINGS, type SettingId } from '../chrome/settings/settingsIndex'
 import { modelTitle, tierName } from '../labels'
 import { placeAt, type Where } from '../places/places'
 import type { State } from '../store'
 import type { Tone } from '../ui/labels'
+import type { Task } from './tasks'
 
-type Names = Pick<State, 'backend' | 'models' | 'contributions'>
+export type Names = Pick<State, 'backend' | 'models' | 'contributions'>
 
 /** The settings the settings place names otherwise than what keeps them. */
 const SETTING_IDS: Readonly<Record<string, SettingId>> = {
@@ -38,7 +40,7 @@ const settingId = (field: string): SettingId | undefined => {
 }
 
 /** What the changed field is called. */
-function fieldName({ field, title }: ActivityChange, { contributions }: Pick<Names, 'contributions'>): string {
+export function fieldName({ field, title }: ActivityChange, { contributions }: Pick<Names, 'contributions'>): string {
   if (title) return title
   if (field === 'new.width' || field === 'new.height') return field === 'new.width' ? '图片宽度' : '图片高度'
   const id = settingId(field)
@@ -69,12 +71,15 @@ const OWN: Readonly<Record<string, string>> = {
   size: '大小',
   liked: '喜欢',
   steps: '编辑步骤',
+  cast: '参考',
   shots: '镜头',
   note: '备注',
   duration: '时长',
   number: '镜号',
   description: '画面描述',
   dialogue: '对白',
+  textMode: '加入方式',
+  shotId: '所属镜头',
 }
 
 /** The words of the settings that are one of a few. */
@@ -85,6 +90,7 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   updateChannel: { stable: '稳定版', nightly: '预览版' },
   'agent.effort': { low: '低', medium: '中', high: '高' },
   'net.mirrors': { auto: '自动', off: '关闭' },
+  textMode: joinName,
   'recipe.output': { image: '图片', video: '视频', audio: '声音' },
 }
 
@@ -92,7 +98,8 @@ const isCost = (v: unknown): v is Cost => typeof v === 'object' && v !== null &&
 
 /** `value` of `field` in words; undefined for a picture, and for what has none, as a list. */
 export function valueText(field: string, value: ActivityValue | undefined, names: Names): string | undefined {
-  if (!value || 'asset' in value) return undefined
+  // An id says nothing to anyone.
+  if (!value || 'asset' in value || field === 'shotId') return undefined
   const v = 'text' in value ? value.text : value.value
   if (typeof v === 'boolean') return v ? '开' : '关'
   if (v === null) return field === 'budget' ? '不限' : field.startsWith('agent.') ? '自动' : '无'
@@ -111,6 +118,7 @@ export function changeText(change: ActivityChange, names: Names): string {
   const name = fieldName(change, names)
   if (change.field.startsWith('agentLogin.')) return `${name}：${change.secret === 'removed' ? '已退出登录' : '已登录'}`
   if (change.secret) return `${name}：${change.secret === 'replaced' ? '已更换' : '已移除'}`
+  if (change.field === 'card') return change.after ? (change.before ? name : '新建') : '删除'
   const [was, is] = [valueText(change.field, change.before, names), valueText(change.field, change.after, names)]
   if (was === undefined && is === undefined) return name
   return `${name}：${was ?? '无'} → ${is ?? '无'}`
@@ -126,8 +134,19 @@ export function entryTitle({ title, kind, targets = [], changes }: ActivityView,
   return `${verb}${said}${targets.length > 1 ? ` 等 ${targets.length} 项` : ''}`
 }
 
+/** What a task is called: as its agent named it, else after the first thing it changed, else the first it did. */
+export function titleOf({ entries }: Task, names: Names): string {
+  const named = entries.find((e) => e.task)?.task
+  if (named) return named
+  const first = entries.find((e) => e.changes?.length && e.outcome === 'done') ?? entries.find((e) => e.effect !== 'read')
+  return first ? entryTitle(first, names) : `看了 ${entries.length} 处`
+}
+
+/** What an agent said it did, told apart from what the record says was done. */
+export const saidText = ({ name = 'Agent', said }: Pick<ActivityView, 'name' | 'said'>): string => `${name} 说：${said ?? ''}`
+
 /** How it ended, for what did not simply come to be done. */
-export const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: Tone }>> = {
+const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: Tone }>> = {
   running: { word: '进行中', tone: 'info' },
   paused: { word: '已暂停', tone: 'warn' },
   failed: { word: '失败', tone: 'warn' },
@@ -136,6 +155,13 @@ export const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; t
   unanswered: { word: '没人回答', tone: 'warn' },
   unfinished: { word: '没有做完', tone: 'warn' },
 }
+
+/** Of a whole task: stopped by a person, or left by its agent without a word. */
+const ENDS: typeof OUTCOMES = { declined: { word: '已停止', tone: 'neutral' }, unanswered: { word: '已离开', tone: 'neutral' } }
+
+/** How `entry` ended in a word, for what did not simply come to be done. */
+export const outcomeOf = ({ kind, outcome }: Pick<ActivityView, 'kind' | 'outcome'>): { word: string; tone: Tone } | undefined =>
+  (kind === 'end' ? ENDS[outcome] : undefined) ?? OUTCOMES[outcome]
 
 /** The page the setting `field` is on; undefined for one kept where it is used, as the export card's. */
 export function settingPlace(field: string): Where | undefined {

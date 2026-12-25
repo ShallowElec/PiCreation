@@ -287,9 +287,10 @@ describe('taking back an edit of a film others work in', () => {
     edit('a', rewritten('了，', '了吗，'))
     expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true, result: { kept: 1 } })
     expect(film()).toMatchObject({ episodes: [{ story: { script: '起雾了吗，' } }], entities: [] })
-    await undo('a')
+    // The first brings the turn back.
+    for (let i = 0; i < 2; i++) await undo('a')
     expect(film().episodes[0]!.story.script).toBe('起雾了，')
-    await undo('a')
+    for (let i = 0; i < 2; i++) await undo('a', { turn: 't1' })
     expect(bus.document.nodes).toEqual({})
   })
 
@@ -530,7 +531,9 @@ describe('taking back an edit of a film others work in', () => {
     edit('a', act({ type: 'moveClip', clip: 'c1', to: 4 }))
     expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true, result: { kept: 0 } })
     expect(film().episodes[0]!.cuts[0]).toMatchObject({ clips: ['c2', 'c3', 'c4', 'c5', 'c1', 'c6'].map(clip), captions: [] })
-    await undo('a')
+    // The first brings the turn back.
+    for (let i = 0; i < 2; i++) await undo('a')
+    await undo('a', { turn: 't1' })
     expect(film()).toEqual(before)
   })
 

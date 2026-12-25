@@ -31,7 +31,7 @@ import {
   type SelectionWay,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugin-api/quality'
-import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
+import { MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import { APP } from './shared/aiLabel'
@@ -107,6 +107,7 @@ import { byTheHour } from './estimate'
 import { masked } from './masked'
 import type { PaidRequest, Platform } from './keptRuns'
 import type { PaidCall, Paying, Price } from './paid'
+import { PluginError } from './pluginHost'
 import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
 import { PluginGone, RunFailure } from './runs'
@@ -3184,6 +3185,12 @@ export class Backends {
         ...(state === undefined ? {} : { state }),
         ...(paid ? { paid, submitted: paid.submitted } : {}),
       })
+      if (paid && made.cost?.amount === 0 && !made.outputs.length) paid.ended()
+      else if (paid && !made.outputs.length)
+        throw new PluginError(MESSAGES.nothing, declared?.plugin ?? '', 'engine_error', [], undefined, {
+          empty: 'done',
+          ...(made.cost ? { cost: made.cost } : {}),
+        })
       record?.()
       const valid = validOutputs(made, request.dir)
       return paid?.finished ? await paid.finished(valid) : valid
