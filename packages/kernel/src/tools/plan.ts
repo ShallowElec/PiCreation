@@ -8,7 +8,7 @@ import { OWNER } from '../auth'
 import type { AgentMode } from '../shared/agentMode'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { askerOf, cardState, modesThat, PLACE, runsOf, taskOf, type Question, type Questions } from '../questions'
+import { askerOf, cardState, modesThat, PLACE, runsOf, taskOf, without, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
 import { aboutOf, actsOf, judge, type Act, type Quoted } from './acts'
 import { callDigest, toldOf } from './asked'
@@ -110,7 +110,12 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   // It is only looked at, which nobody needs to agree to.
   if (def.effect === 'read' && acts.every(({ verdict }) => verdict === 'do')) return null
   const spends = doing.flatMap((act) => act.spends ?? [])
-  const started = spends.flatMap((spend) => (spend === true ? runsOf(tool, targets) : runsOf(spend.kind, spend.nodes)))
+  const { document } = ctx.session.bus
+  const started = spends.map((spend) =>
+    spend === true
+      ? runsOf(document, tool, targets, callDigest(def, marked(def), args, doing, without(targets)))
+      : runsOf(document, spend.kind, spend.nodes),
+  )
   const runs = spends.flatMap((spend) => (spend !== true && !spend.later && !spend.nodes.some((id) => PLACE.test(id)) ? [spend] : []))
   const quotes = (await Promise.all(runs.map(quote))).filter((need) => need !== null)
   /** Part of what it costs is known only once it is made. */
@@ -129,10 +134,9 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
         : []),
   ]
   const platforms = [...new Set(quotes.flatMap((need) => need.platforms))]
-  const document = ctx.session.bus.document
   const loose = resultsAside(def)
   const cards = Object.fromEntries(
-    Object.entries(cardsAsked(document, targets, started.length ? started : undefined)).map(([id, { name, ...card }]) =>
+    Object.entries(cardsAsked(document, targets, started.length > 0)).map(([id, { name, ...card }]) =>
       PLACE.test(id)
         ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }]
         : [id, { ...card, name, was: cardState(document, id, loose) }],
@@ -156,7 +160,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
       call: '',
       digest: callDigest(def, marked(def), args, doing),
-      ...(started.length ? { runs: started } : {}),
+      ...(started.length ? { runs: Object.assign({}, ...started) as Record<string, string> } : {}),
       about: aboutOf(def, args, targets),
       cards,
       planned: loose ? 'loose' : 'asIs',

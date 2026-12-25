@@ -240,6 +240,35 @@ async function setup(
     },
   })
   registry.register({
+    name: 'enlarge',
+    title: '放大',
+    description: 'Makes pictures larger on a platform.',
+    effect: 'run',
+    input: z.object({ items: z.array(handle('p')), by: z.number() }),
+    source: 'builtin',
+    does: [],
+    targets: ({ items }) => items,
+    async run({ items, by }, ctx) {
+      const cost = async () => [yuan(by)]
+      await ctx.spend({ kind: 'spend', title: '放大', targets: items, estimate: cost, spend: cost })
+      return { text: 'enlarged' }
+    },
+  })
+  registry.register({
+    name: 'redraw',
+    title: '重画',
+    description: 'Makes a picture again.',
+    effect: 'run',
+    input: z.object({ item: handle('p') }),
+    source: 'builtin',
+    does: [],
+    targets: ({ item }) => [item],
+    async run({ item }, ctx) {
+      await ctx.spend({ kind: 'generate', nodes: [item] })
+      return { text: 'started' }
+    },
+  })
+  registry.register({
     name: 'drop',
     title: '删除',
     description: 'Deletes pictures for good.',
@@ -588,10 +617,12 @@ describe('a run the person said no to', () => {
     const { recipe: was } = session.bus.document.nodes[node]!.params as { recipe: object }
     session.execute({ command: 'node.setParams', args: { id: node, params: { recipe: { ...was, count } } } }, undefined)
   }
-  it('gets the same no when it is that again after a yes, with money left, to one picture in place of four', async () => {
-    const { nodes, call, answer, queued } = await setup(['cloud×4'], { turnCap: yuan(5) })
+  /** The person said no to four pictures of p1, with `others`, then yes to one, which is made; now it makes four again. */
+  async function fourAgain(...others: string[]) {
+    const all = await setup(['cloud×4', 'cloud'], { turnCap: yuan(5) })
+    const { nodes, call, answer } = all
     const p1 = nodes[0]!
-    await call('generate', { items: ['p1'] })
+    await call('generate', { items: ['p1', ...others] })
     await answer(false)
     ofCount(p1, 1)
     await call('generate', { items: ['p1'] })
@@ -600,11 +631,66 @@ describe('a run the person said no to', () => {
     await call('generate', { items: ['p1'] })
     await vi.waitUntil(() => (session.bus.document.nodes[p1]!.params as unknown as ImageParams).results.length === 1)
     ofCount(p1, 4)
-    expect((await call('generate', { items: ['p1'] })).text).toContain('The person said no to q1')
-    await call('generate', { items: ['p1'] }, 't2')
-    expect(session.questions!.pending()).toMatchObject([{ lines: [{ refused: { cost: [yuan(1)] } }] }])
-    expect(session.bus.document.nodes[p1]!.params).toMatchObject({ results: [{}] })
-    expect(queued()).toEqual([])
+    hold = new Promise(() => undefined)
+    return all
+  }
+
+  type Setup = Awaited<ReturnType<typeof setup>>
+  it.each<[string, 'no' | 'asks', (o: Setup) => Promise<ToolResult>]>([
+    ['by itself', 'no', ({ call }) => call('generate', { items: ['p1'] })],
+    ['by another tool', 'no', ({ call }) => call('redraw', { item: 'p1' })],
+    ['in another task', 'asks', ({ call }) => call('generate', { items: ['p1'] }, 't2')],
+    ['before another', 'asks', ({ call }) => call('generate', { items: ['p1', 'p2'] })],
+    ['after another', 'asks', ({ call }) => call('generate', { items: ['p2', 'p1'] })],
+    ['in a plan', 'asks', ({ plan }) => plan([generate('p2'), generate('p1')])],
+    ['past a restart', 'no', async ({ restart, call }) => (await restart(), call('generate', { items: ['p1'] }))],
+    ['with another, past a restart', 'asks', async ({ restart, call }) => (await restart(), call('generate', { items: ['p1', 'p2'] }))],
+  ])('starts no four pictures on the yes to one that came after the no to four: %s', async (_, is, again) => {
+    const all = await fourAgain()
+    expect((await again(all)).text).toContain(is === 'no' ? 'The person said no to q1' : 'Not done yet')
+    const marked = session.questions!.pending().flatMap(({ lines }) => lines.flatMap(({ refused: no }) => no?.cost ?? []))
+    expect(marked).toEqual(is === 'no' ? [] : [yuan(1)])
+    expect(all.queued()).toEqual([])
+  })
+
+  it('is asked about by itself after a no to it with another, whose same no both get together, until a yes to it', async () => {
+    const { nodes, call, answer, queued } = await fourAgain('p2')
+    expect((await call('generate', { items: ['p2', 'p1'] })).text).toContain('The person said no to q1')
+    expect((await call('generate', { items: ['p1'] })).text).toContain('Not done yet')
+    await answer(true)
+    await call('generate', { items: ['p1'] })
+    expect(queued()).toEqual([nodes[0]])
+    // The no to the other stands.
+    expect((await call('generate', { items: ['p2'] })).text).toContain('Not done yet')
+  })
+
+  it('knows a tool’s own spend on a card by what it is given, whatever other cards it is given with', async () => {
+    const { call, answer } = await setup(['local', 'local'], { turnCap: yuan(20) })
+    const enlarge = async (items: string[], by: number) => (await call('enlarge', { items, by })).text
+    await enlarge(['p1'], 4)
+    await answer(false)
+    await enlarge(['p1'], 2)
+    await answer(true)
+    expect(await enlarge(['p1'], 2)).toBe('enlarged')
+    expect(await enlarge(['p1'], 4)).toContain('The person said no to q1')
+    expect(await enlarge(['p1', 'p2'], 4)).toContain('Not done yet')
+    // Nobody said no to this one, and there is money left for it.
+    expect(await enlarge(['p2'], 4)).toBe('enlarged')
+  })
+
+  it('goes once the person changed it back themselves while a question about it waited, and said yes', async () => {
+    const { nodes, call, answer, queued } = await setup(['cloud×4'], { turnCap: yuan(5) })
+    await call('generate', { items: ['p1'] })
+    await answer(false)
+    ofCount(nodes[0]!, 1)
+    await call('generate', { items: ['p1'] })
+    ofCount(nodes[0]!, 4)
+    await answer(true)
+    // What was weighed at one picture is asked about at four, beside no refusal, as the person agreed to four since.
+    await call('generate', { items: ['p1'] })
+    expect((await answer(true))[0]!.lines[0]!.refused).toBeUndefined()
+    await call('generate', { items: ['p1'] })
+    await vi.waitUntil(() => !queued().length)
   })
 
   it('starts once the person has written again', async () => {

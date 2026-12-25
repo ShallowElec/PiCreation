@@ -148,6 +148,7 @@ export async function dispatching(
 ) {
   const grants = new Grants()
   let ids = 0
+  const fails = (error: unknown) => expect.fail(String(error))
   const session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
     backends,
@@ -158,10 +159,10 @@ export async function dispatching(
       spent: () => undefined,
       save: () => undefined,
       openRequests: () => undefined,
-      error: (e) => expect.fail(String(e)),
+      error: fails,
     },
     () => `id${++ids}`,
-    await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
+    await KeptRuns.open(join(dir, 'runs.json'), fails),
     grants,
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),

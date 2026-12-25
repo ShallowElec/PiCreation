@@ -161,8 +161,8 @@ const declares = (hosts: readonly string[], host: string) =>
  * `fetch` for a trial: every request through the Net service, to public https hosts only, and only to the hosts the
  * draft declares, each redirect hop included. `answered` hears each answer that was ok, after which the provider may
  * have charged. No redirect carries what the person signs in with to another host: Net sends the headers to the
- * request's own origin alone, and one with a body, which may hold it too, is not followed there. A request the app sends nowhere fails as `NotAllowed`, not as a connection would, since no other try
- * changes it.
+ * request's own origin alone, and one with a body, which may hold it too, is not followed there. A request the app sends
+ * nowhere fails as `NotAllowed`, not as a connection would, since no other try changes it.
  */
 function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => void): typeof fetch {
   return async (input, init = {}) => {
@@ -246,7 +246,8 @@ function entered(draft: ProviderDraft, values: AskValues): Record<string, string
 
 /**
  * What the plugin does and what it costs, as the person is told before it is installed: which keys it sends where, each
- * host it reaches, at what price. `untested`, the key is entered with that question. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
+ * host it reaches, at what price. `untested`, the key is entered with that question. Nothing holds an installed
+ * plugin to its hosts, so the person's yes is to these.
  */
 function about(draft: ProviderDraft, backend: Backend, untested: boolean): { keys: string[]; hosts: string[]; costs: string } {
   const per = { run: '每次', second: '每秒', megapixel: '每百万像素' } as const
@@ -585,7 +586,10 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     ]
   }
 
-  /** Asks the person whether to install `proposed`, which no trial proved, and for its key: that, or what the agent is told of a no. */
+  /**
+   * Asks the person whether to install `proposed`, which no trial proved, and for its key: that, or what the agent is told
+   * of a no.
+   */
   async function permitted(
     proposed: Awaited<ReturnType<typeof proposal>>,
     ctx: Asking,

@@ -10,7 +10,7 @@ import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { nameIn } from '../plain'
 import type { QuestionLine } from '../shared/question'
-import { askerOf, cardState, digestOf, runDigest, runsOf, taskOf, type Questions, type Ruling, type Wanted } from '../questions'
+import { askerOf, cardState, digestOf, runDigest, runsOf, taskOf, without, type Questions, type Ruling, type Wanted } from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
@@ -89,30 +89,31 @@ export class SpendConsent {
   }
 
   /** The runs `request` starts, as a no to any of them knows them. */
-  #runsOf(request: Request): string[] {
-    if (request.kind !== 'spend') return runsOf(request.kind, request.nodes)
-    return runsOf(this.#p.def.name, [...this.#p.targets, ...(request.targets ?? [])])
+  #runsOf(request: Request): Record<string, string> {
+    const { session, def, targets, digest } = this.#p
+    const { document } = session.bus
+    if (request.kind !== 'spend') return runsOf(document, request.kind, request.nodes)
+    return runsOf(document, def.name, [...targets, ...(request.targets ?? [])], digest(without(targets)))
   }
 
   /** What `request` is known by. */
-  #call(request: Request): Pick<Wanted, 'as' | 'planned'> & { line: { digest: string; cards: Wanted['line']['cards']; runs: string[] } } {
+  #call(request: Request): Pick<Wanted, 'as' | 'planned'> & { line: Pick<Wanted['line'], 'digest' | 'cards' | 'runs'> } {
     const { document } = this.#p.session.bus
     const nodes = (request.kind === 'spend' ? request.targets : request.nodes) ?? []
-    const runs = this.#runsOf(request)
     // A run is the same run whichever tool starts it.
     const as: Wanted['as'] = (made) =>
       request.kind === 'spend' ? digestOf(this.#p.def.name, [this.#p.digest(made), request.title]) : runDigest(request, made)
     return {
       as,
       planned: Object.fromEntries(nodes.map((id) => [id, cardState(document, id, true)])),
-      line: { digest: as({}), cards: cardsAsked(document, nodes, runs), runs },
+      line: { digest: as({}), cards: cardsAsked(document, nodes, true), runs: this.#runsOf(request) },
     }
   }
 
   /** The no that stands to what `request` starts (`Questions.refusedRun`). */
   #refused(request: Request) {
     const { session, caller } = this.#p
-    return session.questions?.refusedRun({ who: askerOf(caller), ...taskOf(caller) }, this.#runsOf(request), this.#call(request))
+    return session.questions?.refusedRun({ who: askerOf(caller), ...taskOf(caller) }, this.#runsOf(request))
   }
 
   of(request: Request): Consent {
@@ -213,7 +214,7 @@ export class SpendConsent {
       },
     }
     const ruling = held
-      ? await this.#held(questions, () => ({ ...wanted, line: { ...wanted.line, cards: this.#call(request).line.cards } }))
+      ? await this.#held(questions, () => ({ ...wanted, line: { ...wanted.line, ...this.#call(request).line } }))
       : await questions.rule(wanted)
     caller.signal.throwIfAborted()
     if (ruling.is === 'free') return undefined

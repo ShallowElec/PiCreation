@@ -1,8 +1,11 @@
-/** What a trial of a platform works on where its models take a file: a picture drawn here, or a clip of it, never the person's own. */
+/**
+ * What a trial of a platform works on where its models take a file: a picture drawn here, or a clip of it, never the
+ * person's own.
+ */
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GenerateRequest, MediaKind } from '@picreation/plugin-api'
-import sharp from 'sharp'
+import { loadSharp } from '../loadSharp'
 import { TRIAL_CLIP } from './trialClip'
 
 type Task = (at: { picture: string; mask: string; clip: string }, size: { width: number; height: number }) => Partial<GenerateRequest>
@@ -61,6 +64,7 @@ export async function writeInputs(task: string, dir: string, { width, height }: 
   if (!takes) return
   if (clip) return writeFile(join(dir, 'clip.mp4'), TRIAL_CLIP, 'base64')
   const by = task === 'upscale' ? UPSCALE : 1
+  const sharp = await loadSharp()
   const drawn = (body: string) =>
     sharp(
       Buffer.from(

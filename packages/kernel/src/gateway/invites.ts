@@ -87,8 +87,8 @@ export class Invites {
   }
 
   /**
-   * Redeems invite `id` with `code`: the invite stops working before `issue` signs its account in, told who `made` it, and works again if
-   * `issue` throws (a device too many), unless `voidFor` voided it meanwhile.
+   * Redeems invite `id` with `code`: the invite stops working before `issue` signs its account in, told who
+   * `made` it, and works again if `issue` throws (a device too many), unless `voidFor` voided it meanwhile.
    */
   redeem<T>(
     id: string,

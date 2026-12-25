@@ -49,20 +49,14 @@ const lineSchema = questionLineSchema.extend({
    * does, as to a deletion (`cardState`).
    */
   planned: z.enum(['loose', 'asIs']).optional(),
-  /** The runs it starts, each by its kind and card (`runsOf`), its cards named as a plan's lines name them. */
-  runs: z.array(z.string()).optional(),
+  /** The runs it starts, each with how its card stands (`runsOf`), its cards named as a plan's lines name them. */
+  runs: z.record(z.string(), z.string()).optional(),
   /** What it is about, by its tool and cards or what the tool says (`ToolDef.about`): a no to another call about it is told of. */
   about: z.array(z.string()).optional(),
   /** The call that asked, by its entry in 活动. */
   call: z.string(),
-  /**
-   * What each card it is about was, by id (`cardState`), and of a run its recipe, to say what changed since a no, and how
-   * it `stood` but for what runs made of it (`stoodState`), by which it is the same run.
-   */
-  cards: z.record(
-    z.string(),
-    z.object({ name: z.string(), was: z.string(), recipe: z.unknown().optional(), stood: z.string().optional() }),
-  ),
+  /** What each card it is about was, by id (`cardState`), and of a run its recipe, to say what changed since a no. */
+  cards: z.record(z.string(), z.object({ name: z.string(), was: z.string(), recipe: z.unknown().optional() })),
   /** What it was told to risk and cost here: a call that risks more is not what was agreed to. */
   terms: z.array(z.string()),
   /** The modes in which it is to be asked about. */
@@ -212,9 +206,6 @@ const refusalOf = (lines: readonly Had[]): Had | undefined => {
   return last?.line.answer?.yes === false ? last : undefined
 }
 
-/** What the kernel compares a call with a line by. */
-type Compared = Pick<Wanted, 'as' | 'planned'> & { line: Pick<Line, 'digest' | 'cards' | 'runs'> }
-
 const hash = (value: unknown) =>
   createHash('sha256')
     .update(JSON.stringify(sorted(value)))
@@ -234,11 +225,18 @@ function sorted(value: unknown): unknown {
 export const digestOf = (tool: string, args: unknown): string => hash([tool, args])
 
 /**
- * What starts a run of `kind` of each of `nodes`, by which one the person said no to is asked about whatever call starts
- * it, in whatever order or company; of no card at all where it names none.
+ * A run of `kind` of each of `nodes`, or of no card at all, with how that card stands: what the person says is kept of
+ * each by itself, whatever call starts it, in whatever order or company. `given` is what a tool's own spend is told besides
+ * its cards, as another size is another spend.
  */
-export const runsOf = (kind: string, nodes: readonly string[]): string[] =>
-  [...new Set(nodes.length ? nodes : [''])].map((node) => `${kind}\n${node}`)
+export const runsOf = (document: ProjectDocument, kind: string, nodes: readonly string[], given?: string): Record<string, string> =>
+  Object.fromEntries(
+    (nodes.length ? nodes : ['']).map((node) => [
+      `${kind}\n${node}`,
+      // What a line of a plan makes is no card yet.
+      PLACE.test(node) ? '' : [stoodState(document, node, kind), ...(given === undefined ? [] : [given])].join('\n'),
+    ]),
+  )
 
 /** Run `kind` of `nodes`, the same whichever tool starts it and in whatever order it names them. */
 export const runDigest = (
@@ -246,10 +244,13 @@ export const runDigest = (
   made: Readonly<Record<string, string>> = {},
 ): string => digestOf('run', { kind, nodes: [...new Set(nodes.map((id) => made[id] ?? id))].toSorted() })
 
-/** `value` with the cards of `made` in it named so, wherever one stands by itself. */
+/** Has `renamed` leave `nodes` out. */
+export const without = (nodes: readonly string[]): Record<string, string> => Object.fromEntries(nodes.map((id) => [id, '']))
+
+/** `value` with the cards of `made` in it named so, wherever one stands by itself; one named '' is left out of a list. */
 export function renamed(value: unknown, made: Readonly<Record<string, string>>): unknown {
   if (typeof value === 'string') return Object.hasOwn(made, value) ? made[value] : value
-  if (Array.isArray(value)) return value.map((v) => renamed(v, made))
+  if (Array.isArray(value)) return value.map((v) => renamed(v, made)).filter((v, i) => v !== '' || value[i] === '')
   if (typeof value !== 'object' || value === null) return value
   return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, renamed(v, made)]))
 }
@@ -267,15 +268,15 @@ export function cardState({ nodes, edges }: ProjectDocument, id: string, loose =
 }
 
 /**
- * What card `id` is and what leads into it but for what runs made of it, which one that starts `runs` does over: edit
- * steps alone work on the picture it shows, so that counts for those.
+ * What card `id` is and what leads into it but for what runs made of it, which another run does over: edit steps alone
+ * work on the picture it shows, so that counts for those.
  */
-export function stoodState(document: ProjectDocument, id: string, runs: readonly string[]): string {
+function stoodState(document: ProjectDocument, id: string, kind: string): string {
   const { nodes } = document
   const node = nodes[id]
   if (!node) return cardState(document, id)
   const { outputs: _outputs, startedBy: _startedBy, ...shows } = node.params
-  const params = runs.every((run) => run.startsWith('steps\n')) ? shows : (unmade(node.params) as typeof node.params)
+  const params = kind === 'steps' ? shows : (unmade(node.params) as typeof node.params)
   return cardState({ ...document, nodes: { ...nodes, [id]: { ...node, params } } }, id)
 }
 
@@ -483,40 +484,41 @@ export class Questions {
   }
 
   /**
-   * The no that stands to what `who` is about to start in `turn` by `call`, for which it is asked about whatever would let
-   * it go otherwise: one to that very call, which no yes to another lifts, or the person's last word on any of its `runs`
-   * (`runsOf`). A generation runs the edit steps after it, so a no to those is one to it.
+   * The no that stands to any of `runs` (`runsOf`), which `who` is about to start in `turn`: they are asked about whatever
+   * would let them go otherwise.
    */
-  refusedRun({ who, turn }: { who: string; turn?: string | undefined }, runs: readonly string[], call: Compared): RunRefusal | undefined {
-    const exact = this.#exact(who, call)
-    const had = exact ?? this.#refusedOf(who, runs)
-    if (!had) return undefined
-    const { q, line } = had
+  refusedRun({ who, turn }: { who: string; turn?: string | undefined }, runs: Readonly<Record<string, string>>): RunRefusal | undefined {
+    const no = this.#refusedOf(who, turn, runs)
+    if (!no) return undefined
+    const { q, line, same } = no
     const { word } = line.answer!
-    return {
-      ...{ is: 'no', no: q.no, id: line.id, title: line.title },
-      ...(word === undefined ? {} : { word }),
-      same: had === exact && q.turn === turn,
-    }
+    return { ...{ is: 'no', no: q.no, id: line.id, title: line.title, same }, ...(word === undefined ? {} : { word }) }
   }
 
-  /** The no to `call` itself, its cards as they are, that no yes to the very same came after. */
-  #exact(who: string, call: Compared): Had | undefined {
-    return refusalOf(this.#of(who, (line, q) => line.digest === digestIn(q, call) && isAsWas({ q, line }, call)))
-  }
-
-  #refusedOf(who: string, runs: readonly string[]): Had | undefined {
-    const nos = runs.flatMap((run) => {
-      const [kind = '', node = ''] = run.split('\n')
-      // What a line of a plan makes is no card yet, which nobody was asked about.
-      if (PLACE.test(node)) return []
-      const kinds = kind === 'generate' ? [kind, 'steps'] : [kind]
-      const no = refusalOf(
-        this.#of(who, (line, q) => kinds.flatMap((k) => runsOf(k, [q.plan?.made[node] ?? node])).some((r) => line.runs?.includes(r))),
-      )
-      return no ? [no] : []
+  /**
+   * The newest no that stands to any of `runs`: of each, to it with its card as it is, which only a yes to that lifts, or
+   * else the person's last word on it, as a changed one is asked about too. `same` where each was refused
+   * as it is in `turn`, beside none that is not here.
+   */
+  #refusedOf(who: string, turn: string | undefined, runs: Readonly<Record<string, string>>): Refused | undefined {
+    const nos = Object.entries(runs).map(([run, state]) => {
+      const [kind, node = ''] = run.split('\n')
+      if (PLACE.test(node)) return undefined
+      const of = (which: string) => this.#of(who, ({ runs: had }, q) => `${which}\n${q.plan?.made[node] ?? node}` in (had ?? {}))
+      const had = of(kind!)
+      const asIs = refusalOf(had.filter(({ line }) => line.runs![run] === state))
+      // A generation runs the edit steps after it, so a no to those is one to it.
+      const no = asIs ?? refusalOf(kind === 'generate' ? [...had, ...of('steps')] : had)
+      return no && { ...no, same: no === asIs && no.q.turn === turn && Object.keys(no.line.runs!).every((one) => one in runs) }
     })
-    return refusalOf(nos)
+    const last = nos.filter((no) => no !== undefined).toSorted((a, b) => b.line.answer!.at - a.line.answer!.at)[0]
+    return last && { ...last, same: nos.every((no) => no?.same) }
+  }
+
+  /** The person's last word on the call `wanted` is, where that is a no. */
+  #refusedCall(wanted: Wanted): Refused | undefined {
+    const no = refusalOf(this.#had(wanted))
+    return no && { ...no, same: no.q.turn === wanted.turn && !changedIn(no, wanted).length }
   }
 
   /** The lines of `who` that `which` picks. */
@@ -527,11 +529,9 @@ export class Questions {
   }
 
   /** `line` as it is asked, beside what the person said no to of the same before, in its task but for a run. */
-  #beside<L extends Omit<Line, 'id'>>(who: string, turn: string | undefined, line: L, call: Compared): L {
+  #beside<L extends Omit<Line, 'id'>>(who: string, turn: string | undefined, line: L): L {
     const same = (had: Line) => had.digest === line.digest || !!line.about?.some((about) => had.about?.includes(about))
-    const no =
-      (line.runs && (this.#exact(who, call) ?? this.#refusedOf(who, line.runs))) ??
-      refusalOf(this.#of(who, (had, q) => q.turn === turn && same(had)))
+    const no = (line.runs && this.#refusedOf(who, turn, line.runs)) ?? refusalOf(this.#of(who, (had, q) => q.turn === turn && same(had)))
     if (!no) return line
     const { changes, gives, cost, answer, cards } = no.line
     const document = this.#document?.()
@@ -594,15 +594,14 @@ export class Questions {
       const now = Date.now()
       const asks = { ...shown(line), ...(wanted.free ? { modes: ['review', 'auto'] as AgentMode[] } : {}) }
       // Where the mode does not ask, only a plan says anything of it.
-      const all = this.#had(wanted)
-      const had = all.filter(({ line: l }) => !wanted.free || l.planned || l.answer?.yes === false)
+      const had = this.#had(wanted).filter(({ line: l }) => !wanted.free || l.planned || l.answer?.yes === false)
       const open = had.find((l) => !l.line.answer)
       if (open) {
         // A yes to it as it was asked would not be one to this.
         if (!open.line.planned && !same(open, wanted)) {
           const { id, call } = open.line
           const now = {
-            ...this.#beside(who, wanted.turn, asks, wanted),
+            ...this.#beside(who, wanted.turn, asks),
             id,
             call,
             facts: [...asks.facts, since(open, wanted, changedIn(open, wanted), '上次询问')],
@@ -614,15 +613,14 @@ export class Questions {
         return { is: 'wait', no: open.q.no, known: true }
       }
       const yeses = had.filter((l) => usable(l.line, now))
-      const no = refusalOf(all)
       // The very same again in its task is answered already; what changed since may be asked about anew.
-      const exact = this.#exact(who, wanted)
-      if (exact && exact.q.turn === wanted.turn) {
-        if (!exact.line.told) await this.#save(this.#with(exact.line, { told: true }))
-        const { word } = exact.line.answer!
-        return { is: 'no', no: exact.q.no, ...(word === undefined ? {} : { word }) }
+      const no = line.runs ? this.#refusedOf(who, wanted.turn, line.runs) : this.#refusedCall(wanted)
+      if (no?.same) {
+        if (!no.line.told) await this.#save(this.#with(no.line, { told: true }))
+        const { word } = no.line.answer!
+        return { is: 'no', no: no.q.no, ...(word === undefined ? {} : { word }) }
       }
-      const yes = no || exact || this.#refusedOf(who, line.runs ?? []) ? undefined : yeses.find((l) => same(l, wanted))
+      const yes = no ? undefined : yeses.find((l) => same(l, wanted))
       if (yes) {
         const { turn } = wanted
         await this.#save(
@@ -643,7 +641,7 @@ export class Questions {
       }
       const changed = stale && changedIn(stale, wanted)
       const asked: Line = {
-        ...this.#beside(who, wanted.turn, asks, wanted),
+        ...this.#beside(who, wanted.turn, asks),
         ...(changed ? { facts: [...asks.facts, since(stale, wanted, changed, '上次同意')] } : {}),
         id: randomUUID(),
       }
@@ -714,7 +712,7 @@ export class Questions {
         no,
         at: now,
         lines: lines.map((line) => ({
-          ...this.#beside(asks.who, asks.turn, shown(line), { as: () => line.digest, line }),
+          ...this.#beside(asks.who, asks.turn, shown(line)),
           id: randomUUID(),
         })),
       }
@@ -734,7 +732,7 @@ export class Questions {
       !changes?.length &&
       !gives.length &&
       lines.some((by) => {
-        const [is, of] = runs && by.runs ? [runs, by.runs] : [about, by.about]
+        const [is, of] = runs && by.runs ? [Object.keys(runs), Object.keys(by.runs)] : [about, by.about]
         return !by.gives.length && !!is?.length && is.every((one) => of?.includes(one))
       })
     return this.#questions.filter(
@@ -861,7 +859,13 @@ export class Questions {
         if (no.includes(line.id)) return { ...line, answer: { yes: false, at, ...(word === undefined ? {} : { word: plain(word, 500) }) } }
         if (!agreed(line)) return line
         const cards = Object.fromEntries(this.#cardsNow(question, line).map(({ card, is }) => [card, { ...line.cards[card]!, was: is }]))
-        return { ...line, cards, answer: { yes: true, at } }
+        const document = this.#document?.()
+        const runs = Object.entries(line.runs ?? {}).map(([run, state]) => {
+          const [kind, node = ''] = run.split('\n')
+          const [, given] = state.split('\n')
+          return document && node in document.nodes ? runsOf(document, kind!, [node], given) : { [run]: state }
+        })
+        return { ...line, cards, ...(line.runs ? { runs: Object.assign({}, ...runs) as Line['runs'] } : {}), answer: { yes: true, at } }
       }
       const answered: Question = { ...question, lines: question.lines.map(said) }
       const over = waits(answered) ? undefined : [overOf(answered, howOf(answered), on)]
@@ -980,19 +984,17 @@ interface Had {
   q: Question
   line: Line
 }
+/** A no that stands, `same` where it answers the call it stands to as that is. */
+interface Refused extends Had {
+  same: boolean
+}
 
 /** Whether a yes to `had` is one to `is`: of the same cards as they were, risking nothing more and costing no more. */
 const same = (had: Had, is: Wanted) =>
   !changedIn(had, is).length && is.line.terms.every((term) => had.line.terms.includes(term)) && !dearer(had.line, is.line)
 
-/** Whether the cards of `is` are as they were in `had`, whatever runs made of them since where it is a run. */
-const isAsWas = (had: Had, is: Compared): boolean =>
-  had.line.runs && is.line.runs
-    ? Object.entries(is.line.cards).every(([id, { stood }]) => stood && had.line.cards[had.q.plan?.made[id] ?? id]?.stood === stood)
-    : !changedIn(had, is).length
-
 /** The digest of `wanted` as the lines of `q` have theirs. */
-const digestIn = ({ plan }: Question, { as, line }: Compared): string => (plan ? as(plan.made) : line.digest)
+const digestIn = ({ plan }: Question, { as, line }: Wanted): string => (plan ? as(plan.made) : line.digest)
 
 /** Whether `is` costs more than a yes to `was` covers. */
 function dearer(was: Line, is: Pick<Covered, 'price'>): boolean {
@@ -1032,7 +1034,7 @@ const saidBy = ({ agent, task, plan }: Pick<Question, 'agent' | 'task' | 'plan'>
 })
 
 /** The names of the cards that are not as they were in `had`. */
-const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Compared): string[] =>
+const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Wanted): string[] =>
   Object.entries(cards).flatMap(([id, { name, was }]) => {
     const had = line.cards[q.plan?.made[id] ?? id]?.was
     return had === (line.planned ? (planned?.[id] ?? was) : was) ? [] : [`「${nameIn(name)}」`]

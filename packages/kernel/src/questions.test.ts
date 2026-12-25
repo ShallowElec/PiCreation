@@ -5,7 +5,7 @@ import type { Broadcast, ProjectDocument } from '@picreation/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { replying } from './fixtures/decided'
 import { modeHeld } from './modeSetter'
-import { askerOf, cardState, digestOf, Questions, runsOf, type Change, type Wanted } from './questions'
+import { askerOf, cardState, digestOf, Questions, type Change, type Wanted } from './questions'
 
 let dir: string
 let file: string
@@ -164,13 +164,13 @@ it('keeps the no beside a question that waits when its card changes', async () =
 
 it('takes no yes to a run the person said no to since, in another call', async () => {
   const questions = await open()
-  const run = (digest: string) => wanted({ digest, runs: runsOf('generate', ['p']) }, { turn: 't1' })
+  const run = (digest: string) => wanted({ digest, runs: { 'generate\np': 's' } }, { turn: 't1' })
   await questions.rule(run('a'))
   await answer(questions, true)
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 1000 })
   await questions.rule(run('b'))
   await answer(questions, false)
-  expect(await questions.rule(run('a'))).toMatchObject({ is: 'wait', no: 3 })
+  expect(await questions.rule(run('a'))).toMatchObject({ is: 'no', no: 2 })
 })
 
 it('gives the very same plan the same no in its task, once all of it was refused, and asks about a changed one', async () => {
