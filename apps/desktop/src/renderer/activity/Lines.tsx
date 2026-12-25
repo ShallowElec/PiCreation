@@ -11,10 +11,11 @@ import { SettingsText } from '../chrome/settings/sections'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { CANVAS, jump } from '../places/places'
-import { holds, useStore, type State, type Store } from '../store'
+import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { Changed } from './Changed'
-import { hasFailed, isAwaited, pictureBefore, runWord, undoOf, type Line } from './outcome'
+import { hasFailed, isAwaited, pictureBefore, runWord, undoOf, workOn, type Line } from './outcome'
+import { isYours } from './tasks'
 import { changedSince, isSettingBack, settingNow, undoableSetting, undoSetting } from './undoSetting'
 import { changeText, fieldName, settingPlace, valueText, type Names } from './words'
 
@@ -86,18 +87,21 @@ function DeleteButton({
   store,
   ids,
   why,
+  edited,
   children = '删除',
 }: {
   store: Store
   ids: string[]
   why?: string | undefined
+  /** What of them someone worked on since, which is told once they are gone. */
+  edited?: () => Parameters<typeof act.removeCards>[2]
   children?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
   const remove = async () => {
     setBusy(true)
     // The cards are there until the page has the step, and a second press on them would be refused.
-    await act.removeCards(store, ids).then(() => store.caughtUp())
+    await act.removeCards(store, ids, edited?.()).then(() => store.caughtUp())
     setBusy(false)
   }
   return (
@@ -291,9 +295,19 @@ export function Lines({ store, task, lines, names, own }: LinesProps) {
  * 全部撤销: all the task did to the project as one step, the pictures its runs took the place of too, and each setting it
  * changed, asking once about what was changed since. What the person chose to keep of one card before stays, and is not
  * asked about again. Where all there is to take back are cards it made, some with pictures, 全部删除 deletes them instead, as
- * an undo would keep those. Nothing where nothing of it can go back.
+ * an undo would keep those, and says after it which of them someone worked on. Nothing where nothing of it can go back.
  */
-export function UndoAll({ store, task, lines, own }: Omit<LinesProps, 'names' | 'task'> & { task: string }) {
+export function UndoAll({
+  store,
+  task,
+  lines,
+  own,
+  project,
+}: Omit<LinesProps, 'names' | 'task'> & {
+  task: string
+  /** The project's entries, which say what people did to its cards. */
+  project: readonly ActivityView[]
+}) {
   const state = useStore(store, (s) => s)
   const names = useNames(store)
   /** What was changed since: of the cards, and which of the settings. */
@@ -309,9 +323,14 @@ export function UndoAll({ store, task, lines, own }: Omit<LinesProps, 'names' | 
   const what = { task, ...(kept.length ? { cards: left.flatMap(({ id, setting }) => (setting ? [] : [id])) } : {}), all: true }
   const cards = left.filter((line) => undoOf(line, state) || pictureBefore(line, state.doc)?.back === false)
   if (undos.includes('delete') && !settings.length && cards.every(({ id, came }) => came === 'new' && !filmPlace(id))) {
-    const making = cards.some(({ id }) => isAwaited(state, id)) ? '正在生成' : undefined
+    const ids = cards.map(({ id }) => id)
+    const making = ids.some((id) => isAwaited(state, id)) ? '正在生成' : undefined
+    const edited = () => {
+      const { entries, ...work } = workOn(ids, project, state.doc)
+      return { ...work, mine: entries.every((entry) => isYours(entry, drafterOf(state))) }
+    }
     return (
-      <DeleteButton store={store} ids={cards.map(({ id }) => id)} why={making}>
+      <DeleteButton store={store} ids={ids} why={making} edited={edited}>
         全部删除
       </DeleteButton>
     )

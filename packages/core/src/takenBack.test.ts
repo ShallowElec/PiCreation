@@ -164,7 +164,7 @@ describe('an agent’s work taken back by name', () => {
     expect(bus.document).toEqual(before)
   })
 
-  it.each([
+  describe.each([
     ['one person', [{ actor: 'user' }]],
     [
       'two people',
@@ -173,108 +173,111 @@ describe('an agent’s work taken back by name', () => {
         { actor: 'user:b', account: 'b' },
       ],
     ],
-  ] as [string, Travel[]][])('loses nobody’s work untold and goes back and forth exactly, with %s', (_, people) => {
-    for (let seed = 1; seed <= 60; seed++) {
-      const { bus, run, create, takeBack, connect } = setup()
-      const random = mulberry32(seed)
-      const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!
-      const own = (who: Travel) => (who.account === undefined ? undefined : { account: who.account })
-      const travel = (way: 'undo' | 'redo', who: Travel): Outcome =>
-        who.account === undefined
-          ? bus[way](who)
-          : way === 'undo'
-            ? bus.undoByAccount(who.account, who)
-            : bus.redoByAccount(who.account, who)
-      create({ actor: 'system' }, { prompt: 'start', shots: [{ id: 's1', action: 'one' }] })
-      /** Every value a card's choice has had, by the card. */
-      const had = new Map<string, Set<unknown>>()
-      /** The words people wrote that are there, with who wrote each. */
-      const said = () => [...JSON.stringify(bus.document.nodes).matchAll(/([pq])\d+;/g)].map(([word]) => word)
-      /** The words that taking an agent's work back brought back. */
-      const brought = new Set<string>()
-      const log: string[] = []
-      const check = (what: string, isRight: boolean) => expect(isRight, `seed ${seed}: ${what}\n${log.join('\n')}`).toBe(true)
-      const isSame = (what: string, wanted: unknown) => expect(bus.document, `seed ${seed}: ${what}\n${log.join('\n')}`).toEqual(wanted)
-      const note = (what: string) => {
-        log.push(`${what} ${JSON.stringify(Object.values(bus.document.nodes).map(({ id, params }) => [id, params]))}`)
-        for (const { from, to } of Object.values(bus.document.edges))
-          check('no line hangs loose', !!bus.document.nodes[from.node] && !!bus.document.nodes[to.node])
-        for (const { id, params } of Object.values(bus.document.nodes))
-          check('no value a field never had', params.seed === undefined || !!had.get(id)?.has(params.seed))
-      }
-      for (let i = 0; i < 60; i++) {
-        const who = pick(people)
-        const turn = pick(['t1', 't2'])
-        const isPerson = random() < 0.5
-        const by: Partial<Invocation> = isPerson
-          ? who
-          : { actor: `external:${turn}`, turn, ...own(people[turn === 't1' ? 0 : people.length - 1]!) }
-        const word = `${isPerson ? (who === people[0] ? 'p' : 'q') : 'g'}${i};`
-        const nodes = Object.values(bus.document.nodes)
-        const roll = random()
-        const into = (text: string) => pick([word, text + word, word + text, text.slice(0, 3) + word + text.slice(3)])
-        if (!nodes.length || roll < 0.12) note(`${by.actor} makes ${create(by)}`)
-        else if (roll < 0.55) {
-          const { id, params } = pick(nodes)
-          const shots = (params.shots ?? []) as { id: string; action: string }[]
-          const kind = random()
-          if (kind < 0.35) had.set(id, (had.get(id) ?? new Set()).add(i))
-          const patch =
-            kind < 0.35
-              ? { seed: i }
-              : kind < 0.7
-                ? { prompt: into(String(params.prompt ?? '')) }
-                : kind < 0.85 || !shots.length
-                  ? { shots: [...shots, { id: `s${i}`, action: word }] }
-                  : { shots: shots.map((shot, at) => (at ? shot : { ...shot, action: into(shot.action) })) }
-          run('node.setParams', { id, params: patch }, by)
-          note(`${by.actor} ${id}`)
-        } else if (roll < 0.62 && nodes.length > 1) {
-          const [from, to] = [pick(nodes), pick(nodes)]
-          const isJoined = Object.values(bus.document.edges).some((edge) => edge.from.node === from.id && edge.to.node === to.id)
-          if (from !== to && !isJoined) connect(from.id, to.id, by)
-        } else if (roll < 0.8) {
-          const [before, words, told] = [bus.document, said(), bus.undoPreview(own(who))?.conflicts.length]
-          const agents = () => [...JSON.stringify(bus.document.nodes).matchAll(/g(\d+);/g)].map(([, at]) => Number(at))
-          const had = agents()
-          const outcome = travel('undo', who)
-          note(`${who.actor} undo`)
-          if (!outcome.ok) continue
-          const { restored } = outcome.result as { restored?: true }
-          // An agent's edit that is brought back replaces again what it had replaced.
-          const since = restored ? Math.max(-1, ...agents().filter((at) => !had.includes(at))) : -1
-          const lost = words.filter((one) => !one.startsWith(who === people[0] ? 'p' : 'q') && !said().includes(one))
-          // Words that were there only since a 撤销 brought them back go as that is undone.
-          const isLedBack = (one: string) => parseInt(one.slice(1)) < since || (!!restored && brought.has(one))
-          check('no word of another’s is lost untold', !!told || lost.every(isLedBack))
-          check(`what was undone is there to redo${restored ? ', 撤销 too' : ''}`, travel('redo', who).ok)
-          isSame('undo and redo lead back', before)
-        } else {
-          const steps = { steps: bus.stepsOf(turn) }
-          const edited = bus.undoPreview(steps)?.conflicts.length ? pick(['keep', 'replace'] as const) : undefined
-          const [before, words] = [bus.document, said()]
-          const outcome = takeBack(edited, turn, who)
-          note(`${who.actor} takes back ${turn}, ${edited}`)
-          if (!outcome.ok) {
-            isSame('a refusal changes nothing', before)
-            continue
-          }
-          const after = bus.document
-          for (const one of said()) if (!words.includes(one)) brought.add(one)
-          if (edited !== 'replace')
-            check(
-              'what is kept is there',
-              words.every((one) => said().includes(one)),
-            )
-          for (let press = 0; press < 2; press++) {
-            check('撤销 is undone', travel('undo', who).ok)
-            isSame('撤销 undone leads back', before)
-            check('撤销 is redone', travel('redo', who).ok)
-            isSame('撤销 redone does the same', after)
+  ] as [string, Travel[]][])('with %s', (_, people) => {
+    // In thirds, so that a machine that stalls for a moment does not run out the time of all of them.
+    it.each([1, 21, 41])('loses nobody’s work untold and goes back and forth exactly, histories from %i', (first) => {
+      for (let seed = first; seed < first + 20; seed++) {
+        const { bus, run, create, takeBack, connect } = setup()
+        const random = mulberry32(seed)
+        const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!
+        const own = (who: Travel) => (who.account === undefined ? undefined : { account: who.account })
+        const travel = (way: 'undo' | 'redo', who: Travel): Outcome =>
+          who.account === undefined
+            ? bus[way](who)
+            : way === 'undo'
+              ? bus.undoByAccount(who.account, who)
+              : bus.redoByAccount(who.account, who)
+        create({ actor: 'system' }, { prompt: 'start', shots: [{ id: 's1', action: 'one' }] })
+        /** Every value a card's choice has had, by the card. */
+        const had = new Map<string, Set<unknown>>()
+        /** The words people wrote that are there, with who wrote each. */
+        const said = () => [...JSON.stringify(bus.document.nodes).matchAll(/([pq])\d+;/g)].map(([word]) => word)
+        /** The words that taking an agent's work back brought back. */
+        const brought = new Set<string>()
+        const log: string[] = []
+        const check = (what: string, isRight: boolean) => expect(isRight, `seed ${seed}: ${what}\n${log.join('\n')}`).toBe(true)
+        const isSame = (what: string, wanted: unknown) => expect(bus.document, `seed ${seed}: ${what}\n${log.join('\n')}`).toEqual(wanted)
+        const note = (what: string) => {
+          log.push(`${what} ${JSON.stringify(Object.values(bus.document.nodes).map(({ id, params }) => [id, params]))}`)
+          for (const { from, to } of Object.values(bus.document.edges))
+            check('no line hangs loose', !!bus.document.nodes[from.node] && !!bus.document.nodes[to.node])
+          for (const { id, params } of Object.values(bus.document.nodes))
+            check('no value a field never had', params.seed === undefined || !!had.get(id)?.has(params.seed))
+        }
+        for (let i = 0; i < 60; i++) {
+          const who = pick(people)
+          const turn = pick(['t1', 't2'])
+          const isPerson = random() < 0.5
+          const by: Partial<Invocation> = isPerson
+            ? who
+            : { actor: `external:${turn}`, turn, ...own(people[turn === 't1' ? 0 : people.length - 1]!) }
+          const word = `${isPerson ? (who === people[0] ? 'p' : 'q') : 'g'}${i};`
+          const nodes = Object.values(bus.document.nodes)
+          const roll = random()
+          const into = (text: string) => pick([word, text + word, word + text, text.slice(0, 3) + word + text.slice(3)])
+          if (!nodes.length || roll < 0.12) note(`${by.actor} makes ${create(by)}`)
+          else if (roll < 0.55) {
+            const { id, params } = pick(nodes)
+            const shots = (params.shots ?? []) as { id: string; action: string }[]
+            const kind = random()
+            if (kind < 0.35) had.set(id, (had.get(id) ?? new Set()).add(i))
+            const patch =
+              kind < 0.35
+                ? { seed: i }
+                : kind < 0.7
+                  ? { prompt: into(String(params.prompt ?? '')) }
+                  : kind < 0.85 || !shots.length
+                    ? { shots: [...shots, { id: `s${i}`, action: word }] }
+                    : { shots: shots.map((shot, at) => (at ? shot : { ...shot, action: into(shot.action) })) }
+            run('node.setParams', { id, params: patch }, by)
+            note(`${by.actor} ${id}`)
+          } else if (roll < 0.62 && nodes.length > 1) {
+            const [from, to] = [pick(nodes), pick(nodes)]
+            const isJoined = Object.values(bus.document.edges).some((edge) => edge.from.node === from.id && edge.to.node === to.id)
+            if (from !== to && !isJoined) connect(from.id, to.id, by)
+          } else if (roll < 0.8) {
+            const [before, words, told] = [bus.document, said(), bus.undoPreview(own(who))?.conflicts.length]
+            const agents = () => [...JSON.stringify(bus.document.nodes).matchAll(/g(\d+);/g)].map(([, at]) => Number(at))
+            const had = agents()
+            const outcome = travel('undo', who)
+            note(`${who.actor} undo`)
+            if (!outcome.ok) continue
+            const { restored } = outcome.result as { restored?: true }
+            // An agent's edit that is brought back replaces again what it had replaced.
+            const since = restored ? Math.max(-1, ...agents().filter((at) => !had.includes(at))) : -1
+            const lost = words.filter((one) => !one.startsWith(who === people[0] ? 'p' : 'q') && !said().includes(one))
+            // Words that were there only since a 撤销 brought them back go as that is undone.
+            const isLedBack = (one: string) => parseInt(one.slice(1)) < since || (!!restored && brought.has(one))
+            check('no word of another’s is lost untold', !!told || lost.every(isLedBack))
+            check(`what was undone is there to redo${restored ? ', 撤销 too' : ''}`, travel('redo', who).ok)
+            isSame('undo and redo lead back', before)
+          } else {
+            const steps = { steps: bus.stepsOf(turn) }
+            const edited = bus.undoPreview(steps)?.conflicts.length ? pick(['keep', 'replace'] as const) : undefined
+            const [before, words] = [bus.document, said()]
+            const outcome = takeBack(edited, turn, who)
+            note(`${who.actor} takes back ${turn}, ${edited}`)
+            if (!outcome.ok) {
+              isSame('a refusal changes nothing', before)
+              continue
+            }
+            const after = bus.document
+            for (const one of said()) if (!words.includes(one)) brought.add(one)
+            if (edited !== 'replace')
+              check(
+                'what is kept is there',
+                words.every((one) => said().includes(one)),
+              )
+            for (let press = 0; press < 2; press++) {
+              check('撤销 is undone', travel('undo', who).ok)
+              isSame('撤销 undone leads back', before)
+              check('撤销 is redone', travel('redo', who).ok)
+              isSame('撤销 redone does the same', after)
+            }
           }
         }
       }
-    }
+    })
   })
 })
 

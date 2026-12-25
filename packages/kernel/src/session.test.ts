@@ -390,6 +390,17 @@ describe('Session', () => {
     expect(seenBy('bo')).not.toHaveProperty('cost')
   })
 
+  it('does not tell who stopped another member’s agent what its turn cost', async () => {
+    const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
+    const by = { actor: 'external:codex', account: 'ann', turn: 't', call: 'c1' } as const
+    session.runs.start([create(params({ model: 'cloud' }))], 'generate', by)
+    await idle()
+    const stop = { actor: 'user:bo', account: 'bo', turn: 't', title: '停止「Codex」' } as const
+    session.activity?.add({ id: 'stop', at: Date.now(), kind: 'agent', outcome: 'done', ...stop })
+    const turns = (account: string) => session.activityFor(account, { limit: 9 }).turns
+    expect([turns('ann'), turns('bo')]).toEqual([{ t: [yuan(0.4)] }, {}])
+  })
+
   describe('what an agent did, undone from its entries', () => {
     const agent = { actor: 'external:codex', turn: 't', turnLabel: 'Codex：换成夜景' } as const
     const me = { actor: 'user' } as const

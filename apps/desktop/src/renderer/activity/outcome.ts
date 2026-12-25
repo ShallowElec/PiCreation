@@ -5,7 +5,7 @@ import { SETTLED } from '@picreation/kernel/shared/api'
 import { readImage, stillOf, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 import type { State } from '../store'
-import type { Task } from './tasks'
+import { isAgent, type Task } from './tasks'
 
 export interface Line {
   /** The card's or record's id; for a setting, its path. */
@@ -176,6 +176,31 @@ export function undoOf(line: Line, state: Pick<State, 'doc' | 'runs' | 'openRequ
   if (line.came === 'new' && (line.made || (wasEmpty && !!readImage(state.doc.nodes[line.id])?.results.length))) return 'delete'
   // Only what was done since the project was opened is in the undo history.
   return line.entries.some(({ steps }) => steps?.length) ? true : { why: '项目关闭过，不能再撤销' }
+}
+
+/**
+ * What people did to `cards` and their lines, by the project's entries `all`, as far as it was not undone: which cards,
+ * in which entries, and whether it is `unsure` that these are all, as an entry leaves out what is over its most. Where a
+ * card lies is no work on it.
+ */
+export function workOn(cards: readonly string[], all: readonly ActivityView[], { edges }: State['doc']) {
+  const works = all.filter((e) => !isAgent(e) && (e.kind === 'edit' || e.kind === 'run') && !e.undone)
+  // Moves are the first to be left out (`atMost`): an entry that holds one has all else.
+  const cut = works.filter(({ more, changes = [] }) => more && !changes.some(({ field }) => field === 'position'))
+  const found = cards.map((id) => {
+    const lines = Object.values(edges).filter((edge) => edge.from.node === id || edge.to.node === id)
+    const isOf = ({ node, field, line }: ActivityChange) =>
+      line === undefined ? node === id && field !== 'position' && field !== 'card' : lines.some((edge) => edge.id === line)
+    const entries = works.filter(({ changes = [] }) => changes.some(isOf))
+    // An entry names the card that a line leads to, not the one it comes from.
+    const near = new Set([id, ...lines.map((edge) => edge.to.node)])
+    return { id, entries, maybe: entries.length ? [] : cut.filter(({ targets = [] }) => targets.some((target) => near.has(target.id))) }
+  })
+  return {
+    ids: found.flatMap(({ id, entries }) => (entries.length ? [id] : [])),
+    unsure: found.some(({ maybe }) => maybe.length > 0),
+    entries: found.flatMap(({ entries, maybe }) => [...entries, ...maybe]),
+  }
 }
 
 export const hasFailed = ({ run }: Line): boolean => run?.outcome === 'failed' && run.reason !== CANCELLED

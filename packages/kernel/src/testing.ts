@@ -18,7 +18,7 @@ import { type Classified, classifyFile, familyOrder } from './classify'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
 export { readHeader } from './modelHeader'
-export { changesOf } from './activityChanges'
+export { atMost, changesOf } from './activityChanges'
 export { modelOffers } from './plugin-host/offers'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 

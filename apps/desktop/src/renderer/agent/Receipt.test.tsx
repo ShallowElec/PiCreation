@@ -193,22 +193,46 @@ it('has one place in the bar for an agent that ended one task and is at the next
 const NONE = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }
 const own = (more: Partial<AgentAtWork> = {}) => codex({ id: 't1', actor: 'agent:a', name: 'Agent', ...more })
 
-// The kernel names a stopped turn for two minutes more.
-it.each([
-  ['gives its place to its result', [own({ stopped: NONE })], ['任务结果：Agent 已停止']],
-  ['stays while something of it may still be charged', [own({ stopped: { ...NONE, submitted: 1 } })], []],
-  ['does not give it to the 停止 of another', [own({ stopped: NONE }), codex()], []],
-])('the built-in agent stopped under a pointer that stays %s', async (_, agents, shown) => {
+/** Has the pointer stay where it pressed 停止 of the built-in agent, whose turn the kernel names for a while yet as `was`. */
+async function stoppedUnderPointer(was: Partial<AgentAtWork['stopped']> = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   const view = await ended([], { outcome: 'declined', reason: '已停止' })
   await view.settle(() => view.store.set({ agents: [own()] }))
   await view.fire('pointerover', 'at-work')
   await view.click('停止「Agent」')
-  await view.settle(() => view.store.set({ agents }))
-  await view.settle(() => void vi.advanceTimersByTime(1000))
-  expect(marks(view)).toEqual(shown)
-  expect(view.said().filter((name) => name.startsWith('停止'))).toEqual([])
+  const stopped = own({ stopped: { ...NONE, ...was } })
+  await view.settle(() => view.store.set({ agents: [stopped] }))
+  return {
+    ...view,
+    pass: (ms: number) => view.settle(() => void vi.advanceTimersByTime(ms)),
+    /** Another agent begins. */
+    begins: () => view.settle(() => view.store.set({ agents: [codex(), stopped] })),
+    stops: () => view.said().filter((name) => name.startsWith('停止')),
+  }
+}
+
+it.each([
+  ['its result once that is there', {}, 1000, ['任务结果：Agent 已停止'], '已停止'],
+  ['the notice while something of it may still be charged', { submitted: 1 }, 1200, [], '1 个已提交给平台、可能仍会计费'],
+  ['that it is over where another begins at once', {}, 400, [], '已结束'],
+  ['its result where another begins later', {}, 1200, ['任务结果：Agent 已停止'], '已停止'],
+])('under a pointer that rests where it stopped the built-in agent stays %s, and no 停止 of another', async (_, was, ms, shown, words) => {
+  const view = await stoppedUnderPointer(was)
+  await view.pass(ms)
+  await view.begins()
+  await view.pass(5000)
+  expect([marks(view), view.stops()]).toEqual([shown, []])
+  expect(view.text()).toContain(words)
+})
+
+it('gives the bar to the agent that began meanwhile once the pointer left the result', async () => {
+  const view = await stoppedUnderPointer()
+  await view.pass(1000)
+  await view.begins()
+  await view.fire('pointerout', 'at-work')
+  await view.pass(1000)
+  expect([marks(view), view.stops()]).toEqual([[], ['停止「Codex」']])
 })
 
 it('does not open again once it was closed, whatever came and went in the bar since', async () => {
@@ -261,6 +285,17 @@ it('says what the model itself cost, which no line of it does', async () => {
   const usd = (amount: number) => [{ amount, currency: 'USD' }]
   const view = await ended([{ ...picture, cost: usd(0.6) }], {}, {}, undefined, { t1: usd(0.63) })
   expect(view.text()).toMatch(/花费\S*0\.63其中模型费用\S*0\.03/)
+})
+
+it.each([
+  ['beside what was spent', [{ amount: 0.6, currency: 'USD' }], /花费\S*0\.60 1 个已计费/],
+  ['where the price is not known', [], /花费 1 个已计费/],
+])('says in 花费 that a stop came too late for a picture, %s', async (_, cost, words) => {
+  const stopped = { ...NONE, charged: 1 }
+  const stop = entry('stop', { kind: 'agent', actor: 'user', title: '停止「Agent」', stopped })
+  const view = await ended([{ ...picture, cost }, stop], { outcome: 'declined', reason: '已停止' })
+  await view.click('任务结果：Agent 已停止')
+  expect(view.text()).toMatch(words)
 })
 
 it('每一步 leads to the task in 活动', async () => {

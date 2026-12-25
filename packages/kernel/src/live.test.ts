@@ -425,6 +425,13 @@ it('counts nothing that is made or charged on the same card for someone else, or
   expect([...activity.values()][0]).toMatchObject({ stopped: { cancelled: 1, charged: 0, kept: 0 } })
 })
 
+it('has the entry of a stop say which task of the agent it was of, for its result to tell what was charged', async () => {
+  const { live, call, activity } = project()
+  call('1', '开始生成', [], { ...codex, turn: 't1' }).over()
+  await live.stop('external:codex', person)
+  expect([...activity.values()]).toMatchObject([{ kind: 'agent', turn: 't1' }])
+})
+
 it('has the activity say who stopped an agent and let it go on, with what the stop came to as that changes', async () => {
   const { live, call, runs, paid, activity } = project()
   runs.push({ node: 'a', state: 'running', origin: codex })

@@ -141,6 +141,8 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   // Under the pointer and the keyboard's focus it stays the same agent, though it left meanwhile, so that no other's
   // 停止 comes to where one was about to be pressed.
   const [held, setHeld] = useState<AgentAtWork>()
+  /** The result under the pointer, by its id, which stays there too, whoever begins meanwhile. */
+  const [kept, setKept] = useState<string>()
   const holding = useRef({ pointer: false, focus: false })
   const letGo = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(letGo.current), [])
@@ -156,7 +158,11 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   const stops = !!first && !gone && first.silent === undefined && !(first.stopped && first.actor.startsWith('agent:'))
   const letGoSoon = () => {
     clearTimeout(letGo.current)
-    if (!holding.current.pointer && !holding.current.focus) letGo.current = setTimeout(setHeld, HOLD_MS, undefined)
+    if (holding.current.pointer || holding.current.focus) return
+    letGo.current = setTimeout(() => {
+      setHeld(undefined)
+      setKept(undefined)
+    }, HOLD_MS)
   }
   useEffect(() => {
     if (stops) return
@@ -164,24 +170,30 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
     holding.current.focus = false
     letGoSoon()
   }, [stops])
-  const alone = agents.every((a) => a.id === held?.id)
+  // Under a pointer that rests where it pressed 停止, how that ended may show, but never the 停止 of another.
+  const alone = gone && agents.length === 0
+  const outcome = alone ? ended.find(({ end }) => end.actor === held.actor)?.end.id : undefined
   useEffect(() => {
-    // Under a pointer that rests where it pressed 停止, how that ended may show, but never the 停止 of another.
-    if (stops || !alone || pressed.current === undefined) return
-    holding.current.pointer = false
-    letGoSoon()
-  }, [stops, alone])
+    if (outcome === undefined || pressed.current === undefined) return
+    const timer = setTimeout(() => {
+      setHeld(undefined)
+      setKept(holding.current.pointer ? outcome : undefined)
+    }, HOLD_MS)
+    return () => clearTimeout(timer)
+  }, [outcome])
   const list = (close: () => void) => <AgentList store={store} agents={agents} ended={ended} stoppedAt={stoppedAt} close={close} />
   // How a task ended is news, which one that only sat there since is not.
-  if (ended[0] && !held && (!first || first.silent !== undefined || (first.stopped && !first.stopped.wants)))
-    return <EndedPill store={store} result={ended[0]} others={agents.length + ended.length - 1} list={list} />
-  if (!first) return null
+  const isNews = !held && (!first || first.silent !== undefined || (first.stopped && !first.stopped.wants))
+  const result = results.find(({ end }) => end.id === kept) ?? (isNews ? ended[0] : undefined)
+  if (!result && !first) return null
   const hold = (by: 'pointer' | 'focus') => {
     clearTimeout(letGo.current)
     holding.current[by] = true
     pressed.current = undefined
-    setHeld(first)
+    if (result) setKept(result.end.id)
+    else setHeld(first)
   }
+  // One element for both, so that it hears the pointer leave though what is in it changed under it.
   return (
     <span
       className="at-work"
@@ -192,36 +204,49 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
       }}
       onFocus={() => {
         // That of a press stays on the button once the pointer is gone, and would hold it for good.
-        if (!holding.current.pointer) hold('focus')
+        if (!result && !holding.current.pointer) hold('focus')
       }}
       onBlur={() => {
         holding.current.focus = false
         letGoSoon()
       }}
     >
-      <MenuButton
-        look="home-nav-btn at-work-button"
-        label={`Agent：${agentName(first)}`}
-        tip={false}
-        description={gone ? doing : doingText(first)}
-        menuClass="flyout at-work-list"
-        align="window"
-        menu={list}
-      >
-        <Who agent={first} />
-        {elsewhere !== undefined && <span className="at-work-doing">「{elsewhere}」</span>}
-        {following === first.id && <Chip tone="info">跟随中</Chip>}
-        {!gone && first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
-        {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
-        {!gone && first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
-        {(gone || first.waiting === undefined) && doing && (
-          <span className={gone || first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
-        )}
-        {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
-        {agents.length + ended.length > 1 && <CountBadge count={agents.length + ended.length} />}
-        <icon.ChevronDown />
-      </MenuButton>
-      {stops && <Stop store={store} agent={first} stoppedAt={stoppedAt} onPress={(stopped) => (pressed.current = stopped)} />}
+      {result ? (
+        <EndedPill
+          store={store}
+          result={result}
+          others={agents.length + ended.filter(({ end }) => end.id !== result.end.id).length}
+          list={list}
+        />
+      ) : (
+        first && (
+          <>
+            <MenuButton
+              look="home-nav-btn at-work-button"
+              label={`Agent：${agentName(first)}`}
+              tip={false}
+              description={gone ? doing : doingText(first)}
+              menuClass="flyout at-work-list"
+              align="window"
+              menu={list}
+            >
+              <Who agent={first} />
+              {elsewhere !== undefined && <span className="at-work-doing">「{elsewhere}」</span>}
+              {following === first.id && <Chip tone="info">跟随中</Chip>}
+              {!gone && first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
+              {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
+              {!gone && first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
+              {(gone || first.waiting === undefined) && doing && (
+                <span className={gone || first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
+              )}
+              {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
+              {agents.length + ended.length > 1 && <CountBadge count={agents.length + ended.length} />}
+              <icon.ChevronDown />
+            </MenuButton>
+            {stops && <Stop store={store} agent={first} stoppedAt={stoppedAt} onPress={(stopped) => (pressed.current = stopped)} />}
+          </>
+        )
+      )}
     </span>
   )
 }
@@ -243,7 +268,7 @@ function EndedPill({
   const open = useStore(store, (s) => s.result === end.id && hasSheet(s))
   const name = end.name ?? 'Agent'
   return (
-    <span className="at-work">
+    <>
       <PanelButton
         side="right"
         open={open}
@@ -266,7 +291,7 @@ function EndedPill({
           <icon.ChevronDown />
         </MenuButton>
       )}
-    </span>
+    </>
   )
 }
 

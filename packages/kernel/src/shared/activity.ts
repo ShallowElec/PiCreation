@@ -81,7 +81,7 @@ export interface ActivityEntry {
   /** The agent's name, or the person's on a server, as it was then. */
   name?: string
   account?: string
-  /** The agent's turn or task, and what that is called. */
+  /** The agent's turn or task, for an `agent` entry that of the agent it is about, and what that is called. */
   turn?: string
   task?: string
   /** What was done, in words for the person. */

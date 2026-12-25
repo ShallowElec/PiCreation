@@ -65,6 +65,12 @@ it('counts what a call’s runs cost once, not with the call again', () => {
   ])
 })
 
+it('counts for a person who stopped an agent what they spent, not what its turn did', () => {
+  const usd = (amount: number) => [{ amount, currency: 'USD' }]
+  const stop = entry(1, { kind: 'agent', actor: 'user', turn: 't', title: '停止「Codex」' })
+  expect(costOf([entry(0, { kind: 'run', actor: 'user', cost: usd(0.08) }), stop], { t: usd(1.5) })).toEqual(usd(0.08))
+})
+
 describe('stepOf', () => {
   const at = (id: number, rev: number) => ({ ...change, steps: [{ id, rev }] })
   it.each<[string, ActivityView[], ActivityView[], number | undefined]>([
