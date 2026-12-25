@@ -15,6 +15,8 @@ export const questionLineSchema = z.object({
   why: z.string().optional(),
   /** The names of the cards it does it to. */
   objects: z.array(z.string()),
+  /** What it gives it, field by field: of a change, the field and its new value, cut short. */
+  gives: z.array(z.object({ title: z.string(), value: z.string() })),
   /** What the kernel found of it, such as what it downloads first. */
   facts: z.array(z.string()),
   /** Neither undo nor the trash brings back what it does. */

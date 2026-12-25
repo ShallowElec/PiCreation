@@ -10,11 +10,13 @@ import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { askerOf, cardState, digestOf, modesThat, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
+import { withoutSecrets } from '../activityChanges'
 import { actsOf, judge, type Act, type Quoted } from './acts'
+import { givenBy } from './asked'
 import { PAST_BUDGET } from './consent'
 import type { Handles } from './handles'
 import { cardsAsked, readFacts } from './questions'
-import type { Audience, PlanLine, ToolContext, ToolDef, ToolResult } from './registry'
+import type { Audience, JsonSchema, PlanLine, ToolContext, ToolDef, ToolResult } from './registry'
 
 /** How a line names what an earlier one makes. */
 const REF = /^\$([1-9]\d*)$/
@@ -28,6 +30,7 @@ interface Parts {
   audience: Audience
   asks: Pick<Question, 'agent' | 'task'>
   check(tool: string, args: unknown, handles: Pick<Handles, 'id'>): { def: ToolDef; args: unknown }
+  marked(def: ToolDef): JsonSchema
   quote(request: Quoted): Promise<Need | null>
   /** The agent may spend without asking, up to an allowance. */
   allowed: boolean
@@ -85,7 +88,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
 }
 
 async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: number, parts: Parts): Promise<Read | null> {
-  const { ctx, mode, outside, check, quote, allowed } = parts
+  const { ctx, mode, outside, check, marked, quote, allowed } = parts
   if (tool === 'propose_plan') throw new KernelError('invalid', 'a plan has no plan in it.')
   const { def, args } = check(tool, given, {
     id: (kind, value, at) => {
@@ -133,12 +136,13 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       nth,
       ...(why === undefined ? {} : { why }),
       objects: Object.values(cards).map(({ name }) => name),
+      gives: givenBy(marked(def), args, document, def.words?.(ctx)),
       facts: [...new Set(facts)],
       irreversible: acts.some((act) => act.irreversible) || cost.length > 0 || unpriced.length > 0,
       ...(cost.length ? { cost } : {}),
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
       call: '',
-      digest: digestOf(tool, args),
+      digest: digestOf(tool, withoutSecrets(marked(def), args)),
       cards,
       planned: loose ? 'loose' : 'asIs',
       terms: [...new Set([...acts.flatMap((act) => [...act.risks, ...act.facts]), ...platforms, ...(past ? [PAST_BUDGET] : [])])],

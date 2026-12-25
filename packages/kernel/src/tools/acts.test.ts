@@ -12,7 +12,11 @@ it.each<[string, Act, Risk[]]>([
     { does: 'downloadModel', known: [formats(['a.safetensors', 'b.gguf']), { not: ['overwrite'] }] },
     [],
   ],
-  ['a download with a pickled file in it', { does: 'downloadModel', known: [formats(['a.safetensors', 'b.PTH'])] }, ['code', 'overwrite']],
+  ...['b.PTH', 'b.pt2', 'b.skops', 'b.pkl.zip', 'b', 'a.safetensors.exe'].map((name): [string, Act, Risk[]] => [
+    `a download with ${name} in it, which is not known to be data`,
+    { does: 'downloadModel', known: [formats(['a.safetensors', name])] },
+    ['code', 'overwrite'],
+  ]),
   ['a model moved to a machine that is not billed by the time', { does: 'runOn', known: [billing(undefined)] }, []],
   ['a model moved to one that is', { does: 'runOn', known: [billing('机房')] }, ['money']],
   ['a setting that changes nothing outside', { does: 'savePreferences', args: [{ wheel: 'pan' }] }, []],

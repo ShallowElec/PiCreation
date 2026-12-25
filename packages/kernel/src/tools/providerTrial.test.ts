@@ -94,6 +94,8 @@ async function setup(
   taken = { plugins: [] as string[], backends: [] as string[] },
   more: Record<string, unknown> = {},
   generated?: { dir: string; version: string },
+  mode: AgentMode = 'auto',
+  credentials: Record<string, unknown> = { apiKey: { type: 'secret', title: 'API 密钥' } },
 ) {
   const sent: Sent[] = []
   const fetcher: typeof fetch = async (input, init) => {
@@ -149,7 +151,7 @@ async function setup(
   const drafted = await docs.draftProvider.run(
     docs.draftProvider.input.parse({
       definition: definition(models, more),
-      credentials: { apiKey: { type: 'secret', title: 'API 密钥' } },
+      credentials,
       hosts: ['cdn.pix.example'],
       docsUrl: 'https://docs.pix.example/api',
     }),
@@ -158,7 +160,15 @@ async function setup(
   expect(drafted.isError).toBeUndefined()
   const project = await Project.open(join(dir, 'project'), 'p', '0.1.0')
   const actor = 'agent:builtin' as const
-  const ctx = { actor, signal: new AbortController().signal, client: 'tab-1', handles, progress: () => undefined, session: { project } }
+  const ctx = {
+    actor,
+    signal: new AbortController().signal,
+    client: 'tab-1',
+    handles,
+    mode,
+    progress: () => undefined,
+    session: { project },
+  }
   const id = handles.id('d', 'd1', 'draft')
   const trial = (cap?: unknown) => tools.trialProvider.run(tools.trialProvider.input.parse({ draft: id, ...(cap ? { cap } : {}) }), ctx)
   const { proposeProviderInstall } = tools
@@ -343,6 +353,17 @@ describe('trial_provider', () => {
 })
 
 describe('propose_provider_install', () => {
+  it.each<[AgentMode, boolean, number]>([
+    ['auto', true, 1],
+    ['bypass', true, 0],
+    ['bypass', false, 1],
+  ])('in %s, asks before a trial whose key may be left out (%s) %i times', async (mode, optional, times) => {
+    const key = { apiKey: { type: 'secret', title: 'API 密钥', optional } }
+    const { trial, questions } = await setup(undefined, answers(), undefined, undefined, {}, undefined, mode, key)
+    await trial()
+    expect(questions).toHaveLength(times)
+  })
+
   it('installs only a draft whose trial worked', async () => {
     const { asks, install, installed } = await setup()
     await expect(asks()).rejects.toThrow('trial_provider first')

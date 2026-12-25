@@ -25,7 +25,7 @@ import { createProvider, NotAllowed } from '@picreation/provider-kit'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { masked } from '../masked'
-import { plain } from '../plain'
+import { nameIn, plain } from '../plain'
 import type { Net } from '../net/service'
 import type { Project } from '../project'
 import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
@@ -37,6 +37,7 @@ import { KernelError } from '../shared/rpc'
 import { withoutPaths } from '../withoutPaths'
 import { origin } from '../spend'
 import type { Act } from './acts'
+import { asked } from './asked'
 import { handle } from './handles'
 import { downscale } from './picture'
 import type { Drafts, ProviderDraft } from './provider'
@@ -208,7 +209,7 @@ function credentialFields({ credentials }: ProviderDraft): Record<string, AskFie
  * it sends them, at what price. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
  */
 function about(draft: ProviderDraft, name: string, backend: Backend): { does: string; costs: string } {
-  const keys = Object.values(draft.credentials).map((c) => plain(c.title, 40))
+  const keys = Object.values(draft.credentials).map((c) => nameIn(c.title))
   const per = { run: '每次', second: '每秒', megapixel: '每百万像素' } as const
   const prices = backend.catalog().models.flatMap((m) => m.prices ?? [])
   const ranges = (Object.keys(per) as (keyof typeof per)[]).flatMap((unit) => {
@@ -278,7 +279,7 @@ async function writePlugin(dir: string, id: string, name: string, draft: Provide
   await writeFile(join(dir, 'host', 'index.mjs'), HOST_CODE)
 }
 
-type TrialContext = Pick<ToolContext, 'actor' | 'signal' | 'client' | 'handles' | 'progress'> & {
+type TrialContext = Pick<ToolContext, 'actor' | 'signal' | 'client' | 'handles' | 'progress' | 'mode'> & {
   session: { project: Pick<Project, 'putFile'> }
 }
 
@@ -320,9 +321,9 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     // It asks by itself, as the person enters the key there.
     acts: () => [],
     input: z.object({
-      draft: handle('d'),
+      draft: asked('', handle('d')),
       cap: z
-        .object({ amount: z.number().positive(), currency: z.string().min(1) })
+        .object({ amount: asked('最多花费', z.number().positive()), currency: asked('货币', z.string().min(1)) })
         .optional()
         .describe('The most the trial may cost, which the person can change; 0.10 USD when left out'),
     }),
@@ -346,39 +347,44 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
         )
       const what = `${model}，${request.width}×${request.height}${request.duration ? `，${request.duration} 秒` : ''}，1 个`
       const asker = origin(ctx.actor, undefined).label
-      const answer = await ask(
-        {
-          title: `${asker} 想试用平台「${definition.id}」一次`,
-          message: cost
-            ? `用最便宜的请求试一次：${what}，预计 ${money(cost)}，由你的账户付费。`
-            : `平台没有公布这个请求的价格，试一次的花费不知道：${what}。`,
-          details: [
-            { type: 'link', url: draft.docsUrl, label: '平台文档' },
-            { type: 'text', text: `只会访问：${draft.hosts.join('、')}` },
-          ],
-          fields: {
-            ...credentialFields(draft),
-            ...(cost
-              ? {
-                  cap: {
-                    type: 'number' as const,
-                    title: `试用花费上限（${cost.currency}）`,
-                    description: '预计花费超过上限时不发请求',
-                    min: 0,
-                    default: cap.amount,
-                  },
-                }
-              : {}),
-          },
-          accept: cost ? '试用一次' : '无报价，仍试一次',
-          // Money spent cannot be taken back, so no key press says yes.
-          danger: true,
-          origin: { kind: 'provider', label: asker },
-          scope: 'admin',
-          ...(ctx.client === undefined ? {} : { client: ctx.client }),
-        },
-        ctx.signal,
-      )
+      const keys = credentialFields(draft)
+      // In 全部放行 only the key is asked for, which nobody else has; the cap of the call bounds what it costs.
+      const unasked = ctx.mode === 'bypass' && !Object.keys(keys).length
+      const answer: AskAnswer = unasked
+        ? { action: 'accept', values: {} }
+        : await ask(
+            {
+              title: `${asker} 想试用平台「${definition.id}」一次`,
+              message: cost
+                ? `用最便宜的请求试一次：${what}，预计 ${money(cost)}，由你的账户付费。`
+                : `平台没有公布这个请求的价格，试一次的花费不知道：${what}。`,
+              details: [
+                { type: 'link', url: draft.docsUrl, label: '平台文档' },
+                { type: 'text', text: `只会访问：${draft.hosts.join('、')}` },
+              ],
+              fields: {
+                ...keys,
+                ...(cost
+                  ? {
+                      cap: {
+                        type: 'number' as const,
+                        title: `试用花费上限（${cost.currency}）`,
+                        description: '预计花费超过上限时不发请求',
+                        min: 0,
+                        default: cap.amount,
+                      },
+                    }
+                  : {}),
+              },
+              accept: cost ? '试用一次' : '无报价，仍试一次',
+              // Money spent cannot be taken back, so no key press says yes.
+              danger: true,
+              origin: { kind: 'provider', label: asker },
+              scope: 'admin',
+              ...(ctx.client === undefined ? {} : { client: ctx.client }),
+            },
+            ctx.signal,
+          )
       if (answer.action === 'unavailable')
         return failed('Nothing was sent: the person enters the key in PiCreation, which is not open. Ask them to open it, then try again.')
       if (answer.action !== 'accept') return failed(`Nothing was sent: the person did not approve the trial (${answer.action}).`)
@@ -443,7 +449,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
   async function proposal({ draft: id, name: given, update = false }: ProposeArgs) {
     const refuse = (text: string) => new KernelError('refused', text)
     // The agent words the name, and what the person is told is the only gate, so no character of it may reorder or split a line.
-    const name = plain(given, 40)
+    const name = nameIn(given)
     if (!name) throw refuse("Give the platform's name in printable characters.")
     const draft = draftOf(id)
     const credentials = tried.get(draft)
@@ -495,9 +501,9 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       return [{ does: { title: PROPOSE_PROVIDER_TITLE, undo: 'none', risks: ['code', 'rights'] }, known: [{ facts }] }]
     },
     input: z.object({
-      draft: handle('d'),
-      name: z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI"),
-      update: z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft'),
+      draft: asked('', handle('d')),
+      name: asked('', z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI")),
+      update: asked('', z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft')),
     }),
     async run(args: ProposeArgs, ctx: Pick<ToolContext, 'account'>): Promise<ToolResult> {
       const { name, draft, credentials, plugin, version, changes } = await proposal(args)

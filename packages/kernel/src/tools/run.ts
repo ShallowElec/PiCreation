@@ -14,6 +14,7 @@ import { KernelError } from '../shared/rpc'
 import { costSchema, resultsOf, staleSteps } from '../shared/steps'
 import { type SpendGate } from '../spend'
 import { installs } from './acts'
+import { asked } from './asked'
 import { handle } from './handles'
 import { downscale } from './picture'
 import { costText, excerpt, PAUSED, plural } from './read'
@@ -237,8 +238,8 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       'only when your reply depends on the results.',
     effect: 'run',
     input: z.object({
-      items: z.array(handle('p')).min(1).max(MAX_ITEMS),
-      what: z.enum(['generate', 'steps']).default('generate'),
+      items: asked('', z.array(handle('p')).min(1).max(MAX_ITEMS)),
+      what: asked('运行', z.enum(['generate', 'steps']).default('generate'), { words: { generate: '生成', steps: '编辑步骤' } }),
     }),
     source: 'builtin',
     does: ['run', 'runSteps'],
@@ -270,7 +271,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       'its platform still has, which gives a run handle, or asks the platform how it stands and fetches what it made. ' +
       'It never orders anything.',
     effect: 'run',
-    input: z.object({ picture: handle('p') }),
+    input: z.object({ picture: asked('', handle('p')) }),
     source: 'builtin',
     does: ['reconnect', 'checkRequest'],
     targets: ({ picture }) => [picture],

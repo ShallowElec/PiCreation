@@ -9,6 +9,7 @@ import {
   initialDrafts,
   joinAsk,
   keyAnswer,
+  pageAsks,
   safeChoice,
   safeLink,
   secondsLeft,
@@ -32,32 +33,31 @@ it.each([
   ['yes', { action: 'accept', values: {} }, true],
   ['no', { action: 'decline' }, false],
 ] as const)('says %s to each line of an agent’s question that is shown', async (_, reply, yes) => {
-  const line = { objects: ['灯塔'], facts: ['「灯塔」是 小红 做的'], irreversible: true }
+  const line = { objects: ['灯塔'], gives: [], facts: ['「灯塔」是 小红 做的'], irreversible: true }
   const lines = [
     { ...line, id: 'l1', title: '删除图片' },
     { ...line, id: 'l2', title: '移动', facts: [] },
   ]
   const shown = agentAsk({ id: 'question:1', at: 1, agent: 'Codex', task: '换成夜景', account: 'local', lines })
-  expect([shown.title, shown.message, shown.details]).toEqual([
-    'Codex想删除图片、移动',
-    '换成夜景',
-    ['「灯塔」', '「灯塔」是 小红 做的', '「灯塔」'].map((text) => ({ type: 'text', text })),
-  ])
+  // What the agent says stands apart from the app's own message.
+  expect([shown.title, shown.message, shown.says]).toEqual(['Codex想删除图片、移动', undefined, '换成夜景'])
   const sent = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined)
   await sendAnswer(shown, reply)
   expect(sent).toHaveBeenCalledExactlyOnceWith('question:1', { l1: yes, l2: yes })
 })
 
-it('shows an agent’s plan by what it says it does, line by line in its order', () => {
-  const line = { id: 'l1', objects: ['灯塔'], facts: ['预计花费 ¥0.25。'], irreversible: true }
-  const lines = [
-    { ...line, nth: 1, title: '生成', why: '换成夜景' },
-    { ...line, id: 'l2', nth: 3, title: '删除图片', facts: [] },
-  ]
-  const shown = agentAsk({ id: 'question:1', at: 1, agent: 'Codex', task: '夜景', summary: '重画灯塔', account: 'local', lines })
-  expect(shown.message).toBe('重画灯塔')
-  const texts = ['1. 生成：换成夜景', '「灯塔」', '预计花费 ¥0.25。', '3. 删除图片', '「灯塔」']
-  expect(shown.details).toEqual(texts.map((text) => ({ type: 'text', text })))
+it('leaves out the lines this tab answered before the list drops them, and a question with none left', () => {
+  const line = { title: '移动', objects: [], gives: [], facts: [], irreversible: false }
+  const question = (id: string, lines: string[]) => ({
+    id,
+    at: 1,
+    agent: 'Codex',
+    account: 'local',
+    lines: lines.map((l) => ({ ...line, id: l })),
+  })
+  const questions = [question('question:1', ['l1', 'l2']), question('question:2', ['l3'])]
+  const shown = pageAsks({ asks: [], questions, joins: [] }, new Set(['l1', 'l3']))
+  expect(shown.map(({ id, rows }) => [id, rows?.map((row) => row.id)])).toEqual([['question:1', ['l2']]])
 })
 
 describe('visibleAsks', () => {

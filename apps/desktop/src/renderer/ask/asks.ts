@@ -6,7 +6,7 @@
 import type { AskField, AskReply, AskValues, PendingAsk } from '@picreation/kernel/shared/ask'
 import { validateAnswer } from '@picreation/kernel/shared/ask'
 import type { DeviceKind, JoinInfo } from '@picreation/kernel/shared/gateway'
-import type { AgentQuestion } from '@picreation/kernel/shared/question'
+import type { AgentQuestion, QuestionLine } from '@picreation/kernel/shared/question'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
 import type { State } from '../store'
@@ -57,23 +57,22 @@ export const joinAsk = (join: JoinInfo): PendingAsk => ({
 })
 
 export interface PageAsk extends PendingAsk {
-  /** The lines of an agent's question an answer is for, by their ids: those shown, as one that came since was not read. */
-  lines?: string[]
+  /** The lines of an agent's question, which an answer names: those shown alone, as one that came since was not read. */
+  rows?: QuestionLine[]
+  /** What the agent says it does it for, which is its own word and none of the app's. */
+  says?: string
 }
 
-/** What an agent waits for the person to decide, as a question whose answer is for all of its lines. */
+/** What an agent wants, by the lines of its question that are shown. */
+export const wants = (agent: string, lines: readonly QuestionLine[]) =>
+  `${agent}想${[...new Set(lines.map((line) => line.title))].join('、')}`
+
+/** What an agent waits for the person to decide, as a question whose answer is for the lines of it that are shown. */
 export const agentAsk = ({ id, at, agent, task, summary, node, lines }: AgentQuestion): PageAsk => ({
   id,
-  lines: lines.map((line) => line.id),
-  title: `${agent}想${[...new Set(lines.map((line) => line.title))].join('、')}`,
-  ...((summary ?? task) === undefined ? {} : { message: summary ?? task }),
-  details: lines
-    .flatMap(({ nth, title, why, objects, facts }) => [
-      ...(nth === undefined ? [] : [`${nth}. ${title}${why === undefined ? '' : `：${why}`}`]),
-      ...objects.map((name) => `「${name}」`),
-      ...facts,
-    ])
-    .map((text) => ({ type: 'text' as const, text })),
+  rows: lines,
+  title: wants(agent, lines),
+  ...((summary ?? task) === undefined ? {} : { says: summary ?? task }),
   accept: '允许',
   decline: '不允许',
   danger: true,
@@ -83,16 +82,25 @@ export const agentAsk = ({ id, at, agent, task, summary, node, lines }: AgentQue
   expiresAt: Number.MAX_SAFE_INTEGER,
 })
 
-/** The questions waiting on the page: the kernel's, its agents', and on a server the joins of the person's account. */
-export const pageAsks = ({ asks, questions, joins }: Pick<State, 'asks' | 'questions' | 'joins'>): PageAsk[] => [
+/**
+ * The questions waiting on the page: the kernel's, its agents' without the lines `answered` here already, and on a server
+ * the joins of the person's account.
+ */
+export const pageAsks = (
+  { asks, questions, joins }: Pick<State, 'asks' | 'questions' | 'joins'>,
+  answered: ReadonlySet<string> = NONE,
+): PageAsk[] => [
   ...asks,
-  ...questions.map(agentAsk),
+  ...questions.flatMap((question) => {
+    const lines = question.lines.filter((line) => !answered.has(line.id))
+    return lines.length ? [agentAsk({ ...question, lines })] : []
+  }),
   ...joins.map(joinAsk),
 ]
 
 /** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
 export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
-  if (ask.lines) return api.answerQuestion(ask.id, Object.fromEntries(ask.lines.map((line) => [line, reply.action === 'accept'])))
+  if (ask.rows) return api.answerQuestion(ask.id, Object.fromEntries(ask.rows.map(({ id }) => [id, reply.action === 'accept'])))
   if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
   return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)

@@ -32,7 +32,9 @@ import type { Act } from './acts'
 import { write } from './edit'
 import { handle } from './handles'
 import { checkQuestion } from './questions'
-import { ToolRegistry } from './registry'
+import { ToolRegistry, type ToolDef } from './registry'
+import { asked } from './asked'
+import { builtinTools } from '../fixtures/builtinTools'
 
 const usd = (amount: number): Cost => ({ amount, currency: 'USD' })
 const unused = () => {
@@ -312,6 +314,82 @@ describe('Dispatcher', () => {
     }
     expect(wrong).toEqual([])
     expect(actions.length).toBeGreaterThan(200)
+  })
+
+  const risky = (does: readonly string[]) => actions.some(({ id, risks }) => does.includes(id) && risks.some((r) => ASKED.includes(r)))
+  it.each<[AgentMode, (tool: ToolDef) => boolean]>([
+    ['review', ({ does = [], effect }) => effect !== 'read' || risky(does)],
+    ['auto', ({ does = [] }) => risky(does)],
+    ['bypass', () => false],
+  ])('in %s, asks about every tool the app has that the table has it ask about, and no other', async (mode, asks) => {
+    const { registry, call, waited } = await setup('decline')
+    const wrong: string[] = []
+    const all = builtinTools()
+    const tools = [...new Set([...all.list('builtin'), ...all.list('mcp')])]
+    for (const def of tools) {
+      const { name, title, description, effect, does = [] } = def
+      const run = () => Promise.resolve({ text: 'done' })
+      registry.register({ name: `its_${name}`, title, description, effect, source: 'builtin', does, input: z.object({}), run })
+      waited.length = 0
+      const ran = !(await call(`its_${name}`, {}, { mode })).isError
+      if (waited.length !== Number(asks(def)) || ran === asks(def)) wrong.push(name)
+    }
+    expect(wrong).toEqual([])
+    expect(tools.length).toBeGreaterThan(20)
+  })
+
+  it('in 全部审核, asks about harmless changes of a task in one question, and about a deletion by itself', async () => {
+    const { registry, dispatcher } = await setup()
+    const codex = { actor: 'external:codex' as Actor, turn: 't1', signal: new AbortController().signal, progress: () => undefined }
+    const call = (name: string, args: object) => dispatcher.call(name, args, codex, { audience: 'mcp', tier: 'run', mode: 'review' })
+    registry.register({
+      ...{ name: 'write', title: '修改文本', description: '', effect: 'edit', source: 'builtin', does: ['node.setParams'] },
+      input: z.object({
+        words: asked('文字', z.string()),
+        word: z.string().meta({ writeOnly: true }).optional(),
+        passphrase: z.string().optional(),
+      }),
+      run: () => Promise.resolve({ text: 'written' }),
+    })
+    await call('look', {})
+    await call('write', { words: '夜景' })
+    await call('remove', { items: ['p1'] })
+    await call('write', { words: '长'.repeat(200), word: 'sesame', passphrase: 'mustard' })
+    const questions = session.questions!.pending().map(({ lines }) => lines.map((l) => [l.title, l.objects, l.gives, l.irreversible]))
+    expect(questions).toEqual([
+      [
+        ['修改文本', [], [{ title: '文字', value: '夜景' }], false],
+        [
+          '修改文本',
+          [],
+          [
+            { title: '文字', value: `${'长'.repeat(120)}…（共 200 字）` },
+            { title: 'word', value: '••••' },
+            { title: 'passphrase', value: '••••' },
+          ],
+          false,
+        ],
+      ],
+      [['删除图片', ['灯塔'], [{ title: 'items', value: '「灯塔」' }], true]],
+    ])
+  })
+
+  it('writes neither a secret of a call nor its hash down, so another secret is the same call', async () => {
+    const { registry, dispatcher } = await setup()
+    registry.register({
+      ...{ name: 'log_in', title: '登录', description: '', effect: 'edit', source: 'builtin', does: ['saveCredential'] },
+      input: z.object({ site: z.string(), key: z.string().meta({ writeOnly: true }) }),
+      run: () => Promise.resolve({ text: 'done' }),
+    })
+    const codex = { actor: 'external:codex' as Actor, signal: new AbortController().signal, progress: () => undefined }
+    for (const [site, key] of [
+      ['a.test', 'sesame'],
+      ['a.test', 'mustard'],
+      ['b.test', 'sesame'],
+    ])
+      await dispatcher.call('log_in', { site, key }, codex, { audience: 'mcp', tier: 'run' })
+    expect(session.questions!.pending()).toHaveLength(2)
+    expect(await readFile(join(dir, 'questions.json'), 'utf8')).not.toMatch(/sesame|mustard/)
   })
 
   it('asks in the name of the external agent, so of several the person knows which', async () => {

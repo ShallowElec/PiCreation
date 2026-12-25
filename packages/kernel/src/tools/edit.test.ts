@@ -492,6 +492,7 @@ describe('edit tools', () => {
       progress: () => undefined,
       session,
       handles,
+      mode: 'auto',
       grant: unused,
       missing: unused,
       spend: unused,

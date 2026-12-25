@@ -12,12 +12,13 @@ import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestio
 import { KernelError } from '../shared/rpc'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
+import { asked } from './asked'
 import type { ToolContext, ToolDef, ToolRegistry } from './registry'
 
 const id = z.string().min(1).max(256)
 const scene = z.string().trim().min(1).max(256)
 const anchor = z
-  .strictObject({ start: z.int().nonnegative(), end: z.int().nonnegative() })
+  .strictObject({ start: asked('', z.int().nonnegative()), end: asked('', z.int().nonnegative()) })
   .refine(({ start, end }) => end > start)
   .refine(({ start, end }) => end - start <= 6_000, '选择的剧本片段不能超过 6000 个字符')
 
@@ -287,14 +288,14 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       'Saves a proposal for review using the episode and the exact source range and text from read_story. To answer an assigned request include its requestId. Never applies shots or generates media.',
     effect: 'edit',
     input: z.strictObject({
-      requestId: id.optional(),
-      episodeId: id,
-      scene,
-      title: z.string(),
-      source: z.string(),
-      anchor,
-      shots: proposedShots,
-      notes: z.string(),
+      requestId: asked('', id.optional()),
+      episodeId: asked('', id),
+      scene: asked('场景', scene),
+      title: asked('标题', z.string()),
+      source: asked('剧本原文', z.string()),
+      anchor: asked('', anchor),
+      shots: asked('分镜', proposedShots, { count: '个镜头' }),
+      notes: asked('说明', z.string()),
     }),
     source: 'builtin',
     does: ['film.save'],

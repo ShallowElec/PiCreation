@@ -16,6 +16,7 @@ import { plain } from '../plain'
 import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { Act } from './acts'
+import { asked } from './asked'
 import { MAX_TEXT } from './dispatcher'
 import { htmlToText } from './docText'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
@@ -369,8 +370,8 @@ export function providerTools({ net, drafts }: ProviderToolsOptions) {
     },
     audience: ['builtin'],
     input: z.object({
-      url: z.url().describe('The address of the page'),
-      page: z.int().min(1).default(1).describe('Which part of the text, from 1'),
+      url: asked('网址', z.url().describe('The address of the page')),
+      page: asked('', z.int().min(1).default(1).describe('Which part of the text, from 1')),
     }),
     async run({ url, page }: { url: string; page: number }, ctx: ReadContext): Promise<ToolResult> {
       const got = (page > 1 && kept.get(url)) || (await read(url, ctx))

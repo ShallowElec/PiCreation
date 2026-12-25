@@ -39,6 +39,7 @@ import {
   type Offering,
   type Recipe,
   type Role,
+  roleName,
   type Socket,
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
@@ -66,6 +67,7 @@ import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import { othersPictures } from '../othersPictures'
 import type { Views } from '../views'
 import { billing, takesFrom, type Act } from './acts'
+import { asked, type Words } from './asked'
 import { handle } from './handles'
 import { JOINED, nodeHandle, shotNames } from './read'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
@@ -91,6 +93,27 @@ export interface EditToolsOptions {
   newId(): string
   /** The edit steps of the plugins turned on. */
   steps(): Contribution<'editSteps'>[]
+}
+
+const MEDIA_WORDS = { image: '图片', video: '视频', audio: '音频' }
+
+/** The names of the models and backends of `offering`, by their ids. */
+const offeringWords = (offering: Offering): Words => {
+  const backends = 'backends' in offering ? offering.backends : []
+  const named = backends.flatMap((b) => ('name' in b && typeof b.name === 'string' ? [{ id: b.id, name: b.name }] : []))
+  const names = new Map([...offering.models, ...named].map(({ id, name }) => [id, name]))
+  return (text) => names.get(text)
+}
+
+/** The names of the `kinds` of edit steps and of their settings, by their ids. */
+export function stepWords(kinds: readonly Contribution<'editSteps'>[]): Words {
+  const names = new Map(
+    kinds.flatMap((kind) => [
+      ...Object.entries(kind.data.settings).flatMap(([key, field]) => ('title' in field ? [[key, field.title] as const] : [])),
+      ...[kind.id, kindOf(kind)].map((id) => [id, kind.data.name] as const),
+    ]),
+  )
+  return (text) => names.get(text)
 }
 
 const picture = handle('p')
@@ -181,13 +204,17 @@ const describe = (r: Recipe) =>
   [r.model, `${r.width}×${r.height}`, ...(r.output === 'video' ? [`${r.duration} s`] : []), `${r.count} per run`].join(', ')
 
 /** Where the models of the pictures run from now on, kept for each model as the person's 运行于 is. */
-const runsOnField = z
-  .string()
-  .min(1)
-  .optional()
-  .describe(
-    'A backend id from find_models to run the model on. A model several backends offer runs nowhere until one is chosen; the choice is kept for that model, for the person too.',
-  )
+const runsOnField = asked(
+  '运行于',
+  z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'A backend id from find_models to run the model on. A model several backends offer runs nowhere until one is chosen; the choice is kept for that model, for the person too.',
+    ),
+  { named: true },
+)
 
 /** `backend` offers `model`, or the call is refused before anything is written. */
 function offers(catalog: Offering, model: string, backend: string): void {
@@ -197,24 +224,28 @@ function offers(catalog: Offering, model: string, backend: string): void {
 
 /** The fields of a recipe a tool may set as they are; the description has its own patch. */
 const recipeFields = {
-  negative: z.string().optional().describe('What must not appear.'),
-  model: z.string().optional().describe('A model id from find_models.'),
-  output: z.enum(mediaKinds).optional().describe('What a run makes.'),
-  width: z.int().optional(),
-  height: z.int().optional(),
-  count: z.int().optional().describe('Pictures per run, 1–4.'),
-  seed: z.int().nullable().optional().describe('null draws a new seed for every run.'),
+  negative: asked('反向提示词', z.string().optional().describe('What must not appear.')),
+  model: asked('模型', z.string().optional().describe('A model id from find_models.'), { named: true }),
+  output: asked('类型', z.enum(mediaKinds).optional().describe('What a run makes.'), { words: MEDIA_WORDS }),
+  width: asked('宽度', z.int().optional()),
+  height: asked('高度', z.int().optional()),
+  count: asked('数量', z.int().optional().describe('Pictures per run, 1–4.')),
+  seed: asked('种子', z.int().nullable().optional().describe('null draws a new seed for every run.'), { words: { null: '每次随机' } }),
 }
 
 const ROLES =
   'reference: a picture to take style or content from; init: the picture to redraw; control: a picture whose layout to follow, by the depth read from it; first, last: the frames a video starts and ends on.'
-const lineRoles = z.enum(roles).describe(ROLES)
-const layoutField = z
-  .enum(['picture', 'map'])
-  .optional()
-  .describe(
-    "What a control line's picture is: a picture, such as a photo, whose depth is read first (a new line's way), or the depth map already.",
-  )
+const lineRoles = asked('用作', z.enum(roles).describe(ROLES), { words: roleName })
+const layoutField = asked(
+  '输入图片',
+  z
+    .enum(['picture', 'map'])
+    .optional()
+    .describe(
+      "What a control line's picture is: a picture, such as a photo, whose depth is read first (a new line's way), or the depth map already.",
+    ),
+  { words: { picture: '普通图片', map: '深度图' } },
+)
 /** Why a line of another role is refused with a `layout`. */
 const NO_LAYOUT = 'only control lines have a layout.'
 
@@ -222,28 +253,37 @@ const createInput = z.object({
   pictures: z
     .array(
       z.object({
-        prompt: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "What the picture shows. Left out, a variant keeps its original's, and a video that starts on a storyboard shot's picture follows the shot's words.",
-          ),
-        name: z
-          .string()
-          .optional()
-          .describe(
-            'Left out, a variant is named after its original and a video after the picture it starts on, all else after the prompt.',
-          ),
-        variantOf: picture
-          .optional()
-          .describe(
-            'Makes it another version of this picture, for the same storyboard shot. The prompt, recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
-          ),
+        prompt: asked(
+          '提示词',
+          z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              "What the picture shows. Left out, a variant keeps its original's, and a video that starts on a storyboard shot's picture follows the shot's words.",
+            ),
+        ),
+        name: asked(
+          '名称',
+          z
+            .string()
+            .optional()
+            .describe(
+              'Left out, a variant is named after its original and a video after the picture it starts on, all else after the prompt.',
+            ),
+        ),
+        variantOf: asked(
+          '变体，来自',
+          picture
+            .optional()
+            .describe(
+              'Makes it another version of this picture, for the same storyboard shot. The prompt, recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
+            ),
+        ),
         ...recipeFields,
         runsOn: runsOnField,
         inputs: z
-          .array(z.object({ from: picture, role: lineRoles, layout: layoutField }))
+          .array(z.object({ from: asked('输入', picture), role: lineRoles, layout: layoutField }))
           .optional()
           .describe(
             'Pictures that feed it, by line role. Of two in a role that takes one line (init, control, first, last), the later is kept. [] for none in a variant.',
@@ -252,17 +292,20 @@ const createInput = z.object({
     )
     .min(1)
     .max(8),
-  beside: pictures.optional().describe('Place the new pictures beside these; left out, in the middle of the page’s view.'),
+  beside: asked(
+    '放在旁边',
+    pictures.optional().describe('Place the new pictures beside these; left out, in the middle of the page’s view.'),
+  ),
 })
 
 const promptPatch = z.union([
-  z.object({ set: z.string() }),
-  z.object({ append: z.string() }),
-  z.object({ replace: z.object({ find: z.string().min(1), with: z.string() }) }),
+  z.object({ set: asked('提示词', z.string()) }),
+  z.object({ append: asked('提示词末尾加上', z.string()) }),
+  z.object({ replace: z.object({ find: asked('提示词里的', z.string().min(1)), with: asked('换成', z.string()) }) }),
 ])
 
 const editInput = z.object({
-  items: pictures,
+  items: asked('', pictures),
   prompt: promptPatch
     .optional()
     .describe(
@@ -270,17 +313,21 @@ const editInput = z.object({
     ),
   ...recipeFields,
   runsOn: runsOnField,
-  strength: z.number().optional().describe('How far a redraw may move from its init picture, 0–1.'),
+  strength: asked('重绘幅度', z.number().optional().describe('How far a redraw may move from its init picture, 0–1.')),
   fields: z
     .record(z.string(), z.json())
     .optional()
     .describe("Values for the fields of the picture's model's own, by id, as inspect_item lists them; a field left out keeps its value."),
-  settings: z
-    .union([z.literal('shot'), z.strictObject({ takeOff: z.array(z.string().min(1)).min(1) })])
-    .optional()
-    .describe(
-      'The people, places and the like that go along by the storyboard, as inspect_item lists them: takeOff leaves those of these names out of this picture alone, and "shot" follows its shot again.',
-    ),
+  settings: asked(
+    '带上的设定',
+    z
+      .union([z.literal('shot'), z.strictObject({ takeOff: asked('去掉的设定', z.array(z.string().min(1)).min(1)) })])
+      .optional()
+      .describe(
+        'The people, places and the like that go along by the storyboard, as inspect_item lists them: takeOff leaves those of these names out of this picture alone, and "shot" follows its shot again.',
+      ),
+    { words: { shot: '跟随镜头' } },
+  ),
 })
 
 type CastArgs = Pick<ImageParams, 'cast' | 'castOut'>
@@ -290,23 +337,31 @@ const connectInput = z.object({
     .array(
       z.union([
         z.object({
-          from: z.union([picture, text]),
-          to: picture,
-          role: z
-            .enum(sockets)
-            .describe(
-              `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
-            ),
-          strength: z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.'),
+          from: asked('从', z.union([picture, text])),
+          to: asked('连到', picture),
+          role: asked(
+            '用作',
+            z
+              .enum(sockets)
+              .describe(
+                `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
+              ),
+            { words: { ...roleName, prompt: '提示词' } },
+          ),
+          strength: asked('强度', z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.')),
           layout: layoutField,
-          join: z
-            .enum(TEXT_MODES)
-            .optional()
-            .describe(
-              "For a prompt line: the text's words go after the picture's own prompt (a new line's way), before it, or replace it. Where the text says {prompt}, the picture's own prompt goes there, whichever the join.",
-            ),
+          join: asked(
+            '和原提示词',
+            z
+              .enum(TEXT_MODES)
+              .optional()
+              .describe(
+                "For a prompt line: the text's words go after the picture's own prompt (a new line's way), before it, or replace it. Where the text says {prompt}, the picture's own prompt goes there, whichever the join.",
+              ),
+            { words: { after: '加在后面', before: '加在前面', replace: '替换' } },
+          ),
         }),
-        z.object({ from: z.union([picture, text]), to: picture, disconnect: z.literal(true) }),
+        z.object({ from: asked('从', z.union([picture, text])), to: asked('连到', picture), disconnect: asked('断开', z.literal(true)) }),
       ]),
     )
     .min(1),
@@ -317,18 +372,21 @@ const textsInput = z.object({
     .array(
       z.union([
         z.object({
-          create: z.string().describe('The words of a new text.'),
-          name: z.string().min(1).optional().describe('Left out, 提示词片段 and a number.'),
-          feeds: pictures
-            .optional()
-            .describe(
-              "Pictures whose prompt takes its words after their own from now on, by a line into their prompt port; a picture another text feeds takes this one in that one's place.",
-            ),
+          create: asked('新的提示词片段', z.string().describe('The words of a new text.')),
+          name: asked('名称', z.string().min(1).optional().describe('Left out, 提示词片段 and a number.')),
+          feeds: asked(
+            '连到',
+            pictures
+              .optional()
+              .describe(
+                "Pictures whose prompt takes its words after their own from now on, by a line into their prompt port; a picture another text feeds takes this one in that one's place.",
+              ),
+          ),
         }),
         z.object({
-          item: text,
-          text: z.string().optional().describe('Its new words, which join the prompt of every picture it feeds.'),
-          name: z.string().min(1).optional(),
+          item: asked('提示词片段', text),
+          text: asked('内容', z.string().optional().describe('Its new words, which join the prompt of every picture it feeds.')),
+          name: asked('名称', z.string().min(1).optional()),
         }),
       ]),
     )
@@ -339,18 +397,28 @@ const textsInput = z.object({
 const ALIGNMENTS = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const satisfies readonly Alignment[]
 
 const arrangeInput = z.object({
-  items: z.array(pictureOrFrame).min(1).describe('Pictures; a frame only to tidy or rename it.'),
-  tidy: z
-    .literal(true)
+  items: asked('', z.array(pictureOrFrame).min(1).describe('Pictures; a frame only to tidy or rename it.')),
+  tidy: asked(
+    '整理',
+    z
+      .literal(true)
+      .optional()
+      .describe(
+        'Lays the items out again without overlaps, as tidying on the canvas does: pictures joined by lines left to right along them, the rest in rows in reading order. A frame among them moves with what is in it; one frame alone has what is in it tidied.',
+      ),
+  ),
+  move: z
+    .object({ x: asked('移到横向', z.number()), y: asked('移到纵向', z.number()) })
     .optional()
-    .describe(
-      'Lays the items out again without overlaps, as tidying on the canvas does: pictures joined by lines left to right along them, the rest in rows in reading order. A frame among them moves with what is in it; one frame alone has what is in it tidied.',
-    ),
-  move: z.object({ x: z.number(), y: z.number() }).optional().describe('Moves the items together so the box around them starts here.'),
-  align: z.enum(ALIGNMENTS).optional(),
-  distribute: z.enum(['horizontal', 'vertical']).optional().describe('Equal gaps between three or more items.'),
-  frame: z.string().min(1).optional().describe('Groups the items into a new frame of this name.'),
-  rename: z.string().min(1).optional().describe('Renames the one item.'),
+    .describe('Moves the items together so the box around them starts here.'),
+  align: asked('对齐', z.enum(ALIGNMENTS).optional(), {
+    words: { left: '左', center: '水平居中', right: '右', top: '上', middle: '垂直居中', bottom: '下' },
+  }),
+  distribute: asked('等距', z.enum(['horizontal', 'vertical']).optional().describe('Equal gaps between three or more items.'), {
+    words: { horizontal: '水平', vertical: '垂直' },
+  }),
+  frame: asked('放进新画框', z.string().min(1).optional().describe('Groups the items into a new frame of this name.')),
+  rename: asked('改名为', z.string().min(1).optional().describe('Renames the one item.')),
 })
 
 const settings = z
@@ -360,24 +428,28 @@ const settings = z
   )
 
 const stepsInput = z.object({
-  item: picture,
+  item: asked('', picture),
   ops: z
     .array(
       z.union([
         z.object({
-          add: z
-            .string()
-            .min(1)
-            .describe('The kind of step: <plugin>:<step>, or the step alone when one plugin offers it, such as upscale or inpaint.'),
+          add: asked(
+            '添加步骤',
+            z
+              .string()
+              .min(1)
+              .describe('The kind of step: <plugin>:<step>, or the step alone when one plugin offers it, such as upscale or inpaint.'),
+            { named: true },
+          ),
           settings: settings.optional(),
-          at: z.int().min(1).optional().describe('Position, from 1; left out, last.'),
+          at: asked('位置', z.int().min(1).optional().describe('Position, from 1; left out, last.')),
         }),
         z.object({
-          change: z.int().min(1).describe('The step’s position, from 1.'),
+          change: asked('修改第几步', z.int().min(1).describe('The step’s position, from 1.')),
           settings: settings.optional(),
-          on: z.boolean().optional(),
+          on: asked('启用', z.boolean().optional()),
         }),
-        z.object({ remove: z.int().min(1).describe('The step’s position, from 1.') }),
+        z.object({ remove: asked('移除第几步', z.int().min(1).describe('The step’s position, from 1.')) }),
       ]),
     )
     .min(1)
@@ -514,6 +586,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: createInput,
     source: 'builtin',
     does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
+    words: (ctx) => offeringWords(catalog(personOf(ctx))),
     targets: ({ beside }) => beside ?? [],
     acts: ({ pictures: wanted }) => [{ does: 'canvas.paste' }, ...movesTo(wanted.map((p) => p.runsOn))],
     async run({ pictures: wanted, beside }, ctx) {
@@ -679,6 +752,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: editInput,
     source: 'builtin',
     does: ['image.setRecipe', 'image.setRecipes', 'image.setCast', 'image.takeSettingOff', 'runOn'],
+    words: (ctx) => offeringWords(catalog(personOf(ctx))),
     targets: ({ items }) => items,
     acts: ({ runsOn }) => [{ does: 'image.setRecipes' }, ...movesTo([runsOn])],
     async run({ items, prompt, runsOn, fields: own, settings, ...fields }, ctx) {
@@ -1017,7 +1091,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     title: '标记喜欢',
     description: 'Likes or unlikes the result each picture shows now: what comparing, filtering and exporting keep to.',
     effect: 'edit',
-    input: z.object({ items: pictures, liked: z.boolean() }),
+    input: z.object({ items: asked('', pictures), liked: asked('喜欢', z.boolean()) }),
     source: 'builtin',
     does: ['image.like'],
     targets: ({ items }) => items,
@@ -1038,6 +1112,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: stepsInput,
     source: 'builtin',
     does: ['image.setSteps', 'image.putStep'],
+    words: () => stepWords(offered()),
     targets: ({ item }) => [item],
     async run({ item, ops }, ctx) {
       const steps = stepsOf(pictureOf(ctx, item))
@@ -1075,7 +1150,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     description:
       'Deletes pictures, frames or texts, with the lines into and out of them. Undo brings them back. The person may be asked first.',
     effect: 'destructive',
-    input: z.object({ items: z.array(z.union([picture, handle('f'), text])).min(1) }),
+    input: z.object({ items: asked('', z.array(z.union([picture, handle('f'), text])).min(1)) }),
     source: 'builtin',
     does: ['node.delete'],
     targets: ({ items }) => items,

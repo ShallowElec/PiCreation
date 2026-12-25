@@ -146,7 +146,7 @@ class FakeNode {
   }
   scrollTo = () => undefined
   // Nor does anything move: an animation is over as it starts, and a video neither plays nor stops.
-  animate = () => ({ finished: Promise.resolve(), cancel: () => undefined })
+  animate = () => ({ finished: Promise.resolve(), cancel: () => undefined, reverse: () => undefined })
   getAnimations = () => []
   play = () => Promise.resolve()
   pause = () => undefined

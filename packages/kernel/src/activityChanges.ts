@@ -131,7 +131,7 @@ const namesSecret = (value: unknown): boolean => typeof value === 'string' && !/
  * Whether field `key` of `value` is to be left out, by its name or by what the one other field names: never a number or
  * a switch, which are no secrets, as `maxTokens` is none.
  */
-function hides(value: Record<string, unknown>, key: string): boolean {
+export function hides(value: Record<string, unknown>, key: string): boolean {
   if (isPlain(value[key])) return false
   const others = Object.keys(value).filter((other) => other !== key)
   if (others.length === 1 && namesSecret(value[others[0]!])) return true
@@ -142,7 +142,7 @@ function hides(value: Record<string, unknown>, key: string): boolean {
 type Schema = z.core.JSONSchema.JSONSchema
 
 /** `schema` and all it refers to or has a value be one of, each once. */
-function branchesOf(root: Schema, schema: z.core.JSONSchema._JSONSchema, found = new Set<Schema>()): Set<Schema> {
+export function branchesOf(root: Schema, schema: z.core.JSONSchema._JSONSchema, found = new Set<Schema>()): Set<Schema> {
   if (typeof schema === 'boolean' || found.has(schema)) return found
   found.add(schema)
   const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)
@@ -194,6 +194,26 @@ export function declared(
     if (read !== undefined) kept[key] = read
   }
   return kept
+}
+
+/** `value`, given a tool whose input is `schema`, without what is secret in it: a hash of a short one could be guessed. */
+export function withoutSecrets(root: Schema, value: unknown, schema: z.core.JSONSchema._JSONSchema = root): unknown {
+  const branches = [...branchesOf(root, schema)]
+  if (branches.some((s) => s.writeOnly === true)) return HIDDEN
+  if (Array.isArray(value)) {
+    const of = branches.find((s) => s.items !== undefined)?.items
+    return value.map((v, i) =>
+      namesSecret(value[i - 1]) && !isPlain(v) ? HIDDEN : withoutSecrets(root, v, of === undefined || Array.isArray(of) ? {} : of),
+    )
+  }
+  if (typeof value !== 'object' || value === null) return value
+  const given = value as Record<string, unknown>
+  return Object.fromEntries(
+    Object.entries(given).map(([key, v]) => {
+      const of = branches.map((s) => s.properties?.[key] ?? s.additionalProperties).find((s) => s !== undefined)
+      return [key, hides(given, key) ? HIDDEN : withoutSecrets(root, v, of ?? {})]
+    }),
+  )
 }
 
 /** `text` without the secrets in `hidden`, as they are or as an address or JSON spells them; one or two letters are none. */

@@ -18,6 +18,7 @@ import { Session, type SessionBackends } from '../session'
 import { SpendGate } from '../spend'
 import { undoAsking } from '../undo'
 import type { Contribution } from '../shared/api'
+import type { AgentMode } from '../shared/agentMode'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentQuestion } from '../shared/question'
 import { decided, questionsIn } from '../fixtures/decided'
@@ -93,6 +94,7 @@ async function setup(o: {
   tools: Contribution<'agentTools'>[]
   invoke: PluginToolsInvoke
   answer?: AskAnswer['action']
+  mode?: AgentMode
   /** The person the caller acts for, on a server's kernel, which keeps each step under the person it was for. */
   account?: string
 }) {
@@ -178,7 +180,7 @@ async function setup(o: {
     progress: () => undefined,
   }
   const call = (name: string, args: unknown, tier: Tier = 'run') => {
-    const once = () => dispatcher.call(name, args, caller, { audience: 'builtin', tier })
+    const once = () => dispatcher.call(name, args, caller, { audience: 'builtin', tier, ...(o.mode ? { mode: o.mode } : {}) })
     return decided(session, once, (o.answer ?? 'accept') === 'accept', waited)
   }
   await call('look', {})
@@ -274,6 +276,26 @@ describe('PluginTools', () => {
     const titles = waited.flatMap(({ lines }) => lines.map((line) => line.title))
     expect([spent, titles]).toEqual([said === 'spent', effect === 'run' ? ['生成配音'] : []])
     expect(session.ledger.turn('t1').total).toEqual(ledger)
+  })
+
+  it('in 全部审核, asks about a run tool before it begins, then about its price, and has it do its work once', async () => {
+    let began = 0
+    let spent = 0
+    const { call, waited } = await setup({
+      tools: [declared('dub', 'run')],
+      mode: 'review',
+      invoke: async (_plugin, _target, _method, _args, options) => {
+        began++
+        const dub = { kind: 'spend' as const, title: '生成配音', estimate: async () => [yuan(0.5)] }
+        await options.spend?.({ ...dub, spend: async () => (spent++, [yuan(0.5)]) })
+        return { text: 'dubbed' }
+      },
+    })
+    const make = () => call('paint_dub', { items: ['p1'] })
+    // It is told of its price only as it runs, so the call that has the first yes ends there.
+    expect([(await make()).text.split(' ').slice(0, 3).join(' '), began, spent]).toEqual(['Not done yet:', 1, 0])
+    expect([await make(), spent]).toEqual([{ text: 'dubbed' }, 1])
+    expect(waited.flatMap(({ lines }) => lines.map((line) => line.title))).toEqual(['dub', '生成配音'])
   })
 
   it('keeps a secret the plugin was given out of the activity, also where its error repeats it', async () => {

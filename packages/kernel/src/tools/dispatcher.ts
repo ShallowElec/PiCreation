@@ -10,7 +10,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
-import { atMost, declared, nameOf, without } from '../activityChanges'
+import { atMost, declared, nameOf, without, withoutSecrets } from '../activityChanges'
 import type { Grants } from '../permissions'
 import { STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
@@ -25,6 +25,7 @@ import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { actsOf, judge, type Judged } from './acts'
+import { givenBy } from './asked'
 import { Handles, resolveHandles } from './handles'
 import { SpendConsent } from './consent'
 import { proposed, resultsAside } from './plan'
@@ -280,7 +281,7 @@ export class Dispatcher {
   }
 
   async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
-    const { grants } = this.#options
+    const { grants, registry } = this.#options
     const { def, args } = this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
@@ -300,6 +301,7 @@ export class Dispatcher {
       ...caller,
       ...(turnLabel === undefined ? {} : { turnLabel }),
       session,
+      mode,
       handles,
       missing: this.#options.missing,
       startTask: (title) => {
@@ -320,6 +322,7 @@ export class Dispatcher {
           audience: scope.audience,
           asks: { agent: origin(caller.actor, undefined).label, ...(record.task.task === undefined ? {} : { task: record.task.task }) },
           check: (tool, given, refs) => this.#checked(tool, given, scope, () => refs),
+          marked: (tool) => registry.marked(tool),
           quote: (request) =>
             this.#options.spend.quote(
               { ...request, actor: caller.actor, ...turnOf(caller), ...startedBy(caller), signal: caller.signal },
@@ -364,7 +367,9 @@ export class Dispatcher {
     const cards = cardsAsked(session.bus.document, targets)
     const title = titleOf(def, acts, asked)
     const facts = [...new Set(asked.flatMap((act) => act.facts))]
-    const digest = (made: Readonly<Record<string, string>> = {}) => digestOf(name, renamed(args, made))
+    const told = withoutSecrets(registry.marked(def), args)
+    const digest = (made: Readonly<Record<string, string>> = {}) => digestOf(name, renamed(told, made))
+    const gives = givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx))
     const wanted: Wanted = {
       who: askerOf(caller),
       ...turnOf(caller),
@@ -373,14 +378,15 @@ export class Dispatcher {
       account: caller.account ?? OWNER,
       ...(def.admin ? { scope: 'admin' as const } : {}),
       ...(targets[0] === undefined ? {} : { node: targets[0] }),
-      // In 全部审核 many small changes would each be a question of its own.
-      joins: mode === 'review',
+      // In 全部审核 many small changes would each be a question of its own; what risks more stands alone, to be read alone.
+      joins: mode === 'review' && def.effect !== 'destructive' && asked.every((act) => act.ordinary),
       free: !asked.length,
       as: digest,
       planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, resultsAside(def))])),
       line: {
         title,
         objects: Object.values(cards).map((card) => card.name),
+        gives,
         facts: [...facts, ...readFacts(outside)],
         irreversible: asked.some((act) => act.irreversible),
         call: record.id,
@@ -390,7 +396,7 @@ export class Dispatcher {
         modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other, outside.length > 0).verdict !== 'do')),
       },
     }
-    /** The line of a plan that this call is, once the person said yes to it. */
+    /** The line of a question that this call is, once the person said yes to it. */
     let line: string | undefined
     // What a plan says of a call holds also where the mode would not have asked: the person may have taken it out.
     if (asked.length || (mode !== 'bypass' && questions?.planned(wanted))) {
@@ -412,11 +418,12 @@ export class Dispatcher {
       caller,
       record,
       def,
-      args,
       mode,
       allowance,
       outside,
       line,
+      told,
+      gives,
       acts: spends,
       auto: doing.some((act) => act.spends && judge(act, 'auto').verdict !== 'do'),
       audience: scope.audience,
@@ -441,9 +448,13 @@ export class Dispatcher {
       if (!waits || caller.signal.aborted) throw error
       return waits
     })
-    if (line !== undefined) await questions?.went(line, { before, after: session.bus.document, made, others })
+    if (line !== undefined) await questions?.went(record.id, { before, after: session.bus.document, made, others })
     const { spent, ...result } = ran
-    if (ran === consent.waits) return ran
+    if (ran === consent.waits) {
+      // Made again after a yes to its price, it needs the yes it had to the rest as well.
+      if (line !== undefined && !consent.over) await questions?.unused(line)
+      return ran
+    }
     // A plugin's tool may go on without what it could not spend, and says only so; the agent hears what waits all the same.
     if (consent.waits && !ran.text.includes(consent.waits.text))
       return { ...ran, ...consent.waits, text: `${consent.waits.text}\n\n${ran.text}` }

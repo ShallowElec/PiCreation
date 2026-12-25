@@ -8,6 +8,8 @@ import type { AgentMode } from '../shared/agentMode'
 import { OWNER } from '../auth'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
+import { nameIn } from '../plain'
+import type { QuestionLine } from '../shared/question'
 import { askerOf, digestOf, renamed, type Ruling, type Wanted } from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
@@ -35,12 +37,14 @@ interface Parts {
   caller: CallerContext
   record: CallRecord
   def: ToolDef
-  args: unknown
+  /** Its arguments without their secrets, and as the person reads them. */
+  told: unknown
+  gives: QuestionLine['gives']
   mode: AgentMode
   allowance: Allowance | undefined
   /** What the agent read from outside (`Questions.outside`), which the person is told of. */
   outside: readonly string[]
-  /** The line of a plan it is made by, which the person said yes to. */
+  /** The line it is made by, which the person said yes to. */
   line?: string | undefined
   /** What its runs do besides what they cost, as `mode` has them, and whether 自动 asks about any of that. */
   acts: readonly Judged[]
@@ -56,6 +60,8 @@ export class SpendConsent {
   /** What the call says where a spend of it has no yes yet. */
   waits: ToolResult | undefined
   #spent = false
+  /** It did something before the spend that waits, so made again it would do that over. */
+  over = false
 
   constructor(parts: Parts) {
     this.#p = parts
@@ -80,6 +86,7 @@ export class SpendConsent {
     // run can be started by itself then; anything else is held until the person answers, as a run is at a step.
     const over = this.#spent || (request.kind === 'spend' && record.changes.length > 0)
     this.#spent = true
+    this.over = over || record.changes.length > 0
     return {
       mode,
       asks: acts.some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0),
@@ -89,7 +96,7 @@ export class SpendConsent {
   }
 
   async #ask(request: Request, need: Need): Promise<Allowance | undefined> {
-    const { session, caller, record, def, args, mode, acts, auto, audience, line, outside } = this.#p
+    const { session, caller, record, def, told, gives, mode, acts, auto, audience, line, outside } = this.#p
     const { questions } = session
     if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
     const { turn } = caller
@@ -117,7 +124,7 @@ export class SpendConsent {
     const digest = (made: Readonly<Record<string, string>> = {}) =>
       run
         ? digestOf('run', { ...run, nodes: run.nodes.map((id) => made[id] ?? id) })
-        : digestOf(def.name, [renamed(args, made), need.title])
+        : digestOf(def.name, [renamed(told, made), need.title])
     const wanted: Wanted = {
       who: askerOf(caller),
       ...(turn === undefined ? {} : { turn }),
@@ -126,11 +133,19 @@ export class SpendConsent {
       account: caller.account ?? OWNER,
       ...(def.admin ? { scope: 'admin' as const } : {}),
       ...(Object.keys(cards)[0] === undefined ? {} : { node: Object.keys(cards)[0] }),
-      joins: mode === 'review',
+      // A run that costs nothing and stays here is asked about with the rest of the task.
+      joins:
+        mode === 'review' &&
+        !need.past &&
+        !price.cost.length &&
+        !price.unpriced.length &&
+        !platforms.length &&
+        !acts.some((act) => act.risks.length),
       ...(turn === undefined ? {} : { spent: (currency: string) => amountIn(session.ledger.turn(turn).total, currency) }),
       as: digest,
       line: {
-        title: need.title,
+        title: run ? need.title : nameIn(need.title),
+        gives: run ? [] : gives,
         objects: Object.values(cards).map((card) => card.name),
         facts,
         irreversible: need.price.cost.length > 0 || need.price.unpriced.length > 0,

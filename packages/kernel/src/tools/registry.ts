@@ -8,8 +8,10 @@ import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Session } from '../session'
 import type { Spend, Spender, SpendRequest } from '../spend'
+import type { AgentMode } from '../shared/agentMode'
 import { KernelError } from '../shared/rpc'
 import type { Act } from './acts'
+import { ASKED_KEYWORD, type Words } from './asked'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
 
 export type Audience = 'builtin' | 'mcp'
@@ -47,6 +49,8 @@ export interface CallerContext {
 export interface ToolContext extends CallerContext {
   /** The project that was open when the call began. */
   session: Session
+  /** How far the agent goes by itself, for a tool that asks the person itself. */
+  mode: AgentMode
   /** The caller's handles in that project. */
   handles: Handles
   /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */
@@ -121,6 +125,8 @@ interface ToolBase<A> {
    * or asked about first. Left out, it does all the tool is for (`does`), whatever its arguments.
    */
   acts?(args: A, ctx: ToolContext): Act[] | Promise<Act[]>
+  /** The names of what its arguments name by an id, such as a model, for the question about the call. */
+  words?(ctx: ToolContext): Words
   run(args: A, ctx: ToolContext): Promise<ToolResult>
 }
 
@@ -160,6 +166,7 @@ function shownSchema(input: z.ZodType): JsonSchema {
     override: ({ jsonSchema: schema }) => {
       if (schema.type === 'object' && schema.additionalProperties === undefined) schema.additionalProperties = false
       delete schema[HANDLE_KEYWORD]
+      delete schema[ASKED_KEYWORD]
     },
   })
 }

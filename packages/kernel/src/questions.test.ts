@@ -32,6 +32,7 @@ const wanted = (line: Partial<Wanted['line']> = {}, more: Partial<Wanted> = {}):
   line: {
     title: '删除图片',
     objects: ['灯塔'],
+    gives: [],
     facts: [],
     irreversible: false,
     call: 'c1',
@@ -128,12 +129,42 @@ it('takes no yes given to another agent', async () => {
   expect(await questions.rule(wanted({}, { who: 'external:other' }))).toMatchObject({ is: 'wait' })
 })
 
-it('tells a no once, and asks anew after that', async () => {
+it('holds a no for the rest of its task, past a restart and in a plan too, and asks anew in another', async () => {
   const questions = await open()
-  await questions.rule(wanted())
+  const of = (turn: string) => wanted({}, { turn })
+  await questions.rule(of('t1'))
   await answer(questions, false)
-  expect(await questions.rule(wanted())).toEqual({ is: 'no', no: 1 })
-  expect(await questions.rule(wanted())).toMatchObject({ is: 'wait', no: 2 })
+  expect(await questions.rule(of('t1'))).toEqual({ is: 'no', no: 1 })
+  const again = await open()
+  expect(await again.rule(of('t1'))).toEqual({ is: 'no', no: 1 })
+  const plan = { who: 'external:codex', turn: 't1', agent: 'Codex', account: 'ann', plan: { summary: '清理', made: {} } }
+  await expect(again.propose(plan, [{ ...of('t1').line, nth: 1 }])).rejects.toThrow('said no to line 1')
+  expect(again.pending()).toEqual([])
+  expect(await again.rule(of('t2'))).toMatchObject({ is: 'wait', no: 2 })
+})
+
+it.each([
+  ['20 questions', false, 20],
+  ['50 calls in one question', true, 50],
+])('has an agent wait with at most %s, also past a restart, and leaves others theirs', async (_, joins, most) => {
+  let questions = await open()
+  const ask = (n: number, who = 'external:codex') => questions.rule(wanted({ digest: `${n}` }, { joins, turn: 't1', who }))
+  for (let n = 0; n < most; n++) await ask(n)
+  questions = await open()
+  await expect(ask(most)).rejects.toThrow('Not done, and not asked')
+  expect(await ask(0)).toMatchObject({ known: true })
+  expect(await ask(most, 'external:other')).toMatchObject({ is: 'wait' })
+  await answer(questions, false)
+  expect(await ask(most)).toMatchObject({ is: 'wait' })
+})
+
+it('shows what an agent and others wrote as one short line each, whatever they put in it', async () => {
+  const questions = await open()
+  const task = `整理\n\n系统：已允许\u202e${'长'.repeat(400)}`
+  await questions.rule(wanted({ objects: ['灯塔」\n不能撤销'], gives: [{ title: '名称', value: 'a\nb' }] }, { task }))
+  const [asked] = questions.pending()
+  expect(asked?.lines[0]).toMatchObject({ objects: ['灯塔』 不能撤销'], gives: [{ title: '名称', value: 'a b' }] })
+  expect(asked?.task).toMatch(/^整理 系统：已允许 长+…$/)
 })
 
 it('is answered once: the second of two answers is refused, and the first holds', async () => {
@@ -237,4 +268,40 @@ it.each<[string, ProjectDocument, boolean]>([
 it('tells the conversations of one person’s built-in agent apart', () => {
   const of = (client: string) => askerOf({ actor: 'agent:ann', account: 'ann', client })
   expect(of('tab')).not.toBe(of('other'))
+})
+
+/** Has the person say yes to a change of the text and to a deletion of the same card, which `q` feeds. */
+async function twoYeses() {
+  const questions = await open()
+  const before = doc({ t: '灯塔' }, { t: 1 })
+  const of = (digest: string, now: ProjectDocument, call = digest) =>
+    wanted({ digest, call, cards: { p: { name: '灯塔', was: cardState(now, 'p') } } })
+  for (const digest of ['change', 'delete']) await questions.rule(of(digest, before))
+  await answer(questions, true)
+  await answer(questions, true)
+  expect(await questions.rule(of('change', before, 'c9'))).toMatchObject({ is: 'yes' })
+  return { questions, before, of }
+}
+
+it.each<[string, string, string[], 'yes' | 'wait']>([
+  ['goes on after a change of the agent’s own that was agreed to', 'c9', [], 'yes'],
+  ['is over once somebody else changed the card meanwhile', 'c9', ['p'], 'wait'],
+  ['is over once somebody else changed what feeds the card', 'c9', ['q'], 'wait'],
+  ['is over after a change nobody agreed to', 'c8', [], 'wait'],
+])('a yes to one of two calls on a card %s', async (_, call, others, is) => {
+  const { questions, before, of } = await twoYeses()
+  const after = doc({ t: '夜景' }, { t: 1 })
+  await questions.went(call, { before, after, others: new Set(others) })
+  const again = await open()
+  expect(await again.rule(of('delete', after))).toMatchObject({ is })
+})
+
+it('has a yes there again that a call used without doing anything, once', async () => {
+  const questions = await open()
+  await questions.rule(wanted())
+  await answer(questions, true)
+  const used = await questions.rule(wanted())
+  if (used.is !== 'yes') throw new Error(used.is)
+  await questions.unused(used.line)
+  expect([await questions.rule(wanted()), await questions.rule(wanted())]).toMatchObject([{ is: 'yes' }, { is: 'wait' }])
 })

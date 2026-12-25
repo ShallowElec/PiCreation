@@ -527,7 +527,7 @@ describe('propose_plan', () => {
     expect(did(await call('generate', { items: ['p1'] }))).toBe('waits')
   })
 
-  it('turns away the first call of a line the person took out, also one nothing else asks about, and asks when it comes again', async () => {
+  it('turns away every call of a line the person took out, also one nothing else asks about, and asks when another task makes it', async () => {
     const { call, plan, decide } = await setup(['cloud'])
     hold = new Promise(() => undefined)
     const add = () => call('add', { name: '夜景' })
@@ -535,9 +535,10 @@ describe('propose_plan', () => {
     await decide(([first, second]) => ({ [first!.id]: false, [second!.id]: true }))
     // The answer is told with the first call, whichever that is.
     expect((await call('look')).text).toContain('The person said no to q1 line 1 (添加)')
-    expect([did(await add()), did(await call('generate', { items: ['p1'] })), did(await add())]).toEqual(['refused', 'done', 'waits'])
+    expect([did(await add()), did(await call('generate', { items: ['p1'] })), did(await add())]).toEqual(['refused', 'done', 'refused'])
+    expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('waits')
     await decide(([line]) => ({ [line!.id]: true }))
-    expect(did(await add())).toBe('done')
+    expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('done')
   })
 
   it.each([
@@ -576,7 +577,7 @@ describe('propose_plan', () => {
     expect(did(await call('generate', { items: ['p1'] }))).toBe('waits')
   })
 
-  it('holds to a yes to a run whatever the runs before it made, but not to a deletion', async () => {
+  it('holds to a yes to a run and to a deletion whatever the agreed runs before them made', async () => {
     const { call, answer, plan } = await setup(['cloud'])
     await plan([generate('p1'), generate('p1'), { tool: 'drop', args: { items: ['p1'] } }])
     await answer(true)
@@ -585,7 +586,7 @@ describe('propose_plan', () => {
       results.push(did(await call(tool, { items: ['p1'] })))
       await session.runs.settled()
     }
-    expect(results).toEqual(['done', 'done', 'waits'])
+    expect(results).toEqual(['done', 'done', 'done'])
   })
 
   it.each<[AgentMode, string, boolean]>([
@@ -602,6 +603,19 @@ describe('propose_plan', () => {
     expect(await answer(true)).toHaveLength(Number(asks))
     expect(did(await call(tool, args, 't1', mode))).toBe('done')
     expect(queued()).toHaveLength(tool === 'add' ? 0 : 1)
+  })
+
+  it('has a yes to a run hold past the results another agreed run gives the card, also over a restart', async () => {
+    const { nodes, call, answer, restart } = await setup(['cloud'])
+    const make = (what: object) => call('generate', { items: ['p1'], ...what }, 't1', 'review')
+    await make({})
+    await call('drop', { items: ['p1'] }, 't1', 'review')
+    await answer(true)
+    expect(did(await make({}))).toBe('done')
+    await session.runs.settled()
+    await restart()
+    expect(did(await call('drop', { items: ['p1'] }, 't1', 'review'))).toBe('done')
+    expect(session.bus.document.nodes[nodes[0]!]).toBeUndefined()
   })
 
   it('is the same question when proposed again, and goes on after a restart in the middle of it', async () => {

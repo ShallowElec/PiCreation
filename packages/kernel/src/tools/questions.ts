@@ -2,6 +2,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { askerOf, cardState, type News, type Question, type Ruling } from '../questions'
+import { nameIn } from '../plain'
 import { readImage } from '../shared/image'
 import type { Audience, ToolDef, ToolResult } from './registry'
 
@@ -17,7 +18,7 @@ export const inNews = (news: readonly News[]): string =>
     .map(({ no, nth, title, yes, again = AGAIN }) =>
       yes
         ? `The person said yes to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): ${again} now, it will go through once.`
-        : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): do not do it, nor the same thing another way, unless they ask for it.`,
+        : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): do not do it, nor the same thing another way. The no holds for this task, however often the call is made; only if they ask for it after all, do it in a new task.`,
     )
     .join('\n')
 
@@ -49,13 +50,14 @@ export function ruledOut(ruling: Extract<Ruling, { is: 'no' | 'wait' }>, title: 
 }
 
 /** What the person is told of the words from `outside` that the agent read before it asks. */
-export const readFacts = (outside: readonly string[]): string[] => (outside.length ? [`Agent 读过外部内容：${outside.join('、')}`] : [])
+export const readFacts = (outside: readonly string[]): string[] =>
+  outside.length ? [`Agent 读过外部内容：${outside.map(nameIn).join('、')}`] : []
 
 /** What the person knows card `id` by. */
-function cardName(document: ProjectDocument, id: string): string {
+export function cardName(document: ProjectDocument, id: string): string {
   const node = document.nodes[id]
   const name = node && (readImage(node)?.name ?? node.params.name)
-  return typeof name === 'string' && name !== '' ? name : '未命名图片'
+  return (typeof name === 'string' && nameIn(name)) || '未命名图片'
 }
 
 /** The cards `ids` as a question about them keeps them. */

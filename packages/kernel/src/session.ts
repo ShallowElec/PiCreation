@@ -2996,7 +2996,7 @@ export class Session {
             const now = readImage(this.bus.document.nodes[node])
             if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
             this.#toMake.get(node)?.delete(step.id)
-            this.#keepResults(node, now, step, withResults(now.outputs[step.id], results))
+            this.#keepResults(node, now, step, withResults(now.outputs[step.id], results), origin?.call)
             this.#bought.delete(node)
             const used = this.#paid
               .all()
@@ -3062,12 +3062,12 @@ export class Session {
   }
 
   /** Has `step` of picture `node`, which is `p` now, keep the results `output` has: of a step that works at once, the newest. */
-  #keepResults(node: string, p: ImageParams, step: Pick<Step, 'id' | 'kind'>, output: Output): void {
+  #keepResults(node: string, p: ImageParams, step: Pick<Step, 'id' | 'kind'>, output: Output, call?: string): void {
     const c = this.#backends.steps.contribution(step.kind)
     const next = c && worksAtOnce(c) ? newestOnly(output, this.#goneBefore(node, p, step.id)) : { output, left: [] }
     const key = `${node} ${step.id}`
     if (next.left.length) this.#left.set(key, [...next.left, ...(this.#left.get(key) ?? [])])
-    this.#system(node, { outputs: { ...p.outputs, [step.id]: next.output } })
+    this.#system(node, { outputs: { ...p.outputs, [step.id]: next.output } }, call)
   }
 
   /** The pictures the steps before `step` of picture `node`, which is `p` now, made and let go of. */
@@ -3211,7 +3211,7 @@ export class Session {
    */
   #startedBy(node: string, origin: RunOrigin | undefined): void {
     if (!this.#accountNeeded || origin?.account === undefined) return
-    this.#system(node, { startedBy: { account: origin.account, name: origin.accountName ?? origin.account } })
+    this.#system(node, { startedBy: { account: origin.account, name: origin.accountName ?? origin.account } }, origin.call)
   }
 
   /**
@@ -3364,10 +3364,15 @@ export class Session {
     return !this.#accountNeeded || entry.account === account
   }
 
-  /** Stores what a run made. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */
-  #system(node: string, params: object): void {
+  /** Stores what a run made, one that `call` started. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */
+  #system(node: string, params: object, call?: string): void {
+    const before = this.bus.document
     const outcome = this.bus.execute({ command: 'node.setParams', args: { id: node, params }, actor: 'system' })
     if (!outcome.ok) throw new Error(outcome.message)
+    if (call === undefined) return
+    const went = this.questions?.went(call, { before, after: this.bus.document, others: new Set() })
+    // What it could not keep only has the person asked again.
+    went?.catch(this.#keepError)
   }
 
   /** Adds what a run made to its node, whether it did, and forgets the run. Of the results, it shows the first of the `shown` ones. */
@@ -3403,7 +3408,7 @@ export class Session {
       if (at < 0) at = listed.push(result) - 1
       if (i < shown) current ??= at
     }
-    this.#system(node, { results: listed, current: current ?? p.current })
+    this.#system(node, { results: listed, current: current ?? p.current }, origin?.call)
     const call = origin?.call === undefined ? undefined : runEntry(origin.call, node)
     for (const by of [origin?.turn, origin?.actor, call]) if (by !== undefined) this.#generated.set(by, this.generated(by) + results.length)
     return true

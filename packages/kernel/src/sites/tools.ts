@@ -5,10 +5,12 @@
  * and saved site tokens, as those calls do, so they are `admin` tools.
  */
 import { z } from 'zod'
+import { nameIn } from '../plain'
 import { KernelError } from '../shared/rpc'
 import type { ModelDownloadResult, SiteStep } from '../shared/sites'
 import { sizeText } from '../shared/size'
 import { formats } from '../tools/acts'
+import { asked } from '../tools/asked'
 import type { ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
 
@@ -27,20 +29,23 @@ export interface SiteToolParts {
 
 const findInput = z
   .object({
-    url: z.url().optional().describe('The address of a model page on a model site.'),
-    sha256: z
-      .string()
-      .regex(/^[0-9a-fA-F]{64}$/)
-      .optional()
-      .describe('The SHA-256 of a model file, to find the page of the model it belongs to.'),
+    url: asked('网址', z.url().optional().describe('The address of a model page on a model site.')),
+    sha256: asked(
+      '文件的 SHA-256',
+      z
+        .string()
+        .regex(/^[0-9a-fA-F]{64}$/)
+        .optional()
+        .describe('The SHA-256 of a model file, to find the page of the model it belongs to.'),
+    ),
   })
   .refine((a) => (a.url === undefined) !== (a.sha256 === undefined), 'Give either url or sha256, not both.')
 
 const downloadInput = z
   .object({
-    offer: z.string().min(1).describe('The offer id find_model_on_site returned.'),
-    files: z.array(z.string().min(1)).min(1).optional().describe('Ids of files of the offer to download.'),
-    group: z.string().min(1).optional().describe('The id of a group of the offer, such as a whole model folder.'),
+    offer: asked('', z.string().min(1).describe('The offer id find_model_on_site returned.')),
+    files: asked('', z.array(z.string().min(1)).min(1).optional().describe('Ids of files of the offer to download.')),
+    group: asked('', z.string().min(1).optional().describe('The id of a group of the offer, such as a whole model folder.')),
   })
   .refine((a) => (a.files === undefined) !== (a.group === undefined), 'Give either files or group, not both.')
 
@@ -66,7 +71,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
     return {
       files: names,
       not: has ? [] : (['overwrite'] as const),
-      facts: [`${offer.card.name}${total === undefined ? '' : `（${sizeText(total)}）`}`, ...names],
+      facts: [`${nameIn(offer.card.name)}${total === undefined ? '' : `（${sizeText(total)}）`}`, ...names.map(nameIn)],
     }
   }
   const tools: [ToolDef<z.infer<typeof findInput>>, ToolDef<z.infer<typeof downloadInput>>] = [

@@ -727,9 +727,17 @@ export class SpendGate {
     allowance: Allowance | undefined,
     waits: string[],
   ): Promise<Weighed> {
-    // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh.
-    if (request.kind === 'steps' && request.free) return { ask: null, adds: [], ...notWeighed(request.nodes) }
     const { consent } = request
+    // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh; an
+    // agent in 全部审核 needs a yes to it all the same.
+    const review = consent?.mode === 'review'
+    if (request.kind === 'steps' && request.free && !(review && !consent.ask)) {
+      const none = notWeighed(request.nodes)
+      const ask = review ? consent.ask : undefined
+      if (!ask) return { ask: null, adds: [], ...none }
+      const need = { title: verbOf(request), facts: [], price: NOTHING, platforms: [], always: false, past: false }
+      return { ask: () => ask(need), hold: { actor: request.actor, account: whose(request), cost: [], unpriced: [] }, ...none }
+    }
     if (consent?.mode === 'bypass')
       return { ask: null, adds: [], ...notWeighed(request.kind === 'spend' ? [] : startsOf(session, request), new Set(waits)) }
     const user = isPerson(request.actor)
