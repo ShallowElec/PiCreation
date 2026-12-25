@@ -117,7 +117,17 @@ it('has a question wait past a restart, but not of an agent whose token went mea
     }
     const { project } = await kernel.session()
     await kernel.close()
-    const line = { title: '删除图片', objects: [], gives: [], facts: [], irreversible: false, digest: 'd', cards: {}, terms: [], modes: [] }
+    const line = {
+      title: '删除图片',
+      effect: 'destructive' as const,
+      gives: [],
+      facts: [],
+      irreversible: false,
+      digest: 'd',
+      cards: {},
+      terms: [],
+      modes: [],
+    }
     const kept = await Questions.open(projectFile(options.dataDir, 'questions', project.dir), (message) => expect.fail(message))
     for (const who of [`external:${principal.id}`, 'external:gone', 'agent:local\ntab'])
       await kept.rule({ who, agent: who, account: OWNER, joins: false, as: () => 'd', line: { ...line, call: who } })
@@ -156,7 +166,17 @@ it('has 停止 in one project end what the agent asked in another, though it goe
       page,
     )
     await kernel.newProject()
-    const line = { title: '删除图片', objects: [], gives: [], facts: [], irreversible: false, digest: 'd', cards: {}, terms: [], modes: [] }
+    const line = {
+      title: '删除图片',
+      effect: 'destructive' as const,
+      gives: [],
+      facts: [],
+      irreversible: false,
+      digest: 'd',
+      cards: {},
+      terms: [],
+      modes: [],
+    }
     const kept = await Questions.open(projectFile(options.dataDir, 'questions', project.dir), (message) => expect.fail(message))
     for (const who of [stopped, other])
       await kept.rule({ who, agent: who, account: OWNER, joins: false, as: () => 'd', line: { ...line, call: who } })
@@ -759,7 +779,7 @@ it('with a budget a price nobody knows is asked about unless the person chose th
   }
 })
 
-it('asks before an agent’s run at no cost sends a picture to a platform, though its token has an allowance', async () => {
+it('lets an agent whose token has an allowance run at no cost on a platform without asking', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   await writePlugin(dir, 'cloud', cloud("{ ok: true, cost: { amount: 0, currency: 'USD' } }"))
   const kernel = await createKernel({
@@ -782,8 +802,8 @@ it('asks before an agent’s run at no cost sends a picture to a platform, thoug
       args: { type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, steps: [], outputs: {} } },
     })
     const [item] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
-    expect(await tool('generate', { items: [item] })).toContain('waits for the person to say yes')
-    expect((await kernel.session()).questions).toMatchObject([{ lines: [{ facts: ['图片和提示词会发送到 cloud'] }] }])
+    expect(await tool('generate', { items: [item] })).toContain('r1 for p1')
+    expect((await kernel.session()).questions).toEqual([])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

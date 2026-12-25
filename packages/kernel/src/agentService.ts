@@ -403,7 +403,7 @@ export class AgentService {
     if (!session) return
     this.#conversations.get(session)?.delete(keyOf(caller))
     const asker = askerOf({ ...agentOf(caller.principal), client: caller.client })
-    void session.questions?.withdraw(({ who }) => who === asker)
+    void session.questions?.withdraw(({ who }) => who === asker, 'gone')
   }
 
   /**
@@ -746,7 +746,7 @@ export class AgentService {
     running.stop.abort()
     running.conversation.agent.abort()
     this.#o.asks.cancel((ask) => TURN_ASKS.has(ask.origin.kind) && ask.client === running.client)
-    void running.session.questions?.withdraw(({ turn }) => turn === running.turn)
+    void running.session.questions?.withdraw(({ turn }) => turn === running.turn, 'stopped')
   }
 
   /** Has each entry of a running turn weighed against its caps, and the pages told what the turns spent. */

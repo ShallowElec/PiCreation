@@ -1337,7 +1337,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     : principals
   principals.onRevoke((id) => {
     live.gone(`external:${id}`)
-    void session?.questions?.withdraw(({ who }) => who === `external:${id}`)
+    void session?.questions?.withdraw(({ who }) => who === `external:${id}`, 'gone')
   })
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
@@ -1504,8 +1504,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const other = session
     session = opened
     const { questions } = opened
-    questions?.listen(({ answered }) => {
+    questions?.listen(({ answered, ended = [] }) => {
       if (session !== opened) return
+      for (const over of ended) emit('questionOver', over)
       emit('questions', questions.pending())
       live.changed()
       if (answered) agent.answered(opened, answered)
@@ -1994,7 +1995,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // Questions put to their pages end as those pages leave; those for them in particular end only with their access.
       if (message.closed !== undefined) {
         asks.cancel((ask) => ask.account === message.account)
-        void session?.questions?.withdraw((q) => q.account === message.account)
+        void session?.questions?.withdraw((q) => q.account === message.account, 'gone')
       }
       for (const listener of revokedAccounts) listener(message.account, message.closed)
     }
@@ -2004,7 +2005,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The turns first, so none puts a new question once the person's are cancelled.
       agent.stopAccount(account)
       asks.cancel((ask) => ask.account === account)
-      void session?.questions?.withdraw((q) => q.account === account)
+      void session?.questions?.withdraw((q) => q.account === account, 'stopped')
       session?.cancelAccount(account)
     }
     if (message.type === 'agentStopped') {

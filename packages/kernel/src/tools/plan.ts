@@ -8,18 +8,15 @@ import { OWNER } from '../auth'
 import type { AgentMode } from '../shared/agentMode'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { askerOf, cardState, digestOf, modesThat, taskOf, type Question, type Questions } from '../questions'
+import { askerOf, cardState, digestOf, modesThat, PLACE, taskOf, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
 import { withoutSecrets } from '../activityChanges'
 import { actsOf, judge, type Act, type Quoted } from './acts'
-import { givenBy } from './asked'
+import { toldOf } from './asked'
 import { PAST_BUDGET } from './consent'
 import type { Handles } from './handles'
 import { cardsAsked, readFacts } from './questions'
 import type { Audience, JsonSchema, PlanLine, ToolContext, ToolDef, ToolResult } from './registry'
-
-/** How a line names what an earlier one makes. */
-const REF = /^\$([1-9]\d*)$/
 
 interface Parts {
   ctx: ToolContext
@@ -32,6 +29,8 @@ interface Parts {
   check(tool: string, args: unknown, handles: Pick<Handles, 'id'>): { def: ToolDef; args: unknown }
   marked(def: ToolDef): JsonSchema
   quote(request: Quoted): Promise<Need | null>
+  /** Takes out of texts what nobody is to read. */
+  cut(text: string): string
   /** The agent may spend without asking, up to an allowance. */
   allowed: boolean
 }
@@ -57,7 +56,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
     }
   }
   if (!read.some(({ asked }) => asked)) return { text: 'Nothing in this plan needs the person to say yes: go ahead with it.' }
-  const nodes = read.flatMap(({ line }) => Object.keys(line.cards)).filter((id) => !REF.test(id))
+  const nodes = read.flatMap(({ line }) => Object.keys(line.cards)).filter((id) => !PLACE.test(id))
   const { no, known } = await questions.propose(
     {
       who: askerOf(ctx),
@@ -88,24 +87,26 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
 }
 
 async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: number, parts: Parts): Promise<Read | null> {
-  const { ctx, mode, outside, check, marked, quote, allowed } = parts
+  const { ctx, mode, outside, check, marked, quote, allowed, cut } = parts
   if (tool === 'propose_plan') throw new KernelError('invalid', 'a plan has no plan in it.')
+  const needs = new Set<number>()
   const { def, args } = check(tool, given, {
     id: (kind, value, at) => {
-      const to = REF.exec(value)?.[1]
+      const to = PLACE.exec(value)?.[1]
       if (to === undefined) return ctx.handles.id(kind, value, at)
       if (Number(to) >= nth) throw new KernelError('invalid', `${at}: ${value} names no line before this one.`)
+      needs.add(Number(to))
       return value
     },
   })
   const targets = def.targets?.(args, ctx) ?? []
-  const later = targets.some((id) => REF.test(id))
+  const later = targets.some((id) => PLACE.test(id))
   const doing = await actsIn(def, args, ctx, later)
   const acts = doing.map((act) => judge(act, mode, outside.length > 0))
   // It is only looked at, which nobody needs to agree to.
   if (def.effect === 'read' && acts.every(({ verdict }) => verdict === 'do')) return null
   const spends = doing.flatMap((act) => act.spends ?? [])
-  const runs = spends.flatMap((spend) => (spend !== true && !spend.nodes.some((id) => REF.test(id)) ? [spend] : []))
+  const runs = spends.flatMap((spend) => (spend !== true && !spend.nodes.some((id) => PLACE.test(id)) ? [spend] : []))
   const quotes = (await Promise.all(runs.map(quote))).filter((need) => need !== null)
   /** Part of what it costs is known only once it is made. */
   const unknown = runs.length < spends.length
@@ -123,7 +124,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   const loose = resultsAside(def)
   const cards = Object.fromEntries(
     Object.entries(cardsAsked(document, targets)).map(([id, { name }]) =>
-      REF.test(id) ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }] : [id, { name, was: cardState(document, id, loose) }],
+      PLACE.test(id) ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }] : [id, { name, was: cardState(document, id, loose) }],
     ),
   )
   const asked = acts.some(({ verdict }) => verdict !== 'do') || quotes.some((need) => need.always) || (unknown && !allowed)
@@ -135,8 +136,9 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       title: def.title,
       nth,
       ...(why === undefined ? {} : { why }),
-      objects: Object.values(cards).map(({ name }) => name),
-      gives: givenBy(marked(def), args, document, def.words?.(ctx)),
+      effect: def.effect,
+      ...(needs.size ? { needs: [...needs] } : {}),
+      ...(await toldOf(def, marked(def), args, ctx, cut)),
       facts: [...new Set(facts)],
       irreversible: acts.some((act) => act.irreversible) || cost.length > 0 || unpriced.length > 0,
       ...(cost.length ? { cost } : {}),

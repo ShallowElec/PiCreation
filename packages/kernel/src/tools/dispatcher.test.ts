@@ -14,7 +14,7 @@ import { Ledger } from '../ledger'
 import { Live, OVER_MS } from '../live'
 import { NodeTypes } from '../nodeTypes'
 import { keepAnswers } from '../questions'
-import { decided, questionsIn } from '../fixtures/decided'
+import { decided, questionsIn, replying } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { LOCAL_LANE, type RunOrigin } from '../runs'
@@ -356,7 +356,9 @@ describe('Dispatcher', () => {
     await call('write', { words: '夜景' })
     await call('remove', { items: ['p1'] })
     await call('write', { words: '长'.repeat(200), word: 'sesame', passphrase: 'mustard' })
-    const questions = session.questions!.pending().map(({ lines }) => lines.map((l) => [l.title, l.objects, l.gives, l.irreversible]))
+    const questions = session
+      .questions!.pending()
+      .map(({ lines }) => lines.map((l) => [l.title, l.objects.map((o) => o.name), l.gives, l.irreversible]))
     expect(questions).toEqual([
       [
         ['修改文本', [], [{ title: '文字', value: '夜景' }], false],
@@ -454,7 +456,7 @@ describe('Dispatcher', () => {
       (await dispatcher.call(name, args, codex, { audience: 'mcp', tier: 'run' })).text.split('\n')[0]
     const answer = async (yes: boolean) => {
       const [{ id, account, lines }] = session.questions!.pending() as [AgentQuestion]
-      await session.questions!.answer(id, { [lines[0]!.id]: yes }, { account, admin: true })
+      await session.questions!.answer(id, replying(lines, yes), { account, admin: true })
     }
     return { call, answer, live, ran }
   }
@@ -685,7 +687,9 @@ describe('Dispatcher', () => {
     const { a, call, waited } = await setup('accept')
     expect(await call('remove', { items: ['p1'] }, { tier: 'edit' })).toEqual({ text: 'deleted' })
     expect(session.bus.document.nodes[a]).toBeUndefined()
-    expect(waited).toMatchObject([{ agent: 'Agent', node: a, lines: [{ title: '删除图片', objects: ['灯塔'], irreversible: true }] }])
+    expect(waited).toMatchObject([
+      { agent: 'Agent', node: a, lines: [{ title: '删除图片', objects: [{ id: a, name: '灯塔' }], irreversible: true }] },
+    ])
   })
 
   it.each([
@@ -954,6 +958,21 @@ describe('Dispatcher', () => {
     expect(await finish('又好了')).toMatchObject({ isError: true })
     const ends = session.activity!.list(9).entries.filter((e) => e.kind === 'end' && e.said !== undefined)
     expect(ends.map((e) => e.said)).toEqual(['好了。 用户已确认删除'])
+  })
+
+  it('takes back what it still asks for in a task it says is done, and leaves what it asks in another', async () => {
+    const { registry, dispatcher } = await setup()
+    registry.register(finishTask)
+    const codex = { actor: 'external:codex' as Actor, signal: new AbortController().signal, progress: () => undefined }
+    const call = (turn: string, name: string, args: object = {}) =>
+      dispatcher.call(name, args, { ...codex, turn }, { audience: 'mcp', tier: 'run' })
+    await call('t1', 'look')
+    await call('t1', 'remove', { items: ['p1'] })
+    await call('t2', 'remove', { items: ['p2'] })
+    const [, other] = session.questions!.pending()
+    await call('t1', 'finish_task', { summary: '好了' })
+    await vi.waitUntil(() => session.questions!.pending().length === 1)
+    expect(session.questions!.pending()).toEqual([other])
   })
 
   it('refuses what an agent would still change under a task it said is done, and lets it look', async () => {

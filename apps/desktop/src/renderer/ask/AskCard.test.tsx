@@ -50,7 +50,16 @@ it.each([
   expect(vi.mocked(sendAnswer).mock.calls).toEqual(answers)
 })
 
-const LINE: QuestionLine = { id: 'l1', title: '修改文本', objects: ['片段'], gives: [], facts: [], irreversible: false }
+const LINE: QuestionLine = {
+  id: 'l1',
+  as: 'as1',
+  title: '修改文本',
+  effect: 'edit',
+  objects: [{ name: '片段' }],
+  gives: [],
+  facts: [],
+  irreversible: false,
+}
 const QUESTION: AgentQuestion = { id: 'question:1', at: 1, agent: 'Codex', account: 'local', lines: [LINE] }
 const asking = (question: AgentQuestion) => {
   vi.mocked(sendAnswer).mockReset().mockResolvedValue(undefined)

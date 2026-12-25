@@ -226,7 +226,7 @@ export class Live {
   wasStopped(actor: Actor, at = 0): void {
     if (at <= (this.#lifted.get(actor) ?? 0)) return
     this.#lifted.set(actor, at)
-    void this.#open()?.questions?.withdraw((q) => q.who === actor && q.at <= at)
+    void this.#open()?.questions?.withdraw((q) => q.who === actor && q.at <= at, 'stopped')
   }
 
   /** Whether agent `actor` was stopped after `at`, let go on since or not. */
@@ -313,7 +313,7 @@ export class Live {
     this.#halt(work, by, at)
     if (!isBuiltin(actor)) await this.#keep(account, tokenOf(actor), at)
     // It is over once what it asked is off the file too.
-    await work.session.questions?.withdraw(() => false)
+    await work.session.questions?.withdraw(() => false, 'stopped')
   }
 
   /**
@@ -330,7 +330,7 @@ export class Live {
     if (stop) return
     const work = this.#works.get(actor)
     if (work && work.session === this.#open()) return this.#halt(work, { actor: `user:${account}`, account }, at)
-    void this.#open()?.questions?.withdraw(({ who }) => who === actor)
+    void this.#open()?.questions?.withdraw(({ who }) => who === actor, 'stopped')
     this.#stops.set(actor, { at, last: at, caller, runs: [], downloads: 0, files: new Set(), made: 0, counts: { ...NOTHING }, entry: '' })
     this.#tell()
   }
@@ -356,7 +356,7 @@ export class Live {
     work.halt = new AbortController()
     work.end?.()
     // Whatever it asks for once it goes on is asked anew.
-    void session.questions?.withdraw(({ who, turn }) => (isBuiltin(caller.actor) ? turn === id : who === caller.actor))
+    void session.questions?.withdraw(({ who, turn }) => (isBuiltin(caller.actor) ? turn === id : who === caller.actor), 'stopped')
     this.#callOff(work, stop)
     this.#count(stop, session)
     stop.entry = this.#record(by, session, '停止', caller, stop.counts)

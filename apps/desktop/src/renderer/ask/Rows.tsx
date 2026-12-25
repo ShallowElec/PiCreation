@@ -21,7 +21,7 @@ export function Rows({ rows, agent, more }: { rows: readonly QuestionLine[]; age
               <strong>{nth === undefined ? title : `${nth}. ${title}`}</strong>
               {irreversible && <span className="ask-final">不能撤销</span>}
             </div>
-            {objects.length > 0 && <p className="ask-text">{objects.map((name) => `「${name}」`).join(' ')}</p>}
+            {objects.length > 0 && <p className="ask-text">{objects.map(({ name }) => `「${name}」`).join(' ')}</p>}
             {gives.map(({ title, value }, i) => (
               <Stat key={i} label={title}>
                 {value}

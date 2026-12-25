@@ -15,10 +15,10 @@ const AGAIN = 'make that same call again'
 /** What the person decided, one a line; what to do now is said with each, as a small model may read only that. */
 export const inNews = (news: readonly News[]): string =>
   news
-    .map(({ no, nth, title, yes, again = AGAIN }) =>
+    .map(({ no, nth, title, yes, word, again = AGAIN }) =>
       yes
         ? `The person said yes to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): ${again} now, it will go through once.`
-        : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): do not do it, nor the same thing another way. The no holds for this task, however often the call is made; only if they ask for it after all, do it in a new task.`,
+        : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): do not do it, nor the same thing another way. The no holds for this task, however often the call is made; only if they ask for it after all, do it in a new task.${word === undefined ? '' : ` What they want instead, in their words: ${JSON.stringify(word)}`}`,
     )
     .join('\n')
 
@@ -32,7 +32,7 @@ export const inWaiting = (waiting: readonly (Pick<Question, 'no'> & { title: str
  */
 export function ruledOut(ruling: Extract<Ruling, { is: 'no' | 'wait' }>, title: string, audience: Audience, again = AGAIN): ToolResult {
   const q = `q${ruling.no}`
-  if (ruling.is === 'no') return { text: inNews([{ no: ruling.no, title, yes: false }]), isError: true }
+  if (ruling.is === 'no') return { text: inNews([{ no: ruling.no, title, yes: false, word: ruling.word }]), isError: true }
   return {
     text: [
       `Not done yet: it waits for the person to say yes (${q}: ${title}).`,

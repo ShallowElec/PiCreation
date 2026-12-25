@@ -51,7 +51,7 @@ export function modeSetter(parts: {
     const project = open()
     const now = modeNow(project?.modes?.of(key)) ?? modeNow(held.mode ?? undefined)
     // What it need not ask any more it does when it calls again.
-    if (now) await project?.questions?.withdraw(({ who }, line) => isAgent(who, key) && !line.modes.includes(now))
+    if (now) await project?.questions?.withdraw(({ who }, line) => isAgent(who, key) && !line.modes.includes(now), 'mode')
     await ownActivity.record(
       principal,
       [{ field: `agentMode.${agent}`, title: held.name, after: { value: held.mode ? MODE_NAMES[held.mode.is] : '跟随 Agent' } }],

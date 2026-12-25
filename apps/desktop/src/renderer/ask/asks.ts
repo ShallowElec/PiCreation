@@ -100,7 +100,13 @@ export const pageAsks = (
 
 /** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
 export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
-  if (ask.rows) return api.answerQuestion(ask.id, Object.fromEntries(ask.rows.map(({ id }) => [id, reply.action === 'accept'])))
+  if (ask.rows) {
+    const yes = reply.action === 'accept'
+    return api.answerQuestion(ask.id, {
+      yes: Object.fromEntries(yes ? ask.rows.map((line) => [line.id, line.as]) : []),
+      no: yes ? [] : ask.rows.map(({ id }) => id),
+    })
+  }
   if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
   return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)

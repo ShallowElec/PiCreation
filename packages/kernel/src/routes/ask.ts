@@ -11,7 +11,12 @@ export function askRoutes({ asks, current }: KernelParts): Handlers<typeof askCa
       if (principal?.kind === 'agent') throw new KernelError('forbidden', '只有人能回答 Agent 的询问')
       const { questions } = current()
       if (!questions) throw new KernelError('not-found', '这个询问已经结束')
-      await questions.answer(id, reply, { account: accountOf(principal), admin: refusal(principal, 'admin') === null })
+      await questions.answer(id, reply, {
+        account: accountOf(principal),
+        admin: refusal(principal, 'admin') === null,
+        // A paired device is its token; at a server, or this computer, the person is.
+        on: principal?.device?.name ?? (principal?.kind === 'device' ? principal.name : undefined),
+      })
     },
   }
 }

@@ -9,7 +9,7 @@ import { Activity } from '../activity'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
-import { decided, questionsIn } from '../fixtures/decided'
+import { decided, questionsIn, replying } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
@@ -306,7 +306,7 @@ describe('edit_picture', () => {
     expect(waits.text).toContain('After a yes, start that run alone, with generate and what: steps')
     expect(waits).not.toHaveProperty('isError')
     const [{ id, account, lines }] = session.questions!.pending() as [AgentQuestion]
-    await session.questions!.answer(id, { [lines[0]!.id]: yes }, { account, admin: true })
+    await session.questions!.answer(id, replying(lines, yes), { account, admin: true })
     expect((await call({ picture: 'p1', run: true })).text).toContain(said)
     expect([picture()?.steps.length, queued().length]).toEqual([1, ran])
   })

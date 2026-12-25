@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { Activity } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
-import { questionsIn } from './fixtures/decided'
+import { questionsIn, replying } from './fixtures/decided'
 import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
 import { Ledger } from './ledger'
@@ -516,7 +516,7 @@ describe('AgentService', () => {
     session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
     await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
     const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
-    await session.questions!.answer(id, { [lines[0]!.id]: true }, { account: OWNER, admin: true })
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
     expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: 'Agent：已允许：删除' })
     expect(session.bus.document.nodes).toEqual({})
   })

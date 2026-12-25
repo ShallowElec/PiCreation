@@ -3,7 +3,7 @@
  * A tool is a workflow step for a model (look at the canvas, make pictures, start runs), not a wrapper of one command,
  * and says what it does to the project by the same four effects as commands, which the dispatcher holds it to.
  */
-import type { Actor, Effect } from '@picreation/core'
+import type { Change, Actor, Effect } from '@picreation/core'
 import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Session } from '../session'
@@ -129,6 +129,11 @@ interface ToolBase<A> {
    * or asked about first. Left out, it does all the tool is for (`does`), whatever its arguments.
    */
   acts?(args: A, ctx: ToolContext): Act[] | Promise<Act[]>
+  /**
+   * What the call would change now, and the arguments that says nothing of (`rest`), for a question to show as 活动 shows
+   * what was done. A `KernelError` says that it cannot be told: the call itself says why.
+   */
+  would?(args: A, ctx: ToolContext): Promise<{ changes: Change[]; rest: unknown }> | { changes: Change[]; rest: unknown }
   /** What a no to this call covers for the rest of its task, whatever else another call of the tool gives. */
   about?(args: A): string
   /** The names of what its arguments name by an id, such as a model, for the question about the call. */

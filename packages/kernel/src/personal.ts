@@ -13,6 +13,7 @@ import type { ActivityNews, ActivityView } from './shared/activity'
 import type { AgentAtWork } from './shared/live'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
+import type { QuestionOver } from './shared/question'
 import {
   EVENTS,
   type BackendInfo,
@@ -43,7 +44,9 @@ export const isFor = (channel: Channel, payload: unknown, principal: Principal |
     ? (payload as PersonNews).account === accountOf(principal)
     : channel === 'activity' && (payload as ActivityNews).own
       ? (payload as ActivityNews).own!.account === accountOf(principal) && refusal(principal, 'own') === null
-      : channel !== 'shares' || principal?.projectOwner === undefined
+      : channel === 'questionOver'
+        ? (payload as QuestionOver).account === accountOf(principal) && (!(payload as QuestionOver).scope || runsMachine(principal))
+        : channel !== 'shares' || principal?.projectOwner === undefined
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {
@@ -133,7 +136,8 @@ export function personalViews(of: PersonViews) {
     server: (info, _hearer, account) => ownServer(info, account),
     // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.
     materials: (state) => state,
-    // Only the person's own streams hear it (`isFor`).
+    // Only the person's own streams hear them (`isFor`).
+    questionOver: (over) => over,
     person: (news) => news,
   }
   return <C extends PersonChannel>(channel: C, payload: Events[C], hearer: Hearer): Events[C] => {

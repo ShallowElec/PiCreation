@@ -10,7 +10,7 @@ import { callUnderWay } from '../activity'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
-import { decided, questionsIn } from '../fixtures/decided'
+import { decided, questionsIn, replying } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
@@ -284,12 +284,12 @@ async function setup(
       },
     )
   /** Answers what waits by what `says` has of the lines of each, and what that was. */
-  const decide = async (says: (lines: AgentQuestion['lines']) => Record<string, boolean>): Promise<AgentQuestion[]> => {
+  const decide = async (says: Parameters<typeof replying>[1]): Promise<AgentQuestion[]> => {
     const waiting = session.questions!.pending()
-    for (const { id, account, lines } of waiting) await session.questions!.answer(id, says(lines), { account, admin: true })
+    for (const { id, account, lines } of waiting) await session.questions!.answer(id, replying(lines, says), { account, admin: true })
     return waiting
   }
-  const answer = (yes: boolean) => decide((lines) => Object.fromEntries(lines.map((line) => [line.id, yes])))
+  const answer = (yes: boolean) => decide(yes)
   await call('look')
   const plan = (lines: PlanLine[], mode?: AgentMode) => call('propose_plan', { summary: '画灯塔', lines }, 't1', mode)
   const rename = (id: string) => {
@@ -348,7 +348,7 @@ describe('generate', () => {
     expect([queued(), first.isError]).toEqual([[], undefined])
     const facts = ['预计花费 ¥1.00。', '这个任务里最多花 ¥1.20，不再问']
     expect(await answer(true)).toMatchObject([
-      { lines: [{ title: '生成', objects: ['灯塔'], irreversible: true, cost: [yuan(1)], facts }] },
+      { lines: [{ title: '生成', effect: 'run', objects: [{ id: nodes[0], name: '灯塔' }], irreversible: true, cost: [yuan(1)], facts }] },
     ])
     await call('generate', { items: ['p1'] })
     expect(queued()).toEqual([nodes[0]])
@@ -356,7 +356,7 @@ describe('generate', () => {
     expect((await call('generate', { items: ['p2'] })).text).toContain('Not done yet')
     session.runs.cancel(nodes[0]!)
     await vi.waitUntil(() => !queued().length)
-    await session.questions!.withdraw((_, line) => !line.used)
+    await session.questions!.withdraw((_, line) => !line.used, 'stopped')
     await call('generate', { items: ['p2'] })
     expect([queued(), session.questions!.pending()]).toEqual([[nodes[1]], []])
     await call('generate', { items: ['p3'] }, 't2')
@@ -382,7 +382,7 @@ describe('generate', () => {
     await call('generate', { items: ['p1'] })
     await answer(true)
     await call('generate', { items: ['p1'] })
-    await session.questions!.withdraw(() => true)
+    await session.questions!.withdraw(() => true, 'stopped')
     await call('generate', { items: ['p2'] })
     expect(session.questions!.pending()).toMatchObject([{ lines: [{ cost: [yuan(0.003)] }] }])
     expect(queued()).not.toContain(nodes[1])
@@ -532,9 +532,17 @@ describe('propose_plan', () => {
     expect((await plan(lines)).text).toMatch(/^Not done yet: the plan waits .*\(q1, about ¥0\.55\)/)
     const drawn = [
       { nth: 1, title: '添加', why: '换个时间', objects: [], irreversible: false },
-      { nth: 2, title: '生成', objects: ['第 1 步新建的卡片'], cost: [yuan(0.3)], facts: ['Agent 估计花费 ¥0.30'], irreversible: true },
-      { nth: 3, title: '生成', objects: ['灯塔'], cost: [yuan(0.25)], irreversible: true },
-      { nth: 4, title: '删除', objects: ['灯塔'], irreversible: true },
+      {
+        nth: 2,
+        title: '生成',
+        objects: [{ name: '第 1 步新建的卡片' }],
+        needs: [1],
+        cost: [yuan(0.3)],
+        facts: ['Agent 估计花费 ¥0.30'],
+        irreversible: true,
+      },
+      { nth: 3, title: '生成', objects: [{ id: nodes[0], name: '灯塔' }], cost: [yuan(0.25)], irreversible: true },
+      { nth: 4, title: '删除', effect: 'destructive', objects: [{ id: nodes[1], name: '灯塔' }], irreversible: true },
     ]
     expect(await answer(true)).toMatchObject([{ summary: '画灯塔', lines: drawn }])
     const made = last(await call('add', { name: '夜景' }))
@@ -552,16 +560,16 @@ describe('propose_plan', () => {
   })
 
   it('turns away every call of a line the person took out, also one nothing else asks about, and asks when another task makes it', async () => {
-    const { call, plan, decide } = await setup(['cloud'])
+    const { call, plan, decide, answer } = await setup(['cloud'])
     hold = new Promise(() => undefined)
     const add = () => call('add', { name: '夜景' })
     await plan([{ tool: 'add', args: { name: '夜景' } }, generate('p1')])
-    await decide(([first, second]) => ({ [first!.id]: false, [second!.id]: true }))
+    await decide(({ nth }) => nth !== 1)
     // The answer is told with the first call, whichever that is.
     expect((await call('look')).text).toContain('The person said no to q1 line 1 (添加)')
     expect([did(await add()), did(await call('generate', { items: ['p1'] })), did(await add())]).toEqual(['refused', 'done', 'refused'])
     expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('waits')
-    await decide(([line]) => ({ [line!.id]: true }))
+    await answer(true)
     expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('done')
   })
 

@@ -54,7 +54,7 @@ import type { Input, Provenance, Recipe } from './image'
 import type { AgentAtWork } from './live'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
-import type { AgentQuestion } from './question'
+import type { AgentQuestion, QuestionOver } from './question'
 import type { CallTable, ClientCalls } from './rpc'
 import type { EngineWait, Offer, ShownRun } from './places'
 import type { FailedStep, Kept, Step } from './steps'
@@ -1168,6 +1168,8 @@ export const EVENTS = {
   asks: person<PendingAsk[]>('edit'),
   /** What the hearer's agents wait for them to decide in the open project, after any of it changed. */
   questions: person<AgentQuestion[]>('edit'),
+  /** One of those is over, told before `questions` leaves it out, for a page that has it open to say how. */
+  questionOver: person<QuestionOver>('edit'),
   /** A person's own preferences and defaults, after a page of theirs elsewhere changed them, as on a server's other kernels. */
   person: person<PersonNews>('own'),
   /**

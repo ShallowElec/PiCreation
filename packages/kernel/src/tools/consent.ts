@@ -42,7 +42,7 @@ interface Parts {
   def: ToolDef
   /** Its arguments without their secrets, and as the person reads them. */
   told: unknown
-  gives: QuestionLine['gives']
+  gives(): QuestionLine['gives']
   mode: AgentMode
   allowance: Allowance | undefined
   /** What the agent read from outside (`Questions.outside`), which the person is told of. */
@@ -150,8 +150,8 @@ export class SpendConsent {
       as: digest,
       line: {
         title: run ? need.title : nameIn(need.title),
-        gives: run ? [] : gives,
-        objects: Object.values(cards).map((card) => card.name),
+        effect: def.effect,
+        gives: run ? [] : gives(),
         facts,
         irreversible: need.price.cost.length > 0 || need.price.unpriced.length > 0,
         call: record.id,
@@ -200,7 +200,7 @@ export class SpendConsent {
       }
     } finally {
       answered?.()
-      await questions.withdraw((_, { digest, answer }) => digest === line.digest && !answer)
+      await questions.withdraw((_, { digest, answer }) => digest === line.digest && !answer, 'gone')
     }
   }
 

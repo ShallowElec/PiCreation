@@ -4,6 +4,7 @@ import type { ActivityNews } from './shared/activity'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
 import { ROLES, type Principal } from './shared/auth'
+import type { QuestionOver } from './shared/question'
 
 const of = (account?: string): Principal => ({
   id: account ?? 'device',
@@ -88,6 +89,15 @@ it("tells what was changed of a person's settings to them alone, and of a shared
   const own: ActivityNews = { own: { account: 'b' }, unsaved: true }
   expect([isFor('activity', own, of('a')), isFor('activity', own, of('b'))]).toEqual([false, true])
   expect(isFor('activity', { unsaved: true }, of('a'))).toBe(true)
+})
+
+it.each([
+  ['the person it was put to', undefined, of('a'), true],
+  ['nobody it was not put to', undefined, of('b'), false],
+  ['of the machine: not that person where they do not run it', 'admin' as const, { ...of('a'), scopes: [...ROLES.member] }, false],
+])('how an agent’s question ended is told to %s', (_, scope, principal, hears) => {
+  const over: QuestionOver = { id: 'question:1', account: 'a', agent: 'Codex', how: 'yes', ...(scope ? { scope } : {}) }
+  expect(isFor('questionOver', over, principal)).toBe(hears)
 })
 
 it.each([

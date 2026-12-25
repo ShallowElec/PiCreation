@@ -5,12 +5,13 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { z } from 'zod'
-import { branchesOf, hides } from '../activityChanges'
+import { atMost, branchesOf, changesOf, hides } from '../activityChanges'
 import { plain } from '../plain'
+import { KernelError } from '../shared/rpc'
 import type { QuestionLine } from '../shared/question'
 import { HANDLE_KEYWORD } from './handles'
 import { cardName } from './questions'
-import type { JsonSchema } from './registry'
+import type { JsonSchema, ToolContext, ToolDef } from './registry'
 
 /** The JSON Schema keyword that says how a field is asked about; kept out of the schemas a model is shown. */
 export const ASKED_KEYWORD = 'x-picreation-asked'
@@ -41,6 +42,39 @@ export type Words = (text: string) => string | undefined
 
 interface Said extends Partial<Asked> {
   handle?: boolean
+}
+
+/**
+ * What a call of `def` with `args` would change and what else it gives, for the question about it; `cut` takes out of
+ * texts what nobody is to read.
+ */
+export async function toldOf(
+  def: ToolDef,
+  schema: JsonSchema,
+  args: unknown,
+  ctx: ToolContext,
+  cut: (text: string) => string,
+): Promise<Pick<QuestionLine, 'changes' | 'gives'>> {
+  const { document } = ctx.session.bus
+  const words = def.words?.(ctx)
+  const would = async () => {
+    try {
+      return await def.would?.(args, ctx)
+    } catch (error) {
+      if (error instanceof KernelError) return undefined
+      throw error
+    }
+  }
+  const { changes = [], rest } = (await would()) ?? {}
+  const told = atMost(changesOf(changes, document, cut).changes ?? [])
+  if (!told.changes) return { gives: givenBy(schema, args, document, words) }
+  return {
+    changes: told.changes,
+    gives: [
+      ...givenBy(schema, rest, document, words),
+      ...(told.more ? [{ title: '另外', value: `还有 ${told.more} 处改动没有列出` }] : []),
+    ],
+  }
 }
 
 /** What `args`, whose handles are ids by now, give a tool whose input is `schema`, for the question about it. */

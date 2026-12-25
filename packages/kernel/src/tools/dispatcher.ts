@@ -26,7 +26,7 @@ import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { actsOf, judge, type Judged } from './acts'
-import { givenBy } from './asked'
+import { givenBy, toldOf } from './asked'
 import { Handles, resolveHandles } from './handles'
 import { SpendConsent } from './consent'
 import { proposed, resultsAside } from './plan'
@@ -321,6 +321,7 @@ export class Dispatcher {
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
     const { questions } = session
+    const cut = session.activity?.cut ?? ((text: string) => text)
     const mode = modeNow(session.modes?.of(agentKey(caller))) ?? scope.mode ?? 'auto'
     // The built-in agent's turn is one the person began; an external one names its tasks itself, so none clears it.
     const reader = [askerOf(caller), caller.actor.startsWith('agent:') ? caller.turn : undefined] as const
@@ -360,6 +361,7 @@ export class Dispatcher {
           asks: { agent: origin(caller.actor, undefined).label, ...(record.task.task === undefined ? {} : { task: record.task.task }) },
           check: (tool, given, refs) => this.#checked(tool, given, scope, () => refs),
           marked: (tool) => registry.marked(tool),
+          cut,
           quote: (request) =>
             this.#options.spend.quote(
               { ...request, actor: caller.actor, ...turnOf(caller), ...startedBy(caller), signal: caller.signal },
@@ -374,6 +376,7 @@ export class Dispatcher {
         this.#finished.add(caller.turn)
         // What comes after is a step of its own, so undoing the task takes back what the person was shown of it.
         session.bus.endTurn(caller.turn)
+        void questions?.withdraw((q, line) => q.turn === caller.turn && line.answer?.yes !== false && !line.used, 'finished')
         // One sentence is one line: of several, one could pass for something the app says.
         record.said = summary.replace(/\s+/g, ' ')
         this.#options.live?.taskEnded(caller.actor, caller.turn)
@@ -416,7 +419,6 @@ export class Dispatcher {
     const facts = [...new Set(asked.flatMap((act) => act.facts))]
     const told = withoutSecrets(registry.marked(def), args)
     const digest = (made: Readonly<Record<string, string>> = {}) => digestOf(name, renamed(told, made))
-    const gives = givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx))
     const wanted: Wanted = {
       who: askerOf(caller),
       ...taskOf(caller),
@@ -432,8 +434,8 @@ export class Dispatcher {
       planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, resultsAside(def))])),
       line: {
         title,
-        objects: Object.values(cards).map((card) => card.name),
-        gives,
+        effect: def.effect,
+        gives: [],
         facts: [...facts, ...readFacts(outside)],
         irreversible: asked.some((act) => act.irreversible),
         call: record.id,
@@ -449,7 +451,8 @@ export class Dispatcher {
     // What a plan says of a call holds also where the mode would not have asked: the person may have taken it out.
     if (asked.length || (mode !== 'bypass' && questions?.planned(wanted))) {
       if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
-      const ruling = await questions.rule(wanted)
+      const more = await toldOf(def, registry.marked(def), args, ctx, cut)
+      const ruling = await questions.rule({ ...wanted, line: { ...wanted.line, ...more } })
       caller.signal.throwIfAborted()
       if (ruling.is === 'wait' || ruling.is === 'no') {
         record.ruled = ruling
@@ -471,7 +474,7 @@ export class Dispatcher {
       outside,
       line,
       told,
-      gives,
+      gives: () => givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx)),
       acts: spends,
       auto: doing.some((act) => act.spends && judge(act, 'auto').verdict !== 'do'),
       audience: scope.audience,

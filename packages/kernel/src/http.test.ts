@@ -44,6 +44,7 @@ import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
 import type { AgentMode } from './shared/agentMode'
+import { replying } from './fixtures/decided'
 import type { AgentQuestion } from './shared/question'
 import { patched, type Person } from './workspace'
 
@@ -2141,7 +2142,8 @@ describe('the MCP endpoint', () => {
     expect(await deletes()).toBe(true)
     await mode('review', false)
     expect(await deletes()).toBe(false)
-    const asked = async () => ((await call('session')).body as Session).questions.filter((q) => q.lines[0]?.objects[0]?.startsWith('模式'))
+    const asked = async () =>
+      ((await call('session')).body as Session).questions.filter((q) => q.lines[0]?.objects[0]?.name.startsWith('模式'))
     expect(await asked()).toHaveLength(1)
     await mode('bypass', true)
     // What it asked about it may do now.
@@ -2161,10 +2163,10 @@ describe('the MCP endpoint', () => {
     expect(await said('delete_items', { items: [item] })).toContain(`(${q}: `)
     expect(await said('find_items', { text: '无人可问' })).toContain(item)
     const { questions } = (await call('session')).body as Session
-    const mine = questions.filter((q) => q.lines[0]?.objects[0] === '无人可问')
+    const mine = questions.filter((q) => q.lines[0]?.objects[0]?.name === '无人可问')
     const [question] = mine
     expect([mine.length, question?.agent, question?.lines.length]).toEqual([1, '外部 Agent', 1])
-    const reply = [question!.id, { [question!.lines[0]!.id]: true }]
+    const reply = [question!.id, replying(question!.lines, true)]
     // The agent's own token says yes to nothing.
     const itself = await fetch(`${base}/rpc/answerQuestion`, {
       method: 'POST',
@@ -2185,7 +2187,8 @@ describe('the MCP endpoint', () => {
       const { principal, token } = await agentToken(['view', 'edit'])
       await call('setAgentMode', { agent: principal.id, mode: 'review', here: false })
       const item = await pictureFor(token, '吊销')
-      const about = (count: number) => (list: AgentQuestion[]) => list.filter((q) => q.lines[0]?.objects[0] === '吊销').length === count
+      const about = (count: number) => (list: AgentQuestion[]) =>
+        list.filter((q) => q.lines[0]?.objects[0]?.name === '吊销').length === count
       const page = await openStream('tab-mcp')
       try {
         const asked = await tool(token, 'delete_items', { items: [item] }, '2026-07-28')

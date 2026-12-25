@@ -30,24 +30,24 @@ const ask = (id: string, at: number, more: Partial<PendingAsk> = {}): PendingAsk
 })
 
 it.each([
-  ['yes', { action: 'accept', values: {} }, true],
-  ['no', { action: 'decline' }, false],
-] as const)('says %s to each line of an agent’s question that is shown', async (_, reply, yes) => {
-  const line = { objects: ['灯塔'], gives: [], facts: ['「灯塔」是 小红 做的'], irreversible: true }
+  ['yes', { action: 'accept', values: {} }, { yes: { l1: 'as1', l2: 'as2' }, no: [] }],
+  ['no', { action: 'decline' }, { yes: {}, no: ['l1', 'l2'] }],
+] as const)('says %s to each line of an agent’s question that is shown', async (_, reply, said) => {
+  const line = { effect: 'edit' as const, objects: [{ name: '灯塔' }], gives: [], facts: ['「灯塔」是 小红 做的'], irreversible: true }
   const lines = [
-    { ...line, id: 'l1', title: '删除图片' },
-    { ...line, id: 'l2', title: '移动', facts: [] },
+    { ...line, id: 'l1', as: 'as1', title: '删除图片' },
+    { ...line, id: 'l2', as: 'as2', title: '移动', facts: [] },
   ]
   const shown = agentAsk({ id: 'question:1', at: 1, agent: 'Codex', task: '换成夜景', account: 'local', lines })
   // What the agent says stands apart from the app's own message.
   expect([shown.title, shown.message, shown.says]).toEqual(['Codex想删除图片、移动', undefined, '换成夜景'])
   const sent = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined)
   await sendAnswer(shown, reply)
-  expect(sent).toHaveBeenCalledExactlyOnceWith('question:1', { l1: yes, l2: yes })
+  expect(sent).toHaveBeenCalledExactlyOnceWith('question:1', said)
 })
 
 it('leaves out the lines this tab answered before the list drops them, and a question with none left', () => {
-  const line = { title: '移动', objects: [], gives: [], facts: [], irreversible: false }
+  const line = { title: '移动', effect: 'edit' as const, as: 'as', objects: [], gives: [], facts: [], irreversible: false }
   const question = (id: string, lines: string[]) => ({
     id,
     at: 1,

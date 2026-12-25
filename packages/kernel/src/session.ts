@@ -567,6 +567,7 @@ export class Session {
       holds: (node, made, maker) => /^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || this.#awaits(node.id)),
     })
     keepWordsOnUndo(this.bus)
+    questions?.follow(this.bus)
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
     this.#paid = new PaidRequests(

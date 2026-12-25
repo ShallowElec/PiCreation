@@ -495,7 +495,7 @@ describe('PluginTools', () => {
   it('asks about a destructive plugin tool by the pictures it names', async () => {
     const set = await setup({ tools: [declared('drop', 'destructive')], invoke: answering(async () => ({ text: 'done' })) })
     await set.call('paint_drop', { items: ['p1'] }, 'edit')
-    expect(set.waited.map((q) => q.lines.map((line) => line.objects))).toEqual([[['灯塔']]])
+    expect(set.waited.map((q) => q.lines.map((line) => line.objects))).toEqual([[[{ id: set.pictures[0], name: '灯塔' }]]])
   })
 
   it('keeps a call’s tool while another plugin changes, so the call ends with its own result', async () => {

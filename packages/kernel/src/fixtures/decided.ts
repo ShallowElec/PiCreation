@@ -3,13 +3,25 @@ import { join } from 'node:path'
 import { callUnderWay } from '../activity'
 import { Questions } from '../questions'
 import type { Session } from '../session'
-import type { AgentQuestion } from '../shared/question'
+import type { AgentQuestion, QuestionReply } from '../shared/question'
 import type { ToolResult } from '../tools/registry'
 
 export const questionsIn = (dir: string): Promise<Questions> =>
   Questions.open(join(dir, 'questions.json'), (message) => {
     throw new Error(message)
   })
+
+/** What a page that shows `lines` says to them: yes or no to all, or to each by `yes`, where undefined leaves one waiting. */
+export function replying(
+  lines: AgentQuestion['lines'],
+  yes: boolean | ((line: AgentQuestion['lines'][number]) => boolean | undefined),
+): QuestionReply {
+  const says = typeof yes === 'boolean' ? () => yes : yes
+  return {
+    yes: Object.fromEntries(lines.filter((line) => says(line) === true).map(({ id, as }) => [id, as])),
+    no: lines.filter((line) => says(line) === false).map(({ id }) => id),
+  }
+}
 
 /**
  * What `call` comes to once the person said `yes`, or no, to what it asks, which `asked` takes: one that is held goes on
@@ -25,8 +37,7 @@ export async function decided(
   const answer = async (which: (question: AgentQuestion) => boolean) => {
     const waiting = questions.pending().filter(which)
     asked.push(...waiting)
-    for (const { id, account, lines } of waiting)
-      await questions.answer(id, Object.fromEntries(lines.map((line) => [line.id, yes])), { account, admin: true })
+    for (const { id, account, lines } of waiting) await questions.answer(id, replying(lines, yes), { account, admin: true })
     return waiting.length > 0
   }
   // The call that asks says that it is held only once it knows its question.

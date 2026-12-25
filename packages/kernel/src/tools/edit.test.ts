@@ -1,10 +1,11 @@
-import type { Actor, ProjectDocument } from '@picreation/core'
+import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editStepContributionSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { changesOf } from '../activityChanges'
 import { APP_NODE_TYPES } from '../appManifest'
 import { FORMAT } from '../formats'
 import { KeptRuns } from '../keptRuns'
@@ -723,6 +724,43 @@ describe('edit tools', () => {
     expect(await call('delete_items', { items: ['p1'] }, {}, mode)).toEqual({ text: 'Deleted p1.' })
     expect(asked).toHaveLength(asks)
     expect(pictureIds()).toEqual([])
+  })
+
+  it.each<[string, string, unknown, string[], string[]]>([
+    [
+      'edit_recipes',
+      'edit_recipes',
+      { items: ['p1'], prompt: { append: '，雾' }, count: 2, runsOn: 'local' },
+      ['recipe.prompt', 'recipe.count'],
+      ['运行于'],
+    ],
+    ['a new name', 'arrange', { items: ['p1'], rename: '海边' }, ['name'], []],
+    [
+      'edit_texts',
+      'edit_texts',
+      {
+        texts: [
+          { item: 'x1', text: '雾中' },
+          { create: '夜里', feeds: ['p1'] },
+        ],
+      },
+      ['text'],
+      ['新的提示词片段', '连到'],
+    ],
+  ])('has its question show the change of %s as 活动 does afterwards, and the rest as given', async (_, tool, args, fields, rest) => {
+    const { call, asked } = await setup('decline')
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '雪中', feeds: ['p1'] }] })
+    const before = doc()
+    await call(tool, args, {}, 'review')
+    expect(doc()).toBe(before)
+    const [line] = asked[0]!.lines
+    expect([line!.changes?.map((c) => c.field), line!.gives.map((g) => g.title)]).toEqual([fields, rest])
+    const steps: Change[] = []
+    session.bus.subscribe(({ changes }) => void steps.push(...changes))
+    await call(tool, args)
+    const did = changesOf(steps, doc(), (text) => text).changes ?? []
+    expect(did.filter((c) => fields.includes(c.field ?? '')).slice(0, fields.length)).toEqual(line!.changes)
   })
 
   it('asks in 自动 before it deletes a picture someone else made in a shared project, whose own undo cannot bring it back', async () => {

@@ -202,6 +202,13 @@ const changedRecipe = (recipe: Recipe, patch: Partial<Recipe>, catalog: Offering
 const given = <T extends object>(fields: T): Partial<T> =>
   Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<T>
 
+/** Node `id` as it is given `params`. */
+function paramsSet(ctx: ToolContext, id: string, params: Record<string, unknown>): Change {
+  const before = ctx.session.bus.document.nodes[id]
+  if (!before) throw new KernelError('not-found', `${id} is not on the canvas.`)
+  return { table: 'nodes', id, before, after: { ...before, params: { ...before.params, ...params } } }
+}
+
 const describe = (r: Recipe) =>
   [r.model, `${r.width}×${r.height}`, ...(r.output === 'video' ? [`${r.duration} s`] : []), `${r.count} per run`].join(', ')
 
@@ -808,18 +815,28 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     words: (ctx) => offeringWords(catalog(personOf(ctx))),
     targets: ({ items }) => items,
     acts: ({ runsOn }) => [{ does: 'image.setRecipes' }, ...movesTo([runsOn])],
-    async run({ items, prompt, runsOn, fields: own, settings, ...fields }, ctx) {
+    async would(args, ctx) {
+      const { items, runsOn, fields, settings } = args
+      const next = await nextRecipes(args, ctx)
+      const { nodes } = ctx.session.bus.document
+      return {
+        changes: items.map((id): Change => {
+          const before = nodes[id]!
+          return { table: 'nodes', id, before, after: { ...before, params: { ...before.params, recipe: next(id) } } }
+        }),
+        rest: given({ runsOn, fields, settings }),
+      }
+    },
+    async run(args, ctx) {
+      const { items, prompt, runsOn, settings } = args
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
-      const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
+      const nextOf = await nextRecipes(args, ctx)
       const result = each(
         items,
         (id) => {
+          const next = nextOf(id)
           const p = pictureOf(ctx, id)
-          if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
-          const fit = changedRecipe(p.recipe, { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }, offering)
-          const fielded = own ? withFields(fit, own, offering) : fit
-          const next = carrying(fielded, kept)
           if (runsOn) {
             offers(offering, next.model, runsOn)
             placed.set(next.model, runsOn)
@@ -835,6 +852,22 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       )
       return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
     },
+  }
+
+  /** What the recipe of each picture is once `edit_recipes` changed it, or why it cannot. */
+  async function nextRecipes(
+    { prompt, fields: own, ...args }: z.infer<typeof editInput>,
+    ctx: ToolContext,
+  ): Promise<(id: string) => Recipe> {
+    const { items: _items, runsOn: _runsOn, settings: _settings, ...fields } = args
+    const offering = catalog(personOf(ctx))
+    const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
+    return (id) => {
+      const { recipe } = pictureOf(ctx, id)
+      if (!recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
+      const fit = changedRecipe(recipe, { ...given(fields), prompt: patched(ctx, id, recipe.prompt, prompt) }, offering)
+      return carrying(own ? withFields(fit, own, offering) : fit, kept)
+    }
   }
 
   /** What is picture `id`'s own of its settings once `asked` is done to them. */
@@ -1026,6 +1059,17 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['node.create', 'node.setParams'],
     targets: ({ texts }) => texts.flatMap((t) => ('item' in t ? [t.item] : (t.feeds ?? []))),
+    would({ texts }, ctx) {
+      const added = texts.filter((t) => !('item' in t))
+      return {
+        changes: texts.flatMap((t) => {
+          if (!('item' in t)) return []
+          textOf(ctx, t.item)
+          return [paramsSet(ctx, t.item, given({ text: t.text, name: t.name }))]
+        }),
+        rest: added.length ? { texts: added } : {},
+      }
+    },
     async run({ texts }, ctx) {
       return each(texts, (op) => {
         if ('item' in op) {
@@ -1079,6 +1123,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['node.move', 'node.create', 'node.setParams'],
     targets: ({ items }) => items,
+    would: ({ rename, ...rest }, ctx) => ({
+      changes: rename === undefined ? [] : [paramsSet(ctx, rest.items[0]!, { name: rename })],
+      rest,
+    }),
     async run({ items, tidy, move, align, distribute, frame, rename }, ctx) {
       if (!tidy && !move && !align && !distribute && !frame && rename === undefined)
         throw new KernelError('invalid', 'Say what to do: tidy, move, align, distribute, frame or rename.')
