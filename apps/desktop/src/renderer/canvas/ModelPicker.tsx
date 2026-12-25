@@ -11,16 +11,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState, type PluginInfo } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
-import {
-  canMake,
-  fitRecipe,
-  inputIssue,
-  placeOf,
-  placesOf,
-  readImage,
-  type Recipe,
-  type Socket,
-} from '@picreation/kernel/shared/image'
+import { canMake, fitRecipe, inputIssue, placeOf, placesOf, readImage, type Recipe, type Socket } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
