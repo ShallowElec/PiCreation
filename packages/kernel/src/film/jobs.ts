@@ -52,6 +52,12 @@ export async function onceEnded<T>(work: Promise<T>, signal: AbortSignal): Promi
   }
 }
 
+interface ExportWork {
+  about: Pick<FilmJob, 'id' | 'kind' | 'cut' | 'by' | 'output'>
+  work(at: FilmWork): Promise<void>
+  turn?: () => Promise<unknown>
+}
+
 export class FilmJobs {
   #job: FilmJob | null = null
   #controller = new AbortController()
@@ -59,6 +65,63 @@ export class FilmJobs {
   #ended: Promise<unknown> = Promise.resolve()
   #closed = false
   readonly #listeners: ((job: FilmJob) => void)[] = []
+  /** Only the current job goes to pages. Agents can also wait for, or cancel, a later export by its own id. */
+  readonly #exports = new Map<string, FilmJob>()
+  readonly #queued = new Set<string>()
+  readonly #waiting = new Set<() => void>()
+
+  get(id: string): FilmJob | undefined {
+    return this.#job?.id === id ? this.#job : this.#exports.get(id)
+  }
+
+  watch(changed: () => void): () => void {
+    this.#waiting.add(changed)
+    return () => this.#waiting.delete(changed)
+  }
+
+  #ready(): void {
+    if (this.#closed) throw new KernelError('unavailable', '没有打开的项目')
+    if (filmUnderWay(this.#job)) throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
+    if (this.#queued.size) throw new KernelError('conflict', '请等待导出完成')
+  }
+
+  /** A batch holds the one slot until the last job ends. Each export waits its own turn on a server. */
+  batch(entries: ExportWork[]) {
+    this.#ready()
+    for (const { about } of entries) {
+      this.#queued.add(about.id)
+      this.#exports.set(about.id, { ...about, state: 'queued', progress: 0 })
+    }
+    const next = async () => {
+      for (const { about, work, turn } of entries) {
+        if (!this.#queued.delete(about.id)) continue
+        this.#begin(about, work, turn)
+        await this.#ended
+      }
+    }
+    const done = next()
+    const jobs = entries.map(({ about }) => this.#exports.get(about.id)!)
+    // Asking to stop is not a cancellation: the film may already be in the project and its record on the way.
+    const stop = () => {
+      const asked: string[] = []
+      for (const { id } of jobs) {
+        if (this.#unqueue(id)) asked.push(id)
+        else if (this.#job?.id === id && filmUnderWay(this.#job) && !this.#controller.signal.aborted) {
+          void this.#stop()
+          asked.push(id)
+        }
+      }
+      return asked
+    }
+    return { jobs, stop, done }
+  }
+
+  #unqueue(id: string): boolean {
+    if (!this.#queued.delete(id)) return false
+    this.#exports.set(id, { ...this.#exports.get(id)!, state: this.#closed ? 'interrupted' : 'cancelled' })
+    for (const changed of this.#waiting) changed()
+    return true
+  }
 
   /** The job under way, or how the last one ended. */
   get job(): FilmJob | null {
@@ -79,13 +142,18 @@ export class FilmJobs {
     work: (at: FilmWork) => Promise<T>,
     turn?: () => Promise<unknown>,
   ): { job: FilmJob; done: Promise<T> } {
-    if (this.#closed) throw new KernelError('unavailable', '没有打开的项目')
-    if (filmUnderWay(this.#job)) throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
+    this.#ready()
+    return this.#begin(about, work, turn)
+  }
+
+  #begin<T>(about: ExportWork['about'], work: (at: FilmWork) => Promise<T>, turn?: () => Promise<unknown>) {
     const { signal } = (this.#controller = new AbortController())
     let job: FilmJob = { ...about, state: turn ? 'queued' : 'running', progress: 0 }
     const tell = (change: Partial<FilmJob>) => {
       this.#job = job = { ...job, ...change }
+      if (this.#exports.has(job.id)) this.#exports.set(job.id, job)
       for (const listener of this.#listeners) listener(job)
+      for (const changed of this.#waiting) changed()
     }
     tell({})
     const progress = (fraction: number) => {
@@ -120,13 +188,14 @@ export class FilmJobs {
 
   /** Stops job `id` for the person who started it; resolves once it has ended, so another can start. */
   async cancel(id: string, principal: Principal | undefined): Promise<void> {
-    if (!filmUnderWay(this.#job) || this.#job.id !== id || this.#job.by.id !== accountOf(principal))
-      throw new KernelError('not-found', '未找到任务')
-    await this.#stop()
+    const job = this.get(id)
+    if (!filmUnderWay(job) || job.by.id !== accountOf(principal)) throw new KernelError('not-found', '未找到任务')
+    if (!this.#unqueue(id)) await this.#stop()
   }
 
   /** Stops the job `account` started. */
   cancelAccount(account: string): void {
+    for (const id of this.#queued) if (this.#exports.get(id)!.by.id === account) this.#unqueue(id)
     if (this.#job?.by.id === account) void this.#stop()
   }
 
@@ -138,6 +207,7 @@ export class FilmJobs {
   /** Stops the job and starts no other, as its project closes; resolves once it has ended. */
   close(): Promise<void> {
     this.#closed = true
+    for (const id of this.#queued) this.#unqueue(id)
     return this.#stop()
   }
 

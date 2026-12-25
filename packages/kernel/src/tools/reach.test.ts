@@ -60,18 +60,8 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'page.reviewLikedOnly',
     'page.importRecipes',
   ],
-  film: [
-    'exportFilm',
-    'cancelFilm',
-    'transcribeFilmSound',
-    'saveFilm',
-    'shot.use',
-    'shot.move',
-    'shot.setLength',
-    'shot.delete',
-    'shot.replace',
-    'shot.join',
-  ],
+  // The film tools hand back a project link, not a file at a path of the person's.
+  film: ['saveFilm'],
   queue: ['cancel', 'restartEngine', 'continueRuns', 'dismissRequest', 'saveRequests'],
   export: ['exportPictures', 'saveSheet', 'saveRecipes', 'createShare', 'listShares', 'revokeShare', 'lanShare.set'],
   // An agent neither stops nor lets go on another, nor itself.
@@ -253,7 +243,6 @@ const PARTLY: Record<string, string> = {
   'page.variant': 'the start of its run, which generate does',
   runSteps: 'up to one step, and a step that is current again',
   queryModels: 'LoRAs, VAEs and other files a picture does not run as its model',
-  'film.save': 'every change but suggesting a storyboard, which the person takes over',
   saveCredential: 'any key but the one a platform an agent wrote was tried with',
   downloadModel: 'signed in as the person is in the app’s browser',
   lookupModel: 'a file known by its AutoV2 hash alone',

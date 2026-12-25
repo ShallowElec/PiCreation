@@ -360,7 +360,11 @@ export class AgentService {
       ...(owner === undefined ? {} : { owner }),
       label: `Agent：${[...title].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
-      scope: scopeOf(caller.principal),
+      scope: {
+        ...scopeOf(caller.principal),
+        ...(caller.principal && { principal: caller.principal }),
+        ...(caller.remote && { remote: caller.remote }),
+      },
       modelCap: this.#o.preferences(account).turnCap,
       stop: new AbortController(),
       started: false,

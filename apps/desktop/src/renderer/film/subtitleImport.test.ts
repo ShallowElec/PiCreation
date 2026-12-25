@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Cut } from '@picreation/kernel/shared/timeline'
-import { applyCaptionImport, isCaptionImportCurrent, parseSubtitles, prepareCaptionImport } from './subtitleImport'
+import { applyCaptionImport, isCaptionImportCurrent, parseSubtitles, prepareCaptionImport } from '@picreation/kernel/shared/subtitleImport'
 
 const cut: Cut = {
   id: 'cut',

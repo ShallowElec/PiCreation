@@ -127,18 +127,32 @@ function nodeChanges(
   return [...picture, ...recipe, ...cast, ...own, ...(equal(before.position, after.position) ? [] : [{ node: id, field: 'position' }])]
 }
 
+/** A shot or timeline item to mark on the page. Its record is still the target for undo and for the history. */
+function changedPiece(was: NodeRecord | undefined, now: NodeRecord | undefined): string | undefined {
+  if (!now || (now.type !== 'story' && now.type !== 'cut')) return
+  const lists = now.type === 'story' ? ['shots'] : ['captions', 'sounds', 'clips']
+  for (const key of lists) {
+    const after = now.params[key]
+    const before = was?.params[key]
+    if (!Array.isArray(after) || after === before) continue
+    const item = after.find((one, index) => !Array.isArray(before) || !equal(one, before[index]))
+    if (typeof item?.id === 'string') return item.id
+  }
+}
+
 /** What `changes` of a document that is `document` now changed, field by field, and the records they are of by name. */
 export function changesOf(changes: readonly Change[], document: ProjectDocument, cut: Cut): Pick<ActivityEntry, 'targets' | 'changes'> {
-  const names = new Map<string, string>()
+  const targets = new Map<string, NonNullable<ActivityEntry['targets']>[number]>()
   const found = changes.flatMap(({ table, id, before, after }): ActivityChange[] => {
     if (table === 'nodes') {
       const [was, is] = [before as NodeRecord | undefined, after as NodeRecord | undefined]
-      names.set(id, nameOf(document, id, is ?? was))
+      const piece = changedPiece(was, is)
+      targets.set(id, { id, name: nameOf(document, id, is ?? was), ...(piece && { piece }) })
       return nodeChanges(id, was, is, document, cut)
     }
     const [was, is] = [before as EdgeRecord | undefined, after as EdgeRecord | undefined]
     const edge = (is ?? was)!
-    if (!names.has(edge.to.node)) names.set(edge.to.node, nameOf(document, edge.to.node))
+    if (!targets.has(edge.to.node)) targets.set(edge.to.node, { id: edge.to.node, name: nameOf(document, edge.to.node) })
     const from = (e: EdgeRecord) => ({ text: nameOf(document, e.from.node) })
     return [
       {
@@ -150,7 +164,7 @@ export function changesOf(changes: readonly Change[], document: ProjectDocument,
       },
     ]
   })
-  return { targets: [...names].map(([id, name]) => ({ id, name })), changes: found }
+  return { targets: [...targets.values()], changes: found }
 }
 
 /**

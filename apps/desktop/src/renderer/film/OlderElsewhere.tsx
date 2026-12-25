@@ -1,5 +1,5 @@
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
-import { olderShots, withLatest } from './settingPictures'
+import { olderShots, withLatest } from '@picreation/kernel/shared/settingPictures'
 
 /** How many shots of the other episodes are on an older version of setting `entity`; `change` moves those on. */
 export function OlderElsewhere({

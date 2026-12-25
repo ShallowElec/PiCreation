@@ -14,7 +14,7 @@ import {
   type Track,
 } from '@picreation/kernel/shared/timeline'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
-import { soundName } from './clipProperties'
+import { soundName, withTrack } from '@picreation/kernel/shared/clipProperties'
 import './timeline.css'
 
 export interface TimelineProps {
@@ -202,8 +202,7 @@ function ClipThumb({ source }: { source: FilmClip['source'] }) {
 function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, 'cut' | 'onChange' | 'readOnly'> & { track: Track }) {
   const toggle = (field: 'locked' | 'muted' | 'solo' | 'sync') => {
     if (readOnly) return
-    const values = cut[field]
-    onChange({ ...cut, [field]: values.includes(track) ? values.filter((value) => value !== track) : [...values, track] })
+    onChange(withTrack(cut, track, field, !cut[field].includes(track)))
   }
   return (
     <span className="film-track-controls">

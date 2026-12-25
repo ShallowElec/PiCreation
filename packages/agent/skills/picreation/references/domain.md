@@ -50,6 +50,7 @@ A project can hold a film, whose episodes each have a script, a storyboard of sh
 - A shot shows one version, the one in use (使用中). A video made from the picture in use takes its place once it is there. Until then, and for any other new version, the film shows what it showed.
 - The first cut follows the storyboard until somebody edits it. In every cut a shot's clip plays the version in use, unless one was kept there (锁定版本). A new result is therefore in the film without anything done to the cut.
 - A new video of a shot starts in the film's shape and as long as the shot. Give it a size or a length only when the person asks for one.
+- `read_film` shows the open episode and cut. Timeline edits use frames at the cut's rate; `look_at_film` shows moments in seconds. A finished export stays in the project even when edits are undone.
 
 ## Edit steps
 

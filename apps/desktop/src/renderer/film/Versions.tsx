@@ -3,7 +3,7 @@ import { laidOut, type Cut, type DrawnSound, type FilmClip, type StoredCut } fro
 import type { Episode, Review } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { reviewFrame, reviewPlace } from '@picreation/kernel/shared/reviews'
+import { reviewFrame, reviewPlace, withReview, withReviewStatus } from '@picreation/kernel/shared/reviews'
 import { wordsOf } from '../../shared/failure'
 import { randomId } from '../bridge'
 import { SidePanel } from '../chrome/SidePanel'
@@ -11,7 +11,8 @@ import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import type { Store } from '../store'
 import { timecode } from './assemble'
-import { soundName } from './clipProperties'
+import { copyCut, renameCut } from '@picreation/kernel/shared/assemble'
+import { soundName } from '@picreation/kernel/shared/clipProperties'
 import './versions.css'
 
 type Difference = { kind: '剪辑' | '画面' | '声音' | '字幕'; frame: number; text: string }
@@ -173,8 +174,7 @@ export function Versions({
   const duplicate = async () => {
     const trimmed = draft.name.trim()
     if (!trimmed) return setError('请输入版本名称')
-    const language = draft.language.trim()
-    const copy = storedCut({ ...shown, id: randomId(), name: trimmed, ...(language && { language }) })
+    const copy = storedCut(copyCut(shown, randomId(), trimmed, draft.language))
     if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) {
       names.drop(active.id)
       setCompareId(active.id)
@@ -186,11 +186,7 @@ export function Versions({
     if (
       await save({
         ...episode,
-        cuts: episode.cuts.map((cut) =>
-          cut.id === active.id
-            ? { ...cut, name: trimmed, ...(draft.language.trim() ? { language: draft.language.trim() } : { language: undefined }) }
-            : cut,
-        ),
+        cuts: episode.cuts.map((cut) => (cut.id === active.id ? renameCut(cut, trimmed, draft.language) : cut)),
       })
     )
       names.drop(active.id)
@@ -202,20 +198,11 @@ export function Versions({
     const { text: words, ...place } = comment
     const text = words.trim()
     if (!text) return setError('请输入审阅意见')
-    const review: Review = {
-      id: randomId(),
-      cutId: active.id,
-      created: Date.now(),
-      ...place,
-      text,
-      author,
-      assignee: assignee.trim(),
-      status: 'open',
-    }
-    if (await save({ ...episode, reviews: [...episode.reviews, review] })) setComment(NO_COMMENT)
+    const next = withReview(episode, { id: randomId(), cutId: active.id, created: Date.now(), ...place, text, author, assignee })
+    if (await save(next)) setComment(NO_COMMENT)
   }
   const updateReview = async (review: Review, status: Review['status']) => {
-    await save({ ...episode, reviews: episode.reviews.map((item) => (item.id === review.id ? { ...item, status } : item)) })
+    await save(withReviewStatus(episode, review.id, status))
   }
   const openReview = async (review: Review) => {
     const cut = cuts.get(review.cutId)

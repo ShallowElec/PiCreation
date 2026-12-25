@@ -164,6 +164,7 @@ import { PluginTools } from './tools/pluginTools'
 import { Drafts, providerTools } from './tools/provider'
 import { providerTrialTools } from './tools/providerTrial'
 import { registerReadTools } from './tools/read'
+import { registerFilmTools } from './tools/film'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { registerStoryTools } from './tools/storySuggestions'
@@ -1653,6 +1654,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return once
   }
 
+  const { routes: filmHandlers, render } = filmRoutes(parts, processes)
+  registerFilmTools(tools, {
+    views,
+    newId: randomUUID,
+    now: Date.now,
+    catalog: (account) => backends.info(account),
+    newRecipe: (prompt, account) => newPictureRecipe(settings(account), backends.info(account), prompt),
+    keptSource,
+    routes: filmHandlers,
+    render,
+  })
   const siteHandlers = sitesRoutes(parts)
   // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
   for (const tool of siteTools({
@@ -1686,7 +1698,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
     ...colab.handlers,
-    ...filmRoutes(parts, processes),
+    ...filmHandlers,
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),

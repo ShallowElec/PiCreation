@@ -8,6 +8,7 @@ import {
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
 import { shotsNaming, withNamedShots } from '@picreation/kernel/shared/shotNames'
+import { withBinding } from '@picreation/kernel/shared/storyboard'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
@@ -25,16 +26,20 @@ import { OlderElsewhere } from './OlderElsewhere'
 import { ScriptPeople } from './ScriptPeople'
 import { isUnsaved, SettingNotes, SettingPicture } from './SettingPicture'
 import {
-  canvasMedia,
-  givePicture,
+  compatibleReference,
+  currentRevision,
   isFrozen,
   lacksPicture,
+  newSetting,
   olderShots,
+  revised,
   takesPictures,
   withLatest,
   withPicture,
   withNotes,
-} from './settingPictures'
+  withReference,
+} from '@picreation/kernel/shared/settingPictures'
+import { canvasMedia, givePicture } from './settingPictures'
 import { kindName } from './shotSettings'
 import './library.css'
 
@@ -139,12 +144,8 @@ function MediaPreview({ source }: { source: FilmSource }) {
   return <img className="film-library-thumb" src={src} alt={source.name} />
 }
 
-/** A setting that has no picture to go by yet, which a voice has no use for. */
-const compatibleReference = (entity: Entity, source: FilmSource) =>
-  entity.kind === 'voice' ? source.kind === 'audio' : source.kind === 'image'
-
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
-  revision.references.some((source) => (entity.kind === 'voice' ? source.kind !== 'audio' : source.kind !== 'image'))
+  revision.references.some((source) => !compatibleReference(entity, source))
 
 export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel }: LibraryProps) {
   const [tab, setTab] = useState<Tab>('materials')
@@ -242,37 +243,22 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   }
   const addEntity = async () => {
     if (!entityName.trim()) return
-    const revision: EntityRevision = { id: newId('rev'), created: Date.now(), notes: '', avoid: '', references: [], variant: '' }
-    const entity: Entity = { id: newId('entity'), name: entityName.trim(), kind: entityKind, revisions: [revision], current: revision.id }
+    const entity = newSetting(newId('entity'), entityKind, entityName, newId('rev'), Date.now())
     // It shows in the list at once, and the next one may be typed while it is saved.
     setEntityName('')
     if (await commit({ ...film, entities: [...film.entities, entity] })) setAdded(entity.id)
     else setEntityName((now) => now || entityName)
   }
   const revise = (entity: Entity) => {
-    const current = entity.revisions.find((revision) => revision.id === entity.current)!
-    const revision: EntityRevision = { ...current, id: newId('rev'), created: Date.now(), references: [...current.references] }
-    save({
-      ...film,
-      entities: film.entities.map((item) =>
-        item.id === entity.id ? { ...item, revisions: [...item.revisions, revision], current: revision.id } : item,
-      ),
-    })
+    save({ ...film, entities: film.entities.map((item) => (item.id === entity.id ? revised(item, {}, newId('rev')) : item)) })
   }
   const setReference = (entity: Entity, source: FilmSource, add: boolean) => {
     if (readOnly || (add && !compatibleReference(entity, source))) return
     void commit((currentFilm) => ({
       ...currentFilm,
-      entities: currentFilm.entities.map((item) => {
-        if (item.id !== entity.id) return item
-        const current = item.revisions.find((revision) => revision.id === item.current)!
-        if (item.current !== entity.current || current.references.some((reference) => reference.asset === source.asset) === add) return item
-        const references = add ? [...current.references, source] : current.references.filter((ref) => ref.asset !== source.asset)
-        return {
-          ...item,
-          revisions: item.revisions.map((revision) => (revision.id === current.id ? { ...revision, references } : revision)),
-        }
-      }),
+      entities: currentFilm.entities.map((item) =>
+        item.id === entity.id && item.current === entity.current ? withReference(item, source, add) : item,
+      ),
     }))
   }
   /** Has the shot have `entity` at version `revision`, or with null not have it, whatever its words name from then on. */
@@ -281,14 +267,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     void commit((currentFilm) => {
       const currentEpisode = currentFilm.episodes.find((item) => item.id === episode.id)
       if (!currentEpisode) return currentFilm
-      const savedShot = currentEpisode.shots.find((item) => item.id === shotId) ?? { id: shotId, references: [] }
-      const references = savedShot.references
-        .filter((reference) => reference.entityId !== entity.id)
-        .concat(revision === null ? [] : { entityId: entity.id, revisionId: revision })
-      const shots = currentEpisode.shots.some((item) => item.id === shotId)
-        ? currentEpisode.shots.map((item) => (item.id === shotId ? { ...item, references, chosen: true } : item))
-        : [...currentEpisode.shots, { ...savedShot, references, chosen: true }]
-      return replaceEpisode(currentFilm, { ...currentEpisode, shots })
+      return replaceEpisode(currentFilm, withBinding(currentEpisode, shotId, entity.id, revision))
     })
   }
   const importFiles = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -676,7 +655,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
           )}
           <div className="film-library-list">
             {film.entities.map((entity) => {
-              const current = entity.revisions.find((revision) => revision.id === entity.current)!
+              const current = currentRevision(entity)
               const used = film.episodes.flatMap((item) => {
                 const { shots } = item.story
                 return item.shots
@@ -815,14 +794,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                           save({
                             ...film,
                             entities: film.entities.map((item) =>
-                              item.id === entity.id
-                                ? {
-                                    ...item,
-                                    revisions: item.revisions.map((revision) =>
-                                      revision.id === current.id ? { ...revision, avoid: event.target.value } : revision,
-                                    ),
-                                  }
-                                : item,
+                              item.id === entity.id ? revised(item, { avoid: event.target.value }) : item,
                             ),
                           })
                         }
@@ -836,14 +808,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                           save({
                             ...film,
                             entities: film.entities.map((item) =>
-                              item.id === entity.id
-                                ? {
-                                    ...item,
-                                    revisions: item.revisions.map((revision) =>
-                                      revision.id === current.id ? { ...revision, variant: event.target.value } : revision,
-                                    ),
-                                  }
-                                : item,
+                              item.id === entity.id ? revised(item, { variant: event.target.value }) : item,
                             ),
                           })
                         }

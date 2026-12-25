@@ -91,11 +91,24 @@ const item = <T extends { id: string }>(items: readonly T[], id: string, label: 
 }
 const replaceAt = <T>(values: readonly T[], index: number, value: T): T[] => values.map((current, i) => (i === index ? value : current))
 type Items = Pick<Cut, 'clips' | 'sounds' | 'captions'>
-const uses = ({ clips, sounds, captions }: Items, id: string) => [...clips, ...sounds, ...captions].some((value) => value.id === id)
+const uses = ({ clips, sounds, captions }: Items, id: string) =>
+  clips.some((item) => item.id === id) || sounds.some((item) => item.id === id) || captions.some((item) => item.id === id)
 const unused = (cut: Items, id: string) => (uses(cut, id) ? fail('片段 ID 已存在') : id)
+/** A subtitle file can hold thousands of cues. Look up the ids already in use once per import. */
+export function timelineIds(cut: Items, prefix: string): () => string {
+  const used = new Set<string>()
+  for (const items of [cut.clips, cut.sounds, cut.captions]) for (const item of items) used.add(item.id)
+  let index = 0
+  return () => {
+    while (used.has(`${prefix}-${++index}`)) continue
+    return `${prefix}-${index}`
+  }
+}
+
 /** The first of `prefix-1`, `prefix-2` and so on that nothing in `cut` has. */
 export function nextTimelineId(cut: Items, prefix: string): string {
-  for (let index = 1; ; index++) if (!uses(cut, `${prefix}-${index}`)) return `${prefix}-${index}`
+  const first = `${prefix}-1`
+  return uses(cut, first) ? timelineIds(cut, prefix)() : first
 }
 
 /**

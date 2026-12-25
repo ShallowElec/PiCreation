@@ -1,6 +1,6 @@
 ---
 name: picreation
-description: Work on the canvas of PiCreation, a local-first AI image workbench where pictures carry their recipes and feed each other through lines, through its MCP server. Use when asked to look at, find, arrange, compare, like or delete pictures in PiCreation, change their recipes (prompt, model, size, count, seed), write prompt snippets that several pictures add to their prompts, connect them as references, redraws or layouts, add edit steps such as upscale or inpaint, or generate new results within the person's budget.
+description: Work in PiCreation over MCP. Use for finding, arranging, comparing or editing canvas pictures and their recipes, references and edit steps, generating images or video, writing a script, storyboarding shots, editing a timeline, adding captions or sound, previewing or exporting a film.
 ---
 
 # PiCreation
@@ -10,7 +10,7 @@ PiCreation's canvas is a document the person and you edit together. Its terms (p
 ## Procedure
 
 1. **Start a task.** Call `start_task` with the request in a few words before anything else, and pass its handle as `task` in every later call. All writes of one task undo as one step, named after it. One request, one task.
-2. **Look first.** Call `canvas_view` before acting. "This", "these" and "这几张" mean the selection; without one, the pictures in view. Use `find_items` and `inspect_item` for what the view does not show. Do not guess handles.
+2. **Look first.** Call `read_film` for film work or `canvas_view` for the canvas. "This", "these" and "这几张" mean the selection; without one, the pictures in view. Use `find_items` and `inspect_item` for what the view does not show. Do not guess handles.
 3. **Go ahead, or plan where that helps.** PiCreation asks the person by itself about what needs their yes, so most work needs no plan. Call `propose_plan` where every change is asked about (the person chose 全部审核) or where you want them to choose: give the calls you mean to make, each with its whole arguments and why, and `$1` for the picture that line 1 is to make. The person says yes or no to each; make the calls they agreed to as the plan has them.
 4. **Change.** One call may take many items. Creating or editing a recipe does not run it.
 5. **Generate, then wait.** `generate` returns run handles at once; call `wait_for_run` when the answer depends on the results.

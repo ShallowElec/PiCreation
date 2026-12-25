@@ -8,8 +8,10 @@ import { filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import {
+  IMAGE,
   imageParamsSchema,
   keptRecipe,
+  recipeSchema,
   OUT,
   PROMPT,
   readImage,
@@ -20,10 +22,11 @@ import {
   type Role,
   type Socket,
 } from './shared/image'
-import { latestSince } from './shared/shots'
+import { latestSince, takesOver } from './shared/shots'
+import { shotPicture } from './shared/storyboard'
 import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
-import { shotCommands, storeFilm, takeOver } from './shotCommands'
+import { editBoard, removedCards, shotCommands, shotEdit, storeFilm, takeOver } from './shotCommands'
 
 const castArgs = z.strictObject({ cast: imageParamsSchema.shape.cast, castOut: imageParamsSchema.shape.castOut })
 
@@ -486,6 +489,60 @@ const paste = defineCommand({
 })
 
 /**
+ * A storyboard edit, including its unrun cards, is one transaction. An explicit removal list lets the gate weigh other
+ * people's pictures even when a join moves their cards onto a shot that a later operation deletes. No other card may go.
+ */
+export const editShots = defineCommand({
+  id: 'shot.edit',
+  title: '编辑分镜',
+  effect: 'destructive',
+  about: { at: 'film', risks: [], note: '按顺序编辑同一集的镜头，可同时添加画布卡片；删除镜头时需列出随之移除的卡片' },
+  args: z.strictObject({
+    episode: z.string(),
+    steps: z.array(shotEdit),
+    ...removedCards.shape,
+    cards: z.array(
+      z.strictObject({
+        shot: z.string(),
+        recipe: recipeSchema,
+        position,
+        first: z.string().optional(),
+      }),
+    ),
+  }),
+  run(tx, { episode, steps, removing, cards }, sender) {
+    const before = tx.document
+    editBoard(tx, episode, steps, sender)
+    if (steps.some((step) => 'delete' in step || 'replace' in step)) {
+      const allowed = new Set(removing)
+      for (const { id, params } of Object.values(before.nodes))
+        if (!tx.document.nodes[id] && params['shotId'] !== undefined && !allowed.has(id))
+          throw new CommandError('要删除的卡片已变，请重新查看分镜')
+    }
+    if (!cards.length) return { ids: [] }
+    const doc = tx.document
+    const shots = readFilm(doc.nodes).film.episodes.find((item) => item.id === episode)?.story.shots ?? []
+    const added = cards.map(({ shot, recipe, position, first }, i) => {
+      const at = shots.findIndex(({ id }) => id === shot)
+      const row = shots[at]
+      if (!row) throw new CommandError('找不到这个镜头')
+      if (recipe.output === 'audio' || (first && recipe.output !== 'video')) throw new CommandError('请为镜头选择图片或视频')
+      const key = `shot-${i}`
+      const { params, edges } = shotPicture(doc, row, at, recipe, key, first)
+      const use = first && readImage(doc.nodes[first])?.shotId === shot && takesOver(doc, recipe.output, [{ from: first, role: 'first' }])
+      return { node: { key, type: IMAGE, position, params }, edges, use }
+    })
+    const args = paste.args.safeParse({
+      nodes: added.map(({ node }) => node),
+      edges: added.flatMap(({ edges }) => edges),
+      use: added.flatMap(({ node, use }) => (use ? [node.key] : [])),
+    })
+    if (!args.success) throw new CommandError('无法添加镜头，请检查生成参数')
+    return paste.run(tx, args.data, sender)
+  },
+})
+
+/**
  * Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away.
  * With `replace`, the line already there goes in the same step, as `edge.connect` replaces one. A text's line moved to
  * another picture joins it the way it joined the first: by the mode that one stores, or by none, as a line drawn before
@@ -584,6 +641,7 @@ export const appCommands = (kindOf: StepKindOf) => [
   replacePicture,
   removeResults,
   paste,
+  editShots,
   connectText,
   connectLayout,
   rewire,

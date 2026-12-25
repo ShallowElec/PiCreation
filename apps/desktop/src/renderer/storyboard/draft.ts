@@ -7,12 +7,12 @@ import type { Point } from '../canvas/camera'
 import { useFilm } from '../film/project'
 import type { Store } from '../store'
 import { applyShots } from './apply'
-import { emptyShot, type Shot } from './plan'
+import { storyShot, type Shot } from '@picreation/kernel/shared/shotTable'
 
 export type { StoryDraft, StoryShot }
 
 export function newShot(fields: Partial<Shot> = {}): StoryShot {
-  return { ...emptyShot(''), ...fields, id: randomId(), imageIds: [] }
+  return storyShot(randomId(), fields)
 }
 
 /** The script and shots of the episode open on this page, and the film they are of, edited through the film's one writer. */

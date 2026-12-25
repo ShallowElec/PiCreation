@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { StoryShot } from './draft'
-import { reorderShots, splitShot } from './shotEditing'
+import { splitShot } from '@picreation/kernel/shared/storyboard'
+import { reorderShots } from './shotEditing'
 
 const shot = (patch: Partial<StoryShot> = {}): StoryShot => ({
   id: 'one',

@@ -2,7 +2,7 @@
  * What is done to a shot of a film as a whole, whose words, cards on the canvas and clips are records of their own: each
  * is one command, so all of it goes through or none, and one undo takes it back.
  */
-import { CommandError, defineCommand, type CommandBus, type ProjectDocument, type Transaction } from '@picreation/core'
+import { CommandError, defineCommand, type CommandBus, type ProjectDocument, type Sender, type Transaction } from '@picreation/core'
 import { z } from 'zod'
 import { filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit } from './shared/film'
 import { cutWithout } from './shared/followCut'
@@ -12,6 +12,7 @@ import { cutsWithout, withNextJoined, withShotLength, withShotMoved } from './sh
 import { shotAt, shotPlaces, type ShotPlace } from './shared/shotPlaces'
 import { allCardsOf, joinsFollowed, keptWords, shotVersions } from './shared/shots'
 import { storySchema, type StoryShot } from './shared/story'
+import { withBinding, withShotAdded, withShotSplit } from './shared/storyboard'
 
 /**
  * Stores and removes the records of a film an edit changed (`shared/film.ts` `filmEdit`). The cards of a shot that leaves
@@ -160,6 +161,80 @@ const joinNext = defineCommand({
   },
 })
 
+/** Only storyboard operations can share a step. In particular this takes neither arbitrary commands nor film records. */
+export const shotEdit = z.union([
+  z.strictObject({ add: storySchema.shape.shots.element, after: z.string().nullable().optional() }),
+  z.strictObject({ change: storySchema.shape.shots.element }),
+  z.strictObject({ split: z.strictObject({ shot: z.string(), at: z.int().positive(), id: z.string().min(1) }) }),
+  z.strictObject({ bind: z.strictObject({ shot: z.string(), entity: z.string(), revision: z.string().nullable() }) }),
+  z.strictObject({ move: moveInOrder.args }),
+  z.strictObject({ length: setLength.args }),
+  z.strictObject({ join: joinNext.args }),
+  z.strictObject({ delete: deleteShots.args }),
+  z.strictObject({ replace: replaceShots.args }),
+  z.strictObject({ use: useVersion.args }),
+])
+
+/** Each operation sees the preceding one's cards, clips and settings. The ordinary shot commands run in this very transaction. */
+export function editBoard(tx: Transaction, id: string, steps: z.infer<typeof shotEdit>[], sender: Sender): void {
+  const own = (shot: string) => {
+    const { episode } = shotIn(tx, shot)
+    if (episode.id !== id) throw new CommandError('镜头不在这一集')
+    return episode
+  }
+  for (const step of steps) {
+    if ('add' in step) {
+      const episode = readFilm(tx.document.nodes).film.episodes.find((one) => one.id === id)
+      if (!episode) throw new CommandError('找不到这一集')
+      if (shotAt(tx.document.nodes, step.add.id)) throw new CommandError('镜头 ID 重复')
+      const index = step.after == null ? undefined : episode.story.shots.findIndex((shot) => shot.id === step.after)
+      if (index === -1) throw new CommandError('找不到要插入的位置')
+      editEpisode(tx, episode, { story: withShotAdded(episode.story, step.add, step.after === null ? -1 : index) })
+    } else if ('change' in step) {
+      const episode = own(step.change.id)
+      const shots = episode.story.shots.map((shot) => (shot.id === step.change.id ? step.change : shot))
+      editEpisode(tx, episode, { story: { ...episode.story, shots } })
+    } else if ('split' in step) {
+      const { shot, at, id: next } = step.split
+      const episode = own(shot)
+      if (shotAt(tx.document.nodes, next)) throw new CommandError('镜头 ID 重复')
+      const split = withShotSplit(episode, shot, at, next)
+      if (split === episode) throw new CommandError('请在画面文字中间拆分，两边都要有内容')
+      editEpisode(tx, split, {})
+    } else if ('bind' in step) {
+      const { shot, entity, revision } = step.bind
+      const setting = readFilm(tx.document.nodes).film.entities.find((one) => one.id === entity)
+      if (!setting || (revision !== null && !setting.revisions.some((one) => one.id === revision)))
+        throw new CommandError('找不到这个设定版本')
+      editEpisode(tx, withBinding(own(shot), shot, entity, revision), {})
+    } else if ('delete' in step) {
+      for (const shot of step.delete.shots) own(shot)
+      deleteShots.run(tx, step.delete, sender)
+    } else if ('replace' in step) {
+      if (step.replace.episode !== id) throw new CommandError('请选择同一集')
+      for (const shot of step.replace.shots) {
+        const there = shotAt(tx.document.nodes, shot.id)
+        if (there && there.episode.id !== id) throw new CommandError('镜头已用于另一集')
+      }
+      replaceShots.run(tx, step.replace, sender)
+    } else if ('move' in step) {
+      own(step.move.shot)
+      moveInOrder.run(tx, step.move, sender)
+    } else if ('length' in step) {
+      own(step.length.shot)
+      setLength.run(tx, step.length, sender)
+    } else if ('join' in step) {
+      own(step.join.shot)
+      joinNext.run(tx, step.join, sender)
+    } else {
+      own(step.use.shot)
+      useVersion.run(tx, step.use, sender)
+    }
+  }
+}
+
+export const removedCards = z.object({ removing: z.array(z.string()) })
+
 /** Stores the cards an undo has parted from their shots or brought back to them, as `joinsFollowed` and `keptWords` have them. */
 const keepWords = defineCommand({
   id: 'shot.keepWords',
@@ -203,6 +278,7 @@ export const shotCommands = [useVersion, moveInOrder, setLength, deleteShots, re
 
 /** The cards of `doc` that go with the shots which `command` takes out of the storyboard; none of any other command. */
 export function cardsTakenOut(doc: ProjectDocument, command: string, args: unknown): string[] {
+  if (command === 'shot.edit') return removedCards.safeParse(args).data?.removing ?? []
   const deleted = command === deleteShots.id ? deleteShots.args.safeParse(args).data : undefined
   const replaced = command === replaceShots.id ? replaceShots.args.safeParse(args).data : undefined
   const had = readFilm(doc.nodes).film.episodes.find(({ id }) => id === replaced?.episode)?.story.shots ?? []

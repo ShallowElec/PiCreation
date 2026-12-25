@@ -90,7 +90,7 @@ export interface ActivityEntry {
   tool?: string
   effect?: Effect
   args?: unknown
-  targets?: { id: string; name: string }[]
+  targets?: { id: string; name: string; piece?: string }[]
   changes?: ActivityChange[]
   /** How many more changes there were. */
   more?: number

@@ -1,6 +1,5 @@
-import { nextTimelineId } from '@picreation/kernel/shared/editCut'
-import type { Caption, Cut } from '@picreation/kernel/shared/timeline'
-import { pictureLength } from '@picreation/kernel/shared/timeline'
+import { timelineIds } from './editCut'
+import { pictureLength, type Caption, type Cut } from './timeline'
 
 type SubtitleFormat = 'srt' | 'vtt'
 export type CaptionImportMode = 'append' | 'replace'
@@ -109,9 +108,8 @@ export function prepareCaptionImport(cut: Cut, value: string): PreparedCaptionIm
   const { format, cues, skipped } = parseSubtitles(value)
   const { placed, rounded } = placeCues(cues, (seconds) => seconds * cut.fps, limit)
   if (!placed.length) throw new Error(cues[0]!.start * cut.fps < limit ? '第 1 条短于一帧' : '第 1 条超出画面时长')
-  const captions: Caption[] = []
-  for (const cue of placed)
-    captions.push({ id: nextTimelineId({ ...cut, captions: [...cut.captions, ...captions] }, 'subtitle'), ...cue, review: true })
+  const nextId = timelineIds(cut, 'subtitle')
+  const captions = placed.map((cue) => ({ id: nextId(), ...cue, review: true }))
   return {
     format,
     captions,
@@ -142,12 +140,7 @@ export function isCaptionImportCurrent(cut: Cut, prepared: PreparedCaptionImport
 export function applyCaptionImport(cut: Cut, prepared: PreparedCaptionImport, mode: CaptionImportMode): Cut {
   if (!isCaptionImportCurrent(cut, prepared)) throw new Error('字幕预览已失效，请重新检查')
   const existing = mode === 'append' ? cut.captions : []
-  const captions: Caption[] = []
-  for (const caption of prepared.captions) {
-    captions.push({
-      ...caption,
-      id: nextTimelineId({ ...cut, captions: [...existing, ...captions] }, 'subtitle'),
-    })
-  }
+  const nextId = timelineIds({ ...cut, captions: existing }, 'subtitle')
+  const captions = prepared.captions.map((caption) => ({ ...caption, id: nextId() }))
   return { ...cut, captions: [...existing, ...captions] }
 }

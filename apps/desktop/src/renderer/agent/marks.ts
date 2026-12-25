@@ -37,8 +37,8 @@ export const agentName = ({ name = 'Agent', person }: Pick<AgentAtWork, 'name' |
 /** What a shot, clip or sound of a film is marked by: its own id, as the pages that show it know no more of its record. */
 export const filmPiece = (id: string): string => `film:${id}`
 /** Where the pages show card or record `id`: a card made for a shot on the canvas, and as that shot on the film's pages. */
-const placesOf = (id: string, doc: ProjectDocument): string[] => {
-  if (filmPlace(id)) return [filmPiece(id.slice(id.lastIndexOf('/') + 1))]
+const placesOf = (id: string, doc: ProjectDocument, piece?: string): string[] => {
+  if (filmPlace(id)) return [filmPiece(piece ?? id.slice(id.lastIndexOf('/') + 1))]
   const shot = readImage(doc.nodes[id])?.shotId
   return shot === undefined ? [id] : [id, filmPiece(shot)]
 }
@@ -76,7 +76,7 @@ class Marks {
       }
       clearTimeout(this.#timers.get(id))
       this.#timers.delete(id)
-      this.#put(id, placesOf(step.target.id, doc), {
+      this.#put(id, placesOf(step.target.id, doc, step.target.piece), {
         agent: id,
         name: agentName(agent),
         hue: agentHue(agent),

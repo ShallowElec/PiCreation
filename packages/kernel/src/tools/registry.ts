@@ -9,7 +9,7 @@ import { z } from 'zod'
 import type { Session } from '../session'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AgentMode } from '../shared/agentMode'
-import { KernelError } from '../shared/rpc'
+import { KernelError, type CallContext } from '../shared/rpc'
 import type { Act } from './acts'
 import { ASKED_KEYWORD, type Words } from './asked'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
@@ -48,7 +48,7 @@ export interface CallerContext {
 }
 
 /** What a tool runs with, once the dispatcher has let the call through. */
-export interface ToolContext extends CallerContext {
+export interface ToolContext extends CallerContext, Pick<CallContext, 'principal' | 'remote'> {
   /** The project that was open when the call began. */
   session: Session
   /** How far the agent goes by itself by now, for a tool that asks the person itself. */
@@ -57,7 +57,7 @@ export interface ToolContext extends CallerContext {
   stands(): boolean
   /** The caller's handles in that project. */
   handles: Handles
-  /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */
+  /** A single-use bus grant for a destructive command that the dispatcher let through. */
   grant(command: string): string
   /**
    * Starts runs, or does a spend outside them, through the budget gate as the caller, in its turn, weighed against its
@@ -100,6 +100,8 @@ interface ToolImage {
 export interface ToolResult {
   text: string
   images?: ToolImage[]
+  /** Files of the project to fetch separately, such as a finished film. */
+  links?: { asset: string; name: string; mime: string }[]
   isError?: boolean
   /** What the call spent outside any run, such as a trial request to a provider, for the ledger; never shown to the model. */
   spent?: { cost: Cost[]; estimated: boolean }
@@ -122,10 +124,12 @@ interface ToolBase<A> {
    * `admin` is asked about it.
    */
   admin?: boolean
-  /** The most images a result of it may hold; 2 when left out, as more crowd a model's context. */
+  /** The most images a result of it may hold; 8 when left out. */
   maxImages?: number
   /** The node ids the call acts on, which its question and its entry in 活动 name. */
   targets?(args: A, ctx: ToolContext): string[]
+  /** The item inside the first film record that its page should mark while the call is under way. */
+  piece?(args: A, ctx: ToolContext): string | undefined
   /**
    * What this call does, each action with what the kernel knows of it here and now, by which the agent's mode has it done
    * or asked about first. Left out, it does all the tool is for (`does`), whatever its arguments.

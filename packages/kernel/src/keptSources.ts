@@ -142,11 +142,16 @@ function mapRecipes(request: Request, doc: ProjectDocument, change: (recipe: Rec
   if (!isObject(args)) return request
   if (command === 'image.setRecipe' && isObject(args['recipe']))
     return { ...request, args: { ...args, recipe: change(args['recipe'], before(args['id'])) } }
-  if (command === 'image.setRecipes' && Array.isArray(args['items'])) {
-    const items = args['items'].map((item: unknown) =>
-      isObject(item) && isObject(item['recipe']) ? { ...item, recipe: change(item['recipe'], before(item['id'])) } : item,
+  if (command === 'image.setRecipes' || command === 'shot.edit') {
+    const field = command === 'shot.edit' ? 'cards' : 'items'
+    const list = args[field]
+    if (!Array.isArray(list)) return request
+    const items = list.map((item: unknown) =>
+      isObject(item) && isObject(item['recipe'])
+        ? { ...item, recipe: change(item['recipe'], field === 'cards' ? undefined : before(item['id'])) }
+        : item,
     )
-    return { ...request, args: { ...args, items } }
+    return { ...request, args: { ...args, [field]: items } }
   }
   const params = args['params']
   if (command === 'node.create' && isObject(params) && isObject(params['recipe']))

@@ -1,0 +1,330 @@
+import { expect, it } from 'vitest'
+import { replying } from '../fixtures/decided'
+import { filmTools } from '../fixtures/filmTools'
+import { filmEdit, readFilm, type Material } from '../shared/film'
+import { followCut } from '../shared/followCut'
+import { IMAGE, NOTHING_OFFERED } from '../shared/image'
+import type { StoryShot } from '../shared/story'
+import { playedCut, type FilmSource } from '../shared/timeline'
+
+const video: FilmSource = { asset: `${'a'.repeat(64)}.mp4`, name: '石阶', kind: 'video', duration: 6 }
+const still: FilmSource = { asset: `${'b'.repeat(64)}.png`, name: '纸灯', kind: 'image' }
+const material = (source: FilmSource, index: number): Material => ({
+  id: `file-${index}`,
+  source,
+  tags: [],
+  origin: '',
+  collection: '',
+  created: index,
+})
+const shot = (id: string, number: string, duration: string): StoryShot => ({
+  id,
+  number,
+  duration,
+  action: '镜头越过长廊',
+  source: '',
+  people: '',
+  scene: '',
+  sound: '',
+  references: '',
+  imageIds: [],
+})
+
+async function cutting(firstId = 'steps') {
+  const tools = await filmTools()
+  const { session, call } = tools
+  const { nodes } = session.bus.document
+  const { film } = readFilm(nodes)
+  const shots = [shot(firstId, '01', '2s'), shot('door', '02', '3s')]
+  const episode = { ...film.episodes[0]!, story: { title: '', script: '', shots } }
+  const args = filmEdit(film, { ...film, episodes: [episode], materials: [video, still].map(material) }, nodes, 1)
+  const saved = session.execute({ command: 'film.save', args }, undefined)
+  if (!saved.ok) throw new Error(saved.message)
+  const read = await call('read_film')
+  if (read.isError) throw new Error(read.text)
+  const current = () => readFilm(session.bus.document.nodes).film.episodes[0]!
+  const cut = (index = 0) => {
+    const first = current()
+    return followCut(session.bus.document, first, first.cuts[index]!, NOTHING_OFFERED)
+  }
+  const edit = (operations: object[]) => call('edit_cut', { operations }, { tier: 'edit', own: false, turn: 'edit' })
+  return { ...tools, current, cut, edit }
+}
+
+it.each([
+  {
+    action: 'trims, splits and reorders without changing the shots',
+    operations: [
+      { op: 'trim', item: 'i1', frames: 24 },
+      { op: 'split', item: 'i2', at: 12 },
+      { op: 'move', item: 'i1', to: 2 },
+    ],
+    expected: {
+      clips: [
+        { shotId: 'door', frames: 12 },
+        { shotId: 'door', frames: 60 },
+        { shotId: 'steps', frames: 24 },
+      ],
+    },
+  },
+  {
+    action: 'rolls a cut and slides the middle clip without lengthening the whole',
+    operations: [
+      { op: 'place', source: 'a2', to: 1, frames: 24 },
+      { op: 'move', item: 'i2', to: 1 },
+      { op: 'roll', item: 'i1', frames: 4 },
+      { op: 'slide', item: 'i2', frames: 3 },
+    ],
+    expected: { clips: [{ shotId: 'steps', frames: 55 }, { shotId: 'door', frames: 68 }, { frames: 21 }] },
+  },
+  {
+    action: 'releases a fixed version so its shot will provide the next take',
+    operations: [
+      { op: 'replace', item: 'i2', source: 'a1' },
+      { op: 'followShot', item: 'i2' },
+      { op: 'trim', item: 'i1', frames: 30 },
+    ],
+    expected: { clips: [{ frames: 30 }, { shotId: 'door', follows: true }] },
+  },
+  {
+    action: 'keeps the requested source window when retiming a replacement take',
+    operations: [
+      { op: 'replace', item: 'i1', source: 'a1' },
+      { op: 'trim', item: 'i1', inFrame: 12, outFrame: 36 },
+      { op: 'speed', item: 'i1', speed: 2 },
+      { op: 'slip', item: 'i1', frames: 1 },
+      { op: 'mix', item: 'i1', volume: 0.4 },
+    ],
+    expected: { clips: [{ source: video, inFrame: 13, frames: 12, speed: 2, volume: 0.4 }, { shotId: 'door' }] },
+  },
+  {
+    action: 'inserts a still, sets the crop and dissolves into the following shot',
+    operations: [
+      { op: 'place', source: 'm2', to: 1, frames: 22 },
+      { op: 'picture', item: 'i1', zoom: 1.4, panX: -0.2, panY: 0.8 },
+      { op: 'transition', item: 'i2', transition: 'dissolve' },
+    ],
+    expected: {
+      clips: [
+        { zoom: 1.4, panX: -0.2, panY: 0.8 },
+        { source: still, frames: 22 },
+        { transition: 'dissolve', transitionFrames: 12 },
+      ],
+    },
+  },
+  {
+    action: 'changes rate before applying a fade and setting track controls',
+    operations: [
+      { op: 'settings', width: 320, height: 180, fps: 8 },
+      { op: 'transition', item: 'i2', transition: 'fade' },
+      { op: 'track', track: 'music', locked: true, solo: true, muted: true, sync: true },
+    ],
+    expected: {
+      width: 320,
+      height: 180,
+      fps: 8,
+      clips: [{ frames: 16 }, { frames: 24, transition: 'fade', transitionFrames: 4 }],
+      locked: ['music'],
+      solo: ['music'],
+      muted: ['music'],
+      sync: expect.arrayContaining(['music']),
+    },
+  },
+  {
+    action: 'removes a shot and explicitly takes it again without bringing back the excluded one',
+    operations: [
+      { op: 'exclude', item: 'i1', excluded: true },
+      { op: 'remove', item: 'i2' },
+      { op: 'take', shots: ['h2'] },
+    ],
+    expected: {
+      clips: [
+        { shotId: 'steps', excluded: true },
+        { shotId: 'door', frames: 72 },
+      ],
+    },
+  },
+])('edit_cut $action as one undoable edit with edit scope', async ({ operations, expected }) => {
+  const { edit, cut, session, current } = await cutting()
+  const before = current()
+  const rev = session.bus.rev
+  expect(await edit(operations)).not.toHaveProperty('isError', true)
+  expect(cut()).toMatchObject(expected)
+  expect(session.bus.rev).toBe(rev + 1)
+  expect(session.bus.undoTurn('edit', { actor: 'user' })).toMatchObject({ ok: true })
+  expect(current()).toEqual(before)
+})
+
+it('refuses a real shot UUID rather than treating it as a number or resolved handle', async () => {
+  const id = 'bdf047a5-47c2-4865-85b1-a7e59e5f4bec'
+  const { edit, cut, session } = await cutting(id)
+  const rev = session.bus.rev
+  const take = (shot: string) => edit([{ op: 'take', shots: [shot] }])
+  const refused = await take(id)
+  expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(/handle|read_film/i) })
+  expect(session.bus.rev).toBe(rev)
+  expect((await take('01')).isError).not.toBe(true)
+  expect(cut().clips.map(({ shotId }) => shotId)).toEqual([id, id, 'door'])
+})
+
+it('copies the chosen version without moving the page, and binds an opinion to the copied picture', async () => {
+  const { session, call, current, cut } = await cutting()
+  const original = cut()
+  const copy = await call('edit_cut', {
+    copy: '长廊副本',
+    operations: [{ op: 'review', at: 55, text: '保留脚步声', assignee: '录音' }],
+  })
+  expect(JSON.parse(copy.text)).toMatchObject({ cut: 'c2', copiedFrom: 'c1', reviews: ['w1'] })
+  const revision = session.bus.rev
+  const result = await call('edit_cut', {
+    cut: 'c2',
+    operations: [
+      { op: 'rename', name: '  夜间  ', language: 'zh' },
+      { op: 'move', item: 'i2', to: 0 },
+      { op: 'status', review: 'w1', status: 'approved' },
+    ],
+  })
+  expect(result.isError).not.toBe(true)
+  expect(session.bus.rev).toBe(revision + 1)
+  expect(cut()).toEqual(original)
+  expect(cut(1)).toMatchObject({ name: '夜间', language: 'zh', clips: [{ shotId: 'door' }, { shotId: 'steps' }] })
+  expect(current().reviews).toMatchObject([{ text: '保留脚步声', assignee: '录音', status: 'approved', clip: { shot: 'door' } }])
+  expect(JSON.parse((await call('read_film')).text)).toMatchObject({ cut: 'c1', timeline: { reviews: [] } })
+  const copied = JSON.parse((await call('read_film', { cut: 'c2' })).text)
+  expect(copied.timeline.reviews).toMatchObject([{ frame: 7, status: 'approved' }])
+})
+
+it('returns to the storyboard only in the selected cut and restores the previous edit on undo', async () => {
+  const { edit, call, cut, session } = await cutting()
+  await edit([
+    { op: 'remove', item: 'i1' },
+    { op: 'place', source: 'a2' },
+  ])
+  const before = cut()
+  expect(before.clips[0]!.shotId).toBe('door')
+  const result = await call('edit_cut', { operations: [{ op: 'follow' }] }, { turn: 'follow' })
+  expect(result.isError).not.toBe(true)
+  expect(cut()).toMatchObject({ follows: true, clips: [{ shotId: 'steps' }, { shotId: 'door' }] })
+  expect(session.bus.undoTurn('follow', { actor: 'user' })).toMatchObject({ ok: true })
+  expect(cut()).toEqual(before)
+})
+
+it('uses the picture currently shown by a canvas card even when it is not a shot card', async () => {
+  const { session, call, edit, cut } = await cutting()
+  const asset = `${'c'.repeat(64)}.png`
+  const params = { name: '云间', recipe: null, results: [{ asset, width: 80, height: 40 }], current: 0, size: 100, steps: [], outputs: {} }
+  const added = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }, undefined)
+  if (!added.ok) throw new Error(added.message)
+  const source = (await call('look')).text.split(' ').at(-1)
+  expect((await edit([{ op: 'place', source }])).isError).not.toBe(true)
+  expect(cut().clips.at(-1)).toMatchObject({ source: { name: '云间', asset }, frames: 72 })
+})
+
+it('trims beyond either end of the old source window, keeping detached audio and the next clip’s captions in sync', async () => {
+  const { call, edit, cut, routes } = await cutting()
+  routes.filmHasSound = () => true
+  await edit([
+    { op: 'replace', item: 'i1', source: 'a1' },
+    { op: 'detach', item: 'i1' },
+  ])
+  await call('edit_captions_and_sound', { operations: [{ op: 'caption', start: 52, frames: 12, text: '木门轻响' }] })
+  for (const [inFrame, outFrame] of [
+    [72, 96],
+    [6, 18],
+  ] as const) {
+    const result = await edit([{ op: 'trim', item: 'i1', inFrame, outFrame }])
+    expect(result.isError).not.toBe(true)
+    const frames = outFrame - inFrame
+    expect(playedCut(cut())).toMatchObject({
+      clips: [{ inFrame, frames }, { start: frames }],
+      sounds: [{ start: 0, inFrame, frames }],
+      captions: [{ start: frames + 4, text: '木门轻响' }],
+    })
+  }
+})
+
+it('keeps a probe on its clip across an unrelated canvas edit', async () => {
+  const { edit, cut, routes, session, live } = await cutting()
+  let piece: string | undefined
+  routes.filmHasSound = () => {
+    piece = live.list().find(({ actor }) => actor === 'external:film')?.step?.target?.piece
+    const result = session.execute(
+      { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '鼓点' } } },
+      undefined,
+    )
+    if (!result.ok) throw new Error(result.message)
+    return true
+  }
+  const result = await edit([
+    { op: 'replace', item: 'i1', source: 'a1' },
+    { op: 'detach', item: 'i1' },
+  ])
+  expect(piece).toBe('steps')
+  expect(result.isError).not.toBe(true)
+  expect(playedCut(cut()).sounds).toMatchObject([{ source: video }])
+})
+
+it('does not detach a probed take if its selected material was replaced without changing the cut', async () => {
+  const { edit, cut, routes, session } = await cutting()
+  const before = cut()
+  routes.filmHasSound = () => {
+    const { nodes } = session.bus.document
+    const { film } = readFilm(nodes)
+    const materials = film.materials.map((item, i) => (i === 0 ? { ...item, source: still } : item))
+    const result = session.execute({ command: 'film.save', args: filmEdit(film, { ...film, materials }, nodes, 2) }, undefined)
+    if (!result.ok) throw new Error(result.message)
+    return true
+  }
+  const result = await edit([
+    { op: 'replace', item: 'i1', source: 'm1' },
+    { op: 'detach', item: 'i1' },
+  ])
+  expect(result).toMatchObject({ isError: true, text: expect.stringContaining('read_film') })
+  expect(cut()).toEqual(before)
+})
+
+it('asks before downloading FFmpeg for detachment and leaves ordinary editing out of that question', async () => {
+  const { edit, cut, session, routes, render } = await cutting()
+  Object.assign(render, { missing: async () => ({ name: 'FFmpeg' }) })
+  let probes = 0
+  routes.filmHasSound = (asset) => {
+    probes++
+    return asset === video.asset
+  }
+  await edit([{ op: 'replace', item: 'i1', source: 'a1' }])
+  expect(cut().clips[0]!.source).toEqual(video)
+  const detach = () => edit([{ op: 'detach', item: 'i1' }])
+  expect((await detach()).text).toMatch(/q\d+/)
+  expect(probes).toBe(0)
+  const [waiting] = session.questions!.pending()
+  expect(waiting!.lines[0]!.facts.join(' ')).toContain('FFmpeg')
+  await session.questions!.answer(waiting!.id, replying(waiting!.lines, true), { account: waiting!.account, admin: true })
+  const result = await detach()
+  expect(result.isError).not.toBe(true)
+  const [item] = JSON.parse(result.text).sounds
+  await edit([{ op: 'mix', item, volume: 0.6, fadeOut: 5 }])
+  expect(playedCut(cut())).toMatchObject({
+    clips: [{ volume: 0 }, { shotId: 'door' }],
+    sounds: [{ source: video, frames: 48, volume: 0.6, fadeOut: 5 }],
+  })
+})
+
+it.each([
+  { operation: { op: 'split', item: 'i1', at: 48 }, why: '切点', next: 'read_film' },
+  { operation: { op: 'transition', item: 'i1', transition: 'dissolve' }, why: '叠化', next: 'read_film' },
+  { operation: { op: 'move', item: 'i1', to: 2 }, why: '排序位置', next: 'read_film' },
+  { operation: { op: 'place', source: 'a1', inFrame: 141, frames: 12 }, why: '余量', next: 'read_film' },
+  { operation: { op: 'detach', item: 'i1' }, why: '原声', next: 'read_film' },
+  { operation: { op: 'trim', item: 'i1', frames: 12 }, why: '锁定', next: 'edit_cut', lock: 'picture' },
+  { operation: { op: 'follow' }, why: '解锁', next: 'edit_cut', lock: 'captions' },
+  { operation: { op: 'settings', fps: 30 }, why: '解锁', next: 'edit_cut', lock: 'music' },
+])('refuses $operation.op with a next step and saves none of the batch ($why)', async ({ operation, why, next, lock }) => {
+  const { edit, current, session } = await cutting()
+  const before = current()
+  const rev = session.bus.rev
+  const result = await edit([{ op: 'rename', name: '不应保留' }, ...(lock ? [{ op: 'track', track: lock, locked: true }] : []), operation])
+  expect(result).toMatchObject({ isError: true, text: expect.stringContaining(why) })
+  expect(result.text).toContain(next)
+  expect(session.bus.rev).toBe(rev)
+  expect(current()).toEqual(before)
+})

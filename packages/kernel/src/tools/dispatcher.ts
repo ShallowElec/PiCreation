@@ -23,7 +23,7 @@ import { OWNER } from '../auth'
 import { modeNow, type AgentMode } from '../shared/agentMode'
 import { CALLS } from '../shared/api'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
-import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
+import { KernelError, type CallContext, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { aboutOf, actsOf, judge, type Judged } from './acts'
 import { callDigest, givenBy, toldOf } from './asked'
@@ -47,7 +47,7 @@ const TIERS: [Tier, TokenScope[]][] = [
 export const tierOf = (scopes: readonly TokenScope[]): Tier | null =>
   TIERS.find(([, needs]) => needs.every((scope) => scopes.includes(scope)))?.[0] ?? null
 
-export interface Scope {
+export interface Scope extends Pick<CallContext, 'principal' | 'remote'> {
   audience: Audience
   tier: Tier
   /** What the caller may spend on runs without asking. */
@@ -341,6 +341,8 @@ export class Dispatcher {
     const ctx: ToolContext = {
       ...caller,
       ...(turnLabel === undefined ? {} : { turnLabel }),
+      ...(scope.principal && { principal: scope.principal }),
+      ...(scope.remote && { remote: scope.remote }),
       session,
       get mode() {
         return modeOf()
@@ -390,7 +392,13 @@ export class Dispatcher {
       },
       grant(command) {
         // Only what the agent's mode or the person let through, and only once it has.
-        if (!approved || def.effect !== 'destructive' || session.effectOf(command) !== 'destructive')
+        const declared =
+          approved &&
+          def.source === 'builtin' &&
+          def.effect === 'edit' &&
+          def.does.includes(command) &&
+          doing.some((a) => a.does === command)
+        if (!approved || (def.effect !== 'destructive' && !declared) || session.effectOf(command) !== 'destructive')
           throw new Error(`no approval to grant ${command}`)
         return grants.issue(caller.actor, command)
       },
@@ -413,6 +421,7 @@ export class Dispatcher {
     }
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
+    record.piece = def.piece?.(args, ctx)
     record.tell()
     const doing = await (def.acts?.(args, ctx) ?? actsOf(def))
     const acts = doing.map((act) => judge(act, mode))
@@ -425,6 +434,7 @@ export class Dispatcher {
     const title = titleOf(def, acts, asked)
     const facts = [...new Set(asked.flatMap((act) => act.facts))]
     const digest = (made: Readonly<Record<string, string>> = {}) => callDigest(def, registry.marked(def), args, doing, made)
+    const loose = resultsAside(def, doing)
     const wanted: Wanted = {
       who: askerOf(caller),
       ...taskOf(caller),
@@ -437,7 +447,7 @@ export class Dispatcher {
       joins: mode === 'review' && def.effect !== 'destructive' && asked.every((act) => act.ordinary),
       free: !asked.length,
       as: digest,
-      planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, resultsAside(def))])),
+      planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, loose)])),
       line: {
         title,
         effect: def.effect,

@@ -9,7 +9,26 @@ import { z } from 'zod'
 import { KernelError } from '../shared/rpc'
 import { withOwn } from './fresh'
 
-const KINDS = { p: 'picture', f: 'frame', x: 'text', n: 'note', r: 'run', s: 'edit step', t: 'task', d: 'provider draft' } as const
+const KINDS = {
+  p: 'picture',
+  f: 'frame',
+  x: 'text',
+  n: 'note',
+  r: 'run',
+  s: 'edit step',
+  t: 'task',
+  d: 'provider draft',
+  e: 'film episode',
+  c: 'cut',
+  h: 'shot',
+  b: 'setting',
+  v: 'version',
+  m: 'material',
+  a: 'media file',
+  i: 'timeline item',
+  j: 'film job',
+  w: 'review',
+} as const
 export type HandleKind = keyof typeof KINDS
 
 /** The JSON Schema keyword that marks a field as taking handles of a kind; kept out of the schemas a model is shown. */
@@ -29,7 +48,7 @@ const SHAPE = /^([a-z])(\d+)$/
 export class Handles {
   readonly #byId = new Map<string, string>()
   readonly #byHandle = new Map<string, string>()
-  readonly #next: Record<HandleKind, number> = { p: 1, f: 1, x: 1, n: 1, r: 1, s: 1, t: 1, d: 1 }
+  readonly #next: Partial<Record<HandleKind, number>> = {}
   readonly #read = new Map<string, number>()
   readonly #seen = new Map<string, NodeRecord>()
 
@@ -38,7 +57,9 @@ export class Handles {
     const key = `${kind}:${id}`
     const known = this.#byId.get(key)
     if (known !== undefined) return known
-    const made = `${kind}${this.#next[kind]++}`
+    const next = (this.#next[kind] ?? 0) + 1
+    this.#next[kind] = next
+    const made = `${kind}${next}`
     this.#byId.set(key, made)
     this.#byHandle.set(made, id)
     return made
@@ -75,6 +96,7 @@ export class Handles {
       this.#read.set(id, rev)
       const node = document.nodes[id]
       if (node) this.#seen.set(id, node)
+      else this.#seen.delete(id)
     }
   }
 
@@ -134,9 +156,8 @@ const isKind = (kind: unknown): kind is HandleKind => typeof kind === 'string' &
  * `value` with every field that `schema` marks with `HANDLE_KEYWORD` turned from handles into ids, before the value is
  * checked against the tool's own schema. `schema` is the input as zod reads it (objects not closed for the model), so
  * of the branches of a union the first one the value fits is followed, as zod takes the first branch that parses.
- * Fitting looks at structure only: types, constants, required and extra fields, item counts, and the kind letter of a
- * handle. That is what tells union branches apart; a branch it picks that a length or pattern check would turn down is
- * followed all the same.
+ * Fitting looks at types, constants, required and extra fields, item counts, string patterns and the kind of a handle.
+ * A string pattern can tell a displayed shot number from a raw id, which must not slip through a handle branch unchecked.
  */
 export function resolveHandles(schema: Schema, value: unknown, handles: Pick<Handles, 'id'>): unknown {
   const found: Found[] = []
@@ -210,6 +231,7 @@ function fits(root: Schema, schema: Sub, value: unknown, kinds: boolean): boolea
   if (target !== undefined && !fits(root, target, value, kinds)) return false
   const kind = schema[HANDLE_KEYWORD]
   if (kinds && isKind(kind) && (typeof value !== 'string' || SHAPE.exec(value)?.[1] !== kind)) return false
+  if (typeof value === 'string' && schema.pattern !== undefined && !new RegExp(schema.pattern, 'u').test(value)) return false
   if ('const' in schema && value !== schema.const) return false
   if (schema.enum && !schema.enum.some((option) => option === value)) return false
   if (schema.type !== undefined && ![schema.type].flat().some((type) => isOfType(type, value))) return false
