@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { GpuDevice } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
+import { WorkCancelled, workUnderWay } from './downloadWork'
 import { PythonEnvs, type EnvSpec } from './pythonEnvs'
 import type { EnvInfo } from './shared/api'
 
@@ -319,6 +320,53 @@ it('keeps a rollback that a read of the plugins overlaps', async () => {
   await envs.install(PLUGIN, 'diffusers')
   await Promise.all([envs.rollback(PLUGIN, 'diffusers'), declare()])
   expect(envs.python(PLUGIN, 'diffusers')).toBe(before)
+})
+
+it.each([true, false])('stops the agent’s environment install unless another caller joined it (shared: %s)', async (shared) => {
+  const stop = new AbortController()
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const { envs, declare } = make({
+    brings: async () => {
+      started.resolve()
+      await release.promise
+    },
+  })
+  await declare()
+  const watched: Promise<unknown>[] = []
+  const installing = workUnderWay.run({ signal: stop.signal, agent: 'agent', file: () => {}, follow: (job) => watched.push(job) }, () =>
+    envs.install(PLUGIN, 'diffusers'),
+  )
+  await started.promise
+  const user = shared && envs.install(PLUGIN, 'diffusers')
+  const outcome = Promise.allSettled(watched)
+  stop.abort()
+  release.resolve()
+  await Promise.all([installing, user])
+  expect(state(envs)).toBe(shared ? 'ready' : 'absent')
+  expect(await outcome).toMatchObject([{ status: shared ? 'fulfilled' : 'rejected' }])
+})
+
+it('reports a page cancellation to an agent following the same install', async () => {
+  const started = Promise.withResolvers<void>()
+  const { envs, declare } = make({
+    brings: async () => {
+      started.resolve()
+      await new Promise(() => {})
+    },
+  })
+  await declare()
+  const page = envs.install(PLUGIN, 'diffusers')
+  await started.promise
+  const watched: Promise<unknown>[] = []
+  const agent = workUnderWay.run(
+    { signal: new AbortController().signal, agent: 'agent', file: () => {}, follow: (job) => watched.push(job) },
+    () => envs.install(PLUGIN, 'diffusers'),
+  )
+  const outcome = expect(watched[0]).rejects.toBeInstanceOf(WorkCancelled)
+  envs.cancel(PLUGIN, 'diffusers')
+  await Promise.all([page, agent, outcome])
+  expect(state(envs)).toBe('absent')
 })
 
 it('leaves no environment behind when an install is cancelled', async () => {

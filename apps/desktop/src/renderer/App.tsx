@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from 'react'
+import { AgentsFrame } from './agent/AtWork'
+import { QuestionSheet } from './ask/QuestionSheet'
 import { reconnect } from './bridge'
 import { Canvas } from './canvas/Canvas'
 import { Boundary } from './canvas/Mount'
@@ -46,30 +48,35 @@ function Pages({ store }: { store: Store }) {
   return (
     <OnServer value={server}>
       <CollaborationProvider store={store}>
-        <Stage store={store}>
-          {home ? (
-            <Part id="page projects">
-              <ProjectsHome store={store} />
-            </Part>
-          ) : (
-            <>
-              <Header store={store} />
-              {workspace === 'canvas' ? (
-                <Part id="page canvas" key="canvas">
-                  <Canvas store={store} view={view} navigation={navigation} />
-                </Part>
-              ) : (
-                // 剧本 and 分镜 are one editor, which stays as one turns to the other; failed, it is drawn anew for it.
-                <Part id={`page ${workspace}`} key={workspace === 'edit' ? 'edit' : 'story'} at={workspace}>
-                  <Beside store={store} view={view}>
-                    {workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} view={view} />}
-                  </Beside>
-                </Part>
-              )}
-            </>
-          )}
-        </Stage>
+        <AgentsFrame store={store}>
+          <Stage store={store}>
+            {home ? (
+              <Part id="page projects">
+                <Beside store={store} view={view}>
+                  <ProjectsHome store={store} />
+                </Beside>
+              </Part>
+            ) : (
+              <>
+                <Header store={store} />
+                {workspace === 'canvas' ? (
+                  <Part id="page canvas" key="canvas">
+                    <Canvas store={store} view={view} navigation={navigation} />
+                  </Part>
+                ) : (
+                  // 剧本 and 分镜 are one editor, which stays as one turns to the other; failed, it is drawn anew for it.
+                  <Part id={`page ${workspace}`} key={workspace === 'edit' ? 'edit' : 'story'} at={workspace}>
+                    <Beside store={store} view={view}>
+                      {workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} view={view} />}
+                    </Beside>
+                  </Part>
+                )}
+              </>
+            )}
+          </Stage>
+        </AgentsFrame>
         <Corners store={store} view={view} navigation={navigation} />
+        <QuestionSheet store={store} />
       </CollaborationProvider>
       {(home || workspace !== 'canvas') && <AwaitedPicture store={store} />}
       <ExportRecord store={store} />

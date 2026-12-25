@@ -41,6 +41,33 @@ describe('Ledger', () => {
     expect((await open()).turn('t').entries).toEqual(added)
   })
 
+  it('recovers each external agent’s task slots and finished tasks even when the writes arrived out of order', async () => {
+    const ledger = await open()
+    const tool = entry({ kind: 'tool', actor: 'external:a' })
+    await Promise.all([
+      ledger.add({ ...tool, task: 'start', turn: 'second', taskSlot: 3 }),
+      ledger.add({ ...tool, task: 'start', turn: 'first', taskSlot: 1 }),
+      ledger.add({ ...tool, task: 'finish', turn: 'first' }),
+      ledger.add({ ...tool, task: 'start', actor: 'external:b', turn: 'other', taskSlot: 1 }),
+    ])
+    const reopened = await open()
+    expect([...reopened.tasks('external:a')]).toEqual([
+      ['first', { slot: 1, finished: true }],
+      ['second', { slot: 3, finished: false }],
+    ])
+    expect([...reopened.tasks('external:b')]).toEqual([['other', { slot: 1, finished: false }]])
+  })
+
+  it('keeps the last call made outside a named task apart from calls in a task and by other agents', async () => {
+    const ledger = await open()
+    const tool = entry({ kind: 'tool', actor: 'external:a', task: 'loose' })
+    await ledger.add({ ...tool, at: 10, turn: 'old' })
+    await ledger.add({ ...tool, at: 20, turn: 'latest' })
+    await ledger.add({ ...tool, at: 30, actor: 'external:b' })
+    await ledger.add({ ...tool, at: 40, task: 'start', turn: 'named', taskSlot: 1 })
+    expect((await open()).loose('external:a')).toEqual({ turn: 'latest', last: 20 })
+  })
+
   it('totals a turn per currency, leaving out the other turns', async () => {
     const ledger = await open()
     void ledger.add(entry({ cost: [yuan(0.4)] }))

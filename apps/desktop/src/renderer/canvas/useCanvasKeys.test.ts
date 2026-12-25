@@ -224,7 +224,6 @@ function keyed(key: string, target: 'button' | 'slider' | 'field' | 'picture', {
     matches = (selector: string) => is !== '' && selector.includes(is)
   }
   vi.stubGlobal('HTMLElement', Focused)
-  vi.spyOn(document, 'querySelector').mockReturnValue(null)
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const [putAway, chooseStepBy] = [vi.fn(() => true), vi.fn()]
   const page = { instant, hand: {}, do: { putAway } }
@@ -258,6 +257,14 @@ it.each([
   ['stays with a button of a tool that has yet to run', 'button', { instant: false }, false],
 ] as const)('Enter %s', (_, target, how, ends) => {
   expect(keyed('Enter', target, how)).toEqual({ ended: ends, chose: false, kept: ends })
+})
+
+it.each([
+  ['button', false],
+  ['field', false],
+  ['picture', true],
+] as const)('Space on a %s is taken for a pan: %s', (target, pans) => {
+  expect(keyed('Space', target, { pressed: false }).kept).toBe(pans)
 })
 
 it.each([

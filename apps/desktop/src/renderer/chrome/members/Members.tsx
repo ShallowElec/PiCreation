@@ -12,18 +12,21 @@ import { OWNER, type QueuedJob, type UsageTotal } from '@picreation/kernel/share
 import type { InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { SERVER_RAISE_VERSION } from '../../../shared/shell'
 import * as act from '../../actions'
 import { gateway, onGateway, onGatewayOpen, selfSigned } from '../../gateway'
 import { Again, IconButton, Off, Play, Trash, Undo } from '../../icons'
 import { isEnter } from '../../keys'
+import { serverShell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip, Stat, StatusDot } from '../../ui/labels'
-import { listedToken, TokenList, type ListedToken } from '../settings/ExternalAgents'
+import { listedToken, type ListedToken } from '../settings/agentTokens'
+import { TokenList } from '../settings/ExternalAgents'
 import { bytes, Foot, Group, Row, timeLeft } from '../settings/primitives'
 import { PairCode } from '../settings/Remote'
 import { Requests } from './Requests'
-import { onWorker } from './worker'
+import { onWorker, pointedRow } from './worker'
 
 /** What the worker says of everyone's use of it: this month's GPU time, the jobs waiting, and its rate. */
 interface WorkerUse {
@@ -31,6 +34,12 @@ interface WorkerUse {
   queue: QueuedJob[]
   rate: Cost | null
 }
+
+/**
+ * The desktop app's shell where it invites, after a dialog of the system's: only an invite made so lets the member's own
+ * desktop app do more than a browser (`UNMARKED`).
+ */
+const asksItself = () => (serverShell && serverShell.version >= SERVER_RAISE_VERSION ? serverShell : undefined)
 
 /** A person's colour, the same on every page, from their account. */
 const hueOf = (id: string) => Number.parseInt(id.slice(0, 4), 16) % 360 || 0
@@ -52,6 +61,9 @@ export const gpuTime = (seconds: number) => (seconds <= 0 ? '0 分' : seconds < 
 
 export function Members({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server?.name ?? '')
+  const requested = useStore(store, (s) => s.place.row)
+  const form = useStore(store, (s) => s.place.form)
+  const member = form?.kind === 'reinvite' ? form.member : undefined
   const [members, setMembers] = useState<MemberInfo[] | { failed: Worded } | null>(null)
   const [use, setUse] = useState<WorkerUse | { failed: Worded } | null>(null)
   const [invite, setInvite] = useState<ShownInvite | null>(null)
@@ -88,16 +100,21 @@ export function Members({ store }: { store: Store }) {
       </Foot>
     )
   const reinvite = (m: MemberInfo) =>
-    void gateway['members.reinvite'](m.id).then((made) => setInvite({ id: m.id, name: m.name, made }), act.failed)
+    void (asksItself() ?? { reinvite: gateway['members.reinvite'] })
+      .reinvite(m.id)
+      .then((made) => made && setInvite({ id: m.id, name: m.name, made }), act.failed)
   const archived = members.filter((m) => m.archived)
   return (
     <>
       <Group title="成员">
+        {member !== undefined && !members.some((m) => m.id === member && !m.archived) && (
+          <p className="settings-text">要重新邀请的成员已不在列表中。</p>
+        )}
         <ul className="library">
           {members
             .filter((m) => !m.archived)
             .map((m) => (
-              <li key={m.id} className="library-item">
+              <li key={m.id} className="library-item" {...(m.id === member && pointedRow)}>
                 <span className="member-dot" style={{ '--hue': hueOf(m.id) } as CSSProperties} aria-hidden="true">
                   {[...m.name][0]}
                 </span>
@@ -127,13 +144,13 @@ export function Members({ store }: { store: Store }) {
       </Group>
       <Foot text="服务器的所有者能看到服务器上的所有文件。">{null}</Foot>
       {archived.length > 0 && <Archived members={archived} onReinvite={reinvite} />}
-      <Requests />
+      <Requests requested={requested} />
       {use && 'failed' in use && (
         <Foot text={`无法读取显卡时长和排队任务：${use.failed.message}`} detail={use.failed.detail} bad>
           {null}
         </Foot>
       )}
-      <Invite server={server} shown={invite} onMade={setInvite} />
+      <Invite store={store} server={server} shown={invite} onMade={setInvite} />
     </>
   )
 }
@@ -175,11 +192,13 @@ function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void })
         label="重新邀请"
         small
         onClick={() =>
-          setAsking({
-            text: `${m.name} 之前的邀请随即失效。`,
-            action: '重新邀请',
-            yes: async () => onReinvite(),
-          })
+          asksItself()
+            ? onReinvite()
+            : setAsking({
+                text: `${m.name} 之前的邀请随即失效。`,
+                action: '重新邀请',
+                yes: async () => onReinvite(),
+              })
         }
       >
         <Again />
@@ -230,7 +249,7 @@ function MemberTokens({ m }: { m: MemberInfo }) {
   return (
     <div className="member-tokens">
       <small>Agent 访问令牌</small>
-      <TokenList tokens={tokens} revoke={(id) => void gateway['agentTokens.revoke'](id).then(read, act.failed)} />
+      <TokenList tokens={tokens} role={m.role} revoke={(id) => void gateway['agentTokens.revoke'](id).then(read, act.failed)} />
     </div>
   )
 }
@@ -320,8 +339,28 @@ const CERTIFICATE_WARNING = '浏览器会提示连接不安全：核对浏览器
  * 邀请成员: a name makes the member and their invite, whose link, code and the certificate's fingerprints show once,
  * with 复制邀请 for sending them all in one message.
  */
-function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite | null; onMade(invite: ShownInvite): void }) {
+function Invite({
+  store,
+  server,
+  shown,
+  onMade,
+}: {
+  store: Store
+  server: string
+  shown: ShownInvite | null
+  onMade(invite: ShownInvite): void
+}) {
   const [name, setName] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const draft = useStore(store, (s) => s.place.form)
+  useEffect(() => {
+    if (draft?.kind !== 'invite') return
+    const { form, ...place } = store.state.place
+    if (form !== draft) return
+    store.set({ place })
+    setName(draft.name)
+    input.current?.scrollIntoView({ block: 'nearest' })
+  }, [draft, store])
   const [fingerprints, setFingerprints] = useState<{ spki: string; certificate: string } | null>(null)
   // A new invite shows at the page's end, which may be below what the person was looking at, as 重新邀请 is.
   const made = useRef<HTMLSpanElement>(null)
@@ -332,9 +371,10 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
   const make = () => {
     const given = name.trim()
     if (!given) return
-    void gateway['members.invite'](given).then(({ member, invite }) => {
+    void (asksItself() ?? { invite: gateway['members.invite'] }).invite(given).then((invited) => {
+      if (!invited) return
       setName('')
-      onMade({ id: member.id, name: given, made: invite })
+      onMade({ id: invited.member.id, name: given, made: invited.invite })
     }, act.failed)
   }
   const link = shown && new URL(shown.made.path, shown.made.origin ?? location.origin).href
@@ -355,6 +395,7 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
         <span className="links">
           <input
             className="pref-input"
+            ref={input}
             aria-label="成员的名字"
             placeholder="如 小红"
             maxLength={40}

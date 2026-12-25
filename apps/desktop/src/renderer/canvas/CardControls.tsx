@@ -1899,20 +1899,20 @@ export function RunSummary({
 }
 
 /** What is left of the project's budget, in its currency, beside what a run is about to cost; nothing without a budget. */
-function BudgetLeft({ store }: { store: Store }) {
+export function BudgetLeft({ store }: { store: Store }) {
   const budget = useStore(store, (s) => s.preferences.budget)
   const spent = useProjectSpent(store)
   if (!budget) return null
   const inBudget = spent.find((c) => c.currency === budget.currency)?.amount ?? 0
   return (
-    <Stat label="预算剩余" mono>
+    <Stat label="本项目预算还剩" mono>
       {money({ amount: Math.max(0, budget.amount - inBudget), currency: budget.currency })}
     </Stat>
   )
 }
 
 /** What pictures `ids` are counted in: 段 for videos, 张 for pictures, and 项 for some of each. */
-function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
+export function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
   const videos = ids.filter((id) => readImage(doc.nodes[id])?.recipe?.output === 'video').length
   return !videos ? '张' : videos === ids.length ? '段' : '项'
 }

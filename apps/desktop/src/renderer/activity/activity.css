@@ -1,0 +1,423 @@
+/* 活动: the tasks at the left and the chosen one at the right, each scrolling on its own under the place's heading. */
+.place[data-place='activity'] .place-column {
+  padding-bottom: 0;
+}
+
+.activity {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0 24px;
+  height: calc(100cqh - var(--head) - 8px);
+}
+
+.activity-notice {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  color: var(--sr-warn);
+  font-size: 13px;
+}
+
+.activity-list,
+.activity-panel {
+  grid-row: 2;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 2px 4px 24px 2px;
+}
+
+.activity-list > * {
+  flex: none;
+}
+
+.activity-list > .choice {
+  justify-content: flex-start;
+}
+
+.activity-list > .btn {
+  align-self: center;
+}
+
+/* Thousands of rows cost nothing while they are out of sight. */
+.activity-item,
+.activity-step {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+
+.activity-item h2 {
+  margin: 12px 12px 6px;
+  color: var(--sr-t3);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.activity-task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background var(--sr-quick);
+}
+
+.activity-task:hover {
+  background: var(--sr-s1);
+}
+
+.activity-task[aria-current='true'] {
+  background: var(--sr-s3);
+}
+
+.activity-task-name {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.activity-task-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:is(.activity time, .activity-cost) {
+  flex: none;
+  color: var(--sr-t3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-cost {
+  color: var(--sr-t1);
+}
+
+.activity-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.activity-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--sr-t2);
+}
+
+.activity-mark.agent {
+  background: oklch(var(--agent));
+}
+
+.activity-panel {
+  padding: 24px 28px;
+  border-radius: 14px 14px 0 0;
+  background: var(--sr-s1);
+}
+
+.activity-panel > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+}
+
+.activity-panel > header h2 {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-panel > header .btn {
+  grid-area: 1 / 2;
+}
+
+.activity-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 18px 0 20px;
+}
+
+.activity-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-step {
+  display: grid;
+  grid-template-columns: 42px 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 50px;
+}
+
+.activity-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sr-t2);
+}
+
+.activity-dot.agent,
+.activity-dot.info {
+  background: var(--sr-info);
+}
+
+.activity-dot.warn {
+  background: var(--sr-warn);
+}
+
+.activity-what {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+button.activity-what:hover {
+  background: var(--sr-s3);
+}
+
+.activity-what strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-line {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--sr-t3);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.activity-side,
+.activity-pictures,
+.activity-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.activity-side {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.activity-ask {
+  flex-wrap: wrap;
+  color: var(--sr-warn);
+  font-size: 12.5px;
+}
+
+/* The lines of what a task came to, here and in its sheet (Lines.tsx): the picture, what it is, and the ways there and back. */
+.task-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-panel > .task-lines {
+  margin-bottom: 20px;
+}
+
+.task-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+}
+
+.task-line-what {
+  flex: 1 1 160px;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.task-line-what strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.task-line > .activity-side {
+  margin-left: auto;
+}
+
+.task-line .btn {
+  background: var(--sr-s3);
+}
+
+.task-line .btn:hover:not([aria-disabled='true']) {
+  background: var(--sr-s4);
+}
+
+.task-line .activity-picture {
+  width: 72px;
+  height: 48px;
+}
+
+.activity-picture {
+  width: 52px;
+  height: 34px;
+  border-radius: 6px;
+  background: var(--sr-s3);
+  object-fit: cover;
+}
+
+.activity-more {
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.activity-details {
+  grid-column: 3 / -1;
+  display: grid;
+  gap: 6px;
+  padding: 0 8px 12px;
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.activity-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-details > .link {
+  justify-self: start;
+}
+
+.activity-details code {
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--sr-s0);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What changed, a field to a line (Changed.tsx). */
+.changes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.changes > li {
+  display: flex;
+  gap: 8px;
+}
+
+.change-name {
+  flex: none;
+  color: var(--sr-t3);
+}
+
+.change-text {
+  min-width: 0;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* A text that is new from end to end shows its first lines. */
+button.change-text:not([aria-expanded='true']) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.change-text[aria-expanded='true'] {
+  display: grid;
+  gap: 6px;
+  white-space: pre-wrap;
+}
+
+.change-text del {
+  color: var(--sr-t3);
+}
+
+.change-text ins {
+  color: var(--sr-t1);
+  text-decoration: none;
+}
+
+.change-text del + ins {
+  margin-left: 4px;
+}
+
+.change-text[aria-expanded='true'] ins {
+  margin: 0;
+}
+
+/* Of the whole of both, what differs. */
+.change-text[aria-expanded='true'] del {
+  text-decoration: none;
+}
+
+.change-text mark {
+  border-radius: 3px;
+  background: var(--sr-line-hi);
+  color: inherit;
+}
+
+.change-text del mark {
+  text-decoration: line-through;
+}
+
+/* A narrow window has one column: the tasks over the chosen one, and the page scrolls. */
+@media (width < 900px) {
+  .activity {
+    display: block;
+    height: auto;
+  }
+
+  .activity-list {
+    max-height: 45cqh;
+    margin-bottom: 16px;
+  }
+
+  .activity-panel {
+    overflow: visible;
+  }
+}

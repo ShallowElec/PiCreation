@@ -13,7 +13,7 @@ import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { MenuAction, MenuItem } from '../canvas/controls'
-import { AgentsButton } from '../chrome/AgentsButton'
+import { AgentsSlot } from '../agent/AtWork'
 import { BillingPills } from '../chrome/BillingPill'
 import { SERVER_ROLE } from '../chrome/Header'
 import { ServerStatus } from '../chrome/ServerStatus'
@@ -403,7 +403,7 @@ export function ProjectsHome({ store }: { store: Store }) {
           <BillingPills store={store} />
           <ServerStatus store={store} />
           <CollaborationButton home />
-          <AgentsButton store={store} />
+          <AgentsSlot />
         </nav>
       </header>
 

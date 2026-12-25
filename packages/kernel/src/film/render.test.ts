@@ -388,6 +388,38 @@ describe('film render', () => {
     expect((await preflightCut(value, (asset) => asset, { runtime })).warnings).toEqual([])
   })
 
+  it.each(['subtitles', 'font', 'audio'])('stops the %s preflight process without starting another probe', async (step) => {
+    const value = cut(video(media('mp4', 'a')), video(media('mp4', 'b')), sound(media('wav', 'c')))
+    const { source: _source, inFrame: _inFrame, ...own } = value.sounds[0]!
+    value.sounds = value.clips.map(({ id, frames }): Cut['sounds'][number] => ({
+      ...own,
+      id: `own-${id}`,
+      start: [id, 0, 'cut', 'own'],
+      frames,
+    }))
+    value.captions = [{ id: 'cue', start: 0, frames: 12, text: 'Signal' }]
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const controller = new AbortController()
+    const events: string[] = []
+    const run: typeof runtime.process.run = async (request) => {
+      const phase = request.command === 'ffprobe' ? 'audio' : request.args.includes('verbose') ? 'font' : 'subtitles'
+      if (request.args.includes('-c:v')) return runtime.process.run(request)
+      events.push(phase)
+      if (phase === step) {
+        request.signal?.addEventListener('abort', () => events.push('stopped'))
+        controller.abort()
+      }
+      return runtime.process.run(request)
+    }
+    const check = preflightCut(value, (asset) => asset, {
+      runtime: { ...runtime, process: { run } },
+      captions: 'burn',
+      signal: controller.signal,
+    })
+    await expect(check).rejects.toMatchObject({ code: 'refused' })
+    expect(events.slice(-2)).toEqual([step, 'stopped'])
+  })
+
   it('refuses a sound whose own file has no audio', async () => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
     await expect(mixed(value, { [media('wav', 'e')]: 'without a sound' })).rejects.toThrow('声音「录音」没有音频')

@@ -9,7 +9,7 @@ import type { Handlers } from '../shared/rpc'
 
 type NetParts = Pick<KernelParts, 'net' | 'proxy' | 'network' | 'plugins' | 'queue' | 'proxyChanged'>
 type MachineParts = NetParts & Pick<KernelParts, 'library' | 'prefs' | 'emit' | 'downloads'>
-type ProjectParts = Pick<KernelParts, 'machines' | 'serverCancel'>
+type ProjectParts = Pick<KernelParts, 'machines' | 'serverCancel' | 'ownActivity'>
 
 /** Puts the network settings to work: in the kernel, the plugin host, the queue and the shell. `before` is what they replace. */
 export function applyNet({ net, proxy, network, plugins, queue, proxyChanged }: NetParts, before?: NetSettings): void {
@@ -37,7 +37,7 @@ export function downloadsRoutes(parts: MachineParts & ProjectParts): Handlers<ty
 
 export function machineDownloadsRoutes(parts: MachineParts, project?: ProjectParts): Handlers<typeof downloadsCalls> {
   const { queue, library, prefs, emit, net, network } = parts
-  const { machines, serverCancel } = project ?? {}
+  const { machines, serverCancel, ownActivity } = project ?? {}
   /** Call `call` on download `id`: by the worker of the remote machine that has it, else by `here`, on this machine's queue. */
   const on =
     (call: Parameters<KernelParts['machines']['forward']>[0], here: (id: string) => void | Promise<void>) =>
@@ -75,10 +75,12 @@ export function machineDownloadsRoutes(parts: MachineParts, project?: ProjectPar
       queue.clear()
       if (machines) await machines.clearDownloads()
     },
-    async saveNetSettings(settings) {
+    async saveNetSettings(patch, ctx) {
       const before = net()
+      const settings = { ...before, ...patch }
       await prefs.update({ net: settings })
       applyNet(parts, before)
+      if (ownActivity) await ownActivity.record(ctx.principal, ownActivity.changes({ ...before }, settings, 'net.'))
       emit('downloads', parts.downloads())
       if (machines && settings.mirrors !== before.mirrors) await machines.mirrorsChanged()
     },

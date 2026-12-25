@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { GpuDevice } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
+import { followInstall, workUnderWay } from './downloadWork'
 import { untilStopped } from './film/jobs'
 import { torchBuild } from './gpu/torch'
 import { installFailure, UvError } from './installFailure'
@@ -122,11 +123,11 @@ interface Env {
   /** Why the last install failed. */
   problem?: Worded
   /** Settles when the last install, repair, remove or rollback asked for has ended: they run one at a time, in order. */
-  queue: Promise<void>
+  queue: Promise<unknown>
   /** How many of those have not ended. */
   pending: number
   /** The install asked for and not ended yet, which a second caller waits for instead of asking again. */
-  installing?: Promise<void>
+  installing?: Promise<Outcome>
 }
 
 const MARKER = 'picreation.json'
@@ -633,14 +634,25 @@ export class PythonEnvs {
    */
   async install(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
+    const status = () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`
     if (!env.installing) {
-      const installing = this.#queue(env, async () => {
-        if ((await this.#start(env, false)) === 'failed') throw unbuilt(env)
+      let stopped = false
+      let started = false
+      const installing = this.#queue(env, async (): Promise<Outcome> => {
+        if (stopped) return 'cancelled'
+        started = true
+        const outcome = await this.#start(env, false)
+        if (outcome === 'failed') throw unbuilt(env)
+        return outcome
       }).finally(() => {
         if (env.installing === installing) delete env.installing
       })
       env.installing = installing
-    }
+      followInstall(installing, status, () => {
+        stopped = true
+        if (started) this.cancel(plugin, id)
+      })
+    } else followInstall(env.installing, status)
     await env.installing
   }
 
@@ -691,8 +703,11 @@ export class PythonEnvs {
    */
   async repair(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
+    const signal = workUnderWay.getStore()?.signal
+    signal?.throwIfAborted()
     this.cancel(plugin, id)
-    await this.#queue(env, async () => {
+    const repair = this.#queue(env, async (): Promise<Outcome> => {
+      signal?.throwIfAborted()
       const { active, previous } = env.pointer
       if (active) await rm(join(this.#folder(env), active), { recursive: true, force: true })
       env.markers.delete(active ?? '')
@@ -700,10 +715,20 @@ export class PythonEnvs {
       await mkdir(this.#folder(env), { recursive: true })
       await writeJson(this.#pointerFile(env), env.pointer)
       await this.#prune(env)
-      if ((await this.#start(env, false)) !== 'failed') return
+      signal?.throwIfAborted()
+      const first = await this.#start(env, false)
+      if (first !== 'failed') return first
       console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
-      if ((await this.#start(env, true)) === 'failed') throw unbuilt(env)
+      const again = await this.#start(env, true)
+      if (again === 'failed') throw unbuilt(env)
+      return again
     })
+    followInstall(
+      repair,
+      () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`,
+      () => this.cancel(plugin, id),
+    )
+    await repair
   }
 
   /** Makes the previous environment the active one; the one it replaces becomes the previous, to go forward again. */
@@ -735,7 +760,7 @@ export class PythonEnvs {
    * Runs `work` once every install, repair, remove and rollback asked for before it on this environment has ended: two
    * of them at once would build into, or delete, the same directory.
    */
-  #queue(env: Env, work: () => Promise<void>): Promise<void> {
+  #queue<T>(env: Env, work: () => Promise<T>): Promise<T> {
     env.pending++
     const turn = env.queue
       .then(() => {

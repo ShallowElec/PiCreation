@@ -13,12 +13,13 @@ import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestio
 import { KernelError } from '../shared/rpc'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
+import { asked } from './asked'
 import type { ToolContext, ToolDef, ToolRegistry } from './registry'
 
 const id = z.string().min(1).max(256)
 const scene = z.string().trim().min(1).max(256)
 const anchor = z
-  .strictObject({ start: z.int().nonnegative(), end: z.int().nonnegative() })
+  .strictObject({ start: asked('', z.int().nonnegative()), end: asked('', z.int().nonnegative()) })
   .refine(({ start, end }) => end > start)
   .refine(({ start, end }) => end - start <= 6_000, '选择的剧本片段不能超过 6000 个字符')
 
@@ -159,14 +160,14 @@ function indexOf(ctx: ToolContext, episode: Episode) {
   }
 }
 
-// A single selected shot may contain more reference notes than the dispatcher can return in one result.
-function scenePage(text: string, rev: number, offset: number) {
-  if (!offset && text.length <= MAX_TEXT) return { text }
-  if (offset >= text.length) throw new KernelError('invalid', 'The scene page is outside the selected text.')
+/** Even a single shot can hold more notes than a result takes. Keep each page valid JSON and count offsets in the original. */
+export function scenePage(text: string, rev: number, offset: number) {
+  if (!offset && text.length <= MAX_TEXT) return { text, next: undefined }
+  if (offset >= text.length) throw new KernelError('invalid', 'The offset is outside this selection. Start again without rev or offset.')
   let end = Math.min(text.length, offset + MAX_TEXT - 128)
   for (;;) {
     const page = JSON.stringify({ rev, chunk: text.slice(offset, end), ...(end < text.length ? { nextOffset: end } : {}) })
-    if (page.length <= MAX_TEXT) return { text: page }
+    if (page.length <= MAX_TEXT) return { text: page, next: end === text.length ? undefined : end }
     end = offset + Math.floor((end - offset) / 2)
   }
 }
@@ -218,6 +219,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         rev: z.int().nonnegative().optional(),
       }),
       source: 'builtin',
+      does: [],
       audience: ['mcp'],
       async run({ episodeId, scene: identity, anchor: range, offset, rev }, ctx) {
         const initial = ctx.session.bus.rev
@@ -248,7 +250,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         const offering = options.catalog(ctx.account ?? OWNER)
         const settings = await pinnedSettings(ctx, located, shots, offering)
         if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
-        return scenePage(
+        const { text } = scenePage(
           JSON.stringify({
             episodeId: episode.id,
             episode: episode.name,
@@ -268,6 +270,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
           initial,
           offset ?? 0,
         )
+        return { text }
       },
     }
 
@@ -287,16 +290,17 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       'Saves a proposal for review using the episode and the exact source range and text from read_story. To answer an assigned request include its requestId. Never applies shots or generates media.',
     effect: 'edit',
     input: z.strictObject({
-      requestId: id.optional(),
-      episodeId: id,
-      scene,
-      title: z.string(),
-      source: z.string(),
-      anchor,
-      shots: proposedShots,
-      notes: z.string(),
+      requestId: asked('', id.optional()),
+      episodeId: asked('', id),
+      scene: asked('场景', scene),
+      title: asked('标题', z.string()),
+      source: asked('剧本原文', z.string()),
+      anchor: asked('', anchor),
+      shots: asked('分镜', proposedShots, { count: '个镜头' }),
+      notes: asked('说明', z.string()),
     }),
     source: 'builtin',
+    does: ['film.save'],
     audience: ['mcp'],
     async run({ requestId, episodeId, scene: identity, title, source, anchor: range, shots, notes }, ctx) {
       const { rev } = ctx.session.bus

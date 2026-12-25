@@ -9,6 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { DownloadRequest } from '@picreation/plugin-api'
+import { workUnderWay } from './downloadWork'
 import { writeAtomic } from './project'
 import { DECLINED_MS, itemOffered, pickleFormat, type Account, type RequestedDownload, type ServerRequest } from './shared/calls/worker'
 
@@ -54,6 +55,8 @@ export class DownloadRequests {
   readonly #now: () => number
   readonly #changed: () => void
   #kept: Kept = { anyone: false, waiting: [] }
+  /** Only the agent that first asked, until another requester joins it. Never sent to the pages. */
+  readonly #agents = new WeakMap<Waiting, string>()
   /** This process's changes, one after the other, so none is lost to another made meanwhile. */
   #writing: Promise<unknown> = Promise.resolve()
 
@@ -88,6 +91,11 @@ export class DownloadRequests {
     })
     this.#writing = changed.catch(() => undefined)
     return changed
+  }
+
+  /** A backend finished a tracked install, possibly after the queue's last file. */
+  settled(): void {
+    this.#changed()
   }
 
   /** Whether a kernel client's download starts at once. */
@@ -133,7 +141,24 @@ export class DownloadRequests {
   #keep(waiting: Waiting, same: (w: Waiting) => boolean): Promise<string> {
     return this.#change((kept) => {
       const asked = kept.waiting.find((w): w is Waiting => w.declinedAt === undefined && w.account.id === waiting.account.id && same(w))
+      const agent = workUnderWay.getStore()?.agent
+      if (asked && this.#agents.get(asked) !== agent) this.#agents.delete(asked)
+      if (!asked && agent) this.#agents.set(waiting, agent)
       return asked ? [kept, asked.id] : [{ ...kept, waiting: [...kept.waiting, waiting] }, waiting.id]
+    })
+  }
+
+  /** Only one requester still wants this download. */
+  agentOf(id: string): string | undefined {
+    const request = this.#kept.waiting.find((w): w is Waiting => w.id === id && w.declinedAt === undefined)
+    return request && this.#agents.get(request)
+  }
+
+  /** Check ownership in the queue's write order: another page may have asked while the stop was on its way. */
+  withdraw(id: string, agent: string): Promise<boolean> {
+    return this.#change((kept) => {
+      if (this.agentOf(id) !== agent) return [kept, false]
+      return [{ ...kept, waiting: kept.waiting.filter((w) => w.id !== id) }, true]
     })
   }
 

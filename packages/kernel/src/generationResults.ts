@@ -8,7 +8,7 @@ import { storeMedia } from './mediaFiles'
 import type { Followed, PaidRequests } from './paid'
 import type { Project } from './project'
 import type { ProjectEdits } from './projectEdits'
-import type { RunOrigin } from './runs'
+import { runEntry, type RunOrigin } from './runs'
 import type { SessionBackends } from './session'
 import { aiLabel, APP } from './shared/aiLabel'
 import { exportedMade } from './shared/exported'
@@ -32,17 +32,17 @@ export class GenerationResults {
     this.#use = options
   }
 
-  /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
+  /** A free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
 
-  /** How many results the runs started in `turn` have added to their pictures so far, free ones included. */
-  generated(turn: string): number {
-    return this.#generated.get(turn) ?? 0
+  /** Results added by turn or actor `by`, or with `node`, by call `by` to that picture. */
+  generated(by: string, node?: string): number {
+    return this.#generated.get(node === undefined ? by : runEntry(by, node)) ?? 0
   }
 
   /** Whether what `request` makes still has a place: its picture, and for one of an edit step the step. */
-  placeFor({ of, node }: PaidRequest): boolean {
-    const p = node === undefined ? null : readImage(this.#use.edits.bus.document.nodes[node])
+  placeFor({ of, node }: PaidRequest, document = this.#use.edits.bus.document): boolean {
+    const p = node === undefined ? null : readImage(document.nodes[node])
     return !!p && !!of && (of.kind === 'generate' || p.steps.some((s) => s.id === of.step))
   }
 
@@ -161,7 +161,8 @@ export class GenerationResults {
     if (!this.#addResults(made.node, made.results, origin, made.shown)) return false
     this.#use.kept.finish(made, from).catch(this.#use.error)
     this.#use.edits.onDisk(() => void this.#use.kept.written(made).catch(this.#use.error))
-    if (from.paid !== undefined) this.#use.paid.told()
+    // One the person had called off names no request, and is news all the same: what became of it.
+    if ('paid' in from) this.#use.paid.told()
     return true
   }
 
@@ -180,8 +181,9 @@ export class GenerationResults {
       if (at < 0) at = listed.push(result) - 1
       if (i < shown) current ??= at
     }
-    this.#use.edits.system(node, { results: listed, current: current ?? p.current })
-    if (origin?.turn !== undefined) this.#generated.set(origin.turn, this.generated(origin.turn) + results.length)
+    this.#use.edits.system(node, { results: listed, current: current ?? p.current }, origin?.call)
+    const call = origin?.call === undefined ? undefined : runEntry(origin.call, node)
+    for (const by of [origin?.turn, origin?.actor, call]) if (by !== undefined) this.#generated.set(by, this.generated(by) + results.length)
     return true
   }
 }

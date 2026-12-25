@@ -1,6 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
-import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome } from '@picreation/core'
+import {
+  builtinCommands,
+  CommandBus,
+  type Actor,
+  type Effect,
+  type Invocation,
+  type NodeRecord,
+  type Outcome,
+  type ProjectDocument,
+  type StepNews,
+} from '@picreation/core'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { accountOf, actorOf } from './auth'
 import { appCommands } from './commands'
@@ -20,6 +30,7 @@ import { inWords, UNKNOWN } from './shared/reason'
 import { resolveRefs } from './shared/refs'
 import { mapCalls, type StepCallRecord } from './shared/steps'
 import { keepWordsOnUndo } from './shotCommands'
+import { currentBatch } from './tools/documentActions'
 import { undoTarget, visitTurn } from './undo'
 
 /** How long after the project could not be saved it is saved again. */
@@ -28,6 +39,16 @@ const SAVE_AGAIN_MS = 10_000
 /** What each command does to the project, by id; the field types only name undo steps, so none are needed here. */
 const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() => null)].map((c) => [c.id, c.effect]))
 
+/** A picture or edit result made after the card was created may already have been paid for. */
+function hasMadeSince(node: NodeRecord, made: NodeRecord | undefined): boolean {
+  const filesOf = (record: NodeRecord | undefined) => {
+    const p = readImage(record)
+    return p ? [...p.results, ...Object.values(p.outputs)].map((result) => result.asset) : []
+  }
+  const had = new Set(filesOf(made))
+  return filesOf(node).some((asset) => !had.has(asset))
+}
+
 interface ProjectEditsOptions {
   project: Pick<Project, 'document' | 'dir' | 'save' | 'saved'>
   backends: Pick<SessionBackends, 'current' | 'starting' | 'steps'>
@@ -35,6 +56,9 @@ interface ProjectEditsOptions {
   grants: Grants
   nodeTypes: NodeTypes
   accountNeeded: boolean
+  onStep(step: StepNews): void
+  awaits(node: string): boolean
+  onResult(call: string, before: ProjectDocument, after: ProjectDocument): void
   save: (state: SaveState) => void
   error: (error: unknown) => void
 }
@@ -45,6 +69,7 @@ export class ProjectEdits {
   readonly accountNeeded: boolean
   readonly #project: ProjectEditsOptions['project']
   readonly #backends: ProjectEditsOptions['backends']
+  readonly #onResult: ProjectEditsOptions['onResult']
   #closed = false
   readonly save: (retrying?: boolean) => void
   #lastWrite = Promise.resolve()
@@ -53,9 +78,11 @@ export class ProjectEdits {
   /** How the project's file stands, as last told the pages, for a page that opens after. */
   #saved: SaveState = { state: 'saved' }
 
-  constructor({ project, backends, newId, grants, nodeTypes, accountNeeded, save: tell, error: report }: ProjectEditsOptions) {
+  constructor(options: ProjectEditsOptions) {
+    const { project, backends, newId, grants, nodeTypes, accountNeeded, onStep, awaits, save: tell, error: report } = options
     this.#project = project
     this.#backends = backends
+    this.#onResult = options.onResult
     this.accountNeeded = accountNeeded
     const { nodes, edges } = project.document
     this.bus = new CommandBus([...builtinCommands, ...appCommands((kind) => backends.steps.contribution(kind))], {
@@ -63,12 +90,15 @@ export class ProjectEdits {
       idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
       document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
       onListenerError: report,
+      onStep,
+      batch: currentBatch,
       authorize: authorizer(grants),
       check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
       basis: (node) => nodeTypes.basis(node),
       restate: (node) => nodeTypes.restate(node),
       prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
+      holds: (node, made, maker) => /^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || awaits(node.id)),
     })
     keepWordsOnUndo(this.bus)
 
@@ -175,7 +205,7 @@ export class ProjectEdits {
   execute({ command, args, baseRev, documentId, id, visit }: Request, principal: Principal | undefined): Outcome {
     // This project's revision would tell the sender of another nothing, or that what it sent earlier was not done there.
     if (documentId !== undefined && documentId !== this.documentId) return { ok: false, code: 'stale', message: '项目已切换', rev: -1 }
-    const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
+    const by = { ...(principal?.acting ?? { actor: actorOf(principal) }), ...this.stepAccount(accountOf(principal)) }
     const outcome = this.bus.execute({
       command,
       args,
@@ -190,8 +220,8 @@ export class ProjectEdits {
   }
 
   /** Redoes as `actor`, for the person `account`, what `history(actor, account)` names. */
-  redo(actor: Actor, baseRev?: number, account?: string): Outcome {
-    const travel = { actor, ...(baseRev === undefined ? {} : { baseRev }) }
+  redo(actor: Actor, baseRev?: number, account?: string, grant?: string): Outcome {
+    const travel = { actor, ...(baseRev === undefined ? {} : { baseRev }), ...(grant && { grant }) }
     const target = undoTarget(actor, this.stepAccount(account).account)
     if (target === undefined) return this.bus.redo(travel)
     return 'account' in target ? this.bus.redoByAccount(target.account, travel) : this.bus.redoByActor(actor, travel)
@@ -323,12 +353,14 @@ export class ProjectEdits {
    */
   startedBy(node: string, origin: RunOrigin | undefined): void {
     if (!this.accountNeeded || origin?.account === undefined) return
-    this.system(node, { startedBy: { account: origin.account, name: origin.accountName ?? origin.account } })
+    this.system(node, { startedBy: { account: origin.account, name: origin.accountName ?? origin.account } }, origin.call)
   }
 
   /** Stores what a run made. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */
-  system(node: string, params: object): void {
+  system(node: string, params: object, call?: string): void {
+    const before = this.bus.document
     const outcome = this.bus.execute({ command: 'node.setParams', args: { id: node, params }, actor: 'system' })
     if (!outcome.ok) throw new Error(outcome.message)
+    if (call !== undefined) this.#onResult(call, before, this.bus.document)
   }
 }

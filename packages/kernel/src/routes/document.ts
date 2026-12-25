@@ -1,17 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import type { ProjectDocument } from '@picreation/core'
 import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
 import { sourceRefusal, withKeptSources } from '../keptSources'
 import type { KernelParts } from '../parts'
-import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
+import { othersPictures } from '../othersPictures'
+import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
-import type { Principal } from '../shared/auth'
-import { readImage } from '../shared/image'
 import { because } from '../shared/reason'
-import { KernelError, type Handlers } from '../shared/rpc'
-import { cardsTakenOut } from '../shotCommands'
+import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { told } from '../told'
-import { undoAsking, type UndoParts } from '../undo'
+import { undoAsking, undoTask, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
@@ -26,6 +24,7 @@ export function documentRoutes(
     | 'envs'
     | 'library'
     | 'asks'
+    | 'live'
     | 'logs'
     | 'workspace'
     | 'version'
@@ -64,10 +63,11 @@ export function documentRoutes(
     accountNeeded,
   } = parts
   // The question goes to the person undoing, whose page it is: a server's kernel asks no one for no one in particular.
-  const undoing = (principal: Principal | undefined): UndoParts => ({
+  const undoing = ({ principal, agent }: CallContext): UndoParts => ({
     bus: () => current().bus,
     ask: (request) => asks.ask({ ...request, account: accountOf(principal) }),
     ...current().stepAccount(accountOf(principal)),
+    ...(agent && { grant: () => agent.grant('undo') }),
   })
   return {
     async session(ctx): Promise<Session> {
@@ -96,6 +96,7 @@ export function documentRoutes(
         openRequests: s.openRequests(account),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
+        agents: personal('agents', parts.live.list(), hearer),
         filmJob: s.films.job,
         settings: parts.settings(account),
         preferences: parts.preferences(account),
@@ -107,9 +108,10 @@ export function documentRoutes(
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads') ? parts.downloads() : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? personal('asks', asks.pending(), hearer) : [],
+        questions: hears('questions') ? personal('questions', s.questions?.pending() ?? [], hearer) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? workspace.projectsOf(persons.get(account), root) : '' },
-        ...takeNotice(),
+        ...(ctx.agent ? {} : takeNotice()),
         principal: { id, name, kind, scopes, ...(own === undefined ? {} : { account: own }), ...(root === undefined ? {} : { root }) },
         ...(parts.serverName === undefined
           ? {}
@@ -169,13 +171,32 @@ export function documentRoutes(
       if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }
       return s.execute(sent, ctx.principal)
     },
-    undo: (baseRev, options, ctx) =>
-      undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
-    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),
-    undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
+    undo: (baseRev, options, ctx) => undoAsking(undoing(ctx), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
+    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal), ctx.agent?.grant('redo')),
+    undoTurn: (turn, ctx) => {
+      const { bus } = current()
+      if (ctx.principal?.projectOwner && bus.accountsOf(bus.stepsOf(turn)).some((account) => account !== accountOf(ctx.principal)))
+        throw new KernelError('forbidden', '只能撤销自己和自己的 Agent 做的修改')
+      return undoAsking(undoing(ctx), actorOf(ctx.principal), ctx.client, turn)
+    },
+    // As for 停止: on a server a person takes back what their own agents did, and the project's owner what anyone's did.
+    undoTask: (what, ctx) => {
+      const { account, grant } = undoing(ctx)
+      return undoTask(
+        current(),
+        {
+          actor: actorOf(ctx.principal),
+          ...(account === undefined ? {} : { account }),
+          ...(grant && { grant }),
+          only: ctx.principal?.projectOwner !== undefined,
+        },
+        what,
+      )
+    },
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person, who spends of their own budget.
-    run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
+    run: (nodes, options, ctx) =>
+      spend.run({ ...options, ...originOf(ctx.principal), call: randomUUID(), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
     restartEngine: () => plugins.restartSilent(),
     reconnect: (id, ctx) => current().reconnect(accountOf(ctx.principal), id),
@@ -188,6 +209,7 @@ export function documentRoutes(
     runSteps: async (node, until, options, ctx) => {
       await spend.run({
         ...originOf(ctx.principal),
+        call: randomUUID(),
         kind: 'steps',
         nodes: [node],
         client: ctx.client,
@@ -210,25 +232,11 @@ export function documentRoutes(
       current().selectObject(
         asset,
         points,
-        (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
+        ctx.agent?.spend ?? ((s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client })),
         namedAccount(ctx.principal),
         place,
+        originOf(ctx.principal),
       ),
     depthMap: (asset, ctx) => current().depthMap(asset, namedAccount(ctx.principal)),
   }
-}
-
-/**
- * The pictures `request` deletes, or deletes results of, that someone other than the person `account` started
- * (`startedBy`), with that person's name. Those are the commands that delete pictures by name, `node.delete` and
- * `image.removeResults`, and those that take a shot's pictures out with it.
- */
-function othersPictures(doc: ProjectDocument, { command, args }: Request, account: string): { name: string; by: string }[] {
-  const named = args as { ids?: unknown; id?: unknown } | null
-  const ids = command === 'node.delete' ? named?.ids : command === 'image.removeResults' ? [named?.id] : cardsTakenOut(doc, command, args)
-  if (!Array.isArray(ids)) return []
-  return ids.flatMap((id) => {
-    const p = typeof id === 'string' ? readImage(doc.nodes[id]) : null
-    return p?.startedBy && p.startedBy.account !== account ? [{ name: p.name, by: p.startedBy.name }] : []
-  })
 }

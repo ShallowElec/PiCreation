@@ -666,7 +666,7 @@ export async function serve(
         kernel.on(
           channel,
           (payload) => {
-            if (!isFor(channel, payload, principal)) return
+            if (!isFor(channel, payload, principal, hearer.client)) return
             // A person channel's news is made for this principal and page, questions included. A change names the steps
             // this principal's own undo and redo would take, which for anyone but the owner are only their own.
             const shown = isPersonChannel(channel)

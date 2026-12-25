@@ -19,6 +19,8 @@ import { told } from '../told'
 
 /** Who a request is from, as the kernel reads it from `PRINCIPAL_HEADER` (`principalFor`). */
 export interface Person {
+  /** Present only on a prompt for the built-in agent. Never a worker request. */
+  agentTicket?: string
   device: DeviceRef
   account: { id: string; name: string }
   scopes: Scope[]
@@ -28,6 +30,8 @@ export interface Person {
   granted?: string[]
   /** The name of the project's owner, when the project is not theirs but shared with them. */
   projectOwner?: string
+  /** The desktop app's main process sent it (`Principal.shell`). */
+  shell?: true
   /** That the account is the server owner's, said for their browser extension, which holds `sites` alone. */
   serverOwner?: true
 }
@@ -38,11 +42,16 @@ export interface Person {
  * its person's account and folder, as it spends as them and uses their paths alone.
  */
 export interface AgentPerson {
+  /** Allows gateway actions only for this MCP request. */
+  agentTicket?: string
   agent: { id: string; name: string }
   account: { id: string; name: string }
   scopes: Scope[]
   root: string
   limits?: Principal['limits']
+  mode?: Principal['mode']
+  stoppedAt?: Principal['stoppedAt']
+  lastStop?: Principal['lastStop']
   /** When the token stops working, which ends its streams at the kernel too. */
   expiresAt: number | null
 }

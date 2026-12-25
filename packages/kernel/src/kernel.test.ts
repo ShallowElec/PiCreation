@@ -14,16 +14,20 @@ import { lies, photo, UPRIGHT } from './fakePhoto'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
+import { OWNER } from './auth'
 import { Ledger } from './ledger'
 import { LOCK } from './lock'
 import { agent, modern } from './mcp/testing'
+import { projectFile } from './projectFiles'
+import { Questions } from './questions'
 import { Project } from './project'
 import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
+import type { ActivityPage } from './shared/activity'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import type { Kept } from './shared/steps'
-import type { Principal } from './shared/auth'
+import type { Principal, Scope } from './shared/auth'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
@@ -97,6 +101,182 @@ it.each([
   try {
     const made = (await kernel.admin('tokens.create', [{ name: 'Claude', kind, scopes: ['view'], ttlMs: null }])) as { mcp?: unknown }
     expect(made.mcp).toEqual(withLaunch ? launch : undefined)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('has a question wait past a restart, but not of an agent whose token went meanwhile, nor of the built-in one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' }
+  let kernel = await createKernel(options)
+  try {
+    const { principal } = (await kernel.admin('tokens.create', [{ name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs: null }])) as {
+      principal: Principal
+    }
+    const { project } = await kernel.session()
+    await kernel.close()
+    const line = {
+      title: '删除图片',
+      effect: 'destructive' as const,
+      gives: [],
+      facts: [],
+      irreversible: false,
+      digest: 'd',
+      cards: {},
+      terms: [],
+      modes: [],
+    }
+    const kept = await Questions.open(projectFile(options.dataDir, 'questions', project.dir), (message) => expect.fail(message))
+    for (const who of [`external:${principal.id}`, 'external:gone', 'agent:local\ntab'])
+      await kept.rule({ who, agent: who, account: OWNER, joins: false, as: () => 'd', line: { ...line, call: who } })
+    kernel = await createKernel(options)
+    expect((await kernel.session()).questions.map((q) => q.agent)).toEqual([`external:${principal.id}`])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('withdraws only the expired questions in activity when a project is reopened', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true }
+  let kernel = await createKernel(options)
+  try {
+    await kernel.savePreferences({ newAgentMode: 'review' })
+    const request = { name: 'Studio', kind: 'agent', scopes: ['view', 'edit'], ttlMs: null }
+    const { principal } = (await kernel.admin('tokens.create', [request])) as { principal: Principal }
+    for (const id of [principal.id, 'gone']) {
+      const { body } = await modern({ fetch: kernel.mcp }, { ...principal, id }, 'tools/call', {
+        name: 'edit_texts',
+        arguments: { texts: [{ create: '清晨' }] },
+      })
+      expect(body.result?.['content'], JSON.stringify(body)).toMatchObject([{ text: expect.stringContaining('waits for the person') }])
+    }
+    expect((await kernel.session()).questions).toHaveLength(2)
+    await kernel.close()
+    kernel = await createKernel(options)
+    const { entries } = await kernel.activity({ limit: 10 })
+    const reason = (id: string) => entries.find((entry) => entry.actor === `external:${id}` && entry.outcome === 'unanswered')?.reason
+    expect([reason(principal.id), reason('gone')]).toEqual(['等待决定', '询问已取消'])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('has 停止 in one project end what the agent asked in another, though it goes on and the kernel starts anew', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' }
+  const page = {
+    principal: {
+      id: 'owner',
+      name: '我',
+      kind: 'owner' as const,
+      scopes: ['view', 'edit', 'own'] as Scope[],
+      createdAt: 0,
+      expiresAt: null,
+    },
+  }
+  let kernel = await createKernel(options)
+  try {
+    const made = async (name: string) => {
+      const token = { name, kind: 'agent', scopes: ['view'], ttlMs: null }
+      return `external:${((await kernel.admin('tokens.create', [token])) as { principal: Principal }).principal.id}`
+    }
+    const [stopped, other] = [await made('Codex'), await made('Claude')]
+    const { project } = await kernel.session()
+    await kernel.dispatch(
+      'execute',
+      [{ command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '片段', text: '森林' } } }],
+      page,
+    )
+    await kernel.newProject()
+    const line = {
+      title: '删除图片',
+      effect: 'destructive' as const,
+      gives: [],
+      facts: [],
+      irreversible: false,
+      digest: 'd',
+      cards: {},
+      terms: [],
+      modes: [],
+    }
+    const kept = await Questions.open(projectFile(options.dataDir, 'questions', project.dir), (message) => expect.fail(message))
+    for (const who of [stopped, other])
+      await kept.rule({ who, agent: who, account: OWNER, joins: false, as: () => 'd', line: { ...line, call: who } })
+    // It is at work in the project that is open now, where its card has 停止.
+    const mcp = { fetch: (request: Request, principal: never) => kernel.mcp(request, principal) } as never
+    await modern(mcp, { ...agent(['view']), id: stopped.slice('external:'.length) }, 'tools/call', { name: 'canvas_view', arguments: {} })
+    await kernel.dispatch('stopAgent', [stopped], page)
+    await kernel.dispatch('resumeAgent', [stopped], page)
+    await kernel.close()
+    kernel = await createKernel(options)
+    await kernel.openProject(project.dir)
+    expect((await kernel.session()).questions.map((q) => q.agent)).toEqual([other])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('at the desktop app’s own kernel, has an agent go by 全部放行 for the app alone, by neither way a page sets a mode', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({
+    ...{ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' },
+    desktopApp: true,
+  })
+  const owner: Principal = { id: 'owner', name: '我', kind: 'owner', scopes: ['view', 'edit', 'own'], createdAt: 0, expiresAt: null }
+  const page = (call: 'setAgentMode' | 'savePreferences', request: object) => kernel.dispatch(call, [request], { principal: owner })
+  const mode = async () => (await kernel.session()).preferences.agentMode?.is
+  try {
+    await expect(page('setAgentMode', { agent: 'builtin', mode: 'bypass', here: false, forMs: 9 })).rejects.toThrow('系统对话框')
+    await expect(page('savePreferences', { agentMode: { is: 'bypass', until: 9 } })).rejects.toThrow('系统对话框')
+    expect(await mode()).not.toBe('bypass')
+    await kernel.admin('agents.letLoose', [{ agent: 'builtin', here: false }])
+    expect(await mode()).toBe('bypass')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('has an agent connected from then on begin with the mode chosen for new ones, and none before it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  const made = async () => {
+    const answer = await kernel.admin('tokens.create', [{ name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs: null }])
+    return (answer as { principal: Principal }).principal.id
+  }
+  try {
+    const before = await made()
+    await kernel.savePreferences({ newAgentMode: 'review' })
+    const after = await made()
+    await kernel.admin('tokens.raise', [{ id: after }])
+    const tokens = (await kernel.admin('tokens.list', [])) as Principal[]
+    const of = (id: string) => tokens.find((t) => t.id === id)
+    expect([of(before)?.mode?.is ?? 'auto', of(after)?.mode?.is, of(after)?.scopes.length]).toEqual(['auto', 'review', 5])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('holds a mode set among the preferences to all that setting one does, and one sent as it is to nothing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  const owner: Principal = { id: 'owner', name: '我', kind: 'owner', scopes: ['view', 'edit', 'own'], createdAt: 0, expiresAt: null }
+  const recorded = async () =>
+    ((await kernel.dispatch('ownActivity', [{}], { principal: owner })) as ActivityPage).entries.map((e) => e.title)
+  try {
+    await kernel.savePreferences((await kernel.session()).preferences)
+    expect(await recorded()).toEqual([])
+    await kernel.savePreferences({ agentMode: { is: 'review' } })
+    await kernel.savePreferences({ agentMode: { is: 'bypass', until: 9 } })
+    expect((await kernel.session()).preferences.agentMode).toEqual({ is: 'bypass', until: 9, at: expect.any(Number), then: 'review' })
+    expect(await recorded()).toEqual(['切换「内置 Agent」的模式'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -660,7 +840,39 @@ it('with a budget a price nobody knows is asked about unless the person chose th
       answers.push([await tool('generate', { items: [items] }), await run()])
     }
     const refused = expect.stringContaining('需要确认花费，打开 PiCreation 后重试')
-    expect(answers).toEqual([...Array.from({ length: 5 }, () => [refused, refused]), [refused, 'started']])
+    const waits = expect.stringContaining('waits for the person to say yes (q1: 生成, about a price nobody knows on cloud)')
+    expect(answers).toEqual([...Array.from({ length: 5 }, () => [waits, refused]), [waits, 'started']])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('lets an agent whose token has an allowance run at no cost on a platform without asking', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await writePlugin(dir, 'cloud', cloud("{ ok: true, cost: { amount: 0, currency: 'USD' } }"))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  const tool = async (name: string, args: object) => {
+    const mcp = { fetch: (request: Request, principal: never) => kernel.mcp(request, principal) } as never
+    const principal = agent(['view', 'edit', 'run'], { allowance: { amount: 5, currency: 'USD' } })
+    const { body } = await modern(mcp, principal, 'tools/call', { name, arguments: args })
+    return (body.result?.['content'] as { text: string }[])[0]!.text
+  }
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0)
+    const params = { name: '灯塔', recipe: newPictureRecipe(defaultSettings([]), backend, '灯塔'), results: [], current: 0, size: 100 }
+    await kernel.execute({
+      command: 'node.create',
+      args: { type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, steps: [], outputs: {} } },
+    })
+    const [item] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
+    expect(await tool('generate', { items: [item] })).toContain('r1 for p1')
+    expect((await kernel.session()).questions).toEqual([])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -2361,6 +2573,7 @@ describe('a plugin command', () => {
         commands: [
           { id: 'addNote', title: '添加便签', effect: 'edit' },
           { id: 'addPair', title: '添加两张便签', effect: 'edit' },
+          { id: 'download', title: '下载便签样式', effect: 'edit' },
           { id: 'start', title: '先添加一张便签', effect: 'edit' },
           { id: 'release', title: '再添加一张便签', effect: 'edit' },
         ],
@@ -2370,6 +2583,9 @@ describe('a plugin command', () => {
       const note = () => context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签', text: '' } })
       context.commands.register('addNote', note)
       context.commands.register('addPair', async () => { await note(); await note() })
+      context.commands.register('download', () => context.downloads.enqueue({
+        into: 'data', file: 'style.txt', name: '便签样式', urls: ['https://example.invalid/style.txt'], size: 2
+      }))
       let release
       const later = new Promise((resolve) => { release = resolve })
       context.commands.register('start', async () => { await note(); later.then(note) })
@@ -2388,6 +2604,79 @@ describe('a plugin command', () => {
     await notesRunning(kernel)
     return kernel
   }
+
+  async function tool(kernel: Kernel, name: string, args: object) {
+    const principal: Principal = { ...agent(['view', 'edit', 'run']), mode: { is: 'bypass' } }
+    const { body } = await modern({ fetch: kernel.mcp }, principal, 'tools/call', { name, arguments: args })
+    if (!body.result) throw new Error(body.error?.message ?? `No MCP result for ${name}`)
+    return (body.result['content'] as { text: string }[])[0]!.text
+  }
+
+  const command = (id: string) => ({ id: 'runPluginCommand', args: [`test.notes.${id}`], once: id })
+
+  it('keeps a plugin edit in the agent’s task and out of the person’s undo', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      const actors: string[] = []
+      kernel.on('update', ({ broadcast }) => actors.push(broadcast.actor))
+      await kernel.runPluginCommand('test.notes.addNote')
+      const task = /\bt\d+\b/.exec(await tool(kernel, 'start_task', { title: '写便签' }))![0]
+      const answer = await tool(kernel, 'do_actions', { task, lines: [command('addNote')] })
+      const [{ result }] = JSON.parse(answer) as [{ result: { id: string } }]
+      expect(actors).toEqual(['plugin:test.notes', 'external:a1'])
+      const { entries } = await kernel.activity({ limit: 10 })
+      const turn = entries.find((entry) => entry.tool === 'start_task')!.turn!
+      expect(entries.find((entry) => entry.targets?.some(({ id }) => id === result.id))).toMatchObject({
+        actor: 'external:a1',
+        turn,
+        tool: 'do_actions',
+      })
+      await kernel.undo()
+      expect(Object.keys((await kernel.session()).document.nodes)).toEqual([result.id])
+      expect(await kernel.undoTurn(turn)).toMatchObject({ ok: true, result: { label: '外部 Agent：写便签' } })
+      expect((await kernel.session()).document.nodes).toEqual({})
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rolls back only the plugin writes of the failed batch in that task', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      await tool(kernel, 'do_actions', { lines: [command('addNote')] })
+      const before = (await kernel.session()).document.nodes
+      expect(Object.keys(before)).toHaveLength(1)
+      const lines = [command('addPair'), { id: 'execute', args: [] }]
+      const answer = await tool(kernel, 'do_actions', { all: true, lines })
+      expect(JSON.parse(answer)).toMatchObject([{ status: 'partial' }, { status: 'failed' }])
+      expect((await kernel.session()).document.nodes).toEqual(before)
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns both a plugin command’s result and a waitable handle for the file it queued', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      // A complete file exercises the real queue without going out to the network.
+      await writeFile(join(dir, 'data/plugins/test.notes/style.txt'), 'ok')
+      const answer = await tool(kernel, 'do_actions', { lines: [command('download')] })
+      const [{ result }] = JSON.parse(answer) as [{ result: { result: string; downloadHandle: string } }]
+      expect(result.downloadHandle).toMatch(/^r\d+$/)
+      expect(await tool(kernel, 'wait_for_run', { runs: [result.downloadHandle] })).toContain(
+        `${result.downloadHandle} downloadModel: done`,
+      )
+      expect((await kernel.session()).downloads.downloads).toMatchObject([{ id: result.result, state: 'done' }])
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   it('undoes what one run of it edits as one step', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { call, KernelError, parseArgs } from './rpc'
 
 describe('parseArgs', () => {
-  const def = call('view', z.string(), z.int().optional()).returns()
+  const def = call('view', z.string(), z.int().optional()).returns({ plumbing: 'a test' })
   const outcome = (args: unknown[]) => {
     try {
       parseArgs(def, args)

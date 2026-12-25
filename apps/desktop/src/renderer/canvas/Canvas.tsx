@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { connectBlocker, modelInputs, nodeRect, PROMPT, readImage, socketsFor, type Socket } from '@picreation/kernel/shared/image'
+import { savedViews } from '@picreation/kernel/shared/savedView'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
 import * as act from '../actions'
@@ -26,6 +27,7 @@ import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { otherResult, type Compared } from './CompareView'
+import { cardsAround } from './focus'
 import { FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { asDrawn, bounds, CARD_CHROME, clearOfPanel, freeOf, intersects, TOOLBAR_EDGE } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
@@ -35,7 +37,7 @@ import type { PictureVerbs } from './cardActions'
 import { useInputChoice } from './InputChoice'
 import { BarsLayer } from './layers/BarsLayer'
 import { FrameBar } from './FrameNode'
-import { Inspector, type Inspected } from './Inspector'
+import { Inspector, openSweep, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
 import { dropZones, NodesLayer } from './layers/NodesLayer'
 import { frameNameScale } from './lod'
@@ -59,6 +61,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
+import { useFollow } from './hooks/useFollow'
 import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
@@ -345,8 +348,83 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     compare: (ids) => {
       const shown = comparableOf(ids, itemsRef.current)
       if (shown.length >= 2) compareNodes(shown)
+      else if (!shown[0] || !compareResults(shown[0])) toast('对比需要两张结果：选两张图片，或选一张有几个结果的图片')
     },
-    covered: () => !!(view.open || editingRef.current || draftRef.current || reviewRef.current),
+    covered: () => {
+      if (!(view.open || editingRef.current || draftRef.current || reviewRef.current)) return false
+      toast('请先返回画布再对比图片')
+      return true
+    },
+    show: (target) => {
+      if (target.kind === 'focusCard') {
+        const card = looking && cardsAround(focus.cards)[target.index - 1]
+        if (card) focus.choose(card)
+        else toast('请先聚焦有这张卡片的图片')
+        return
+      }
+      if (target.kind === 'compareStep') {
+        if (page?.comparable) page.do.compare(0)(0)
+        else toast('请先打开有编辑结果的步骤')
+        return
+      }
+      if (draftRef.current) return void toast('请先完成正在编辑的新图片')
+      if (elsewhere) uncover()
+      if (!('nodes' in target)) {
+        switch (target.kind) {
+          case 'fitAll':
+            return navigation.fitAll()
+          case 'savedView': {
+            const saved = savedViews(doc).find((v) => v.id === target.id)
+            if (saved) navigation.show(saved.rect)
+            else toast('这个视图已删除')
+            return
+          }
+          case 'search':
+            return store.set({ search: target.query, openSearch: true })
+          case 'selectAll':
+            return setSelection(new Set([...items, ...cards].map((i) => i.node.id)))
+          case 'onlyLiked':
+            return store.set({ onlyLiked: true })
+        }
+      }
+      const visible = target.nodes.filter((id) => rectOf(id) !== null)
+      const [id] = visible
+      if (!id) return void toast('画布上已找不到这张卡片')
+      switch (target.kind) {
+        case 'editPicture':
+          if (!enterEdit(id)) toast('这张图片还不能编辑')
+          return
+        case 'openDepth':
+          return openDepth(id)
+        case 'review':
+        case 'reviewGrid':
+        case 'reviewLikedOnly': {
+          const shown = comparableOf(visible, byId)
+          if (!shown.length) return void toast('所选图片还没有结果')
+          reviewing.commands.open(shown)
+          if (target.kind === 'reviewGrid') reviewing.commands.grid()
+          if (target.kind === 'reviewLikedOnly') reviewing.commands.likedOnly()
+          return
+        }
+        case 'inspector':
+        case 'sweep':
+        case 'select': {
+          if (target.kind === 'sweep' && !byId.get(id)?.p.recipe) return void toast('请选择有生成参数的图片')
+          const box = bounds(visible.flatMap((i) => rectOf(i) ?? []))
+          if (!box) return
+          const inspector = target.kind !== 'select' || (visible.length === 1 && byId.has(id) && inspectorShown)
+          navigation.goTo(box, {
+            inspector,
+            ...(visible.length === 1 && { pulse: id }),
+            arrived: () => {
+              setSelection(new Set(visible))
+              if (target.kind === 'inspector') store.set({ inspectorFolded: false })
+              if (target.kind === 'sweep') openSweep(store, id)
+            },
+          })
+        }
+      }
+    },
     free: () => freeArea(),
   })
   const pulsed = useView(view, (v) => v.pulsed)
@@ -554,6 +632,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     reviewing.closed()
   }
   useShowNode({ store, navigation, byId, cardById, setSelection, uncover, inspectorShown })
+  useFollow({ store, navigation, rectOf, covered: elsewhere })
   // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
   const { openPicture } = edit
   const editAsked = useStore(store, (s) => s.editNode)
@@ -729,11 +808,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       .map((r) => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }))
   }
   // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
-  // and the Agent's line and its receipt while they show (an empty dock has no size).
+  // and the Agent's line while it shows (an empty dock has no size).
   const floating = (): Rect[] =>
     measured([
       ...(rootRef.current?.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster') ?? []),
-      ...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt'),
+      ...document.querySelectorAll('.agent-dock'),
     ])
   const inWorld = (r: Rect): Rect => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z })
   const onScreen = (r: Rect | null): Rect | null => r && { ...toScreen(view.camera, r), w: r.w * view.camera.z, h: r.h * view.camera.z }

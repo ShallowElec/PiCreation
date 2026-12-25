@@ -5,10 +5,11 @@
  * kernel (`kernel: 'local'`) the paths the shell picks are paths the kernel can open. A window on a server gets the
  * narrower `ServerShell` instead: the server's page, and the plugins its owner installed, are not the user's own code.
  */
+import type { SHELL_ACTIONS } from '@picreation/kernel/shared/shellActions'
 import type { Preferences } from '@picreation/kernel/shared/api'
-import type { LanShareState, McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
+import type { LanShareState, LetLoose, McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
 import type { Scope } from '@picreation/kernel/shared/auth'
-import type { AgentMcp, AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import type { AgentMcp, AgentTokenInfo, InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 
 /** Where updating stands. A build run from source (development) does not update. */
 export type UpdateState =
@@ -52,6 +53,9 @@ export interface LocalPort {
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
 export type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
+/** Spending by mode, both before the person makes a token and in the system's confirmation. */
+export const tokenSpending = (automatic: string) => `「全部审核」下先问你；「自动」下${automatic}；「全部放行」下不询问，也不限额。`
+
 /** The coding agents the desktop app installs PiCreation into, each by its own name. */
 export const AGENT_CLIENTS = { codex: 'Codex', 'claude-code': 'Claude Code' } as const
 
@@ -68,12 +72,23 @@ export type AgentSkill = (typeof AGENT_SKILLS)[number]
  */
 export type AgentInstallRequest = { client: AgentClient } & Pick<AgentTokenRequest, 'scopes' | 'limits'>
 
+/** Only the local shell sees the configuration and the installed token ids. */
+export type AgentConnectionState = 'connected' | 'disconnected' | 'absent' | 'conflict' | 'unrevoked'
+export interface AgentRemoval {
+  client: AgentClient
+  skills: boolean
+}
+
+export type AgentRemovalResult =
+  { state: 'removed'; kept: string[]; backup?: string; unrevoked?: true } | Extract<AgentInstallResult, { state: 'cancelled' | 'conflict' }>
+
 /**
  * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `manual`, its servers
  * are written so that only the person can add one; `occupied`, something else has a skill's name there; `unreadable`, it
- * is not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app cannot write it.
+ * is not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app cannot write it;
+ * `unconfirmed`, the app wrote the configuration but could not check that the removal held.
  */
-export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'link' | 'busy' | 'denied'
+export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'link' | 'busy' | 'denied' | 'unconfirmed'
 
 /**
  * How an install ended, of a skill alone too: in place, `kept` naming the skills that are not as the app put them, which
@@ -86,7 +101,10 @@ export type AgentInstallResult =
   | { state: 'conflict'; kind: AgentConflict; path: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 5
+export const SHELL_VERSION = 7
+
+/** The version from which the shell of a server's page has `raiseToken`, `letLoose`, `approveJoin`, `invite` and `reinvite`. */
+export const SERVER_RAISE_VERSION = 6
 
 /** The largest raster file a device-only canvas background may keep. */
 export const DEVICE_BACKGROUND_IMAGE_LIMIT = 10 * 1024 * 1024
@@ -245,6 +263,22 @@ export interface ServerShell {
    * projects; null when the user cancels.
    */
   createToken(request: AgentTokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp } | null>
+  /** Has agent token `id` of the person's reach all they may, confirmed and sent as `createToken` is; false when cancelled. */
+  raiseToken(id: string): Promise<boolean>
+  /** Has an agent of the person's go by 全部放行, confirmed and sent as `createToken` is; false when cancelled. */
+  letLoose(request: LetLoose): Promise<boolean>
+  /**
+   * Lets the desktop app asking as join `id` into the person's account, confirmed and sent as `createToken` is, so that it
+   * may do what is confirmed so itself; false when cancelled.
+   */
+  approveJoin(id: string): Promise<boolean>
+  /**
+   * Makes a member called `name` and an invite for them, confirmed and sent as `createToken` is, so that a desktop app
+   * that joins with it may do what is confirmed so itself; null when cancelled.
+   */
+  invite(name: string): Promise<{ member: MemberInfo; invite: InviteInfo } | null>
+  /** Makes a new invite for member `id`, voiding the one before, as `invite` does; null when cancelled. */
+  reinvite(id: string): Promise<InviteInfo | null>
   onLeave: OnLeave
 }
 
@@ -317,11 +351,19 @@ export interface Shell {
      * the user cancels.
      */
     createToken(request: AgentTokenRequest): Promise<{ token: string; mcp?: McpLaunch } | null>
+    /** Has agent token `id` reach all there is for one; false when the user cancels. */
+    raiseToken(id: string): Promise<boolean>
+    /** Has an agent go by 全部放行, which no page may set by itself; false when the user cancels. */
+    letLoose(request: LetLoose): Promise<boolean>
     /**
      * Installs PiCreation into a coding agent on this computer: its skills, and its MCP connection with a token made for
      * it, in place of the one installed there before. Never starts the agent.
      */
     installAgent(request: AgentInstallRequest): Promise<AgentInstallResult>
+    agentConnections(): Promise<Record<AgentClient, AgentConnectionState>>
+    /** Revokes this installation's access without touching the person's configuration or skills. */
+    disconnectAgent(client: AgentClient): Promise<boolean>
+    removeAgent(request: AgentRemoval): Promise<AgentRemovalResult>
   }
   servers: Servers
 }
@@ -362,7 +404,12 @@ export const shellChannels = {
   setLanShare: 'security:set-lan-share',
   pair: 'security:pair',
   createToken: 'security:create-token',
+  raiseToken: 'security:raise-token',
+  letLoose: 'security:let-loose',
   installAgent: 'security:install-agent',
+  agentConnections: 'security:agent-connections',
+  disconnectAgent: 'security:disconnect-agent',
+  removeAgent: 'security:remove-agent',
   servers: 'servers:list',
   serverStatus: 'servers:status',
   chooseServer: 'servers:choose',
@@ -381,5 +428,10 @@ export const shellChannels = {
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
+  raiseServerToken: 'server:raise-token',
+  letLooseOnServer: 'server:let-loose',
+  approveJoin: 'server:approve-join',
+  invite: 'server:invite',
+  reinvite: 'server:reinvite',
   save: 'page:save',
-} as const
+} as const satisfies Record<keyof typeof SHELL_ACTIONS, string>

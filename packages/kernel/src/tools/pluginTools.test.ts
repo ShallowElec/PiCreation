@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { Activity, callUnderWay } from '../activity'
+import { AgentModes } from '../agentModes'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -15,10 +17,13 @@ import { PluginError, PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import { SpendGate } from '../spend'
-import { undoAsking } from '../undo'
+import { undoTask } from '../undo'
 import type { Contribution } from '../shared/api'
+import type { AgentMode } from '../shared/agentMode'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
+import type { AgentQuestion } from '../shared/question'
+import { decided, questionsIn } from '../fixtures/decided'
+import { Dispatcher, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
@@ -90,6 +95,7 @@ async function setup(o: {
   tools: Contribution<'agentTools'>[]
   invoke: PluginToolsInvoke
   answer?: AskAnswer['action']
+  mode?: AgentMode
   /** The person the caller acts for, on a server's kernel, which keeps each step under the person it was for. */
   account?: string
 }) {
@@ -113,6 +119,10 @@ async function setup(o: {
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
     o.account !== undefined,
+    await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
+    undefined,
+    await AgentModes.open(join(dir, 'modes.json'), unused),
+    await questionsIn(dir),
   )
   const add = () => {
     const outcome = session.execute(
@@ -131,7 +141,11 @@ async function setup(o: {
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
-    run: async (_, ctx) => ({ text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }),
+    does: [],
+    run: async (_, ctx) => {
+      ctx.handles.saw(pictures, ctx.session.bus)
+      return { text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }
+    },
   })
   running.clear()
   for (const t of o.tools) running.add(t.plugin)
@@ -145,19 +159,19 @@ async function setup(o: {
   })
   tools.sync()
   const asked: AskRequest[] = []
-  const plans = new Plans()
+  const waited: AgentQuestion[] = []
   const ask = async (request: AskRequest): Promise<AskAnswer> => {
     asked.push(request)
     const action = o.answer ?? 'accept'
     return action === 'accept' ? { action, values: {} } : { action }
   }
   const dispatcher = new Dispatcher({
+    missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants,
-    plans,
     spend: new SpendGate({ session: () => session, budget: () => null, ask, warn: (message) => expect.fail(message) }),
-    ask,
     error: () => undefined,
     newId: unused,
   })
@@ -169,12 +183,12 @@ async function setup(o: {
     signal: new AbortController().signal,
     progress: () => undefined,
   }
-  const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) => {
-    if (plan) plans.approve(session, caller.actor, plan)
-    return dispatcher.call(name, args, caller, { audience: 'builtin', tier })
+  const call = (name: string, args: unknown, tier: Tier = 'run') => {
+    const once = () => dispatcher.call(name, args, caller, { audience: 'builtin', tier, ...(o.mode ? { mode: o.mode } : {}) })
+    return decided(session, once, (o.answer ?? 'accept') === 'accept', waited)
   }
   await call('look', {})
-  return { pictures, registry, warnings, asked, call }
+  return { pictures, registry, warnings, asked, waited, call }
 }
 
 /** A plugin process that runs `handler` for every call. */
@@ -228,7 +242,7 @@ describe('PluginTools', () => {
     ['an edit with a connection that may edit', 'edit', 'edit', 'accept', 'runs'],
   ])('holds a plugin tool to its effect as an app tool: %s', async (_, effect, tier, answer, expected) => {
     let ran = false
-    const { call, asked } = await setup({
+    const { call, waited } = await setup({
       tools: [declared('act', effect)],
       answer,
       invoke: answering(async () => {
@@ -237,7 +251,7 @@ describe('PluginTools', () => {
       }),
     })
     const result = await call('paint_act', { items: ['p1'] }, tier)
-    expect({ ran, asked: asked.length > 0, isError: result.isError === true }).toEqual({
+    expect({ ran, asked: waited.length > 0, isError: result.isError === true }).toEqual({
       ran: expected !== 'refused',
       asked: expected !== 'runs' && effect === 'destructive',
       isError: expected === 'refused',
@@ -246,11 +260,11 @@ describe('PluginTools', () => {
 
   it.each<[string, Effect, AskAnswer['action'], string, Cost[]]>([
     ['as the calling agent’s, once the person agrees', 'run', 'accept', 'spent', [yuan(0.6)]],
-    ['as nothing when the person declines', 'run', 'decline', '未生成配音：没有同意这笔花费', []],
+    ['as nothing when the person declines', 'run', 'decline', 'The person said no to q1 (生成配音)', []],
     ['as nothing for a tool that may not spend', 'edit', 'accept', 'paint_dub is not a run tool', []],
   ])('puts what a plugin tool spends through the budget gate %s', async (_, effect, answer, said, ledger) => {
     let spent = false
-    const { call, asked } = await setup({
+    const { call, waited } = await setup({
       tools: [declared('dub', effect)],
       answer,
       invoke: async (_plugin, _target, _method, _args, options) => {
@@ -262,9 +276,56 @@ describe('PluginTools', () => {
         return { text: outcome ?? 'no payer' }
       },
     })
-    expect((await call('paint_dub', { items: ['p1'] })).text).toBe(said)
-    expect([spent, asked.map((a) => a.title)]).toEqual([said === 'spent', effect === 'run' ? ['Agent想生成配音'] : []])
+    expect((await call('paint_dub', { items: ['p1'] })).text).toContain(said)
+    const titles = waited.flatMap(({ lines }) => lines.map((line) => line.title))
+    expect([spent, titles]).toEqual([said === 'spent', effect === 'run' ? ['生成配音'] : []])
     expect(session.ledger.turn('t1').total).toEqual(ledger)
+  })
+
+  it('in 全部审核, asks about a run tool before it begins, then about its price, and has it do its work once', async () => {
+    let began = 0
+    let spent = 0
+    const { call, waited } = await setup({
+      tools: [declared('dub', 'run')],
+      mode: 'review',
+      invoke: async (_plugin, _target, _method, _args, options) => {
+        began++
+        const dub = { kind: 'spend' as const, title: '生成配音', estimate: async () => [yuan(0.5)] }
+        await options.spend?.({ ...dub, spend: async () => (spent++, [yuan(0.5)]) })
+        return { text: 'dubbed' }
+      },
+    })
+    const make = () => call('paint_dub', { items: ['p1'] })
+    // It is told of its price only as it runs, so the call that has the first yes ends there.
+    expect([(await make()).text.split(' ').slice(0, 3).join(' '), began, spent]).toEqual(['Not done yet:', 1, 0])
+    expect([await make(), spent]).toEqual([{ text: 'dubbed' }, 1])
+    expect(waited.flatMap(({ lines }) => lines.map((line) => line.title))).toEqual(['dub', '生成配音'])
+  })
+
+  it('keeps a secret the plugin was given out of the activity, also where its error repeats it', async () => {
+    const text = { type: 'string' }
+    const input = {
+      type: 'object',
+      properties: { passphrase: text, door: { ...text, format: 'password' }, code: { ...text, writeOnly: true }, note: text },
+    }
+    const tool = declared('open', 'edit')
+    const { call } = await setup({
+      tools: [{ ...tool, data: { ...tool.data, input } }],
+      invoke: async () => {
+        throw new PluginError(
+          'login refused for "say \\"friend\\"" at https://a.test/?q=blue%20moon with green-lamp, for 灯塔',
+          'acme.paint',
+          'failed',
+          undefined,
+        )
+      },
+    })
+    await call('paint_open', { passphrase: 'say "friend"', door: 'blue moon', code: 'green-lamp', note: '灯塔' })
+    const [entry] = session.activity!.list(1).entries
+    expect(entry).toMatchObject({ outcome: 'failed', args: { passphrase: '••••', door: '••••', code: '••••', note: '灯塔' } })
+    const said = JSON.stringify(entry)
+    expect(said).toContain('login refused')
+    for (const secret of ['friend', 'moon', 'lamp']) expect(said).not.toContain(secret)
   })
 
   it('puts what the plugin writes in the calling turn, so one undo takes back the turn with it', async () => {
@@ -284,7 +345,76 @@ describe('PluginTools', () => {
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
   })
 
-  it("takes back on a server what a plugin wrote in a person's agent turn with that person's undo, and not with another's", async () => {
+  it('has a plugin change nothing more once the person set a mode that asks first, and its agent hear of it', async () => {
+    const { pictures, call } = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        const name = (id: string) => tools.execute('test.paint', call, 'node.setParams', { id, params: { name: '夜景' } })
+        const first = name(items[0]!)
+        await session.modes!.set('agent:owner', { is: 'review' })
+        return { text: [first, name(items[1]!)].map((outcome) => outcome?.ok).join(' ') }
+      }),
+    })
+    const { text } = await call('paint_rename', { items: ['p1', 'p2'] })
+    expect(text).toContain('true false')
+    expect(text).toContain('set a mode that asks before this')
+    expect(pictures.map(nameOf)).toEqual(['夜景', '灯塔'])
+  })
+
+  it('has a plugin tool write nothing over what the person changed since the agent read it, and other fields as asked', async () => {
+    const said: unknown[] = []
+    const { pictures, registry, call } = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items: [id] }, by) => {
+        for (const params of [{ name: '夜景' }, { text: '新' }])
+          said.push(tools.execute('test.paint', by, 'node.setParams', { id, params }))
+        return { text: 'done' }
+      }),
+    })
+    registry.register({
+      name: 'read',
+      title: '查看',
+      description: 'Reads the pictures.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: async (_, ctx) => (ctx.handles.saw(pictures, ctx.session.bus), { text: '' }),
+    })
+    await call('read', {})
+    const [a] = pictures as [string]
+    session.execute({ command: 'node.setParams', args: { id: a, params: { name: '人改的' } } }, undefined)
+    await call('paint_rename', { items: ['p1'] })
+    expect(said).toEqual([
+      expect.objectContaining({ ok: false, code: 'stale', message: expect.stringContaining('name is now "人改的"') }),
+      expect.objectContaining({ ok: true }),
+    ])
+    expect(session.bus.document.nodes[a]?.params).toMatchObject({ name: '人改的', text: '新' })
+  })
+
+  it('has the activity tell what the plugin’s process wrote and asked for with the call it did it in', async () => {
+    let during: string | undefined
+    const { call } = await setup({
+      tools: [declared('dub', 'run')],
+      invoke: async (_plugin, _target, _method, [args, id], options) => {
+        // As a message from the process, which comes in none of the kernel's own calls.
+        await callUnderWay.exit(async () => {
+          for (const each of (args as { items: string[] }).items)
+            tools.execute('test.paint', id as string, 'node.setParams', { id: each, params: { name: '夜景' } })
+          const dub = { kind: 'spend' as const, title: '生成配音', estimate: async () => [yuan(0.5)] }
+          await options.spend?.({ ...dub, spend: async () => ((during = callUnderWay.getStore()?.id), [yuan(0.6)]) })
+        })
+        return { text: 'ok' }
+      },
+    })
+    await call('paint_dub', { items: ['p1'] })
+    const [dubbed, ...others] = session.activity!.list(9).entries.filter((e) => e.tool !== 'look' && e.actor !== 'user')
+    expect(others).toEqual([])
+    expect(dubbed).toMatchObject({ tool: 'paint_dub', changes: [{ field: 'name', after: { text: '夜景' } }] })
+    expect(during).toBe(dubbed?.id)
+  })
+
+  it("leaves on a server what a plugin wrote in a person's agent turn to that person to take back, and not to another", async () => {
     const set = await setup({
       tools: [declared('rename', 'edit')],
       account: 'ann',
@@ -295,11 +425,10 @@ describe('PluginTools', () => {
     })
     const [a] = set.pictures as [string]
     await set.call('paint_rename', { items: ['p1'] })
-    const undo = (account: string) =>
-      undoAsking({ bus: () => session.bus, ask: unused, ...session.stepAccount(account) }, `user:${account}`, undefined)
-    expect(await undo('bob')).toMatchObject({ ok: false })
+    const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account, only: true }, { task: 't1' })
+    expect(undo('bob')).toMatchObject({ ok: false })
     expect(nameOf(a)).toBe('夜景')
-    expect(await undo('ann')).toMatchObject({ ok: true })
+    expect(undo('ann')).toMatchObject({ ok: true })
     expect(nameOf(a)).toBe('灯塔')
   })
 
@@ -326,7 +455,7 @@ describe('PluginTools', () => {
       }),
     })
     await set.call('paint_rename', { items: ['p1'] })
-    expect(session.bus.undoLabel).toBe('Agent：换成夜景')
+    expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ result: { label: 'Agent：换成夜景' } })
   })
 
   it.each<[string, Effect, 0 | 1, boolean]>([
@@ -362,16 +491,28 @@ describe('PluginTools', () => {
     expect(nameOf(set.pictures[0]!)).toBe(written ? '夜景' : '灯塔')
   })
 
-  it('asks about a destructive plugin tool by the pictures it names, which the turn’s plan can approve', async () => {
+  it('refuses a plugin that tries again to write over what the person changed, and has the agent hear of it', async () => {
+    let tries: unknown[] = []
+    const set = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        const write = () => tools.execute('test.paint', call, 'node.setParams', { id: items[0], params: { name: '夜景' } })
+        tries = [write(), write()]
+        return { text: 'done' }
+      }),
+    })
+    session.execute({ command: 'node.setParams', args: { id: set.pictures[0], params: { name: '人改的' } } }, undefined)
+    const said = await set.call('paint_rename', { items: ['p1'] }, 'edit')
+    expect(tries).toEqual([expect.objectContaining({ code: 'stale' }), expect.objectContaining({ code: 'stale' })])
+    expect(said.text).toContain('name is now "人改的"')
+    await set.call('paint_rename', { items: ['p1'] }, 'edit')
+    expect(nameOf(set.pictures[0]!)).toBe('夜景')
+  })
+
+  it('asks about a destructive plugin tool by the pictures it names', async () => {
     const set = await setup({ tools: [declared('drop', 'destructive')], invoke: answering(async () => ({ text: 'done' })) })
     await set.call('paint_drop', { items: ['p1'] }, 'edit')
-    expect(set.asked.map((a) => a.details)).toEqual([[{ type: 'text', text: '「灯塔」' }]])
-    await set.call('paint_drop', { items: ['p1'] }, 'edit', {
-      turn: 't1',
-      cap: { amount: 0, currency: 'USD' },
-      destructive: [set.pictures[0]!],
-    })
-    expect(set.asked).toHaveLength(1)
+    expect(set.waited.map((q) => q.lines.map((line) => line.objects))).toEqual([[[{ id: set.pictures[0], name: '灯塔' }]]])
   })
 
   it('keeps a call’s tool while another plugin changes, so the call ends with its own result', async () => {

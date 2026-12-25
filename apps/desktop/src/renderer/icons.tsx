@@ -92,6 +92,15 @@ export const Plugin = () => (
   </Icon>
 )
 
+/** What was done, step by step: a line of marks, each with its words beside it. */
+export const Activity = () => (
+  <Icon>
+    <path d="M6 7.5v9M10.5 5.5H19M10.5 18.5H19M10.5 12H16" />
+    <circle cx="6" cy="5.5" r="1.7" />
+    <circle cx="6" cy="18.5" r="1.7" />
+  </Icon>
+)
+
 export const Undo = () => (
   <Icon>
     <path d="M8.5 13.5 4 9l4.5-4.5" />

@@ -42,6 +42,7 @@ function setup() {
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
+    does: [],
     run: () => Promise.reject(new Error('the fake dispatcher runs no tool')),
   })
   const path = (id: string) => join(dir, 'open', 'assets', id)
@@ -50,24 +51,45 @@ function setup() {
     dispatcher: {
       call: async (): Promise<ToolResult> => ({ text: 'p1', images: [{ asset: open.id, ...(await downscale(path(open.id))) }] }),
       taskTurn: () => 'turn',
+      turnedAway: () => undefined,
     },
     assetPath: async (id) => (ASSET_ID.test(id) ? path(id) : null),
   })
 }
 
 describe('project files over MCP', () => {
-  it('shows a picture as a WebP of at most 1024 pixels, linked to the full file that resources/read gives back', async () => {
+  it('shows a picture as a WebP of at most 1568 pixels, linked to the full file that resources/read gives back', async () => {
     const mcp = setup()
     const reader = agent(['view'])
     const called = await modern(mcp, reader, 'tools/call', { name: 'look', arguments: {} })
     const [, image, link] = called.body.result?.['content'] as [unknown, { data: string }, { uri: string }]
     const shown = await sharp(Buffer.from(image.data, 'base64')).metadata()
-    expect([shown.format, shown.width, shown.height]).toEqual(['webp', 1024, 512])
+    expect([shown.format, shown.width, shown.height]).toEqual(['webp', 1568, 784])
 
     const read = await modern(mcp, reader, 'resources/read', { uri: link.uri })
     const [file] = read.body.result?.['contents'] as [{ uri: string; mimeType: string; blob: string }]
     expect([file.uri, file.mimeType]).toEqual([`picreation://asset/${open.id}`, 'image/png'])
     expect(Buffer.from(file.blob, 'base64').equals(open.bytes)).toBe(true)
+  })
+
+  it('gives an agent what was done in the project, without a way to change it', async () => {
+    const reader = agent(['view'])
+    const entry = { id: 'a', at: 1, kind: 'edit', actor: 'user', title: '移动', outcome: 'done' } as const
+    const mcp = testServer({ activity: () => ({ entries: [entry], more: false, turns: {}, unsaved: false }) })
+    const read = await modern(mcp, reader, 'resources/read', { uri: 'picreation://activity' })
+    const [file] = read.body.result?.['contents'] as [{ text: string }]
+    expect(JSON.parse(file.text)).toEqual([entry])
+  })
+
+  it('gives an agent long texts cut short there', async () => {
+    const changes = [{ field: 'recipe.prompt', after: { text: '海'.repeat(1990) } }]
+    const entry = { id: 'a', at: 1, kind: 'edit', actor: 'user', title: '修改', outcome: 'done', changes } as const
+    const mcp = testServer({ activity: () => ({ entries: [entry], more: false, turns: {}, unsaved: false }) })
+    const read = await modern(mcp, agent(['view']), 'resources/read', { uri: 'picreation://activity' })
+    const [file] = read.body.result?.['contents'] as [{ text: string }]
+    expect(JSON.parse(file.text)).toEqual([
+      { ...entry, changes: [{ field: 'recipe.prompt', after: { text: `${'海'.repeat(160)}…`, length: 1990 } }] },
+    ])
   })
 
   it.each<[string, () => string]>([

@@ -1,6 +1,6 @@
 ---
 name: picreation
-description: Work on the canvas of PiCreation, an agent-native studio for AI images and film where pictures carry their recipes and feed each other through lines, through its MCP server. Use when asked to look at, find, arrange, compare, like or delete pictures in PiCreation, change their recipes (prompt, model, size, count, seed), write prompt snippets that several pictures add to their prompts, connect them as references, redraws or layouts, add edit steps such as upscale or inpaint, or generate new results within the person's budget.
+description: Work in PiCreation, an agent-native studio for AI images and film, over MCP. Use for finding, arranging, comparing or editing canvas pictures and their recipes, references and edit steps, generating images or video, writing a script, storyboarding shots, editing a timeline, adding captions or sound, previewing or exporting a film.
 ---
 
 # PiCreation
@@ -10,11 +10,11 @@ PiCreation's canvas is a document the person and you edit together. Its terms (p
 ## Procedure
 
 1. **Start a task.** Call `start_task` with the request in a few words before anything else, and pass its handle as `task` in every later call. All writes of one task undo as one step, named after it. One request, one task.
-2. **Look first.** Call `canvas_view` before acting. "This", "these" and "这几张" mean the selection; without one, the pictures in view. Use `find_items` and `inspect_item` for what the view does not show. Do not guess handles.
-3. **Plan paid or multi-step work.** Before anything that costs money, runs more than one picture, deletes, or takes several kinds of change, call `propose_plan` with the steps, the pictures they touch and the estimate, and wait for the answer. A single free edit (a rename, a like, one recipe change) needs no plan.
-4. **Change in few calls.** One call over many items beats many calls. Creating or editing a recipe does not run it.
+2. **Look first.** Call `read_film` for film work or `canvas_view` for the canvas. "This", "these" and "这几张" mean the selection; without one, the pictures in view. Use `find_items` and `inspect_item` for what the view does not show. Do not guess handles.
+3. **Go ahead, or plan where that helps.** PiCreation asks the person by itself about what needs their yes, so most work needs no plan. Call `propose_plan` where every change is asked about (the person chose 全部审核) or where you want them to choose: give the calls you mean to make, each with its whole arguments and why, and `$1` for the picture that line 1 is to make. The person says yes or no to each; make the calls they agreed to as the plan has them.
+4. **Change.** Use the workflow tools for common steps. For anything else, look up the arguments with `find_action`, inspect state with `read_app` and batch changes with `do_actions`. Read the result before saying it worked. Editing a recipe does not run it.
 5. **Generate, then wait.** `generate` returns run handles at once; call `wait_for_run` when the answer depends on the results.
-6. **Report briefly.** Say what changed and what it cost, in the person's language. Never claim what a tool refused.
+6. **Finish and report briefly.** Call `finish_task` once everything you started has ended, with one sentence on what came of it; PiCreation shows the person that sentence as yours, beside its own record of what changed and what it cost. Say the same in your answer, in the person's language. Never claim what a tool refused.
 
 ## Change only what was asked
 
@@ -24,12 +24,12 @@ Touch only the pictures and settings the request names. Do not tidy, rename, re-
 
 - Keep the model a recipe already has unless asked to change it; `find_models` shows prices when a choice is needed.
 - Local runs cost nothing but time; cloud runs cost their price times the count. Say the estimate before spending.
-- The budget and the approved plan's cap are hard limits enforced by PiCreation. A spending question you get back declined, or one that timed out, is a no: stop that part and say so.
+- PiCreation holds every call to what the person allows. One that needs a yes answers "Not done yet" with the number of its question: go on with what does not need it, then call `check_question`. After a yes, make the same call again. A no is to that very call: find another way that serves the request, or ask the person about it. A changed call may be put to them again, which shows them what they said no to.
 
 ## Undo
 
-The person can undo your whole task with one click; their own edits made meanwhile survive. Do not try to undo your own work by editing it back: if you got something wrong, say so, and the person undoes it. Results of finished runs are not undone; they stay until deleted.
+The person can undo your whole task with one click; their own edits made meanwhile survive. Do not try to undo your own work by editing it back: if you got something wrong, say so, and the person undoes it. Pictures you made that hold results, and the results of finished runs, are not undone; they stay until deleted.
 
 ## Errors
 
-Errors say what to do. `denied` means the person's settings do not allow it; `stale` means the pictures changed since you looked, so read them again; an unknown handle means find the item again.
+Errors say what to do. `denied` means the person's settings do not allow it; a refusal that says the person changed a field gives its value now: keep theirs unless they asked for your change, and write again only then; one that says to look again means read the pictures again; an unknown handle means find the item again.

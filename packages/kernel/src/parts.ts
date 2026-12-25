@@ -15,6 +15,8 @@ import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
 import type { KeptSources } from './keptSources'
+import type { OwnActivity } from './ownActivity'
+import type { Live } from './live'
 import type { Logs } from './logs'
 import type { MachineDrafts } from './machines/adding'
 import type { Machines } from './machines/machines'
@@ -81,12 +83,16 @@ export interface KernelParts extends Partial<LocalCompute> {
   /** `KernelOptions.diskFloor`; 0 for none. */
   diskFloor: number
   emit<C extends Channel>(channel: C, payload: Events[C]): void
+  /** Which agents are at work in the open project. */
+  live: Live
   prefs: PrefsStore
   /** Each person's own part of the preferences file (`person.ts`). */
   persons: PersonStore
   workspace: Workspace
   /** Every project, for the library, and the trash. */
   projects: Projects
+  /** What was changed of each person's settings. */
+  ownActivity: OwnActivity
   /** What is being written into folders of the person's. */
   unfinished: Unfinished
   /** The open project's session; throws KernelError('unavailable') when none is open. */

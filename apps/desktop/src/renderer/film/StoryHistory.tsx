@@ -7,7 +7,8 @@ import type { StorySuggestion } from '@picreation/kernel/shared/storySuggestions
 import { wordsOf } from '../../shared/failure'
 import { SidePanel } from '../chrome/SidePanel'
 import { newShot } from '../storyboard/draft'
-import { readShots } from '../storyboard/plan'
+import { readShots } from '@picreation/kernel/shared/shotTable'
+import { storyBackup } from '@picreation/kernel/shared/storyboard'
 import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import type { Store } from '../store'
@@ -20,7 +21,6 @@ type Confirm =
   | { kind: 'stale'; id: string; shots: StoryShot[]; replace: boolean }
   | null
 
-const stamp = () => new Date().toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit', month: 'numeric', day: 'numeric' })
 const id = () => globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`
 const sourceName = (by: string) => (by.startsWith('external:') ? '外部 Agent' : by)
 const external = (suggestion: StorySuggestion) => suggestion.by.startsWith('external:')
@@ -46,7 +46,7 @@ const cloneShots = (story: StoryDraft, suggestion: StorySuggestion, shots: reado
     return { ...copy, id: newShot().id, imageIds: [...shot.imageIds], ...(anchor && { anchor }), ...(held && { held }) }
   })
 }
-const backup = (story: StoryDraft, name = `自动备份 ${stamp()}`) => ({ id: id(), name, created: Date.now(), story })
+const backup = (story: StoryDraft, name?: string) => storyBackup(story, id(), Date.now(), name)
 /** Of draft `from`, only `shots` are left; a draft with none left goes. */
 const keepShots = (list: readonly StorySuggestion[], from: StorySuggestion, shots: readonly StoryShot[]) =>
   shots.length

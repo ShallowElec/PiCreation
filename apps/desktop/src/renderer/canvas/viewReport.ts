@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef } from 'react'
 import type { Opened } from '@picreation/kernel/shared/film'
-import type { ClientView, ViewCommand } from '@picreation/kernel/shared/view'
+import type { CanvasTarget, ClientView } from '@picreation/kernel/shared/view'
 import { api, client } from '../bridge'
 import { useStore, type State, type Store } from '../store'
 import type { Camera, Rect, Viewport } from './camera'
@@ -36,6 +36,7 @@ function clientView(
     ...(open !== undefined && { open }),
     film,
     focused,
+    ...(window.picreationShell && { shell: window.picreationShell.kernel }),
   }
 }
 
@@ -63,6 +64,7 @@ export interface CommandTargets {
   compare(ids: string[]): void
   /** Another scene covers the plain canvas now: depth, an edit, a review, a draft. */
   covered(): boolean
+  show(target: Exclude<CanvasTarget, { kind: 'focus' | 'compare' }>): void
 }
 
 /**
@@ -70,10 +72,11 @@ export interface CommandTargets {
  * the nodes shown, and makes a single one flash; compare opens only on the plain canvas, where the C key works, so it
  * never lands on top of another scene.
  */
-export function onViewCommand({ client: to, kind, nodes }: ViewCommand, self: string, t: CommandTargets): void {
-  if (to !== self) return
-  const ids = [...new Set(nodes)]
-  if (kind === 'compare') {
+export function onViewCommand(command: CanvasTarget & { client: string }, self: string, t: CommandTargets): void {
+  if (command.client !== self) return
+  if (command.kind !== 'focus' && command.kind !== 'compare') return t.show(command)
+  const ids = [...new Set(command.nodes)]
+  if (command.kind === 'compare') {
     if (!t.covered()) t.compare(ids)
     return
   }
@@ -189,15 +192,15 @@ export function useViewChannel({
   rectOf,
   compare,
   covered,
+  show,
   ...reported
 }: Reported & Omit<CommandTargets, 'goTo'> & { navigation: Navigation }): void {
   useViewReport(reported)
-  const may = useStore(reported.store, (s) => s.principal.scopes.includes('edit'))
-  const latest = useRef({ rectOf, compare, covered })
-  latest.current = { rectOf, compare, covered }
+  const { store } = reported
+  const asked = useStore(store, (s) => s.canvasHint)
   useEffect(() => {
-    if (!may) return
-    const goTo: CommandTargets['goTo'] = (rect, o) => navigation.goTo(rect, o)
-    return api.on('view', (command) => onViewCommand(command, client, { ...latest.current, goTo }))
-  }, [may, navigation])
+    if (!asked || store.state.canvasHint !== asked) return
+    store.set({ canvasHint: null })
+    onViewCommand(asked, client, { rectOf, compare, covered, show, goTo: (rect, o) => navigation.goTo(rect, o) })
+  }, [asked, store, navigation, rectOf, compare, covered, show])
 }

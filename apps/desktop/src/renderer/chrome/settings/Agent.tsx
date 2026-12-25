@@ -1,22 +1,26 @@
 /**
- * The built-in agent: the providers it logs in with, which one and which model it uses, how hard it thinks, and what a
- * turn's model calls may cost. The providers come from the kernel on the `agent` channel, so a login made here, in
+ * The built-in agent: the providers it logs in with, how far it goes by itself, which
+ * one and which model it uses, and how hard it thinks. The providers come from the kernel on the `agent` channel, so a login made here, in
  * another window or by the CLI shows at once. A login's questions are asked under its provider's row, where it was
  * started, rather than in the corner.
  */
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
+import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
+import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
+import { ModeSetting, useModeChanges, useModesHere } from '../../agent/ModeControl'
 import { AskCard, useClaimAsks } from '../../ask/AskCard'
 import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
-import { isEnter } from '../../keys'
-import type { Store } from '../../store'
+import { jump, placeAt } from '../../places/places'
+import { useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
-import { Status, Chip as Tag, type Tone } from '../../ui/labels'
-import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
+import { Status, Chip as Tag } from '../../ui/labels'
+import { Group, Row, Setting, usePreferences } from './primitives'
+import { SETTINGS } from './settingsIndex'
 
 /**
  * Where a provider's login stands: what a login under way is doing, or whether the person is logged in and, beside it
@@ -102,55 +106,14 @@ const EFFORT = [
   { value: 'high', label: '高' },
 ]
 
-/** The Agent's default rules, a row per tier, each action a label in the tier's tone. */
-const TIERS: { label: string; tone: Tone; actions: string[] }[] = [
-  { label: '直接执行', tone: 'ok', actions: ['查看', '修改'] },
-  { label: '先询问', tone: 'warn', actions: ['超预算花费', '删除', '安装 Agent 编写的平台插件'] },
-  { label: '禁止', tone: 'danger', actions: ['导出密钥', '安装其他插件', '改权限'] },
-]
-
-/**
- * The per-turn cap as typed, saved once Enter or leaving the field commits it. Anything but an amount above zero is
- * refused where it was typed, and the cap in force stays, rather than the field quietly going back to it.
- */
-function TurnCap({ store, cap, save }: { store: Store; cap: AgentPreferences['turnCap']; save(cap: AgentPreferences['turnCap']): void }) {
-  const [text, setText] = useState(String(cap.amount))
-  const [bad, setBad] = useState(false)
-  // A cap changed elsewhere, or put back to its default, replaces what was typed.
-  useEffect(() => {
-    setText(String(cap.amount))
-    setBad(false)
-  }, [cap.amount])
-  const commit = () => {
-    const amount = typedAmount(text)
-    setBad(typeof amount !== 'number')
-    if (typeof amount === 'number' && amount !== cap.amount) save({ ...cap, amount })
-  }
-  return (
-    <Setting
-      store={store}
-      id="turnCap"
-      note={
-        bad ? (
-          <span className="bad">
-            需为大于 0 的金额，仍按 {cap.amount} {cap.currency} 计。
-          </span>
-        ) : undefined
-      }
-    >
-      <input
-        className="pref-input budget"
-        value={text}
-        inputMode="decimal"
-        aria-label="每轮花费上限"
-        aria-invalid={bad || undefined}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => isEnter(e) && commit()}
-        onBlur={commit}
-      />
-      <span className="quiet">{cap.currency}</span>
-    </Setting>
-  )
+/** How far the built-in agent goes by itself, which it may do otherwise in the open project (`agentModesHere`). */
+function OwnMode({ store }: { store: Store }) {
+  const own = useStore(store, (s) => s.preferences.agentMode)
+  const [ids, setIds] = useState<string[]>([])
+  const refresh = useCallback(() => setIds([BUILTIN]), [])
+  useModeChanges(store, refresh)
+  const [here, read] = useModesHere(store, ids)
+  return <ModeSetting agent={{ id: BUILTIN, name: 'Agent', mode: own }} here={here.get(BUILTIN)} changed={read} />
 }
 
 /** A question of a login to a provider, which this page asks under that provider's row. */
@@ -217,6 +180,18 @@ export function Agent({ store }: { store: Store }) {
           </>
         )}
       </Group>
+      <Group title="模式">
+        <Setting store={store} id="agentMode">
+          <OwnMode store={store} />
+        </Setting>
+        {/* One cap for all agents, which is set where they all are. */}
+        <Row label={SETTINGS.turnCap.label}>
+          <span className="ui-mono">{money(prefs.turnCap)}</span>
+          <button className="link" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>
+            更改
+          </button>
+        </Row>
+      </Group>
       <Group title="对话">
         <Setting store={store} id="agentProvider">
           <Choice
@@ -272,24 +247,6 @@ export function Agent({ store }: { store: Store }) {
             onChange={(effort) => saveAgent({ effort: effort as AgentPreferences['effort'] })}
           />
         </Setting>
-        <TurnCap store={store} cap={prefs.turnCap} save={(turnCap) => saveAgent({ turnCap })} />
-      </Group>
-      <Group title="权限" note="Agent 的默认规则。">
-        {TIERS.map((tier) => (
-          <Row
-            key={tier.label}
-            label={tier.label}
-            detail={
-              <span className="chips">
-                {tier.actions.map((action) => (
-                  <Tag key={action} tone={tier.tone}>
-                    {action}
-                  </Tag>
-                ))}
-              </span>
-            }
-          />
-        ))}
       </Group>
     </>
   )

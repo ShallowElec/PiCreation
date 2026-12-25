@@ -8,12 +8,22 @@
 import { homedir } from 'node:os'
 import { sep } from 'node:path'
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
-import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
+import { ADMIN_CALLS, remoteSettingsSchema, type LetLoose, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
+import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
-import type { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
+import { GATEWAY_CALLS, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
-import { AGENT_CLIENTS, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
-import { installAgent, type AgentInstallation } from './agentInstall'
+import {
+  AGENT_CLIENTS,
+  tokenSpending,
+  type AgentClient,
+  type AgentConnectionState,
+  type AgentTokenRequest,
+  type PairRequest,
+  type Shell,
+} from '../shared/shell'
+import { Conflict } from './agentConfig'
+import { agentConfigPath, inspectAgent, installAgent, removeAgent, type AgentInstallation } from './agentInstall'
 
 export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
 
@@ -21,6 +31,11 @@ export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
 type Admin = <N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>) => ReturnType<AdminCalls[N]>
 
 const DAY_MS = 24 * 60 * 60 * 1000
+
+function clientName(client: AgentClient) {
+  if (typeof client !== 'string' || !Object.hasOwn(AGENT_CLIENTS, client)) throw new Error('请选择受支持的外部 Agent')
+  return AGENT_CLIENTS[client]
+}
 
 /** The longest agent name put in a dialog; a longer one could push what is granted out of sight. */
 const NAME_MAX = 64
@@ -43,7 +58,7 @@ const SCOPE_WORDS: Record<Scope, string> = {
 const ROLE_WORDS = { editor: '可编辑', viewer: '仅查看' } as const
 
 /** Remote access settings in full, as the kernel checks them. */
-const SETTINGS = call('admin', remoteSettingsSchema).returns()
+const SETTINGS = call('admin', remoteSettingsSchema).returns({ plumbing: 'Checks a change before the person is asked', of: 'remote.set' })
 
 /** The days a token works, as ms; a count that is not a whole number of days is refused before anything is asked. */
 function ttlMs(days: number | null): number | null {
@@ -92,18 +107,19 @@ export function agentTokenRequest(
   return request
 }
 
+/** What a device gets that joins by an app without the mark. */
+const LIMITED = '这台电脑的权限和浏览器一样，经它加入的设备也是：访问令牌有期限，全部放行只能限时'
+
 /** What agent token `request` lets its holder do, which `holder` begins to say, in the dialog's paragraphs. */
 function grants(request: TokenRequest, holder: string): string[] {
   const allowance = request.limits?.allowance
   const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
-  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
-  const spending = allowance ? `每个项目花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
+  const automatic = allowance
+    ? `每个项目额度为 ${allowance.amount} ${allowance.currency}，超出再问`
+    : '每个任务首次花钱先问你，超出同意的上限再问'
   return [
-    `${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`,
-    // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
-    ...(request.limits?.elicit
-      ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
-      : []),
+    `${holder}可以${allowed(request.scopes)}，${lasting(days)}。`,
+    ...(request.scopes.includes('run') ? [tokenSpending(automatic)] : []),
   ]
 }
 
@@ -119,6 +135,71 @@ export function confirmAgentToken(parent: BrowserWindow | null, request: TokenRe
     '访问令牌只显示这一次。',
   ].join('\n\n')
   return confirmIn(parent, '创建 Agent 访问令牌？', detail, '创建')
+}
+
+/** Asks natively in `parent` whether agent token `token` is to reach all there is for one, of the person's on `server` if named. */
+export function confirmRaise(parent: BrowserWindow | null, token: { name: string; scopes: Scope[] }, server?: string): Promise<boolean> {
+  const bounds = server === undefined ? '' : `，以你自己在服务器「${server}」上的权限为限`
+  const detail = `「${token.name}」现在可以${allowed(token.scopes)}。改为「全部」后可以${allowed(ROLES.owner)}${bounds}。它的模式、额度和有效期不变。`
+  return confirmIn(parent, '把访问令牌的权限改为「全部」？', detail, '改为「全部」')
+}
+
+/** How long 全部放行 lasts for, in words. */
+function lengthOf(forMs: number | undefined): string {
+  if (forMs === undefined) return '直到你改回其他模式'
+  const hours = forMs / (60 * 60_000)
+  return `持续约 ${hours < 48 ? `${Math.max(1, Math.round(hours))} 小时` : `${Math.round(hours / 24)} 天`}`
+}
+
+/** Asks natively in `parent` whether agent `name`, of the person's on `server` if named, is to do all `request` lets it unasked. */
+export function confirmLetLoose(parent: BrowserWindow | null, name: string, { here, forMs }: LetLoose, server?: string): Promise<boolean> {
+  const where = `${server === undefined ? '' : `服务器「${server}」上`}${here ? '当前项目里' : '你的所有项目里'}`
+  const detail = [
+    `它在${where}做任何事都不再问你：花钱、删除、安装插件、更改设置、使用密钥和访问令牌，也不受预算和额度限制。`,
+    `${lengthOf(forMs)}。${here ? '' : '其他项目的单独设置不变。'}`,
+  ].join('\n\n')
+  return confirmIn(parent, `让「${name}」全部放行？`, detail, '全部放行')
+}
+
+/**
+ * Asks natively in `parent` whether the desktop app asking as `join` is to be let into the person's account on `server`,
+ * by this one, `marked` where that then may do what this one may (`Servers.marked`).
+ */
+export function confirmJoin(parent: BrowserWindow | null, { name, address }: JoinInfo, server: string, marked: boolean): Promise<boolean> {
+  const detail = [
+    `「${name}」从 ${address} 请求用你的账号登录服务器「${server}」。`,
+    `它能打开你的全部项目${marked ? '，也能和这台电脑一样创建长期有效的访问令牌、让 Agent 一直全部放行' : `。${LIMITED}`}。只允许你自己的设备。`,
+  ].join('\n\n')
+  return confirmIn(parent, '允许这台设备加入？', detail, '允许')
+}
+
+/** The name of a member to invite, checked as `members.invite` checks it before anything is asked. */
+export function inviteName(name: unknown): string {
+  const [given] = parseArgs(GATEWAY_CALLS['members.invite'], [name])
+  if (UNPRINTABLE.test(given)) throw new Error('成员的名字不能含换行或控制字符')
+  return given
+}
+
+/** Asks natively in `parent` whether to invite `name` to `server`, `marked` as for `confirmJoin`, `again` where that voids the invite before. */
+export function confirmInvite(
+  parent: BrowserWindow | null,
+  name: string,
+  server: string,
+  { marked, again = false }: { marked: boolean; again?: boolean },
+): Promise<boolean> {
+  const detail = [
+    `拿到邀请的人能以「${name}」的身份登录服务器「${server}」，用服务器的显卡生成。邀请 24 小时内有效，只能用一次。`,
+    marked ? '用邀请加入的桌面应用能为自己的项目创建长期有效的访问令牌、让 Agent 一直全部放行。' : `${LIMITED}。`,
+    ...(again ? ['之前的邀请随即失效。'] : []),
+  ].join('\n\n')
+  return confirmIn(parent, `${again ? '重新邀请' : '邀请'}「${name}」？`, detail, again ? '重新邀请' : '邀请')
+}
+
+/** What agent `agent` of `tokens` is called, the built-in one or that of a token. */
+export function agentName(agent: string, tokens: readonly { id: string; name: string }[]): string {
+  const name = agent === BUILTIN ? '内置 Agent' : tokens.find(({ id }) => id === agent)?.name
+  if (name === undefined) throw new Error('没有这个 Agent')
+  return name
 }
 
 /**
@@ -184,6 +265,22 @@ export function security(
     return changed
   }
 
+  const connection = async (client: AgentClient): Promise<AgentConnectionState> => {
+    try {
+      const location = { client, ...computer }
+      const tokens = await admin('tokens.forConfig', await agentConfigPath(location))
+      // A broken or missing configuration need not keep the person from revoking its token.
+      if (tokens.length) return tokens.some(({ active }) => active) ? 'connected' : 'unrevoked'
+      return (await inspectAgent(location)).found ? 'disconnected' : 'absent'
+    } catch (error) {
+      if (error instanceof Conflict) return 'conflict'
+      throw error
+    }
+  }
+  const revoke = async (config: string) => {
+    for (const { id } of await admin('tokens.forConfig', config)) await admin('tokens.revoke', { id })
+  }
+
   return {
     remote: () => admin('remote.get'),
     setRemote: (change) => queued(() => setRemote(change)),
@@ -203,9 +300,57 @@ export function security(
       const { token, mcp } = await admin('tokens.create', request)
       return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }
     },
+    async raiseToken(id) {
+      const token = (await admin('tokens.list')).find((t) => t.id === id && t.kind === 'agent')
+      if (!token) throw new Error('没有这个访问令牌')
+      if (!(await confirmRaise(window(), token))) return false
+      await admin('tokens.raise', { id })
+      return true
+    },
+    async letLoose(asked) {
+      const [request] = parseArgs(ADMIN_CALLS['agents.letLoose'], [asked])
+      const agents = (await admin('tokens.list')).filter(({ kind }) => kind === 'agent')
+      if (!(await confirmLetLoose(window(), agentName(request.agent, agents), request))) return false
+      await admin('agents.letLoose', request)
+      return true
+    },
+    agentConnections: () => queued(async () => ({ codex: await connection('codex'), 'claude-code': await connection('claude-code') })),
+    disconnectAgent: (client) =>
+      queued(async () => {
+        const agent = clientName(client)
+        const config = await agentConfigPath({ client, ...computer })
+        if (!(await confirm(`断开 ${agent}？`, `撤销为 ${shown(config)} 接入时发出的访问令牌。配置和 Skill 会保留。`, '断开'))) return false
+        await revoke(config)
+        return true
+      }),
+    removeAgent: ({ client, skills }) =>
+      queued(async () => {
+        const agent = clientName(client)
+        if (typeof skills !== 'boolean') throw new Error('请选择是否同时移除 Skill')
+        const result = await removeAgent({
+          ...computer,
+          client,
+          skills,
+          revoke,
+          confirm(plan) {
+            const detail = [
+              plan.found
+                ? `从 ${shown(plan.config)} 移除 PiCreation 的 MCP 连接。`
+                : `在 ${shown(plan.config)} 中没有找到 PiCreation 连接。`,
+              '撤销为这个配置接入时发出的访问令牌。',
+              skills ? `同时移除 ${shown(plan.skills)} 中未修改的 PiCreation Skill，保留你改过的。` : '保留所有 Skill。',
+              ...(plan.backup ? [`保留备份：${shown(plan.backup)}`] : []),
+            ]
+            return confirm(`移除 ${agent} 的 PiCreation 连接？`, detail.join('\n\n'), '移除')
+          },
+        })
+        if (result.state === 'conflict') return { ...result, path: shown(result.path) }
+        if (result.state === 'removed' && result.backup) return { ...result, backup: shown(result.backup) }
+        return result
+      }),
     installAgent: ({ client, ...grant }) =>
       queued(async () => {
-        const agent = AGENT_CLIENTS[client]
+        const agent = clientName(client)
         const asked = { ...grant, name: agent, kind: 'agent', ttlDays: null } as const
         const request = agentTokenRequest(ADMIN_CALLS['tokens.create'], asked)
         const result = await installAgent({

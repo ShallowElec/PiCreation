@@ -16,6 +16,7 @@ import { Store } from '../store'
 import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
 import { homeOrganizationKey, type HomeOrganization } from './home'
+import { AgentsFrame } from '../agent/AtWork'
 import { ProjectsHome } from './ProjectsHome'
 
 const { storages } = vi.hoisted(() => {
@@ -73,6 +74,7 @@ function homeStore(over: object = {}) {
     saved: { state: 'saved' },
     runs: [],
     asks: [],
+    questions: [],
     plugins: { plugins: [] },
     unseenLogs: 0,
     backend: { models: [{ id: 'm', backend: 'b' }], backends: [{ id: 'b', ready: true }], runsOn: {} },
@@ -704,15 +706,21 @@ it.each([
   ['a dot while one was at work just now', 60_000, true],
   ['none for one that called an hour ago', 3_600_000, false],
 ])('leads to the external agents, with %s', async (_, ago, dot) => {
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
   vi.spyOn(api, 'devices').mockResolvedValue([
     { id: 'a', kind: 'agent', name: 'Claude Code', scopes: ['view'], createdAt: 0, expiresAt: null, lastUsedAt: Date.now() - ago },
   ])
   const store = homeStore({ principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] } })
-  const page = mount(<ProjectsHome store={store} />)
+  const page = mount(
+    <AgentsFrame store={store}>
+      <ProjectsHome store={store} />
+    </AgentsFrame>,
+  )
   await page.settle()
 
   expect(page.tagged('span').some((span) => span['aria-label'] === '已连接')).toBe(dot)
   await page.click('外部 Agent')
+  await page.click('接入与管理')
   expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
 })

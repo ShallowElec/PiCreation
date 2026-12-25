@@ -8,16 +8,18 @@
 import { randomUUID } from 'node:crypto'
 import { equal, type Actor, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
-import type { AskVia } from './ask'
+import { callUnderWay } from './activity'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
 import type { Ledger } from './ledger'
 import type { Aside, RunOrigin } from './runs'
+import type { AgentMode } from './shared/agentMode'
 import type { RunKind, RunState, TaskPlace } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { givesWay, type ShownPlaces, type ShownPrice } from './shared/places'
+import { spaced } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import type { Hourly, Listed, StepsRun, Unpriced } from './shared/steps'
 
@@ -28,6 +30,8 @@ export interface Estimate {
   unpriced: Unpriced[]
   /** Its requests to models that charge by the hour, whose part of `cost` moves by itself. */
   hourly?: Hourly[]
+  /** The backends it runs on, by id, whether they cost anything or not. */
+  goes?: string[]
   /** The two parts of a generation's. */
   generation?: { making: Making; steps: Estimate }
 }
@@ -47,6 +51,39 @@ interface Planned {
   price?: ShownPrice
 }
 
+/** What an agent's spend needs a yes to, in place of a question that holds it. */
+export interface Need {
+  title: string
+  facts: string[]
+  /** What it was weighed at, which a yes covers. */
+  price: Estimate
+  /** The platforms it goes to, by name. */
+  platforms: string[]
+  /** Whether 自动 asks about it too, as 全部审核 does about every one. */
+  always: boolean
+  /** It goes, or may go, past the person's budget, which a yes to its price alone does not say. */
+  past: boolean
+}
+
+/** How far an agent goes with a spend by itself. */
+export interface Consent {
+  /** 全部放行 is held to nothing, as a person with no budget is; 全部审核 is asked about every spend. */
+  readonly mode: AgentMode
+  /** It needs a yes for something besides what it costs. */
+  readonly asks?: boolean
+  /** Whether the person let it send to `platform`: a yes to what a task spends is to the platforms it named alone. */
+  sends(platform: string): boolean
+  /**
+   * Gets the yes, and what the actor may spend from then on when that gives it more; rejects without one, at once or
+   * once the person has answered, while which the spend holds its cost.
+   */
+  ask(need: Need): Promise<Allowance | undefined>
+  /** Throws where the person said no to it since it was asked for, the last thing before it starts. */
+  stands?(): void
+  /** After approval, reserve the agent's request on disk. Signal that it started only after the final checks. */
+  beforeSpend?: (() => Promise<() => void>) | undefined
+}
+
 /** Who spends, and how to ask them. */
 export interface Spender {
   actor: Actor
@@ -58,12 +95,14 @@ export interface Spender {
    */
   account?: string
   accountName?: string
+  /** What spends it, by its id in 活动 (`RunOrigin.call`). */
+  call?: string
   /** The page to ask; any page when left out. */
   client?: string
-  /** How to ask the person when no page can; see `Ask.ask`. */
-  via?: AskVia
   /** The caller's end: once it aborts, the question about this request ends as `cancel` and nothing starts. */
   signal?: AbortSignal
+  /** For an agent's: how far it goes by itself; the budget and its allowance alone say so when left out. */
+  consent?: Consent
 }
 
 /**
@@ -207,7 +246,7 @@ export interface Spending {
   /** The request a generation of `node` for `account` would wait for in place of ordering another, at no cost. */
   lostJob(node: string, account: string | undefined): string | undefined
   /** Who else has paid for what a run of `kind` would make of `nodes` and can still fetch it, by name. */
-  othersJobs(nodes: string[], kind: RunKind | 'held', account: string | undefined): string[]
+  othersJobs(nodes: string[], kind: RunKind | 'held', account: string | undefined, document?: ProjectDocument): string[]
   /**
    * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, or of its edit steps
    * that `how` asks for; without `how`, what its run of them under way has still to make. Of its `held` run, what is
@@ -222,6 +261,7 @@ export interface Spending {
     how?: StepsRun,
     shown?: ShownPlaces,
     price?: ShownPrice | null,
+    document?: ProjectDocument,
   ): Promise<Estimate>
   /**
    * Waits until what a generation with `recipe` for `account` costs can be told; refuses when that takes too long
@@ -275,16 +315,44 @@ export interface SpendOptions {
    * what each person has spent, has under way and is asked about is weighed against their own budget only.
    */
   accountNeeded?: boolean
-  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
+  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
+  /** The name of the platform that backend `id` is; undefined for an engine of the person's own machines. */
+  platform?(id: string): string | undefined
   /** Reports a spend the ledger could not write to disk; it counts all the same. */
   warn(message: string): void
 }
+
+/** How much above its estimate a cap starts, since an estimate is only about what a run will cost. */
+export const HEADROOM = 1.2
+
+/**
+ * `amount` rounded up to a cent, so a cap is never below the estimate it is offered for, however small. The product is
+ * cut to 12 digits first, so the noise of binary fractions (1.85 × 1.2 × 100 = 222.00000000000003) does not add a cent.
+ */
+export const upToCent = (amount: number): number => Math.ceil(Number((amount * 100).toPrecision(12))) / 100
 
 /** How long a grant for planned pictures lasts: they are added and started right after the approval. */
 const GRANT_MS = 60_000
 
 const VERB: Record<SpendRequest['kind'], string> = { generate: '生成', steps: '运行', held: '继续' }
 const verbOf = (request: SpendRequest | OutsideSpend) => (request.kind === 'spend' ? request.title : VERB[request.kind])
+
+/** What `request` does, by how much it is of: a picture by its name, several by their number. */
+function deed(request: SpendRequest | OutsideSpend, session: Pick<Spending, 'bus'>, verb: string): string {
+  const cards = request.kind === 'spend' ? (request.targets ?? []) : request.nodes
+  const planned = request.kind === 'spend' ? [] : (request.planned ?? [])
+  const pictures = cards.map((id) => readImage(session.bus.document.nodes[id]))
+  if (cards.length + planned.length > 1 && request.kind !== 'spend') {
+    if (request.kind !== 'generate') return `${verb} ${cards.length} 张卡片${request.kind === 'steps' ? '的编辑步骤' : ''}`
+    const recipes = [...pictures.map((p) => p?.recipe), ...planned.map(({ recipe }) => recipe)]
+    return `${verb} ${recipes.reduce((sum, recipe) => sum + (recipe?.count ?? 1), 0)} ${recipes.some((r) => r?.output === 'video') ? '段' : '张图'}`
+  }
+  const [p] = cards.length ? pictures : planned.map(({ on }) => readImage(session.bus.document.nodes[on]))
+  return `${verb}${p?.name ? `「${p.name}」` : ''}`
+}
+
+/** 「Codex 想生成 3 张图」. */
+const wants = (agent: string, what: string): string => `${spaced(agent)}想${what}`
 
 /** Why a run did not start, by how its question ended. */
 const REFUSED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
@@ -354,7 +422,7 @@ const left = ({ cap, used }: Allowance): Cost[] => [
 export function origin(actor: Actor, node: string | undefined): AskOrigin {
   const at = node === undefined ? {} : { node }
   if (isPerson(actor)) return { kind: 'budget', label: '预算', ...at }
-  if (actor.startsWith('external:')) return { kind: 'external', label: '外部 Agent', ...at }
+  if (actor.startsWith('external:')) return { kind: 'external', label: callUnderWay.getStore()?.agent ?? '外部 Agent', ...at }
   if (actor.startsWith('plugin:')) return { kind: 'plugin', label: '插件', ...at }
   return { kind: 'agent', label: 'Agent', ...at }
 }
@@ -365,6 +433,12 @@ interface Hold {
   account: string
   cost: Cost[]
   unpriced: Unpriced[]
+}
+
+/** A preview uses these cards and counts earlier runs of the batch without reserving real funds. */
+interface Draft {
+  document: ProjectDocument
+  spent?: Cost[] | undefined
 }
 
 /** What planned pictures were approved at, and whether the person said yes to it (`Priced.agreed`). */
@@ -396,10 +470,12 @@ const notWeighed = (nodes: string[] = [], waiting: ReadonlySet<string> = new Set
 })
 export function together(parts: Estimate[]): Estimate {
   const hourly = parts.flatMap((p) => p.hourly ?? [])
+  const goes = [...new Set(parts.flatMap((p) => p.goes ?? []))]
   return {
     cost: parts.flatMap((p) => p.cost),
     unpriced: parts.flatMap((p) => p.unpriced),
     ...(hourly.length ? { hourly } : {}),
+    ...(goes.length ? { goes } : {}),
   }
 }
 
@@ -411,7 +487,7 @@ const waitsOf = (session: Spending, request: SpendRequest | OutsideSpend): strin
  * A request weighed: it may start, or the person is asked first. `adds` is what it was weighed at, none when it was not
  * weighed, `each` that by picture, `more` what its planned pictures cost, and `jobs` and `waiting` how it was priced.
  */
-type Weighed = ({ ask: null; adds: Cost[] } | { ask: AskRequest; hold: Hold }) & Priced
+type Weighed = ({ ask: null; adds: Cost[] } | { ask: () => Promise<Allowance | undefined>; hold: Hold }) & Priced
 
 export class SpendGate {
   readonly #options: SpendOptions
@@ -440,6 +516,28 @@ export class SpendGate {
   }
 
   /**
+   * What `request` of an agent that may spend `allowance` would need a yes to now, asking nobody and holding nothing; null
+   * when it would start nothing.
+   */
+  async quote(request: SpendRequest, allowance?: Allowance, preview?: Draft & Pick<Consent, 'sends' | 'asks'>): Promise<Need | null> {
+    const session = this.#options.session()
+    const draft = preview ?? { document: session.bus.document }
+    const waits = waitsOf(session, request)
+    await this.#priceable(session, request, waits, draft.document)
+    let need: Need | null = null
+    // 全部审核 tells us the price and destinations even when 自动 would let the run through (`always`).
+    const consent: Consent = {
+      mode: 'review',
+      sends: preview?.sends ?? (() => allowance !== undefined),
+      asks: preview?.asks ?? false,
+      ask: async (n) => void (need = n),
+    }
+    const weighed = await this.#inTurn(() => this.#weigh(session, { ...request, consent }, allowance, waits, draft))
+    if (weighed.each.size) await weighed.ask?.()
+    return need
+  }
+
+  /**
    * What the project in `session`, the open one when left out, has spent so far, as its ledger has it: what is written
    * down there stays spent, whatever happens to the pictures that record it. On a server it is what the person
    * `account` spent.
@@ -459,19 +557,21 @@ export class SpendGate {
    * runs under way. Returns the grant for its planned pictures. An outside spend is done the same way, and this settles
    * once it is done and what it cost is in the ledger.
    */
-  async run(request: SpendRequest | OutsideSpend, allowance?: Allowance): Promise<{ grant?: string }> {
+  async run(request: SpendRequest | OutsideSpend, allowed?: Allowance): Promise<{ grant?: string }> {
+    let allowance = allowed
     const verb = verbOf(request)
     if (this.#options.accountNeeded && request.account === undefined)
       throw new KernelError('unavailable', `未${verb}：没有指明花费记在谁名下`)
     const session = this.#options.session()
     const held = request.kind === 'spend' ? undefined : heldByOthers(session, request)
     if (held !== undefined) throw new KernelError('forbidden', `未${verb}：${held}`)
-    const { actor, turn, account, accountName } = request
+    const { actor, turn, account, accountName, call } = request
     const origin: RunOrigin = {
       actor,
       ...(turn === undefined ? {} : { turn }),
       ...(account === undefined ? {} : { account }),
       ...(accountName === undefined ? {} : { accountName }),
+      ...(call === undefined ? {} : { call }),
     }
     const weigh: WeighMore['weigh'] = (node, weighed, past, signal, aside) =>
       this.run(
@@ -496,10 +596,14 @@ export class SpendGate {
     const made = new Set(goingStates(session, request).map((r) => r.node))
     this.#meanwhile.add(made)
     let outside: Promise<void> | undefined
-    const start = (adds: Cost[], { each, jobs, waiting, agreed }: Priced) => {
+    const start = (adds: Cost[], { each, jobs, waiting, agreed }: Priced, began?: () => void, given?: Allowance) => {
+      allowance = given ?? allowance
+      // Stopped while it was priced, waited for its turn or was asked about, it orders nothing: this is the last step before.
+      request.signal?.throwIfAborted()
+      request.consent?.stands?.()
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
-      const more = isPerson(actor) ? undefined : { whole: allowance !== undefined && !agreed, weigh }
+      const more = unheld(request) ? undefined : { whole: allowance !== undefined && !agreed, weigh }
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       const nodes = [...each.keys()]
       const told = <T>(of: (request: SpendRequest, node: string) => T | undefined): Record<string, T> =>
@@ -509,6 +613,7 @@ export class SpendGate {
             return said === undefined ? [] : [[node, said]]
           }),
         )
+      began?.()
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'held')
         session.continueRuns(nodes, request.account, each, more, { shown: told(shownOf), prices: told(priceOf) })
@@ -549,13 +654,14 @@ export class SpendGate {
       // A spend that was not weighed, as one of the person's with no budget is not, has no estimate yet.
       const cost = sumCosts(actual ?? (adds.length ? adds : await request.estimate()))
       if (!cost.length) return
-      const { actor, turn, account, title, targets } = request
+      const { actor, turn, account, call, title, targets } = request
       session.ledger
         .add({
           at: Date.now(),
           actor,
           ...(turn === undefined ? {} : { turn }),
           ...(account === undefined ? {} : { account }),
+          ...(call === undefined ? {} : { call }),
           kind: 'tool',
           title,
           ...(targets?.length ? { targets } : {}),
@@ -573,15 +679,20 @@ export class SpendGate {
    * the generations it asks for can. Not in the turn of its weighing, where it would hold up every other request. Those
    * of `waits` wait for a job that was lost, at no cost.
    */
-  async #priceable(session: Spending, request: SpendRequest | OutsideSpend, waits: string[]): Promise<void> {
-    if (isPerson(request.actor) && !this.#options.budget(whose(request))) return
+  async #priceable(
+    session: Spending,
+    request: SpendRequest | OutsideSpend,
+    waits: string[],
+    document = session.bus.document,
+  ): Promise<void> {
+    if (request.consent?.mode === 'bypass' || (isPerson(request.actor) && !this.#options.budget(whose(request)))) return
     const signal = request.signal ?? new AbortController().signal
     if (request.kind === 'spend') return request.priceable?.(signal)
     // Edit steps wait as they come to each engine call, which is weighed then, and a held run is refused meanwhile.
     if (request.kind !== 'generate') return
     const { nodes, planned = [], account } = request
     const fresh = nodes.filter((node) => !waits.includes(node))
-    const own = fresh.flatMap((node) => readImage(session.bus.document.nodes[node])?.recipe ?? [])
+    const own = fresh.flatMap((node) => readImage(document.nodes[node])?.recipe ?? [])
     const recipes = [...own, ...planned.map((p) => p.recipe)]
     await Promise.all(recipes.map((recipe) => session.priceable(recipe, account, signal)))
   }
@@ -590,7 +701,7 @@ export class SpendGate {
    * What `request`'s own pictures, then its planned ones, would cost; for an outside spend, its estimate. Those of
    * `asked`, which only waited for a lost job as it was asked for (`waitsOf`), still cost nothing once that job came.
    */
-  async #estimate(session: Spending, request: SpendRequest | OutsideSpend, asked: string[]): Promise<Estimated> {
+  async #estimate(session: Spending, request: SpendRequest | OutsideSpend, asked: string[], draft?: ProjectDocument): Promise<Estimated> {
     if (request.kind === 'spend') {
       const cost = (await request.estimate()).filter((c) => c.amount > 0)
       return { ...notWeighed(), own: { cost, unpriced: request.unpriced?.() ?? [] } }
@@ -598,19 +709,19 @@ export class SpendGate {
     const { kind, planned = [] } = request
     const fresh = startsOf(session, request)
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
-    const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
+    const jobs = new Map(kind === 'generate' && !draft ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
     const waiting = new Set([...asked, ...waitsOf(session, request)])
     const [own, more] = await Promise.all([
       Promise.all(
         fresh.map(async (node) =>
           waiting.has(node)
             ? NOTHING
-            : session.estimate(node, kind, request.account, undefined, request, shownOf(request, node), priceOf(request, node)),
+            : session.estimate(node, kind, request.account, undefined, request, shownOf(request, node), priceOf(request, node), draft),
         ),
       ),
       Promise.all(
         planned.map(({ on, recipe, price }) =>
-          session.estimate(on, 'generate', request.account, recipe, undefined, undefined, agreedPrice(request, price)),
+          session.estimate(on, 'generate', request.account, recipe, undefined, undefined, agreedPrice(request, price), draft),
         ),
       ),
     ])
@@ -630,28 +741,29 @@ export class SpendGate {
     waits: string[],
     made: ReadonlySet<string>,
     allowance: Allowance | undefined,
-    start: (adds: Cost[], priced: Priced) => void,
+    start: (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => void,
   ): Promise<{ grant?: string }> {
-    const approved = (adds: Cost[], priced: Priced) => {
-      start(adds, priced)
+    const before = request.consent?.beforeSpend
+    const approved = (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => {
+      start(adds, priced, began, given)
       const { more, agreed = false } = priced
       return more.cost.length || more.unpriced.length ? { grant: this.#grant(request.actor, whose(request), more, agreed) } : {}
     }
     const weighed = await this.#inTurn(async () => {
       const left = request.kind === 'generate' ? { ...request, nodes: request.nodes.filter((node) => !made.has(node)) } : request
       const w = await this.#weigh(session, left, allowance, waits)
-      if (!w.ask) return approved(w.adds, w)
+      if (!w.ask) return approved(w.adds, w, before && (await before()))
       this.#asking.add(w.hold)
       return w
     })
     if (!('hold' in weighed)) return weighed
-    const ask = async () => {
-      const { action } = await this.#options.ask(weighed.ask, request.signal, request.via)
-      if (action !== 'accept') throw new KernelError('refused', `未${verbOf(request)}：${REFUSED[action]}`)
-    }
     try {
+      let given: Allowance | undefined
+      const ask = async () => {
+        given = await weighed.ask()
+      }
       await (request.kind === 'spend' && request.aside ? request.aside(ask) : ask())
-      return approved(weighed.hold.cost, { ...weighed, agreed: true })
+      return approved(weighed.hold.cost, { ...weighed, agreed: true }, before && (await before()), given)
     } finally {
       this.#asking.delete(weighed.hold)
     }
@@ -673,25 +785,58 @@ export class SpendGate {
     request: SpendRequest | OutsideSpend,
     allowance: Allowance | undefined,
     waits: string[],
+    draft?: Draft,
   ): Promise<Weighed> {
-    // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh.
-    if (request.kind === 'steps' && request.free) return { ask: null, adds: [], ...notWeighed(request.nodes) }
+    const { consent } = request
+    // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh; an
+    // agent in 全部审核 needs a yes to it all the same.
+    const review = consent?.mode === 'review'
+    if (request.kind === 'steps' && request.free) {
+      const none = notWeighed(request.nodes)
+      const always = consent?.asks === true
+      const ask = review || always ? consent?.ask : undefined
+      if (!ask) return { ask: null, adds: [], ...none }
+      const need = { title: verbOf(request), facts: [], price: NOTHING, platforms: [], always, past: false }
+      return { ask: () => ask(need), hold: { actor: request.actor, account: whose(request), cost: [], unpriced: [] }, ...none }
+    }
+    if (consent?.mode === 'bypass')
+      return { ask: null, adds: [], ...notWeighed(request.kind === 'spend' ? [] : startsOf(session, request), new Set(waits)) }
     const user = isPerson(request.actor)
     const account = whose(request)
     const budget = this.#options.budget(account)
-    const others = request.kind === 'spend' ? [] : session.othersJobs(request.nodes, request.kind, request.account)
+    const others = request.kind === 'spend' ? [] : session.othersJobs(request.nodes, request.kind, request.account, draft?.document)
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
     if (user && !budget && !others.length)
       return { ask: null, adds: [], ...notWeighed(request.kind === 'spend' ? [] : request.nodes, new Set(waits)) }
-    const { own, each, more, jobs, waiting } = await this.#estimate(session, request, waits)
-    const { cost: adds, unpriced, hourly = [] } = together([own, more])
+    const { own, each, more, jobs, waiting } = await this.#estimate(session, request, waits, draft?.document)
+    const { cost, unpriced, hourly = [] } = together([own, more])
+    // A platform may say a call costs 0.
+    const adds = cost.filter((c) => c.amount > 0)
     // The person at a page read 价格未知 on what they pressed, and with no budget that is enough. A budget cannot be held to
     // a price nobody knows, nor can what an agent or a plugin was allowed, which name a platform for the person.
     const unweighed = user && !budget ? [] : unpriced
+    const free = !adds.length && !unweighed.length && !others.length
+    const platforms = consent ? this.#platforms([own, more], unpriced) : []
+    /** Whether an agent's spend needs a yes that neither the budget nor its allowance asks for, and in 自动 too. */
+    const always = !!consent && (consent.asks === true || platforms.some((platform) => !consent.sends(platform)))
+    const must = always || consent?.mode === 'review'
+    const needs = (facts: string[], also: boolean, over: boolean) => async (): Promise<Allowance | undefined> => {
+      const sent = platforms.length ? [`图片和提示词会发送到 ${platforms.join('、')}`] : []
+      return consent?.ask({
+        title: verbOf(request),
+        facts: [...facts.filter(Boolean), ...sent],
+        price: { cost: adds, unpriced: unweighed, hourly },
+        platforms,
+        always: always || also,
+        past: over,
+      })
+    }
+    const holding = { actor: request.actor, account, unpriced }
     // A free run needs no grant either: weighed again once added, its pictures are still free.
-    if (!adds.length && !unweighed.length && !others.length) return { ask: null, adds, each, more: NOTHING, jobs, waiting }
+    if (free && must) return { ask: needs([], false, false), hold: { ...holding, cost: [] }, each, more: NOTHING, jobs, waiting }
+    if (free && !must) return { ask: null, adds, each, more: NOTHING, jobs, waiting }
     const grant =
-      request.kind !== 'spend' && request.grant !== undefined
+      !draft && request.kind !== 'spend' && request.grant !== undefined
         ? this.#use(request.grant, request.actor, { cost: adds, unpriced: unweighed, hourly })
         : undefined
     if (grant) return { ask: null, adds, each, more: NOTHING, jobs, waiting, agreed: grant.agreed }
@@ -717,6 +862,7 @@ export class SpendGate {
     // A yes is for more than the actor may spend by itself, so a waiting run leaves that as it is until it is being made.
     const ours = goingRuns.map(({ node, state }) => session.runs.origin(node)?.actor === request.actor && (!whole || state === 'running'))
     const held = this.#held().filter((h) => theirs(h.account))
+    if (draft?.spent?.length) held.push({ actor: request.actor, account, cost: draft.spent, unpriced: [] })
     const open = session.openCosts().filter((o) => theirs(o.origin?.account))
     const unsettled = open.flatMap((o) => o.cost ?? [])
     const unknown = open.filter((o) => !o.cost)
@@ -759,13 +905,16 @@ export class SpendGate {
     const allowed = rest && within(rest, [...mine, ...adds])
     const unsure = allowed && unknown.some((o) => o.origin?.actor === request.actor)
     const may = !past && !doubt && !unagreed.length && (user || !adds.length || (allowed && !unsure))
-    if (may && !others.length) return { ask: null, adds, each, more, jobs, waiting }
+    if (may && !others.length && !must) {
+      const record = callUnderWay.getStore()
+      if (record && allowance && adds.length) record.within = 'allowance'
+      return { ask: null, adds, each, more, jobs, waiting }
+    }
     const verb = verbOf(request)
     const node = request.kind === 'spend' ? request.targets?.[0] : (request.nodes[0] ?? request.planned?.[0]?.on)
     const asker = origin(request.actor, node)
-    const name = node === undefined ? undefined : readImage(session.bus.document.nodes[node])?.name
     const spends = this.#options.accountNeeded ? '你在本项目的花费' : '本项目的花费'
-    const platforms = [...new Set(unagreed.map((call) => call.platform))].join('、')
+    const unknowns = [...new Set(unagreed.map((call) => call.platform))].join('、')
     const expected = `${ofRun?.weighed?.cost.length ? '比原来的预计多花' : '预计花费'} ${list(adds)}`
     /** Said of the person's own budget, which a price nobody knows leaves open. */
     const mayPass = user && budget ? `${spends}可能超出预算 ${money(budget)}。` : ''
@@ -776,10 +925,10 @@ export class SpendGate {
           ? `${verb}后会超出预算`
           : doubt || (user && unagreed.length)
             ? `${verb}后可能超出预算`
-            : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
+            : wants(asker.label, deed(request, session, verb)),
       message: [
         others.length && `${others.join('、')} 重新连接就能取回，不会再次计费。现在${verb}会再付一次费。`,
-        may || (!adds.length && !past)
+        (may && !must) || (!adds.length && !past)
           ? ''
           : past && budget
             ? `${verb}后，${spends}预计达到 ${money(past)}，超出预算 ${money(budget)}。`
@@ -788,8 +937,8 @@ export class SpendGate {
               : unsure
                 ? `${expected}。它还有待确认的任务价格未知，可能超出允许它花的额度。`
                 : `${expected}${allowance && !allowed ? '，超出了允许它花的额度' : ''}。`,
-        platforms && (adds.length ? `另外 ${platforms} 的价格未知。` : `会用到 ${platforms}，价格未知。`),
-        platforms && !past && !doubt && mayPass,
+        unknowns && (adds.length ? `另外 ${unknowns} 的价格未知。` : `会用到 ${unknowns}，价格未知。`),
+        unknowns && !past && !doubt && mayPass,
       ]
         .filter(Boolean)
         .join(''),
@@ -817,8 +966,26 @@ export class SpendGate {
       ...(request.account === undefined ? {} : { account: request.account }),
     }
     // A run under way counts at what it would cost now while it is asked about, which holds what it planned already.
-    const hold = { actor: request.actor, account, cost: ofRun && !ofRun.unplanned ? [] : adds, unpriced }
-    return { ask, hold, each, more, jobs, waiting }
+    const hold = { ...holding, cost: ofRun && !ofRun.unplanned ? [] : adds }
+    const inAsk = async () => {
+      const { action } = await this.#options.ask(ask, request.signal)
+      if (action !== 'accept') throw new KernelError('refused', `未${verb}：${REFUSED[action]}`)
+      return undefined
+    }
+    return {
+      ask: consent ? needs([ask.message ?? ''], !may || others.length > 0, !!past || !!doubt) : inAsk,
+      hold,
+      each,
+      more,
+      jobs,
+      waiting,
+    }
+  }
+
+  /** The platforms that what was estimated at `parts` goes to, by name, those of its calls of `unpriced` among them. */
+  #platforms(parts: Estimate[], unpriced: Unpriced[]): string[] {
+    const cloud = parts.flatMap((part) => part.goes ?? []).flatMap((id) => this.#options.platform?.(id) ?? [])
+    return [...new Set([...cloud, ...unpriced.map((call) => call.platform)])]
   }
 
   /**
@@ -851,6 +1018,9 @@ export class SpendGate {
     return grant.expires > Date.now() && !past.cost.length && !past.unpriced.length ? grant : undefined
   }
 }
+
+/** Whether what `request` starts is not weighed again as it is sent: a person's, or that of an agent let do anything. */
+const unheld = ({ actor, consent }: Spender) => isPerson(actor) || consent?.mode === 'bypass'
 
 /** Whose budget a request weighs on: its own account's, else the owner's, as on a single-user kernel. */
 const whose = (request: Spender): string => request.account ?? OWNER

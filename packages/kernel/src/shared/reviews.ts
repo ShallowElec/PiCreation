@@ -68,6 +68,15 @@ function find(cut: Clips, episode: Shots, { id, shot: of, file, time, second }: 
   return nearest
 }
 
+export function withReview(episode: Episode, input: Omit<Review, 'status'>): Episode {
+  const review: Review = { ...input, text: input.text.trim(), assignee: input.assignee.trim(), status: 'open' }
+  return { ...episode, reviews: [...episode.reviews, review] }
+}
+
+export function withReviewStatus(episode: Episode, id: string, status: Review['status']): Episode {
+  return { ...episode, reviews: episode.reviews.map((item) => (item.id === id ? { ...item, status } : item)) }
+}
+
 /** The frame of `cut`, one of `episode`, a comment is on. */
 export function reviewFrame({ time, clip }: Place, cut: Clips, episode: Shots): number {
   const on = clip && find(cut, episode, clip)

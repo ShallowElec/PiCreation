@@ -39,9 +39,12 @@ export {
   tell,
   tidy,
   undo,
-  undoTurn,
+  undoTask,
+  type Since,
+  undoStep,
   written,
 } from './commands'
+export { askAgent } from './agent'
 export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {

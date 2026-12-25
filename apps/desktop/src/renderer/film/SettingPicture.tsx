@@ -13,7 +13,8 @@ import { waiting, waitText } from '../canvas/RecipeBar'
 import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import { changeFilm } from './project'
-import { canvasMedia, isFrozen, lacksPicture, madeHere, makeFor, withNotes } from './settingPictures'
+import { isFrozen, lacksPicture, withNotes } from '@picreation/kernel/shared/settingPictures'
+import { canvasMedia, madeHere, makeFor } from './settingPictures'
 import './library.css'
 
 /**

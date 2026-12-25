@@ -8,6 +8,9 @@ import { validateAnswer } from '@picreation/kernel/shared/ask'
 import type { DeviceKind, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
+import { SERVER_RAISE_VERSION } from '../../shared/shell'
+import { serverShell } from '../shell'
+import type { State } from '../store'
 
 const NONE: ReadonlySet<string> = new Set()
 
@@ -15,7 +18,7 @@ const NONE: ReadonlySet<string> = new Set()
  * The questions tab `client` shows, oldest first: those put to it or to any page, less those it has `answered` already,
  * which the kernel takes off the list a moment after the answer arrives.
  */
-export function visibleAsks(asks: readonly PendingAsk[], client: string, answered: ReadonlySet<string> = NONE): PendingAsk[] {
+export function visibleAsks<A extends PendingAsk>(asks: readonly A[], client: string, answered: ReadonlySet<string> = NONE): A[] {
   return asks.filter((a) => (a.client === undefined || a.client === client) && !answered.has(a.id)).sort((a, b) => a.at - b.at)
 }
 
@@ -41,7 +44,7 @@ const KIND_GETS: Record<DeviceKind, string> = {
  * A device asking to join the person's account, as a question: letting it in gives it the account, so 拒绝 comes first
  * and is what a key press without reading gives.
  */
-export const joinAsk = (join: JoinInfo): PendingAsk => ({
+export const joinAsk = (join: JoinInfo): PageAsk => ({
   id: `${JOIN}${join.id}`,
   title: `${join.name} 想加入`,
   message: `一个${KIND_NAMES[join.kind]}用配对码请求登录你的账号。允许后，${KIND_GETS[join.kind]}。`,
@@ -50,17 +53,33 @@ export const joinAsk = (join: JoinInfo): PendingAsk => ({
   decline: '拒绝',
   danger: true,
   origin: { kind: 'login', label: '新设备' },
+  joins: join.kind,
   at: join.at,
   expiresAt: join.expiresAt,
 })
 
-/** The questions waiting on the page: the kernel's, and on a server the joins of the person's account. */
-export const pageAsks = (asks: readonly PendingAsk[], joins: readonly JoinInfo[]): PendingAsk[] => [...asks, ...joins.map(joinAsk)]
+/** A question on the card. */
+export interface PageAsk extends PendingAsk {
+  /** What kind of device asks to join (`joinAsk`). */
+  joins?: DeviceKind
+}
 
-/** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
-export function sendAnswer(ask: PendingAsk, reply: AskReply): Promise<unknown> {
+/**
+ * The questions the card has: the kernel's, and on a server the joins of the person's account. What agents ask has a sheet
+ * of its own (QuestionSheet.tsx).
+ */
+export const pageAsks = ({ asks, joins }: Pick<State, 'asks' | 'joins'>): PageAsk[] => [...asks, ...joins.map(joinAsk)]
+
+/**
+ * Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the
+ * kernel. In the desktop app the system's dialog asks before another desktop app is let in, as that may then do what such
+ * a dialog confirms; false when the person cancels there, and the question waits on.
+ */
+export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
   if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
+  if (reply.action === 'accept' && ask.joins === 'desktop' && serverShell && serverShell.version >= SERVER_RAISE_VERSION)
+    return serverShell.approveJoin(join)
   return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)
 }
 

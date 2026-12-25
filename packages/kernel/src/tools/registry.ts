@@ -3,14 +3,17 @@
  * A tool is a workflow step for a model (look at the canvas, make pictures, start runs), not a wrapper of one command,
  * and says what it does to the project by the same four effects as commands, which the dispatcher holds it to.
  */
-import type { Actor, Effect } from '@picreation/core'
-import type { Cost } from '@picreation/plugin-api'
+import type { Change, Actor, Effect } from '@picreation/core'
+import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { AskVia } from '../ask'
 import type { Session } from '../session'
+import type { KernelParts } from '../parts'
+import type { ActionCall, ActionAnswer } from './general'
 import type { Spend, Spender, SpendRequest } from '../spend'
-import type { AskRequest } from '../shared/ask'
-import { KernelError } from '../shared/rpc'
+import type { AgentMode } from '../shared/agentMode'
+import { KernelError, type CallContext } from '../shared/rpc'
+import type { Act } from './acts'
+import { ASKED_KEYWORD, type Words } from './asked'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
 
 export type Audience = 'builtin' | 'mcp'
@@ -22,10 +25,14 @@ const EFFECTS: readonly Effect[] = ['read', 'edit', 'run', 'destructive']
 /** Who calls a tool, as its caller knows it. */
 export interface CallerContext {
   actor: Actor
+  /** The agent's name, as its person gave it, for 活动; none for the built-in one. */
+  name?: string
   /** The page the caller acts for, which questions go to; any page when left out. */
   client?: string
   /** The agent turn or MCP task the call belongs to; its writes undo as one step. */
   turn?: string
+  /** That turn is none its agent named: what it calls in no task, until it pauses. */
+  loose?: true
   /**
    * The person (`accountOf`) the caller acts for: what it spends weighs on their budget and is put down to them. The
    * owner's when left out, except on a server, whose spend gate refuses a spend that names nobody.
@@ -38,19 +45,29 @@ export interface CallerContext {
    * started, the dispatcher gives the call the task's label.
    */
   turnLabel?: string
-  /** How to ask the person when no page can, such as the MCP client of an agent whose token allows it; none for no way. */
-  via?: AskVia
   signal: AbortSignal
   progress(text: string): void
 }
 
 /** What a tool runs with, once the dispatcher has let the call through. */
-export interface ToolContext extends CallerContext {
+export interface ToolContext extends CallerContext, Pick<CallContext, 'principal' | 'remote'> {
+  /** A loopback connection to the owner's desktop, not a request forwarded by a server. */
+  local?: boolean
+  keptSource?: KernelParts['keptSource']
+  pluginEffect?(id: string): Effect
+  billed?(backend: string): string | undefined
+  deferred?(waits?: ToolResult): ToolResult | undefined
+  /** Only the catalogue tool can have a line dispatched, with a fresh decision and record of its own. */
+  action?(call: ActionCall): Promise<ActionAnswer>
   /** The project that was open when the call began. */
   session: Session
+  /** How far the agent goes by itself by now, for a tool that asks the person itself. */
+  readonly mode: AgentMode
+  /** Whether the call may still change what it does: not once the person set a mode that asks about it, with no yes to it. */
+  stands(): boolean
   /** The caller's handles in that project. */
   handles: Handles
-  /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */
+  /** A single-use bus grant for a destructive command that the dispatcher let through. */
   grant(command: string): string
   /**
    * Starts runs, or does a spend outside them, through the budget gate as the caller, in its turn, weighed against its
@@ -58,8 +75,28 @@ export interface ToolContext extends CallerContext {
    * the call is cancelled, or when the request's own `signal` aborts.
    */
   spend(request: (Omit<SpendRequest, keyof Spender> | Spend) & Pick<Spender, 'signal'>): Promise<{ grant?: string }>
+  /** The shared component `id` when this machine lacks it, so that what needs it installs it first; null when it is there. */
+  missing(id: ComponentId): Promise<{ name: string; bytes?: number } | null>
+  /** Puts to the person, as one question, the calls the agent means to make; see `propose_plan`. */
+  plan(summary: string, lines: readonly PlanLine[]): Promise<ToolResult>
+  /**
+   * Has the person asked again before the agent spends or changes a setting in 自动, whatever they said before, as what
+   * this call answers holds words of `source`, which is neither them nor the app: they may be what it does it for.
+   */
+  outside(source: string): Promise<void>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
+  /** Ends the caller's task, of which it says `summary`; see `finish_task`. */
+  finishTask(summary: string): void
+}
+
+/** A call an agent means to make, with its arguments as the model gave them and why, in its own words. */
+export interface PlanLine {
+  tool: string
+  args: Record<string, unknown>
+  why?: string | undefined
+  /** What it expects a run to cost that cannot be priced yet. */
+  estimate?: Cost | undefined
 }
 
 interface ToolImage {
@@ -72,16 +109,17 @@ interface ToolImage {
 
 export interface ToolResult {
   text: string
+  /** A separate block so a structured reply is still one complete JSON value. */
+  news?: string
   images?: ToolImage[]
+  /** Files of the project to fetch separately, such as a finished film. */
+  links?: { asset: string; name: string; mime: string }[]
   isError?: boolean
   /** What the call spent outside any run, such as a trial request to a provider, for the ledger; never shown to the model. */
   spent?: { cost: Cost[]; estimated: boolean }
 }
 
-/** What a tool asks the person before its call runs; the dispatcher adds who asks and which page answers. */
-export type Confirm = Pick<AskRequest, 'title' | 'details' | 'accept' | 'decline' | 'danger'>
-
-export interface ToolDef<A = unknown> {
+interface ToolBase<A> {
   /** snake_case and stable: models and prompt caches know a tool by it. */
   name: string
   /** What the person reads in questions and receipts, in Chinese. */
@@ -90,7 +128,6 @@ export interface ToolDef<A = unknown> {
   description: string
   effect: Effect
   input: z.ZodType<A>
-  source: 'builtin' | `plugin:${string}`
   /** Who is offered the tool; both when left out. */
   audience?: Audience[]
   /**
@@ -99,17 +136,42 @@ export interface ToolDef<A = unknown> {
    * `admin` is asked about it.
    */
   admin?: boolean
-  /** The most images a result of it may hold; 2 when left out, as more crowd a model's context. */
+  /** The most images a result of it may hold; 8 when left out. */
   maxImages?: number
-  /** The node ids the call acts on, which a destructive call is approved for by the turn's plan or by asking. */
+  /** The node ids the call acts on, which its question and its entry in 活动 name. */
   targets?(args: A, ctx: ToolContext): string[]
+  /** The item inside the first film record that its page should mark while the call is under way. */
+  piece?(args: A, ctx: ToolContext): string | undefined
   /**
-   * The question the person must say yes to before a call that is not a delete runs, or undefined to run without
-   * asking; a delete always asks unless the turn's plan names its targets.
+   * What this call does, each action with what the kernel knows of it here and now, by which the agent's mode has it done
+   * or asked about first. Left out, it does all the tool is for (`does`), whatever its arguments.
    */
-  confirm?(args: A, ctx: ToolContext): Confirm | undefined
+  acts?(args: A, ctx: ToolContext): Act[] | Promise<Act[]>
+  /**
+   * What the call would change now, and the arguments that says nothing of (`rest`), for a question to show as 活动 shows
+   * what was done. A `KernelError` says that it cannot be told: the call itself says why.
+   */
+  would?(args: A, ctx: ToolContext): Promise<{ changes: Change[]; rest: unknown }> | { changes: Change[]; rest: unknown }
+  /** What this call is about, where its cards do not say it: another about the same is asked beside a no to this. */
+  about?(args: A): string
+  /** The names of what its arguments name by an id, such as a model, for the question about the call. */
+  words?(ctx: ToolContext): Words
   run(args: A, ctx: ToolContext): Promise<ToolResult>
 }
+
+/** A tool by who brings it. */
+export type ToolDef<A = unknown> = ToolBase<A> &
+  (
+    | {
+        source: 'builtin'
+        /**
+         * The actions a person has (`shared/catalogue.ts`) that this tool carries out, by their ids; none for one that
+         * does what no action is, such as starting a task. `reach.test.ts` checks those only a person may do.
+         */
+        does: readonly string[]
+      }
+    | { source: `plugin:${string}`; does?: undefined }
+  )
 
 const NAME = /^[a-z][a-z0-9_]{0,63}$/
 
@@ -132,6 +194,7 @@ function shownSchema(input: z.ZodType): JsonSchema {
     override: ({ jsonSchema: schema }) => {
       if (schema.type === 'object' && schema.additionalProperties === undefined) schema.additionalProperties = false
       delete schema[HANDLE_KEYWORD]
+      delete schema[ASKED_KEYWORD]
     },
   })
 }

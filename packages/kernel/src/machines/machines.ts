@@ -16,9 +16,10 @@ import type { PersonPlugin } from '../shared/calls/worker'
 import type { DownloadGroup } from '../shared/models'
 import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
+import type { Spend } from '../spend'
 import type { KeyVault } from '../ssh/keys'
 import { Unreachable } from './client'
-import { Machine, type MachineCaller, type MachineDeps, type MachineRecord } from './machine'
+import { Machine, type Connecting, type MachineDeps, type MachineRecord } from './machine'
 import { transportOf, type SshDeps } from './transport'
 
 /**
@@ -74,6 +75,7 @@ export interface MachinesDeps {
 export class Machines {
   readonly #d: MachinesDeps
   #file: MachinesFile | null = null
+  #loading: Promise<Machine[]> | undefined
   readonly #machines = new Map<string, Machine>()
   #on = false
   #saving: Promise<void> = Promise.resolve()
@@ -111,6 +113,33 @@ export class Machines {
     this.#tell()
   }
 
+  /** An agent enables all machines in one action. No preference, activity entry or connection before the combined price is agreed. */
+  async enable(agent: { spend(request: Spend): Promise<unknown> }, save: () => Promise<void>): Promise<void> {
+    if (this.#d.server || this.#on) return save()
+    const starts = (await this.#load()).map((machine) => ({ machine, ...machine.connection() }))
+    const prices = starts.flatMap(({ price }) => price ?? [])
+    const enable = async () => {
+      if (this.#on || this.#d.enabled()) throw new KernelError('conflict', '远程机器设置已更改，请重试')
+      await save()
+      if (this.#d.enabled() && !this.#on) {
+        this.#on = true
+        for (const { machine, connect } of starts) connect(machine)
+        this.#tell()
+      }
+      // Time is billed as it passes, not when connecting.
+      return []
+    }
+    if (!prices.length) await enable()
+    else
+      await agent.spend({
+        kind: 'spend',
+        title: '启用远程机器',
+        estimate: async () => (await Promise.all(prices.map((price) => price.estimate()))).flat(),
+        parts: prices.flatMap((price) => (price.parts ?? []).map(({ label, cost }) => ({ label: `${price.title} · ${label}`, cost }))),
+        spend: enable,
+      })
+  }
+
   /** Tells pages the machines as they are once the current change is done. */
   #tell(): void {
     if (this.#telling) return
@@ -143,7 +172,13 @@ export class Machines {
   }
 
   /** The machines, once read from their file, which this kernel's id is made in the first time. */
-  async #load(): Promise<Machine[]> {
+  #load(): Promise<Machine[]> {
+    return (this.#loading ??= this.#read().finally(() => {
+      this.#loading = undefined
+    }))
+  }
+
+  async #read(): Promise<Machine[]> {
     const { server } = this.#d
     // Nothing of it is kept: `#file` stays unset, so nothing is saved either.
     if (server && !this.#machines.size)
@@ -310,16 +345,28 @@ export class Machines {
    * model with one place to run keeps it as chosen: a machine that has the same model would otherwise leave it to the
    * person to pick one. A billed machine whose connecting the spend gate refused is added all the same, not connected.
    */
-  async add(machine: NewRecord, id = newMachineId()): Promise<MachineInfo> {
+  async add(machine: NewRecord, id = newMachineId(), approvedConnection?: AbortSignal): Promise<MachineInfo> {
     this.#enabled()
+    approvedConnection?.throwIfAborted()
     if (!this.#machines.size) await this.#d.backends.pinPlaces()
+    approvedConnection?.throwIfAborted()
     const added = this.#machine({ id, ...machine })
     this.#machines.set(added.id, added)
     await this.#save()
-    await added.connect().catch((error: unknown) => {
-      if (!(error instanceof KernelError)) throw error
-      this.#d.log(`machine ${id} was added and not connected: ${messageOf(error)}`)
-    })
+    if (approvedConnection) {
+      if (approvedConnection.aborted) {
+        this.#machines.delete(id)
+        await added.close()
+        await this.#save()
+        this.#tell()
+        approvedConnection.throwIfAborted()
+      }
+      added.start()
+    } else
+      await added.connect().catch((error: unknown) => {
+        if (!(error instanceof KernelError)) throw error
+        this.#d.log(`machine ${id} was added and not connected: ${messageOf(error)}`)
+      })
     return added.info()
   }
 
@@ -349,7 +396,7 @@ export class Machines {
   }
 
   /** Connects to machine `id`, once the spend gate let a billed one connect, asking page `client` if it must. */
-  connect(id: string, by?: MachineCaller): Promise<void> {
+  connect(id: string, by?: Connecting): Promise<void> {
     return this.#get(id).connect(by)
   }
 

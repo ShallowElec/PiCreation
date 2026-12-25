@@ -13,7 +13,7 @@ import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
 import type { ColabPreview, ColabStatus } from '../shared/calls/colab'
 import { shownSettings } from '../shared/recipe'
 import { defaultSettings } from '../shared/prefs'
-import { KernelError } from '../shared/rpc'
+import { KernelError, type CallContext } from '../shared/rpc'
 import { newPictureRecipe } from '../shared/standing'
 import { SpendGate } from '../spend'
 import { colabRoutes } from './colab'
@@ -371,6 +371,52 @@ it('ends the task under way when its GPU is to be released, and answers once it 
   expect([readImage(document.nodes[node])?.results, runs]).toEqual([[], []])
 })
 
+it('keeps an agent’s Colab preview until approval and consumes it only once, at start', async () => {
+  await kernel.colabConfigure('GPU')
+  let waiting = true
+  const ctx: CallContext = {
+    agent: {
+      actor: 'external:studio',
+      grant: () => expect.fail('no document command'),
+      spend: async (request) => {
+        if (waiting) throw new KernelError('refused', 'waiting for the price approval')
+        if (request.kind !== 'spend') throw new Error('not a Colab request')
+        await request.spend()
+        return {}
+      },
+    },
+  }
+  const { id } = (await kernel.dispatch('colabPreview', [node, asset], ctx)) as ColabPreview
+  const generate = () => kernel.dispatch('colabGenerate', [id], ctx)
+  await expect(generate()).rejects.toThrow('waiting for the price approval')
+  expect(execute).not.toHaveBeenCalled()
+  waiting = false
+  execute.mockImplementation(async (_id, input) => input)
+  const done = ended()
+  await generate()
+  await done
+  await expect(generate()).rejects.toMatchObject({ code: 'conflict' })
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('refuses a Colab approval whose preview was replaced while it waited', async () => {
+  await kernel.colabConfigure('GPU')
+  const ctx: CallContext = {
+    agent: {
+      actor: 'external:studio',
+      grant: () => expect.fail('no document command'),
+      spend: async (request) => {
+        await kernel.dispatch('colabPreview', [node, asset], ctx)
+        if (request.kind !== 'spend') throw new Error('not a Colab request')
+        await request.spend()
+        return {}
+      },
+    },
+  }
+  const { id } = (await kernel.dispatch('colabPreview', [node, asset], ctx)) as ColabPreview
+  await expect(kernel.dispatch('colabGenerate', [id], ctx)).rejects.toMatchObject({ code: 'conflict' })
+  expect(execute).not.toHaveBeenCalled()
+})
 it('takes no GPU when the spend gate refuses the task', async () => {
   onCli()
   await kernel.colabConfigure('GPU')

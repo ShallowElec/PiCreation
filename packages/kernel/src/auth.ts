@@ -17,11 +17,25 @@ import type { Actor, Effect } from '@picreation/core'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
-import { tokenRequestSchema, type TokenRequest } from './shared/admin'
+import { type TokenRequest } from './shared/admin'
+import { inPlaceOf, modeSetSchema, type AgentMode, type ModeSet } from './shared/agentMode'
 import { actorOf, ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
+import { costSchema } from './shared/steps'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
 import { AGENT_SCOPES, DEVICE_KINDS } from './shared/gateway'
 import { KernelError } from './shared/rpc'
+import type { ToolContext } from './tools/registry'
+import type { ModelTransfer } from './machines/models'
+
+// These capabilities belong only to in-process tool calls. The page's shared RPC types cannot depend on the spend gate.
+declare module './shared/rpc' {
+  interface CallContext {
+    agent?: Pick<ToolContext, 'actor' | 'spend' | 'grant'>
+    /** A machine install whose own connection was already priced and approved, until its job is stopped. */
+    approvedConnection?: AbortSignal
+    transfer?: ModelTransfer
+  }
+}
 
 /** How often a token's last use is written down at most: a page makes many calls a second. */
 const TOUCH_MS = 60_000
@@ -111,6 +125,7 @@ export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.sta
 /** Who a run or spend a principal starts from a page is by, and whose budget it weighs on (`RunOrigin`). */
 export const originOf = (principal: Principal | undefined): RunOrigin => ({
   actor: actorOf(principal),
+  ...(principal?.acting?.turn === undefined ? {} : { turn: principal.acting.turn }),
   account: accountOf(principal),
   ...(principal?.account === undefined ? {} : { accountName: namedAccount(principal).name }),
 })
@@ -119,8 +134,8 @@ export const originOf = (principal: Principal | undefined): RunOrigin => ({
  * The header a gateway in front of the kernel names the person a request is for in, as JSON
  * `{ device: { id, name, kind }, account: { id, name }, scopes, root, granted?, projectOwner?, serverOwner? }` in ASCII, any other character written as a `\u` escape: a
  * header carries bytes, which Node reads as Latin-1, so a name sent as UTF-8 would arrive garbled. An external agent
- * acting for a person with a token of theirs is `{ agent: { id, name }, account, scopes, root, limits?, expiresAt }`
- * instead. `serve` heeds it only when told to, and only from the launch token's holder, which the gateway calls as.
+ * acting for a person with a token of theirs is `{ agent: { id, name }, account, scopes, root, limits?, mode?, stoppedAt?, lastStop?,
+ * expiresAt }` instead. `serve` heeds it only when told to, and only from the launch token's holder, which the gateway calls as.
  */
 export const PRINCIPAL_HEADER = 'x-picreation-principal'
 /**
@@ -132,7 +147,8 @@ export const REQUEST_HEADER = 'x-picreation-request'
 const folder = z.string().refine((path) => isAbsolute(path), 'not an absolute path')
 const account = z.object({ id: z.string().min(1), name: z.string() })
 const personSchema = z.object({
-  device: z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(DEVICE_KINDS) }),
+  agentTicket: z.uuid().optional(),
+  device: z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(DEVICE_KINDS), shell: z.literal(true).optional() }),
   account,
   scopes: z.array(z.enum(SCOPES)),
   // Required: a person the gateway forgot to give a folder would otherwise be let use any path.
@@ -140,14 +156,19 @@ const personSchema = z.object({
   granted: z.array(folder).optional(),
   projectOwner: z.string().optional(),
   serverOwner: z.literal(true).optional(),
+  shell: z.literal(true).optional(),
 })
 const agentSchema = z.object({
+  agentTicket: z.uuid().optional(),
   agent: z.object({ id: z.string().min(1), name: z.string() }),
   account,
-  // An agent's token reads, changes and runs in its person's own project, and is never handed their things or the machine's.
   scopes: z.array(z.enum(AGENT_SCOPES)),
   root: folder,
-  limits: tokenRequestSchema.shape.limits,
+  // Not held to the schema a token is made by: one made before 客户端确认 was dropped still says it.
+  limits: z.object({ allowance: costSchema.optional() }).optional(),
+  mode: modeSetSchema.optional(),
+  stoppedAt: z.number().optional(),
+  lastStop: z.number().optional(),
   expiresAt: z.number().nullable(),
 })
 const gatewaySchema = z.union([personSchema, agentSchema])
@@ -174,7 +195,7 @@ export function principalFor(header: string, caller: Principal, people: string):
   const parsed = gatewaySchema.safeParse(sent)
   if (!parsed.success) throw new KernelError('invalid', z.prettifyError(parsed.error))
   const named = parsed.data
-  const { account, root } = named
+  const { account, root, agentTicket } = named
   // `owner` is the kernel's own account (`accountOf`): a person named so would get its prefs and vault.
   const plain = basename(account.id) === account.id && account.id !== '.' && account.id !== '..' && account.id !== OWNER
   if (!plain || resolve(root) !== join(resolve(people), account.id))
@@ -187,19 +208,24 @@ export function principalFor(header: string, caller: Principal, people: string):
       name: named.agent.name,
       kind: 'agent',
       scopes: held(named.scopes),
+      ...(agentTicket && { agentTicket }),
       ...(named.limits ? { limits: named.limits } : {}),
+      ...(named.mode ? { mode: named.mode } : {}),
+      ...(named.stoppedAt === undefined ? {} : { stoppedAt: named.stoppedAt }),
+      ...(named.lastStop === undefined ? {} : { lastStop: named.lastStop }),
       account: account.id,
       accountName: account.name,
       root,
       createdAt: Date.now(),
       expiresAt: named.expiresAt,
     }
-  const { device, scopes, granted, projectOwner, serverOwner } = named
+  const { device, scopes, granted, projectOwner, serverOwner, shell } = named
   return {
     id: account.id,
     name: account.name,
     kind: 'person',
     scopes: held(scopes),
+    ...(agentTicket && { agentTicket }),
     account: account.id,
     root,
     ...(granted ? { granted } : {}),
@@ -207,6 +233,7 @@ export function principalFor(header: string, caller: Principal, people: string):
     // Downloading as the server's owner is the machine's to grant, as `admin` is.
     ...(serverOwner && caller.scopes.includes('admin') ? { serverOwner } : {}),
     device,
+    ...(shell ? { shell } : {}),
     createdAt: Date.now(),
     expiresAt: null,
   }
@@ -280,10 +307,14 @@ export class Principals {
     return shown(stored)
   }
 
-  /** Makes a token, for agent configuration `installedIn` if any; keeps its hash, the token itself is in this answer only. */
+  /**
+   * Makes a token, for agent configuration `installedIn` if any, whose agent goes by `mode`; keeps its hash, the token
+   * itself is in this answer only.
+   */
   async create(
     { name, kind, scopes, ttlMs, limits }: TokenRequest,
     installedIn?: string,
+    mode?: AgentMode,
   ): Promise<{ principal: Principal; token: string }> {
     const id = randomBytes(8).toString('hex')
     const secret = randomBytes(32).toString('base64url')
@@ -294,6 +325,7 @@ export class Principals {
       kind,
       scopes: [...new Set(scopes)],
       ...(limits ? { limits } : {}),
+      ...(mode && kind === 'agent' ? { mode: { is: mode } } : {}),
       createdAt: now,
       expiresAt: ttlMs === null ? null : now + ttlMs,
     }
@@ -320,6 +352,16 @@ export class Principals {
       if (other === id || installedIn === undefined) continue
       if (installedIn === file || (other === before && !(await holds(installedIn, other)))) await this.revoke(other)
     }
+  }
+
+  /** A name is not an identity: several clients and hand-made tokens can all be called Codex. */
+  installedAgents(file: string): { id: string; active: boolean }[] {
+    const tokens: { id: string; active: boolean }[] = []
+    const now = Date.now()
+    for (const { id, kind, installedIn, expiresAt } of this.#stored.values()) {
+      if (kind === 'agent' && installedIn === file) tokens.push({ id, active: expiresAt === null || now < expiresAt })
+    }
+    return tokens
   }
 
   /** Makes a code a device redeems for a token with `scopes` that works `ttlMs` from then (null: for good). */
@@ -362,6 +404,39 @@ export class Principals {
     for (const listener of this.#revoked) listener(id)
     await this.#save().catch((error: unknown) => {
       this.#stored.set(id, { ...token, expiresAt: Date.now() })
+      throw error
+    })
+  }
+
+  /** `AgentStandings.setMode`: everyone at a single-user kernel is its one person, whose agents all are. */
+  async setMode(_account: string, id: string, mode: ModeSet | null, keep: boolean): Promise<{ name: string; mode: ModeSet | null }> {
+    const token = this.#agent(id)
+    if (keep && mode) await this.#change(token, { mode: inPlaceOf(mode, token.mode) })
+    return { name: token.name, mode: (keep || !mode ? token.mode : mode) ?? null }
+  }
+
+  /** Has agent token `id` reach all there is for one, keeping its limits, its end and its mode. */
+  async raise(id: string): Promise<void> {
+    await this.#change(this.#agent(id), { scopes: [...AGENT_SCOPES] })
+  }
+
+  /** `AgentStandings.setStopped`. */
+  async setStopped(_account: string, id: string, at: number | null): Promise<void> {
+    await this.#change(this.#agent(id), { stoppedAt: at ?? undefined, ...(at === null ? {} : { lastStop: at }) })
+  }
+
+  #agent(id: string): Stored {
+    const token = this.#stored.get(id)
+    if (token?.kind !== 'agent') throw new KernelError('not-found', '没有这个 Agent')
+    return token
+  }
+
+  /** Has `token` hold `change`, and as before again when that cannot be saved. */
+  async #change(token: Stored, change: Partial<Pick<Stored, 'mode' | 'stoppedAt' | 'lastStop' | 'scopes'>>): Promise<void> {
+    const { mode, stoppedAt, lastStop, scopes } = token
+    Object.assign(token, change)
+    await this.#save().catch((error: unknown) => {
+      Object.assign(token, { mode, stoppedAt, lastStop, scopes })
       throw error
     })
   }

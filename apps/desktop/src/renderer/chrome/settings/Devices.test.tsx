@@ -32,7 +32,13 @@ const stream = vi.hoisted(() => {
 /** The store of a member's page on a server, with no device asking to join yet. */
 const pageStore = () =>
   new Store(
-    { runs: [], asks: [], principal: { scopes: [...ROLES.member] }, server: { name: '机房', role: 'member' } } as unknown as Session,
+    {
+      runs: [],
+      asks: [],
+      questions: [],
+      principal: { scopes: [...ROLES.member] },
+      server: { name: '机房', role: 'member' },
+    } as unknown as Session,
     { state: 'idle' },
   )
 

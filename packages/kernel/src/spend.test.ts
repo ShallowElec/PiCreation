@@ -170,6 +170,43 @@ describe('SpendGate', () => {
     expect({ ordered, asked }).toEqual({ ordered: ['a'], asked: [] })
   })
 
+  it.each<[string, SpendRequest]>([
+    ['Agent 想生成「图a」', agent(['a'])],
+    ['Agent 想生成 2 张图', agent(['a', 'b'])],
+    [
+      'Agent 想生成 5 张图',
+      { ...agent(['a']), planned: [1, 3].map((count) => ({ on: 's', recipe: recipe(count) })) as SpendRequest['planned'] & {} },
+    ],
+    ['Agent 想运行 2 张卡片的编辑步骤', { ...agent(['a', 'b']), kind: 'steps' }],
+  ])('asks whether 「%s」, by all it is of', async (title, request) => {
+    const { session } = project()
+    const { spend, asked } = gate(session, null)
+    await spend.run(request)
+    expect(asked.map((ask) => ask.title)).toEqual([title])
+  })
+
+  const done = { count: 0 }
+  it.each<[string, SpendRequest | OutsideSpend]>([
+    ['a generation', agent(['a'])],
+    ['edit steps', { ...agent(['a']), kind: 'steps' }],
+    ['what a plugin spends', outside('agent:built-in', 1, [], done)],
+  ])('begins nothing of %s stopped while it is priced, nor of one waiting behind it', async (_, request) => {
+    const { session, queued } = project()
+    const priced = Promise.withResolvers<void>()
+    const late = async () => (await priced.promise, { cost: [yuan(1)], unpriced: [] })
+    const { spend } = gate({ ...session, estimate: late }, null)
+    const stop = new AbortController()
+    const { signal } = stop
+    const held = request.kind === 'spend' ? { ...request, estimate: async () => (await late()).cost } : request
+    const runs = [held, held].map((r) => spend.run({ ...r, signal }, allowance(5)))
+    const ended = Promise.allSettled(runs)
+    await Promise.resolve()
+    stop.abort(new Error('stopped'))
+    priced.resolve()
+    expect((await ended).map((r) => r.status)).toEqual(['rejected', 'rejected'])
+    expect({ queued, done: done.count }).toEqual({ queued: [], done: 0 })
+  })
+
   it.each([
     ['a picture not under way', user(['a']), [], [yuan(1)]],
     ['nothing for a picture already queued or running', user(['a', 'b']), ['b'], [yuan(1)]],
@@ -272,7 +309,7 @@ describe('SpendGate', () => {
     const { spend, asked } = gate(session, null, 'accept', agreed)
     await spend.run({ ...request, kind: 'steps' }, allowance(10))
     const row = { label: '这次运行', cost, unpriced: true }
-    const question = { title: `Agent想运行「图${node}」`, message, details: [{ type: 'costs', rows: [row], total: cost }] }
+    const question = { title: `Agent 想运行「图${node}」`, message, details: [{ type: 'costs', rows: [row], total: cost }] }
     expect({ asked: asked.map(({ title, message, details }) => ({ title, message, details })), at: weighed.get(node) }).toEqual({
       asked: message === undefined ? [] : [question],
       at: { cost, unpriced },
@@ -814,6 +851,16 @@ describe('SpendGate', () => {
     const { spend, asked } = gate(session, 2)
     await spend.run(user(['a'], { actor: 'user:tok' }))
     expect([queued, asked]).toEqual([['a'], []])
+  })
+
+  it('does not use up a grant while quoting the pictures it was for', async () => {
+    const { session, queued } = project()
+    const { spend, asked } = gate(session, 0.5)
+    const { grant } = await spend.run({ ...agent([]), planned: [{ on: 'a', recipe: recipe(1) }] })
+    const run = { ...agent(['a']), grant }
+    await spend.quote(run)
+    await spend.run(run)
+    expect([asked.length, queued]).toEqual([1, ['a']])
   })
 
   it('asks again for a run with a grant when it would cost more than was approved', async () => {

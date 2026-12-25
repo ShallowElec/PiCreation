@@ -1,3 +1,6 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference -- plugin tests reach this source without the kernel's tsconfig.
+/// <reference path="./pem.d.ts" />
+
 /**
  * The plugin catalog the repository publishes (`.github/scripts/plugins/pack.mjs`): each plugin's version and its
  * archive pinned by SHA-256, and the block list. It is signed with Ed25519 and checked against the

@@ -1,8 +1,13 @@
 /**
- * For plugins' tests: the kernel's services as a plugin's process gets them, run in the test's own process.
+ * For plugins' tests: the kernel's services as a plugin's process gets them, run in the test's own process; and for the
+ * page's, what the kernel writes of a change and tells of agents' questions.
  * `@picreation/kernel/testing`.
  */
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { emptyDocument } from '@picreation/core'
 import type {
   ClassifierRule,
   GpuDevice,
@@ -14,13 +19,50 @@ import type {
   Supervised,
 } from '@picreation/plugin-api'
 import { type Classified, classifyFile, familyOrder } from './classify'
+import { AgentTokens } from './gateway/agentTokens'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
+import { Handles } from './tools/handles'
 export { readHeader } from './modelHeader'
+export { atMost, changesOf } from './activityChanges'
+export { cardState, keepAnswers } from './questions'
+export { Views } from './views'
+export { pageAction } from './tools/pageActions'
+export { backgroundEntry } from './tools/longWork'
 export { modelOffers } from './plugin-host/offers'
+import { Questions } from './questions'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 
+/** An external caller in an empty project, for page tests that take real hints from the kernel. */
+export const pageCaller = (account?: string) => ({
+  actor: 'external:one' as const,
+  name: 'Codex',
+  ...(account !== undefined && { account }),
+  signal: new AbortController().signal,
+  session: { bus: { document: emptyDocument() } },
+  handles: new Handles(),
+})
+
 const OWNER = { id: 'test', env: [] }
+
+/** The gateway's own token store for a page test, never a real account's. */
+export async function keptAgentTokens(warn: (message: string) => void): Promise<{ tokens: AgentTokens; close(): Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-agent-tokens-'))
+  const tokens = new AgentTokens(join(dir, 'agent-tokens.json'), warn)
+  return {
+    tokens,
+    async close() {
+      await tokens.close()
+      await rm(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+/** What agents asked in a project, as its kernel keeps it, in a folder that is gone once `close` is called. */
+export async function askedQuestions(warn: (message: string) => void): Promise<{ questions: Questions; close(): Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-questions-'))
+  return { questions: await Questions.open(join(dir, 'questions.json'), warn), close: () => rm(dir, { recursive: true, force: true }) }
+}
 
 /**
  * `context.process` as the kernel runs it, with the same checks of what it is given, for a plugin that holds every

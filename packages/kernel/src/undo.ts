@@ -4,10 +4,17 @@
  * that loses work, so the person is asked first. Later writes the undo keeps need no question: they survive, and the
  * result counts them for the page to tell.
  */
-import type { Actor, CommandBus, Conflict, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
+import type { Actor, Beside, Change, CommandBus, Conflict, Edited, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
+import { changesOf } from './activityChanges'
+import { plain } from './plain'
+import type { Session } from './session'
+import type { ActivityChange, ActivityEntry } from './shared/activity'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import type { UndoOutcome } from './shared/calls/document'
+import { documentCalls, type EditedSince, type UndoOutcome } from './shared/calls/document'
+import { parseArgs } from './shared/rpc'
 import { filmName, filmPlace } from './shared/film'
+import { readImage, shownResult } from './shared/image'
+import { stillOf } from './shared/media'
 
 export interface UndoParts {
   /** The open project's bus. It is looked up again after the question, since another project may have opened meanwhile. */
@@ -15,16 +22,20 @@ export interface UndoParts {
   ask(request: AskRequest): Promise<AskAnswer>
   /** On a server's kernel, the account of the person undoing (`Session.stepAccount`), whose steps their undo takes. */
   account?: string
+  /** Approval of an agent's specific undo. Issued only when the bus is about to take the step. */
+  grant?(): string
 }
 
 /**
  * Whose steps the undo and redo of `actor` take, for the person `account`, given only on a server's kernel. There the
- * person's, whoever made them: their own, their agent's turns and the plugin actions they started, the owner's too, so
- * nobody's undo takes back what another person or their agent did. Elsewhere the owner's (`user`, no target) are the
- * newest of anyone's but the other people's at pages, and anyone else's are only their own.
+ * person's: their own and the plugin actions they started, the owner's too. Elsewhere the owner's (`user`, no target)
+ * are those and what nobody else did, and anyone else's are only their own. An agent's are nobody's: they go back by
+ * name (`undoTask`, `undoAsking` with a turn), which is a step of the person's who does it.
  */
-export const undoTarget = (actor: Actor, account: string | undefined): UndoTarget | undefined =>
-  account !== undefined ? { account } : actor === 'user' ? undefined : { actor }
+export function undoTarget(actor: Actor, account: string | undefined): UndoTarget | undefined {
+  if (actor.startsWith('agent:') || actor.startsWith('external:')) return { actor }
+  return account !== undefined ? { account } : actor === 'user' ? undefined : { actor }
+}
 
 const VISIT = 'visit:'
 
@@ -49,16 +60,22 @@ export async function undoAsking(
 ): Promise<UndoOutcome> {
   const bus = parts.bus()
   const target: UndoTarget | undefined = turn !== undefined ? { turn } : undoTarget(actor, parts.account)
-  const undo = (travel: Travel) =>
-    target === undefined
+  const undo = (travel: Travel) => {
+    if (parts.grant) travel.grant = parts.grant()
+    return target === undefined
       ? bus.undo(travel)
       : 'turn' in target
         ? bus.undoTurn(target.turn, travel)
         : 'account' in target
           ? bus.undoByAccount(target.account, travel)
           : bus.undoByActor(target.actor, travel)
+  }
   const meant = step === undefined ? {} : { step }
-  const given: Travel = { actor, ...(baseRev === undefined ? {} : { baseRev }), ...meant }
+  const by = parts.account === undefined ? {} : { account: parts.account }
+  const given: Travel = { actor, ...by, ...(baseRev === undefined ? {} : { baseRev }), ...meant }
+  // The dispatcher has already weighed the exact conflicts and rechecks this revision when issuing the grant.
+  // A second, page-only question would outlive the call and could undo something after the person stopped the agent.
+  if (parts.grant) return undo({ ...given, baseRev: baseRev ?? bus.rev })
   // A page behind the document would be asked about a step it has not seen, and one naming another step about that
   // other; the bus refuses those instead.
   if ((baseRev !== undefined && baseRev !== bus.rev) || (step !== undefined && bus.undoRevOf(target) !== step)) return undo(given)
@@ -82,7 +99,128 @@ export async function undoAsking(
     return { ok: false, code: 'declined', message: `undo of ${preview.label} not agreed (${answer.action})`, rev: now.rev }
   // The person agreed to the step they were shown, not to one in another project or one the document has moved past.
   if (now !== bus) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.rev }
-  return undo({ actor, baseRev: seen, ...meant })
+  return undo({ actor, ...by, baseRev: seen, ...meant })
+}
+
+/** What an agent's task did that is to be taken back: all of it or, with `cards`, what it did to those. */
+export interface TaskUndone {
+  /** The task by the turn it is (`ActivityEntry.turn`). */
+  task: string
+  cards?: string[] | undefined
+  /** The person's answer about what was changed since: what becomes of it, as it was at revision `rev`, that of the question. */
+  edited?: { choice: Edited; rev: number } | undefined
+}
+
+const taskParts = (bus: CommandBus, { task, cards }: TaskUndone) => ({ steps: bus.stepsOf(task), ...(cards ? { nodes: cards } : {}) })
+
+/** The loss to approve for an agent's history line. A normal, field-wise undo leaves later edits alone. */
+export function agentHistory(
+  bus: CommandBus,
+  actor: Actor,
+  id: string,
+  args: unknown,
+): { rev: number; facts: string[]; targets: string[] } {
+  const task = id === 'undoTask' ? parseArgs(documentCalls.undoTask, args)[0] : undefined
+  const target = task ? taskParts(bus, task) : id === 'undoTurn' ? { turn: parseArgs(documentCalls.undoTurn, args)[0] } : { actor }
+  const preview = bus.undoPreview(target, id === 'redo' ? 'redo' : 'undo')
+  const conflicts = (preview?.conflicts ?? []).filter(({ kind }) =>
+    task ? task.edited?.choice === 'replace' && kind !== 'held' : kind === 'removes-edited',
+  )
+  const targets = new Set<string>()
+  const facts = conflicts.map((conflict) => {
+    const edge = conflict.table === 'edges' && bus.document.edges[conflict.id]
+    if (edge) {
+      targets.add(edge.from.node)
+      targets.add(edge.to.node)
+    } else if (conflict.table === 'nodes') targets.add(conflict.id)
+    const action = conflict.kind === 'removes-edited' ? '删除' : '覆盖'
+    return `会${action}之后改过的${plain(named(bus.document, conflict), 100)}`
+  })
+  return { rev: bus.rev, facts, targets: [...targets] }
+}
+
+/**
+ * Undoes as `actor` what an agent's task did in the open project, as one step. Where someone has changed the same since it
+ * changes nothing and says what, for the page to ask in its place; an answer holds only for what the question showed, so
+ * it asks again once any of that was changed after. A card that still shows a picture the task made there shows the one it
+ * had before again; the new one stays among its results. `account` is the person's on a server's kernel, and one who is
+ * `only` that takes back what was done for them alone: anyone there but the project's owner.
+ */
+export function undoTask(
+  session: Pick<Session, 'bus' | 'activity'>,
+  { actor, account, only = false, grant }: { actor: Actor; account?: string; only?: boolean; grant?(): string },
+  { task, cards, edited }: TaskUndone,
+): UndoOutcome | EditedSince {
+  const { bus } = session
+  const parts = taskParts(bus, { task, cards })
+  const runs = (session.activity?.newest(Infinity) ?? []).filter((e) => e.kind === 'run' && e.turn === task).reverse()
+  if (only && [...bus.accountsOf(parts.steps), ...runs.map((run) => run.account)].some((of) => of !== account))
+    return { ok: false, code: 'denied', message: '只能撤销自己和自己的 Agent 做的修改', rev: bus.rev }
+  const met = (bus.undoPreview(parts)?.conflicts ?? []).filter(({ kind }) => kind !== 'held')
+  const edits = editedSince(bus, parts, met, session.activity?.cut ?? ((text) => text))
+  const isAnswered = edited && !met.some(({ table, id }) => bus.writerBut('system', table, id, edited.rev) !== undefined)
+  if (edits.length && !isAnswered) return { ok: false, code: 'edited', message: 'someone has changed the same since', edits, rev: bus.rev }
+  const [run] = runs
+  const beside: Beside | undefined = run && {
+    ...{ actor: run.actor, turn: task, label: run.task ? `${run.name ?? 'Agent'}：${run.task}` : run.title },
+    ...(account === undefined || run.account === undefined ? {} : { account: run.account }),
+    changes: (doc) => picturesBack(doc, runs, cards),
+  }
+  return bus.undoParts(
+    parts,
+    { actor, ...(account === undefined ? {} : { account }), ...(grant && { grant: grant() }) },
+    edited?.choice,
+    beside,
+  )
+}
+
+/** What has the cards show the pictures they had before `runs`, oldest first, where they show what those made and still have the others. */
+function picturesBack(doc: ProjectDocument, runs: readonly ActivityEntry[], cards: readonly string[] | undefined): Change[] {
+  const made = Map.groupBy(
+    runs.flatMap(({ changes = [] }) => changes.filter(({ field, node }) => field === 'picture' && (!cards || cards.includes(node ?? '')))),
+    ({ node }) => node ?? '',
+  )
+  return [...made].flatMap(([id, pictures]): Change[] => {
+    const [was, is] = [pictures[0]?.before, pictures.at(-1)?.after]
+    const node = doc.nodes[id]
+    const p = readImage(node)
+    const shown = p && shownResult(p)
+    if (!node || !shown || !was || !is || !('asset' in was) || !('asset' in is) || stillOf(shown) !== is.asset) return []
+    const current = p.results.findIndex((result) => stillOf(result) === was.asset)
+    return current < 0 ? [] : [{ table: 'nodes', id, before: node, after: { ...node, params: { ...node.params, current } } }]
+  })
+}
+
+/**
+ * The fields the steps in `parts` changed that hold something else since, from what the steps left there to what is there
+ * now, and as `card` each card the undo would delete that someone has edited.
+ */
+function editedSince(
+  bus: CommandBus,
+  parts: Parameters<CommandBus['partsChanges']>[0],
+  met: readonly Conflict[],
+  cut: (text: string) => string,
+): ActivityChange[] {
+  const { document } = bus
+  const changes = bus.partsChanges(parts)
+  const edits = met.flatMap(({ table, id, kind }): ActivityChange[] => {
+    const now = document[table][id]
+    if (!now) return []
+    const line = 'from' in now ? now : undefined
+    if (kind === 'removes-edited') {
+      // A line someone drew to a card the undo deletes: it is that card they would miss.
+      const made = line && [line.from.node, line.to.node].find((end) => changes.some((c) => c.id === end && !c.before))
+      return [{ node: made ?? line?.to.node ?? id, field: 'card' }]
+    }
+    const own = changes.filter((c) => c.table === table && c.id === id)
+    const [first, last] = [own[0]?.before, own.at(-1)?.after]
+    if (!first || !last) return []
+    const fields = (before: Change['before'], after: Change['after']) =>
+      changesOf([{ table, id, before, after } as Change], document, cut).changes ?? []
+    const mine = new Set(fields(first, last).map(({ field }) => field))
+    return fields(last, now).filter(({ field }) => mine.has(field))
+  })
+  return [...new Map(edits.map((edit) => [`${edit.node} ${edit.field}`, edit])).values()]
 }
 
 /**

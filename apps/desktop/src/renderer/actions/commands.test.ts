@@ -34,7 +34,8 @@ import {
   setSteps,
   tidy,
   undo,
-  undoTurn,
+  undoTask,
+  UNDO_MS,
 } from './commands'
 import type { Arriving } from './incoming'
 import { createText } from './text'
@@ -753,7 +754,7 @@ it.each<[string, State['workspace'], string[], Opened]>([
 
 it.each([
   ['撤销', 'undo', undo],
-  ['撤销', 'undoTurn', (store: Store) => undoTurn(store, 't1')],
+  ['撤销', 'undoTask', (store: Store) => undoTask(store, { task: 't1' })],
   ['重做', 'redo', redo],
 ] as const)('%s waits for what is still being saved, and %s takes no older step for what cannot be', async (name, call, travel) => {
   const sent = vi.spyOn(api, call).mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 1 })
@@ -824,4 +825,106 @@ it.each<[string, Partial<Arriving>, number, Added[]?]>([
   expect(undoing).toHaveBeenCalledTimes(undoes)
   store.set({ arriving: [], added: [] })
   await pressed
+})
+
+it.each([
+  [
+    'names the cards it kept beside what it took back',
+    { ok: true as const, rev: 1, result: { label: '换成夜景', kept: 0, nodes: [], held: ['p'] } },
+    ['已撤销「换成夜景」，保留了 1 张新图', UNDO_MS, { label: '删除', run: expect.any(Function) as () => void }],
+  ],
+  [
+    'says why nothing went back where all it made is kept',
+    { ok: false as const, code: 'conflict' as const, message: '', rev: 1, label: '换成夜景', held: ['p'] },
+    ['没有撤销「换成夜景」：卡片有生成的图片或正在生成，已保留'],
+  ],
+])('撤销 of an agent’s step %s', async (_, outcome, said) => {
+  vi.spyOn(api, 'undoTask').mockResolvedValue(outcome)
+  await undoTask(withResults('a'), { task: 't1' })
+  expect(vi.mocked(toast).mock.lastCall).toEqual(said)
+})
+
+it.each([
+  ['deletes them as one step', 'd', [{ command: 'node.delete', args: { ids: ['p'] } }]],
+  ['does nothing in another project', 'e', []],
+])('删除 beside the new pictures that 全部撤销 kept %s', async (_, documentId, sent) => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p'] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: null })
+  execute.mockClear()
+  const store = withResults('a')
+  store.set({ documentId: 'd' })
+  await undoTask(store, { task: 't1', all: true })
+  const action = vi.mocked(toast).mock.lastCall?.[2]
+  store.set({ documentId })
+  action?.run()
+  expect(execute.mock.calls.map(([request]) => request)).toEqual(sent)
+})
+
+it('删除 beside the kept new pictures deletes those that are left where one is gone since', async () => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p', 'q'] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: null })
+  execute.mockClear()
+  const store = cardsPage()
+  await undoTask(store, { task: 't1', all: true })
+  const { doc } = store.state
+  store.set({ doc: { ...doc, nodes: { q: doc.nodes['q']! } } })
+  vi.mocked(toast).mock.lastCall?.[2]?.run()
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([{ command: 'node.delete', args: { ids: ['q'] } }])
+})
+
+it.each([
+  [['p', 'q'], { ids: ['q'], unsure: false, mine: true }, '已删除 2 张，含你改过的 1 张'],
+  [['p', 'q'], { ids: ['p', 'q'], unsure: false, mine: false }, '已删除 2 张，含之后改过的 2 张'],
+  [['p', 'q'], { ids: ['q'], unsure: true, mine: true }, '已删除 2 张，含你改过的卡片'],
+  [['p', 'q'], { ids: [], unsure: true, mine: false }, '已删除 2 张，含之后改过的卡片'],
+  [['p', 'q'], { ids: [], unsure: false, mine: true }, '已删除 2 张'],
+  [['p'], { ids: ['p'], unsure: false, mine: true }, '已删除「图」，含你之后的修改'],
+])('the notice of a deletion of %j says what of them was edited: %j', async (ids, edited, said) => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  await removeCards(cardsPage(), ids, edited)
+  expect(vi.mocked(toast).mock.lastCall).toMatchObject([said, UNDO_MS, { label: '撤销' }])
+})
+
+it('撤销 says of a card kept while its picture is being made only that', async () => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p'] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  const store = withResults('a')
+  store.set({ runs: new Map([['p', { node: 'p', state: 'running' } as never]]) })
+  await undoTask(store, { task: 't1' })
+  expect(vi.mocked(toast).mock.lastCall).toEqual(['已撤销「换成夜景」，1 张卡片正在生成，已保留'])
+})
+
+it('撤销 of one card says it was of that card, not of the whole task', async () => {
+  const result = { label: '把三张改成雪天', kept: 1, nodes: [] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  await undoTask(withResults('a'), { task: 't1', cards: ['p'] })
+  expect(vi.mocked(toast).mock.lastCall).toEqual(['已撤销对「图」的修改，之后改过的 1 处保留'])
+})
+
+const keptAll = { ok: false as const, code: 'conflict' as const, message: '', rev: 1, label: '换成夜景' }
+it.each([
+  ['goes back', { ok: true as const, rev: 1, result: { label: '换成夜景', kept: 1, nodes: [] } }, 1],
+  ['has nothing else to go back', keptAll, 1],
+  ['was refused', { ...keptAll, code: 'denied' as const }, 0],
+  ['came after another change', { ...keptAll, code: 'stale' as const }, 0],
+  ['has no answer', new Error('offline'), 0],
+])('remembers that the person kept later changes to a card where the undo %s: %#', async (_, outcome, kept) => {
+  vi.spyOn(api, 'undoTask').mockImplementation(async () => {
+    if (outcome instanceof Error) throw outcome
+    return outcome
+  })
+  const store = withResults('a')
+  await undoTask(store, { task: 't1', cards: ['p'], edited: { choice: 'keep', rev: 1 } })
+  expect(store.state.keptCards.size).toBe(kept)
+})
+
+it('undo of 撤销 of an agent’s task says that it brought that back, with what was kept of it no longer told', async () => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], restored: true }
+  vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, rev: 1, result })
+  const store = withResults('a')
+  store.set({ keptCards: new Map([['t1', ['p']]]) })
+  await undo(store)
+  expect([vi.mocked(toast).mock.lastCall, store.state.keptCards.size]).toEqual([['已恢复「换成夜景」'], 0])
 })

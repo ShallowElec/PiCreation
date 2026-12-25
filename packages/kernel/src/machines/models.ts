@@ -48,6 +48,19 @@ interface SiteLogin {
   headers: Record<string, string>
 }
 
+/** Approval of one transfer, not a standing grant to send credentials for later downloads. */
+export interface ModelTransfer {
+  model: string
+  signal: AbortSignal
+  connect(machine: Machine): void
+}
+
+function reach(machine: Machine, model: string, transfer?: ModelTransfer) {
+  const timeout = AbortSignal.timeout(CONNECT_MS)
+  if (!transfer) return machine.reach(timeout)
+  if (model !== transfer.model) throw new KernelError('conflict', '模型已更改，请重试')
+  return machine.reach(AbortSignal.any([timeout, transfer.signal]), transfer.connect)
+}
 export interface MachineModelsDeps {
   /** The machine `id`, refused while machines are off or when there is none. */
   machine(id: string): Machine
@@ -92,7 +105,7 @@ export class MachineModels {
    * the download's id; null when the machine holds the model already. It is `account`'s, whose page asked and whom a
    * question on the way goes to.
    */
-  async download(machine: string, id: string, account: Account): Promise<string | null> {
+  async download(machine: string, id: string, account: Account, transfer?: ModelTransfer): Promise<string | null> {
     const on = this.#d.machine(machine)
     const model = this.#model(id)
     if (model.machines?.[machine]?.present) return null
@@ -102,9 +115,11 @@ export class MachineModels {
         'refused',
         model.format === 'folder' ? '模型文件夹不能下载到远程机器' : `「${model.card.name}」没有记下下载地址，请从这台电脑上传`,
       )
-    const worker = await on.reach(AbortSignal.timeout(CONNECT_MS))
+    const worker = await reach(on, id, transfer)
     await this.#fits(on, model)
-    const headers = await this.#login(on, model, url, account.id)
+    transfer?.signal.throwIfAborted()
+    const headers = await this.#login(on, model, url, account.id, transfer)
+    transfer?.signal.throwIfAborted()
     const { site, page, siteId, ref, version } = model.source
     const request: DownloadRequest = {
       urls: [url],
@@ -132,7 +147,7 @@ export class MachineModels {
    * upload's id, which the downloads list shows it by. Null when the machine holds the model already. The question
    * goes to `account`, whose page asked.
    */
-  async upload(machine: string, id: string, account: string): Promise<string | null> {
+  async upload(machine: string, id: string, account: string, transfer?: ModelTransfer): Promise<string | null> {
     const on = this.#d.machine(machine)
     const model = this.#model(id)
     if (model.machines?.[machine]?.present) return null
@@ -140,21 +155,24 @@ export class MachineModels {
     if (model.format === 'folder') throw new KernelError('refused', '模型文件夹不能上传到远程机器')
     if (model.path === undefined || model.sha256 === undefined)
       throw new KernelError('refused', `这台电脑上没有「${model.card.name}」的文件，或校验值还在计算`)
-    await on.reach(AbortSignal.timeout(CONNECT_MS))
+    await reach(on, id, transfer)
     // Asked again while it goes, it is the same upload, not a second one beside it.
     const running = on.uploading(model.sha256)
     if (running !== undefined) return running
     await this.#fits(on, model)
-    const speed = on.uploadSpeed
-    const answer = await this.#d.ask({
-      title: `把「${model.card.name}」上传到 ${on.name}？`,
-      message: `${sizeText(model.size)}，${speed ? `预计 ${timeText(model.size / speed)}` : '预计用时未知'}。`,
-      accept: '上传',
-      origin: { kind: 'machine', label: on.name },
-      scope: 'admin',
-      account,
-    })
-    if (answer.action !== 'accept') throw new KernelError('refused', '没有上传')
+    if (transfer) transfer.signal.throwIfAborted()
+    else {
+      const speed = on.uploadSpeed
+      const answer = await this.#d.ask({
+        title: `把「${model.card.name}」上传到 ${on.name}？`,
+        message: `${sizeText(model.size)}，${speed ? `预计 ${timeText(model.size / speed)}` : '预计用时未知'}。`,
+        accept: '上传',
+        origin: { kind: 'machine', label: on.name },
+        scope: 'admin',
+        account,
+      })
+      if (answer.action !== 'accept') throw new KernelError('refused', '没有上传')
+    }
     const { sha256, path, size, kind, card } = model
     const file = fileOf(model, this.#d.dir())
     return on.upload({ sha256, file: path, size, name: card.name, kind }, (worker) =>
@@ -177,12 +195,19 @@ export class MachineModels {
    * The headers model `model`'s site signs a download of `url` in with, when the person agrees to send them to the
    * machine, or agreed before; none when they said no, which the download then goes without, failing as it would.
    */
-  async #login(on: Machine, model: LibraryEntry, url: string, account: string): Promise<Record<string, string> | undefined> {
+  async #login(
+    on: Machine,
+    model: LibraryEntry,
+    url: string,
+    account: string,
+    transfer?: ModelTransfer,
+  ): Promise<Record<string, string> | undefined> {
     const site = model.source.siteId
     const login = site === undefined ? null : await this.#d.login(site, url, account)
     if (site === undefined || !login) return undefined
     const agreed = on.login(site)
     if (agreed !== undefined) return agreed ? login.headers : undefined
+    if (transfer) return login.headers
     const answer = await this.#d.ask({
       title: `把 ${login.site} 的登录凭据发给 ${on.name}？`,
       message: `远程机器下载需要登录的模型时要用它。不发就不登录下载，这类模型会下载失败。这台机器会记住这次的选择。`,

@@ -91,8 +91,9 @@ export function AskCard({
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   useSyncExternalStore(hear, () => claimed)
   const mine = only ?? ((a: PendingAsk) => ![...claims].some((claim) => claim(a)))
-  const shown = visibleAsks(pageAsks(asks, joins), client, answered).filter(mine)
-  const ask = shown[0]
+  const shown = visibleAsks(pageAsks({ asks, joins }), client, answered).filter(mine)
+  const first = useStore(store, (s) => s.askFirst)
+  const ask = shown.find((a) => a.id === first?.id) ?? shown[0]
   // The question last shown stays while the card folds away, after it left the list.
   const [held, setHeld] = useState<PendingAsk | null>(null)
   if (ask && ask.id !== held?.id) setHeld(ask)
@@ -105,7 +106,7 @@ export function AskCard({
     const node = subject ? store.state.doc.nodes[subject] : undefined
     const p = readImage(node)
     if (subject && node && p) navigation?.goTo(nodeRect(node, p), { pulse: subject })
-  }, [subject, store, navigation])
+  }, [subject, store, navigation, first])
   useEffect(() => {
     if (!showing || !onShown) return
     onShown(true)
@@ -119,17 +120,24 @@ export function AskCard({
       waiting={shown.length}
       inline={only !== undefined}
       closing={!ask}
-      onAnswered={(id) => setAnswered((a) => new Set(a).add(id))}
+      sought={first?.id === current.id ? first : null}
+      onAnswered={() => setAnswered((a) => new Set([...a, current.id]))}
       onGone={gone}
     />
   )
 }
+
+const focusSafe = (card: HTMLElement | null, danger = false) =>
+  card
+    ?.querySelector<HTMLElement>(danger ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]')
+    ?.focus({ preventScroll: true })
 
 function Card({
   ask,
   waiting,
   inline,
   closing,
+  sought,
   onAnswered,
   onGone,
 }: {
@@ -139,7 +147,9 @@ function Card({
   /** Asked in a page, which it neither unfolds from the star into nor folds back. */
   inline: boolean
   closing: boolean
-  onAnswered(id: string): void
+  /** The person asked to see it just now, so the keys come to it. */
+  sought: object | null
+  onAnswered(): void
   onGone(): void
 }) {
   const card = useRef<HTMLDivElement>(null)
@@ -171,12 +181,15 @@ function Card({
     // field. Someone typing elsewhere keeps their field, or the rest of what they type, and its Enter, would answer.
     const before = document.activeElement
     if (isTyping(before)) return
-    const first = ask.danger ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]'
-    el.querySelector<HTMLElement>(first)?.focus({ preventScroll: true })
+    focusSafe(el, ask.danger)
     return () => {
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
     }
   }, [ask.danger, inline])
+
+  useEffect(() => {
+    if (sought) focusSafe(card.current, ask.danger)
+  }, [sought, ask.danger])
 
   useLayoutEffect(() => {
     if (!closing) return
@@ -204,12 +217,12 @@ function Card({
     }
     setSending(true)
     sendAnswer(ask, reply).then(
-      () => onAnswered(ask.id),
+      (sent) => (sent === false ? setSending(false) : onAnswered()),
       (e: unknown) => {
         setSending(false)
         if (e instanceof KernelError && e.code === 'invalid') setError(e.message)
         // It ended meanwhile, answered in another window or out of time; the list drops it in a moment anyway.
-        else if (e instanceof KernelError && e.code === 'not-found') onAnswered(ask.id)
+        else if (e instanceof KernelError && e.code === 'not-found') onAnswered()
         else failed(e)
       },
     )
@@ -282,7 +295,8 @@ function Card({
               className={`pill${b.choice === safe ? ' primary' : ''}${ask.danger && b.choice === 'accept' ? ' danger' : ''}`}
               data-choice={b.choice}
               disabled={sending}
-              onClick={() => answer(b.choice)}
+              // The second press of a double click would answer what the first brought up, unread.
+              onClick={({ detail }) => detail > 1 || answer(b.choice)}
             >
               {b.label}
               {b.key && <kbd aria-hidden="true">{b.key}</kbd>}

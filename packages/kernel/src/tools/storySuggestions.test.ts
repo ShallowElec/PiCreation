@@ -15,7 +15,7 @@ import { defaultRecipe, IMAGE, type Offering } from '../shared/image'
 import type { StoryDraft } from '../shared/story'
 import type { ClientView } from '../shared/view'
 import { Views } from '../views'
-import { Dispatcher, Plans } from './dispatcher'
+import { Dispatcher } from './dispatcher'
 import { ToolRegistry } from './registry'
 import { registerStoryTools } from './storySuggestions'
 
@@ -128,12 +128,12 @@ beforeEach(async () => {
   registry = new ToolRegistry()
   registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => catalog })
   dispatcher = new Dispatcher({
+    missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants: new Grants(),
-    plans: new Plans(),
-    spend: { run: unused },
-    ask: unused,
+    spend: { run: unused, quote: unused },
     error: unused,
     newId: unused,
   })
@@ -252,7 +252,7 @@ describe('story MCP tools', () => {
   })
 
   it('returns complete JSON for a large selected shot and refuses to mix revisions across pages', async () => {
-    const action = 'The "lantern" goes out.\n'.repeat(600)
+    const action = 'The "lantern" goes out.\n'.repeat(2000)
     saveStory({ ...live, shots: [{ ...live.shots[0]!, action }] })
     const selected = { episodeId: 'episode-1', scene: live.title, anchor: range }
     const first = JSON.parse((await call('read_story', selected)).text)

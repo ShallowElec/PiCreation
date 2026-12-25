@@ -38,7 +38,7 @@ it.each([
   ['says no to the question', false, [[ASK, { action: 'decline' }]]],
   ['leaves the question waiting while a menu is open over it, which Escape closes instead', true, []],
 ])('Escape %s', async (_, menu, answers) => {
-  const store = new Store({ runs: [], asks: [ASK], preferences: {} } as unknown as Session, { state: 'idle' })
+  const store = new Store({ runs: [], asks: [ASK], questions: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const page = mount(<AskCard store={store} />)
   // A menu opens as the question waits, as the window's top layer holds one.
   const release = menu ? holdModal('menu', { above: true, covers: false }) : () => undefined
@@ -47,4 +47,13 @@ it.each([
   })
   release()
   expect(vi.mocked(sendAnswer).mock.calls).toEqual(answers)
+})
+
+it('keeps a question whose answer the person cancelled in the system’s dialog', async () => {
+  vi.mocked(sendAnswer).mockReset().mockResolvedValueOnce(false).mockResolvedValue(undefined)
+  const store = new Store({ runs: [], asks: [ASK], questions: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const page = mount(<AskCard store={store} />)
+  await page.click('删除↵')
+  await page.click('删除↵')
+  expect(sendAnswer).toHaveBeenCalledTimes(2)
 })

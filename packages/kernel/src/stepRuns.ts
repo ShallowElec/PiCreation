@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { copyFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { equal } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import type { Cost, Made, Output as MadeFile } from '@picreation/plugin-api'
 import { referencedAssets } from './assetUsage'
 import { OWNER } from './auth'
@@ -79,7 +79,12 @@ const agreed = (steps: Step[], { tasks, shown = {} }: RunPlaces): NonNullable<St
   )
 
 /** What a step's check says it costs. */
-const planOf = ({ costs, unpriced = [], hourly = [] }: StepCheck): Estimate => ({ cost: costs, unpriced, hourly })
+const planOf = ({ costs, unpriced = [], hourly = [], shown }: StepCheck): Estimate => ({
+  cost: costs,
+  unpriced,
+  hourly,
+  goes: Object.values(placesShown(shown)).map((place) => place.backend),
+})
 
 /** Where the step of `check`, made as a run of it starts, goes in a run that goes to `places`. */
 const placesOf = ({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces =>
@@ -227,24 +232,30 @@ export class StepRuns {
     if (!this.#o.runs.has(node)) this.#o.costs.paid.unfollowed(id)
   }
 
-  estimate(node: string, account: string | undefined, how?: StepsRun, shown?: ShownPlaces): Promise<Told> {
+  estimate(
+    node: string,
+    account: string | undefined,
+    how: StepsRun | undefined,
+    shown: ShownPlaces | undefined,
+    document: ProjectDocument,
+  ): Promise<Told> {
     // Read before the check is awaited, in one step with what the gate reads: each cost is in one place at any moment.
     const due = how ? undefined : this.#toMake.get(node)
-    const steps = due ? [...due.keys()] : this.#stepsOf(node, (links) => stepsToRun(links, how))
+    const steps = due ? [...due.keys()] : this.#stepsOf(node, (links) => stepsToRun(links, how), document)
     // The one under way has what it ordered to pay, though the person deleted it meanwhile.
     const making = this.#bought.get(node)?.step ?? []
-    const left = new Map(steps.concat(making).map((step) => [step, this.#leftOf(node, step, account)]))
-    return this.#stepsCost(node, account, shown, left)
+    const left = new Map(steps.concat(making).map((step) => [step, this.#leftOf(node, step, account, document)]))
+    return this.#stepsCost(node, account, shown, left, document)
   }
 
-  afterGeneration(node: string, account: string | undefined, shown: ShownPlaces | undefined): Promise<Told> {
-    const on = this.#stepsOf(node, (links) => links.filter((l) => l.step.on))
-    return this.#stepsCost(node, account, shown, new Map(on.map((step) => [step, (plan) => plan])), true)
+  afterGeneration(node: string, account: string | undefined, shown: ShownPlaces | undefined, document: ProjectDocument): Promise<Told> {
+    const on = this.#stepsOf(node, (links) => links.filter((l) => l.step.on), document)
+    return this.#stepsCost(node, account, shown, new Map(on.map((step) => [step, (plan) => plan])), document, true)
   }
 
   /** The steps of picture `node` that `which` picks, by their ids. */
-  #stepsOf(node: string, which: (links: Link[]) => Link[]): string[] {
-    const p = readImage(this.#o.edits.bus.document.nodes[node])
+  #stepsOf(node: string, which: (links: Link[]) => Link[], document = this.#o.edits.bus.document): string[] {
+    const p = readImage(document.nodes[node])
     return p ? which(stepChain(p)).map((l) => l.step.id) : []
   }
 
@@ -253,10 +264,10 @@ export class StepRuns {
    * lost is taken off that, or off what its engine calls came to where that is more, as they may be past its plan. What
    * it waits for at its platform is left in any case, as the calls of a run that was not weighed are not known.
    */
-  #leftOf(node: string, step: string, account: string | undefined): (plan: Estimate) => Estimate {
+  #leftOf(node: string, step: string, account: string | undefined, document: ProjectDocument): (plan: Estimate) => Estimate {
     const bought = this.#bought.get(node)
     const { charged, calls } = bought?.step === step ? bought : { charged: [], calls: NOTHING }
-    const paid = together([{ cost: charged, unpriced: [] }, this.#ordered(node, [step], account, bought?.taken)])
+    const paid = together([{ cost: charged, unpriced: [] }, this.#ordered(node, [step], account, bought?.taken, document)])
     const waits = this.#o.costs.onOrder(node, step)
     return (plan) => {
       const { past: left } = beyond(paid, together([plan, beyond(plan, calls).past]))
@@ -269,12 +280,13 @@ export class StepRuns {
    * in place of ordering it again (`#payStep`), whether its price is known or not. Of the requests the run has `taken`,
    * what those cost that ended without an answer: they count as open (`openCosts`), and the step may go on without them.
    */
-  #ordered(node: string, steps: string[], account = OWNER, taken?: ReadonlySet<string>): Estimate {
+  #ordered(node: string, steps: string[], account = OWNER, taken?: ReadonlySet<string>, document = this.#o.edits.bus.document): Estimate {
     const before = this.#o.costs.paid.all().filter((r) => {
       const { of, status } = r
-      if (r.node !== node || ownerOf(r) !== account || of?.kind !== 'step' || !steps.includes(of.step) || !this.asksStill(r)) return false
+      if (r.node !== node || ownerOf(r) !== account || of?.kind !== 'step' || !steps.includes(of.step) || !this.asksStill(r, document))
+        return false
       if (taken?.has(r.id)) return !r.charged && (status === 'lost' || status === 'unknown')
-      return (status === 'made' && !this.isUsed(r)) || status === 'lost'
+      return (status === 'made' && !this.isUsed(r, document)) || status === 'lost'
     })
     return {
       cost: before.flatMap(({ status, made, cost }) => (status === 'made' ? made?.cost : cost) ?? []),
@@ -293,12 +305,13 @@ export class StepRuns {
     account: string | undefined,
     shown: ShownPlaces | undefined,
     left: ReadonlyMap<string, (plan: Estimate) => Estimate>,
+    document: ProjectDocument,
     anew?: true,
   ): Promise<Told> {
     // Most pictures have no steps, and a check of none still reads the picture.
     if (!left.size) return { ...NOTHING, untold: false }
     const plans = new Map(this.#toMake.get(node))
-    const all = await this.check(node, account, { shown, anew }).catch(() => undefined)
+    const all = await this.check(node, account, { shown, anew }, document).catch(() => undefined)
     const checks = (all ?? []).filter((c) => left.has(c.id))
     const stop = checks.findIndex((c) => c.blocker)
     const may = stop < 0 ? checks : checks.slice(0, stop)
@@ -327,8 +340,9 @@ export class StepRuns {
     node: string,
     account: string | undefined,
     { tool, shown: told, anew }: { tool?: Tool | undefined; shown?: ShownPlaces | undefined; anew?: true | undefined } = {},
+    document = this.#o.edits.bus.document,
   ): Promise<StepCheck[]> {
-    const p = readImage(this.#o.edits.bus.document.nodes[node])
+    const p = readImage(document.nodes[node])
     if (!p) return []
     const base = currentResult(p)
     let steps = stepsOf(p)
@@ -345,7 +359,7 @@ export class StepRuns {
       }),
     )
     const checks = await this.#o.backends.steps.check({
-      ...this.#stepJob(node, p, (anew && pictureToCome(p)) ?? (base ? stepInput(base) : null), steps),
+      ...this.#stepJob(node, p, (anew && pictureToCome(p)) ?? (base ? stepInput(base) : null), steps, document),
       made,
       ...(account === undefined ? {} : { account }),
       ...(told ? { named: agreed(steps, { tasks: {}, shown: told }) } : {}),
@@ -358,8 +372,8 @@ export class StepRuns {
    * Whether what `request` of an edit step made is among the step's results, which were stored after it came. It is kept
    * until they are on disk, and the step can run once more meanwhile, for others.
    */
-  isUsed({ at, of, node = '' }: PaidRequest): boolean {
-    const outputs = readImage(this.#o.edits.bus.document.nodes[node])?.outputs
+  isUsed({ at, of, node = '' }: PaidRequest, document = this.#o.edits.bus.document): boolean {
+    const outputs = readImage(document.nodes[node])?.outputs
     return of?.kind === 'step' && resultsOf(outputs?.[of.step]).some((r) => (r.made.at ?? 0) >= at)
   }
 
@@ -367,16 +381,16 @@ export class StepRuns {
    * Whether the edit step `request` was sent for would run next, reading and drawing with what it did then (`StepFrom`).
    * One that is current by now would too: it may have been run for more results, and what the request makes is one.
    */
-  asksStill({ of, node, request }: PaidRequest): boolean {
+  asksStill({ of, node, request }: PaidRequest, document = this.#o.edits.bus.document): boolean {
     const { edits, backends } = this.#o
-    const p = node === undefined ? null : readImage(edits.bus.document.nodes[node])
+    const p = node === undefined ? null : readImage(document.nodes[node])
     if (node === undefined || !p || of?.kind !== 'step') return false
     const { input, call, recipe } = of.from
     const link = this.#nextAs(p, of.step, input, call)
     if (!link) return false
     const current: CurrentIds = (kind, id) => backends.current(kind, id)
     if (!recipe || !p.recipe) return !recipe && !p.recipe
-    const now = runRecipe(edits.bus.document, node, p.recipe)
+    const now = runRecipe(document, node, p.recipe)
     const [before, after] = [renamedRecipe({ ...now, ...recipe }, current), renamedRecipe(now, current)]
     if (!request) return equal(before, after)
     const { kind } = link.step
@@ -509,8 +523,14 @@ export class StepRuns {
    * What edit `steps` of picture `node`, `p`, read, first `input`, and draw with: its recipe as it runs, its prompt
    * joined with the words of a text that feeds it; an imported picture's, the recipe a new one would get.
    */
-  #stepJob<I extends StepJob['input']>(node: string, p: ImageParams, input: I, steps: Step[]): StepJob & { input: I } {
-    const recipe = p.recipe && runRecipe(this.#o.edits.bus.document, node, p.recipe)
+  #stepJob<I extends StepJob['input']>(
+    node: string,
+    p: ImageParams,
+    input: I,
+    steps: Step[],
+    document = this.#o.edits.bus.document,
+  ): StepJob & { input: I } {
+    const recipe = p.recipe && runRecipe(document, node, p.recipe)
     return { node, input, steps, description: recipe?.prompt ?? '', recipe: recipe ?? this.#o.backends.newRecipe() }
   }
 
@@ -709,7 +729,7 @@ export class StepRuns {
             const now = readImage(edits.bus.document.nodes[node])
             if (signal.aborted || edits.closed || !now) throw new Error('这次编辑已取消')
             this.#toMake.get(node)?.delete(step.id)
-            this.#keepResults(node, now, step, withResults(now.outputs[step.id], results))
+            this.#keepResults(node, now, step, withResults(now.outputs[step.id], results), origin?.call)
             this.#bought.delete(node)
             const used = paid.all().filter((r) => r.status === 'made' && r.node === node && r.of?.kind === 'step' && r.of.step === step.id)
             edits.onDisk(() => paid.release(...used.map((r) => r.id)))
@@ -771,12 +791,12 @@ export class StepRuns {
   }
 
   /** Has `step` of picture `node`, which is `p` now, keep the results `output` has: of a step that works at once, the newest. */
-  #keepResults(node: string, p: ImageParams, step: Pick<Step, 'id' | 'kind'>, output: Output): void {
+  #keepResults(node: string, p: ImageParams, step: Pick<Step, 'id' | 'kind'>, output: Output, call?: string): void {
     const c = this.#o.backends.steps.contribution(step.kind)
     const next = c && worksAtOnce(c) ? newestOnly(output, this.#goneBefore(node, p, step.id)) : { output, left: [] }
     const key = `${node} ${step.id}`
     if (next.left.length) this.#left.set(key, [...next.left, ...(this.#left.get(key) ?? [])])
-    this.#o.edits.system(node, { outputs: { ...p.outputs, [step.id]: next.output } })
+    this.#o.edits.system(node, { outputs: { ...p.outputs, [step.id]: next.output } }, call)
   }
 
   /** The pictures the steps before `step` of picture `node`, which is `p` now, made and let go of. */

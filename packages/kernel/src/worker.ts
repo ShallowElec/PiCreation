@@ -48,6 +48,7 @@ import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
 import { callerOf, type WorkerJobs } from './workerJobs'
 import { carriedTo, type CarriedModels, type Viewer } from './workerCarried'
+import { WorkerDownloads } from './workerDownloads'
 import type { Asked, DownloadRequests } from './workerRequests'
 import type { GpuRate } from './workerRate'
 import type { WorkerUsage } from './workerUsage'
@@ -566,7 +567,7 @@ export function workerRoutes({
   checks: string
   state: () => WorkerState
   library: Pick<ModelLibrary, 'dir' | 'list' | 'downloaded'>
-  queue: Pick<Downloads, 'add'>
+  queue: Pick<Downloads, 'add' | 'list' | 'filesOf' | 'solelyFor' | 'cancel' | 'resume'>
   idle: Pick<IdleShutdown, 'set' | 'keep' | 'soon'>
   clients: Pick<WorkerClients, 'accountsOf' | 'ownerOf' | 'setAccounts' | 'add' | 'revoke'>
   requests: DownloadRequests
@@ -588,6 +589,7 @@ export function workerRoutes({
   /** Restarts the plugins whose engines did not answer a cancel (`PluginManager.restartSilent`). */
   restartEngine: () => Promise<void>
 }): Handlers<typeof workerCalls> {
+  const tracked = new WorkerDownloads(requests, queue)
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
     checkAccount(clients, ctx, given?.id)
@@ -752,32 +754,44 @@ export function workerRoutes({
         reading.done()
       }
     },
-    async downloadsStart(request, given, ctx) {
+    async downloadsStart(request, given, ref, ctx) {
       const { into: _into, ...wanted } = read(downloadSchema, request)
       const account = accountFor(given, ctx)
       const admin = callerOf(ctx.principal).admin
-      if (!admin) await roomLeft()
       // A file that may run code waits for the admin whoever may download, as approving it means knowing it is one.
-      if (admin || (requests.anyone && pickleFormat(wanted.file) === undefined)) return download(account, wanted)
-      // Answered now rather than once the admin approves: a file the library holds, and one outside its folder.
-      if (held(wanted.sha256)) return null
-      within(library.dir, wanted.file)
-      return requests.add(account, wanted)
+      return tracked.start(ref, callerOf(ctx.principal).client, account.id, async () => {
+        if (!admin) await roomLeft()
+        if (admin || (requests.anyone && pickleFormat(wanted.file) === undefined)) return download(account, wanted)
+        // Answered now rather than once the admin approves: a file the library holds, and one outside its folder.
+        if (held(wanted.sha256)) return null
+        within(library.dir, wanted.file)
+        return requests.add(account, wanted)
+      })
     },
-    async libraryRequest(backend, item, given, ctx) {
+    async libraryRequest(backend, item, given, ref, ctx) {
       const account = accountFor(given, ctx)
       const admin = callerOf(ctx.principal).admin
       const engine = state().backend.backends.find((b) => b.id === backend)
       const offered = engine?.library?.items.find((i) => i.id === item)
       if (!engine || !offered) throw new KernelError('not-found', '这个引擎没有这一项可下载')
       if (!admin && !MODEL_ITEMS.has(offered.kind)) throw new KernelError('forbidden', '引擎和节点包由服务器所有者安装')
-      if (!admin) await roomLeft()
-      if (admin || requests.anyone) {
-        await backends.libraryCall('download', [item], backend)
-        return null
-      }
-      return requests.addItem(account, { backend, item }, { name: offered.name, size: offered.size, engine: engine.name })
+      return tracked.start(ref, callerOf(ctx.principal).client, account.id, async () => {
+        if (!admin) await roomLeft()
+        if (admin || requests.anyone) {
+          await backends.libraryCall('download', [item], backend)
+          return null
+        }
+        return requests.addItem(account, { backend, item }, { name: offered.name, size: offered.size, engine: engine.name })
+      })
     },
+    async downloadsResume(id, ref, ctx) {
+      await tracked.start(ref, callerOf(ctx.principal).client, OWNER.id, async () => {
+        queue.resume(id)
+        return null
+      })
+    },
+    downloadTask: (key, stop, ctx) =>
+      tracked.read(key, callerOf(ctx.principal).client, (account) => mayName(clients, ctx, account), !!stop),
     downloadsRequested: (ctx) => requests.list((account) => mayName(clients, ctx, account)),
     async downloadsApprove(id, given) {
       const found = requests.find(id)
@@ -786,10 +800,12 @@ export function workerRoutes({
       if (found.pickle && file !== undefined && !given?.pickle)
         throw new KernelError('refused', `「${basename(file)}」是 ${pickleFormat(file)} 格式，可能含有可执行代码，批准时要确认`)
       // Removed once queued, so a request refused here, as for a file there meanwhile, still waits.
-      if (item) await backends.libraryCall('download', [item.item], item.backend)
-      else if (brought) await carried.decide(brought.backend, brought.model, 'approved')
-      else if (asked) await download(found.account, asked, id)
-      await requests.remove(id)
+      await tracked.approve(id, async () => {
+        if (item) await backends.libraryCall('download', [item.item], item.backend)
+        else if (brought) await carried.decide(brought.backend, brought.model, 'approved')
+        else if (asked) await download(found.account, asked, id)
+        await requests.remove(id)
+      })
     },
     async downloadsDecline(id) {
       const brought = requests.find(id)?.carried

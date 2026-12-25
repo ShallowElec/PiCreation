@@ -169,7 +169,7 @@ describe('a project bundle', () => {
     })
     if (!linked.ok) throw new Error(linked.message)
     const ledger = '{"kind":"llm","cost":{"amount":0.01,"currency":"USD"}}\n{"kind":"tool"}\n'
-    await mkdir(join(project, 'agent'))
+    await mkdir(join(project, 'agent'), { recursive: true })
     await writeFile(join(project, 'agent', 'ledger.jsonl'), ledger)
 
     const report = await kernel.importProject({ path: await exported() })
@@ -180,6 +180,8 @@ describe('a project bundle', () => {
       expect(await readFile(join(report.dir, 'assets', asset))).toEqual(await readFile(join(project, 'assets', asset)))
     }
     expect(await readFile(join(report.dir, 'agent', 'ledger.jsonl'), 'utf8')).toBe(ledger)
+    // What was done in it is not for whoever it is given to.
+    expect((await kernel.activity({ limit: 1 })).entries).toEqual([])
     expect(report.pictures).toBe(2)
   })
 
@@ -479,6 +481,14 @@ describe('the sample board', () => {
 
   it.each<[string, (app: Kernel) => Promise<unknown>, boolean, (true | undefined)?]>([
     ['the empty project the app started in is deleted, not trashed', async () => undefined, false],
+    [
+      'an empty project whose one card was taken back is deleted, with the record of that',
+      async (app) => {
+        await app.execute({ command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '片段', text: '' } } })
+        await app.undo()
+      },
+      false,
+    ],
     ['the empty project stays when the page asks to keep it', async () => undefined, true, true],
     [
       'a project with a picture stays',

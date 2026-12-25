@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
-import { installAgent, saveSkill, type AgentInstallation } from './agentInstall'
+import { agentConfigPath, inspectAgent, installAgent, removeAgent, saveSkill, type AgentInstallation } from './agentInstall'
 
 // Tells a test of each call to the disk just before it, and of each pause, which takes no time here: to have the agent
 // save meanwhile, or the disk refuse.
@@ -639,4 +639,211 @@ it.each<[string, string, AgentInstallResult]>([
 it('saves no folder but a skill’s, whatever the page names', async () => {
   await expect(saveSkill(shipped, '../home', join(root, 'picked'))).rejects.toThrow()
   expect((await readdir(root)).sort()).toEqual(['home', 'shipped'])
+})
+
+const removal = (client: AgentClient) => ({
+  client,
+  home,
+  env: {},
+  skillSource: shipped,
+  skills: true,
+  confirm: vi.fn(() => Promise.resolve(true)),
+  revoke: vi.fn((_config: string) => Promise.resolve()),
+})
+
+it.each<AgentClient>(['codex', 'claude-code'])(
+  'takes only the local connection out of the linked %s configuration, keeping later edits, skills and the original backup',
+  async (client) => {
+    const link = join(home, CONFIG[client])
+    const config = join(root, 'dotfiles', 'config')
+    const backup = `${config}.before-picreation`
+    const skills = join(home, client === 'codex' ? '.codex' : '.claude', 'skills')
+    const original = client === 'codex' ? '# mine\na = 1\n' : '{"a":1}'
+    await put(config, original)
+    await mkdir(dirname(link), { recursive: true })
+    await symlink(config, link)
+    await install(client)
+    const installed = await tree(skills)
+    const request = removal(client)
+    const plan = { config, backup, found: true }
+    expect(await inspectAgent(request)).toEqual(plan)
+    request.confirm.mockImplementation(async () => {
+      const content = await readFile(config, 'utf8')
+      await put(config, content.replace(client === 'codex' ? 'a = 1' : '"a":1', client === 'codex' ? 'a = 2' : '"a":2'))
+      return true
+    })
+    expect(await removeAgent({ ...request, skills: false })).toEqual({ state: 'removed', kept: [], backup })
+    expect(request.confirm).toHaveBeenCalledWith({ ...plan, skills })
+    expect(request.revoke.mock.calls).toEqual([[config]])
+    const left = await readFile(config, 'utf8')
+    expect(left).not.toContain(TOKEN)
+    expect(left).toContain(client === 'codex' ? '# mine\na = 2' : '"a":2')
+    expect(await readlink(link)).toBe(config)
+    expect(await readFile(backup, 'utf8')).toBe(original)
+    expect(await tree(skills)).toEqual(installed)
+    expect(await inspectAgent(request)).toEqual({ ...plan, found: false })
+  },
+)
+
+it('does not back up the token or claim it was revoked when the kernel failed after removal', async () => {
+  await install('codex')
+  const request = removal('codex')
+  request.revoke.mockImplementation(async (config) => {
+    if ((await readFile(config, 'utf8')).includes(TOKEN)) return
+    throw new Error('offline')
+  })
+  expect(await removeAgent(request)).toEqual({ state: 'removed', kept: [], unrevoked: true })
+  expect((await readdir(join(home, '.codex'))).sort()).toEqual(['config.toml', 'skills'])
+  expect(await readdir(join(home, '.codex', 'skills'))).toEqual([])
+})
+
+it('finds the configuration a token belongs to even when it is linked, malformed and unreadable', async () => {
+  const config = join(root, 'bad.json')
+  await put(config, '{')
+  await symlink(config, join(home, CONFIG['claude-code']))
+  await chmod(config, 0)
+  expect(await agentConfigPath(removal('claude-code'))).toBe(config)
+})
+
+it('can identify a read-only connection for disconnection but cannot remove it or its skills', async () => {
+  await install('codex')
+  const config = join(home, CONFIG.codex)
+  const request = removal('codex')
+  await chmod(config, 0o400)
+  const before = await tree(home)
+  expect(await inspectAgent(request)).toEqual({ config, found: true })
+  expect(await removeAgent(request)).toEqual({ state: 'conflict', kind: 'denied', path: config })
+  expect(request.revoke).not.toHaveBeenCalled()
+  expect(await tree(home)).toEqual(before)
+})
+
+it('cancels removal before changing files or revoking access', async () => {
+  await install('claude-code')
+  const before = await tree(home)
+  const request = removal('claude-code')
+  request.confirm.mockImplementation(() => Promise.resolve(false))
+  expect(await removeAgent(request)).toEqual({ state: 'cancelled' })
+  expect(request.revoke).not.toHaveBeenCalled()
+  expect(await tree(home)).toEqual(before)
+})
+
+it('leaves a different server that takes the name while the person decides and puts the skills back', async () => {
+  await install('claude-code')
+  const request = removal('claude-code')
+  const config = join(home, CONFIG['claude-code'])
+  const other = '{"mcpServers":{"picreation":{"url":"https://elsewhere.example/mcp"}}}'
+  const before = await tree(home)
+  request.confirm.mockImplementation(() => put(config, other).then(() => true))
+  expect(await removeAgent(request)).toEqual({ state: 'conflict', kind: 'taken', path: config })
+  expect(await tree(home)).toEqual({ ...before, '.claude.json': other })
+  expect(request.revoke).not.toHaveBeenCalled()
+})
+
+it.each(SAVES)('does not claim removal or revoke the token when Codex saves %s', async (_, when) => {
+  await install('codex')
+  const config = join(home, CONFIG.codex)
+  const request = removal('codex')
+  const before = await tree(home)
+  const later = `a = 2\n${CODEX}`
+  disk.before = (call, path) => {
+    if (when(call, path)) writeFileSync(config, later)
+  }
+  expect(await removeAgent(request)).toEqual({ state: 'conflict', kind: 'busy', path: config })
+  disk.before = undefined
+  expect(await tree(home)).toEqual({ ...before, [CONFIG.codex]: later })
+  expect(request.revoke).not.toHaveBeenCalled()
+})
+
+it('cannot confirm removal when Claude Code switches to its older configuration after the write', async () => {
+  await install('claude-code')
+  const config = join(home, CONFIG['claude-code'])
+  const early = join(home, '.claude', '.config.json')
+  const original = await readFile(config, 'utf8')
+  const skills = join(home, '.claude', 'skills')
+  const before = await tree(skills)
+  const request = removal('claude-code')
+  disk.before = (call) => {
+    if (call === 'pause') writeFileSync(early, original)
+  }
+  expect(await removeAgent(request)).toEqual({ state: 'conflict', kind: 'unconfirmed', path: config })
+  disk.before = undefined
+  expect(await readFile(config, 'utf8')).not.toContain(TOKEN)
+  expect(await readFile(early, 'utf8')).toBe(original)
+  expect(await tree(skills)).toEqual(before)
+  expect(request.revoke).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('reports an inconclusive final read only if the configuration was written (%s)', async (written) => {
+  await install('codex')
+  const config = join(home, CONFIG.codex)
+  const skills = join(home, '.codex', 'skills')
+  const before = await tree(skills)
+  if (!written) await put(config, 'a = 1\n')
+  const request = removal('codex')
+  request.confirm.mockImplementation(async () => {
+    let denied = !written
+    disk.before = (call, path) => {
+      if (call === 'pause') denied = true
+      if (denied && call === 'readFile' && path === config) throw Object.assign(new Error('denied'), { code: 'EACCES' })
+    }
+    return true
+  })
+  expect(await removeAgent(request)).toEqual({ state: 'conflict', kind: written ? 'unconfirmed' : 'denied', path: config })
+  disk.before = undefined
+  expect(await readFile(config, 'utf8')).not.toContain(TOKEN)
+  expect(await tree(skills)).toEqual(before)
+  expect(request.revoke).not.toHaveBeenCalled()
+})
+
+it('can remove just the installed skills without a configuration, keeping edits, unmarked copies and links', async () => {
+  await install('codex')
+  await install('claude-code')
+  const config = join(home, CONFIG.codex)
+  await rm(config)
+  const skills = join(home, '.codex', 'skills')
+  const other = join(home, '.claude', 'skills')
+  const untouched = await tree(other)
+  const linked = join(skills, 'picreation-shot-list')
+  await rm(linked, { recursive: true })
+  await symlink(join(other, 'picreation-shot-list'), linked)
+  await rm(join(skills, 'picreation-scene-draft', '.picreation'))
+  await put(join(skills, 'picreation', 'SKILL.md'), 'mine')
+  const request = removal('codex')
+  const kept = ['picreation', 'picreation-scene-draft', 'picreation-shot-list']
+  expect(await removeAgent(request)).toEqual({ state: 'removed', kept })
+  expect(request.confirm).toHaveBeenCalledWith({ config, found: false, skills })
+  expect(existsSync(config)).toBe(false)
+  expect((await readdir(skills)).sort()).toEqual(kept)
+  expect(await readFile(join(skills, 'picreation', 'SKILL.md'), 'utf8')).toBe('mine')
+  expect(await readlink(linked)).toBe(join(other, 'picreation-shot-list'))
+  expect(await tree(other)).toEqual(untouched)
+})
+
+it('keeps folders the person added and never takes a link for an install mark', async () => {
+  await install('codex')
+  const skills = join(home, '.codex', 'skills')
+  await mkdir(join(skills, 'picreation', 'mine'))
+  const mark = join(skills, 'picreation-continuity', '.picreation')
+  await rename(mark, join(root, 'mark'))
+  await symlink(join(root, 'mark'), mark)
+  const kept = ['picreation', 'picreation-continuity']
+  expect(await removeAgent(removal('codex'))).toEqual({ state: 'removed', kept })
+  expect((await readdir(skills)).sort()).toEqual(kept)
+})
+
+it('does not remove another client’s skills through a link put in place during confirmation', async () => {
+  await install('codex')
+  await install('claude-code')
+  const request = removal('codex')
+  const skills = join(home, '.codex', 'skills')
+  const other = join(home, '.claude', 'skills')
+  const before = await tree(other)
+  request.confirm.mockImplementation(async () => {
+    await rename(skills, join(root, 'kept'))
+    await symlink(other, skills)
+    return true
+  })
+  expect(await removeAgent(request)).toEqual({ state: 'conflict', kind: 'link', path: skills })
+  expect(request.revoke).not.toHaveBeenCalled()
+  expect(await tree(other)).toEqual(before)
 })

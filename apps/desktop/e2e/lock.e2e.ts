@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
+import { hearKernel } from '@picreation/kernel/faults'
 import { catalogIn, newHome, test } from './app'
 
 const cli = fileURLToPath(new URL('../../../packages/kernel/dist/cli.js', import.meta.url))
@@ -27,10 +28,11 @@ function startKernel(home: string, args: string[] = []): Promise<{ kernel: Child
   const kernel = fork(cli, [...folders, ...args], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], serialization: 'json' })
   kernels.push(kernel)
   return new Promise((resolve, reject) => {
-    kernel.on('message', (report: Report) => {
+    const hear = (report: Report) => {
       if (report.type === 'ready' || report.type === 'failed') resolve({ kernel, report })
-    })
-    kernel.once('exit', (code) => reject(new Error(`the kernel exited with ${code}`)))
+    }
+    kernel.once('error', reject)
+    hearKernel(kernel, hear, (status) => reject(new Error(`the kernel exited with ${status}`)))
   })
 }
 

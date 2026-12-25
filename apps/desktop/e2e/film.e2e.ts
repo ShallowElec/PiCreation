@@ -18,6 +18,7 @@ test('exports a two-shot episode with inspected previews after switching episode
     await startOf(page).getByRole('button', { name: '写剧本', exact: true }).click()
     const script = page.getByRole('main', { name: '剧本' })
     await page.getByRole('button', { name: '外部 Agent', exact: true }).click()
+    await page.getByRole('button', { name: '接入与管理', exact: true }).click()
     await page.getByRole('region', { name: '设置', exact: true }).getByRole('button', { name: '返回', exact: true }).click()
     await script.getByLabel('场景名称').fill('第一集 · 码头')
     await script.getByLabel('剧本', { exact: true }).fill('阿遥在码头听见船笛。\n她握紧录音机，跑向灯塔。')

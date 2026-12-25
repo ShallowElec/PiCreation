@@ -3,6 +3,7 @@
  * `../views.ts`; the page's is `renderer/canvas/viewReport.ts`.
  */
 import { z } from 'zod'
+import type { TokenRequest } from './admin'
 import { openedSchema } from './film'
 
 const finite = z.number().refine(Number.isFinite)
@@ -20,15 +21,66 @@ export const clientViewSchema = z.strictObject({
   open: z.string().optional(),
   /** The episode and the cuts open, whichever workspace the page shows. */
   film: openedSchema.optional(),
+  /** A shell-only hint needs a desktop window, not a browser on the same account. */
+  shell: z.enum(['local', 'server']).optional(),
   /** Whether the page's window has the keyboard focus. */
   focused: z.boolean(),
 })
 
 export type ClientView = z.infer<typeof clientViewSchema>
 
-/** Sent to the page `client`: glide its camera to fit `nodes`, or compare those of them that have pictures. */
+/** Only navigation goes over this channel. A page never runs a command by name or gets the arguments of a privileged call. */
+export type CanvasTarget =
+  | { kind: 'focus'; nodes: string[] }
+  | { kind: 'compare'; nodes: string[] }
+  | {
+      kind: 'select' | 'review' | 'reviewGrid' | 'reviewLikedOnly' | 'inspector' | 'editPicture' | 'openDepth' | 'sweep'
+      nodes: string[]
+    }
+  | { kind: 'fitAll' }
+  | { kind: 'selectAll' }
+  | { kind: 'onlyLiked' }
+  | { kind: 'compareStep' }
+  | { kind: 'search'; query: string }
+  | { kind: 'savedView'; id: string }
+  | { kind: 'focusCard'; index: number }
+
+/** Only the page that submits the form can show the one-time result. A hint contains no credential. */
+export type PersonalForm =
+  | ({ kind: 'token' } & Pick<TokenRequest, 'name' | 'scopes' | 'ttlMs' | 'limits'>)
+  | { kind: 'invite'; name: string }
+  | { kind: 'reinvite'; member: string }
+
+export const needsPersonalForm = (id: string) =>
+  id === 'tokens.create' || id === 'agentTokens.create' || id === 'members.invite' || id === 'members.reinvite'
+
+export type ViewTarget =
+  | CanvasTarget
+  | {
+      kind: 'place'
+      place: 'models' | 'engines' | 'plugins' | 'activity' | 'settings' | 'members' | 'servers'
+      section?: string
+      setting?: string
+      plugin?: string
+      search?: string
+      entry?: string
+      row?: string
+      form?: PersonalForm
+    }
+  | { kind: 'reveal' }
+  | { kind: 'importRecipes' }
+  | { kind: 'shares' }
+  | { kind: 'agent'; draft: string }
+  | { kind: 'external'; url: string }
+
+/** A suggestion to one page of the agent's person. Only that page knows whether it still follows `agent` (`AgentAtWork.id`). */
 export interface ViewCommand {
   client: string
-  kind: 'focus' | 'compare'
-  nodes: string[]
+  account: string
+  agent: string
+  name?: string
+  title: string
+  /** Even while following, the person has to press first. */
+  manual: boolean
+  target: ViewTarget
 }

@@ -8,9 +8,12 @@
  */
 import type { Cost } from '@picreation/plugin-api'
 import { shownTo } from './ask'
-import { accountOf, OWNER } from './auth'
+import { accountOf, OWNER, refusal } from './auth'
+import type { ActivityNews, ActivityView } from './shared/activity'
+import type { AgentAtWork } from './shared/live'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
+import type { QuestionOver } from './shared/question'
 import {
   EVENTS,
   type BackendInfo,
@@ -36,10 +39,19 @@ export const isPersonChannel = (channel: Channel): channel is PersonChannel => E
  * Whether a stream of `principal` hears `payload` on `channel` at all: a person's own news go to no one else, and a
  * project's share links, whose ids open them, to no one it is only shared with (`listShares`).
  */
-export const isFor = (channel: Channel, payload: unknown, principal: Principal | undefined): boolean =>
-  channel === 'person'
+export function isFor(channel: Channel, payload: unknown, principal: Principal | undefined, client?: string): boolean {
+  if (channel === 'view') {
+    const hint = payload as Events['view']
+    return hint.client === client && hint.account === accountOf(principal)
+  }
+  return channel === 'person'
     ? (payload as PersonNews).account === accountOf(principal)
-    : channel !== 'shares' || principal?.projectOwner === undefined
+    : channel === 'activity' && (payload as ActivityNews).own
+      ? (payload as ActivityNews).own!.account === accountOf(principal) && refusal(principal, 'own') === null
+      : channel === 'questionOver'
+        ? (payload as QuestionOver).account === accountOf(principal) && (!(payload as QuestionOver).scope || runsMachine(principal))
+        : channel !== 'shares' || principal?.projectOwner === undefined
+}
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {
@@ -54,6 +66,8 @@ export interface PersonViews {
   /** The part of it outside runs (`SpendGate.outsideRuns`). */
   llmSpent(account: string): Cost[]
   openRequests(account: string): Events['openRequests']
+  /** `entry` of the project's activity, with what it cost where `account` may see that. */
+  activity(entry: ActivityView, account: string): ActivityView
 }
 
 /** Whether `principal` may run the machine; an in-process caller, with none, is the owner. */
@@ -106,26 +120,43 @@ export function pluginsFor(
       }
 }
 
+/** The agents at work as `account` sees them: of another person's, whose it is, and neither its mode nor what it spends; only the project's owner may stop that. */
+const agentsFor = (list: AgentAtWork[], account: string, principal: Principal | undefined): AgentAtWork[] =>
+  list.map(({ spent, mode, person, ...agent }) =>
+    (agent.account ?? OWNER) === account
+      ? { ...agent, ...(spent ? { spent } : {}), ...(mode ? { mode } : {}) }
+      : {
+          ...agent,
+          ...(person === undefined ? {} : { person }),
+          ...(principal?.projectOwner === undefined ? {} : { locked: true as const }),
+        },
+  )
+
 /** How each person channel reads for a hearer. */
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
     asks: (list, { principal, client }) => shownTo(list, principal, client),
+    questions: (list, { principal }, account) => list.filter((q) => q.account === account && (!q.scope || runsMachine(principal))),
     plugins: (state, hearer, account) => pluginsFor(of, state, hearer, account),
     backend: (_info, { principal }, account) => of.backend(account, runsMachine(principal)),
     agent: (_state, _hearer, account) => of.agent(account),
     openRequests: (_list, _hearer, account) => of.openRequests(account),
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
+    agents: (list, { principal }, account) => agentsFor(list, account, principal),
+    activity: (news, _hearer, account) => (news.own || !news.entry ? news : { ...news, entry: of.activity(news.entry, account) }),
     server: (info, _hearer, account) => ownServer(info, account),
     // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.
     materials: (state) => state,
-    // Only the person's own streams hear it (`isFor`).
+    // Only the person's own streams hear them (`isFor`).
+    questionOver: (over) => over,
     person: (news) => news,
   }
   return <C extends PersonChannel>(channel: C, payload: Events[C], hearer: Hearer): Events[C] => {
     const account = accountOf(hearer.principal)
     // A token paired with the owner's own kernel is of the owner's account, and may still not run the machine.
-    if (account === OWNER && channel !== 'asks' && (channel !== 'plugins' || runsMachine(hearer.principal))) return payload
+    if (account === OWNER && channel !== 'asks' && channel !== 'questions' && (channel !== 'plugins' || runsMachine(hearer.principal)))
+      return payload
     return (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
   }
 }

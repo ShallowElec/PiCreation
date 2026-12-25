@@ -1,0 +1,411 @@
+/** The index searched by find_action is also the list the dispatcher and both general tools look up actions in. */
+import { builtinCommands } from '@picreation/core'
+import { z } from 'zod'
+import { appCommands } from '../commands'
+import { CALLS } from '../shared/api'
+import { MACHINE_ID } from '../shared/calls/machines'
+import { catalogue, PLACES, type CatalogueEntry } from '../shared/catalogue'
+import { KernelError, PATH_KEYWORD } from '../shared/rpc'
+import { OTHER_SETTINGS, SETTING_ROWS } from '../shared/settingsIndex'
+import { SHELL_ACTIONS } from '../shared/shellActions'
+import { importArgs } from './actionImports'
+import { MAX_TEXT } from './dispatcher'
+import { LONG } from './longWork'
+import { pageInputs, pageOnly } from './pageActions'
+import { isRead } from './readApp'
+import { readPlumbing } from './readPlumbing'
+import type { ToolRegistry, ToolResult } from './registry'
+
+/** Neither a token nor a more permissive mode makes an agent the person at the keyboard. */
+export const personOnly: Readonly<Record<string, string>> = {
+  ...pageOnly,
+  answerAsk: 'Only the person can answer the app.',
+  answerQuestion: 'Only the person can approve or refuse an agent’s work.',
+  stopAgent: 'Only the person can stop an agent.',
+  resumeAgent: 'Only the person can resume a stopped agent.',
+  agentNew: 'Starting over discards the person’s conversation and decisions.',
+  'pair.start': 'The person pairs their own device.',
+  'devices.pairStart': 'The person pairs their own device.',
+  'devices.approve': 'The person decides which device may join.',
+  'devices.reject': 'The person decides which device may join.',
+}
+
+let index: ReadonlyMap<string, CatalogueEntry> | undefined
+
+export function actions(): ReadonlyMap<string, CatalogueEntry> {
+  if (index) return index
+  const entries = catalogue({
+    commands: [...builtinCommands, ...appCommands(() => null)],
+    settings: { ...SETTING_ROWS, ...OTHER_SETTINGS },
+    shell: SHELL_ACTIONS,
+  })
+  const upload = z.toJSONSchema(importArgs, { io: 'input' })
+  // Only the page can obtain a grant for planned cards. An agent creates the cards first and runs them by id.
+  const [nodes, options] = CALLS.run.args.def.items
+  const run = z.tuple([nodes, options.unwrap().omit({ planned: true, grant: true }).optional()])
+  const result = new Map<string, CatalogueEntry>()
+  for (const entry of entries) {
+    const { id, source } = entry
+    if (source === 'upload') entry.args = upload
+    if (id === 'run') entry.args = z.toJSONSchema(run, { io: 'input' })
+    if (id === 'queryMaterials' || id === 'addMaterials') entry.synonyms.push('project results', '生成结果', '项目结果')
+    if (source === 'page' || source === 'shell') {
+      const input = pageInputs[id]
+      if (input) entry.args = z.toJSONSchema(input, { io: 'input' })
+      else if (Object.hasOwn(personOnly, id)) entry.args = { type: 'object', additionalProperties: false }
+    }
+    result.set(id, entry)
+  }
+  index = result
+  return index
+}
+
+/** Keep a setting's patch inside its own row, including nested groups. The actual call checks the values. */
+export function settingCall(entry: CatalogueEntry, args: unknown): { id: string; args: unknown[] } {
+  const through = entry.through
+  if (!through) throw new KernelError('invalid', 'Use find_action for the arguments of this action.')
+  const allowed = (group: unknown, prefix: string): boolean => {
+    if (typeof group !== 'object' || group === null || Array.isArray(group)) return false
+    const keys = Object.keys(group)
+    return (
+      keys.length > 0 &&
+      keys.every((key) => {
+        const path = prefix + key
+        if (key.includes('.')) return false
+        if (through.fields.includes(path)) return true
+        return through.fields.some((field) => field.startsWith(`${path}.`)) && allowed((group as Record<string, unknown>)[key], `${path}.`)
+      })
+    )
+  }
+  if (!allowed(args, '')) throw new KernelError('invalid', `Use find_action for ${entry.id}. Give only ${through.fields.join(', ')}.`)
+  return { id: through.action, args: [args] }
+}
+
+const query = z.strictObject({
+  words: z.string().optional().describe('Chinese or English words, including parts of names or ids.'),
+  at: z.string().optional().describe('Place name or id, e.g. 设置 or settings.'),
+  ids: z.array(z.string()).optional().describe('Exact action ids for full details; also accepts the read-only ids of read_app.'),
+  offset: z.int().nonnegative().default(0),
+  schemaOffset: z.int().nonnegative().default(0),
+})
+type Query = z.infer<typeof query>
+
+const lower = (words: string) => words.normalize('NFKC').toLowerCase()
+const location = (entry: CatalogueEntry) => `${entry.at} ${lower(PLACES[entry.at])}`
+
+/** Include the verbs people look for, even where the id uses the other one. */
+const alternatives: Readonly<Record<string, string>> = {
+  query: 'search find',
+  list: 'show view',
+  save: 'set edit change',
+  set: 'save edit change',
+  new: 'make create add',
+  create: 'new make add',
+  remove: 'delete',
+  delete: 'remove',
+  trash: 'delete remove',
+  favourite: 'favorite star',
+  import: 'add bring in',
+  run: 'generate',
+  cancel: 'stop',
+  install: 'add',
+}
+
+function searchable(entry: CatalogueEntry) {
+  const { id, title, note, synonyms, through } = entry
+  const name = lower(id.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('.', ' '))
+  const words = lower([id, title, ...synonyms].join('\n'))
+  const aliases = name
+    .split(' ')
+    .map((word) => alternatives[word])
+    .join(' ')
+  const place = location(entry)
+  const text = [words, name, aliases, place, lower(note ?? ''), ...(through?.fields ?? []).map(lower)].join('\n')
+  return { entry, id: lower(id), title: lower(title), words, text, place }
+}
+
+let search: ReturnType<typeof searchable>[] | undefined
+
+function hits({ ids, words, at }: Query): CatalogueEntry[] {
+  const all = actions()
+  if (ids?.length) {
+    const found: CatalogueEntry[] = []
+    for (const id of new Set(ids)) {
+      const entry = all.get(id) ?? readPlumbing().get(id)
+      if (entry) found.push(entry)
+    }
+    return found
+  }
+  search ??= Array.from(all.values(), searchable)
+  const place = lower(at ?? '').trim()
+  const phrase = lower(words ?? '').trim()
+  const terms = phrase.split(/\s+/).filter(Boolean)
+  const matches = search.filter((row) => (!place || row.place.includes(place)) && terms.every((word) => row.text.includes(word)))
+  if (phrase) {
+    const score = (row: (typeof matches)[number]) => {
+      if (row.id === phrase || row.title === phrase) return 0
+      if (row.words.includes(`\n${phrase}\n`) || row.words.endsWith(`\n${phrase}`)) return 1
+      if (row.title.includes(phrase) || row.id.includes(phrase)) return 2
+      return terms.every((word) => row.words.includes(word)) ? 3 : 4
+    }
+    matches.sort((a, b) => score(a) - score(b))
+  }
+  return matches.map(({ entry }) => entry)
+}
+
+function places() {
+  const counts = new Map<string, number>()
+  for (const { at } of actions().values()) counts.set(at, (counts.get(at) ?? 0) + 1)
+  return Object.entries(PLACES).map(([at, title]) => ({ at, title, count: counts.get(at) ?? 0 }))
+}
+
+type Schema = z.core.JSONSchema.BaseSchema
+
+/** Small concrete examples where the shape alone cannot say what a useful value is. */
+const examples: Readonly<Record<string, unknown>> = {
+  'node.create': { type: 'note', position: { x: 0, y: 0 }, params: { name: 'Idea', text: '' } },
+  'node.setParams': { id: 'p1', params: { name: 'Sunset' } },
+  'image.putStep': { id: 'p1', after: null, step: { id: 's1', kind: 'example.editor:crop', on: true, version: 1, settings: {} } },
+  'setting.size': { width: 1024, height: 768 },
+  'setting.wheel': { wheel: 'pan' },
+  'setting.model': { model: 'example-model' },
+  runOn: ['model-id', 'backend-id'],
+  agentModesHere: [['builtin', 'agent-id']],
+  'setting.agentProvider': { agent: { provider: 'example-provider' } },
+  'setting.agentModel': { agent: { provider: 'example-provider', model: 'example-model' } },
+  'setting.parallel': { parallel: 2 },
+  'setting.proxy': { proxy: '' },
+  'setting.turnCap': { agent: { turnCap: { amount: 2, currency: 'USD' } } },
+  savePreferences: [{ wheel: 'pan' }],
+  saveSettings: [{ width: 1024, height: 768 }],
+  saveNetSettings: [{ parallel: 3 }],
+  saveCredential: ['example.platform', 'apiKey', 'example-value'],
+  savePluginSetting: ['example.plugin', 'quality', 'high'],
+  importUrl: ['https://example.org/picture.png'],
+  'upload.assets': { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' },
+  'upload.media': { base64: 'AAAAEGZ0eXBpc29tAAAAAA==' },
+  batch: { handle: 'example', chunk: 0 },
+  document: { path: 'nodes' },
+  settings: { handle: 'setting.wheel' },
+  projectMedia: ['0123456789abcdef'],
+  queryMaterials: [{ in: 'results' }],
+  addMaterials: [[{ result: `0123456789abcdef/shot1/${'a'.repeat(64)}.mp4` }]],
+  colabPreview: ['p1', `${'a'.repeat(64)}.png`],
+  siteStep: ['example', 'https://example.org/model', {}],
+  renameProject: ['Sunset'],
+  restoreProject: ['Sunset-20261201090000'],
+  restoreUnused: ['20261201090000'],
+  downloadModel: [{ offer: 'offer-id', files: ['file-id'] }],
+  lookupModel: [{ autov2: '0123456789' }],
+  'agentTokens.create': [{ name: 'Assistant', kind: 'agent', scopes: ['view'], ttlMs: 3600000 }],
+  'tokens.create': [{ name: 'Assistant', kind: 'agent', scopes: ['view'], ttlMs: 3600000 }],
+  machineInstall: ['m-abcdefghij', { dataDir: '/example/work', idleMinutes: 15 }],
+  machineSettings: ['m-abcdefghij', { idleMinutes: 15 }],
+  jobsCancel: ['j-0123456789abcdef'],
+  setGpuRate: [{ amount: 1, currency: 'USD' }],
+  libraryCall: ['download', ['model'], 'engine'],
+  'shell.openExternal': { url: 'https://example.org/' },
+  'page.fitSelection': { items: ['p1'] },
+  'page.compare': { items: ['p1', 'p2'] },
+  run: [['p1']],
+  runSteps: ['p1'],
+  continueRuns: [['p1']],
+  'page.search': { query: 'Sunset' },
+  'page.settings': { section: 'general' },
+}
+
+/** Use just the required branches. Values such as ids illustrate shape, not the contents of a person's project. */
+function example(schema: Schema, root = schema, refs: readonly string[] = []): unknown {
+  if (schema.$ref) {
+    if (refs.includes(schema.$ref)) return null
+    const name = schema.$ref.split('/').at(-1)!
+    const target = schema.$ref === '#' ? root : (root.$defs![name] as Schema)
+    return example(target, root, [...refs, schema.$ref])
+  }
+  if ('const' in schema) return schema.const
+  if (schema.enum) return schema.enum[0]
+  if ('default' in schema) return schema.default
+  const choice = schema.anyOf ?? schema.oneOf
+  if (choice) return example(choice[0] as Schema, root, refs)
+  if (schema.type === 'object') {
+    const properties = schema.properties ?? {}
+    const keys = schema.required ?? Object.keys(properties).slice(0, schema.minProperties ?? 0)
+    return Object.fromEntries(keys.map((key) => [key, example(properties[key] as Schema, root, refs)]))
+  }
+  if (schema.type === 'array') {
+    const tuple = schema.prefixItems
+    return Array.from({ length: schema.minItems ?? tuple?.length ?? 0 }, (_, i) =>
+      example((tuple?.[i] ?? schema.items) as Schema, root, refs),
+    )
+  }
+  if (schema.type === 'string') {
+    if (schema[PATH_KEYWORD]) return '/example/file'
+    if (schema.pattern === MACHINE_ID.source) return 'm-abcdefghij'
+    if (schema.format === 'uuid') return '00000000-0000-4000-8000-000000000001'
+    if (schema.format === 'uri') return 'https://example.org/'
+    return 'example'.padEnd(schema.minLength ?? 0, '1').slice(0, schema.maxLength)
+  }
+  if (schema.type === 'integer' || schema.type === 'number')
+    return Math.min(schema.maximum ?? 1e6, Math.max(1, schema.minimum ?? 0, Number(schema.exclusiveMinimum ?? 0) + 1))
+  if (schema.type === 'boolean') return true
+  return null
+}
+
+const personal = 'A hint only. Not created until the person submits the form; the secret appears only there.'
+
+export const resultLookup =
+  'For project results, read_app queryMaterials with args [{"in":"results"}]. Copy each matching tiles[].id into result, not params.results[].asset or hash.'
+export const resultIndex =
+  'Indexing is asynchronous. read_app openMaterials (args: []) only reports state; if looking is true, query again after it clears. ' +
+  'For a missing saved generation in your own open project, use read_app listProjects (args: []) for the key of the open:true row without owner. ' +
+  'Read document (e.g. args: {"handle":"p1"}) for the node id (not the handle) and params.results[n].asset. ' +
+  'Join those values as key/id/asset for addMaterials result. It checks the project if the id is not indexed.'
+
+/** Result types on RPC definitions are erased at runtime. Describe the useful values, not the transport envelope. */
+const outputs: Readonly<Record<string, string>> = {
+  listProjects: 'Project summaries with key, dir, name and open, most recent first.',
+  newProject: '{navigate} to the new project, or null.',
+  openProject: '{navigate} to the project, or null.',
+  moveProjects: 'New projects folder.',
+  relocateProjects: 'Where each project was moved.',
+  trashProject: '{batch} for restoreProject.',
+  cleanUnused: '{batch} for restoreUnused, or null when empty.',
+  importProject: 'Imported project report.',
+  openSampleBoard: 'Imported project report.',
+  'projects.members': 'Sharing permissions for the project.',
+  activity: 'Page of project activity, including changes and turns.',
+  ownActivity: 'Page of personal activity, including settings before and after.',
+  pipeline: 'What would be submitted to the engine.',
+  runOn: 'Sets the backend for this model. Pass [model id, backend id] from the same line of find_models.',
+  agentModesHere: 'Project overrides for the requested agent ids. An absent id has no override here.',
+  engineEdit: 'Address of the engine editor.',
+  recipeText: 'Recipe text or null.',
+  run: 'Run handles to pass to wait_for_run.',
+  runSteps: 'Run handles to pass to wait_for_run.',
+  continueRuns: 'Run handles to pass to wait_for_run.',
+  selectObject: 'Mask asset id, null for a warm-up, or a price change.',
+  importUrl: 'Image asset id.',
+  createShare: 'Share link details.',
+  listShares: 'Active share links.',
+  openMaterials: 'Read-only library state, including counts.results and looking while indexing. Does not start a refresh.',
+  queryMaterials: `{tiles, total, facets}. For addMaterials use tiles[].id from in:"results". ${resultIndex}`,
+  readMaterials: 'Details of the requested materials.',
+  addMaterials: `In input order: {id, was: new|there|bin} or {reason} on failure. Retry only failed items. ${resultLookup} ${resultIndex}`,
+  linkMaterials: 'Linked folder id.',
+  saveCollection: 'Collection id.',
+  materialProblems: 'Materials the app could not read.',
+  queryModels: '{models, total, facets, disk} for the model library.',
+  pluginCatalog: 'Plugin catalogue and availability. For enabled plugins use read_app with id session and path plugins.plugins.',
+  runPluginCommand: 'Result supplied by the plugin.',
+  lookupModel: 'Model site offer or null.',
+  identifyModel: 'Model site offer or null.',
+  siteOffer: 'Model site choices and files.',
+  reproduceExample: 'Created node and queued downloads.',
+  credentialHint: 'Whether a credential is saved, never its value.',
+  logs: 'Log entries and error status.',
+  machinesList: 'Machines and their current state.',
+  agentPrompt: 'Shows an unsent draft for the person to review and send. Their existing input stays separate.',
+  devices: 'Devices and agent tokens without secrets.',
+  'devices.list': 'Devices on this account.',
+  'devices.joins': 'Pending device requests.',
+  'members.list': 'Server members and their status.',
+  'members.invite': personal,
+  'members.reinvite': personal,
+  'tokens.create': personal,
+  'agentTokens.create': personal,
+  'agentTokens.list': 'Agent token information without secrets.',
+  'remote.set': 'Remote access state.',
+  'lanShare.set': 'LAN sharing state.',
+  peerEnable: 'Collaboration settings.',
+  peerHost: 'Collaboration room.',
+  peerAccept: 'Collaboration room or null. Use the review id after the person compares the identity in 协作.',
+}
+
+function returns(entry: CatalogueEntry): string {
+  const { id, source } = entry
+  if (personOnly[id]) return personOnly[id]
+  if (source === 'upload') return '{id} of the imported asset.'
+  if (source === 'command') return id === 'node.create' ? '{id} of the new card.' : 'Command result or {rev, ids} of affected records.'
+  if (source === 'page' || source === 'shell') return 'Page navigation or a hint for the person to open.'
+  if (source === 'worker') return 'Prepared for the server owner to finish on their page.'
+  if (LONG.has(id)) return '{handle} for wait_for_run.'
+  if (id === 'libraryCall') return '{handle} for wait_for_run on download or refresh; otherwise completion status.'
+  if (outputs[id]) return outputs[id]
+  if (!actions().has(id)) return entry.note ?? entry.title
+  return 'Completion status.'
+}
+
+function describe(entry: CatalogueEntry, full: boolean) {
+  const { id, title, at, risks, undo, note, shows, scope, args, keys, menus, byField } = entry
+  const short = { id, title, at, risks, undo }
+  if (!full) return short
+  return {
+    ...short,
+    note,
+    shows,
+    scope,
+    byField,
+    tool: personOnly[id] ? 'person' : !actions().has(id) || isRead(entry) ? 'read_app' : 'do_actions',
+    ...(keys.length && { keys }),
+    ...(menus.length && { menus }),
+    example: examples[id] ?? example(args!),
+    returns: returns(entry),
+    args,
+  }
+}
+
+/** Never let the dispatcher cut JSON off mid-entry. One schema can exceed a whole page on its own. */
+function result(query: Query): ToolResult {
+  const found = hits(query)
+  const total = found.length
+  if (!total) return { text: JSON.stringify({ total, hits: [], places: places() }) }
+  const full = !!query.ids?.length || total <= 3
+  const lines: string[] = []
+  let offset = query.offset
+  let schemaOffset = query.schemaOffset
+  let left = MAX_TEXT - 160
+  while (offset < total && lines.length < 16) {
+    const entry = found[offset]!
+    const details = describe(entry, full)
+    const line = JSON.stringify(details)
+    if (!schemaOffset && line.length <= left) {
+      lines.push(line)
+      left -= line.length + 2
+      offset++
+      continue
+    }
+    if (lines.length) break
+    if (!('args' in details)) throw new KernelError('invalid', 'Use schemaOffset only with a detailed result.')
+    const { args, ...info } = details
+    const schema = JSON.stringify(args)
+    if (schemaOffset >= schema.length) throw new KernelError('invalid', 'Read this action again without schemaOffset.')
+    // A quote or backslash inside JSON needs one more character when sent as a string.
+    const end = schemaOffset + Math.floor((left - JSON.stringify(info).length - 64) / 2)
+    lines.push(JSON.stringify({ ...info, schemaPart: schema.slice(schemaOffset, end) }))
+    if (end < schema.length) schemaOffset = end
+    else {
+      schemaOffset = 0
+      offset++
+    }
+    break
+  }
+  const next = offset < total ? { offset, ...(schemaOffset && { schemaOffset }) } : undefined
+  const page = JSON.stringify({ total, next })
+  return { text: `${page.slice(0, -1)},"hits":[\n${lines.join(',\n')}\n]}` }
+}
+
+export function registerFindAction(registry: ToolRegistry): void {
+  registry.register({
+    name: 'find_action',
+    title: '查找操作',
+    description:
+      'Find actions by words or place. Give ids for full details, including the args schema and an example args value. ' +
+      'Undo: look changes nothing, step uses history, again restores the old value, by names the inverse, none is irreversible. ' +
+      'For more, repeat the query with the fields in next. Join schemaPart strings in order and parse as JSON for oversized schemas.',
+    source: 'builtin',
+    effect: 'read',
+    input: query,
+    does: [],
+    run: async (args) => result(args),
+  })
+}

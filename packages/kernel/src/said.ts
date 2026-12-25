@@ -61,12 +61,17 @@ const SECRETS: readonly (readonly [RegExp, string])[] = [
   // Who is at the computer: in its environment, and before its name, as in a shell's prompt. An image's digest or tag is no computer.
   [new RegExp(String.raw`(?<![\w-])(USER|USERNAME|LOGNAME)${IS}${VALUE}`, 'g'), `$1$2$3${HIDDEN}`],
   [/(?<![\w./@-])[\w.-]{1,64}(?=@(?!(?:sha\d+|latest|main|v\d[\w.]*):)(?:[a-z][\w.-]{0,253}|\d+(?:\.\d+){3}):)/gi, HIDDEN],
+  // PiCreation's own access, agent and device tokens, even when quoted without a field name.
+  [/p[cad]_[0-9a-f]{16}_[A-Za-z0-9_-]{43}/g, HIDDEN],
   // Keys known by how they start: Hugging Face, OpenAI and others, GitHub, Replicate, Google, AWS, a JWT; and fal's form.
   [
     /(?<![\w-])(?:hf_[A-Za-z\d]{16,}|sk[-_](?=[\w-]*\d)[\w-]{8,}|(?:gh[opsu]|github_pat|r8)_\w{16,}|AIza[\w-]{30,}|A[KS]IA[A-Z\d]{12,}|eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}:[\da-f]{16,})/g,
     HIDDEN,
   ],
 ]
+
+/** Keep the paths a caller is allowed to see, but never return a key or a signed address. */
+export const withoutSecrets = (said: string): string => SECRETS.reduce((text, [secret, shown]) => text.replace(secret, shown), said)
 
 /**
  * How what an engine or plugin said is shown, on a page, to a worker's client and in the log: each path cut to its last
@@ -79,7 +84,7 @@ export function shownWith(folders: () => readonly string[]): (said: string) => s
     const now = folders()
     const of = now.join('\n')
     if (made?.of !== of) made = { of, cut: pathCutter(now) }
-    return made.cut(SECRETS.reduce((text, [secret, shown]) => text.replace(secret, shown), said))
+    return made.cut(withoutSecrets(said))
   }
 }
 

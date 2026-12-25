@@ -10,7 +10,8 @@ import {
   type SoundClip,
 } from '@picreation/kernel/shared/timeline'
 import { expect, it } from 'vitest'
-import { changeRate, makePicture } from './assemble'
+import { changeRate } from '@picreation/kernel/shared/assemble'
+import { makePicture } from './assemble'
 
 // A take of 121 frames at 24 frames per second, which is not a whole number of them at any other rate.
 const take: FilmSource = { asset: 'a'.repeat(64) + '.mp4', kind: 'video', name: '渡轮', duration: 121 / 24 }

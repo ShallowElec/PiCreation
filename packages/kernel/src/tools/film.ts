@@ -1,0 +1,242 @@
+/** One view of the script, storyboard and timeline, in the same handles the editing and rendering tools take. */
+import { z } from 'zod'
+import { filmId, filmName, readFilm } from '../shared/film'
+import { followCut, shotRuns } from '../shared/followCut'
+import { reviewFrame } from '../shared/reviews'
+import { KernelError } from '../shared/rpc'
+import { cardsOf, shotVersions } from '../shared/shots'
+import type { StoryShot } from '../shared/story'
+import { shotDisplayNumber } from '../shared/storyboard'
+import { laidOut, pictureLength, type FilmSource } from '../shared/timeline'
+import { filmAt, filmFields, sawFilm, type FilmAt, type FilmToolsOptions } from './filmContext'
+import { registerFilmCut } from './filmCut'
+import { registerFilmRender } from './filmRender'
+import { registerFilmStory } from './filmStory'
+import type { Handles } from './handles'
+import { excerpt } from './read'
+import type { ToolContext, ToolRegistry } from './registry'
+import { scenePage } from './storySuggestions'
+
+const PARTS = ['script', 'shots', 'settings', 'cut', 'versions', 'materials'] as const
+const request = z.strictObject({
+  ...filmFields,
+  parts: z.array(z.enum(PARTS)).min(1).optional().describe('The sections to read. Omit to see all of them.'),
+  full: z.boolean().default(false).describe('Include whole passages, older versions, references, review notes and edit details.'),
+  rev: z.int().nonnegative().optional(),
+  offset: z.int().positive().optional(),
+})
+
+/** Only offsets actually given to this agent for this selection are continuations; a page switch does not advance rev. */
+const pages = new WeakMap<Handles, { rev: number; offsets: Map<string, Set<number>> }>()
+
+function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, full, offset, rev }: z.infer<typeof request>) {
+  const { film, episode, cut, doc, offering } = at
+  const parts = requested ?? PARTS
+  const { handles } = ctx
+  const selection = JSON.stringify([episode.id, cut.id, full, parts])
+  const prior = pages.get(handles)
+  const offsets = prior?.rev === at.rev ? prior.offsets : undefined
+  if ((offset === undefined) !== (rev === undefined) || (offset !== undefined && (rev !== at.rev || !offsets?.get(selection)?.has(offset))))
+    throw new KernelError('conflict', 'Call read_film again without rev or offset. Continue with that rev and its nextOffset together.')
+  const seen = new Set<string>()
+  const shownCards = new Set<string>()
+  const storyId = filmId('story', episode.id)
+  const cutId = (id: string) => filmId('cut', episode.id, id)
+  const item = (id: string) => handles.of('i', id)
+  const shot = (id: string) => handles.of('h', id)
+  const card = (id: string) => handles.of('p', id)
+  const asset = (id: string) => handles.of('a', id)
+  const version = (id: string) => handles.of('v', id)
+  const source = ({ asset: file, poster, nodeId, ...info }: FilmSource) => ({
+    ...(full ? info : { name: excerpt(info.name), kind: info.kind }),
+    asset: asset(file),
+    ...(nodeId && { card: card(nodeId) }),
+    ...(full && poster && { poster: asset(poster) }),
+  })
+  const words = ({ id, imageIds, ...fields }: StoryShot) => ({ ...fields, id: shot(id), imageIds: imageIds.map(card) })
+  const index = {
+    rev: at.rev,
+    episode: handles.of('e', episode.id),
+    name: episode.name,
+    cut: handles.of('c', cutId(cut.id)),
+    episodes: film.episodes.map(({ id, name }) => ({ id: handles.of('e', id), name })),
+  }
+  const answer: Record<string, unknown> = { ...index }
+  const { unreadable } = readFilm(doc.nodes)
+  if (unreadable.length) answer['unreadable'] = unreadable.map((id) => filmName(doc.nodes, id))
+  if (parts.includes('script')) {
+    const { script, title } = episode.story
+    answer['script'] = { title, length: script.length, text: full ? script : script.slice(0, 240) }
+  }
+  if (parts.includes('shots')) {
+    const records = new Map(episode.shots.map((one) => [one.id, one]))
+    answer['shots'] = episode.story.shots.map((one, i) => {
+      const { id, action } = one
+      seen.add(filmId('shot', episode.id, id))
+      const cards = cardsOf(doc.nodes, id).map(({ id }) => {
+        shownCards.add(id)
+        return card(id)
+      })
+      const record = records.get(id)
+      return {
+        ...(full ? words(one) : { id: shot(id), number: shotDisplayNumber(one, i), action: excerpt(action || one.source) }),
+        seconds: shotRuns(doc, one, offering).seconds,
+        cards,
+        ...(record?.card && { chosen: card(record.card) }),
+        settings: (record?.references ?? []).map(({ entityId, revisionId }) => ({
+          setting: handles.of('b', entityId),
+          version: version(revisionId),
+        })),
+        versions: shotVersions(doc, id).flatMap(({ card: on, result, source: plays, current, inUse }) =>
+          full || current
+            ? [{ card: card(on), asset: asset(result.asset), kind: plays.kind, current, inUse, ...(full && { plays: source(plays) }) }]
+            : [],
+        ),
+      }
+    })
+  }
+  if (parts.includes('settings')) {
+    answer['settings'] = film.entities.map(({ id, kind, name, current, revisions }) => {
+      seen.add(filmId('entity', id))
+      return {
+        id: handles.of('b', id),
+        kind,
+        name,
+        current: version(current),
+        revisions: revisions.flatMap(({ id, notes, references, ...rest }) =>
+          full || id === current
+            ? [{ id: version(id), notes: full ? notes : excerpt(notes), references: references.map(source), ...(full && rest) }]
+            : [],
+        ),
+      }
+    })
+  }
+  if (parts.includes('cut')) {
+    seen.add(cutId(cut.id))
+    const view = followCut(doc, episode, cut, offering)
+    const { clips, sounds, captions } = laidOut(view)
+    const { id, clips: _clips, sounds: _sounds, captions: _captions, board, ...fields } = view
+    answer['timeline'] = {
+      ...fields,
+      id: handles.of('c', cutId(id)),
+      frames: pictureLength(view),
+      ...(full && board && { board: board.map(({ id, frames }) => ({ shot: shot(id), frames })) }),
+      clips: view.clips.map(({ id, shotId, source: file, trims, ...clip }) => ({
+        ...(full ? clip : { name: excerpt(clip.name), frames: clip.frames, excluded: clip.excluded }),
+        id: item(id),
+        start: clips.get(id)!.start,
+        ...(shotId && { shot: shot(shotId) }),
+        ...(file && { source: source(file) }),
+        ...(full && trims && { trims: Object.fromEntries(Object.entries(trims).map(([file, frame]) => [asset(file), frame])) }),
+      })),
+      sounds: view.sounds.map(({ id, start, source: file, ...sound }) => {
+        const laid = sounds.get(id)
+        const drawn = laid?.drawn
+        const used = drawn?.source ?? file
+        const stored = { ...sound, start: typeof start === 'number' ? start : [item(start[0]), ...start.slice(1)] }
+        return {
+          id: item(id),
+          track: sound.track,
+          start: drawn?.start,
+          frames: drawn?.frames ?? 0,
+          inFrame: drawn?.inFrame,
+          speed: drawn?.speed,
+          ...(!laid?.played && { excluded: true }),
+          ...(used && { source: source(used) }),
+          ...(full && { volume: sound.volume, fadeIn: sound.fadeIn, fadeOut: sound.fadeOut, transcript: sound.transcript, stored }),
+        }
+      }),
+      captions: view.captions.map(({ id, soundId, start, ...caption }) => {
+        const laid = captions.get(id)
+        const stored = { ...caption, start: typeof start === 'number' ? start : [item(start[0]), start[1]] }
+        return {
+          id: item(id),
+          text: full ? caption.text : excerpt(caption.text),
+          start: laid?.drawn.start,
+          frames: laid?.drawn.frames ?? 0,
+          review: laid?.drawn.review,
+          ...(!laid?.played && { excluded: true }),
+          ...(soundId && { sound: item(soundId) }),
+          ...(full && { stored }),
+        }
+      }),
+      reviews: episode.reviews
+        .filter((note) => note.cutId === id)
+        .map((note) => {
+          seen.add(filmId('review', episode.id, note.id))
+          const { text, status, author, assignee, created } = note
+          return {
+            id: handles.of('w', note.id),
+            status,
+            frame: reviewFrame(note, view, episode),
+            text: full ? text : excerpt(text),
+            ...(full && { author, assignee, created }),
+          }
+        }),
+    }
+  }
+  if (parts.includes('versions')) {
+    answer['versions'] = {
+      cuts: episode.cuts.map(({ id, name }) => ({ id: handles.of('c', cutId(id)), name, open: id === cut.id })),
+      scripts: episode.history.map(({ id, name, created, story }) => ({
+        id: version(id),
+        name,
+        created,
+        ...(full && { story: { ...story, shots: story.shots.map(words) } }),
+      })),
+      exports: episode.exports.map(({ id, cutId: of, video, stills, subtitles, ...record }) => ({
+        id: handles.of('j', id),
+        cut: handles.of('c', cutId(of)),
+        video: source(video),
+        ...(full ? { ...record, stills: stills.map(source), subtitles } : { name: record.name, created: record.created }),
+      })),
+    }
+  }
+  if (parts.includes('materials')) {
+    answer['materials'] = film.materials.map(({ id, source: file, tags, collection, created }) => ({
+      id: handles.of('m', id),
+      source: source(file),
+      ...(full && { tags, collection, created }),
+    }))
+  }
+  const { text, next } = scenePage(JSON.stringify(answer), at.rev, offset ?? 0)
+  if (next !== undefined) {
+    const all = offsets ?? new Map<string, Set<number>>()
+    const cursors = all.get(selection) ?? new Set<number>()
+    all.set(selection, cursors.add(next))
+    if (!offsets) pages.set(handles, { rev: at.rev, offsets: all })
+  } else {
+    const script = parts.includes('script')
+    const shots = parts.includes('shots')
+    const node = doc.nodes[storyId]
+    // Reading just the shot list does not let a later edit overwrite unseen changes to the script (or vice versa).
+    if (script && shots) seen.add(storyId)
+    else if (node && (script || shots)) {
+      const { title, script: words, shots: list } = episode.story
+      const params = { ...handles.seen(storyId)?.params, ...(script ? { title, script: words } : { shots: list }) }
+      handles.told(storyId, { ...node, params })
+    }
+    handles.saw(seen, { document: doc, rev: at.rev })
+    sawFilm(ctx, at, shownCards)
+  }
+  return { text }
+}
+
+export function registerFilmTools(registry: ToolRegistry, options: FilmToolsOptions): void {
+  registry.register({
+    name: 'read_film',
+    title: '查看影片',
+    description:
+      'Read the open episode and cut, or name their handles. Returns JSON: the script, shots and their generation cards, settings, timeline in frames, versions and media. Use full for complete records. For a chunk, repeat the same request with rev and offset=nextOffset and join chunks as JSON. Call again after a conflicting edit.',
+    effect: 'read',
+    source: 'builtin',
+    does: [],
+    input: request,
+    async run(args, ctx) {
+      return readSections(ctx, filmAt(ctx, options, args), args)
+    },
+  })
+  registerFilmStory(registry, options)
+  registerFilmCut(registry, options)
+  registerFilmRender(registry, options)
+}

@@ -36,7 +36,8 @@
  * could not be saved (`unsaved`), and `{ type: 'shares', ids }` with the project's share links once it is open and
  * whenever they change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with `--keychain`, the kernel keeps its secrets with the
  * shell's OS keychain, asking it `{ type: 'keychain', id, op, data }` to encrypt or decrypt and hearing
- * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
+ * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back. `--desktop-app` says the desktop app started
+ * it, whose pages may then not have an agent go by 全部放行 (`modeSetter.ts`).
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
@@ -48,6 +49,7 @@ import { chineseIssues } from '@picreation/plugin-api/issues'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
+import type { ModeSet } from './shared/agentMode'
 import { catchFaults, type FaultSink } from './faults'
 import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from './gatewayLink'
 import { serveCommand } from './gateway/serve'
@@ -60,7 +62,7 @@ import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
 import { messageOf, worded } from './shared/reason'
-import { outliveReaders, stopAndExit } from './stopping'
+import { exitNow, outliveReaders, stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
@@ -97,6 +99,10 @@ export type ShellMessage =
   | { type: 'answer'; id: number; value?: GatewayAnswer; error?: Refused }
   /** A server's gateway says that the person `account`'s own state is now `person`. */
   | { type: 'person'; account: string; person: Person }
+  /** An agent token of the person `account`, called `name`, was stopped at `at`, or let go on with null, on any kernel of theirs. */
+  | { type: 'agentStopped'; account: string; accountName: string; agent: string; name: string; at: number | null }
+  /** An agent token of a person's was set to go by `mode`, on any kernel of theirs. */
+  | { type: 'agentMode'; agent: string; mode: ModeSet }
   /** A server's gateway has the open project renamed `name`, and hears an answer with the same `id`. */
   | { type: 'rename'; id: number; name: string }
   /** A server's gateway shuts its machine down at `at`, as it reached the cost cap its owner set; pages are told. */
@@ -120,7 +126,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain] [--take-over <pid>]
+  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain] [--desktop-app] [--take-over <pid>]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel --worker --data <dir> [--no-halt] [--disk-floor <bytes>] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
@@ -230,6 +236,7 @@ const { values } = parseArgs({
     'no-halt': { type: 'boolean', default: false },
     'disk-floor': { type: 'string' },
     keychain: { type: 'boolean', default: false },
+    'desktop-app': { type: 'boolean', default: false },
     'take-over': { type: 'string' },
   },
 })
@@ -356,7 +363,7 @@ try {
     console.error(messageOf(error))
     await report({ type: 'failed', ...why })
   }
-  process.exit(1)
+  exitNow(1)
 }
 
 let kernel: Kernel | WorkerKernel
@@ -402,6 +409,7 @@ try {
         }),
     ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
     ...(gateway ? { gateway } : {}),
+    desktopApp: values['desktop-app'],
     // Only a shell that started it can be its keychain.
     ...(values.keychain && process.send ? { keychain: shellKeychain() } : {}),
     // The built kernel is the folder of this file; run from source, it is no folder a worker could run.
@@ -456,7 +464,7 @@ try {
   console.error('[kernel] could not start:', error)
   const remedy = error instanceof ProjectInUse ? error.remedy : undefined
   await report({ type: 'failed', ...worded(error), ...(remedy ? { remedy } : {}) })
-  process.exit(1)
+  exitNow(1)
 }
 
 // A shell keeps the token to itself, and a worker's client reads it from worker.json; their logs need not have it.

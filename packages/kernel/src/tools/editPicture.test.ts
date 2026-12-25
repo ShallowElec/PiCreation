@@ -5,20 +5,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { Activity } from '../activity'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
+import { decided, questionsIn, replying } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { Contribution } from '../shared/api'
+import type { AgentQuestion } from '../shared/question'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { IMAGE, readImage, type Recipe } from '../shared/image'
 import { SpendGate } from '../spend'
-import { Dispatcher, Plans } from './dispatcher'
+import { Dispatcher } from './dispatcher'
 import { editTools } from './edit'
 import { editPicture } from './editPicture'
 import { ToolRegistry } from './registry'
+import { registerRunTools } from './run'
 import { LOCAL_LANE } from '../runs'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
@@ -148,6 +152,11 @@ async function setup(answers: AskAnswer['action'][] = []) {
     new Grants(),
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }]
   const params = { name: '灯塔', recipe, results, current: 0, size: 200, steps: [], outputs: {} }
@@ -170,8 +179,9 @@ async function setup(answers: AskAnswer['action'][] = []) {
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
+    does: [],
     async run(_args, ctx) {
-      ctx.handles.saw(nodes, ctx.session.bus.rev)
+      ctx.handles.saw(nodes, ctx.session.bus)
       return { text: nodes.map((id) => ctx.handles.of('p', id)).join(', ') }
     },
   })
@@ -192,13 +202,14 @@ async function setup(answers: AskAnswer['action'][] = []) {
   }))
     registry.register(tool)
   const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: unused })
+  registerRunTools(registry, { spend })
   const dispatcher = new Dispatcher({
+    missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants: new Grants(),
-    plans: new Plans(),
     spend,
-    ask,
     error: (message) => expect.fail(message),
     newId: unused,
   })
@@ -288,23 +299,39 @@ describe('edit_picture', () => {
   })
 
   it.each([
-    ['declines', 'decline', 'Not run: 未运行：没有同意这笔花费', 0],
-    ['agrees', 'accept', 'r1 for p1: running', 1],
-  ] as const)('running asks for permission through the run effect, and when the person %s', async (_, answer, said, ran) => {
-    const { call, asked, queued } = await setup([answer])
-    const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
-    expect(asked.map((a) => a.origin.kind)).toEqual(['agent'])
-    expect(result.text).toContain(said)
-    expect(queued()).toHaveLength(ran)
+    ['declines', false, 'The person said no to q1', 0],
+    ['agrees', true, 'r1 for p1: running', 1],
+  ] as const)('keeps the step while its paid run waits, and adds it once: when the person %s', async (_, yes, said, ran) => {
+    const { call, picture, queued } = await setup()
+    const waits = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
+    expect(waits.text).toMatch(/^p1 edit steps, in order:\ns1 [^\n]*\nNot done yet: it waits for the person to say yes \(q1: 运行/)
+    expect(waits.text).toContain('After a yes, start that run alone, with generate and what: steps')
+    expect(waits).not.toHaveProperty('isError')
+    const [{ id, account, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, replying(lines, yes), { account, admin: true })
+    expect((await call({ picture: 'p1', run: true })).text).toContain(said)
+    expect([picture()?.steps.length, queued().length]).toEqual([1, ran])
   })
 
   it('runs the steps anew right after their run was called off, and does not tell of that one as under way', async () => {
-    const { call, picture } = await setup(['accept', 'accept'])
-    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
+    const { call, picture } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    await decided(session, () => call({ picture: 'p1', run: true }), true)
     const { node } = session.runs.states()[0]!
     session.runs.cancel(node)
     expect(picture()?.steps).toHaveLength(1)
     expect((await call({ picture: 'p1', run: true })).text).toMatch(/\nr2 for p1: running/)
+  })
+
+  it.each([
+    { does: 'only runs a picture’s steps', add: [], cost: [yuan(0.25)] },
+    { does: 'adds one first, which nobody can price yet', add: [{ step: 'acme.steps:upscale' }], cost: undefined },
+  ])('has a plan name the price of what it $does', async ({ add, cost }) => {
+    const { call, callTool } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    await callTool('propose_plan', { summary: '放大', lines: [{ tool: 'edit_picture', args: { picture: 'p1', add, run: true } }] })
+    const [line] = session.questions!.pending()[0]!.lines
+    expect([line?.cost, line?.facts.some((fact) => fact.includes('还不知道花费'))]).toEqual([cost, cost === undefined])
   })
 
   it('reports a step that cannot run with its reason, and runs nothing', async () => {

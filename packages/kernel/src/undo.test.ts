@@ -1,7 +1,7 @@
 import { builtinCommands, CommandBus, type Invocation } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { undoAsking, visitTurn } from './undo'
+import { agentHistory, undoAsking, visitTurn } from './undo'
 
 const rethrow = (error: unknown) => {
   throw error
@@ -54,6 +54,43 @@ function setup() {
 }
 
 describe('undoAsking', () => {
+  it.each(['undo', 'undoTurn'])('asks about what %s would destroy through the agent gate, never again at the page', async (id) => {
+    const { parts, bus, asked, edited } = setup()
+    const tower = edited()
+    const turn = id === 'undoTurn' ? agent.turn : undefined
+    const risk = agentHistory(bus(), agent.actor, id, turn ? [turn] : [])
+    expect(risk.rev).toBe(bus().rev)
+    expect(risk.targets).toContain(tower)
+    expect(risk.facts.join(' ')).toContain('「灯塔」')
+    expect(risk.facts.join(' ')).toContain('「雾」到「灯塔」的连线')
+    expect(await undoAsking({ ...parts, grant: () => 'approved' }, agent.actor, undefined, turn)).toMatchObject({ ok: true })
+    expect(asked).toEqual([])
+    expect(bus().document.nodes[tower]).toBeUndefined()
+  })
+
+  it('includes the conflict in an agent’s task undo only if the line would replace the later work', () => {
+    const { bus, edited } = setup()
+    edited()
+    const risk = (choice: 'keep' | 'replace') =>
+      agentHistory(bus(), agent.actor, 'undoTask', [{ task: agent.turn, edited: { choice, rev: bus().rev } }])
+    expect(risk('keep').facts).toEqual([])
+    expect(risk('replace').facts.join(' ')).toContain('「灯塔」')
+  })
+
+  it('does not fall back to a page confirmation once the dispatcher withdraws its approval', async () => {
+    const { parts, bus, asked, edited } = setup()
+    const tower = edited()
+    const stop = new AbortController()
+    stop.abort()
+    const grant = () => {
+      stop.signal.throwIfAborted()
+      return 'approved'
+    }
+    await expect(undoAsking({ ...parts, grant }, agent.actor, undefined)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(asked).toEqual([])
+    expect(bus().document.nodes[tower]).toBeDefined()
+  })
+
   it('asks the page that undoes before a turn deletes what the person edited since, naming each thing', async () => {
     const { parts, asked, edited } = setup()
     edited()
@@ -83,7 +120,7 @@ describe('undoAsking', () => {
     const tower = edited()
     answering({ answer })
     const before = bus().document
-    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject(outcome)
+    expect(await undoAsking(parts, 'user', 'tab-1', 't1')).toMatchObject(outcome)
     expect(bus().document.nodes[tower] !== undefined).toBe(stays)
     expect(bus().document === before).toBe(stays)
   })
@@ -98,6 +135,18 @@ describe('undoAsking', () => {
     s.answer({ answer: { action: 'accept', values: {} }, meanwhile: () => meanwhile(s) })
     expect(await undoAsking(s.parts, 'user', 'tab-1', 't1')).toMatchObject({ ok: false, code })
     expect(bus.document.nodes[tower]).toBeDefined()
+  })
+
+  it('asks before one’s own undo deletes again what an agent had deleted and someone edited since it was put back', async () => {
+    const { bus, parts, asked, run, create, answer: answering } = setup()
+    const tower = create('灯塔')
+    run('node.delete', { ids: [tower] }, agent)
+    await undoAsking(parts, 'user', 'tab-1', 't1')
+    run('node.setParams', { id: tower, params: { prompt: 'theirs' } }, { actor: 'user:p1' })
+    answering({ answer: { action: 'decline' } })
+    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject({ ok: false, code: 'declined' })
+    expect(asked.map((a) => a.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
+    expect(bus().document.nodes[tower]).toBeDefined()
   })
 
   it('asks nothing and undoes nothing when the page names another step than the one undo would take back', async () => {

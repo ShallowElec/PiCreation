@@ -13,7 +13,8 @@ import type { Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
 import { ShotState } from './ShotState'
-import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, ShotThumbImage, type ShotRefStatus } from './StoryEditor'
+import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
+import { findSourceRange, isSourceChanged, resolveShotMedia, ShotThumbImage, type ShotRefStatus } from './StoryEditor'
 
 export interface SelectionSpan {
   start: number

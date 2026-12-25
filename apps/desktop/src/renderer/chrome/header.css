@@ -235,7 +235,8 @@ span.header-project > span {
  * What steps back where there is too little room (`useTight` in Header.tsx): the words beside icons, then what a figure
  * is of and a machine's longer name, then all of a machine but its cost and 保持开机, with the people as one number; then
  * the people, and the spend, are in the project's menu; then the queue's word and the agents go, which ✦ leads to as
- * well; then all machines but the first are counted. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
+ * well; then all machines but the first are counted; then the agent at work has its name, its state and 停止 alone,
+ * then the room of the queue, and then no state either, over whatever is left. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
  * the minute stays in sight.
  */
 .header-right {
@@ -252,8 +253,10 @@ span.header-project > span {
   flex: none;
 }
 
-.header-right > :first-child {
-  margin-left: auto;
+/* What pushes the rest to the right end is no part of it, as any of those may be hidden. */
+.header-right::before {
+  content: '';
+  margin: 0 -4px 0 auto;
 }
 
 .header-right > :is(.presence, .spend, .billing-pills, .billing-pill) {
@@ -306,6 +309,34 @@ span.header-project > span {
 .header-right[data-tight~='6'] :is(.queue-word, .agents-button),
 .header-right[data-tight~='7'] .billing-pills > :is(.billing-pill ~ .billing-pill, .past-shown),
 .billing-pills > .past-first {
+  display: none;
+}
+
+.header-right[data-tight~='8'] .at-work-button:has(> .agent-who) > :not(.agent-who, .ui-chip),
+.header-right[data-tight~='9']:has(.agent-who) .queue-pill,
+.header-right[data-tight~='10'] .at-work-button > .ui-chip {
+  display: none;
+}
+
+.header-right[data-tight~='1'] .mode-badge-name,
+.header-right[data-tight~='8'] .at-work-ask-name {
+  display: none;
+}
+
+.header-right[data-tight~='10'] > .at-work-slot {
+  position: sticky;
+  right: 0;
+  flex-shrink: 1;
+  min-width: 104px;
+  background: var(--sr-s0);
+}
+
+.header-right[data-tight~='10'] .at-work :is(.home-menu-button, .at-work-button, .agent-who) {
+  min-width: 0;
+}
+
+/* Beside a question or a mode there is no room for a name, of which a letter would be left. */
+.header-right[data-tight~='10'] .at-work:has(> :is(.at-work-ask, .mode-badge)) .at-work-button .agent-who > span {
   display: none;
 }
 
@@ -451,5 +482,29 @@ span.header-project > span {
 
   .header-pages button {
     width: 48px;
+  }
+}
+
+/* Keep the agent's question and stop in reach on a phone; only the project name yields its space. */
+@media (width < 540px) {
+  .frame-header:has(.at-work-ask, .mode-badge) {
+    grid-template-columns: minmax(28px, 1fr) auto minmax(148px, 1fr);
+    padding-inline: 4px;
+  }
+
+  .frame-header:has(.at-work-ask, .mode-badge) .header-pages button {
+    width: clamp(30px, 10vw, 42px);
+  }
+
+  .frame-header:has(.at-work-ask, .mode-badge) .header-left {
+    overflow: hidden;
+  }
+
+  .header-right:has(.at-work-ask, .mode-badge) .at-work :is(.btn, .home-nav-btn) {
+    padding-inline: 6px;
+  }
+
+  .header-right:has(.at-work-ask, .mode-badge) .at-work-ask svg {
+    display: none;
   }
 }

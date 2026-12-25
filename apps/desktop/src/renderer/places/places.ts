@@ -1,13 +1,14 @@
 /**
  * Where the window is: on the canvas, or in one of the places beside it that hold what is not drawing (the model
- * library, the engines and platforms, the plugins, the settings, on a server its owner's 成员, and in the desktop app
- * the servers the window can move to, which holds no sections and lays out its own page, chrome/servers/Servers.tsx).
+ * library, the engines and platforms, the plugins, 活动, the settings, on a server its owner's 成员, and in the desktop app
+ * the servers the window can move to, chrome/servers/Servers.tsx; that and 活动, activity/Activity.tsx, hold no sections and lay out their own page).
  * Each of the app's and the plugins' settings sections (chrome/settings/sections.ts) belongs to one place, which shows
  * it as a page of its own; a plugin's belong to 插件, with the rest of what the plugin brings.
  */
+import type { PersonalForm } from '@picreation/kernel/shared/view'
 import type { Store } from '../store'
 
-type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings' | 'members' | 'servers'
+type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings' | 'members' | 'servers' | 'activity'
 export type Away = Exclude<Place, 'canvas'>
 
 export interface Where {
@@ -22,6 +23,12 @@ export interface Where {
   search?: string
   /** A model page's address the 模型库's 获取模型 tab reads as it opens, as a missing model's source leads to it. */
   page?: string
+  /** The job or request to point out to the server owner, not to act on. */
+  row?: string
+  /** A suggestion for the person to review, never the result of submitting the form. */
+  form?: PersonalForm
+  /** An entry of the task 活动 shows, as 每一步 leads to it. */
+  entry?: string
   /** The one source the log shows as it opens, as an error leads to the lines of what it came from (the log's `source`). */
   log?: string
   /**
@@ -41,6 +48,7 @@ export const PLACE_NAMES: Record<Away, string> = {
   settings: '设置',
   members: '成员',
   servers: '服务器',
+  activity: '活动',
 }
 
 /** The sections that live outside settings, by id; every other one, a plugin's too, is a setting. */

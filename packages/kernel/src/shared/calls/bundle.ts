@@ -19,10 +19,22 @@ export const bundleCalls = {
   exportProject: call(
     'own',
     z.object({ folder: absolutePath('导出位置').optional(), dir: absolutePath('项目文件夹').optional(), job: z.string().optional() }),
-  ).returns<{ path?: string; download?: string }>(),
+  ).returns<{ path?: string; download?: string }>({
+    title: '导出项目',
+    at: 'projects',
+    risks: [],
+    undo: 'none',
+    note: '存为一个文件，不会覆盖已有的文件',
+  }),
   /**
    * Unpacks a bundle into a new folder of the projects folder, never over one, and opens it. The bundle is a file on the
    * kernel's machine, or one posted to `POST /projects/import`, by the `upload` it answered.
    */
-  importProject: call('own', z.union([z.object({ path: absolutePath('项目包') }), z.object({ upload: z.uuid() })])).returns<ImportReport>(),
+  importProject: call('own', z.union([z.object({ path: absolutePath('项目包') }), z.object({ upload: z.uuid() })])).returns<ImportReport>({
+    title: '导入项目文件',
+    at: 'projects',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '导入后打开它，当前项目随即关闭',
+  }),
 } satisfies CallTable

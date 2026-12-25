@@ -132,7 +132,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'agent',
     group: '偏好设置',
     name: 'Agent',
-    intro: '内置 Agent 登录的模型提供商、使用的模型、思考强度，以及每轮的花费上限。',
+    intro: '内置 Agent 登录的模型提供商、它的模式、使用的模型和思考强度。',
     Component: Agent,
     needs: 'own',
   },
@@ -217,7 +217,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'external-agents',
     group: '扩展',
     name: '外部 Agent',
-    intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
+    intro: '外部 Agent 以你授予的权限操作 PiCreation；每个 Agent 的模式决定哪些事先问你。',
     Component: ExternalAgents,
     needs: 'admin',
     // A server's agent tokens are each person's, for their own projects there (`agentTokens.*`).
@@ -305,8 +305,8 @@ export function useSections(store: Store): Sections {
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */
 export const groupsOf = (sections: readonly SectionDef[]): string[] => [...new Set([...GROUPS, ...sections.map((s) => s.group)])]
 
-/** The places a message can name, each by its name; 服务器 holds no sections, so it leads nowhere. */
-const NAMED = (Object.entries(PLACE_NAMES) as [Away, string][]).filter(([place]) => place !== 'servers')
+/** The places a message can name, each by its name; 服务器 and 活动 hold no sections, so they lead nowhere. */
+const NAMED = (Object.entries(PLACE_NAMES) as [Away, string][]).filter(([place]) => place !== 'servers' && place !== 'activity')
 const SEP = ' › '
 
 /**

@@ -1,10 +1,54 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, openSample, stillCamera, test } from './app'
+import { answered, answerWith, launch, makePicture, openSample, stillCamera, test, unfoldPlaces } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
 
-test('a prompt to the agent shows a receipt, and undoing its turn takes back the picture it added', async () => {
+/** The agent's place in the bar once its turn is over, which opens what it came to. */
+const markOf = (window: Page, how = '完成') => window.getByRole('button', { name: `任务结果：Agent ${how}` })
+
+/** Starts the app with the agent's line open, and gives the ways to speak to it and to see what it asks. */
+async function beside() {
+  const app = await launch(undefined, FAKE_AGENT)
+  const window = await app.firstWindow()
+  await window.locator('.canvas').waitFor()
+  await window.keyboard.press('/')
+  const line = window.getByRole('textbox', { name: '让 Agent 做' })
+  const atWork = window.locator('.at-work')
+  const say = async (text: string) => {
+    await line.fill(text)
+    await line.press('Enter')
+  }
+  /** Has it make `calls`, one after another. */
+  const call = (...calls: [string, object][]) => say(`调用 ${JSON.stringify(calls)}`)
+  const modes = window.getByRole('radiogroup', { name: '「Agent」的模式' })
+  /** Opens its list as it works, does `set` with the control of its mode there, and stops it. */
+  const inList = async (set: () => Promise<void>) => {
+    await say('等到停止')
+    await atWork.getByRole('button', { name: 'Agent：Agent' }).click()
+    await set()
+    await window.keyboard.press('Escape')
+    await atWork.getByRole('button', { name: '停止「Agent」' }).click()
+    await expect(markOf(window, '已停止')).toBeVisible()
+  }
+  return {
+    app,
+    window,
+    call,
+    modes,
+    inList,
+    asks: atWork.getByRole('button', { name: 'Agent：等你回答' }),
+    sheet: window.getByRole('complementary', { name: 'Agent 的询问' }),
+  }
+}
+
+/** Adds a video, which costs ¥1.00 to make, and makes it. */
+const PAID: [string, object][] = [
+  ['create_pictures', { pictures: [{ prompt: '海浪', output: 'video' }] }],
+  ['generate', { items: ['p1'] }],
+]
+
+test('a prompt to the agent leaves a mark that opens what it came to, and undoing that takes back the picture it added', async () => {
   const app = await launch(undefined, FAKE_AGENT)
   try {
     const window = await app.firstWindow()
@@ -17,61 +61,23 @@ test('a prompt to the agent shows a receipt, and undoing its turn takes back the
     await line.fill('雾中灯塔')
     await line.press('Enter')
 
-    const receipt = window.getByRole('status', { name: 'Agent 这一轮的结果' })
-    await expect(receipt).toContainText('已完成')
-    await expect(receipt).toContainText('模型花费')
     await expect(window.locator('.node')).toHaveCount(1)
+    // One card is too little for the sheet to open by itself.
+    await markOf(window).click()
+    const sheet = window.getByRole('complementary', { name: '任务结果' })
+    await expect(sheet).toContainText('雾中灯塔')
+    await expect(sheet).toContainText('Agent 说：加好了。')
 
-    await receipt.getByRole('button', { name: '撤销这一轮' }).click()
+    await sheet.getByRole('button', { name: '全部撤销' }).click()
     await expect(window.locator('.node')).toHaveCount(0)
-    await expect(receipt.getByRole('button', { name: '已撤销这一轮' })).toBeDisabled()
+    await expect(sheet.getByRole('list', { name: '改了什么' })).toContainText('已撤销')
+    await sheet.getByRole('button', { name: '每一步' }).click()
+    await expect(window.getByRole('region', { name: '任务详情' })).toContainText('雾中灯塔')
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('/')
 
     await line.press('Escape')
     await expect(line).toHaveCount(0)
-  } finally {
-    await app.close()
-  }
-})
-
-/** Whether the agent's receipt is under the import notice while that shows, and under the minimap. */
-const underReceipt = (window: Page) =>
-  window.evaluate(() => {
-    const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect()
-    const receipt = box('.flyout.receipt')
-    const meets = (r: DOMRect | undefined) =>
-      !!receipt && !!r && r.left < receipt.right && receipt.left < r.right && r.top < receipt.bottom && receipt.top < r.bottom
-    const notice = document.querySelector('.import-notice')
-    const shows = !!notice && getComputedStyle(notice).visibility === 'visible'
-    return { notice: shows && meets(box('.import-notice')), minimap: meets(box('.minimap-map')) }
-  })
-
-test('a prompt on the sample board just opened shows its receipt, which neither the import notice nor the minimap covers', async () => {
-  const app = await launch(undefined, FAKE_AGENT)
-  try {
-    const window = await app.firstWindow()
-    const resize = async (w: number, h: number) => {
-      await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w!, h!), [w, h])
-      await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([w, h])
-    }
-    await resize(1024, 640)
-    await openSample(window)
-    await expect(window.getByText('已导入「示例项目」')).toBeVisible()
-    await window.getByRole('button', { name: /^展开小地图/ }).click()
-    await expect(window.locator('.minimap-map')).toBeVisible()
-    await window.keyboard.press('/')
-    const line = window.getByRole('textbox', { name: '让 Agent 做' })
-    await expect(line).toBeFocused()
-    await line.fill('雾中灯塔')
-    await line.press('Enter')
-    const receipt = window.getByRole('status', { name: 'Agent 这一轮的结果' })
-    await expect(receipt.getByRole('button', { name: '撤销这一轮' })).toBeVisible()
-    await expect.poll(() => underReceipt(window)).toEqual({ notice: false, minimap: false })
-    // In this window the two meet, and the notice folds away until the receipt is clear of it.
-    const notice = window.locator('.import-notice')
-    await expect(notice).toBeHidden()
-    await resize(1600, 900)
-    await expect.poll(() => underReceipt(window)).toEqual({ notice: false, minimap: false })
-    await expect(notice).toBeVisible()
   } finally {
     await app.close()
   }
@@ -91,7 +97,7 @@ test('what the agent adds to the sample board lands with its control row clear o
     const line = window.getByRole('textbox', { name: '让 Agent 做' })
     await line.fill('画一只猫')
     await line.press('Enter')
-    await expect(window.getByRole('status', { name: 'Agent 这一轮的结果' })).toContainText('已完成')
+    await expect(markOf(window)).toBeVisible()
     await stillCamera(window)
     const made = window.locator('.node', { hasText: '画一只猫' })
     await made.locator('.card2d-media').hover()
@@ -106,7 +112,7 @@ test('what the agent adds to the sample board lands with its control row clear o
   }
 })
 
-test('what the agent made is in sight and clear of its receipt, and Escape on the canvas folds the line', async () => {
+test('what the agent made is in sight and clear of its line, and Escape on the canvas folds the line', async () => {
   const app = await launch(undefined, FAKE_AGENT)
   try {
     const window = await app.firstWindow()
@@ -119,13 +125,15 @@ test('what the agent made is in sight and clear of its receipt, and Escape on th
     const line = window.getByRole('textbox', { name: '让 Agent 做' })
     await line.fill('雾中灯塔')
     await line.press('Enter')
-    const receipt = window.getByRole('status', { name: 'Agent 这一轮的结果' })
-    await expect(receipt).toContainText('已完成')
+    await expect(markOf(window)).toBeVisible()
     await expect(window.locator('.node')).toHaveCount(2)
     await stillCamera(window)
     const made = await window.locator('.node', { hasText: '雾中灯塔' }).locator('.card2d-stack').boundingBox()
-    const [shown, size] = [await receipt.boundingBox(), await window.evaluate(() => ({ w: innerWidth, h: innerHeight }))]
-    if (!made || !shown) throw new Error('no picture or no receipt')
+    const [shown, size] = [
+      await window.locator('.agent-dock').boundingBox(),
+      await window.evaluate(() => ({ w: innerWidth, h: innerHeight })),
+    ]
+    if (!made || !shown) throw new Error('no picture or no line')
     const inside = made.x >= 0 && made.y >= 0 && made.x + made.width <= size.w && made.y + made.height <= size.h
     const covered =
       made.x < shown.x + shown.width && shown.x < made.x + made.width && made.y < shown.y + shown.height && shown.y < made.y + made.height
@@ -140,26 +148,117 @@ test('what the agent made is in sight and clear of its receipt, and Escape on th
   }
 })
 
-test('a turn running with the line closed marks the rail’s Agent item with what it does', async () => {
+test('an agent at work is named at the top right, whichever line is open, and stopped there', async () => {
   const app = await launch(undefined, FAKE_AGENT)
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
+    const atWork = window.locator('.at-work')
+    await expect(atWork.getByRole('button', { name: /^Agent：/ })).toHaveCount(0)
     await window.keyboard.press('/')
     const line = window.getByRole('textbox', { name: '让 Agent 做' })
     // The fake agent holds a turn asked this until it is stopped.
     await line.fill('等到停止')
     await line.press('Enter')
-    await expect(window.getByRole('button', { name: '停止' })).toBeVisible()
+    await expect(atWork.getByRole('button', { name: 'Agent：Agent' })).toBeVisible()
+    // It works beside the person: the line they type in keeps the keys.
+    await expect(line).toBeFocused()
     await line.press('Escape')
     await expect(line).toHaveCount(0)
 
-    const item = window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: /^Agent 正在做：/ })
-    await expect(item.locator('.mark.busy')).toBeVisible()
-    await item.click()
-    await window.getByRole('button', { name: '停止' }).click()
-    await expect(window.getByRole('status', { name: 'Agent 这一轮的结果' })).toContainText('已停止')
-    await expect(window.locator('.rail .mark.busy')).toHaveCount(0)
+    await atWork.getByRole('button', { name: '停止「Agent」' }).click()
+    await expect(markOf(window, '已停止')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('in 全部审核 the agent asks with a plan, and does the line the person leaves in and not the one struck off', async () => {
+  const { app, window, call, modes, inList, asks, sheet } = await beside()
+  try {
+    await inList(() => modes.getByRole('radio', { name: '全部审核' }).click())
+    const calls: [string, object][] = ['灯塔', '海鸥'].map((prompt) => ['create_pictures', { pictures: [{ prompt }] }])
+    const lines = calls.map(([tool, args]) => ({ tool, args }))
+    // Try both in the same script: another prompt from the person would lift the refusal.
+    await call(['propose_plan', { summary: '先加两张图', lines }], ...calls)
+
+    await asks.click()
+    await expect(sheet).toContainText('先加两张图')
+    await expect(window.locator('.node')).toHaveCount(0)
+    const second = sheet.getByRole('checkbox').nth(1)
+    await second.press('Space')
+    await expect(second).not.toBeChecked()
+    const allow = sheet.getByRole('button', { name: '允许添加图片' })
+    await allow.press('Enter')
+    await expect(sheet).toContainText('回车不会回答，请点按钮，或按空格')
+    await expect(window.locator('.node')).toHaveCount(0)
+    await allow.press('Space')
+
+    await expect(sheet).toHaveCount(0)
+    await expect(window.locator('.node')).toHaveCount(1)
+
+    // The first card may appear before the second call reaches the gate. Wait for that call's own outcome.
+    await unfoldPlaces(window)
+    await window.getByRole('button', { name: '活动', exact: true }).click()
+    const task = window.getByRole('region', { name: '任务详情' })
+    await expect(task).toContainText('Agent 说：这次调用未获同意。')
+    const declined = task.getByRole('listitem').filter({ hasText: '未同意' })
+    await declined.getByRole('button', { name: '详情' }).click()
+    await declined.getByRole('button', { name: '原始数据' }).click()
+    await expect(declined).toContainText('海鸥')
+    await window.keyboard.press('Escape')
+    await expect(task).toHaveCount(0)
+    await expect(asks).toHaveCount(0)
+    await expect(window.locator('.node')).toHaveCount(1)
+    await expect(window.locator('.node')).toContainText('灯塔')
+  } finally {
+    await app.close()
+  }
+})
+
+test('in 自动 the agent asks before it spends, saying how much, and goes on by itself after the yes', async () => {
+  const { app, window, call, asks, sheet } = await beside()
+  try {
+    await call(...PAID)
+    await asks.click()
+    await expect(sheet).toContainText('¥1.00')
+    const clip = window.locator('.node video')
+    await expect(clip).toHaveCount(0)
+    await sheet.getByRole('button', { name: /^允许生成，最多 ¥/ }).click()
+    await expect(clip).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('全部放行 for an hour is let through by the system’s dialog, asks nothing, and at one press the agent asks again', async () => {
+  const { app, window, call, modes, inList, asks } = await beside()
+  try {
+    await answerWith(app, '全部放行')
+    const loosen = window.getByRole('button', { name: '让「Agent」全部放行' })
+    const below = async () => (await window.getByRole('button', { name: '全部活动' }).boundingBox())?.y
+    await inList(async () => {
+      await modes.getByRole('radio', { name: '全部放行' }).click()
+      await expect(loosen).toBeVisible()
+      const y = await below()
+      await window.getByRole('button', { name: '取消', exact: true }).click()
+      await expect(loosen).toHaveCount(0)
+      // Nothing comes up under a pointer that was about to press it.
+      expect(await below()).toBe(y)
+      await modes.getByRole('radio', { name: '全部放行' }).click()
+      await window.getByRole('radio', { name: '1 小时' }).click()
+      await loosen.click()
+      await expect(modes.getByRole('radio', { name: '全部放行' })).toBeChecked()
+    })
+    expect(await answered(app)).toEqual([expect.stringContaining('让「内置 Agent」全部放行？')])
+
+    await call(...PAID)
+    await expect(window.locator('.node video')).toBeVisible()
+    await expect(asks).toHaveCount(0)
+
+    await inList(() => window.getByRole('button', { name: /^Agent：全部放行，还剩 .*，改回「自动」$/ }).click())
+    await call(['generate', { items: ['p1'] }])
+    await expect(asks).toBeVisible()
   } finally {
     await app.close()
   }
