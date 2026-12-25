@@ -35,6 +35,7 @@ import {
   tidy,
   undo,
   undoTask,
+  UNDO_MS,
 } from './commands'
 import type { Arriving } from './incoming'
 import { createText } from './text'
@@ -830,7 +831,7 @@ it.each([
   [
     'names the cards it kept beside what it took back',
     { ok: true as const, rev: 1, result: { label: '换成夜景', kept: 0, nodes: [], held: ['p'] } },
-    ['已撤销「换成夜景」，1 张卡片有生成的图片或正在生成，已保留'],
+    ['已撤销「换成夜景」，保留了 1 张新图', UNDO_MS, { label: '删除', run: expect.any(Function) as () => void }],
   ],
   [
     'says why nothing went back where all it made is kept',
@@ -841,6 +842,32 @@ it.each([
   vi.spyOn(api, 'undoTask').mockResolvedValue(outcome)
   await undoTask(withResults('a'), { task: 't1' })
   expect(vi.mocked(toast).mock.lastCall).toEqual(said)
+})
+
+it.each([
+  ['deletes them as one step', 'd', [{ command: 'node.delete', args: { ids: ['p'] } }]],
+  ['does nothing in another project', 'e', []],
+])('删除 beside the new pictures that 全部撤销 kept %s', async (_, documentId, sent) => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p'] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: null })
+  execute.mockClear()
+  const store = withResults('a')
+  store.set({ documentId: 'd' })
+  await undoTask(store, { task: 't1', all: true })
+  const action = vi.mocked(toast).mock.lastCall?.[2]
+  store.set({ documentId })
+  action?.run()
+  expect(execute.mock.calls.map(([request]) => request)).toEqual(sent)
+})
+
+it('撤销 says of a card kept while its picture is being made only that', async () => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p'] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  const store = withResults('a')
+  store.set({ runs: new Map([['p', { node: 'p', state: 'running' } as never]]) })
+  await undoTask(store, { task: 't1' })
+  expect(vi.mocked(toast).mock.lastCall).toEqual(['已撤销「换成夜景」，1 张卡片正在生成，已保留'])
 })
 
 it('撤销 of one card says it was of that card, not of the whole task', async () => {

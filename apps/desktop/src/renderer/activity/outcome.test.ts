@@ -102,11 +102,13 @@ describe('undoOf', () => {
   const params = { name: '', recipe: null, results, current: 0, size: 256 }
   const filled = { ...state(), doc: { nodes: { p: { ...state().doc.nodes.p!, params } }, edges: {} } }
   const requested = { ...state(), openRequests: [{ id: 'r', title: '生成', node: 'p', at: 1, status: 'lost' as const }] }
+  const fruitless = { ...requested, openRequests: requested.openRequests.map((request) => ({ ...request, empty: 'charged' as const })) }
   it.each<[string, ActivityView[], ReturnType<typeof state>, ReturnType<typeof undoOf>]>([
     ['takes back a card it made', [card], state(), true],
     ['takes back one whose run still waits', [card], state('queued'), true],
     ['keeps one that is being generated', [card], state('running'), { why: '正在生成' }],
     ['keeps one a platform may still bill a picture for', [card], requested, { why: '正在生成' }],
+    ['takes back one a platform charged for and gave nothing', [card], fruitless, true],
     ['has deleting for one that has a picture, which an undo keeps', [card, ran('p')], state(), 'delete'],
     ['has deleting for one that someone else made a picture on', [card], filled, 'delete'],
     ['takes back one that came with its picture', [wrote('p', { field: 'card', after: a })], filled, true],

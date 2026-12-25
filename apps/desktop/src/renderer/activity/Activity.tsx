@@ -55,8 +55,17 @@ export function Activity({ store }: { store: Store }) {
   const names = useNames(store)
   const [filter, setFilter] = useState('all')
   // The task a link led to, by one of its entries, until another is chosen.
-  const asked = useStore(store, (s) => s.place.entry)
-  const [chosen, setChosen] = useState(asked)
+  const place = useStore(store, (s) => s.place)
+  const [led, setLed] = useState(place)
+  const [chosen, setChosen] = useState(place.entry)
+  // One followed while the page shows, too, also where it leads there a second time.
+  if (led !== place) {
+    setLed(place)
+    if (place.entry !== undefined) {
+      setChosen(place.entry)
+      setFilter('all')
+    }
+  }
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const tasks = useMemo(() => tasksOf(entries ?? []), [entries])
   const failures = useMemo(
@@ -262,7 +271,7 @@ function TaskPanel(o: {
         {agent && last.outcome !== 'running' && took >= 1000 && <Stat label="用时">{timeLeft(took / 1000)}</Stat>}
         {waited >= 1000 && <Stat label="等你">{timeLeft(waited / 1000)}</Stat>}
         {o.cost && <Stat label="花费">{o.cost}</Stat>}
-        {o.model && <Stat label="模型费用">{o.model}</Stat>}
+        {o.model && <Stat label="其中模型费用">{o.model}</Stat>}
         {agreed && <Stat label="谁同意的">{agreedBy(agreed, o.account)}</Stat>}
       </div>
       <Lines store={o.store} task={task} lines={lines} names={o.names} own={o.own} />

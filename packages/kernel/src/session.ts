@@ -685,13 +685,14 @@ export class Session {
 
   /**
    * Whether a picture may yet come for card `id` that is being made or was asked of a platform, which may charge for it
-   * whatever becomes of the card. A run still in the queue has cost nothing, and is cancelled with its card.
+   * whatever becomes of the card: not of one that gave nothing, charged for or not. A run still in the queue has cost
+   * nothing, and is cancelled with its card.
    */
   #awaits(id: string): boolean {
     const over: ReadonlySet<PaidRequest['status']> = new Set(['completed', 'expired', 'failed'])
     return (
       this.runs.states().some((run) => run.node === id && run.state === 'running') ||
-      this.#paid.all().some((request) => request.node === id && !over.has(request.status))
+      this.#paid.all().some((request) => request.node === id && !over.has(request.status) && !request.empty)
     )
   }
 

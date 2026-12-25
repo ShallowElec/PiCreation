@@ -257,3 +257,9 @@ export function howMany(nodes: readonly NodeRecord[]): string {
   )
   return `${nodes.length} ${units.size === 1 ? [...units][0] : '项'}`
 }
+
+/** The same of what was just made: 「3 张新图」. */
+export function howManyNew(nodes: readonly NodeRecord[]): string {
+  const count = howMany(nodes)
+  return `${count}${count.endsWith('张') ? '新图' : count.endsWith('段') ? '新视频' : '新结果'}`
+}

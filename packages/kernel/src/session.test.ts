@@ -462,6 +462,35 @@ describe('Session', () => {
       expect([undone, kept]).toEqual([expect.objectContaining({ ok: false, code: 'conflict', held: [id] }), true])
     })
 
+    it('takes back a card the agent made whose platform charged for it and gave nothing, and one undo brings it back', async () => {
+      const { session, idle } = await open(APP_NODE_TYPES, {
+        ...backends,
+        laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
+        runner: () => ({
+          generate: async (_, hooks) => {
+            const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
+            await call.sending(yuan(0.6))
+            await call.submitted({ id: 'job' })
+            const nothing = new PluginError('没有结果', 'acme.cloud', 'empty', [], undefined, { cost: yuan(0.6), empty: 'done' })
+            throw call.failed(nothing, nothing)
+          },
+        }),
+      })
+      const outcome = session.bus.execute({
+        command: 'node.create',
+        args: { type: IMAGE, position: { x: 9, y: 9 }, params: params({ model: 'cloud', count: 1 }) },
+        ...agent,
+      })
+      const { id } = (outcome as { result: { id: string } }).result
+      session.runs.start([id], 'generate', { actor: 'external:codex', account: OWNER, turn: 't', call: 'c1' })
+      await idle()
+      expect(session.openRequests(OWNER)).toMatchObject([{ node: id, empty: 'charged' }])
+      expect(undoTask(session, me, { task: 't' })).toMatchObject({ ok: true })
+      expect(session.bus.document.nodes[id]).toBeUndefined()
+      session.bus.undo(me)
+      expect(session.bus.document.nodes[id]).toBeDefined()
+    })
+
     it('takes away a card the agent made whose run still waits in the queue, and the run', async () => {
       const { session, old, made, idle } = await task()
       session.runs.start([old, made], 'generate', { actor: 'external:codex', account: OWNER, turn: 't', call: 'c1' })

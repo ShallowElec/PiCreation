@@ -26,11 +26,12 @@ import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/k
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { wordsOf } from '../../shared/failure'
+import { isAwaited } from '../activity/outcome'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
 import { cardsSaved, changeCards, leftOfCards } from '../film/project'
-import { gridNames, howMany } from '../labels'
+import { gridNames, howMany, howManyNew } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSaving, noteSending, writerName, type State, type Store } from '../store'
@@ -608,15 +609,25 @@ async function undone(store: Store, outcome: UndoOutcome | void, what?: string):
   if (!outcome) return false
   if (outcome.ok) {
     const result = outcome.result as Undone
+    const { state } = store
+    const { making = [], made = [] } = Object.groupBy(result.held ?? [], (id) => (isAwaited(state, id) ? 'making' : 'made'))
+    const pictures = made.flatMap((id) => state.doc.nodes[id] ?? [])
     const kept = [
       ...(result.kept > 0 ? [`之后改过的 ${result.kept} 处保留`] : []),
-      ...(result.held?.length ? [`${result.held.length} 张卡片有生成的图片或正在生成，已保留`] : []),
+      ...(making.length ? [`${making.length} 张卡片正在生成，已保留`] : []),
+      ...(pictures.length ? [`保留了 ${howManyNew(pictures)}`] : []),
     ]
     if (result.restored) {
       // What was kept is there no more to be kept: the task is as its agent left it.
       store.set({ keptCards: new Map() })
       toast(`已恢复「${result.label}」`)
-    } else if (kept.length) toast([`已撤销${what ?? `「${result.label}」`}`, ...kept].join('，'))
+    } else if (kept.length) {
+      const said = [`已撤销${what ?? `「${result.label}」`}`, ...kept].join('，')
+      const { documentId } = state
+      const drop = () => void (store.state.documentId === documentId && removeCards(store, made))
+      if (pictures.length) toast(said, UNDO_MS, { label: '删除', run: drop })
+      else toast(said)
+    }
     await showChanged(store, result, outcome.rev)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok

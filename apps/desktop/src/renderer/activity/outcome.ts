@@ -153,6 +153,13 @@ export function pictureBefore({ id, picture }: Pick<Line, 'id' | 'picture'>, doc
 }
 
 /**
+ * Whether a picture may yet come for card `id`, for which the kernel keeps one an agent made, whoever asks (`CommandBus`'s
+ * `held`): not from a platform that gave nothing, though what it charged is still to be told.
+ */
+export const isAwaited = ({ runs, openRequests }: Pick<State, 'runs' | 'openRequests'>, id: string): boolean =>
+  runs.get(id)?.state === 'running' || openRequests.some(({ node, status, empty }) => node === id && !SETTLED.has(status) && !empty)
+
+/**
  * Whether there is an undo of what a task did to the card of `line`: true, or why it is greyed; `delete` for a card the task
  * made that has a picture by now, which an undo keeps; undefined where the task changed nothing that an undo is for, or
  * that is undone.
@@ -161,9 +168,7 @@ export function undoOf(line: Line, state: Pick<State, 'doc' | 'runs' | 'openRequ
   if (line.setting || !line.entries.length || line.undone) return undefined
   const isThere = !!state.doc.nodes[line.id]
   if (!isThere && line.came !== 'deleted') return undefined
-  // The kernel keeps a new card with a run under way or a picture, whoever asks (`CommandBus`'s `held`).
-  const request = state.openRequests.some(({ node, status }) => node === line.id && !SETTLED.has(status))
-  if (line.came === 'new' && (request || state.runs.get(line.id)?.state === 'running')) return { why: '正在生成' }
+  if (line.came === 'new' && isAwaited(state, line.id)) return { why: '正在生成' }
   // Someone else may have made a picture on it since; one it came with goes with it.
   const wasEmpty = line.entries.some(({ changes = [] }) =>
     changes.some(({ node, field, after }) => node === line.id && field === 'card' && after && !isPicture(after)),

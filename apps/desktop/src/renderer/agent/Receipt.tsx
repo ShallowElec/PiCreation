@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
-import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, type Line } from '../activity/outcome'
+import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, runWord, type Line } from '../activity/outcome'
 import { costOf, isAgent, modelCostOf, tasksOf, undoIdOf } from '../activity/tasks'
 import { useActivity, useWhole } from '../activity/useActivity'
 import { clock, saidText, titleOf } from '../activity/words'
@@ -118,8 +118,9 @@ function Ended({
   const came = end.outcome === 'done' || end.outcome === 'unanswered'
   const failures = came && settled && task ? failuresOf(task, lines) : 0
   const making = came && !settled ? lines.filter(({ run }) => run?.outcome === 'running').length : 0
-  const word = failures ? `失败 ${failures}` : making ? `正在生成 ${making}` : endWord(end)
-  const tone = failures ? 'danger' : making ? 'info' : endTone(end)
+  const cancelled = came && settled ? lines.filter((line) => runWord(line) === '已取消').length : 0
+  const word = failures ? `失败 ${failures}` : making ? `正在生成 ${making}` : cancelled ? `已取消 ${cancelled}` : endWord(end)
+  const tone = failures ? 'danger' : making ? 'info' : cancelled ? 'neutral' : endTone(end)
   useEffect(() => setResult(store, id, { word, tone }), [store, id, word, tone])
 
   const ready = !offered && !!task && isWhole && settled
@@ -264,7 +265,7 @@ function Result(o: {
             </Stat>
           )}
           {model.length > 0 && (
-            <Stat label="模型费用" mono>
+            <Stat label="其中模型费用" mono>
               {costsText(model, false)}
             </Stat>
           )}

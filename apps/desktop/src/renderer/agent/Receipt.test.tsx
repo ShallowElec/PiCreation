@@ -1,5 +1,5 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
-import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kernel/shared/activity'
+import { CANCELLED, type ActivityNews, type ActivityPage, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -229,10 +229,16 @@ it.each<[string, Partial<ActivityView>, boolean]>([
   expect(resume).toHaveBeenCalledWith('external:codex')
 })
 
+it('says of a task whose pictures were called off how many, not that it was done', async () => {
+  const { changes: _none, ...run } = picture
+  const view = await ended([{ ...run, outcome: 'failed', reason: CANCELLED }])
+  expect(marks(view)).toEqual(['任务结果：Agent 已取消 1'])
+})
+
 it('says what the model itself cost, which no line of it does', async () => {
   const usd = (amount: number) => [{ amount, currency: 'USD' }]
   const view = await ended([{ ...picture, cost: usd(0.6) }], {}, {}, undefined, { t1: usd(0.63) })
-  expect(view.text()).toMatch(/花费\S*0\.63模型费用\S*0\.03/)
+  expect(view.text()).toMatch(/花费\S*0\.63其中模型费用\S*0\.03/)
 })
 
 it('每一步 leads to the task in 活动', async () => {

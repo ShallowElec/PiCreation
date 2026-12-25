@@ -14,7 +14,7 @@ import { CANVAS, jump } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { Changed } from './Changed'
-import { hasFailed, pictureBefore, runWord, undoOf, type Line } from './outcome'
+import { hasFailed, isAwaited, pictureBefore, runWord, undoOf, type Line } from './outcome'
 import { changedSince, isSettingBack, settingNow, undoableSetting, undoSetting } from './undoSetting'
 import { changeText, fieldName, settingPlace, valueText, type Names } from './words'
 
@@ -81,6 +81,40 @@ function sinceText(edits: readonly ActivityChange[], lines: readonly Line[], nam
 
 const deletes = (since: { edits: readonly ActivityChange[] } | undefined): boolean => !!since?.edits.some(({ field }) => field === 'card')
 
+/** 删除 of cards with pictures, which an undo keeps: a step of the person's own, that their undo takes back. */
+function DeleteButton({
+  store,
+  ids,
+  why,
+  children = '删除',
+}: {
+  store: Store
+  ids: string[]
+  why?: string | undefined
+  children?: ReactNode
+}) {
+  const [busy, setBusy] = useState(false)
+  const remove = async () => {
+    setBusy(true)
+    // The cards are there until the page has the step, and a second press on them would be refused.
+    await act.removeCards(store, ids).then(() => store.caughtUp())
+    setBusy(false)
+  }
+  return (
+    <button
+      type="button"
+      className="btn small"
+      disabled={busy}
+      aria-disabled={why !== undefined}
+      data-tip={why}
+      onClick={why === undefined ? () => void remove() : undefined}
+    >
+      <icon.Trash />
+      {children}
+    </button>
+  )
+}
+
 function UndoButton({ why, onClick, children = '撤销' }: { why?: string | undefined; onClick(): void; children?: ReactNode }) {
   return (
     <button
@@ -126,13 +160,7 @@ function UndoCard({ store, task, line, names }: { store: Store; task: string; li
   const [since, setSince] = useState<act.Since>()
   const undo = undoOf(line, { doc, runs, openRequests })
   if (!undo || isKept) return null
-  if (undo === 'delete')
-    return (
-      <button type="button" className="btn small" onClick={() => void act.removeCards(store, [line.id])}>
-        <icon.Trash />
-        删除
-      </button>
-    )
+  if (undo === 'delete') return <DeleteButton store={store} ids={[line.id]} />
   if (undo !== true) return <UndoButton why={undo.why} onClick={() => undefined} />
   const what = { task, cards: [line.id] }
   if (!since) return <UndoButton onClick={() => void act.undoTask(store, what).then(setSince)} />
@@ -262,7 +290,8 @@ export function Lines({ store, task, lines, names, own }: LinesProps) {
 /**
  * 全部撤销: all the task did to the project as one step, the pictures its runs took the place of too, and each setting it
  * changed, asking once about what was changed since. What the person chose to keep of one card before stays, and is not
- * asked about again. Nothing where nothing of it can go back.
+ * asked about again. Where all there is to take back are cards it made, some with pictures, 全部删除 deletes them instead, as
+ * an undo would keep those. Nothing where nothing of it can go back.
  */
 export function UndoAll({ store, task, lines, own }: Omit<LinesProps, 'names' | 'task'> & { task: string }) {
   const state = useStore(store, (s) => s)
@@ -278,6 +307,15 @@ export function UndoAll({ store, task, lines, own }: Omit<LinesProps, 'names' | 
   )
   const [stopped] = undos.flatMap((undo) => (typeof undo === 'object' ? [undo.why] : []))
   const what = { task, ...(kept.length ? { cards: left.flatMap(({ id, setting }) => (setting ? [] : [id])) } : {}), all: true }
+  const cards = left.filter((line) => undoOf(line, state) || pictureBefore(line, state.doc)?.back === false)
+  if (undos.includes('delete') && !settings.length && cards.every(({ id, came }) => came === 'new' && !filmPlace(id))) {
+    const making = cards.some(({ id }) => isAwaited(state, id)) ? '正在生成' : undefined
+    return (
+      <DeleteButton store={store} ids={cards.map(({ id }) => id)} why={making}>
+        全部删除
+      </DeleteButton>
+    )
+  }
   if (!some && !settings.length && !stopped) return null
   if (asked)
     return (

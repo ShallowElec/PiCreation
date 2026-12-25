@@ -300,3 +300,65 @@ it('has the first way on from a failed run on its line, and what is wrong in wor
   await view.click('降低尺寸')
   expect(fix.mock.lastCall?.slice(1, 3)).toEqual(['p1', 0])
 })
+
+/** A task that made cards `p1`, with a picture, and `p2`, without one, before the project was closed; `also` it did. */
+async function madeTwo(also: ActivityView[] = []) {
+  const by = { turn: 't', task: '画两张' }
+  const made = ['p1', 'p2'].map((id) =>
+    entry(id, { ...by, targets: [{ id, name: id }], changes: [{ node: id, field: 'card', after: { value: true } }] }),
+  )
+  const picture = { node: 'p1', field: 'picture', after: { asset: `${'a'.repeat(64)}.png` } }
+  const run = entry('r', { ...by, kind: 'run', of: ['p1'], targets: [{ id: 'p1', name: 'p1' }], changes: [picture] })
+  const view = await shown(page([run, ...made, ...also]))
+  const { doc } = view.store.state
+  const nodes = Object.fromEntries(['p1', 'p2', 'p3'].map((id) => [id, { ...doc.nodes['p1']!, id }]))
+  await view.settle(() => view.store.set({ doc: { ...doc, nodes } }))
+  return view
+}
+
+it('全部删除 deletes at once all the cards of a task that only made some, also after a restart, and once for two presses', async () => {
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
+  const execute = vi.spyOn(api, 'execute').mockReturnValue(answer.promise)
+  execute.mockClear()
+  const view = await madeTwo()
+  expect(view.said()).not.toContain('全部撤销')
+  await view.click('全部删除')
+  await view.click('全部删除')
+  answer.resolve({ ok: true, result: null, rev: 1 })
+  await view.settle()
+  expect(execute.mock.calls.map(([request]) => request)).toMatchObject([{ command: 'node.delete', args: { ids: ['p1', 'p2'] } }])
+})
+
+it('全部删除 waits while a picture is being made', async () => {
+  const execute = vi.spyOn(api, 'execute')
+  execute.mockClear()
+  const view = await madeTwo()
+  await view.settle(() => view.store.set({ runs: new Map([['p2', { node: 'p2', state: 'running' } as never]]) }))
+  await view.click('全部删除')
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('has 全部撤销 for a task that changed another card too', async () => {
+  const changes = [{ node: 'p3', field: 'recipe.steps', before: { value: 4 }, after: { value: 8 } }]
+  const view = await madeTwo([entry('x', { turn: 't', targets: [{ id: 'p3', name: 'p3' }], steps: [{ id: 1, rev: 1 }], changes })])
+  expect(view.said().filter((name) => name.startsWith('全部') && name !== '全部')).toEqual(['全部撤销'])
+})
+
+it('shows the task a link leads to while the page is open, again after another was chosen', async () => {
+  const view = await shown(page([entry('b', { turn: 'b', task: '乙' }), entry('a', { turn: 'a', task: '甲', at: 1000 })]))
+  for (const _ of [1, 2]) {
+    await view.settle(() => view.store.set({ place: { place: 'activity', entry: 'a' } }))
+    expect(view.headings()).toContain('甲')
+    await view.fire('click', 'activity-task')
+    expect(view.headings()).toContain('乙')
+  }
+})
+
+it('全部删除 can be pressed again where the first had no answer', async () => {
+  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('offline'))
+  execute.mockClear()
+  const view = await madeTwo()
+  await view.click('全部删除')
+  await view.click('全部删除')
+  expect(execute).toHaveBeenCalledTimes(2)
+})
