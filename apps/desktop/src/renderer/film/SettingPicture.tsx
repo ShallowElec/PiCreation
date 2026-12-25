@@ -163,7 +163,8 @@ export function SettingNotes({
   as: 'input' | 'textarea'
   frozen: boolean
   typed: string | undefined
-  type(notes: string): void
+  /** Takes what is written, or undefined once that is what is saved. */
+  type(notes: string | undefined): void
   write(notes: string): void
   save(notes: string): void
   children?: ReactNode
@@ -178,7 +179,10 @@ export function SettingNotes({
         aria-label={`${entity.name} 说明`}
         placeholder="说明"
         value={text}
-        onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => (frozen || waits ? type : write)(event.target.value)}
+        onChange={({ target }: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+          if (frozen || waits) type(target.value === notes ? undefined : target.value)
+          else write(target.value)
+        }}
       />
       {(waits || (frozen && Field === 'textarea')) && (
         <div className="film-library-frozen">

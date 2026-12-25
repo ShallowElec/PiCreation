@@ -770,6 +770,15 @@ export async function makePicture(
   const asks = (ask: Ask | undefined) => void (ask ? orders.set(key, { ...known, draft: { ...draft, ask } }) : orders.delete(key))
   const id = known.card ?? (await createPicture(store, draft, { whole: true, asks, visit: known.visit }))
   if (!id) return
+  if (again && known.card === undefined && store.state.online) {
+    // The order was done the first time, and the kernel answers with that card, also where it was undone since.
+    const { documentId } = store.state
+    await store.caughtUp()
+    if (store.state.documentId === documentId && !store.state.doc.nodes[id]) {
+      orders.delete(key)
+      return makePicture(store, recipe, said, { added, visit })
+    }
+  }
   orders.set(key, { draft, card: id })
   if (id !== known.card) added(id)
   await runDraft(store, id, draft, said ? { [id]: said } : {})
