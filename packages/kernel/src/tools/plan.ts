@@ -110,6 +110,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   // It is only looked at, which nobody needs to agree to.
   if (def.effect === 'read' && acts.every(({ verdict }) => verdict === 'do')) return null
   const spends = doing.flatMap((act) => act.spends ?? [])
+  const started = spends.flatMap((spend) => (spend === true ? runsOf(tool, targets) : runsOf(spend.kind, spend.nodes)))
   const runs = spends.flatMap((spend) => (spend !== true && !spend.later && !spend.nodes.some((id) => PLACE.test(id)) ? [spend] : []))
   const quotes = (await Promise.all(runs.map(quote))).filter((need) => need !== null)
   /** Part of what it costs is known only once it is made. */
@@ -131,7 +132,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   const document = ctx.session.bus.document
   const loose = resultsAside(def)
   const cards = Object.fromEntries(
-    Object.entries(cardsAsked(document, targets, spends.length > 0)).map(([id, { name, ...card }]) =>
+    Object.entries(cardsAsked(document, targets, started.length ? started : undefined)).map(([id, { name, ...card }]) =>
       PLACE.test(id)
         ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }]
         : [id, { ...card, name, was: cardState(document, id, loose) }],
@@ -155,9 +156,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
       call: '',
       digest: callDigest(def, marked(def), args, doing),
-      ...(spends.length
-        ? { runs: spends.flatMap((spend) => (spend === true ? runsOf(tool, targets) : runsOf(spend.kind, spend.nodes))) }
-        : {}),
+      ...(started.length ? { runs: started } : {}),
       about: aboutOf(def, args, targets),
       cards,
       planned: loose ? 'loose' : 'asIs',

@@ -23,7 +23,8 @@ export type ModeSet = z.infer<typeof modeSetSchema>
 const loosens = ({ is, then }: ModeSet): boolean =>
   is === 'bypass' || (then !== undefined && AGENT_MODES.indexOf(is) > AGENT_MODES.indexOf(then))
 
-let latest = 0
+/** Those that loosen whose end the clock has said, by when they were set and end; another one has its own time. */
+const over = new Set<string>()
 /**
  * Whether the time of `set` is not over. A clock set back would make it last longer: one that loosens is over once the
  * clock has said its end, or says a time before it was set, while one that tightens lasts until the clock says its end.
@@ -34,8 +35,9 @@ function lasts(set: ModeSet, now?: number): boolean {
   if (until === undefined) return true
   const says = now ?? Date.now()
   if (now !== undefined || !loosens(set)) return says < until
-  latest = Math.max(latest, says)
-  return latest < until && says >= at
+  const key = `${at} ${until}`
+  if (says >= until) over.add(key)
+  return !over.has(key) && says >= at
 }
 
 /** The mode `set` says now (`lasts`); undefined where none is set, or none was before one whose time is over. */

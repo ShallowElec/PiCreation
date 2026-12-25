@@ -206,21 +206,55 @@ it.each<['auto' | 'bypass', string]>([
   await answer(questions, false)
   await modeHeld({ modes: undefined, questions }, { modeSet: none }, 'external:codex', { is })
   expect(await questions.rule(asked)).toMatchObject({ is: then })
+  // By which a no kept elsewhere, as that to a trial is, is over too.
+  expect(questions.liftedAt('external:codex\ntab') > 0).toBe(is === 'bypass')
+})
+
+const cardsOf = (...ids: string[]) => ids.map((id) => `delete_items\n${id}`)
+it('has a call for many cards take the place of those that wait for each, also when no more may wait', async () => {
+  const questions = await open()
+  const drop = (...ids: string[]) => wanted({ digest: ids.join(), about: cardsOf(...ids) }, { turn: 't1' })
+  const ids = Array.from({ length: 20 }, (_, i) => `c${i}`)
+  for (const id of ids) await questions.rule(drop(id))
+  const heard: Change[] = []
+  questions.listen((change) => heard.push(change))
+  expect(await questions.rule(drop(...ids.slice(1), 'more'))).toMatchObject({
+    is: 'wait',
+    no: 21,
+    covers: ids.slice(1).map((_, i) => i + 2),
+  })
+  expect([questions.pending().length, heard[0]!.ended?.length, heard[0]!.ended?.[0]?.how]).toEqual([2, 19, 'covered'])
+})
+
+it.each<[string, Partial<Wanted['line']>, Partial<Wanted>]>([
+  ['gives more than its cards', { gives: [{ title: '名称', value: '夜景' }] }, {}],
+  ['changes them', { changes: [{ node: 'p', field: 'name', after: { text: '夜景' } }] }, {}],
+  ['is of another task', {}, { turn: 't2' }],
+])('leaves a question that waits beside a call for more cards when it %s', async (_, line, more) => {
+  const questions = await open()
+  await questions.rule(wanted({ about: cardsOf('p'), ...line }, { turn: 't1', ...more }))
+  await questions.rule(wanted({ digest: 'both', about: cardsOf('p', 'q') }, { turn: 't1' }))
+  expect(questions.pending()).toHaveLength(2)
 })
 
 it.each([
-  ['20 questions', false, 20],
-  ['500 calls in one question', true, 500],
-])('has an agent wait with at most %s, also past a restart, and leaves others theirs', async (_, joins, most) => {
+  ['20 questions', 20, 1],
+  ['500 calls in one question', 1, 500],
+])('has an agent wait with at most %s, also past a restart, and leaves others theirs', async (_, most, lines) => {
   let questions = await open()
-  const ask = (n: number, who = 'external:codex') => questions.rule(wanted({ digest: `${n}` }, { joins, turn: 't1', who }))
-  for (let n = 0; n < most; n++) await ask(n)
+  const ask = (n: number, who = 'external:codex') => questions.rule(wanted({ digest: `${n}` }, { turn: 't1', who }))
+  if (lines > 1)
+    await questions.propose(
+      { who: 'external:codex', turn: 't1', agent: 'Codex', account: 'ann', plan: { summary: '清理', made: {} } },
+      Array.from({ length: lines }, (_line, n) => ({ ...wanted({ digest: `${n}` }).line, nth: n + 1 })),
+    )
+  else for (let n = 0; n < most; n++) await ask(n)
   questions = await open()
-  await expect(ask(most)).rejects.toThrow('Not done, and not asked')
+  await expect(ask(lines * most)).rejects.toThrow('in one plan')
   expect(await ask(0)).toMatchObject({ known: true })
-  expect(await ask(most, 'external:other')).toMatchObject({ is: 'wait' })
+  expect(await ask(lines * most, 'external:other')).toMatchObject({ is: 'wait' })
   await answer(questions, false)
-  expect(await ask(most)).toMatchObject({ is: 'wait' })
+  expect(await ask(lines * most)).toMatchObject({ is: 'wait' })
 })
 
 const CHANGE = { node: 'p', field: 'recipe.prompt', before: { text: '灯塔' }, after: { text: '夜景\n\u202e一行' } }

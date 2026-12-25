@@ -3,7 +3,6 @@
  * call puts to the person, which it ends at (`questions.ts`). The budget gate weighs and says what a yes is needed for;
  * this has it asked, and says what a yes given before still covers.
  */
-import type { ProjectDocument } from '@picreation/core'
 import type { CallRecord } from '../activity'
 import type { AgentMode } from '../shared/agentMode'
 import { OWNER } from '../auth'
@@ -95,20 +94,25 @@ export class SpendConsent {
     return runsOf(this.#p.def.name, [...this.#p.targets, ...(request.targets ?? [])])
   }
 
-  /** The no that is the person's last word on what `request` starts (`Questions.refusedRun`). */
+  /** What `request` is known by. */
+  #call(request: Request): Pick<Wanted, 'as' | 'planned'> & { line: { digest: string; cards: Wanted['line']['cards']; runs: string[] } } {
+    const { document } = this.#p.session.bus
+    const nodes = (request.kind === 'spend' ? request.targets : request.nodes) ?? []
+    const runs = this.#runsOf(request)
+    // A run is the same run whichever tool starts it.
+    const as: Wanted['as'] = (made) =>
+      request.kind === 'spend' ? digestOf(this.#p.def.name, [this.#p.digest(made), request.title]) : runDigest(request, made)
+    return {
+      as,
+      planned: Object.fromEntries(nodes.map((id) => [id, cardState(document, id, true)])),
+      line: { digest: as({}), cards: cardsAsked(document, nodes, runs), runs },
+    }
+  }
+
+  /** The no that stands to what `request` starts (`Questions.refusedRun`). */
   #refused(request: Request) {
     const { session, caller } = this.#p
-    const { document } = session.bus
-    const call = request.kind === 'spend' ? undefined : request
-    return session.questions?.refusedRun(
-      { who: askerOf(caller), ...taskOf(caller) },
-      this.#runsOf(request),
-      call && {
-        as: (made) => runDigest(call, made),
-        planned: runState(document, call.nodes),
-        line: { digest: runDigest(call), cards: cardsAsked(document, call.nodes) },
-      },
-    )
+    return session.questions?.refusedRun({ who: askerOf(caller), ...taskOf(caller) }, this.#runsOf(request), this.#call(request))
   }
 
   of(request: Request): Consent {
@@ -156,8 +160,8 @@ export class SpendConsent {
     if (line !== undefined && !this.#refused(request) && questions.covers(line, { price, platforms, terms })) return undefined
     const { signal: _signal, ...what } = request
     const run = what.kind === 'spend' ? undefined : what
-    const about = run?.nodes ?? (what.kind === 'spend' ? (what.targets ?? []) : [])
-    const cards = cardsAsked(session.bus.document, about, run !== undefined)
+    const call = this.#call(request)
+    const { cards } = call.line
     const cost = sumCosts(need.price.cost)
     const cap = mode === 'auto' ? this.#offered(cost) : undefined
     const facts = [
@@ -172,8 +176,6 @@ export class SpendConsent {
       run && record.changes.length
         ? `start that run alone, with generate and what: ${run.kind}, as what this call changed before it is done`
         : undefined
-    const digest = (made: Readonly<Record<string, string>> = {}) =>
-      run ? runDigest(run, made) : digestOf(def.name, [this.#p.digest(made), need.title, ...(held ? [record.id] : [])])
     const wanted: Wanted = {
       who: askerOf(caller),
       ...(turn === undefined ? {} : { turn }),
@@ -191,19 +193,15 @@ export class SpendConsent {
         !price.unpriced.length &&
         !platforms.length &&
         !acts.some((act) => act.risks.length),
-      as: digest,
-      planned: runState(session.bus.document, about),
+      ...call,
       line: {
+        ...call.line,
         title: run ? need.title : nameIn(need.title),
         effect: def.effect,
         gives: run ? [] : gives(),
         facts,
         irreversible: need.price.cost.length > 0 || need.price.unpriced.length > 0,
         call: record.id,
-        // A run is the same run whichever tool starts it.
-        digest: digest(),
-        runs: this.#runsOf(request),
-        cards,
         terms: [...new Set([...terms, ...platforms])],
         modes: need.always || this.#p.acts('auto').some(({ verdict }) => verdict !== 'do') ? ['review', 'auto'] : ['review'],
         price,
@@ -215,10 +213,7 @@ export class SpendConsent {
       },
     }
     const ruling = held
-      ? await this.#held(questions, () => ({
-          ...wanted,
-          line: { ...wanted.line, cards: cardsAsked(session.bus.document, about, run !== undefined) },
-        }))
+      ? await this.#held(questions, () => ({ ...wanted, line: { ...wanted.line, cards: this.#call(request).line.cards } }))
       : await questions.rule(wanted)
     caller.signal.throwIfAborted()
     if (ruling.is === 'free') return undefined
@@ -275,7 +270,4 @@ export class SpendConsent {
   }
 }
 
-/** The cards of a run as a line of a plan knows them (`Line.planned`). */
-const runState = (document: ProjectDocument, nodes: readonly string[]) =>
-  Object.fromEntries(nodes.map((id) => [id, cardState(document, id, true)]))
 const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => sum + (c.currency === currency ? c.amount : 0), 0)

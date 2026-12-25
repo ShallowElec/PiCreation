@@ -33,6 +33,7 @@ export async function modeHeld(
 ): Promise<void> {
   live.modeSet(key, own)
   const now = modeNow(project?.modes?.of(key)) ?? modeNow(own)
+  if (now === 'bypass') project?.questions?.letLoose(key)
   if (now)
     await project?.questions?.withdraw(
       ({ who }, line) => isAgent(who, key) && !line.modes.includes(now) && (now === 'bypass' || !isNo(line)),

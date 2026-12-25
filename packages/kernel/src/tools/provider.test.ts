@@ -220,6 +220,12 @@ describe('draft_provider', () => {
     ['a base URL on a private network', 'definition.baseUrl', 'https://192.168.1.20/v1', 'on this machine or a private network'],
     ['a host written as a template', `${submit}.url`, 'https://{{params.region}}.pix.example/images', 'write the host out'],
     ['an address that begins with a template', `${submit}.url`, '{{model}}/images', 'begins with a template'],
+    [
+      'a host of each account’s own',
+      `${submit}.url`,
+      '{{credentials.apiKey}}/v1/x',
+      'write the host of this person’s account out in baseUrl',
+    ],
     ['a credential that is not declared', 'definition.auth.value', 'Bearer {{credentials.token}}', 'credentials.token is not declared'],
     [
       'a credential no template uses',

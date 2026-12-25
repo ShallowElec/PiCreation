@@ -24,9 +24,9 @@ export interface Device {
   kind: DeviceKind
   /**
    * A desktop app that may do what only its main process does, after the system's dialog (`Caller.shell`): it joined with an
-   * invite, or a desktop app that has the mark let it in after such a dialog. Code of a plugin in a page can let a device in
-   * as well, which any program may be, so one let in from a page has none and counts as a browser, as does one from
-   * before there was the mark.
+   * invite made at the command line or by a desktop app that has the mark, or such an app let it in after that dialog.
+   * Code of a plugin in a page can invite and let in as well, and any program may be what joins, so one that came in from
+   * a page has none and counts as a browser, as does one from before there was the mark.
    */
   shell?: true
   /** The sha256 of the token's secret, in hex. */

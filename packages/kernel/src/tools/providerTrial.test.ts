@@ -157,7 +157,7 @@ async function setup(
   const drafted = await docs.draftProvider.run(docs.draftProvider.input.parse(draftArgs), { handles })
   expect(drafted.isError).toBeUndefined()
   const project = await Project.open(join(dir, 'project'), 'p', '0.1.0')
-  let heardAt = 0
+  let liftedAt = 0
   const actor = 'agent:builtin' as const
   const ctx = {
     actor,
@@ -166,11 +166,11 @@ async function setup(
     handles,
     mode,
     progress: () => undefined,
-    session: { project, questions: { heardAt: () => heardAt } },
+    session: { project, questions: { liftedAt: () => liftedAt } },
   }
   const id = handles.id('d', 'd1', 'draft')
-  const trial = (cap?: unknown, { draft = id, turn = 't1' } = {}) =>
-    tools.trialProvider.run(tools.trialProvider.input.parse({ draft, ...(cap ? { cap } : {}) }), { ...ctx, turn })
+  const trial = (cap?: unknown, { draft = id, turn = 't1', mode: as = mode } = {}) =>
+    tools.trialProvider.run(tools.trialProvider.input.parse({ draft, ...(cap ? { cap } : {}) }), { ...ctx, turn, mode: as })
   /** Drafts the same again as platform `name`, and what it is kept under. */
   const redraft = async (name: string) => {
     await docs.draftProvider.run(docs.draftProvider.input.parse({ ...draftArgs, definition: { ...draftArgs.definition, id: name } }), {
@@ -180,12 +180,18 @@ async function setup(
   }
   const { proposeProviderInstall } = tools
   const proposed = (update?: boolean, name = 'Pix AI') => proposeProviderInstall.input.parse({ draft: id, name, update })
-  const install = (update?: boolean) => proposeProviderInstall.run(proposed(update), {})
+  /** Installs as the dispatcher does, `meanwhile` between what the call is weighed by and its run. */
+  const install = async (update?: boolean, meanwhile?: () => Promise<unknown>) => {
+    const args = proposed(update)
+    await proposeProviderInstall.acts(args)
+    await meanwhile?.()
+    return proposeProviderInstall.run(args, { ...ctx, turn: 't1' })
+  }
   /** What the person is asked before the install, and what of that `mode` leaves to them. */
   const asks = async (update?: boolean, name?: string, mode: AgentMode = 'auto') =>
     (await proposeProviderInstall.acts(proposed(update, name))).map((act) => judge(act, mode))
   /** The person writes to the agent. */
-  const write = () => (heardAt = Date.now())
+  const write = () => (liftedAt = Date.now())
   return { sent, questions, installed, replaced, saved, tools, write, trial, redraft, install, asks, project }
 }
 
@@ -318,6 +324,30 @@ describe('trial_provider', () => {
     write()
     await trial()
     expect(questions).toHaveLength(2)
+  })
+
+  it('is asked for again in 全部放行, past a no', async () => {
+    const { trial, questions } = await setup(undefined, answers(), 'decline')
+    await trial()
+    await trial(undefined, { mode: 'bypass' })
+    expect(questions).toHaveLength(2)
+  })
+
+  const EDITS = 'https://api.pix.example/v1/edits'
+  const editor = (task: string) => [model('pix-edit', { uses: { [task]: { operation: 'edit' } } })]
+  const media = { submit: { url: 'edits', json: { image: '{{media.0.dataUrl}}' } }, outputs: { list: 'images[]', url: 'url' } }
+  it.each([
+    ['instruct-edit', '{{input.dataUrl}}', 'png'],
+    ['upscale', '{{media.0.dataUrl}}', 'png'],
+    ['inpaint', '{{mask.dataUrl}}', 'png'],
+    ['video-upscale', '{{media.0.dataUrl}}', 'mp4'],
+  ])('tries a platform that only does %s on a picture or clip of the app', async (task, image, format) => {
+    const pages = { ...answers(), [EDITS]: answers()[SUBMIT]! }
+    const operations = { edit: { ...media, submit: { url: 'edits', json: { image } } } }
+    const { trial, sent } = await setup(editor(task), pages, undefined, undefined, { operations })
+    await trial()
+    const [, mime, data] = /^data:\w+\/(\w+);base64,(.+)$/.exec((sent[0]?.json as { image: string }).image) ?? []
+    expect([mime, Buffer.from(data ?? '', 'base64').length > 1000]).toEqual([format, true])
   })
 
   it('tries an unpriced model only when the person accepts it without a price', async () => {
@@ -458,6 +488,42 @@ describe('propose_provider_install', () => {
     await expect(asks()).rejects.toThrow('trial_provider first')
     await expect(install()).rejects.toThrow('trial_provider first')
     expect(installed).toEqual([])
+  })
+
+  const ODD = [model('pix-odd', { uses: { 'polish-boots': { operation: 'image' } } })]
+  it('puts the install of what cannot be tried to the person as untried, with the key', async () => {
+    const { trial, asks, install, questions, saved } = await setup(ODD)
+    expect((await trial()).text).toContain('Call propose_provider_install')
+    expect(await asks()).toEqual([])
+    expect((await install()).isError).toBeUndefined()
+    expect(questions).toMatchObject([{ accept: '安装', details: expect.arrayContaining([{ type: 'text', text: '没有试用过' }]) }])
+    expect(questions[0]?.fields).toHaveProperty(['credentials.apiKey'])
+    expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1', 'owner']])
+  })
+
+  it('installs nothing untried that the person says no to, and asks once about the very same', async () => {
+    const { install, installed, questions } = await setup(ODD, answers(), 'decline')
+    await install()
+    expect((await install()).text).toContain('said no to installing this very draft')
+    expect([installed, questions.length]).toEqual([[], 1])
+  })
+
+  it('puts the install after a trial that failed to the person with why, though one worked since the call was weighed', async () => {
+    let down = true
+    const pages = {
+      ...answers(),
+      [SUBMIT]: () => (down ? new Response('{"error":{"message":"overloaded"}}', { status: 400 }) : answers()[SUBMIT]!()),
+    }
+    const { trial, install, questions } = await setup(undefined, pages)
+    await trial()
+    await install(false, async () => {
+      down = false
+      await trial()
+    })
+    expect(questions).toHaveLength(3)
+    await install()
+    expect(questions).toHaveLength(3)
+    await trial()
   })
 
   it.each([

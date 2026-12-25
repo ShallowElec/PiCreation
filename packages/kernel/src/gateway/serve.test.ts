@@ -1107,10 +1107,21 @@ describe("a server's people and their projects", () => {
 })
 
 /** The owner signed in on a gateway started anew: its address and their cookie. */
-async function signedInOwner(): Promise<{ url: string; cookie: string }> {
+async function signedInOwner(app = false): Promise<{ url: string; cookie: string }> {
   const { url } = await start()
   const { link, code } = await ownerInvite()
+  if (app) return { url, cookie: `picreation=${await redeemedByApp(link, code)}` }
   return { url, cookie: (await redeem(link, code)).headers.get('set-cookie')!.split(';')[0]! }
+}
+
+/** The token of a desktop app that redeems an invite, as any program may that says it is one. */
+const redeemedByApp = async (link: string, code: string): Promise<string> => {
+  const answer = await fetch(link, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-picreation-client': 'desktop' },
+    body: JSON.stringify({ code, name: '笔记本', kind: 'desktop' }),
+  })
+  return ((await answer.json()) as { token: string }).token
 }
 
 /** Calls the gateway's own `name` as the device holding `cookie`, as its page does. */
@@ -2026,8 +2037,8 @@ describe('disabling and deleting a member', () => {
 })
 
 /** The owner, signed in, with their first project, and the member 小红 signed in too: their cookies and ids, and the project's id. */
-async function ownerAndMember() {
-  const { url, cookie: owner } = await signedInOwner()
+async function ownerAndMember(app = false) {
+  const { url, cookie: owner } = await signedInOwner(app)
   const project = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', owner)).headers.get('location')!)![1]!
   const cookie = await member(url, owner, '小红')
   const people = (await accounts()) as { id: string; name: string }[]
@@ -2385,14 +2396,14 @@ describe("a person's agent tokens", () => {
    * project, her cookie and her desktop's token, her id and her project.
    */
   async function withDesktop() {
-    const people = await ownerAndMember()
-    const invite = (await callGateway(people.url, people.owner, 'members.reinvite', people.memberId)).body as { path: string; code: string }
-    const signedIn = await fetch(new URL(invite.path, people.url), {
+    const people = await ownerAndMember(true)
+    const invited = await fetch(new URL('/gateway/rpc/members.reinvite', people.url), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-picreation-client': 'desktop' },
-      body: JSON.stringify({ code: invite.code, name: '笔记本', kind: 'desktop' }),
+      headers: { 'x-picreation-client': 'desktop', authorization: `Bearer ${people.owner.split('=')[1]}`, ...SHELL },
+      body: JSON.stringify([people.memberId]),
     })
-    const desktop = ((await signedIn.json()) as { token: string }).token
+    const { path, code } = (await invited.json()) as { path: string; code: string }
+    const desktop = await redeemedByApp(new URL(path, people.url).href, code)
     const home = (await get(people.url, '/', '', { authorization: `Bearer ${desktop}` })).headers.get('location')!
     return { ...people, desktop, own: /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]! }
   }
@@ -2602,6 +2613,13 @@ describe("a person's agent tokens", () => {
       body: JSON.stringify({ code, name: '笔记本', kind: 'desktop' }),
     })
     const { token } = (await redeemed.json()) as { token: string }
+    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(403)
+  })
+
+  it('has the header count for nothing from a program that redeemed an invite a page made', async () => {
+    const { url, owner, memberId } = await ownerAndMember(true)
+    const { path, code } = (await callGateway(url, owner, 'members.reinvite', memberId)).body as { path: string; code: string }
+    const token = await redeemedByApp(new URL(path, url).href, code)
     expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(403)
   })
 

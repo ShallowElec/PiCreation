@@ -1,7 +1,7 @@
 /** What agents are told of the questions their calls put to the person (`../questions.ts`), and the tool to wait on one. */
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
-import { askerOf, cardState, type News, type Question, type Ruling } from '../questions'
+import { askerOf, cardState, stoodState, type News, type Question, type Ruling } from '../questions'
 import { nameIn } from '../plain'
 import { readImage } from '../shared/image'
 import type { Audience, ToolDef, ToolResult } from './registry'
@@ -40,6 +40,7 @@ export function ruledOut(ruling: Extract<Ruling, { is: 'no' | 'wait' }>, title: 
       audience === 'mcp'
         ? `When nothing else is left to do, call check_question ${q}. After a yes, ${again}.`
         : `When nothing else is left to do, say what waits and end your turn: you will be told what they decide. After a yes, ${again}.`,
+      ...(ruling.covers ? [`It takes the place of ${ruling.covers.map((no) => `q${no}`).join(', ')}.`] : []),
       ...(ruling.changed
         ? [
             `Their earlier yes was not for this: ${ruling.changed.length ? `${ruling.changed.join('、')} changed since` : 'what it would do or cost changed since'}.`,
@@ -60,12 +61,24 @@ export function cardName(document: ProjectDocument, id: string): string {
   return (typeof name === 'string' && nameIn(name)) || '未命名图片'
 }
 
-/** The cards `ids` as a question about them keeps them, with their recipes where it is about `runs` of them. */
-export const cardsAsked = (document: ProjectDocument, ids: readonly string[], runs = false): Question['lines'][number]['cards'] =>
+/** The cards `ids` as a question about them keeps them, and what one about `runs` of them does (`Line.cards`). */
+export const cardsAsked = (
+  document: ProjectDocument,
+  ids: readonly string[],
+  runs?: readonly string[],
+): Question['lines'][number]['cards'] =>
   Object.fromEntries(
     ids.map((id) => {
       const recipe = runs && document.nodes[id] ? readImage(document.nodes[id])?.recipe : undefined
-      return [id, { name: cardName(document, id), was: cardState(document, id), ...(recipe ? { recipe } : {}) }]
+      return [
+        id,
+        {
+          name: cardName(document, id),
+          was: cardState(document, id),
+          ...(recipe ? { recipe } : {}),
+          ...(runs ? { stood: stoodState(document, id, runs) } : {}),
+        },
+      ]
     }),
   )
 

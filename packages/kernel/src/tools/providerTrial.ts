@@ -6,7 +6,8 @@
  * one. What the person is told of it, what it does and costs and what a repair changes in the definition, is the tool's
  * own, not worded by the agent: a plugin runs with the app's rights, so that is the only gate. Both are for a caller that
  * holds `admin`, since they reach the owner's app: the key ends up in a plugin installed there. The trial asks in every
- * mode, as the person enters the key there.
+ * mode, as the person enters the key there, and so does the install of a draft that nothing could be tried of or whose
+ * trial made nothing, which they are told: whether that matters is theirs to say.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -31,7 +32,7 @@ import type { Net } from '../net/service'
 import type { Project } from '../project'
 import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
 import { aiLabel } from '../shared/aiLabel'
-import type { AskAnswer, AskField, AskRequest } from '../shared/ask'
+import type { AskAnswer, AskField, AskRequest, AskValues } from '../shared/ask'
 import { money } from '../shared/image'
 import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
@@ -44,6 +45,7 @@ import { handle } from './handles'
 import { downscale } from './picture'
 import type { Drafts, ProviderDraft } from './provider'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
+import { inputsOf, sizeOf, TRIAL_TASKS, writeInputs } from './trialInputs'
 
 /** What a trial may cost when the agent names no cap: one cheap picture at most platforms. */
 const DEFAULT_CAP: Cost = { amount: 0.1, currency: 'USD' }
@@ -57,13 +59,6 @@ const TRIAL_MS = 5 * 60_000
 /** How long a no to a trial holds for its task, as any other does. */
 const REFUSED_MS = 24 * 60 * 60_000
 const PROMPT = 'A red apple on a white table, soft daylight'
-/** The tasks a request can be made for without an input file, which a trial has none of, and what each makes. */
-const FROM_TEXT: Readonly<Record<string, MediaKind>> = {
-  'text-to-image': 'image',
-  'text-to-video': 'video',
-  'text-to-audio': 'audio',
-  'text-to-speech': 'audio',
-}
 const MADE: Record<MediaKind, string> = { image: 'picture', video: 'video', audio: 'sound' }
 /** The lines of a definition's changes the person is told of a repair, and how much of one value each shows. */
 const CHANGES_SHOWN = 30
@@ -100,18 +95,19 @@ export interface ProviderTrialOptions {
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
 }
 
-type Request = Omit<GenerateRequest, 'dir'>
+type Request = Omit<GenerateRequest, 'dir'> & { task: string }
 
-/** Every request of `draft` that needs no input file: each model, task and tier, at each size it makes. */
+/** Every request of `draft` a trial can make: each model, task and tier, at each size it makes. */
 function requestsOf({ definition }: ProviderDraft): Request[] {
   return definition.models.flatMap((model) =>
     Object.keys(model.uses).flatMap((task) => {
-      const kind = FROM_TEXT[task]
+      const kind = TRIAL_TASKS[task]?.makes
       if (!kind) return []
+      const own = sizeOf(task)
       const { limits } = model
       const steps = limits?.steps ? Math.min(Math.max(30, limits.steps.min), limits.steps.max) : 30
       return model.tiers.flatMap((tier) =>
-        (limits?.sizes ?? [{ width: 1024, height: 1024 }]).map(({ width, height }) => ({
+        (limits?.sizes ?? [own]).map(({ width, height }) => ({
           kind,
           task,
           prompt: PROMPT,
@@ -128,7 +124,7 @@ function requestsOf({ definition }: ProviderDraft): Request[] {
           seed: null,
           width,
           height,
-          ...(kind === 'image' ? {} : { duration: Math.min(...(limits?.durations ?? [5])) }),
+          ...(kind === 'image' ? {} : { duration: Math.min(...(limits?.durations ?? [own.duration ?? 5])) }),
           ...(kind === 'video' ? { fps: Math.min(...(limits?.fps ?? [24])) } : {}),
         })),
       )
@@ -137,15 +133,21 @@ function requestsOf({ definition }: ProviderDraft): Request[] {
 }
 
 /**
- * The request to try: the one the provider's own price rules make cheapest, the smallest first among equals, then
- * the first declared; an unpriced one only when none is priced. Undefined when no request needs no input file.
+ * The request to try: one that needs no input file before one that does, of those the one the provider's own price rules
+ * make cheapest, the smallest first among equals, then the first declared; an unpriced one only when none is priced.
+ * Undefined when the app knows none of the tasks.
  */
 async function cheapest(backend: Backend, draft: ProviderDraft): Promise<{ request: Request; cost?: Cost } | undefined> {
   const checked = await Promise.all(
-    requestsOf(draft).map(async (request) => ({ request, check: await backend.check?.({ ...request, dir: '' }, {}) })),
+    requestsOf(draft).map(async (request) => ({
+      request,
+      check: await backend.check?.({ ...request, ...inputsOf(request.task, '', request), dir: '' }, {}),
+    })),
   )
   const pixels = (r: Request) => r.width * r.height * (r.duration ?? 1)
-  const ok = checked.filter((c) => c.check?.ok).sort((a, b) => pixels(a.request) - pixels(b.request))
+  const can = checked.filter((c) => c.check?.ok)
+  const plain = can.filter(({ request }) => !TRIAL_TASKS[request.task]?.takes)
+  const ok = (plain.length ? plain : can).sort((a, b) => pixels(a.request) - pixels(b.request))
   const priced = ok.filter((c) => c.check?.cost).sort((a, b) => (a.check?.cost?.amount ?? 0) - (b.check?.cost?.amount ?? 0))
   const pick = priced[0] ?? ok[0]
   return pick && { request: pick.request, ...(pick.check?.cost ? { cost: pick.check.cost } : {}) }
@@ -230,11 +232,23 @@ function credentialFields(draft: ProviderDraft): Record<string, AskField> {
   )
 }
 
+/** What the person entered of the credentials of `draft`, or the name of one that they left empty and it needs. */
+function entered(draft: ProviderDraft, values: AskValues): Record<string, string> | string {
+  const credentials: Record<string, string> = {}
+  for (const [name, field] of Object.entries(draft.credentials)) {
+    const value = values[`credentials.${name}`]
+    const text = typeof value === 'string' ? value.trim() : ''
+    if (text) credentials[name] = text
+    else if (!field.optional) return `credentials.${name}`
+  }
+  return credentials
+}
+
 /**
  * What the plugin does and what it costs, as the person is told before it is installed: which keys it sends where, each
- * host it reaches, at what price. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
+ * host it reaches, at what price. `untested`, the key is entered with that question. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
  */
-function about(draft: ProviderDraft, backend: Backend): { keys: string[]; hosts: string[]; costs: string } {
+function about(draft: ProviderDraft, backend: Backend, untested: boolean): { keys: string[]; hosts: string[]; costs: string } {
   const per = { run: '每次', second: '每秒', megapixel: '每百万像素' } as const
   const prices = backend.catalog().models.flatMap((m) => m.prices ?? [])
   const ranges = (Object.keys(per) as (keyof typeof per)[]).flatMap((unit) => {
@@ -246,7 +260,7 @@ function about(draft: ProviderDraft, backend: Backend): { keys: string[]; hosts:
   const { keyHosts } = draft
   return {
     keys: [
-      ...[...credentialTitles(draft).values()].map((title) => `会使用并保存试用时填写的 ${title}`),
+      ...[...credentialTitles(draft).values()].map((title) => `会使用并保存${untested ? '这里' : '试用时'}填写的 ${title}`),
       ...(keyHosts.length > 3 ? [`会把它发送到 ${keyHosts.join('、')}`] : []),
     ],
     hosts: draft.hosts.map((host) => `会访问 ${host}`),
@@ -309,9 +323,11 @@ async function writePlugin(dir: string, id: string, name: string, draft: Provide
   await writeFile(join(dir, 'host', 'index.mjs'), HOST_CODE)
 }
 
-type TrialContext = Pick<ToolContext, 'actor' | 'account' | 'turn' | 'loose' | 'signal' | 'client' | 'handles' | 'progress' | 'mode'> & {
-  session: { project: Pick<Project, 'putFile'>; questions?: Pick<Questions, 'heardAt'> | undefined }
+/** What a call that asks the person by itself needs. */
+type Asking = Pick<ToolContext, 'actor' | 'account' | 'turn' | 'loose' | 'signal' | 'client' | 'mode'> & {
+  session: { questions?: Pick<Questions, 'liftedAt'> | undefined }
 }
+type TrialContext = Asking & Pick<ToolContext, 'handles' | 'progress'> & { session: { project: Pick<Project, 'putFile'> } }
 
 interface TrialArgs {
   draft: string
@@ -328,8 +344,31 @@ interface ProposeArgs {
 export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialOptions) {
   /** The key each draft's trial worked with; a draft the conversation has moved on from takes it along. */
   const tried = new WeakMap<ProviderDraft, Credentials>()
-  /** The trials the person said no to, by the task it was said in. */
-  const refused: { by: string; draft: ProviderDraft; what: string; at: number }[] = []
+  /** Why a draft's trial made nothing, which may be no fault of the draft: the person may have it installed all the same. */
+  const failures = new WeakMap<ProviderDraft, string>()
+  /** The installs of a draft no trial of which worked, by the call, which ask the person as they run. */
+  const untested = new WeakSet<ProposeArgs>()
+  /** The trials and installs of a draft the person said no to, by the task it was said in. */
+  const refused: { is: 'trial' | 'install'; by: string; draft: ProviderDraft; what: string; at: number }[] = []
+  const taskOfCall = (ctx: Asking) => `${askerOf(ctx)}\n${taskOf(ctx).turn ?? ''}`
+  /** The no that stands to what `is` of `draft` or of another for its platform or hosts. */
+  const refusalOf = (is: 'trial' | 'install', { definition, hosts }: ProviderDraft, ctx: Asking) =>
+    ctx.mode === 'bypass'
+      ? undefined
+      : refused.findLast(
+          (r) =>
+            r.is === is &&
+            r.by === taskOfCall(ctx) &&
+            Date.now() - r.at < REFUSED_MS &&
+            r.at > (ctx.session.questions?.liftedAt(askerOf(ctx)) ?? 0) &&
+            (r.draft.definition.id === definition.id ||
+              hosts.some((host) => declares(r.draft.hosts, host) || r.draft.hosts.some((h) => declares([host], h)))),
+        )
+  const saidNo = (what: string) =>
+    failed(
+      `Nothing was sent, and the person was not asked again: they said no to ${what} this very draft in this task. A changed one is put ` +
+        'to them again; or find another way that serves what they asked for, or ask them about it.',
+    )
 
   const draftOf = (id: string): ProviderDraft => {
     const draft = drafts.get(id)
@@ -342,7 +381,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     title: '试用平台',
     description:
       "Tries a draft once at the platform with the person's key: its cheapest request (the lowest price, the smallest " +
-      'size, one result, the shortest length) for a task that needs no input file. The person enters the key and ' +
+      'size, one result, the shortest length), on a small picture or clip of the app where its models need one. The person enters the key and ' +
       'approves the cost first. Refused before anything is sent when the estimate is over cap. Returns the result ' +
       "picture, or the platform's error to fix the definition by.",
     effect: 'run',
@@ -362,25 +401,17 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     async run({ draft: id, cap = DEFAULT_CAP }: TrialArgs, ctx: TrialContext): Promise<ToolResult> {
       const draft = draftOf(id)
       const { definition } = draft
-      const by = `${askerOf(ctx)}\n${taskOf(ctx).turn ?? ''}`
-      const no = refused.findLast(
-        (r) =>
-          r.by === by &&
-          Date.now() - r.at < REFUSED_MS &&
-          r.at > (ctx.session.questions?.heardAt(askerOf(ctx)) ?? 0) &&
-          (r.draft.definition.id === definition.id ||
-            draft.hosts.some((host) => declares(r.draft.hosts, host) || r.draft.hosts.some((h) => declares([host], h)))),
-      )
-      if (no && isDeepStrictEqual(no.draft, draft))
-        return failed(
-          `Nothing was sent, and the person was not asked again: they said no to trying this very draft in this task. A changed one is put ` +
-            'to them again; or find another way that serves what they asked for, or ask them about it.',
-        )
+      const no = refusalOf('trial', draft, ctx)
+      if (no && isDeepStrictEqual(no.draft, draft)) return saidNo('trying')
       let answered = false
       const fetch = trialFetch(net, draft.hosts, () => (answered = true))
       const backend = createProvider(definition, {}, { fetch })
       const picked = await cheapest(backend, draft)
-      if (!picked) return failed(`No model of ${definition.id} makes anything from text alone, which a trial needs.`)
+      if (!picked)
+        return failed(
+          `Nothing of ${definition.id} can be tried, as the app has no input for what its models do. Call propose_provider_install: ` +
+            'the person is told that it was not tried, and decides.',
+        )
       const { request, cost } = picked
       const model = definition.models.find((m) => m.id === request.model)?.name ?? request.model
       const asked = `${model}, ${request.tier}, ${request.width}×${request.height}${request.duration ? `, ${request.duration} s` : ''}`
@@ -436,7 +467,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
         return failed('Nothing was sent: the person enters the key in PiCreation, which is not open. Ask them to open it, then try again.')
       if (answer.action === 'decline')
         refused.push({
-          by,
+          is: 'trial',
+          by: taskOfCall(ctx),
           draft,
           what: `${definition.id}，${what}${cost ? `，预计 ${money(cost)}` : ''}，访问 ${draft.hosts.join('、')}`,
           at: Date.now(),
@@ -445,19 +477,19 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       const { values } = answer
       if (cost && typeof values['cap'] === 'number' && cost.amount > values['cap'])
         return failed(`Nothing was sent: the person set the cap to ${money({ ...cost, amount: values['cap'] })}, below ${money(cost)}.`)
-      const credentials: Record<string, string> = {}
-      for (const [name, field] of Object.entries(draft.credentials)) {
-        const value = values[`credentials.${name}`]
-        const text = typeof value === 'string' ? value.trim() : ''
-        if (text) credentials[name] = text
-        else if (!field.optional) return failed(`Nothing was sent: the person left credentials.${name} empty.`)
-      }
+      const credentials = entered(draft, values)
+      if (typeof credentials === 'string') return failed(`Nothing was sent: the person left ${credentials} empty.`)
       const dir = await mkdtemp(join(tmpdir(), 'picreation-trial-'))
       try {
         let made: Made
+        const inputs = join(dir, 'inputs')
+        await mkdir(inputs)
+        await writeInputs(request.task, inputs, request)
+        const out = join(dir, 'made')
+        await mkdir(out)
         try {
           made = await backend.generate(
-            { ...request, dir },
+            { ...request, ...inputsOf(request.task, inputs, request), dir: out },
             {
               signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TRIAL_MS)]),
               credentials,
@@ -473,14 +505,19 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
             error instanceof DOMException && error.name === 'TimeoutError'
               ? `it did not finish in ${TRIAL_MS / 60_000} min`
               : withoutPaths(masked(messageOf(error), Object.values(credentials)), [])
+          failures.set(draft, plain(why, 200))
           // Once the platform took a request it may have charged for it, so what the trial was estimated at counts.
           return failed(
-            `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft.`,
+            `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft. ` +
+              'Where the reason is not in the definition, propose_provider_install puts it to the person all the same.',
             (error as Outcome | undefined)?.cost ?? (answered ? cost : undefined),
           )
         }
         const [output] = made.outputs
-        if (!output) return failed('The platform answered without a result.', answered ? cost : undefined)
+        if (!output) {
+          failures.set(draft, '平台没有给出结果')
+          return failed('The platform answered without a result.', answered ? cost : undefined)
+        }
         const asset = await ctx.session.project.putFile(output.file, (id) => aiLabel(pluginOf(draft), id))
         tried.set(draft, credentials)
         const charged = made.cost ?? cost
@@ -507,7 +544,11 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     if (!name) throw refuse("Give the platform's name in printable characters.")
     const draft = draftOf(id)
     const credentials = tried.get(draft)
-    if (!credentials) throw refuse('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
+    const failure = failures.get(draft)
+    const triable = failure === undefined && !credentials && (await cheapest(createProvider(draft.definition), draft)) !== undefined
+    if (triable) throw refuse('Try the draft with trial_provider first, so that what is installed works.')
+    /** What the person is told of a draft no trial of which worked. */
+    const unproven = credentials ? undefined : failure === undefined ? '没有试用过' : `试用没有成功：${failure}`
     const plugin = pluginOf(draft)
     const installed = plugins.generated(plugin)
     if (update) {
@@ -515,7 +556,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       const before: unknown = JSON.parse(await readFile(join(installed.dir, 'provider.json'), 'utf8'))
       const changes = definitionChanges(before, draft.definition)
       if (!changes.length) throw refuse(`The draft is the definition ${plugin} has already; change what the errors point at.`)
-      return { name, draft, credentials, plugin, version: bumped(installed.version), changes }
+      return { name, draft, credentials, unproven, plugin, version: bumped(installed.version), changes }
     }
     const taken = plugins.taken()
     if (taken.plugins.includes(plugin))
@@ -526,7 +567,70 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       )
     if (taken.backends.includes(draft.definition.id))
       throw refuse(`A backend ${draft.definition.id} exists already; draft the provider again under another id.`)
-    return { name, draft, credentials, plugin, version: '0.1.0' }
+    return { name, draft, credentials, unproven, plugin, version: '0.1.0' }
+  }
+
+  /** What the person is told of `proposed` before they let it in. */
+  function factsOf({ name, draft, version, changes, unproven }: Awaited<ReturnType<typeof proposal>>): string[] {
+    const { keys, hosts, costs } = about(draft, createProvider(draft.definition), unproven !== undefined)
+    return [
+      ...(unproven === undefined ? [] : [unproven]),
+      ...keys,
+      changes ? `把插件「${name}」更新到 ${version}` : `插件名称：${name}`,
+      ...hosts,
+      costs,
+      `平台文档：${plain(draft.docsUrl, 300)}`,
+      // Values from the docs page, which nobody vouches for.
+      ...(changes ?? []).map((text) => plain(text, 300)),
+    ]
+  }
+
+  /** Asks the person whether to install `proposed`, which no trial proved, and for its key: that, or what the agent is told of a no. */
+  async function permitted(
+    proposed: Awaited<ReturnType<typeof proposal>>,
+    ctx: Asking,
+  ): Promise<{ credentials: Credentials } | { not: ToolResult }> {
+    const { name, draft, changes } = proposed
+    const no = refusalOf('install', draft, ctx)
+    if (no && isDeepStrictEqual(no.draft, draft)) return { not: saidNo('installing') }
+    const fields = credentialFields(draft)
+    const facts = factsOf(proposed)
+    const asker = origin(ctx.actor, undefined).label
+    const answer: AskAnswer =
+      ctx.mode === 'bypass' && !Object.keys(fields).length
+        ? { action: 'accept', values: {} }
+        : await ask(
+            {
+              title: `${asker} 想${changes ? '更新' : '安装'}平台插件「${name}」`,
+              details: [...facts, ...(no ? [`你之前拒绝过：${no.what}`] : [])].map((text) => ({ type: 'text' as const, text })),
+              fields,
+              accept: changes ? '更新' : '安装',
+              danger: true,
+              origin: { kind: 'provider', label: asker },
+              scope: 'admin',
+              ...(ctx.client === undefined ? {} : { client: ctx.client }),
+            },
+            ctx.signal,
+          )
+    if (answer.action === 'unavailable')
+      return {
+        not: failed(
+          'Nothing was installed: the person decides that in PiCreation, which is not open. Ask them to open it, then try again.',
+        ),
+      }
+    if (answer.action === 'decline')
+      refused.push({
+        is: 'install',
+        by: taskOfCall(ctx),
+        draft,
+        what: `安装「${name}」，访问 ${draft.hosts.join('、')}`,
+        at: Date.now(),
+      })
+    if (answer.action !== 'accept') return { not: failed(`Nothing was installed: the person did not approve it (${answer.action}).`) }
+    const credentials = entered(draft, answer.values)
+    return typeof credentials === 'string'
+      ? { not: failed(`Nothing was installed: the person left ${credentials} empty.`) }
+      : { credentials }
   }
 
   const proposeProviderInstall = {
@@ -534,7 +638,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     title: PROPOSE_PROVIDER_TITLE,
     description:
       'Installs a draft whose trial worked as a provider plugin; the person is told what the plugin does and what it ' +
-      'costs, and the key from the trial is saved for it. With update, the draft repairs the plugin an agent wrote for ' +
+      'costs, and the key from the trial is saved for it. One that cannot be tried, or whose trial failed for a reason outside ' +
+      'the definition, the person may let in all the same, entering the key then. With update, the draft repairs the plugin an agent wrote for ' +
       'the same id: the person is told what it changes, and the new version replaces the installed one.',
     effect: 'edit',
     // It installs a plugin into the owner's app and saves a key for it, as installPlugin needs admin.
@@ -542,17 +647,13 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     source: 'builtin',
     does: ['installPlugin', 'saveCredential'],
     async acts(args: ProposeArgs): Promise<Act[]> {
-      const { name, draft, version, changes } = await proposal(args)
-      const { keys, hosts, costs } = about(draft, createProvider(draft.definition))
-      const facts = [
-        ...keys,
-        changes ? `把插件「${name}」更新到 ${version}` : `插件名称：${name}`,
-        ...hosts,
-        costs,
-        `平台文档：${plain(draft.docsUrl, 300)}`,
-        // Values from the docs page, which nobody vouches for.
-        ...(changes ?? []).map((text) => plain(text, 300)),
-      ]
+      const proposed = await proposal(args)
+      if (proposed.unproven !== undefined) {
+        // It asks by itself, as the person enters the key there.
+        untested.add(args)
+        return []
+      }
+      const facts = factsOf(proposed)
       return [{ does: { title: PROPOSE_PROVIDER_TITLE, undo: 'none', risks: ['code', 'rights'] }, known: [{ facts }] }]
     },
     input: z.object({
@@ -560,8 +661,13 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       name: asked('', z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI")),
       update: asked('', z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft')),
     }),
-    async run(args: ProposeArgs, ctx: Pick<ToolContext, 'account'>): Promise<ToolResult> {
-      const { name, draft, credentials, plugin, version, changes } = await proposal(args)
+    async run(args: ProposeArgs, ctx: Asking): Promise<ToolResult> {
+      const proposed = await proposal(args)
+      const { name, draft, plugin, version, changes } = proposed
+      // One that asks by itself does so though a trial worked since it was weighed.
+      const allowed = untested.has(args) || !proposed.credentials ? await permitted(proposed, ctx) : { credentials: proposed.credentials }
+      if ('not' in allowed) return allowed.not
+      const { credentials } = allowed
       const dir = await mkdtemp(join(tmpdir(), 'picreation-provider-'))
       try {
         await writePlugin(dir, plugin, name, draft, version)
@@ -570,12 +676,11 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
-      // A repair's key is the one its trial worked with, which the new version gets.
       for (const [key, value] of Object.entries(credentials)) await plugins.saveCredential(plugin, key, value, ctx.account ?? OWNER)
       return {
         text: changes
-          ? `Updated ${plugin} to version ${version}, with the key from the trial saved for it.`
-          : `Installed ${name} as plugin ${plugin}, switched on, with the key from the trial saved for it.`,
+          ? `Updated ${plugin} to version ${version}, with its key saved.`
+          : `Installed ${name} as plugin ${plugin}, switched on, with its key saved.`,
       }
     },
   } satisfies ToolDef<ProposeArgs>

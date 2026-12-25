@@ -189,8 +189,8 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
   devices.onRevoke((_, account) => {
     if (!disabling.has(account)) changed(account)
   })
-  const invite = async (account: Account): Promise<InviteInfo> => {
-    const { id, code, expiresAt } = await invites.create(account.id)
+  const invite = async (account: Account, by: Caller): Promise<InviteInfo> => {
+    const { id, code, expiresAt } = await invites.create(account.id, { shell: by.shell === true })
     const origin = o.origin()
     return { path: `/i/${id}`, code, expiresAt, ...(origin && { origin }) }
   }
@@ -211,22 +211,22 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       await measure()
       return everyone()
     },
-    'members.invite': async (given) => {
+    'members.invite': async (given, caller) => {
       // Control characters would break the lines a member's name is shown in.
       const name = given.replace(/\p{C}/gu, ' ').trim()
       if (!name) throw new KernelError('invalid', '成员的名字还没有填')
       const account = await accounts.add(name, 'member')
       await mkdir(join(o.root, 'people', account.id), { recursive: true })
-      const made = await invite(account)
+      const made = await invite(account, caller)
       o.log(`invited ${JSON.stringify(name)} as the member ${account.id}`)
       streams.emit('members', everyone)
       return { member: member(account), invite: made }
     },
-    'members.reinvite': async (id) => {
+    'members.reinvite': async (id, caller) => {
       const account = accounts.get(id)
       if (account?.role !== 'member') throw new KernelError('not-found', '没有这个成员')
       await invites.voidFor(id)
-      const made = await invite(account)
+      const made = await invite(account, caller)
       o.log(`invited the member ${id} again, voiding the invite before`)
       streams.emit('members', everyone)
       return made

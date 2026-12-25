@@ -36,6 +36,14 @@ it.each<[string, ModeSet, number[], AgentMode]>([
   expect(clock.map((time) => (vi.setSystemTime(time), now(set))).at(-1)).toBe(mode)
 })
 
+it('lets a new time of 全部放行 last, though the clock was ahead of it before', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(9000)
+  expect(modeNow({ is: 'bypass', until: 8000, at: 7000, then: 'review' })).toBe('review')
+  vi.setSystemTime(1000)
+  expect(modeNow({ is: 'bypass', until: 5000, at: 1000, then: 'review' })).toBe('bypass')
+})
+
 it('goes by the clock of a page alone, which may be behind the kernel’s', () => {
   expect(modeNow({ is: 'bypass', until: 200, at: 110 }, NOW)).toBe('bypass')
 })

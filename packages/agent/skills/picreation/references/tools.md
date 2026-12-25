@@ -57,11 +57,11 @@ A run that lost its platform may still be done and paid for there. `generate` an
 
 For a connection that reaches the app itself. Write a provider definition from the platform's docs, then go through these in order.
 
-| Tool                       | Use it to                                                                                                                           |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `draft_provider`           | Check the definition; returns every issue to fix, or a draft handle.                                                                |
-| `trial_provider`           | Send the draft's cheapest request once. The person types the key into PiCreation, never into the chat, so ask them to have it open. |
-| `propose_provider_install` | Install a draft whose trial worked, or repair the plugin of that id with `update`.                                                  |
+| Tool                       | Use it to                                                                                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `draft_provider`           | Check the definition; returns every issue to fix, or a draft handle.                                                                                                                                   |
+| `trial_provider`           | Send the draft's cheapest request once. The person types the key into PiCreation, never into the chat, so ask them to have it open.                                                                    |
+| `propose_provider_install` | Install a draft whose trial worked, or repair the plugin of that id with `update`. One that cannot be tried, or whose trial failed for a reason outside the draft, the person may let in all the same. |
 
 ## External agents only
 

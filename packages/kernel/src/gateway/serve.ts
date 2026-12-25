@@ -652,11 +652,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!/^\d{6}$/.test(sent.code)) return again('invalid', WRONG_CODE)
       let result: { issued: { token: string; account: Account } } | { refused: Refusal }
       try {
-        result = await invites.redeem(id, sent.code, async (accountId) => {
+        result = await invites.redeem(id, sent.code, async (accountId, { shell }) => {
           const account = accounts.get(accountId)
           if (!account || account.disabled) throw new KernelError('not-found', NO_INVITE)
           // Only a page names its origin, and none is the desktop app.
-          const { token } = await devices.add(account.id, device, sent.kind, address, { shell: req.headers.origin === undefined })
+          const { token } = await devices.add(account.id, device, sent.kind, address, { shell: shell && req.headers.origin === undefined })
           return { token, account }
         })
       } catch (error) {
@@ -1143,7 +1143,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     else owner = undefined
     const certificate = shown ? [`  桌面应用指纹  ${shown.spki}`, `  浏览器 SHA-256 指纹  ${shown.certificate}`] : []
     if (owner) {
-      const { id, code } = await invites.create(owner.id)
+      const { id, code } = await invites.create(owner.id, { shell: true })
       const lines = [
         `PiCreation 服务器所有者的邀请，${INVITE_MS / 3_600_000} 小时内有效，只能用一次：`,
         `  链接    ${publicOrigin ? `${publicOrigin}/` : url}i/${id}`,

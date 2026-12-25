@@ -160,6 +160,7 @@ async function setup(
     platform?: string
     /** What a video needs that is still to install. */
     missing?: string
+    turnCap?: Cost
   } = {},
 ) {
   let ids = 0
@@ -259,7 +260,7 @@ async function setup(
   registerRunTools(registry, { spend })
   const dispatcher = new Dispatcher({
     missing: async () => (o.missing === undefined ? null : { name: o.missing }),
-    turnCap: () => ({ amount: 1, currency: 'USD' }),
+    turnCap: () => o.turnCap ?? { amount: 1, currency: 'USD' },
     registry,
     session: () => session,
     grants,
@@ -580,6 +581,30 @@ describe('a run the person said no to', () => {
     expect(asked!.lines[0]!.refused).toMatchObject({ since })
     await call('generate', { items: ['p1'] })
     expect(queued()).toEqual([nodes[0]])
+  })
+
+  /** Has p1 made `count` at a time. */
+  const ofCount = (node: string, count: number) => {
+    const { recipe: was } = session.bus.document.nodes[node]!.params as { recipe: object }
+    session.execute({ command: 'node.setParams', args: { id: node, params: { recipe: { ...was, count } } } }, undefined)
+  }
+  it('gets the same no when it is that again after a yes, with money left, to one picture in place of four', async () => {
+    const { nodes, call, answer, queued } = await setup(['cloud×4'], { turnCap: yuan(5) })
+    const p1 = nodes[0]!
+    await call('generate', { items: ['p1'] })
+    await answer(false)
+    ofCount(p1, 1)
+    await call('generate', { items: ['p1'] })
+    const [asked] = await answer(true)
+    expect(asked!.lines[0]!.cap).toEqual(yuan(5))
+    await call('generate', { items: ['p1'] })
+    await vi.waitUntil(() => (session.bus.document.nodes[p1]!.params as unknown as ImageParams).results.length === 1)
+    ofCount(p1, 4)
+    expect((await call('generate', { items: ['p1'] })).text).toContain('The person said no to q1')
+    await call('generate', { items: ['p1'] }, 't2')
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ refused: { cost: [yuan(1)] } }] }])
+    expect(session.bus.document.nodes[p1]!.params).toMatchObject({ results: [{}] })
+    expect(queued()).toEqual([])
   })
 
   it('starts once the person has written again', async () => {

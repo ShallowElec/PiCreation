@@ -105,5 +105,5 @@ export interface QuestionOver {
   /** The device it was answered on, where it has a name. */
   on?: string
 }
-/** Why a question was taken back: its agent was stopped, said that the task is done, needs no yes any more, or let go of it. */
-export type Withdrawn = 'stopped' | 'finished' | 'mode' | 'gone'
+/** Why a question was taken back: its agent was stopped, said that the task is done, needs no yes any more, let go of it, or asked for it with more. */
+export type Withdrawn = 'stopped' | 'finished' | 'mode' | 'gone' | 'covered'

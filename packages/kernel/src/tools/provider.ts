@@ -34,7 +34,6 @@ export interface ProviderDraft {
   docsUrl: string
 }
 
-/** More hosts than this are no list a person reads before they say yes to it. */
 /** An address an answer gave, as a call's `url` begins with one: no filter, as one could put a host of the draft's before it. */
 const ANSWERED = /^\{\{\s*job\.[\w.-]+\s*\}\}/
 
@@ -281,7 +280,12 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
     else if (ANSWERED.test(call.url)) answersGet = true
     // A value there could be a whole address, which nobody was told of.
     else if (call.url.split('/')[0]?.includes('{{'))
-      issues.push(`${at}.url: ${call.url} begins with a template; begin it with /, as /{{model}}, so it stays a path below baseUrl`)
+      issues.push(
+        `${at}.url: ${call.url} begins with a template, which could be any address. ` +
+          (/^\{\{\s*credentials\./.test(call.url)
+            ? 'Where each account has a host of its own, write the host of this person’s account out in baseUrl, and here only the path below it'
+            : 'Begin it with /, as /{{model}}, so it stays a path below baseUrl'),
+      )
     check.walk(call, at, scope)
   }
   issues.push(...check.issues)
