@@ -243,6 +243,20 @@ it("names an agent a gateway names by its token, and what it does by its person'
   expect([agent.name, namedAccount(agent), originOf(agent).accountName]).toEqual(['Claude Code', { id: 'a', name: 'Ann' }, 'Ann'])
 })
 
+it('takes an agent whose token was made while its client could still be asked, with the allowance it has', () => {
+  const caller = { id: 'owner', name: '所有者', kind: 'owner' as const, scopes: ['view' as const], createdAt: 0, expiresAt: null }
+  const allowance = { amount: 5, currency: 'CNY' }
+  const header = JSON.stringify({
+    agent: { id: 't1', name: 'Claude Code' },
+    account: { id: 'a', name: 'Ann' },
+    scopes: ['view'],
+    root: join(dir, 'a'),
+    limits: { allowance, elicit: true },
+    expiresAt: null,
+  })
+  expect(principalFor(header, caller, dir).limits).toEqual({ allowance })
+})
+
 it('keeps the mode an agent goes by and that it was stopped past a restart, and neither where it could not be saved', async () => {
   const store = await principals()
   const { principal } = await store.create({ ...request(null), kind: 'agent' })

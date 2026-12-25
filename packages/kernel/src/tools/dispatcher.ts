@@ -344,7 +344,6 @@ export class Dispatcher {
             ...startedBy(caller),
             call: record.id,
             ...(caller.client ? { client: caller.client } : {}),
-            ...(caller.via ? { via: caller.via } : {}),
             signal: request.signal ? AbortSignal.any([caller.signal, request.signal]) : caller.signal,
             consent: consent.of(request),
           },

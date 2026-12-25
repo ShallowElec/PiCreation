@@ -17,9 +17,10 @@ import type { Actor, Effect } from '@picreation/core'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
-import { tokenRequestSchema, type TokenRequest } from './shared/admin'
+import { type TokenRequest } from './shared/admin'
 import { modeSetSchema, type ModeSet } from './shared/agentMode'
 import { actorOf, ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
+import { costSchema } from './shared/steps'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
 import { AGENT_SCOPES, DEVICE_KINDS } from './shared/gateway'
 import { KernelError } from './shared/rpc'
@@ -147,7 +148,8 @@ const agentSchema = z.object({
   account,
   scopes: z.array(z.enum(AGENT_SCOPES)),
   root: folder,
-  limits: tokenRequestSchema.shape.limits,
+  // Not held to the schema a token is made by: one made before 客户端确认 was dropped still says it.
+  limits: z.object({ allowance: costSchema.optional() }).optional(),
   mode: modeSetSchema.optional(),
   stoppedAt: z.number().optional(),
   expiresAt: z.number().nullable(),

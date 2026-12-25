@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Activity, callUnderWay } from '../activity'
-import { Ask, type AskVia } from '../ask'
+import { Ask } from '../ask'
 import { appCommands } from '../commands'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
@@ -156,10 +156,10 @@ function register(registry: ToolRegistry, ran: string[]): void {
 }
 
 /**
- * A project of two pictures and a dispatcher whose questions get `answer`; with `via`, they go to the kernel's questions
- * instead, with no page open, and the caller offers `via` to reach the person.
+ * A project of two pictures and a dispatcher whose questions get `answer`; with `pages`, they go to the kernel's own
+ * questions instead, with a page open or not, and `reached` hears each a page is shown.
  */
-async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: AskVia, served = false) {
+async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, pages?: { open: boolean; reached?(): void }, served = false) {
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -213,10 +213,10 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   }
   const asked: AskRequest[] = []
   const waited: AgentQuestion[] = []
-  const asks = new Ask({ present: () => false, emit: () => undefined })
-  const ask = async (request: AskRequest, ...rest: [AbortSignal?, AskVia?]): Promise<AskAnswer> => {
+  const asks = new Ask({ present: () => pages?.open ?? false, emit: (list) => list.length && pages?.reached?.() })
+  const ask = async (request: AskRequest, signal?: AbortSignal): Promise<AskAnswer> => {
     asked.push(request)
-    if (via) return asks.ask(request, ...rest)
+    if (pages) return asks.ask(request, signal)
     callUnderWay.getStore()?.answered(answer, 5)
     return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
   }
@@ -249,7 +249,6 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     client: 'tab',
     signal: stop.signal,
     progress: () => undefined,
-    ...(via ? { via } : {}),
   }
   const call = (name: string, args: unknown, scope: Partial<Scope> = {}) => {
     const once = () =>
@@ -610,26 +609,15 @@ describe('Dispatcher', () => {
     expect(waited).toMatchObject([{ agent: 'Agent', node: a, lines: [{ title: '删除图片', objects: ['灯塔'], irreversible: true }] }])
   })
 
-  it.each<[string, AskAnswer | null, boolean, string]>([
-    ['a yes', { action: 'accept', values: {} }, true, 'started'],
-    ['a no', { action: 'decline' }, false, '没有同意这笔花费'],
-    ['a way that cannot carry it', null, false, '需要确认花费'],
-  ])(
-    'with no page, holds a call that has spent already at its next spend past the allowance, asking the caller’s way (%s)',
-    async (_, answer, runs, text) => {
-      const reached: string[] = []
-      const { call, ran } = await setup('accept', 2, (ask) => {
-        reached.push(ask.title)
-        return answer && Promise.resolve(answer)
-      })
-      const result = await call('make_twice', { items: ['p1'] })
-      expect({ reached, ran: ran.length > 0, text: result.text }).toEqual({
-        reached: ['Agent想生成'],
-        ran: runs,
-        text: expect.stringContaining(text),
-      })
-    },
-  )
+  it('refuses the next spend past the allowance of a call that has spent already, when no page is open to ask at', async () => {
+    const { call, ran, asked } = await setup('accept', 2, { open: false })
+    const result = await call('make_twice', { items: ['p1'] })
+    expect({ asked: asked.map(({ title }) => title), ran, text: result.text }).toEqual({
+      asked: ['Agent想生成'],
+      ran: [],
+      text: expect.stringContaining('需要确认花费'),
+    })
+  })
 
   it('holds a call at a spend of its own once it has changed a card, which it would change again if made again', async () => {
     const { call, registry, asked, waited, a } = await setup('accept', 2)
@@ -655,10 +643,7 @@ describe('Dispatcher', () => {
   it('withdraws the question about a run past the allowance once its caller gives up, and starts nothing', async () => {
     let reached!: () => void
     const asking = new Promise<void>((resolve) => (reached = resolve))
-    const { call, ran, started, stop, asks } = await setup('accept', 2, () => {
-      reached()
-      return new Promise<never>(() => undefined)
-    })
+    const { call, ran, started, stop, asks } = await setup('accept', 2, { open: true, reached: () => reached() })
     const result = call('make_twice', { items: ['p1'] })
     await asking
     stop.abort()

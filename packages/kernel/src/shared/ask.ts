@@ -8,7 +8,7 @@ import { MUST } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { Scope } from './auth'
 
-/** What a question asks the user to fill in: the plain field types every renderer can show, MCP elicitation included. */
+/** What a question asks the user to fill in: the plain field types every renderer can show. */
 export type AskField = Extract<Field, { type: 'text' | 'secret' | 'number' | 'boolean' | 'choice' }>
 
 /** What a question shows besides its message. */
@@ -27,7 +27,7 @@ export type AskDetail =
  * provider a login's question is for, which the Agent page asks under that provider's row.
  */
 export interface AskOrigin {
-  kind: 'budget' | 'agent' | 'plan' | 'undo' | 'delete' | 'login' | 'plugin' | 'provider' | 'external' | 'machine' | 'project'
+  kind: 'budget' | 'agent' | 'undo' | 'delete' | 'login' | 'plugin' | 'provider' | 'external' | 'machine' | 'project'
   label: string
   node?: string
   provider?: string

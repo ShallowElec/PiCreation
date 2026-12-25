@@ -98,13 +98,7 @@ function grants(request: TokenRequest, holder: string): string[] {
   const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
   // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
   const spending = allowance ? `每个项目花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
-  return [
-    `${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`,
-    // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
-    ...(request.limits?.elicit
-      ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
-      : []),
-  ]
+  return [`${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`]
 }
 
 /**

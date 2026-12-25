@@ -53,6 +53,16 @@ Each yes to a line of a plan lets that one call through, with those arguments an
 
 A run that lost its platform may still be done and paid for there. `generate` and `edit_picture` refuse such a picture until its request is settled: call `recover_run`. When that cannot tell, ask the person, who alone can have another ordered.
 
+## Adding a cloud platform
+
+For a connection that reaches the app itself. Write a provider definition from the platform's docs, then go through these in order.
+
+| Tool                       | Use it to                                                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `draft_provider`           | Check the definition; returns every issue to fix, or a draft handle.                                                                |
+| `trial_provider`           | Send the draft's cheapest request once. The person types the key into PiCreation, never into the chat, so ask them to have it open. |
+| `propose_provider_install` | Install a draft whose trial worked, or repair the plugin of that id with `update`.                                                  |
+
 ## External agents only
 
 | Tool             | Use it to                                                                                               |

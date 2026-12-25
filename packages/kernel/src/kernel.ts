@@ -1217,7 +1217,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       return yes?.on === on && yes.model === model && yes.prices?.length === 0
     },
     accountNeeded: options.principalHeader ?? false,
-    ask: (request, signal, via) => asks.ask(request, signal, via),
+    ask: (request, signal) => asks.ask(request, signal),
     platform: (id) => backends.platform(id),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1236,7 +1236,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   pictureEdits.sync()
   const drafts = new Drafts()
-  const providers = providerTools({ net: network, drafts, ask: (request, signal) => asks.ask(request, signal) })
+  const providers = providerTools({ net: network, drafts })
   tools.register(providers.readDocs)
   tools.register(providers.draftProvider)
   const generatedProviders = providerTrialTools({
@@ -1334,7 +1334,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       }
     : principals
   principals.onRevoke((id) => {
-    mcp.revoke(id)
     live.gone(`external:${id}`)
     void session?.questions?.withdraw(({ who }) => who === `external:${id}`)
   })

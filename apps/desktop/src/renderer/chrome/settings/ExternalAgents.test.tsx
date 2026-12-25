@@ -113,11 +113,6 @@ it.each<[string, AgentInstallResult, string[]]>([
   expect(toasted.mock.calls.flat()).toEqual(words)
 })
 
-it('whether the client may be asked to confirm is a switch', async () => {
-  const shown = await section()
-  expect(shown.tagged('button').find((a) => a['aria-label'] === '客户端确认')?.role).toBe('switch')
-})
-
 it('创建访问令牌 without a name is greyed, with a tip that says to name it first', async () => {
   const shown = await section()
   const tipped = () => shown.tagged('button').filter((b) => b['data-tip'] === '先填写名称')
@@ -262,11 +257,6 @@ it('a member on a server in a browser makes a token for 30 days once they confir
   await shown.click('创建')
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code', ttlMs: 30 * 24 * 60 * 60 * 1000 }))
   expect(shown.text()).toContain('pa_shown_once')
-})
-
-it('a token made in a browser offers no 客户端确认, which the gateway refuses on one', async () => {
-  const shown = await memberSection()
-  expect(shown.tagged('button').some((b) => b['aria-label'] === '客户端确认')).toBe(false)
 })
 
 it('the tokens are read again as the window comes back into focus, so each says when it was last used', async () => {

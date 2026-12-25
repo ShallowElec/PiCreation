@@ -9,7 +9,6 @@ import { randomUUID } from 'node:crypto'
 import { equal, type Actor, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { callUnderWay } from './activity'
-import type { AskVia } from './ask'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
 import type { Ledger } from './ledger'
@@ -95,8 +94,6 @@ export interface Spender {
   call?: string
   /** The page to ask; any page when left out. */
   client?: string
-  /** How to ask the person when no page can; see `Ask.ask`. */
-  via?: AskVia
   /** The caller's end: once it aborts, the question about this request ends as `cancel` and nothing starts. */
   signal?: AbortSignal
   /** For an agent's: how far it goes by itself; the budget and its allowance alone say so when left out. */
@@ -303,7 +300,7 @@ export interface SpendOptions {
    * what each person has spent, has under way and is asked about is weighed against their own budget only.
    */
   accountNeeded?: boolean
-  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
+  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** The name of the platform that backend `id` is; undefined for an engine of the person's own machines. */
   platform?(id: string): string | undefined
   /** Reports a spend the ledger could not write to disk; it counts all the same. */
@@ -899,7 +896,7 @@ export class SpendGate {
     // A run under way counts at what it would cost now while it is asked about, which holds what it planned already.
     const hold = { ...holding, cost: ofRun && !ofRun.unplanned ? [] : adds }
     const inAsk = async () => {
-      const { action } = await this.#options.ask(ask, request.signal, request.via)
+      const { action } = await this.#options.ask(ask, request.signal)
       if (action !== 'accept') throw new KernelError('refused', `未${verb}：${REFUSED[action]}`)
       return undefined
     }

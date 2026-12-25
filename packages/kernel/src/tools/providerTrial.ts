@@ -1,12 +1,12 @@
 /**
  * The steps after `draft_provider` (provider.ts) of turning a platform's docs into a provider plugin: `trial_provider`
  * sends a draft's cheapest request once, with the key the person enters and their yes to what it costs, and
- * `propose_provider_install` asks the person whether to install the plugin, saying what it does and what it costs, then
- * writes and installs it and saves the key from the trial for it. A repair of such a plugin goes the same way, as a new
- * version that replaces the installed one, the question listing what it changes in the definition. The question is the
- * tool's own, not one the agent words, and a plugin runs with the app's rights, so the person's yes is the only gate.
- * Offered to the built-in agent only, and only as a caller that holds `admin`, since both reach the owner's app: the
- * key ends up in a plugin installed there.
+ * `propose_provider_install` writes and installs the plugin and saves the key from the trial for it, once the agent's
+ * mode or the person lets it. A repair of such a plugin goes the same way, as a new version that replaces the installed
+ * one. What the person is told of it, what it does and costs and what a repair changes in the definition, is the tool's
+ * own, not worded by the agent: a plugin runs with the app's rights, so that is the only gate. Both are for a caller that
+ * holds `admin`, since they reach the owner's app: the key ends up in a plugin installed there. The trial asks in every
+ * mode, as the person enters the key there.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -35,6 +35,8 @@ import { money } from '../shared/image'
 import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { withoutPaths } from '../withoutPaths'
+import { origin } from '../spend'
+import type { Act } from './acts'
 import { handle } from './handles'
 import { downscale } from './picture'
 import type { Drafts, ProviderDraft } from './provider'
@@ -58,7 +60,7 @@ const FROM_TEXT: Readonly<Record<string, MediaKind>> = {
   'text-to-speech': 'audio',
 }
 const MADE: Record<MediaKind, string> = { image: 'picture', video: 'video', audio: 'sound' }
-/** The lines of a definition's changes the question about a repair lists, and how much of one value each shows. */
+/** The lines of a definition's changes the person is told of a repair, and how much of one value each shows. */
 const CHANGES_SHOWN = 30
 const VALUE_SHOWN = 80
 /** The fixed host code of every plugin written here: the plugin is its provider definition, and nothing else runs. */
@@ -202,7 +204,7 @@ function credentialFields({ credentials }: ProviderDraft): Record<string, AskFie
 }
 
 /**
- * What the plugin does and what it costs, as the question about installing it says: which hosts it reaches, which keys
+ * What the plugin does and what it costs, as the person is told before it is installed: which hosts it reaches, which keys
  * it sends them, at what price. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
  */
 function about(draft: ProviderDraft, name: string, backend: Backend): { does: string; costs: string } {
@@ -238,8 +240,8 @@ function leaves(value: unknown, path: string, into: Map<string, string>): Map<st
 }
 
 /**
- * What provider definition `after` changes of `before`, one line a value, as the question about a repaired provider
- * lists them: allowing a repair is allowing what the definition sends where.
+ * What provider definition `after` changes of `before`, one line a value, as the person is told of a
+ * repaired provider: allowing a repair is allowing what the definition sends where.
  */
 export function definitionChanges(before: unknown, after: unknown): string[] {
   const [was, now] = [leaves(before, '', new Map()), leaves(after, '', new Map())]
@@ -276,7 +278,7 @@ async function writePlugin(dir: string, id: string, name: string, draft: Provide
   await writeFile(join(dir, 'host', 'index.mjs'), HOST_CODE)
 }
 
-type TrialContext = Pick<ToolContext, 'signal' | 'client' | 'handles' | 'progress'> & {
+type TrialContext = Pick<ToolContext, 'actor' | 'signal' | 'client' | 'handles' | 'progress'> & {
   session: { project: Pick<Project, 'putFile'> }
 }
 
@@ -317,7 +319,6 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     does: [],
     // It asks by itself, as the person enters the key there.
     acts: () => [],
-    audience: ['builtin'],
     input: z.object({
       draft: handle('d'),
       cap: z
@@ -344,9 +345,10 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
             'Ask the person whether to try it at that price, and pass the cap they agree to.',
         )
       const what = `${model}，${request.width}×${request.height}${request.duration ? `，${request.duration} 秒` : ''}，1 个`
+      const asker = origin(ctx.actor, undefined).label
       const answer = await ask(
         {
-          title: `Agent 想试用平台「${definition.id}」一次`,
+          title: `${asker} 想试用平台「${definition.id}」一次`,
           message: cost
             ? `用最便宜的请求试一次：${what}，预计 ${money(cost)}，由你的账户付费。`
             : `平台没有公布这个请求的价格，试一次的花费不知道：${what}。`,
@@ -371,12 +373,14 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           accept: cost ? '试用一次' : '无报价，仍试一次',
           // Money spent cannot be taken back, so no key press says yes.
           danger: true,
-          origin: { kind: 'provider', label: 'Agent' },
+          origin: { kind: 'provider', label: asker },
           scope: 'admin',
           ...(ctx.client === undefined ? {} : { client: ctx.client }),
         },
         ctx.signal,
       )
+      if (answer.action === 'unavailable')
+        return failed('Nothing was sent: the person enters the key in PiCreation, which is not open. Ask them to open it, then try again.')
       if (answer.action !== 'accept') return failed(`Nothing was sent: the person did not approve the trial (${answer.action}).`)
       const { values } = answer
       if (cost && typeof values['cap'] === 'number' && cost.amount > values['cap'])
@@ -435,77 +439,68 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     },
   } satisfies ToolDef<TrialArgs>
 
+  /** What installing or repairing with the draft of `args` takes and does; refused with why where it cannot be done. */
+  async function proposal({ draft: id, name: given, update = false }: ProposeArgs) {
+    const refuse = (text: string) => new KernelError('refused', text)
+    // The agent words the name, and what the person is told is the only gate, so no character of it may reorder or split a line.
+    const name = plain(given, 40)
+    if (!name) throw refuse("Give the platform's name in printable characters.")
+    const draft = draftOf(id)
+    const credentials = tried.get(draft)
+    if (!credentials) throw refuse('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
+    const plugin = pluginOf(draft)
+    const installed = plugins.generated(plugin)
+    if (update) {
+      if (!installed) throw refuse(`No plugin ${plugin} that an agent wrote is installed; keep the id of the definition it repairs.`)
+      const before: unknown = JSON.parse(await readFile(join(installed.dir, 'provider.json'), 'utf8'))
+      const changes = definitionChanges(before, draft.definition)
+      if (!changes.length) throw refuse(`The draft is the definition ${plugin} has already; change what the errors point at.`)
+      return { name, draft, credentials, plugin, version: bumped(installed.version), changes }
+    }
+    const taken = plugins.taken()
+    if (taken.plugins.includes(plugin))
+      throw refuse(
+        installed
+          ? `A plugin ${plugin} is installed already. To repair it with this draft, call again with update: true.`
+          : `A plugin ${plugin} is installed already. The person removes it in 设置 › 插件 before another is installed under its id.`,
+      )
+    if (taken.backends.includes(draft.definition.id))
+      throw refuse(`A backend ${draft.definition.id} exists already; draft the provider again under another id.`)
+    return { name, draft, credentials, plugin, version: '0.1.0' }
+  }
+
   const proposeProviderInstall = {
     name: 'propose_provider_install',
     title: PROPOSE_PROVIDER_TITLE,
     description:
-      "Installs a draft whose trial worked as a provider plugin, once the person says yes to a question of the app's " +
-      'own, which says what the plugin does and what it costs; the key from the trial is saved for it. With update, the ' +
-      'draft repairs the plugin an agent wrote for the same id: the question lists what it changes, and the new version ' +
-      'replaces the installed one.',
-    effect: 'read',
+      'Installs a draft whose trial worked as a provider plugin; the person is told what the plugin does and what it ' +
+      'costs, and the key from the trial is saved for it. With update, the draft repairs the plugin an agent wrote for ' +
+      'the same id: the person is told what it changes, and the new version replaces the installed one.',
+    effect: 'edit',
     // It installs a plugin into the owner's app and saves a key for it, as installPlugin needs admin.
     admin: true,
     source: 'builtin',
     does: ['installPlugin', 'saveCredential'],
-    // It asks by itself, once it knows what the plugin does and what it changes.
-    acts: () => [],
-    audience: ['builtin'],
+    async acts(args: ProposeArgs): Promise<Act[]> {
+      const { name, draft, version, changes } = await proposal(args)
+      const { does, costs } = about(draft, name, createProvider(draft.definition))
+      const facts = [
+        changes ? `把插件「${name}」更新到 ${version}` : `插件名称：${name}`,
+        does,
+        costs,
+        `平台文档：${plain(draft.docsUrl, 300)}`,
+        // Values from the docs page, which nobody vouches for.
+        ...(changes ?? []).map((text) => plain(text, 300)),
+      ]
+      return [{ does: { title: PROPOSE_PROVIDER_TITLE, undo: 'none', risks: ['code', 'rights'] }, known: [{ facts }] }]
+    },
     input: z.object({
       draft: handle('d'),
       name: z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI"),
       update: z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft'),
     }),
-    async run(
-      { draft: id, name: given, update = false }: ProposeArgs,
-      ctx: Pick<ToolContext, 'signal' | 'client' | 'account'>,
-    ): Promise<ToolResult> {
-      // The agent words the name, and the question is the only gate, so no character of it may reorder or split a line.
-      const name = plain(given, 40)
-      if (!name) return failed("Give the platform's name in printable characters.")
-      const draft = draftOf(id)
-      const credentials = tried.get(draft)
-      if (!credentials) return failed('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
-      const plugin = pluginOf(draft)
-      const installed = plugins.generated(plugin)
-      let changes: string[] | undefined
-      if (update) {
-        if (!installed) return failed(`No plugin ${plugin} that an agent wrote is installed; keep the id of the definition it repairs.`)
-        const before: unknown = JSON.parse(await readFile(join(installed.dir, 'provider.json'), 'utf8'))
-        changes = definitionChanges(before, draft.definition)
-        if (!changes.length) return failed(`The draft is the definition ${plugin} has already; change what the errors point at.`)
-      } else {
-        const taken = plugins.taken()
-        if (taken.plugins.includes(plugin))
-          return failed(
-            installed
-              ? `A plugin ${plugin} is installed already. To repair it with this draft, call again with update: true.`
-              : `A plugin ${plugin} is installed already. The person removes it in 设置 › 插件 before another is installed under its id.`,
-          )
-        if (taken.backends.includes(draft.definition.id))
-          return failed(`A backend ${draft.definition.id} exists already; draft the provider again under another id.`)
-      }
-      const version = installed && changes ? bumped(installed.version) : '0.1.0'
-      const { does, costs } = about(draft, name, createProvider(draft.definition))
-      const answer = await ask(
-        {
-          title: changes ? `Agent 想把插件「${name}」更新到 ${version}` : `Agent 想安装平台插件「${name}」`,
-          message: `${does}${costs}`,
-          details: [
-            { type: 'link', url: draft.docsUrl, label: '平台文档' },
-            // Values from the docs page, which nobody vouches for.
-            ...(changes ?? []).map((text) => ({ type: 'text' as const, text: plain(text, 300) })),
-          ],
-          accept: changes ? '更新' : '安装',
-          // The plugin runs with the app's rights and spends the person's money, so no key press says yes.
-          danger: true,
-          origin: { kind: 'provider', label: 'Agent' },
-          scope: 'admin',
-          ...(ctx.client === undefined ? {} : { client: ctx.client }),
-        },
-        ctx.signal,
-      )
-      if (answer.action !== 'accept') return failed(`Nothing was installed: the person did not approve (${answer.action}).`)
+    async run(args: ProposeArgs, ctx: Pick<ToolContext, 'account'>): Promise<ToolResult> {
+      const { name, draft, credentials, plugin, version, changes } = await proposal(args)
       const dir = await mkdtemp(join(tmpdir(), 'picreation-provider-'))
       try {
         await writePlugin(dir, plugin, name, draft, version)

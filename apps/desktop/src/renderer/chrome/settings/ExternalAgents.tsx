@@ -37,7 +37,6 @@ import { useBackTo } from '../../places/stepIn'
 import { serverShell, shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Switch } from '../../ui/inputs'
 import { Chip } from '../../ui/labels'
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { httpConfig, mcpConfig, projectServer, type HttpClient, type McpClient } from './mcpConfig'
@@ -81,13 +80,12 @@ export const listedToken = ({ lastSeen, ...token }: AgentTokenInfo): ListedToken
   ...(lastSeen !== undefined && { lastUsedAt: lastSeen }),
 })
 
-/** What a token may do, a chip each: its tier, its allowance and whether its client may be asked. */
+/** What a token may do, a chip each: its tier and its allowance. */
 function Grant({ token: { scopes, limits } }: { token: Pick<ListedToken, 'scopes' | 'limits'> }) {
   return (
     <>
       <Chip>{agentAccessLabel(scopes)}</Chip>
       {limits?.allowance && <Chip>每个项目额度 {money(limits.allowance)}</Chip>}
-      {limits?.elicit && <Chip>客户端确认</Chip>}
     </>
   )
 }
@@ -305,7 +303,6 @@ function NewToken({
   const [tier, setTier] = useState<Tier>(TIERS[3])
   const [amount, setAmount] = useState('')
   const [currency, setCurrency] = useState('CNY')
-  const [elicit, setElicit] = useState(false)
   const [days, setDays] = useState(String(PAGE_TOKEN_DAYS))
   const [asking, setAsking] = useState<AgentTokenRequest | null>(null)
   const [created, setCreated] = useState<(Made & { name: string }) | null>(null)
@@ -329,9 +326,11 @@ function NewToken({
   /** What the form lets a token do; undefined, said in a toast, while the allowance typed is none. */
   const granted = (): Grants | undefined => {
     if (allowance === undefined) return void toast('额度需大于 0，或留空')
-    const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
     const own = store.state.principal.scopes
-    return { scopes: tier.scopes.filter((scope) => own.includes(scope)), ...(Object.keys(limits).length > 0 && { limits }) }
+    return {
+      scopes: tier.scopes.filter((scope) => own.includes(scope)),
+      ...(allowance !== null && { limits: { allowance: { amount: allowance, currency } } }),
+    }
   }
   const create = async () => {
     const grants = granted()
@@ -369,11 +368,6 @@ function NewToken({
             onChange={(e) => setAmount(e.currentTarget.value)}
           />
           <Choice value={currency} options={CURRENCIES} onChange={setCurrency} />
-        </Row>
-      )}
-      {!inPage && (
-        <Row label="客户端确认" note="PiCreation 未打开时在 Agent 客户端中确认；密钥仍只能在此输入。">
-          <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
         </Row>
       )}
       {inPage && (

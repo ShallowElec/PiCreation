@@ -1,7 +1,7 @@
 /**
  * The first tools of turning a platform's docs into a provider plugin: `read_docs` reads the docs as text, and
  * `draft_provider` checks a definition written from them and keeps it as a draft. Neither installs nor runs anything.
- * They are offered to the built-in agent only, as is all of this path: a draft leads to a plugin that spends money.
+ * An external agent reads docs by itself, so `read_docs` is offered to the built-in one only.
  */
 import { KINDS, type Contributes } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
@@ -12,9 +12,10 @@ import { isIP } from 'node:net'
 import { z } from 'zod'
 import { isPublicAddress } from '../net/address'
 import type { Net } from '../net/service'
-import type { AskAnswer, AskRequest } from '../shared/ask'
+import { plain } from '../plain'
 import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
+import type { Act } from './acts'
 import { MAX_TEXT } from './dispatcher'
 import { htmlToText } from './docText'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
@@ -56,16 +57,11 @@ const PAGE = MAX_TEXT - 1000
 const MAX_BYTES = 4 * 2 ** 20
 /** Pages whose text is kept for reading on, the newest; the first page is always read afresh. */
 const KEPT_PAGES = 4
-/** Tasks whose answers about hosts are kept, the newest; one older than these is asked again. */
+/** Tasks whose hosts are kept, the newest; one older than these is asked about anew. */
 const KEPT_TASKS = 16
 
-/** Why a read did not go out, by how the question about its host ended. */
-const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
-  decline: 'The person declined.',
-  cancel: 'The question was cancelled.',
-  timeout: 'Nobody answered in time.',
-  unavailable: 'No page is open to ask the person.',
-}
+/** Of an address the person is asked about, more than any page needs: what it would send is in it. */
+const SHOWN = 2000
 
 const TEXT = /^(text\/[\w.+-]+|application\/([\w.-]+\+)?(json|xml|yaml|x-yaml))$/
 const HTML = /^(text\/html|application\/xhtml\+xml)$/
@@ -296,62 +292,40 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
   return { draft: { definition: d, credentials: declared.data, hosts: [...hosts], docsUrl: args.docsUrl } }
 }
 
-type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'client' | 'outside'>
+type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'outside'>
 
 export interface ProviderToolsOptions {
   net: Pick<Net, 'fetch'>
   drafts: Drafts
-  /** Asks the person at a page, as the dispatcher does. */
-  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
 }
 
 /** `read_docs` and `draft_provider`. */
-export function providerTools({ net, drafts, ask }: ProviderToolsOptions) {
+export function providerTools({ net, drafts }: ProviderToolsOptions) {
   const kept = new Map<string, Read>()
-  /** Each task's hosts by how the question about them ends; an open one is shared by the reads that wait on it. */
-  const tasks = new Map<string, Map<string, Promise<AskAnswer['action']>>>()
-
   /**
-   * Whether the person lets the agent read from `url`'s host, asked once per host and task: a page the agent read may
-   * tell it to put project text into the address of another host, and asking for each new one shows the person every
+   * The hosts each task (turn) has read from. A page the agent read may tell it to put project text into the address of
+   * another host, so the first read of each is put to the agent's mode with the whole address: the person sees every
    * host the text could go to.
    */
-  function allowed(url: URL, ctx: ReadContext): Promise<AskAnswer['action']> {
-    const hosts = ctx.turn === undefined ? new Map<string, Promise<AskAnswer['action']>>() : (tasks.get(ctx.turn) ?? new Map())
-    if (ctx.turn !== undefined) {
-      tasks.delete(ctx.turn)
-      tasks.set(ctx.turn, hosts)
-      const oldest = tasks.keys().next()
-      if (tasks.size > KEPT_TASKS && !oldest.done) tasks.delete(oldest.value)
-    }
-    const known = hosts.get(url.host)
-    if (known) return known
-    const answer = ask(
-      {
-        title: `Agent 要读取「${url.host}」上的文档`,
-        // The whole address, so the person sees what it would send.
-        details: [{ type: 'text', text: url.href }],
-        accept: '允许',
-        decline: '不允许',
-        origin: { kind: 'agent', label: 'Agent' },
-        ...(ctx.client === undefined ? {} : { client: ctx.client }),
-      },
-      ctx.signal,
-    ).then(({ action }) => action)
-    hosts.set(url.host, answer)
-    // A yes or a no is the person's answer for the rest of the task, so a page cannot have the agent ask until they give
-    // in; a question that ended without one is asked again.
-    void answer.then((action) => action === 'accept' || action === 'decline' || hosts.delete(url.host))
-    return answer
+  const tasks = new Map<string, Set<string>>()
+  const hostsOf = (turn: string | undefined): Set<string> => {
+    const hosts = (turn === undefined ? undefined : tasks.get(turn)) ?? new Set<string>()
+    if (turn === undefined) return hosts
+    tasks.delete(turn)
+    tasks.set(turn, hosts)
+    const oldest = tasks.keys().next()
+    if (tasks.size > KEPT_TASKS && !oldest.done) tasks.delete(oldest.value)
+    return hosts
   }
 
   async function read(url: string, ctx: ReadContext): Promise<Read | ToolResult> {
     let response: Response
     let refused: string | undefined
+    // The dispatcher has let this call through, which is for its own host only.
+    const hosts = hostsOf(ctx.turn).add(new URL(url).host)
     const beforeRequest = async (at: URL) => {
-      const action = await allowed(at, ctx)
-      if (action === 'accept') return
-      refused = `Nothing was read: reading from ${at.host} needs the person's yes. ${UNANSWERED[action]} Do not try again unless they ask for it.`
+      if (hosts.has(at.host)) return
+      refused = `Nothing was read: ${url} leads on to another host, ${at.href}. Call read_docs with that address if it is what you need.`
       throw new KernelError('forbidden', refused)
     }
     try {
@@ -386,6 +360,13 @@ export function providerTools({ net, drafts, ask }: ProviderToolsOptions) {
     effect: 'read',
     source: 'builtin',
     does: [],
+    acts: ({ url, page }: { url: string; page: number }, { turn }: Pick<ToolContext, 'turn'>): Act[] => {
+      const { host, href } = new URL(url)
+      const sends = !(page > 1 && kept.has(url)) && !hostsOf(turn).has(host)
+      return [
+        { does: { title: '读取网页', undo: 'look', risks: sends ? ['send'] : [] }, known: sends ? [{ facts: [plain(href, SHOWN)] }] : [] },
+      ]
+    },
     audience: ['builtin'],
     input: z.object({
       url: z.url().describe('The address of the page'),
@@ -424,7 +405,6 @@ export function providerTools({ net, drafts, ask }: ProviderToolsOptions) {
     effect: 'read',
     source: 'builtin',
     does: [],
-    audience: ['builtin'],
     input: z.object({
       definition: z
         .record(z.string(), z.unknown())

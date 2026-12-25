@@ -60,7 +60,7 @@ export interface ReceiptEntry {
  * The title of `propose_provider_install` in a receipt: a turn with it read a platform's docs, drafted and tried a
  * provider, which is what repairing one takes, so a page estimates a repair by such a turn's model calls.
  */
-export const PROPOSE_PROVIDER_TITLE = '提议安装平台'
+export const PROPOSE_PROVIDER_TITLE = '安装平台插件'
 
 /** How a turn ended: `capped` is stopped because what it spent reached its cap. */
 export type TurnOutcome = 'done' | 'aborted' | 'capped' | 'error'

@@ -44,8 +44,8 @@ export interface Principal {
   name: string
   kind: PrincipalKind
   scopes: Scope[]
-  /** For kind `agent` only: what it may spend, and whether it may ask the person questions. */
-  limits?: { allowance?: Cost; elicit?: boolean }
+  /** For kind `agent` only: what it may spend. */
+  limits?: { allowance?: Cost }
   /** For kind `agent` only: how far it goes by itself; 自动 while none is set. A project may have one of its own (`AgentModes`). */
   mode?: ModeSet
   /** For kind `agent` only: a person stopped it then, and has not let it go on. */

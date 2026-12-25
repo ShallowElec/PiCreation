@@ -288,7 +288,7 @@ function builtinTools() {
   const views = { of: unused, active: unused, command: unused }
   const drafts = new Drafts()
   const net = { fetch: unused }
-  const { readDocs, draftProvider } = providerTools({ net, drafts, ask: unused })
+  const { readDocs, draftProvider } = providerTools({ net, drafts })
   const plugins = { taken: unused, install: unused, generated: unused, replace: unused, saveCredential: unused }
   const { trialProvider, proposeProviderInstall } = providerTrialTools({ net, drafts, ask: unused, plugins })
   const edits = editTools({
@@ -307,11 +307,12 @@ function builtinTools() {
   registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
   registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
   registerRunTools(registry, { spend: { estimate: unused } })
-  return [...registry.list('builtin'), ...registry.list('mcp')]
+  return registry
 }
 
 const actions = catalogue({ commands: [...builtinCommands, ...appCommands(() => null)] })
-const done = new Set(builtinTools().flatMap((tool) => tool.does ?? []))
+const tools = builtinTools()
+const done = new Set([...tools.list('builtin'), ...tools.list('mcp')].flatMap((tool) => tool.does ?? []))
 
 it('has a tool for every action, or counts it among those an agent cannot do', () => {
   const without = Object.fromEntries(
@@ -332,4 +333,10 @@ it('has tools name only actions there are, and says what is missing of those the
 it("has the owner's page reach every action of the worker's, and no other call of it be one", () => {
   const worker = actions.filter((a) => a.source === 'worker').map((a) => a.id)
   expect(worker.filter((id) => !(SERVER_WORKER_CALLS as readonly string[]).includes(id))).toEqual([])
+})
+
+it('offers an external agent every tool the built-in one has but reading web pages, which it does itself', () => {
+  const theirs = new Set(tools.list('mcp'))
+  const without = tools.list('builtin').filter((tool) => !theirs.has(tool))
+  expect(without.map((tool) => tool.name)).toEqual(['read_docs'])
 })

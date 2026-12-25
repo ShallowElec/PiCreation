@@ -12,8 +12,10 @@ import { Net } from '../net/service'
 import { Project } from '../project'
 import { pictureLabel } from '../shared/aiLabel'
 import type { AskAnswer, AskRequest, AskValues } from '../shared/ask'
+import type { AgentMode } from '../shared/agentMode'
 import { DEFAULT_NET } from '../shared/prefs'
 import { Grants } from '../permissions'
+import { judge } from './acts'
 import { Dispatcher } from './dispatcher'
 import { Handles } from './handles'
 import { Drafts, providerTools } from './provider'
@@ -83,7 +85,7 @@ interface Sent {
 
 /**
  * The tools over a fake internet of `pages`, a draft of `models` already kept as d1, with `more` in its definition,
- * and a person who answers every question with `answer`, their key and cap or another action, until `answerNext`.
+ * and a person who answers every question with `answer`, their key and cap or another action.
  */
 async function setup(
   models: unknown[] = [model('pix-1')],
@@ -112,17 +114,16 @@ async function setup(
     lookup: async (host) => DNS[host] ?? Promise.reject(new Error(`getaddrinfo ENOTFOUND ${host}`)),
   })
   const questions: AskRequest[] = []
-  let reply = answer
   const ask = async (request: AskRequest): Promise<AskAnswer> => {
     questions.push(request)
-    return typeof reply === 'string' ? ({ action: reply } as AskAnswer) : { action: 'accept', values: reply }
+    return typeof answer === 'string' ? ({ action: answer } as AskAnswer) : { action: 'accept', values: answer }
   }
   const installed: string[] = []
   const replaced: string[] = []
   const saved: [string, string, string, string][] = []
   const drafts = new Drafts()
   const handles = new Handles()
-  const docs = providerTools({ net, drafts, ask })
+  const docs = providerTools({ net, drafts })
   const tools = providerTrialTools({
     net,
     drafts,
@@ -156,13 +157,17 @@ async function setup(
   )
   expect(drafted.isError).toBeUndefined()
   const project = await Project.open(join(dir, 'project'), 'p', '0.1.0')
-  const ctx = { signal: new AbortController().signal, client: 'tab-1', handles, progress: () => undefined, session: { project } }
+  const actor = 'agent:builtin' as const
+  const ctx = { actor, signal: new AbortController().signal, client: 'tab-1', handles, progress: () => undefined, session: { project } }
   const id = handles.id('d', 'd1', 'draft')
   const trial = (cap?: unknown) => tools.trialProvider.run(tools.trialProvider.input.parse({ draft: id, ...(cap ? { cap } : {}) }), ctx)
-  const install = (update?: boolean, name = 'Pix AI') =>
-    tools.proposeProviderInstall.run(tools.proposeProviderInstall.input.parse({ draft: id, name, update }), ctx)
-  const answerNext = (next: AskValues | AskAnswer['action']) => (reply = next)
-  return { sent, questions, installed, replaced, saved, tools, trial, install, answerNext, project }
+  const { proposeProviderInstall } = tools
+  const proposed = (update?: boolean, name = 'Pix AI') => proposeProviderInstall.input.parse({ draft: id, name, update })
+  const install = (update?: boolean) => proposeProviderInstall.run(proposed(update), {})
+  /** What the person is asked before the install, and what of that `mode` leaves to them. */
+  const asks = async (update?: boolean, name?: string, mode: AgentMode = 'auto') =>
+    (await proposeProviderInstall.acts(proposed(update, name))).map((act) => judge(act, mode))
+  return { sent, questions, installed, replaced, saved, tools, trial, install, asks, project }
 }
 
 const submitted = (sent: Sent[]) => sent.filter((s) => s.url === SUBMIT).map((s) => s.json)
@@ -271,9 +276,12 @@ describe('trial_provider', () => {
     expect(submitted(sent)).toHaveLength(1)
   })
 
-  it('sends nothing when the person declines', async () => {
-    const { trial, sent } = await setup(undefined, answers(), 'decline')
-    expect((await trial()).isError).toBe(true)
+  it.each([
+    ['the person declines', 'decline', 'did not approve'],
+    ['no page is open for the key', 'unavailable', 'Ask them to open it'],
+  ] as const)('sends nothing when %s', async (_, answer, why) => {
+    const { trial, sent } = await setup(undefined, answers(), answer)
+    expect(await trial()).toMatchObject({ isError: true, text: expect.stringContaining(why) })
     expect(sent).toEqual([])
   })
 
@@ -336,8 +344,9 @@ describe('trial_provider', () => {
 
 describe('propose_provider_install', () => {
   it('installs only a draft whose trial worked', async () => {
-    const { install, installed } = await setup()
-    expect((await install()).text).toContain('trial_provider first')
+    const { asks, install, installed } = await setup()
+    await expect(asks()).rejects.toThrow('trial_provider first')
+    await expect(install()).rejects.toThrow('trial_provider first')
     expect(installed).toEqual([])
   })
 
@@ -345,9 +354,10 @@ describe('propose_provider_install', () => {
     ['a plugin under its id', { plugins: ['agent.pix'], backends: [] }, 'is installed already'],
     ['a backend under its id', { plugins: [], backends: ['pix'] }, 'exists already'],
   ])('installs nothing over %s', async (_, taken, why) => {
-    const { trial, install, installed } = await setup(undefined, answers(), undefined, taken)
+    const { trial, asks, install, installed } = await setup(undefined, answers(), undefined, taken)
     await trial()
-    expect((await install()).text).toContain(why)
+    await expect(asks()).rejects.toThrow(why)
+    await expect(install()).rejects.toThrow(why)
     expect(installed).toEqual([])
   })
 
@@ -364,28 +374,27 @@ describe('propose_provider_install', () => {
     })
   })
 
-  // The plugin runs with the app's rights once installed, so the person's yes to this question is all that lets it in.
+  // The plugin runs with the app's rights once installed, and nothing holds it to its hosts, so what the person is told
+  // before their yes names them, and where the key goes.
   it.each([
-    ['accept', 1],
-    ['decline', 0],
-  ] as const)('asks the person what the plugin does and costs before installing it: %s installs %i', async (action, count) => {
-    const { trial, install, installed, saved, questions, answerNext } = await setup()
+    ['review', 'plan'],
+    ['auto', 'ask'],
+    ['bypass', 'do'],
+  ] as const)('tells the person what the plugin does and costs before installing it, as its mode has it: %s, %s', async (mode, verdict) => {
+    const { trial, asks } = await setup()
     await trial()
-    answerNext(action === 'accept' ? {} : action)
-    const result = await install()
-    expect(questions.at(-1)).toMatchObject({
-      title: 'Agent 想安装平台插件「Pix AI」',
-      message: expect.stringContaining('按次付费：每次 US$0.04'),
-      details: [{ type: 'link', url: 'https://docs.pix.example/api' }],
-      danger: true,
-      scope: 'admin',
-      client: 'tab-1',
-    })
-    // Nothing holds the installed plugin to its hosts, so the question names where the key goes.
-    expect(questions.at(-1)?.message).toContain('会访问 api.pix.example、cdn.pix.example，并把试用时填写的API 密钥发给它们')
-    expect(installed).toHaveLength(count)
-    expect(saved).toHaveLength(count)
-    expect(result.isError).toBe(count === 0 ? true : undefined)
+    expect(await asks(false, 'Pix AI', mode)).toEqual([
+      expect.objectContaining({
+        verdict,
+        title: '安装平台插件',
+        facts: [
+          '插件名称：Pix AI',
+          '调用「Pix AI」的接口生成并下载结果，会访问 api.pix.example、cdn.pix.example，并把试用时填写的API 密钥发给它们。',
+          '按次付费：每次 US$0.04。',
+          '平台文档：https://docs.pix.example/api',
+        ],
+      }),
+    ])
   })
 
   it("activates as the draft's backend", async () => {
@@ -412,15 +421,13 @@ describe('propose_provider_install', () => {
     return { dir: at, version }
   }
 
-  it('repairs the plugin one patch above the version installed, once the person says yes to what it changes', async () => {
+  it('repairs the plugin one patch above the version installed, telling the person what it changes', async () => {
     const generated = await installedAt('0.1.0', { currency: 'CNY' })
-    const { trial, install, installed, replaced, saved, questions } = await setup(undefined, answers(), undefined, undefined, {}, generated)
+    const { trial, asks, install, installed, replaced, saved } = await setup(undefined, answers(), undefined, undefined, {}, generated)
     await trial()
+    const facts = (await asks(true))[0]?.facts
+    expect([facts?.[0], facts?.at(-1)]).toEqual(['把插件「Pix AI」更新到 0.1.1', '改动 currency："CNY" → "USD"'])
     expect((await install(true)).isError).toBeUndefined()
-    expect(questions.at(-1)).toMatchObject({
-      title: 'Agent 想把插件「Pix AI」更新到 0.1.1',
-      details: [{ type: 'link' }, { type: 'text', text: '改动 currency："CNY" → "USD"' }],
-    })
     const read = readManifest(JSON.parse(await readFile(join(replaced[0] ?? '', 'manifest.json'), 'utf8')))
     expect(read.ok && read.manifest).toMatchObject({ id: 'agent.pix', version: '0.1.1', meta: { generatedBy: 'agent' } })
     expect(installed).toEqual([])
@@ -432,22 +439,23 @@ describe('propose_provider_install', () => {
     ['a draft that changes nothing', {}, 'has already'],
   ])('proposes no repair for %s', async (_, more, why) => {
     const generated = more && (await installedAt('0.1.0', more))
-    const { trial, install, replaced } = await setup(undefined, answers(), undefined, undefined, {}, generated)
+    const { trial, asks, install, replaced } = await setup(undefined, answers(), undefined, undefined, {}, generated)
     await trial()
-    expect((await install(true)).text).toContain(why)
+    await expect(asks(true)).rejects.toThrow(why)
+    await expect(install(true)).rejects.toThrow(why)
     expect(replaced).toEqual([])
   })
 
   it.each([
     ['the name the agent gives', 'Pix\u202e AI', false],
     ['a value of the definition a repair changes', 'Pix AI', true],
-  ])('asks without characters that reorder or split lines in %s', async (_, name, repair) => {
+  ])('tells the person nothing with characters that reorder or split lines in %s', async (_, name, repair) => {
     const generated = repair ? await installedAt('0.1.0', { models: [model('pix-1', { name: 'PIX\u20281\u202e' })] }) : undefined
-    const { trial, install, questions } = await setup(undefined, answers(), undefined, undefined, {}, generated)
+    const { trial, asks } = await setup(undefined, answers(), undefined, undefined, {}, generated)
     await trial()
-    await install(repair, name)
-    expect(questions.at(-1)?.accept).toBe(repair ? '更新' : '安装')
-    expect(JSON.stringify(questions.at(-1))).not.toMatch(/[\u202e\u2028]/)
+    const told = (await asks(repair, name))[0]?.facts
+    expect(told?.length).toBeGreaterThan(3)
+    expect(JSON.stringify(told)).not.toMatch(/[\u202e\u2028]/)
   })
 
   it('saves the key the trial worked with for the plugin it installs', async () => {
@@ -499,12 +507,3 @@ it.each(['trial_provider', 'propose_provider_install'])(
     expect({ questions, sent }).toEqual({ questions: [], sent: [] })
   },
 )
-
-it('offers the trial and the install to the built-in agent only', async () => {
-  const { tools } = await setup()
-  const registry = new ToolRegistry()
-  registry.register(tools.trialProvider)
-  registry.register(tools.proposeProviderInstall)
-  expect(registry.list('builtin').map((d) => d.name)).toEqual(['propose_provider_install', 'trial_provider'])
-  expect(registry.list('mcp')).toEqual([])
-})

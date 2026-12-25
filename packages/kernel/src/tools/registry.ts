@@ -6,7 +6,6 @@
 import type { Actor, Effect } from '@picreation/core'
 import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { AskVia } from '../ask'
 import type { Session } from '../session'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import { KernelError } from '../shared/rpc'
@@ -40,8 +39,6 @@ export interface CallerContext {
    * started, the dispatcher gives the call the task's label.
    */
   turnLabel?: string
-  /** How to ask the person when no page can, such as the MCP client of an agent whose token allows it; none for no way. */
-  via?: AskVia
   signal: AbortSignal
   progress(text: string): void
 }

@@ -3,13 +3,11 @@
  * whose token the request carries, the open project's files as resources (`resources.ts`) and the app's skills
  * (`skills.ts`). The SDK speaks both protocol eras, 2026-07-28 and the stateless 2025-11-25 one, so
  * each request is answered by a server made for it and nothing is kept between requests but the dispatcher's handles
- * and tasks, and the calls waiting on the person's answer in the agent's client (`elicit.ts`). Who may reach it is
- * decided before: `mcpRefusal` here, the token in `http.ts`.
+ * and tasks. Who may reach it is decided before: `mcpRefusal` here, the token in `http.ts`.
  */
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import {
-  CLIENT_CAPABILITIES_META_KEY,
   createMcpHandler,
   localhostAllowedHostnames,
   localhostAllowedOrigins,
@@ -17,8 +15,6 @@ import {
   validateHostHeader,
   validateOriginHeader,
   type CallToolResult,
-  type ClientCapabilities,
-  type InputRequiredResult,
   type Tool,
 } from '@modelcontextprotocol/server'
 import { isLoopback } from '../admin'
@@ -29,7 +25,6 @@ import type { Principal } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
 import type { JsonSchema, ToolDef, ToolRegistry, ToolResult } from '../tools/registry'
-import { HeldCalls, takesForms } from './elicit'
 import { assetType, assetUri, serveActivity, serveAssets } from './resources'
 import type { Skills } from './skills'
 
@@ -55,8 +50,6 @@ export interface McpOptions {
 export interface Mcp {
   /** Answers one request of the agent `principal`, whose token the caller has checked. */
   fetch(request: Request, principal: Principal): Promise<Response>
-  /** Ends the calls of the agent `principal` that wait on its client, as its token was revoked. */
-  revoke(principal: string): void
   /** Ends the exchanges under way. */
   close(): Promise<void>
 }
@@ -113,12 +106,8 @@ const content = (result: ToolResult): CallToolResult['content'] => [
 
 const NO_VIEW = '这个 Agent 令牌不能查看项目'
 
-/** What a call sent again with state no call is held for is told: whatever it waited on is over. */
-const GONE = 'The question this call waited on is over and its result is gone. Call the tool again if it is still needed.'
-
 export function mcpHandler(options: McpOptions): Mcp {
   const { registry, dispatcher } = options
-  const held = new HeldCalls()
 
   async function serverFor(principal: Principal, tier: Tier): Promise<McpServer> {
     const actor: Actor = `external:${principal.id}`
@@ -139,7 +128,7 @@ export function mcpHandler(options: McpOptions): Mcp {
     server.setRequestHandler('tools/list', () => ({
       tools: registry.list('mcp').map((def) => listed(def, registry.schema(def))),
     }))
-    server.setRequestHandler('tools/call', async ({ params }, ctx): Promise<CallToolResult | InputRequiredResult> => {
+    server.setRequestHandler('tools/call', async ({ params }, ctx): Promise<CallToolResult> => {
       const progressToken = ctx.mcpReq._meta?.progressToken
       let step = 0
       const report = (message: string) => {
@@ -147,14 +136,6 @@ export function mcpHandler(options: McpOptions): Mcp {
         ctx.mcpReq
           .notify({ method: 'notifications/progress', params: { progressToken, progress: ++step, message } })
           .catch((error: unknown) => options.warn(`MCP: could not send the progress of ${params.name}: ${String(error)}`))
-      }
-      const state = ctx.mcpReq.requestState()
-      if (state !== undefined) {
-        // The call sent again with the person's answer: it is still running, held since it asked.
-        const exchange = { signal: ctx.mcpReq.signal, report }
-        const resumed =
-          typeof state === 'string' ? held.resume(principal.id, params.name, state, ctx.mcpReq.inputResponses, exchange) : null
-        return resumed ?? { content: [{ type: 'text', text: GONE }], isError: true }
       }
       const def = registry.get(params.name)
       const given = params.arguments ?? {}
@@ -181,20 +162,11 @@ export function mcpHandler(options: McpOptions): Mcp {
         }
       }
       const client = options.client(accountOf(principal))
-      const capabilities = (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY]
-      const elicit = principal.limits?.elicit === true && takesForms(capabilities as ClientCapabilities | undefined)
-      return held.start(principal, params.name, elicit, { signal: ctx.mcpReq.signal, report }, async (kept) => {
-        // What it spends weighs on the budget of the person whose token it holds.
-        const context = {
-          ...caller,
-          ...(client === undefined ? {} : { client }),
-          ...(turn === undefined ? {} : { turn }),
-          ...kept,
-        }
-        const mode = modeNow(principal.mode)
-        const result = await dispatcher.call(params.name, own ? given : rest, context, { ...scope, ...(mode && { mode }) })
-        return { content: content(result), ...(result.isError ? { isError: true } : {}) }
-      })
+      // What it spends weighs on the budget of the person whose token it holds.
+      const context = { ...caller, ...(client === undefined ? {} : { client }), ...(turn === undefined ? {} : { turn }) }
+      const mode = modeNow(principal.mode)
+      const result = await dispatcher.call(params.name, own ? given : rest, context, { ...scope, ...(mode && { mode }) })
+      return { content: content(result), ...(result.isError ? { isError: true } : {}) }
     })
     serveAssets(mcp, options.assetPath)
     serveActivity(mcp, (limit) => options.activity(accountOf(principal), limit))
@@ -217,7 +189,6 @@ export function mcpHandler(options: McpOptions): Mcp {
       // The token itself stays here: the SDK is handed who holds it.
       return handler.fetch(request, { authInfo: { token: '', clientId: principal.id, scopes: principal.scopes, extra: { principal } } })
     },
-    revoke: (id) => held.end(id),
     close: () => handler.close(),
   }
 }

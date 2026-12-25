@@ -20,7 +20,7 @@ export const tokenRequestSchema = z
     scopes: z.array(z.enum(SCOPES)).min(1, '令牌至少要有一项权限'),
     /** How long it works, in ms; null never expires. */
     ttlMs: z.int().positive().nullable(),
-    limits: z.strictObject({ allowance: costSchema.optional(), elicit: z.boolean().optional() }).optional(),
+    limits: z.strictObject({ allowance: costSchema.optional() }).optional(),
   })
   .refine((o) => !o.limits || o.kind === 'agent', { message: '只有 Agent 令牌有额度', path: ['limits'] })
 

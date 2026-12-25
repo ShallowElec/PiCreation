@@ -171,26 +171,10 @@ it.each([
   expect(shown()).toContain(words)
 })
 
-it.each([
-  ['says', true],
-  ['does not say', false],
-])('asking for an agent token %s that its client may confirm in its own window, as it was asked', async (_, elicit) => {
-  ask.mockResolvedValue(CANCEL)
-  const { access } = calls(OFF)
-  await access.createToken({
-    name: 'Claude',
-    kind: 'agent',
-    scopes: ['view', 'edit'],
-    ttlDays: null,
-    ...(elicit && { limits: { elicit } }),
-  })
-  expect(shown().includes('客户端在它自己的界面里确认')).toBe(elicit)
-})
-
 it('asking to install into an agent names the files it writes and all the agent may do', async () => {
   ask.mockResolvedValue(CANCEL)
-  await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view', 'run'], limits: { elicit: true } })
-  const said = ['~/.codex/config.toml', '~/.codex/skills', '查看画布、生成图片', '每次花钱都会先问你', '在它自己的界面里确认']
+  await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view', 'run'] })
+  const said = ['~/.codex/config.toml', '~/.codex/skills', '查看画布、生成图片', '每次花钱都会先问你']
   expect(said.filter((words) => !shown().includes(words))).toEqual([])
 })
 
