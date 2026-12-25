@@ -1,3 +1,6 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference -- plugin tests reach this source without the agent's tsconfig.
+/// <reference path="./markdown.d.ts" />
+
 // The domain facts have one home, shared with the skill external agents read; Vite inlines the file into the bundle.
 import domain from '../skills/picreation/references/domain.md?raw'
 
