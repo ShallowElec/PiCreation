@@ -470,10 +470,12 @@ export class RunQueue {
    * holds while a step is out of date, as the page's `failedStep` shows it, so it clears once there is none to run.
    */
   #holding(): [string, Failure][] {
-    return [...this.#failed].filter(([node, { kind, from, step }]) => {
-      if (kind === 'steps' && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
-      return from === undefined || equal(from, this.#hooks.madeFrom?.(node))
-    })
+    return [...this.#failed].filter(([node, failure]) => this.#holds(node, failure))
+  }
+
+  #holds(node: string, { kind, from, step }: Failure, draft?: () => unknown): boolean {
+    if (kind === 'steps' && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
+    return from === undefined || equal(from, draft ? draft() : this.#hooks.madeFrom?.(node))
   }
 
   /**
@@ -499,9 +501,10 @@ export class RunQueue {
     return JSON.stringify(this.#holding().map(([node, failure]) => [node, this.#upTo(node, failure)]))
   }
 
-  /** What the generation of `node` that is listed as failed made before it did. */
-  partial(node: string): PartlyMade | undefined {
-    return this.#holding().find(([id]) => id === node)?.[1].partial
+  /** What a failed generation already made, if it still holds for the preview's draft or the live card. */
+  partial(node: string, draft?: () => unknown): PartlyMade | undefined {
+    const failure = this.#failed.get(node)
+    return failure?.partial && this.#holds(node, failure, draft) ? failure.partial : undefined
   }
 
   /** Fix `index` of those `node`'s failed run offers, and the run to start again; undefined once it runs again, or for no such fix. */

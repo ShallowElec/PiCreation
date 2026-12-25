@@ -582,7 +582,8 @@ export class Dispatcher {
     /** The line of a question that this call is, once the person said yes to it. */
     let line: string | undefined
     // What a plan says of a call holds also where the mode would not have asked: the person may have taken it out.
-    if (asked.length || (mode !== 'bypass' && questions?.planned(wanted))) {
+    const only = doing.length === 1 && doing[0]?.spends
+    if (asked.length || (mode !== 'bypass' && questions?.planned(wanted, typeof only === 'object' && !only.later))) {
       if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
       const more = await toldOf(def, marked, args, ctx, cut)
       const ruling = await questions.rule({ ...wanted, line: { ...wanted.line, ...more } })

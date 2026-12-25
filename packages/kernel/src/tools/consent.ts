@@ -106,15 +106,19 @@ export async function previewRun(
   const { session, caller, mode, acts, batch, nth, spent } = parts
   const { questions } = session
   const who = askerOf(caller)
-  const before = questions?.refusedRun({ who, ...taskOf(caller) }, runsOf(document, request.kind, request.nodes, request))
   const { allowance, sends } = authority(parts, mode)
-  const need = await gate.quote(request, allowance, { document, spent, sends, asks: !!before || asksBesidesPrice(acts) })
+  const need = await gate.quote(request, allowance, { document, spent, sends, asks: asksBesidesPrice(acts) })
+  // A backend still starting when the preview began may only be known once it was priced.
+  const before = questions?.refusedRun(
+    { who, ...taskOf(caller) },
+    runsOf(document, request.kind, request.nodes, request, { session, account: caller.account }),
+  )
   const { cost, unpriced } = need?.price ?? { cost: [], unpriced: [] }
   const platforms = need?.platforms ?? []
   const risks: Risk[] = []
   if (cost.length || unpriced.length) risks.push('money')
   if (platforms.length) risks.push('send')
-  let asks = !!need && !before?.same && mode !== 'bypass' && (mode === 'review' || need.always)
+  let asks = !!need && !before?.same && mode !== 'bypass' && (mode === 'review' || need.always || !!before)
   if (asks && need && !before && questions) {
     const call = identified(document, request.nodes, (made) => runDigest(request, made))
     asks = !questions.approved({ who, ...(batch && { batch }), ...call, line: { ...call.line, nth, ...termsOf(acts, need) } })
@@ -155,10 +159,10 @@ export class SpendConsent {
   }
 
   /** The runs `request` starts, as a no to any of them knows them. */
-  #runsOf(request: Request): Record<string, string> {
-    const { session, def, targets, digest } = this.#p
+  #runsOf(request: Request, cards?: Wanted['line']['cards']): Record<string, string> {
+    const { session, def, targets, digest, caller } = this.#p
     const { document } = session.bus
-    if (request.kind !== 'spend') return runsOf(document, request.kind, request.nodes, request)
+    if (request.kind !== 'spend') return runsOf(document, request.kind, request.nodes, request, { session, account: caller.account, cards })
     return runsOf(document, def.name, [...targets, ...(request.targets ?? [])], digest(without(targets)))
   }
 
@@ -170,7 +174,7 @@ export class SpendConsent {
     const as: Wanted['as'] = (made) =>
       request.kind === 'spend' ? digestOf(this.#p.def.name, [this.#p.digest(made), request.title]) : runDigest(request, made)
     const call = identified(document, nodes, as)
-    return { ...call, line: { ...call.line, runs: this.#runsOf(request) } }
+    return { ...call, line: { ...call.line, runs: this.#runsOf(request, call.line.cards) } }
   }
 
   /** The no that stands to what `request` starts (`Questions.refusedRun`). */

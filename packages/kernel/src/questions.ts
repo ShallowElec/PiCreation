@@ -16,6 +16,8 @@ import type { Activity } from './activity'
 import { changesOf } from './activityChanges'
 import { agentKey } from './agentModes'
 import { OWNER } from './auth'
+import { requestFor, type Job } from './backend'
+import type { Session } from './session'
 import { builtinAgent } from './shared/agent'
 import { writeAtomic } from './project'
 import { nameIn, plain } from './plain'
@@ -30,7 +32,19 @@ import {
   type QuestionReply,
   type Withdrawn,
 } from './shared/question'
-import { currentResult, madeNow, money, readImage, stepChain } from './shared/image'
+import {
+  currentInputs,
+  currentResult,
+  isSettingNode,
+  madeNow,
+  money,
+  readImage,
+  readsDepth,
+  runRecipe,
+  stepChain,
+  type Input,
+  type Recipe,
+} from './shared/image'
 import { KernelError } from './shared/rpc'
 import { callOf, costSchema, listedSchema, stepsOf, stepsToRun, type StepsRun } from './shared/steps'
 import { beyond, type SpendRequest } from './spend'
@@ -58,7 +72,10 @@ const lineSchema = questionLineSchema.extend({
   /** The call that asked, by its entry in 活动. */
   call: z.string(),
   /** What each card it is about was, by id (`cardState`), and of a run its recipe, to say what changed since a no. */
-  cards: z.record(z.string(), z.object({ name: z.string(), was: z.string(), recipe: z.unknown().optional() })),
+  cards: z.record(
+    z.string(),
+    z.object({ name: z.string(), was: z.string(), recipe: z.unknown().optional(), engine: z.string().optional() }),
+  ),
   /** What it was told to risk and cost here: a call that risks more is not what was agreed to. */
   terms: z.array(z.string()),
   /** The modes in which it is to be asked about. */
@@ -235,6 +252,7 @@ function sorted(value: unknown): unknown {
 export const digestOf = (tool: string, args: unknown): string => hash([tool, args])
 
 type RunOptions = StepsRun & Pick<SpendRequest, 'anew' | 'shown' | 'prices'>
+type Prepared = ReturnType<ReturnType<Session['jobsForQuestion']>>
 
 /** Only the options of this picture: a decision on a run holds whichever tool and other pictures it came with. */
 function choiceOf({ until, again, free, anew, shown, prices }: RunOptions, node: string): string | undefined {
@@ -246,21 +264,26 @@ function choiceOf({ until, again, free, anew, shown, prices }: RunOptions, node:
 /**
  * A run of `kind` of each of `nodes`, or of no card at all, with how that card stands: what the person says is kept of
  * each by itself, whatever call starts it, in whatever order or company. `given` is what a tool's own spend is told besides
- * its cards, as another size is another spend.
+ * its cards, as another size is another spend. Keep local engine names on a new question's cards, not among its send permissions.
  */
 export function runsOf(
   document: ProjectDocument,
   kind: string,
   nodes: readonly string[],
   given?: string | RunOptions,
+  where?: { session: Session; account?: string | undefined; cards?: Line['cards'] | undefined },
 ): Record<string, string> {
   const how = typeof given === 'string' ? undefined : given
+  const jobs = kind === 'generate' && where ? where.session.jobsForQuestion(document, where.account) : undefined
   return Object.fromEntries(
     (nodes.length ? nodes : ['']).map((node) => {
       const key = `${kind}\n${node}`
       // What a line of a plan makes is no card yet.
       if (PLACE.test(node)) return [key, '']
-      const state = stoodState(document, node, kind, how)
+      const prepared = jobs?.(node)
+      const card = where?.cards?.[node]
+      if (card && prepared?.engine) card.engine = nameIn(prepared.engine)
+      const state = stoodState(document, node, kind, how, prepared)
       const choice = typeof given === 'string' || given === undefined ? given : choiceOf(given, node)
       return [key, choice === undefined ? state : `${state}\n${choice}`]
     }),
@@ -308,10 +331,31 @@ export function cardState({ nodes, edges }: ProjectDocument, id: string, loose =
 }
 
 /**
- * What a run of `kind` of card `id` reads, by which it is the same run whatever else is done to the card: what a picture
- * is made from (`madeNow`) and how many, or for edit steps alone the picture they work on, and its steps.
+ * Compare what would be sent, with asset ids in place of temporary paths. One request fixes the others' seeds; depth
+ * is read before the request. Neither the stored recipe nor the card state a page must agree to is shortened here.
  */
-function stoodState(document: ProjectDocument, id: string, kind: string, how?: StepsRun): string {
+function generation(document: ProjectDocument, id: string, recipe: Recipe, prepared?: Prepared) {
+  if (prepared === null) return { blocked: madeNow(document, id), count: recipe.count }
+  const job: Job = prepared?.job ?? {
+    node: id,
+    recipe: runRecipe(document, id, recipe),
+    inputs: currentInputs(document, id).filter((input): input is Input => input.asset !== null),
+  }
+  const controls = prepared?.controls ?? []
+  const layout = job.inputs.some((input) => input.role === 'control')
+  // A draft can still lack its adapter. There is no request to compare until the model can run.
+  if (layout && !recipe.control.adapter && !controls.length) return [prepared?.on, job]
+  const skip = job.skip ?? 0
+  const request = requestFor(job, skip, { controls }, (asset) => asset, '')
+  // Queued inputs are read again by source, after upstream runs may have replaced the picture they show.
+  const sources = job.inputs.flatMap(({ role, node }) => (isSettingNode(node) ? [] : [[role, node] as const]))
+  // Each role has its own request field. Keep the order within one field, notably the list of references.
+  if (sources.length > 1) sources.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return [prepared?.on, request, recipe.count - skip, layout && readsDepth(recipe), ...sources]
+}
+
+/** What this run reads, independent of the tool, other cards in the call and presentation changes. */
+function stoodState(document: ProjectDocument, id: string, kind: string, how?: StepsRun, prepared?: Prepared): string {
   const node = document.nodes[id]
   const p = readImage(node)
   if (!p) {
@@ -322,7 +366,11 @@ function stoodState(document: ProjectDocument, id: string, kind: string, how?: S
     const steps = stepsToRun(stepChain(p), how)
     return hash([steps[0]?.input ?? currentResult(p)?.asset ?? null, steps.map(({ step }) => callOf(step))])
   }
-  const from = !p.recipe ? currentResult(p)?.asset : [madeNow(document, id), p.recipe.count]
+  const from = !p.recipe
+    ? currentResult(p)?.asset
+    : kind === 'generate'
+      ? generation(document, id, p.recipe, prepared)
+      : [madeNow(document, id), p.recipe.count]
   const steps = stepsOf(p).flatMap((step) => (step.on ? [callOf(step)] : []))
   return hash([from ?? null, steps])
 }
@@ -367,6 +415,7 @@ export class Questions {
     file: string,
     warn: (message: string) => void,
     wanted: (question: Question) => boolean = () => true,
+    activity?: Pick<Activity, 'get' | 'amend'>,
   ): Promise<Questions> {
     const none = { next: 1, questions: [], outside: [] }
     const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -377,8 +426,14 @@ export class Questions {
     try {
       const kept = fileSchema.parse(JSON.parse(text))
       const questions = kept.questions.flatMap((q) => {
-        const lines = q.lines.filter((line) => !line.held || line.answer)
-        return lines.length && wanted(q) ? [{ ...q, lines }] : []
+        const keep = wanted(q)
+        const lines = q.lines.filter(({ call, held, answer }) => {
+          if (keep && (!held || answer)) return true
+          // The project may outlive the conversation. Never leave a buttonless request waiting in its history.
+          if (!answer && call && activity?.get(call)?.reason === '等待决定') activity.amend(call, ANSWERED.withdrawn)
+          return false
+        })
+        return lines.length ? [{ ...q, lines }] : []
       })
       return new Questions(file, warn, { ...kept, questions })
     } catch (error) {
@@ -600,23 +655,33 @@ export class Questions {
       this.#sameRefusalTask(q, turn) && (had.digest === line.digest || !!line.about?.some((about) => had.about?.includes(about)))
     const no = (line.runs && this.#refusedOf(who, turn, line.runs)) ?? refusalOf(this.#of(who, before))
     if (!no) return line
-    const { changes, gives, cost, answer, cards } = no.line
+    const { changes, gives, cost, answer, cards, platforms = [] } = no.line
     const document = this.#document?.()
     const since = document
-      ? changesOf(
+      ? (changesOf(
           Object.entries(cards).flatMap(([id, { recipe }]): DocumentChange[] => {
             const node = document.nodes[id]
             return node && recipe ? [{ table: 'nodes', id, before: { ...node, params: { ...node.params, recipe } }, after: node }] : []
           }),
           document,
           this.#cut,
-        ).changes
-      : undefined
+        ).changes ?? [])
+      : []
+    for (const [node, { engine }] of Object.entries(cards)) {
+      const next = line.cards[node]?.engine
+      if (engine && next && engine !== next)
+        since.push({ node, field: 'engine', title: '运行于', before: { text: engine }, after: { text: next } })
+    }
+    const now = line.platforms ?? []
+    if (line.runs && no.line.runs && (platforms.length !== now.length || platforms.some((name) => !now.includes(name)))) {
+      const place = (names: string[]) => ({ text: plain(names.join('、') || '无', LONGEST) })
+      since.push({ field: 'platform', title: '发送到', before: place(platforms), after: place(now) })
+    }
     const refused = {
       gives,
       ...(changes ? { changes } : {}),
       ...(cost ? { cost } : {}),
-      ...(since?.length ? { since } : {}),
+      ...(since.length ? { since } : {}),
       ...(answer?.word === undefined ? {} : { word: answer.word }),
     }
     return { ...line, refused }
@@ -767,7 +832,8 @@ export class Questions {
     return this.#inTurn(async () => {
       const now = Date.now()
       const digests = (q: Pick<Question, 'lines'> | { lines: Omit<Line, 'id'>[] }) => q.lines.map(({ digest }) => digest).join()
-      const cards = (of: Pick<Line, 'cards'>[]) => hash(of.map((l) => Object.entries(l.cards).map(([id, { was }]) => [id, was])))
+      const cards = (of: Pick<Line, 'cards' | 'runs'>[]) =>
+        hash(of.map(({ cards, runs }) => Object.entries(cards).map(([id, { was }]) => [id, runs?.[`generate\n${id}`] ?? was])))
       /** It said no to all of the very same, in this task. */
       const refused = (q: Question) =>
         this.#sameRefusalTask(q, asks.turn) &&
@@ -841,12 +907,13 @@ export class Questions {
     )
   }
 
-  /** Whether a plan says anything of `wanted` that still holds. */
-  planned(wanted: Wanted): boolean {
+  /** A pure run checks a no at spend, with its actual recipe and destination rather than the whole card. */
+  planned(wanted: Wanted, atSpend: boolean): boolean {
     const now = Date.now()
     return this.#had(wanted).some(
       ({ line }) =>
-        line.planned && (!line.answer || usable(line, now) || (!line.answer.yes && !line.lifted && now - line.answer.at < YES_MS)),
+        line.planned &&
+        (!line.answer || usable(line, now) || (!atSpend && !line.answer.yes && !line.lifted && now - line.answer.at < YES_MS)),
     )
   }
 

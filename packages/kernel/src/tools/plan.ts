@@ -112,13 +112,22 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   if (def.effect === 'read' && acts.every(({ verdict }) => verdict === 'do')) return null
   const spends = doing.flatMap((act) => act.spends ?? [])
   const { document } = ctx.session.bus
+  const runs = spends.flatMap((spend) => (spend !== true && !spend.later && !spend.nodes.some((id) => PLACE.test(id)) ? [spend] : []))
+  const quotes = (await Promise.all(runs.map(quote))).filter((need) => need !== null)
+  const loose = resultsAside(def, doing)
+  const cards = Object.fromEntries(
+    Object.entries(cardsAsked(document, targets, spends.length > 0)).map(([id, { name, ...card }]) =>
+      PLACE.test(id)
+        ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }]
+        : [id, { ...card, name, was: cardState(document, id, loose) }],
+    ),
+  )
+  // Pricing may have waited for a backend to finish starting. Compare the destination it found.
   const started = spends.map((spend) =>
     spend === true
       ? runsOf(document, tool, targets, callDigest(def, marked(def), args, doing, without(targets)))
-      : runsOf(document, spend.kind, spend.nodes),
+      : runsOf(document, spend.kind, spend.nodes, undefined, { session: ctx.session, account: ctx.account, cards }),
   )
-  const runs = spends.flatMap((spend) => (spend !== true && !spend.later && !spend.nodes.some((id) => PLACE.test(id)) ? [spend] : []))
-  const quotes = (await Promise.all(runs.map(quote))).filter((need) => need !== null)
   /** Part of what it costs is known only once it is made. */
   const unknown = runs.length < spends.length
   const guessed = unknown && estimate !== undefined
@@ -135,15 +144,8 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
         : []),
   ]
   const platforms = [...new Set(quotes.flatMap((need) => need.platforms))]
-  const loose = resultsAside(def, doing)
-  const cards = Object.fromEntries(
-    Object.entries(cardsAsked(document, targets, started.length > 0)).map(([id, { name, ...card }]) =>
-      PLACE.test(id)
-        ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }]
-        : [id, { ...card, name, was: cardState(document, id, loose) }],
-    ),
-  )
-  const asked = acts.some(({ verdict }) => verdict !== 'do') || quotes.some((need) => need.always) || (unknown && !allowed)
+  const refused = started.some((runs) => parts.questions.refusedRun({ who: askerOf(ctx), ...taskOf(ctx) }, runs))
+  const asked = refused || acts.some(({ verdict }) => verdict !== 'do') || quotes.some((need) => need.always) || (unknown && !allowed)
   const asksIn = (other: AgentMode) => doing.some((act) => judge(act, other).verdict !== 'do') || spends.length > 0
   return {
     asked: mode !== 'bypass' && (mode === 'review' || asked),

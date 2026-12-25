@@ -25,7 +25,7 @@ import type { AgentMode } from '../shared/agentMode'
 import { ROLES } from '../shared/auth'
 import { filmId } from '../shared/film'
 import type { AgentQuestion } from '../shared/question'
-import { IMAGE, PROMPT, type ImageParams, type Recipe } from '../shared/image'
+import { IMAGE, OUT, PROMPT, type ImageParams, type Recipe } from '../shared/image'
 import { TEXT, TEXT_OUT } from '../shared/text'
 import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
@@ -874,6 +874,39 @@ describe('catalogue runs', () => {
     expect([queued(), session.questions!.pending(), session.ledger.turn('t1').total]).toEqual([[], [], []])
   })
 
+  it('keeps a refusal across a preview, a restart and a different tool when only unused still settings change', async () => {
+    const { actions, call, nodes, answer, queued, restart } = await catalogue(['cloud'], { allowance: yuan(1) })
+    await call('generate', { items: ['p1'] }, 't1', 'review')
+    await answer(false)
+    const still = recipe('cloud', 1)
+    const changed = { ...still, duration: 8, fps: 12, strength: 0.8, control: { ...still.control, strength: 2 } }
+    const args = { id: nodes[0], recipe: changed }
+    const preview = await actions([{ id: 'image.setRecipe', args }, run('p1')], true)
+    expect(preview[1]).toMatchObject({ result: { asks: false, refused: true } })
+    expect(session.execute({ command: 'image.setRecipe', args }, undefined).ok).toBe(true)
+    await restart()
+    expect((await call('redraw', { item: 'p1' })).text).toContain('The person said no to q1')
+    expect(await actions([{ ...run('p1'), once: 'still' }])).toMatchObject([
+      { status: 'failed', reason: expect.stringContaining('said no') },
+    ])
+    expect([queued(), session.questions!.pending()]).toEqual([[], []])
+  })
+
+  it('compares a preview with a refusal once pricing has found the backend again after a restart', async () => {
+    const { actions, call, answer, restart } = await catalogue(['cloud'])
+    await call('generate', { items: ['p1'] })
+    await answer(false)
+    await restart()
+    const { listed } = backends
+    let ready = false
+    vi.spyOn(backends, 'listed').mockImplementation((job) => (ready ? listed(job) : undefined))
+    vi.spyOn(backends, 'priceable').mockImplementation(async () => {
+      ready = true
+    })
+    expect(await actions([run('p1')], true)).toMatchObject([{ result: { asks: false, refused: true, cost: [yuan(0.25)] } }])
+    expect((await call('generate', { items: ['p1'] })).text).toContain('The person said no to q1')
+  })
+
   it('keeps the same refusal across tools, but asks about a shorter free run even in auto', async () => {
     const { actions, call, answer } = await catalogue(['local'])
     await call('generate', { items: ['p1'], what: 'steps' }, 't1', 'review')
@@ -976,6 +1009,174 @@ describe('a run the person said no to', () => {
     if (!outcome.ok) throw new Error(outcome.message)
   }
   const again = ({ call }: Pick<Setup, 'call'>) => call('generate', { items: ['p1'] })
+
+  it.each<[string, Partial<Recipe>, Partial<Recipe>, boolean]>([
+    ['a video length', { output: 'video' }, { duration: 10 }, true],
+    ['a video frame rate', { output: 'video' }, { fps: 12 }, true],
+    ['a sound length', { output: 'audio' }, { duration: 10 }, true],
+    ['a sound frame rate', { output: 'audio' }, { fps: 12 }, false],
+    ['a different model', {}, { model: 'penny' }, true],
+    ['a sampling setting', {}, { cfg: 3 }, true],
+    ['a model field', { plugins: { flow: { light: 1 } } }, { plugins: { flow: { light: 2 } } }, true],
+    [
+      'another model’s field',
+      { plugins: { flow: { light: 1 } }, modelFields: { flow: { light: { model: 'other', title: '光线' } } } },
+      { plugins: { flow: { light: 2 } } },
+      false,
+    ],
+  ])('asks again only for a change the request uses: %s', async (_, initial, patch, asks) => {
+    const { nodes, call, answer, queued } = await setup(['cloud'], { allowance: yuan(1) })
+    const set = (recipe: Partial<Recipe>) => done('image.setRecipe', { id: nodes[0], recipe })
+    set(initial)
+    await call('generate', { items: ['p1'] }, 't1', 'review')
+    await answer(false)
+    set(patch)
+    const next = await call('generate', { items: ['p1'] })
+    expect(next.text).toContain(asks ? 'Not done yet' : 'The person said no to q1')
+    expect(session.questions!.pending()).toMatchObject(asks ? [{ lines: [{ refused: {} }] }] : [])
+    expect(queued()).toEqual([])
+  })
+
+  it.each(['init', 'control'])('still asks for a new %s input and for a strength change on that input', async (port) => {
+    const { nodes, call, answer, queued } = await setup(['cloud', 'local'], { allowance: yuan(1) })
+    const [id, source] = nodes
+    await call('generate', { items: ['p2'] })
+    await session.runs.settled()
+    const control = { ...recipe('cloud', 1).control, adapter: 'depth' }
+    done('image.setRecipe', { id, recipe: { control } })
+    await call('generate', { items: ['p1'] }, 't1', 'review')
+    await answer(false)
+    done('edge.connect', { from: { node: source, port: OUT }, to: { node: id, port } })
+    await call('generate', { items: ['p1'] })
+    expect(await answer(false)).toMatchObject([{ lines: [{ refused: {} }] }])
+    const patch = port === 'init' ? { strength: 0.2 } : { control: { ...control, strength: 0.2 } }
+    done('image.setRecipe', { id, recipe: patch })
+    await call('generate', { items: ['p1'] })
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ refused: {} }] }])
+    expect(queued()).toEqual([])
+  })
+
+  it('does not lift a paid refusal with a free batch whose input is missing', async () => {
+    const { nodes, call, answer, queued } = await refused(['cloud', 'local', 'local'], { allowance: yuan(1) })
+    done('edge.connect', { from: { node: nodes[1], port: OUT }, to: { node: nodes[0], port: 'init' } })
+    await call('generate', { items: ['p1', 'p3'] })
+    const [free] = await answer(true)
+    expect(free!.lines[0]!.cost).toBeUndefined()
+    done('edge.disconnect', { id: Object.keys(session.bus.document.edges)[0] })
+    expect((await call('generate', { items: ['p1'] })).text).toContain('The person said no to q1')
+    expect([queued(), session.questions!.pending()]).toEqual([[], []])
+  })
+
+  async function matchingInputs() {
+    const fixture = await setup(['local', 'local', 'cloud'], { allowance: yuan(1) })
+    const { nodes, call } = fixture
+    await call('generate', { items: ['p1'] })
+    await session.runs.settled()
+    const { results, current } = session.bus.document.nodes[nodes[0]!]!.params
+    done('node.setParams', { id: nodes[1], params: { results, current } })
+    done('image.setRecipe', { id: nodes[0], recipe: { seed: 8 } })
+    return fixture
+  }
+
+  it('asks about switching away from an input regenerated in the batch even if both sources show the same picture', async () => {
+    const { nodes, call, answer, queued } = await matchingInputs()
+    const connect = (node: string) =>
+      done('edge.connect', {
+        from: { node, port: OUT },
+        to: { node: nodes[2], port: 'init' },
+        replace: Object.keys(session.bus.document.edges)[0],
+      })
+    connect(nodes[0]!)
+    const args = { items: ['p1', 'p3'] }
+    await call('generate', args, 't1', 'review')
+    expect(await answer(false)).toMatchObject([{ lines: [{ cost: [yuan(0.25)] }] }])
+    connect(nodes[1]!)
+    await call('generate', args)
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ refused: {}, cost: [yuan(0.25)] }] }])
+    expect(queued()).toEqual([])
+  })
+
+  it.each([
+    ['first', 'last', false],
+    ['reference', 'reference', true],
+  ] as const)('compares the order within a role, not between roles: reconnecting %s after %s', async (first, second, asks) => {
+    const { nodes, call, answer, queued } = await matchingInputs()
+    if (first === 'first') done('image.setRecipe', { id: nodes[2], recipe: { output: 'video' } })
+    const connect = (node: string, port: string) => done('edge.connect', { from: { node, port: OUT }, to: { node: nodes[2], port } })
+    connect(nodes[0]!, first)
+    connect(nodes[1]!, second)
+    const args = { items: ['p1', 'p3'] }
+    await call('generate', args, 't1', 'review')
+    expect(await answer(false)).toMatchObject([{ lines: [{ cost: [yuan(0.25)] }] }])
+    done('edge.disconnect', { id: Object.keys(session.bus.document.edges)[0] })
+    connect(nodes[0]!, first)
+    const result = await call('generate', args)
+    expect(result.text).toContain(asks ? 'Not done yet' : 'The person said no to q1')
+    expect(session.questions!.pending()).toMatchObject(asks ? [{ lines: [{ refused: {} }] }] : [])
+    expect(queued()).toEqual([])
+  })
+
+  it('distinguishes a refused retry from a full run once a partial result no longer applies', async () => {
+    const { generate } = backends.runner(() => null)
+    vi.spyOn(backends, 'runner').mockReturnValue({
+      async generate(job, hooks) {
+        await generate({ ...job, recipe: { ...job.recipe, count: 1 } }, hooks)
+        throw new Error('second request failed')
+      },
+    })
+    const { nodes, call, answer, registry } = await setup(['cloud×3'])
+    registerGeneral(registry, unused)
+    const args = { items: ['p1'] }
+    await call('generate', args, 't0', 'bypass')
+    await session.runs.settled()
+    await call('generate', args)
+    expect(await answer(false)).toMatchObject([{ lines: [{ cost: [yuan(0.5)] }] }])
+    const change = { id: 'image.setRecipe', args: { id: nodes[0], recipe: { duration: 8 } } }
+    const preview = await call('do_actions', { check: true, lines: [change, { id: 'run', args: [['p1']] }] })
+    expect((JSON.parse(preview.text) as ActionAnswer[])[1]).toMatchObject({ result: { asks: true, cost: [yuan(0.75)] } })
+    expect((await call('generate', args)).text).toContain('The person said no to q1')
+    done(change.id, change.args)
+    await call('generate', args)
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ cost: [yuan(0.75)], refused: { cost: [yuan(0.5)] } }] }])
+  })
+
+  it('shows both local engines after a refusal without treating either as a platform to send to', async () => {
+    const { listed } = backends
+    const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const engines = ['甲引擎', '乙引擎'].map((name, index) => ({ name, id: `engine-${index}`, offers }))
+    let on = engines[0]!.id
+    vi.spyOn(backends, 'listed').mockImplementation((job) => ({ ...listed(job)!, on }))
+    vi.spyOn(backends, 'offering').mockReturnValue({ models: [], backends: engines })
+    const { call, restart } = await refused(['local'])
+    await restart()
+    on = engines[1]!.id
+    await call('generate', { items: ['p1'] })
+    const [line] = session.questions!.pending()[0]!.lines
+    expect(line!.platforms).toBeUndefined()
+    expect(line!.refused?.since).toMatchObject([{ before: { text: '甲引擎' }, after: { text: '乙引擎' } }])
+  })
+
+  it('keeps a refused plan for the same still, but prices the same model on another platform before asking again', async () => {
+    const options = { platform: 'fal', allowance: yuan(1) }
+    const { listed } = backends
+    vi.spyOn(backends, 'listed').mockImplementation((job) => ({ ...listed(job)!, on: options.platform }))
+    const { nodes, call, plan, answer, queued } = await setup(['cloud'], options)
+    const lines = [generate('p1')]
+    await plan(lines, 'review')
+    await answer(false)
+    done('image.setRecipe', { id: nodes[0], recipe: { duration: 10 } })
+    expect((await plan(lines)).text).toContain('said no to all of this plan')
+    options.platform = 'replicate'
+    expect((await call('generate', { items: ['p1'] })).text).toContain('Not done yet')
+    expect(queued()).toEqual([])
+    const moved = { field: 'platform', before: { text: 'fal' }, after: { text: 'replicate' } }
+    const [question] = await answer(true)
+    expect(question!.lines[0]).toMatchObject({ platforms: ['replicate'], cost: [yuan(0.25)] })
+    expect(question!.lines[0]!.refused?.since).toContainEqual(expect.objectContaining(moved))
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1'] })
+    expect(queued()).toEqual(nodes)
+  })
 
   /** The person said no to four pictures of p1, with `others`, then yes to one, which is made; now it makes four again. */
   async function fourAgain(...others: string[]) {

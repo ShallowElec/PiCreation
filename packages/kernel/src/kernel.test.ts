@@ -139,6 +139,33 @@ it('has a question wait past a restart, but not of an agent whose token went mea
   }
 })
 
+it('withdraws only the expired questions in activity when a project is reopened', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true }
+  let kernel = await createKernel(options)
+  try {
+    await kernel.savePreferences({ newAgentMode: 'review' })
+    const request = { name: 'Studio', kind: 'agent', scopes: ['view', 'edit'], ttlMs: null }
+    const { principal } = (await kernel.admin('tokens.create', [request])) as { principal: Principal }
+    for (const id of [principal.id, 'gone']) {
+      const { body } = await modern({ fetch: kernel.mcp }, { ...principal, id }, 'tools/call', {
+        name: 'edit_texts',
+        arguments: { texts: [{ create: '清晨' }] },
+      })
+      expect(body.result?.['content'], JSON.stringify(body)).toMatchObject([{ text: expect.stringContaining('waits for the person') }])
+    }
+    expect((await kernel.session()).questions).toHaveLength(2)
+    await kernel.close()
+    kernel = await createKernel(options)
+    const { entries } = await kernel.activity({ limit: 10 })
+    const reason = (id: string) => entries.find((entry) => entry.actor === `external:${id}` && entry.outcome === 'unanswered')?.reason
+    expect([reason(principal.id), reason('gone')]).toEqual(['等待决定', '询问已取消'])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('has 停止 in one project end what the agent asked in another, though it goes on and the kernel starts anew', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' }

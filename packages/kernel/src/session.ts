@@ -43,6 +43,7 @@ import {
   kindOf,
   madeFrom,
   madeNow,
+  offersFor,
   pictureToCome,
   projectCost,
   promptOf,
@@ -1328,6 +1329,20 @@ export class Session {
     return { ...sent, ...(blocker ? { blocker } : {}), inputs: job.inputs, steps: p?.steps.filter((s) => s.on) ?? [] }
   }
 
+  /** Use the same blockers and partial results as pricing: a yes to a blocked, free draft cannot lift a paid refusal. */
+  jobsForQuestion(document: ProjectDocument, account: string | undefined) {
+    const offering = this.#backends.offering(account)
+    return (node: string) => {
+      const asked = this.#job(node, document, offering)
+      if (typeof asked === 'string') return null
+      const job = forAccount(asked, account)
+      const on = this.#backends.listed(job)?.on
+      const backend = 'backends' in offering && offering.backends.find((b) => b.id === on)
+      const engine = backend && !backend.cloud ? (backend.name ?? backend.id) : undefined
+      return { job, on, engine, controls: offersFor(offering, job.recipe.model).controls }
+    }
+  }
+
   /** What picture `node` would run as now for `account`, with the inputs that have a picture, as `pipeline` shows it. */
   runJob(node: string, account: string | undefined): Job {
     const doc = this.bus.document
@@ -2331,11 +2346,14 @@ export class Session {
    * `account`. After one that made some of its pictures it makes the others, unless the card asks for more or fewer by now.
    */
   job(node: string, account: string | undefined, blockerOf = runBlocker, doc = this.bus.document): Job | string {
-    const offering = this.#backends.offering(account)
+    return this.#job(node, doc, this.#backends.offering(account), blockerOf)
+  }
+
+  #job(node: string, doc: ProjectDocument, offering: Offering, blockerOf = runBlocker): Job | string {
     const blocker = blockerOf(doc, node, offering)
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是图片'
-    const partial = this.runs.partial(node)
+    const partial = this.runs.partial(node, doc === this.bus.document ? undefined : () => madeNow(doc, node))
     return { ...jobOf(doc, node, p.recipe, offering), ...(partial?.of === p.recipe.count ? { skip: partial.made } : {}) }
   }
 

@@ -60,12 +60,17 @@ export async function openSession(
       const activity = await Activity.open(join(dir, ACTIVITY), { cut: logs.shown, warn })
       const modes = await AgentModes.open(modesFile, warn)
       const { live, principals, gateway } = parts
-      const questions = await Questions.open(questionsFile, warn, ({ who, at }) => {
-        // The built-in agent's conversations ended with the kernel or the project; an external one may have been stopped,
-        // or its token revoked, while the project was closed. A server's tokens are its gateway's.
-        if (who.startsWith('agent:') || live.stoppedSince(who, at)) return false
-        return gateway !== undefined || principals.list().some(({ id }) => who === `external:${id}`)
-      })
+      const questions = await Questions.open(
+        questionsFile,
+        warn,
+        ({ who, at }) => {
+          // The built-in agent's conversations ended with the kernel or the project; an external one may have been stopped,
+          // or its token revoked, while the project was closed. A server's tokens are its gateway's.
+          if (who.startsWith('agent:') || live.stoppedSince(who, at)) return false
+          return gateway !== undefined || principals.list().some(({ id }) => who === `external:${id}`)
+        },
+        activity,
+      )
       return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity, modes, questions)
     },
   }
