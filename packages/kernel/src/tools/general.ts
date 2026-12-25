@@ -12,11 +12,12 @@ import { CALLS } from '../shared/api'
 import { workerCalls } from '../shared/calls/worker'
 import { risksOf, type CatalogueEntry } from '../shared/catalogue'
 import { GATEWAY_CALLS } from '../shared/gateway'
+import type { AddedMaterial, MaterialEntry, MaterialsPage } from '../shared/materials'
 import { worded } from '../shared/reason'
 import { KernelError, parseArgs, type CallTable } from '../shared/rpc'
 import type { SpendRequest, Spender } from '../spend'
 import { agentHistory } from '../undo'
-import { actions, personOnly, registerFindAction, settingCall } from './actionIndex'
+import { actions, personOnly, registerFindAction, resultIndex, resultLookup, settingCall } from './actionIndex'
 import { importArgs } from './actionImports'
 import { billing, installs, takesFrom, type Act } from './acts'
 import { batchResults } from './batchResults'
@@ -46,7 +47,10 @@ export interface ActionCall {
   check: boolean
   run?: Run
   preview?: unknown
-  result(): unknown
+  result?: unknown
+  failure?: ActionAnswer
+  repeated?: true
+  materialsKept?: number
 }
 
 export interface ActionAnswer {
@@ -157,6 +161,8 @@ function invokePublic(invoke: Invoke, entry: CatalogueEntry, args: unknown, ctx:
   return longWork(entry, args, ctx, async () => {
     try {
       const result = await invoke(entry, args, ctx)
+      if (entry.id === 'queryMaterials' && Array.isArray(args) && args[0].in === 'results' && (result as MaterialsPage).total === 0)
+        return publicResult(entry.id, { ...(result as MaterialsPage), hint: resultIndex })
       if (entry.id === 'selectObject' && result && typeof result === 'object' && 'why' in result)
         throw new KernelError(
           'refused',
@@ -198,6 +204,24 @@ interface Draft {
   result?: unknown
 }
 
+/** Only the visible names, never local paths, upload details or arbitrary setting values, belong on a task's receipt. */
+function actionTitle({ id, title }: CatalogueEntry, args: unknown, ctx: ToolContext): string {
+  if (!Array.isArray(args)) return title
+  const label = (value: string) => nameIn(ctx.session.activity?.cut(value) ?? value)
+  switch (id) {
+    case 'saveCredential':
+      return `给 ${label(args[0])} ${args[2] ? '存一个密钥' : '清除密钥'}`
+    case 'renameProject':
+      return `重命名项目为「${label(args[0])}」`
+    case 'saveCollection':
+      return args[0].name ? `${title}「${label(args[0].name)}」` : title
+    case 'runOn':
+      return `将「${label(args[0])}」的运行引擎设为「${label(args[1])}」`
+    default:
+      return title
+  }
+}
+
 function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undefined, invoke: Invoke): ActionCall {
   const check = draft !== undefined
   const requested = available(line.id)
@@ -229,10 +253,7 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
   if (pays) checkReach({ ...entry, scope: 'run' }, ctx)
   if (pays && !line.once && !check) throw new KernelError('invalid', `Give ${id} a once key and reuse it on retry.`)
   const effect: Effect = history ? 'destructive' : pays || run ? 'run' : (entry.effect ?? (entry.undo === 'look' ? 'read' : 'edit'))
-  const title =
-    id === 'saveCredential' && Array.isArray(args)
-      ? `给 ${nameIn(String(args[0]))} ${args[2] ? '存一个密钥' : '清除密钥'}`
-      : requested.title
+  const title = actionTitle(requested, args, ctx)
   const schema: JsonSchema = {
     type: 'object',
     properties: { input: { [ASKED_KEYWORD]: { title: '参数' }, ...(secret && { writeOnly: true }) } },
@@ -253,7 +274,7 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
   if (command && ctx.principal?.account) {
     act.known = [takesFrom(othersPictures(before, { command: id, args }, ctx.principal.account))]
   }
-  let result: unknown
+  const materials = id === 'addMaterials' && Array.isArray(args) ? (args[0] as MaterialEntry[]) : undefined
   const def: ToolDef = {
     source: 'builtin',
     name: `action:${id}`,
@@ -266,12 +287,16 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
     targets: () => targets,
     about: () => (targets.length ? `${id}:${targets.join(',')}` : id),
     async acts() {
+      // Looking up even a still can index other projects' videos. An upload or path can need a newer FFmpeg for HEIC.
+      if (materials?.every((item) => 'result' in item)) return [{ ...act, known: [installs(await ctx.missing('ffmpeg'))] }]
       if (!run) return [act]
       return [{ ...act, spends: run, known: [installs(await missingFor(ctx, run.nodes, before))] }]
     },
     ...(command && { would: () => ({ changes, rest: {} }) }),
     async run(_, current) {
+      let ran = false
       const start = async () => {
+        ran = true
         current.signal.throwIfAborted()
         if (!current.stands()) throw new KernelError('refused', 'The mode changed. Submit this line again for review.')
         if (run) {
@@ -293,12 +318,36 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
           throw new KernelError('conflict', 'The plugin command changed. Check it again with find_action.')
         return invokePublic(invoke, entry, args, current)
       }
-      result = pays && line.once ? await once(current, line.once, id, run ?? args, start) : await start()
+      const result = pays && line.once ? await once(current, line.once, id, run ?? args, start) : await start()
+      if (!ran) prepared.repeated = true
+      if (materials && Array.isArray(result)) {
+        const kept = new Set<string>()
+        let failed = 0
+        let project = false
+        for (const [index, item] of (result as AddedMaterial[]).entries()) {
+          if ('id' in item) kept.add(item.id)
+          else {
+            failed++
+            project ||= 'result' in materials[index]!
+          }
+        }
+        if (kept.size) prepared.materialsKept = kept.size
+        if (failed) {
+          const text = `添加素材：${result.length - failed} 项成功，${failed} 项失败。`
+          prepared.failure = {
+            status: failed === result.length ? 'failed' : 'partial',
+            result,
+            reason: `${text} Check each reason and retry only failed items.${project ? ` ${resultLookup}` : ''}`,
+          }
+          return { text, isError: true }
+        }
+      }
+      prepared.result = result
       return { text: title }
     },
   }
   const input = preview ? { args, rev: preview.rev } : (run ?? args)
-  return {
+  const prepared: ActionCall = {
     def,
     nth,
     document: before,
@@ -309,8 +358,8 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
     ...(draft && { spent: draft.spent }),
     ...(preview && { historyRev: preview.rev }),
     ...(run && { run }),
-    result: () => result,
   }
+  return prepared
 }
 
 /** A path reads only properties returned by an earlier line, never the prototype of a value. */
@@ -380,7 +429,7 @@ async function batch({ lines, check, all }: Batch, ctx: ToolContext, invoke: Inv
           answer = { status: 'failed', reason: [message, detail].filter(Boolean).join(': ') }
         }
       }
-      if (answer.status === 'failed') failed = index + 1
+      if (answer.status === 'failed' || answer.status === 'partial') failed = index + 1
       if (as)
         named.set(as, draft && answer.status === 'check' && draft.result !== undefined ? { status: 'done', result: draft.result } : answer)
       answers.push({ id, ...answer })
@@ -417,7 +466,7 @@ async function batch({ lines, check, all }: Batch, ctx: ToolContext, invoke: Inv
         }
       }
     })
-  return batchResults(ctx, answers)
+  return batchResults(ctx, answers, failed)
 }
 
 export function registerGeneral(registry: ToolRegistry, invoke: Invoke): void {

@@ -65,11 +65,19 @@ it.each([
   ['mouse WHEEL', 'settings', 'setting.wheel'],
   ['默认模型', 'settings', 'setting.model'],
   ['默认尺寸', '设置', 'setting.size'],
+  ['外观', '设置', 'setting.defaultSky'],
+  ['appearance', 'settings', 'setting.motion'],
+  ['默认引擎', '', 'runOn'],
+  ['runsOn', '', 'runOn'],
+  ['Codex 移除', '设置', 'shell.removeAgent'],
+  ['Claude Code 断开', '设置', 'shell.disconnectAgent'],
   ['素材集', '素材库', 'saveCollection'],
   ['model folder', '', 'setDownloadFolder'],
   ['触控板始终', '', 'setting.wheel'],
   ['rename project', 'projects', 'renameProject'],
   ['search materials', 'materials', 'queryMaterials'],
+  ['project results', 'materials', 'queryMaterials'],
+  ['生成结果', '素材库', 'addMaterials'],
   ['node.setParams', '画布', 'node.setParams'],
 ])('finds %s in %s', async (words, at, expected) => {
   const { hits } = await find({ words, at })
@@ -109,6 +117,25 @@ it('returns schemas even for a short search, and names the action that undoes th
     undo: { by: 'restoreProject' },
     returns: expect.stringContaining('batch'),
   })
+})
+
+it('shows where to get a project result id and how to tell whether the library is still indexing', async () => {
+  const [add] = (await find({ ids: ['addMaterials'] })).hits
+  expect(add).toMatchObject({
+    tool: 'do_actions',
+    example: [[{ result: expect.stringMatching(/^[^/]+\/[^/]+\/[0-9a-f]{64}\.mp4$/) }]],
+    returns: expect.stringContaining('queryMaterials'),
+  })
+  expect(add!.returns).toContain('tiles[].id')
+  expect(add!.returns).toContain('reason')
+  const [query, state] = (await find({ ids: ['queryMaterials', 'openMaterials'] })).hits
+  expect(query).toMatchObject({ tool: 'read_app', example: [{ in: 'results' }], returns: expect.stringContaining('openMaterials') })
+  expect(state).toMatchObject({ tool: 'read_app', example: [], returns: expect.stringContaining('looking') })
+  for (const hit of [query, add]) {
+    expect(hit?.returns).toMatch(/listProjects.*open:true/)
+    expect(hit?.returns).toMatch(/document.*params\.results\[n\]\.asset/)
+    expect(hit?.returns).toContain('key/id/asset')
+  }
 })
 
 it('does not offer page-only plans or spend grants as run arguments', async () => {

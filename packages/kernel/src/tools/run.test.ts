@@ -818,6 +818,14 @@ describe('catalogue runs', () => {
   const run = (node: unknown) => ({ id: 'run', args: [[node]] })
   const steps = (until: string | null, options = {}) => ({ id: 'runSteps', args: ['p1', until, options], once: 'steps' })
 
+  it('asks before keeping a still when indexing the project may install FFmpeg', async () => {
+    const { actions } = await catalogue(['local'], { missing: 'FFmpeg' })
+    const entries = [{ result: `project/card/${'a'.repeat(64)}.png` }]
+    expect(await actions([{ id: 'addMaterials', args: [entries] }], true)).toMatchObject([
+      { status: 'check', result: { asks: true, risks: ['code'] } },
+    ])
+  })
+
   it('prices a new picture and a changed recipe in the draft without starting either run', async () => {
     const { actions, nodes, queued } = await catalogue(['local'], { platform: 'fal', missing: 'FFmpeg' })
     const before = session.bus.document

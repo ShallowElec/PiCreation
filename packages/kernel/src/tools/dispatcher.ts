@@ -99,6 +99,7 @@ const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
 const NEEDS: Record<Effect, Tier> = { read: 'read', edit: 'edit', destructive: 'edit', run: 'run' }
 
 const TASK_OVER = 'This task is finished already, and the person was told so. Start another for what comes next.'
+const REPEATED = '已收到相同请求，未再次执行'
 
 /** Whether the action by this id changes something that is not of the project, as the plugins installed. */
 function actsOutside(id: string): boolean {
@@ -215,7 +216,8 @@ export class Dispatcher {
     name: string,
     rawArgs: unknown,
     caller: CallerContext,
-    action?: ToolDef,
+    action?: ActionCall,
+    batch?: string,
   ) {
     const { registry } = this.#options
     const record = new CallRecord(randomUUID())
@@ -227,7 +229,7 @@ export class Dispatcher {
           record.over = true
         },
       }
-    const def = action ?? registry.get(name)
+    const def = action?.def ?? registry.get(name)
     const at = Date.now()
     if (caller.turn !== undefined) {
       const task = caller.turnLabel?.replace(/^Agent：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
@@ -250,8 +252,9 @@ export class Dispatcher {
       ...record.task,
       title: preview ? '预览操作' : (def?.title ?? '未知工具'),
       tool: name.slice(0, 64),
+      ...(batch && { of: [batch] }),
       ...(def ? { effect: preview ? 'read' : def.effect } : {}),
-      ...(def?.name !== 'do_actions' && def?.does?.some(actsOutside) ? { outside: true } : {}),
+      ...(def?.name !== 'do_actions' && (action?.def.name === 'action:runOn' || def?.does?.some(actsOutside)) ? { outside: true } : {}),
       ...(args === undefined ? {} : { args }),
     }
     // A look that never ended is nobody's loss, so it is written once, as it ends.
@@ -273,6 +276,8 @@ export class Dispatcher {
           ...record.task,
           ...(names.length ? { targets: names } : {}),
           ...atMost(record.changes),
+          ...(action?.repeated && { title: REPEATED, outside: false }),
+          ...(action?.materialsKept ? { materialsKept: action.materialsKept } : {}),
           ...(record.agreed ? { agreed: true } : {}),
           ...(record.waited ? { waited: record.waited } : {}),
           ...(record.within ? { within: record.within } : {}),
@@ -325,17 +330,25 @@ export class Dispatcher {
     if (session !== this.#openSession()) throw new KernelError('conflict', '项目已切换')
     const { def } = call
     // The envelope already records a preview. Its lines must not appear as completed edits in the receipt.
-    const { record, ended } = this.#recorded(call.check ? undefined : session.activity, session, 'do_actions', undefined, caller, def)
+    const { record, ended } = this.#recorded(
+      call.check ? undefined : session.activity,
+      session,
+      'do_actions',
+      undefined,
+      caller,
+      call,
+      batch,
+    )
     const live = this.#options.live
     // The authenticated request can predate a mode change made while another line was running.
     const over = call.check ? undefined : live?.began({ ...caller, standing: live.standing(caller) }, session, record, def.title, def.does)
     try {
       const result = await callUnderWay.run(record, () => this.#call(def.name, call.args, caller, scope, record, call, batch))
-      const value = call.result()
+      const value = call.result
       const hint = !!value && typeof value === 'object' && 'status' in value && value.status === 'hint'
       ended(result, undefined, hint)
       if (record.ruled?.is === 'wait') return { status: 'waiting', reason: result.text }
-      if (result.isError) return { status: 'failed', reason: result.text }
+      if (result.isError) return call.failure ?? { status: 'failed', reason: result.text }
       if (hint) return { status: 'waiting', result: value, reason: 'The person must finish this on their page. Do not retry.' }
       return call.check ? { status: 'check', result: call.preview } : { status: 'done', result: value }
     } catch (error) {
@@ -666,7 +679,7 @@ export class Dispatcher {
       ...accountOf(caller),
       call: record.id,
       kind: 'tool',
-      title: def.title,
+      title: action?.repeated ? REPEATED : def.title,
       ...(named.length ? { targets: named } : {}),
       cost: spent?.cost ?? [],
       estimated: spent?.estimated ?? false,

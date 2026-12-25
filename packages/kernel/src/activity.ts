@@ -57,6 +57,7 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   waited: z.number().optional(),
   within: z.literal('allowance').optional(),
   outside: z.boolean().optional(),
+  materialsKept: z.int().positive().optional(),
   kept: z.array(z.string()).optional(),
   of: z.array(z.string()).optional(),
   stopped: z

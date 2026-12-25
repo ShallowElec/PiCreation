@@ -305,7 +305,7 @@ const said = {
 export const materialEntrySchema = z.union([
   z.strictObject({ upload: z.uuid(), ...said }),
   z.strictObject({ path: absolutePath('素材文件'), ...said }),
-  z.strictObject({ result: resultId }),
+  z.strictObject({ result: resultId.describe('Full tiles[].id from queryMaterials with in:"results", not the asset filename or hash.') }),
 ])
 export type MaterialEntry = z.output<typeof materialEntrySchema>
 

@@ -108,9 +108,11 @@ export interface ActivityEntry {
   within?: 'allowance'
   /** What a call did is outside the project, as a plugin it installed, so no undo of the project takes it back. */
   outside?: boolean
+  /** Material entries kept in the library, even where another item of the import failed. */
+  materialsKept?: number
   /** For an undo, the cards that kept something, as someone changed it since. */
   kept?: string[]
-  /** For an undo or redo, the entries whose step it was; for a run, the call that started it. */
+  /** For an undo or redo, the entries whose step it was; for a run, the initiating call; for a batch line, its parent call. */
   of?: string[]
   /** For a stop of an agent, what became of its work. */
   stopped?: AgentStopped

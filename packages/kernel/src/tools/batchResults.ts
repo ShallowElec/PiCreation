@@ -33,14 +33,13 @@ function overview(answers: ActionAnswer[], handle: string, failedLine: number): 
   return JSON.stringify({ ...info, statusRuns, ...(shown < answers.length && { moreStatuses: answers.length - shown }) })
 }
 
-export function batchResults(ctx: ToolContext, answers: (ActionAnswer & { id: string })[]): ToolResult {
+export function batchResults(ctx: ToolContext, answers: (ActionAnswer & { id: string })[], failedLine: number): ToolResult {
   // Filter before taking a snapshot or cutting a page: a fragment of a key may not be recognisable as one.
   for (const answer of answers) {
     if (answer.result !== undefined) answer.result = publicResult(answer.status === 'check' ? 'check' : answer.id, answer.result)
     if (answer.reason) answer.reason = withoutSecrets(answer.reason)
     answer.id = withoutSecrets(answer.id)
   }
-  const failedLine = answers.findIndex(({ status }) => status === 'failed') + 1
   const json = JSON.stringify(answers)
   return {
     text: json.length <= MAX_TEXT ? json : overview(answers, storeSnapshot(ctx, 'batch', json), failedLine),

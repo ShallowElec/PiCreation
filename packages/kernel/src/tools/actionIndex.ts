@@ -48,6 +48,7 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
     const { id, source } = entry
     if (source === 'upload') entry.args = upload
     if (id === 'run') entry.args = z.toJSONSchema(run, { io: 'input' })
+    if (id === 'queryMaterials' || id === 'addMaterials') entry.synonyms.push('project results', '生成结果', '项目结果')
     if (source === 'page' || source === 'shell') {
       const input = pageInputs[id]
       if (input) entry.args = z.toJSONSchema(input, { io: 'input' })
@@ -168,6 +169,8 @@ const examples: Readonly<Record<string, unknown>> = {
   'setting.size': { width: 1024, height: 768 },
   'setting.wheel': { wheel: 'pan' },
   'setting.model': { model: 'example-model' },
+  runOn: ['model-id', 'backend-id'],
+  agentModesHere: [['builtin', 'agent-id']],
   'setting.agentProvider': { agent: { provider: 'example-provider' } },
   'setting.agentModel': { agent: { provider: 'example-provider', model: 'example-model' } },
   'setting.parallel': { parallel: 2 },
@@ -185,6 +188,8 @@ const examples: Readonly<Record<string, unknown>> = {
   document: { path: 'nodes' },
   settings: { handle: 'setting.wheel' },
   projectMedia: ['0123456789abcdef'],
+  queryMaterials: [{ in: 'results' }],
+  addMaterials: [[{ result: `0123456789abcdef/shot1/${'a'.repeat(64)}.mp4` }]],
   colabPreview: ['p1', `${'a'.repeat(64)}.png`],
   siteStep: ['example', 'https://example.org/model', {}],
   renameProject: ['Sunset'],
@@ -248,6 +253,14 @@ function example(schema: Schema, root = schema, refs: readonly string[] = []): u
 
 const personal = 'A hint only. Not created until the person submits the form; the secret appears only there.'
 
+export const resultLookup =
+  'For project results, read_app queryMaterials with args [{"in":"results"}]. Copy each matching tiles[].id into result, not params.results[].asset or hash.'
+export const resultIndex =
+  'Indexing is asynchronous. read_app openMaterials (args: []) only reports state; if looking is true, query again after it clears. ' +
+  'For a missing saved generation in your own open project, use read_app listProjects (args: []) for the key of the open:true row without owner. ' +
+  'Read document (e.g. args: {"handle":"p1"}) for the node id (not the handle) and params.results[n].asset. ' +
+  'Join those values as key/id/asset for addMaterials result. It checks the project if the id is not indexed.'
+
 /** Result types on RPC definitions are erased at runtime. Describe the useful values, not the transport envelope. */
 const outputs: Readonly<Record<string, string>> = {
   listProjects: 'Project summaries with key, dir, name and open, most recent first.',
@@ -263,6 +276,8 @@ const outputs: Readonly<Record<string, string>> = {
   activity: 'Page of project activity, including changes and turns.',
   ownActivity: 'Page of personal activity, including settings before and after.',
   pipeline: 'What would be submitted to the engine.',
+  runOn: 'Sets the backend for this model. Pass [model id, backend id] from the same line of find_models.',
+  agentModesHere: 'Project overrides for the requested agent ids. An absent id has no override here.',
   engineEdit: 'Address of the engine editor.',
   recipeText: 'Recipe text or null.',
   run: 'Run handles to pass to wait_for_run.',
@@ -272,9 +287,10 @@ const outputs: Readonly<Record<string, string>> = {
   importUrl: 'Image asset id.',
   createShare: 'Share link details.',
   listShares: 'Active share links.',
-  queryMaterials: '{tiles, total, facets} of matching materials.',
+  openMaterials: 'Read-only library state, including counts.results and looking while indexing. Does not start a refresh.',
+  queryMaterials: `{tiles, total, facets}. For addMaterials use tiles[].id from in:"results". ${resultIndex}`,
   readMaterials: 'Details of the requested materials.',
-  addMaterials: 'Results for each imported material.',
+  addMaterials: `In input order: {id, was: new|there|bin} or {reason} on failure. Retry only failed items. ${resultLookup} ${resultIndex}`,
   linkMaterials: 'Linked folder id.',
   saveCollection: 'Collection id.',
   materialProblems: 'Materials the app could not read.',

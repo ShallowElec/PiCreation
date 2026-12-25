@@ -75,6 +75,68 @@ it('previews changes, risks and decisions without writing or opening a question'
   expect([session.bus.rev, session.questions!.pending()]).toEqual([rev, []])
 })
 
+it.each([
+  ['auto', [{ result: `project/card/${'a'.repeat(64)}.mp4` }], false],
+  ['auto', [{ result: `project/card/${'a'.repeat(64)}.png` }], false],
+  ['auto', [{ upload: '1b59fa03-8545-4734-9352-76ca67eac95d' }], true],
+  ['review', [{ result: `project/card/${'a'.repeat(64)}.mp4` }], true],
+] as const)('in %s, asks only where keeping %j can install code or needs review', async (mode, entries, asks) => {
+  const { call } = await setup()
+  const result = await call([{ id: 'addMaterials', args: [entries] }], { check: true }, mode)
+  expect(JSON.parse(result.text)).toMatchObject([{ status: 'check', result: { asks } }])
+})
+
+it.each(['failed', 'partial'] as const)(
+  'reports a %s material import in the reply and activity without losing any item',
+  async (status) => {
+    const asset = `${'a'.repeat(64)}.mp4`
+    const missing = { reason: '这个结果已经不在项目里了' }
+    const partial = status === 'partial'
+    const items = partial ? [{ id: 'kept', was: 'new' }, { id: 'kept', was: 'there' }, missing] : [missing, missing]
+    const { call } = await setup(undefined, async () => items)
+    const entries = items.map((item) => ({ result: 'id' in item ? `project/card/${asset}` : asset }))
+    const before = names()
+    const reply = await call([note('草稿'), { id: 'addMaterials', args: [entries] }, note('跳过')], { all: true })
+    expect(reply.isError).toBe(true)
+    expect(JSON.parse(reply.text)).toMatchObject([
+      { status: 'undone' },
+      { status, result: items, reason: expect.stringContaining('tiles[].id') },
+      { status: 'skipped' },
+    ])
+    expect(names()).toEqual(before)
+    const records = session.activity!.newest(10)
+    const addition = records.find((row) => row.title === '添加素材')
+    expect(addition?.materialsKept).toBe(partial ? 1 : undefined)
+    expect(addition).toMatchObject({
+      outcome: 'failed',
+      detail: expect.stringContaining(`${partial ? 1 : 2} 项失败`),
+    })
+    const batch = records.find((row) => row.title === '执行操作')
+    expect(batch?.outcome).toBe('failed')
+    expect(addition?.of).toEqual([batch!.id])
+  },
+)
+
+it('guides an empty results search without additional calls or changing a populated page', async () => {
+  const calls: string[] = []
+  const page = { tiles: [{ id: `project/card/${'a'.repeat(64)}.mp4` }], total: 1, facets: {} }
+  const { dispatcher, stop } = await setup(undefined, async ({ id }) => {
+    calls.push(id)
+    return calls.length === 1 ? { tiles: [], total: 0, facets: {} } : page
+  })
+  const query = { id: 'queryMaterials', args: [{ in: 'results' }] }
+  const reply = await dispatcher.call(
+    'read_app',
+    { reads: [query, query] },
+    { actor: 'external:a1', signal: stop.signal, progress: unused },
+    { audience: 'mcp', tier: 'read', principal: agent([...ROLES.owner]) },
+  )
+  const { reads } = JSON.parse(reply.text) as { reads: { value: unknown }[] }
+  expect(reads[0]!.value).toMatchObject({ total: 0, hint: expect.stringMatching(/openMaterials.*looking/) })
+  expect(reads[1]!.value).toEqual(page)
+  expect(calls).toEqual(['queryMaterials', 'queryMaterials'])
+})
+
 it('previews a reference against the earlier draft without adding its temporary card to the project', async () => {
   const { call } = await setup()
   const before = session.bus.document
@@ -205,6 +267,37 @@ it('does not count previews as settings that were applied', async () => {
   await call([{ id: 'savePreferences', args: [{ wheel: 'pan' }] }], { check: true })
   const entries = session.activity!.list(10).entries.filter(({ tool }) => tool === 'do_actions')
   expect(entries.map(({ title, effect, outside }) => [title, effect, outside])).toEqual([['预览操作', 'read', undefined]])
+})
+
+it('records the actual project, collection and engine choices on the receipt without a project path', async () => {
+  const { call } = await setup(undefined, async () => undefined)
+  const rows = [
+    { id: 'renameProject', args: ['灯塔日记', join(dir, 'not-for-the-receipt')] },
+    { id: 'saveCollection', args: [{ name: '海边' }] },
+    { id: 'runOn', args: ['ocean', 'local'], once: 'choose-engine' },
+  ]
+  const result = await call(rows, {}, 'bypass')
+  expect(result.isError, result.text).toBeUndefined()
+  const entries = session.activity!.newest(10).filter((entry) => entry.outside)
+  expect(entries.map((entry) => entry.title)).toEqual(
+    expect.arrayContaining(['重命名项目为「灯塔日记」', '保存合集「海边」', '将「ocean」的运行引擎设为「local」']),
+  )
+  expect(JSON.stringify(entries)).not.toContain('not-for-the-receipt')
+})
+
+it('does not report a duplicate request as a second engine change after the first failed', async () => {
+  const { call } = await setup(undefined, async () => {
+    throw new Error('Model not available')
+  })
+  const line = { id: 'runOn', args: ['ocean', 'metered'], once: 'place' }
+  expect((await call([line], {}, 'bypass')).isError).toBe(true)
+  const retry = await call([line], {}, 'bypass')
+  expect(JSON.parse(retry.text)).toMatchObject([{ result: { alreadyStarted: true } }])
+  const entries = session.activity!.newest(10)
+  expect(entries.filter((entry) => entry.outside).map((entry) => entry.outcome)).toEqual(['failed'])
+  const receipt = session.ledger.turn('task-one').entries
+  const repeated = entries.find((entry) => entry.title.includes('未再次执行'))
+  expect(receipt).toContainEqual(expect.objectContaining({ call: repeated!.id, title: repeated!.title }))
 })
 
 it('previews which plugin setting will change without showing a credential', async () => {
