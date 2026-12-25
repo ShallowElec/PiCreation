@@ -52,20 +52,20 @@ async function pixels(data: string) {
 }
 
 describe('composeView', () => {
-  it('draws the view as a WebP of at most 1024 pixels on its longest side, in the shape of the view', async () => {
+  it('draws the view as a WebP of at most 1568 pixels on its longest side, in the shape of the view', async () => {
     const made = await composeView(doc, view, redThumbnail, () => 'p1')
     const { format, width, height } = await sharp(Buffer.from(made.data, 'base64')).metadata()
-    expect({ mime: made.mime, format, width, height }).toEqual({ mime: 'image/webp', format: 'webp', width: 1024, height: 512 })
+    expect({ mime: made.mime, format, width, height }).toEqual({ mime: 'image/webp', format: 'webp', width: 1568, height: 784 })
   })
 
   it('puts a picture where it is relative to the view', async () => {
     const made = await composeView(doc, view, redThumbnail, () => 'p1')
-    // At 1024 / 4000 to the world, the picture covers 128–333 across and 64–166 down.
+    // At 1568 / 4000 to the world, the picture covers 196–510 across and 98–255 down.
     const { at } = await pixels(made.data)
-    const [r, g, b] = at(230, 115) as [number, number, number]
+    const [r, g, b] = at(352, 176) as [number, number, number]
     expect(r).toBeGreaterThan(200)
     expect(g + b).toBeLessThan(80)
-    const [r2] = at(100, 115) as [number]
+    const [r2] = at(153, 176) as [number]
     expect(r2).toBeLessThan(60)
   })
 
@@ -79,10 +79,10 @@ describe('composeView', () => {
       labelled.push(id)
       return id === 't' ? 'x1' : 'p1'
     })
-    // At 1024 / 4000 to the world, the text's 320×76 card, two lines tall, covers 512–594 across and 320–339 down.
+    // At 1568 / 4000 to the world, the text's 320×76 card, two lines tall, covers 784–909 across and 490–520 down.
     const { at } = await pixels(made.data)
-    const card = at(585, 335)
-    const ground = at(700, 335)
+    const card = at(895, 513)
+    const ground = at(1072, 513)
     expect([card.some((c, i) => Math.abs(c - (ground[i] ?? 0)) > 12), labelled.sort()]).toEqual([true, ['a', 't']])
   })
 })
@@ -95,8 +95,8 @@ describe('downscale', () => {
   afterEach(() => rm(dir, { recursive: true, force: true }))
 
   it.each([
-    [3000, 1500, 1024, 512],
-    [1000, 2400, 427, 1024],
+    [3000, 1500, 1568, 784],
+    [1000, 2400, 653, 1568],
     [200, 100, 200, 100],
   ])('makes %i×%i a WebP of %i×%i, never enlarged', async (width, height, outWidth, outHeight) => {
     const file = join(dir, 'in.png')

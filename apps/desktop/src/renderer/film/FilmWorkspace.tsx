@@ -4,10 +4,9 @@ import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { boardOf, followAgain, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
-import { wordsIn } from '@picreation/kernel/shared/shotLength'
+import { changeRate, copyCut, makeSound, uncaptioned } from '@picreation/kernel/shared/assemble'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
-  framesLeft,
   laidOut,
   ownSounds,
   pictureLength,
@@ -22,6 +21,8 @@ import {
 } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
 import * as act from '../actions'
+import { AgentMark } from '../agent/AgentMark'
+import { filmPiece } from '../agent/marks'
 import { api, randomId } from '../bridge'
 import { IconMenu, MenuAction } from '../canvas/controls'
 import { PanelButton } from '../chrome/PanelButton'
@@ -36,7 +37,7 @@ import { ConfirmBar } from '../storyboard/ConfirmBar'
 import { toast } from '../toast'
 import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
-import { changeRate, makePicture, timecode } from './assemble'
+import { makePicture, timecode } from './assemble'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
 import { AllCaptions, Inspector } from './Inspector'
@@ -152,6 +153,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
+  const plays = playing || reverse
+  useEffect(() => {
+    store.set({ filmPlays: plays })
+    return () => store.set({ filmPlays: false })
+  }, [store, plays])
   const [height, setHeight] = useState(38)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
@@ -295,7 +301,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   })
   const saveAs = () => {
     if (readOnly) return
-    const copy = storedCut({ ...cut, id: randomId(), name: '剪辑 ' + (episode.cuts.length + 1) })
+    const copy = storedCut(copyCut(cut, randomId(), '剪辑 ' + (episode.cuts.length + 1)))
     void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
     show('versions')
   }
@@ -310,31 +316,12 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const add = (source: FilmSource, target = selected, useDuration = ripple) => {
     if (readOnly) return
     if (source.kind === 'audio') {
-      if (!source.duration) {
-        toast('无法读取声音时长')
+      try {
+        edit({ type: 'addSound', sound: makeSound(cut, randomId(), source, frame) })
+      } catch (error) {
+        message(error)
         return
       }
-      const track = (['dialogue', 'ambience', 'effects', 'music'] as const).find(
-        (t) =>
-          !cut.locked.includes(t) &&
-          !played.sounds.some((s) => s.track === t && s.start < frame + source.duration! * cut.fps && s.start + s.frames > frame),
-      )
-      if (!track) {
-        toast('当前时间没有可用音轨')
-        return
-      }
-      const sound = {
-        id: randomId(),
-        source,
-        track,
-        start: frame,
-        inFrame: 0,
-        frames: Math.max(1, framesLeft({ source, inFrame: 0 }, cut.fps)),
-        volume: 1,
-        fadeIn: 0,
-        fadeOut: 0,
-      }
-      edit({ type: 'addSound', sound })
     } else {
       if (cut.locked.includes('picture')) {
         toast('画面轨已锁定')
@@ -421,10 +408,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     // The first of the shot's lines that no caption over the clip has yet; the words are the author's own, so nobody has to
     // look at them again. With none left the field is blank, and goes with its caption when nothing is typed.
     const clip = ranges.find((slice) => slice.start <= start && start < slice.end)
-    const over = clip ? played.captions.filter((one) => one.start < clip.end && one.start + one.frames > clip.start) : []
-    const said = over.map(({ text }) => text.replace(/\s/gu, '')).join('')
-    const lines = wordsIn(story.shots.find(({ id }) => id === clip?.clip.shotId)?.sound ?? '')
-    const text = lines.find((line) => !said.includes(line.replace(/\s/gu, ''))) ?? ''
+    const sound = story.shots.find(({ id }) => id === clip?.clip.shotId)?.sound ?? ''
+    const text = clip ? (uncaptioned(sound, played.captions, clip.start, clip.end)[0] ?? '') : ''
     const caption = { id: randomId(), text, start, frames: end - start, ...(!text && { review: true }) }
     update({ ...cut, captions: [...cut.captions, caption] })
     select(caption.id)
@@ -829,6 +814,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       />
       <div className="film-lower" style={{ height: height + 'vh' }} {...dropEvents(false)}>
         <Timeline
+          mark={(id) => <AgentMark store={store} place={filmPiece(id)} />}
           tools={
             !readOnly && (
               <>

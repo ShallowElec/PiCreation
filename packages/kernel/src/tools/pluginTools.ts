@@ -7,13 +7,17 @@
  * pictures its arguments name, with the grant that approval gives the caller. What the plugin spends during a call
  * (`context.spend`) goes through the budget gate as the caller's, which only a `run` tool may do.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import type { Effect, Outcome } from '@picreation/core'
+import type { Change, Effect, Outcome } from '@picreation/core'
 import { z } from 'zod'
 import { INVOKE_TIMEOUT_MS, NoTarget, type InvokeOptions } from '../pluginHost'
 import type { Contribution } from '../shared/api'
 import { KernelError } from '../shared/rpc'
+import { handleOf } from './edit'
+import { overwrites, type Overwrites } from './fresh'
 import { markedIds } from './handles'
+import { pluginDownloads } from './longWork'
 import type { JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
 export interface PluginToolsOptions {
@@ -33,6 +37,12 @@ interface Call {
   ctx: ToolContext
   /** The pictures the call's arguments name: all an approved destructive tool may delete. */
   targets: string[]
+  /** Runs something as part of the call, which a message from the plugin's process is not by itself (`callUnderWay`). */
+  within: ReturnType<typeof AsyncLocalStorage.snapshot>
+  /** Its writes that would have gone over what someone changed, of which its agent hears as the call ends. */
+  refused: Overwrites[]
+  /** It changed no more once the person set a mode that asks first. */
+  barred?: true
 }
 
 /** A tool in the registry, with the declaration it was built from. */
@@ -44,6 +54,9 @@ interface Offered {
 /** How far each effect reaches into the document; a tool runs no command that reaches further than it declares. */
 const REACH: Record<Effect, number> = { read: 0, edit: 1, run: 1, destructive: 2 }
 
+const BARRED =
+  'The person set a mode that asks before this while the call was going on, so it changed nothing more. See what it did change, then make the call again for the rest: they are asked then.'
+
 /** What a plugin's handler answers, as its process sent it: unchecked until here. */
 const RESULT = z.strictObject({ text: z.string(), isError: z.boolean().optional() })
 
@@ -53,7 +66,8 @@ const BY_NAME = ['properties', 'patternProperties', '$defs', 'definitions'] as c
 
 /**
  * `schema` with every object that does not say what other fields it takes closed to them, as the app's own tools are:
- * strict tool use asks for it, and a field the model made up is refused rather than passed to the plugin.
+ * strict tool use asks for it, and a field the model made up is refused rather than passed to the plugin. A password is
+ * marked `writeOnly`, which 活动 keeps it out by, as zod forgets a `format` it does not check.
  */
 function closed(schema: JsonSchema | boolean): JsonSchema | boolean {
   if (typeof schema === 'boolean') return schema
@@ -65,6 +79,7 @@ function closed(schema: JsonSchema | boolean): JsonSchema | boolean {
     if (typeof at[key] === 'object' && at[key] !== null)
       at[key] = Object.fromEntries(Object.entries(at[key] as Record<string, JsonSchema>).map(([name, sub]) => [name, closed(sub)]))
   if ((out.type === 'object' || out.properties !== undefined) && out.additionalProperties === undefined) out.additionalProperties = false
+  if (out.format === 'password') out.writeOnly = true
   return out
 }
 
@@ -123,13 +138,18 @@ export class PluginTools {
   execute(plugin: string, call: string, command: string, args: unknown): Outcome | undefined {
     const running = this.#calls.get(call)
     if (running?.plugin !== plugin || running.ctx.signal.aborted) return undefined
-    const { ctx, effect, targets } = running
+    const { ctx, effect, targets, within } = running
     const { session } = ctx
     const denied = (message: string): Outcome => ({ ok: false, code: 'denied', message, rev: session.bus.rev })
     // A command the session does not know goes on to the bus, which refuses it by name.
     const reach = session.effectOf(command)
     if (reach !== undefined && REACH[reach] > REACH[effect])
       return denied(`${command} ${reach === 'destructive' ? 'deletes from' : 'edits'} the project, which a ${effect} tool may not do`)
+    // Of a command the bus does not know, it says so itself.
+    if (reach !== undefined && reach !== 'read' && !ctx.stands()) {
+      running.barred = true
+      return denied(BARRED)
+    }
     let grant = {}
     if (reach === 'destructive') {
       // The yes the dispatcher got, from the person or the plan, was to the pictures the call names; the grant goes no further.
@@ -138,16 +158,29 @@ export class PluginTools {
         return denied(`${command} may delete only pictures the tool's arguments name`)
       grant = { grant: ctx.grant(command) }
     }
-    return session.bus.execute({
+    let own: readonly Change[] = []
+    let over: Overwrites | undefined
+    const invocation = {
       command,
       args,
+      // The caller's word on a card it has read stands for what it read, whatever the plugin has seen since.
+      unseen: (changes: readonly Change[]) => {
+        own = changes
+        over = overwrites(session.bus, ctx.actor, ctx.handles, changes, (id) => handleOf(ctx, id))
+        return over ? `${over.error.message}: ${over.error.detail}` : null
+      },
       actor: ctx.actor,
       ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
       // The turn's step keeps the first write's label, which may be the plugin's.
       ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
       ...session.stepAccount(ctx.account),
       ...grant,
-    })
+    }
+    const outcome = within(() => session.bus.execute(invocation))
+    if (outcome.ok) ctx.handles.wrote(own, outcome.rev)
+    // The plugin heard it and the agent did not, so it is refused as often as the plugin tries, until the call is over.
+    else if (over) running.refused.push(over)
+    return outcome
   }
 
   /** Whether `entry` is in the registry as it is declared now. */
@@ -175,21 +208,27 @@ export class PluginTools {
   async #run({ plugin, id, data }: Contribution<'agentTools'>, def: ToolDef, args: unknown, ctx: ToolContext): Promise<ToolResult> {
     const { name } = def
     const call = randomUUID()
-    this.#calls.set(call, { plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [] })
+    const within = AsyncLocalStorage.snapshot()
+    const refused: Overwrites[] = []
+    const going: Call = { within, plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [], refused }
+    this.#calls.set(call, going)
     let answer: unknown
+    let download: string | undefined
     try {
-      answer = await this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
-        // A tool call holds up the agent's turn, so it gets the usual limit; long work belongs in a run or edit step.
-        timeoutMs: INVOKE_TIMEOUT_MS,
-        signal: ctx.signal,
-        progress: (kind, value) => {
-          if (kind === 'progress' && typeof value === 'string') ctx.progress(value)
-        },
-        // What the plugin spends during the call is the caller's, weighed against what its turn may spend; what it asks
-        // goes to the person the caller acts for.
-        spend: async (spend) => ctx.spend(spend),
-        ...(ctx.account === undefined ? {} : { account: ctx.account }),
-      })
+      const { result, handle } = await pluginDownloads(ctx, data.title, () =>
+        this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
+          timeoutMs: INVOKE_TIMEOUT_MS,
+          signal: ctx.signal,
+          progress: (kind, value) => {
+            if (kind === 'progress' && typeof value === 'string') ctx.progress(value)
+          },
+          // What the plugin spends during the call is the caller's, weighed against what its turn may spend.
+          spend: async (spend) => within(() => ctx.spend(spend)),
+          ...(ctx.account === undefined ? {} : { account: ctx.account }),
+        }),
+      )
+      answer = result
+      download = handle
     } catch (error) {
       if (ctx.signal.aborted) throw error
       if (error instanceof NoTarget)
@@ -206,6 +245,9 @@ export class PluginTools {
     const result = RESULT.safeParse(answer)
     if (!result.success) throw new Error(`plugin ${plugin} answered ${name} with no { text } result`)
     const { text, isError } = result.data
-    return { text, ...(isError ? { isError } : {}) }
+    for (const { tell } of refused) tell()
+    const told = [...new Set(refused.map(({ error }) => error.detail)), ...(going.barred ? [BARRED] : [])]
+    if (download) told.push(`Download ${download}. Call wait_for_run for its result.`)
+    return { text: [text, ...told].join('\n'), ...(isError ? { isError } : {}) }
   }
 }

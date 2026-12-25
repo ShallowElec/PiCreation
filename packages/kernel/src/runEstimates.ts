@@ -1,4 +1,4 @@
-import type { CommandBus } from '@picreation/core'
+import type { CommandBus, ProjectDocument } from '@picreation/core'
 import type { Job } from './backend'
 import { byTheHour, dearer, estimate, type Pricing } from './estimate'
 import type { KeptRun, KeptRuns } from './keptRuns'
@@ -83,13 +83,14 @@ export class RunEstimates {
     shown?: ShownPlaces,
     price?: ShownPrice | null,
     held?: Estimate,
+    document?: ProjectDocument,
   ): Promise<Estimate> {
     if (!recipe && (this.#use.costs.over(node) || this.#use.runs.stopping(node))) return NOTHING
     // Read before the check is awaited, though that may tell: a plugin that stops meanwhile fails the check, and ends the
     // run after the gate read what was open.
     const noted = recipe || kind === 'held' ? NOTHING : this.#noted(node, kind, held)
     const starting = this.#use.backends.starting()
-    const { untold, missed: _missed, asks: _asks, ...told } = await this.told(node, kind, account, recipe, how, shown, price)
+    const { untold, missed: _missed, asks: _asks, ...told } = await this.told(node, kind, account, recipe, how, shown, price, document)
     if (!untold && !starting && !this.#use.backends.starting()) return told
     const { past } = beyond(told, noted)
     return { ...told, cost: sumCosts([...told.cost, ...past.cost]), unpriced: [...told.unpriced, ...past.unpriced] }
@@ -125,8 +126,9 @@ export class RunEstimates {
     how: StepsRun | undefined,
     shown: ShownPlaces | undefined,
     price?: ShownPrice | null,
+    document = this.#use.bus.document,
   ): Promise<Told> {
-    if (kind === 'steps') return this.#use.steps.estimate(node, account, how, shown)
+    if (kind === 'steps') return this.#use.steps.estimate(node, account, how, shown, document)
     const going = !recipe && this.#use.runs.has(node)
     const kept = going && this.#use.kept.list().find((k) => k.job.node === node)
     // Every generation is kept from when it is queued but one that waits for a job (`#goOn`).
@@ -137,9 +139,10 @@ export class RunEstimates {
     }
     const { named, told: said } = kind === 'held' && kept ? letGo(kept, price, shown) : { named: { shown }, told: price }
     const to = named?.shown
-    if (kept && !kept.sent && kept.index >= kept.job.recipe.count) return this.told(node, 'steps', account, undefined, how, to)
+    if (kept && !kept.sent && kept.index >= kept.job.recipe.count)
+      return this.told(node, 'steps', account, undefined, how, to, undefined, document)
     // One under way is sent as it was queued, whatever its card says now.
-    const job = kept ? kept.job : this.#use.jobs.job(node, account)
+    const job = kept ? kept.job : this.#use.jobs.job(node, account, undefined, document)
     if (typeof job === 'string') return { ...NOTHING, untold: false }
     const { skip = 0 } = recipe ? {} : job
     const asked = forAccount({ ...job, recipe: recipe ?? job.recipe, skip }, account)
@@ -155,7 +158,7 @@ export class RunEstimates {
     }: Making & Told = stops ? { cost: said?.cost ? [said.cost] : [], unpriced: [], untold: false } : await this.makingCost(asked)
     // A picture about to be added has no steps of its own.
     if (recipe) return { ...made, untold }
-    const { untold: more, missed: failed, asks: after, ...steps } = await this.#use.steps.afterGeneration(node, account, to)
+    const { untold: more, missed: failed, asks: after, ...steps } = await this.#use.steps.afterGeneration(node, account, to, document)
     const all = together([made, steps])
     return {
       ...all,
@@ -179,7 +182,7 @@ export class RunEstimates {
       cost: cost ? [cost] : [],
       unpriced: unknown ? Array.from({ length: requests }, () => unknown) : [],
       ...byTheHour(at, requests, cost),
-      ...(at ? { at } : {}),
+      ...(at ? { at, goes: [at.on] } : {}),
       untold: price !== null && !cost,
       missed: price === undefined,
       ...(price ? { asks: { price, steps: {} } } : {}),

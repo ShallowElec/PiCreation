@@ -21,9 +21,14 @@ const channels = {
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
+  raiseServerToken: 'server:raise-token',
+  letLooseOnServer: 'server:let-loose',
+  approveJoin: 'server:approve-join',
+  invite: 'server:invite',
+  reinvite: 'server:reinvite',
   save: 'page:save',
 } as const satisfies Partial<typeof shellChannels>
-const version = 5 satisfies typeof SHELL_VERSION
+const version = 7 satisfies typeof SHELL_VERSION
 
 /** Saves what the page holds, once the page said how. */
 let save = (): Promise<string[]> => Promise.resolve([])
@@ -54,6 +59,11 @@ const shell: ServerShell = {
   backToLocal: () => ipcRenderer.invoke(channels.backToLocal),
   signOut: () => ipcRenderer.invoke(channels.signOut),
   createToken: (request) => ipcRenderer.invoke(channels.createServerToken, request),
+  raiseToken: (id) => ipcRenderer.invoke(channels.raiseServerToken, id),
+  letLoose: (request) => ipcRenderer.invoke(channels.letLooseOnServer, request),
+  approveJoin: (id) => ipcRenderer.invoke(channels.approveJoin, id),
+  invite: (name) => ipcRenderer.invoke(channels.invite, name),
+  reinvite: (id) => ipcRenderer.invoke(channels.reinvite, id),
   onLeave: (given) => {
     save = given
   },

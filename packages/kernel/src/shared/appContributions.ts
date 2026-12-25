@@ -3,6 +3,7 @@
  * contributions index, where the page reads them together with the plugins'. The page handles these commands itself,
  * by their bare ids; a plugin's run in its host code.
  */
+import type { Action, Place } from '@picreation/core'
 import type { Contributes } from '@picreation/plugin-api'
 import type { Contribution } from './api'
 import { APP } from './nodeTypes'
@@ -91,6 +92,7 @@ export const APP_COMMANDS = [
   // A member's shows the cloud platforms with their own keys.
   { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.own' },
   { id: 'plugins', title: '插件', effect: 'read', when: 'scope.admin' },
+  { id: 'activity', title: '活动', effect: 'read' },
   { id: 'settings', title: '设置', effect: 'read' },
   // Only a server's page offers it, as the people are its gateway's.
   { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
@@ -99,6 +101,98 @@ export const APP_COMMANDS = [
 ] as const satisfies NonNullable<Contributes['commands']>
 
 export type AppCommand = (typeof APP_COMMANDS)[number]['id']
+
+const look = (at: Place) => ({ at, risks: [], undo: 'look' }) as const
+/** What the person holds in their own hand or puts away: it changes neither the project nor what is looked at. */
+const HAND = { plumbing: 'A tool in the person’s hand' } as const
+
+/**
+ * What each command is, for the catalogue of actions: one of its own, by its title above, or `of` the call, document
+ * command or other command it is a way to. It stands beside the list, as that is the app's manifest, which takes no more
+ * than a plugin's does; a command left out fails to compile.
+ */
+export const APP_COMMAND_ACTIONS: Record<AppCommand, Omit<Action, 'title'> | { of: string } | { plumbing: string }> = {
+  fitAll: look('canvas'),
+  fitSelection: look('canvas'),
+  zoomReset: look('canvas'),
+  zoomIn: look('canvas'),
+  zoomOut: look('canvas'),
+  nextGroup: look('canvas'),
+  previousGroup: look('canvas'),
+  back: look('canvas'),
+  forward: look('canvas'),
+  savedView: look('canvas'),
+  tidy: { of: 'node.move' },
+  minimap: look('canvas'),
+  search: look('canvas'),
+  agent: { of: 'agentPrompt' },
+  add: { of: 'node.create' },
+  selectTool: HAND,
+  panTool: HAND,
+  inspector: look('canvas'),
+  editPicture: look('canvas'),
+  run: { of: 'run' },
+  variant: {
+    at: 'canvas',
+    risks: ['money', 'send', 'code'],
+    undo: 'step',
+    note: '复制这张图片并生成；撤销会去掉新图片，已花的钱不退；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
+  },
+  sweep: {
+    at: 'canvas',
+    risks: ['money', 'send', 'code'],
+    undo: 'step',
+    note: '每种组合新建一张图片并生成；撤销会去掉新图片，已花的钱不退；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
+  },
+  like: { of: 'image.like' },
+  previousResult: { of: 'image.setCurrent' },
+  nextResult: { of: 'image.setCurrent' },
+  onlyLiked: look('canvas'),
+  compare: look('canvas'),
+  review: look('canvas'),
+  export: { of: 'exportPictures' },
+  selectAll: look('canvas'),
+  group: { of: 'node.create' },
+  ungroup: { of: 'node.delete' },
+  toFront: { of: 'node.reorder' },
+  toBack: { of: 'node.reorder' },
+  remove: { of: 'node.delete' },
+  undo: { of: 'undo' },
+  redo: { of: 'redo' },
+  escape: HAND,
+  openDepth: look('canvas'),
+  focusCard: look('canvas'),
+  focusUse: { of: 'image.setCurrent' },
+  previousStep: look('canvas'),
+  nextStep: look('canvas'),
+  putToolAway: HAND,
+  stepEarlier: { of: 'image.setSteps' },
+  stepLater: { of: 'image.setSteps' },
+  compareStep: look('canvas'),
+  maskBrush: HAND,
+  maskLasso: HAND,
+  maskObject: { of: 'selectObject' },
+  brushSmaller: HAND,
+  brushLarger: HAND,
+  reviewNext: look('canvas'),
+  reviewPrevious: look('canvas'),
+  reviewGrid: look('canvas'),
+  reviewLike: { of: 'image.like' },
+  reviewLikedOnly: look('canvas'),
+  reviewPick: { of: 'image.setCurrent' },
+  reviewRemove: { of: 'image.removeResults' },
+  reviewExport: { of: 'exportPictures' },
+  library: { of: 'listProjects' },
+  importRecipes: { at: 'canvas', risks: [], undo: 'step', note: '从图片、JSON 或 ComfyUI 工作流读出参数，新建卡片' },
+  exportLiked: { of: 'exportPictures' },
+  models: look('models'),
+  engines: look('engines'),
+  plugins: look('plugins'),
+  activity: look('activity'),
+  settings: look('settings'),
+  members: look('members'),
+  servers: look('servers'),
+}
 
 /** A key binding of one of the app's commands, keeping which, so the page can require a handler for each. */
 const bind = <C extends AppCommand>(command: C, keys: string[], when: string) => ({ command, keys, when })
@@ -209,6 +303,7 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['models'],
   ['engines'],
   ['plugins'],
+  ['activity'],
   ['settings'],
   ['members'],
   ['servers'],

@@ -187,7 +187,7 @@ test('an agent token made in 外部 Agent is shown once with configs that reach 
     await card.getByRole('button', { name: '完成' }).click()
     await expect(card.locator('.mcp-config')).toHaveCount(0)
     const agent = card.locator('.library-item', { hasText: '测试 Agent' })
-    await expect(agent.locator('.ui-chip', { hasText: '可编辑' })).toBeVisible()
+    await expect(agent.locator('.ui-chip', { hasText: '全部' })).toBeVisible()
     await agent.getByRole('button', { name: '撤销' }).click()
     await agent.getByRole('button', { name: '确认撤销' }).click()
     await expect(agent).toHaveCount(0)

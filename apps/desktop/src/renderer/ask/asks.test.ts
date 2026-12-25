@@ -1,6 +1,6 @@
 import type { AskField, PendingAsk } from '@picreation/kernel/shared/ask'
 import type { JoinInfo } from '@picreation/kernel/shared/gateway'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
 import {
@@ -16,6 +16,13 @@ import {
   visibleAsks,
   type KeyAt,
 } from './asks'
+
+const desk = vi.hoisted((): { shell: unknown } => ({ shell: undefined }))
+vi.mock('../shell', () => ({
+  get serverShell() {
+    return desk.shell
+  },
+}))
 
 const ask = (id: string, at: number, more: Partial<PendingAsk> = {}): PendingAsk => ({
   id,
@@ -139,11 +146,29 @@ describe('a device asking to join', () => {
     expect(joinAsk({ ...join, kind }).message).toContain(gives)
   })
 
+  it.each([true, false])(
+    'has the system’s dialog of the desktop app ask before another one is let in, which may cancel: %s',
+    async (yes) => {
+      const approveJoin = vi.fn(async () => yes)
+      desk.shell = { version: 6, approveJoin }
+      onTestFinished(() => void (desk.shell = undefined))
+      const page = vi.spyOn(gateway, 'devices.approve').mockResolvedValue(undefined)
+      page.mockClear()
+      const answer = { action: 'accept', values: {} } as const
+      expect(await sendAnswer(joinAsk({ ...join, kind: 'desktop' }), answer)).toBe(yes)
+      expect(approveJoin.mock.calls).toEqual([['j1']])
+      expect(page).not.toHaveBeenCalled()
+      // Any other device gets nothing such a dialog confirms.
+      await sendAnswer(joinAsk(join), answer)
+      expect(page).toHaveBeenCalledExactlyOnceWith('j1')
+    },
+  )
+
   it.each([
     ['允许 lets it in', 'accept', 'devices.approve'],
     ['拒绝 turns it away', 'decline', 'devices.reject'],
   ] as const)('%s at the gateway, not at the kernel', async (_, action, call) => {
-    const sent = vi.spyOn(gateway, call).mockResolvedValue(undefined)
+    const sent = vi.spyOn(gateway, call).mockReset().mockResolvedValue(undefined)
     const kernel = vi.spyOn(api, 'answerAsk')
     await sendAnswer(joinAsk(join), action === 'accept' ? { action, values: {} } : { action })
     expect(sent).toHaveBeenCalledExactlyOnceWith('j1')

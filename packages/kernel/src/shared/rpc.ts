@@ -2,6 +2,7 @@
  * How a call to the kernel is defined: once, with the schemas of its arguments and the type of its result. The page's
  * client, the kernel's handlers, the HTTP routes and the checking of arguments all follow from that one definition.
  */
+import type { Said } from '@picreation/core'
 import { z } from 'zod'
 import type { Needs, Principal } from './auth'
 
@@ -80,6 +81,8 @@ export interface CallDef<A extends Schemas = Schemas, R = unknown> {
   /** Why a server project cannot handle this call itself, after any authorized forwarding. */
   readonly serverBlock?: ServerBlock
   readonly args: z.ZodTuple<A, null>
+  /** What it is to the person; required, so no new call is left out of the catalogue of actions (`catalogue.ts`). */
+  readonly said: Said
   /** Never set: it carries the result's type. */
   readonly result?: R
 }
@@ -116,7 +119,7 @@ type CallOptions = { scope: Needs; serverBlock?: ServerBlock } & (
 ) &
   ({ worker: WorkerAccess; forward?: Forward } | { worker?: never; forward?: never })
 
-type Declaration<A extends Schemas, P = unknown> = { returns<R = void>(): CallDef<A, R> & P }
+type Declaration<A extends Schemas, P = unknown> = { returns<R = void>(said: Said): CallDef<A, R> & P }
 
 /** A scope alone declares an ordinary project call. Keep literal policies in the type so handler tables follow them. */
 export function call<const A extends Schemas>(scope: Needs, ...args: A): Declaration<A>
@@ -126,7 +129,7 @@ export function call<const A extends Schemas>(access: Needs | CallOptions, ...ar
   // z.tuple's overloads want a non-empty literal tuple or []; any list of schemas makes the same tuple.
   const schema = z.tuple(args as unknown as [z.ZodType]) as unknown as z.ZodTuple<A, null>
   const offline = options.spending ? 'reject' : (options.offline ?? 'join')
-  return { returns: () => ({ ...options, offline, args: schema }) }
+  return { returns: (said) => ({ ...options, offline, args: schema, said }) }
 }
 
 /** The arguments `def` takes, checked; refuses wrong ones and extra ones, naming the argument by its index. */

@@ -5,7 +5,7 @@ import {
   isSoundCaptionImportCurrent,
   prepareSoundCaptionImport,
   prepareSoundCaptionTranscription,
-} from './soundSubtitleImport'
+} from '@picreation/kernel/shared/soundSubtitleImport'
 
 const sound: PlayedSound = {
   id: 'voice',

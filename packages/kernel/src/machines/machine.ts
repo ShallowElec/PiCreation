@@ -24,6 +24,7 @@ import type {
 } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { Starting, STARTING, type BackendCalls, type Backends, type Call } from '../backend'
+import { followInstall, workUnderWay } from '../downloadWork'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
 import { failureCode, RunFailure } from '../runs'
@@ -44,6 +45,7 @@ import {
   mapInputs,
   OWNER,
   type Account,
+  type DownloadTask,
   type ImporterRead,
   type IdleState,
   type JobList,
@@ -231,6 +233,22 @@ export interface MachineDeps {
 /** Who asks to connect a machine, as the spend gate puts it down, and the page to ask. */
 export type MachineCaller = Pick<Spender, 'actor' | 'account' | 'accountName' | 'client'>
 
+/** A tool's own gate carries its task, allowance and consent; a page uses `MachineDeps.approve`. */
+export type Connecting = MachineCaller | { spend(request: Spend): Promise<unknown> }
+
+/** A new machine and one reconnected from the list are priced by the same start and idle interval. */
+export function connectionPrice(name: string, rate: Cost, idleMinutes: number): Omit<Spend, 'spend'> {
+  return {
+    kind: 'spend',
+    title: `连接「${name}」`,
+    estimate: async () => [costOf(rate, (STARTING_MINUTES + idleMinutes) * 60)],
+    parts: [
+      { label: `连接（约 ${STARTING_MINUTES} 分钟）`, cost: [costOf(rate, STARTING_MINUTES * 60)] },
+      { label: `空闲等待（${idleMinutes} 分钟）`, cost: [costOf(rate, idleMinutes * 60)] },
+    ],
+  }
+}
+
 /** What a run handed over (`Handed`). */
 function handedOf(state: JobState): Handed {
   const { machine, key, job } = typeof state === 'object' && state !== null && !Array.isArray(state) ? state : {}
@@ -271,6 +289,7 @@ const UPLOAD_EVERY_MS = 250
 /** A model file sent from here to the worker's store, listed among the machine's downloads. */
 interface Upload {
   group: DownloadGroup
+  done: Promise<void>
   sha256: string
   abort: AbortController
   /** Sends it again, as `resumeDownload` on it does once it failed. */
@@ -606,6 +625,8 @@ export class Machine {
   #stops = 0
   /** A server's worker's view, as last heard (`kernelClient`). */
   #view: ServerView | null = null
+  /** Re-read tracked downloads on worker news and on reconnect, not on a polling timer. */
+  readonly #transfers = new Set<() => void>()
   /** The worker's line held by a job whose engine has not stopped, as last heard (`ServerView.unanswered`). */
   #unanswered: WorkerLine | undefined
   /** Told as `#unanswered` changed: the runs following a job. */
@@ -749,34 +770,40 @@ export class Machine {
     this.#declare()
   }
 
+  /** Snapshot the price before an agent starts a background transfer. A later stop or price change voids the approval. */
+  connection() {
+    const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
+    const stops = this.#stops
+    const price = billed && rate && !this.#loop ? connectionPrice(name, rate, idleMinutes) : undefined
+    const connect = (machine: Machine) => {
+      const now = this.#record
+      if (machine !== this || stops !== this.#stops || now.rate !== rate || (now.idleMinutes ?? IDLE_MINUTES) !== idleMinutes)
+        throw new KernelError('conflict', '机器或计费设置已更改，请重新连接')
+      if (!this.#loop) this.start()
+    }
+    return { price, connect }
+  }
   /**
    * Connects as the person asks: a machine billed at a rate is first weighed by the spend gate at what starting it and
    * waiting out its idle time cost, as `by`'s, asking their page past their budget, and stays disconnected when that is
    * refused. One already connected or being reconnected is in a session, which this does not begin again.
    */
-  async connect(by?: MachineCaller): Promise<void> {
+  async connect(by?: Connecting): Promise<void> {
     const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
     if (!billed || !rate || this.#loop) return this.start()
     const asked = this.#stops
     try {
-      await this.#d.approve(
-        {
-          kind: 'spend',
-          title: `连接「${name}」`,
-          estimate: async () => [costOf(rate, (STARTING_MINUTES + idleMinutes) * 60)],
-          parts: [
-            { label: `连接（约 ${STARTING_MINUTES} 分钟）`, cost: [costOf(rate, STARTING_MINUTES * 60)] },
-            { label: `空闲等待（${idleMinutes} 分钟）`, cost: [costOf(rate, idleMinutes * 60)] },
-          ],
-          spend: async () => {
-            // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
-            if (asked === this.#stops) this.start()
-            // What the machine costs is charged as it runs (`billing.ts`), not here.
-            return []
-          },
+      const request: Spend = {
+        ...connectionPrice(name, rate, idleMinutes),
+        spend: async () => {
+          // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
+          if (asked === this.#stops) this.start()
+          // What the machine costs is charged as it runs (`billing.ts`), not here.
+          return []
         },
-        by,
-      )
+      }
+      if (by && 'spend' in by) await by.spend(request)
+      else await this.#d.approve(request, by)
     } catch (error) {
       // A session the kernel left open ends where the machine was last known up, as it is not to be connected.
       if (!this.#loop) await this.#endSession(this.#upTo())
@@ -829,6 +856,7 @@ export class Machine {
   async hide(reason: string, forget = false): Promise<void> {
     this.#stops++
     this.#gone = reason
+    for (const read of this.#transfers) read()
     const client = this.#client
     const cancels = [...this.#following].map((job): Pending => ({ op: 'cancel', job }))
     try {
@@ -1079,7 +1107,10 @@ export class Machine {
         if (type === 'server') {
           // Without the places in line of this kernel's accounts, which only asking gives.
           if (this.#d.kernelClient) void this.#look(client)
-          else this.#lineIs(heard(serverNewsSchema, data).view.unanswered)
+          else {
+            this.#lineIs(heard(serverNewsSchema, data).view.unanswered)
+            for (const read of this.#transfers) read()
+          }
           continue
         }
         if (type === 'pluginsChanged') {
@@ -1123,6 +1154,7 @@ export class Machine {
         while (!(await this.#idleSettings(client)) || (await this.#mirror(client))) continue
       }
       this.#client = client
+      for (const read of this.#transfers) read()
       // A shutdown asked over an earlier connection was undone by the idle settings just sent.
       if (!this.#managed) this.#haltAsked = false
       this.#triedBefore = this.#idle?.shutdown?.at
@@ -1271,6 +1303,7 @@ export class Machine {
     if (JSON.stringify(downloads) === JSON.stringify(this.#downloads)) return
     this.#downloads = downloads
     this.#d.downloadsChanged()
+    for (const read of this.#transfers) read()
   }
 
   /**
@@ -1327,6 +1360,7 @@ export class Machine {
           this.#lookAgain = false
           const { view, rate, importers } = await client.call<ServerState>('serverState', [])
           this.#view = checked(serverViewSchema, view)
+          for (const read of this.#transfers) read()
           this.#lineIs(this.#view.unanswered)
           this.#importersHeard(importers)
           const priced = checked(rateSchema, rate)
@@ -1447,9 +1481,7 @@ export class Machine {
 
   /** Has the worker download `request` into its library for `account`; answers its id, or null when it holds the file. */
   async startDownload(client: WorkerClient, request: DownloadRequest, account: Account): Promise<string | null> {
-    const id = await client.call<string | null>('downloadsStart', [request, ...this.#named(account)])
-    await this.#asked(client)
-    return id
+    return this.#submitDownload(client, 'downloadsStart', [request], account)
   }
 
   /**
@@ -1457,8 +1489,78 @@ export class Machine {
    * null when it started at once.
    */
   async requestLibraryItem(client: WorkerClient, backend: string, item: string, account: Account): Promise<string | null> {
-    const id = await client.call<string | null>('libraryRequest', [backend, item, ...this.#named(account)])
-    await this.#asked(client)
+    return this.#submitDownload(client, 'libraryRequest', [backend, item], account)
+  }
+
+  async #submitDownload(client: WorkerClient, method: string, args: unknown[], account?: Account): Promise<string | null> {
+    const work = workUnderWay.getStore()
+    const named = account ? this.#named(account) : []
+    work?.signal.throwIfAborted()
+    if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
+    if (!work?.follow) {
+      const id = await client.call<string | null>(method, [...args, ...named])
+      await this.#asked(client)
+      return id
+    }
+
+    const { signal } = work
+    const ref = { key: randomUUID(), agent: work.agent }
+    const done = Promise.withResolvers<void>()
+    let status = 'queued'
+    // Listen before submitting, but don't ask about the key until the worker has had the call.
+    let busy = true
+    let again = false
+    const check = async () => {
+      if (this.#gone !== null) return done.reject(new KernelError('unavailable', this.#gone))
+      if (busy) {
+        again = true
+        return
+      }
+      busy = true
+      do {
+        again = false
+        const on = this.#client
+        if (!on) break
+        const stop = signal.aborted
+        try {
+          const { state, bytes } = await on.call<DownloadTask>('downloadTask', [ref.key, stop])
+          status = bytes === undefined ? state : `${state} ${bytes} bytes`
+          if (state === 'done') return done.resolve()
+          if (stop && state === 'cancelled') work.stopped?.()
+          if (['failed', 'declined', 'cancelled', 'shared'].includes(state))
+            return done.reject(new KernelError('refused', `Worker download: ${state}. Check the server download queue.`))
+        } catch (error) {
+          if (!(error instanceof Unreachable)) return done.reject(error)
+          this.#lost(on)
+        }
+      } while (again)
+      busy = false
+    }
+    const read = () => void check()
+    this.#transfers.add(read)
+    signal.addEventListener('abort', read, { once: true })
+    work.follow(
+      done.promise.finally(() => {
+        signal.removeEventListener('abort', read)
+        this.#transfers.delete(read)
+      }),
+      () => status,
+    )
+
+    let id: string | null = null
+    try {
+      id = await client.call<string | null>(method, account ? [...args, named[0] ?? OWNER, ref] : [...args, ref])
+    } catch (error) {
+      if (!(error instanceof Unreachable)) {
+        done.reject(error)
+        throw error
+      }
+      // The reply, not the submission, may be lost. Reconnect and follow the same key without submitting again.
+      this.#lost(client)
+    }
+    busy = false
+    read()
+    if (client === this.#client) await this.#asked(client)
     return id
   }
 
@@ -1641,8 +1743,10 @@ export class Machine {
    * The worker, connecting to the machine first when nothing is: what a person's asking for something on it means.
    * Rejects, saying why, once connecting failed or `signal` aborts.
    */
-  async reach(signal: AbortSignal): Promise<WorkerClient> {
-    if (!this.#client && !this.#loop) await this.connect()
+  async reach(signal: AbortSignal, connect?: (machine: Machine) => void): Promise<WorkerClient> {
+    signal.throwIfAborted()
+    if (connect) connect(this)
+    else if (!this.#client && !this.#loop) await this.connect()
     while (!this.#client) {
       const { state } = this.#state
       if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
@@ -1700,7 +1804,7 @@ export class Machine {
     })
     const send = () => {
       const abort = new AbortController()
-      const upload: Upload = { group: set('running', 0), sha256, abort, again: send }
+      const upload: Upload = { group: set('running', 0), sha256, abort, again: send, done: Promise.resolve() }
       this.#uploads.set(id, upload)
       this.#uploadsChanged(true)
       const started = performance.now()
@@ -1724,7 +1828,13 @@ export class Machine {
         await this.put(client, sha256, file, size, abort.signal, sent)
         await stored(client)
       }
-      run().then(
+      upload.done = run()
+      followInstall(
+        upload.done,
+        () => `${upload.group.bytes}/${size} bytes`,
+        () => abort.abort(),
+      )
+      upload.done.then(
         () => ended(set('done', size, { ended: Date.now() })),
         (error: unknown) => {
           const problem = inWords(error) ?? '上传失败，请重试'
@@ -1739,7 +1849,11 @@ export class Machine {
 
   /** The id of the upload of the file hashing to `sha256` while it is on its way to the worker. */
   uploading(sha256: string): string | undefined {
-    for (const [id, u] of this.#uploads) if (u.sha256 === sha256 && u.group.state === 'running') return id
+    for (const [id, u] of this.#uploads) {
+      if (u.sha256 !== sha256 || u.group.state !== 'running') continue
+      followInstall(u.done, () => `${u.group.bytes} bytes`)
+      return id
+    }
     return undefined
   }
 
@@ -1754,6 +1868,8 @@ export class Machine {
     const upload = this.#uploads.get(id)
     if (!upload) {
       const client = this.#connected()
+      if (call === 'resumeDownload' && workUnderWay.getStore()?.follow)
+        return void (await this.#submitDownload(client, 'downloadsResume', [id]))
       await client.call(call, [id])
       return this.#asked(client)
     }
@@ -1888,7 +2004,13 @@ export class Machine {
     describe: (backend, request) => this.#ask<RequestDescription | null>('backendDescribe', backend, request),
     // Only the backends that run on the machine are offered, not its cloud platforms, and none of them keeps an account.
     balance: () => Promise.resolve(null),
-    libraryCall: (backend, method, args) => this.#connected().call('libraryCall', [method, args, this.#remote(backend)]),
+    libraryCall: async (backend, method, args) => {
+      const client = this.#connected()
+      const id = this.#remote(backend)
+      if (!this.#d.kernelClient && method === 'download' && typeof args[0] === 'string' && workUnderWay.getStore())
+        await this.requestLibraryItem(client, id, args[0], OWNER)
+      else await client.call('libraryCall', [method, args, id])
+    },
     generate: (backend, request, call) => this.#generate(this.#remote(backend), request, call),
     taken: async (_backend, state) => {
       const job = jobOf(state)

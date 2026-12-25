@@ -33,6 +33,8 @@ export class Words {
   #pieces: Piece[]
   /** The revisions of the undos and redos of each write that had any, oldest first. */
   readonly #turned = new Map<number, number[]>()
+  /** The writes an undo or redo made itself, over the words of others. Taken back they are gone for good. */
+  readonly #passing = new Set<number>()
 
   constructor(text: string) {
     this.#pieces = [{ text, by: 0, out: [] }]
@@ -67,8 +69,9 @@ export class Words {
     return this.#turned.get(write)?.at(-1) ?? write
   }
 
-  /** Takes in that write `rev` made `next` of the text. */
-  write(rev: number, next: string): void {
+  /** Takes in that write `rev`, of an undo or redo if `travels`, made `next` of the text. */
+  write(rev: number, next: string, travels = false): void {
+    if (travels) this.#passing.add(rev)
     const stands = (write: number) => this.#stands(write)
     const { start, end, text } = stretch(this.#text(stands), next)
     const pieces: Piece[] = []
@@ -88,6 +91,11 @@ export class Words {
     }
     if (text) pieces.splice(place, 0, { text, by: rev, out: [] })
     this.#pieces = pieces
+  }
+
+  /** The writes history knows as `revs`. */
+  made(revs: ReadonlySet<number>): Set<number> {
+    return new Set(this.#pieces.flatMap(({ by, out }) => [by, ...out]).filter((write) => revs.has(this.#known(write))))
   }
 
   /** What taking back what history knows as the writes `step` would leave of the text. */
@@ -133,9 +141,17 @@ export class Words {
     return gone(before).some((known) => same.includes(known))
   }
 
-  /** The writes `went` are taken back at revision `at`: those that stood do not any more, and those undone stand again. */
+  /**
+   * The writes `went` are taken back at revision `at`: those that stood do not any more, and those undone stand again. What
+   * an undo wrote over others' words is left out for good: the next undo of the same step may be told to keep them.
+   */
   take(went: ReadonlySet<number>, at: number): void {
-    for (const write of went) this.#turned.set(write, [...(this.#turned.get(write) ?? []), at])
+    const gone = new Set([...went].filter((write) => this.#passing.delete(write)))
+    if (gone.size)
+      this.#pieces = this.#pieces.flatMap((piece) =>
+        gone.has(piece.by) ? [] : { ...piece, out: piece.out.filter((write) => !gone.has(write)) },
+      )
+    for (const write of went) if (!gone.has(write)) this.#turned.set(write, [...(this.#turned.get(write) ?? []), at])
   }
 }
 
@@ -156,13 +172,18 @@ export class Texts {
     return this.#of.get(`${table}:${id}`)?.get(path.join('\n'))
   }
 
-  /** Takes in that write `rev` made `after` of the record that was `before`. */
-  write(record: Pick<Change, 'table' | 'id'>, before: AnyRecord | undefined, after: AnyRecord | undefined, rev: number): void {
+  /** The words of every text of the record `key` (`keyOf`). */
+  all(key: string): Words[] {
+    return [...(this.#of.get(key)?.values() ?? [])]
+  }
+
+  /** Takes in that write `rev`, of an undo or redo if `travels`, made the record of `change` what it left. */
+  write({ before, after, ...record }: Change, rev: number, travels: boolean): void {
     for (const [path, was, now] of this.#changed(before, after)) {
       const words = this.of(record, path) ?? (was === undefined ? undefined : new Words(was))
       // What is gone may come back, and then as it was.
       if (!words || now === undefined) continue
-      words.write(rev, now)
+      words.write(rev, now, travels)
       const key = `${record.table}:${record.id}`
       const texts = this.#of.get(key) ?? new Map<string, Words>()
       this.#of.set(key, texts.set(path.join('\n'), words))

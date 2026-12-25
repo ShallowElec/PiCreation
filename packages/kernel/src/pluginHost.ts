@@ -1,10 +1,14 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
 import type { Outcome } from '@picreation/provider-kit'
 import { z } from 'zod'
+import { callUnderWay } from './activity'
 import { nothing, Starting } from './backend'
+import { workUnderWay, type DownloadWork } from './downloadWork'
+import type { Downloads } from './downloads'
 import { oomKills } from './oomKills'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
@@ -191,6 +195,10 @@ interface Pending {
   account?: string
   /** Aborts once the call is answered, cancelled or out of time. */
   over: AbortSignal
+  /** A facade message comes from a different process, not from the async context which started this call. */
+  within?: ReturnType<typeof AsyncLocalStorage.snapshot>
+  /** An actual transfer has begun; only starting a library operation is bounded by the invocation timeout. */
+  started?(): void
   /** The backend called, by the name people know it by; none for another target. */
   engine?: string
   /** It may have sent a request a platform charges for. */
@@ -212,6 +220,8 @@ export class PluginHost {
   readonly #name: string
   readonly #events: HostEvents
   readonly #pending = new Map<number, Pending>()
+  /** Library.download returns void. Keep the handler and its ownership through the last file and unpack. */
+  readonly #library = new Map<string, { agent: string; done: Promise<unknown>; status(): string; share(): void }>()
   /** When the process crashed, within the last CRASH_WINDOW_MS. */
   #crashes: number[] = []
   #status: PluginStatus = { state: 'starting' }
@@ -321,6 +331,50 @@ export class PluginHost {
     await this.invoke('credentials', 'set', [credentials], timeoutMs === undefined ? {} : { timeoutMs })
   }
 
+  #download(key: string, target: string, args: unknown[], work: DownloadWork): void {
+    const { agent, signal } = work
+    const files = new Map<string, Downloads>()
+    const controller = new AbortController()
+    let shared = false
+    let status = 'queued'
+    const share = () => {
+      shared = true
+      for (const [id, queue] of files) callUnderWay.exit(() => queue.share(id))
+    }
+    const stop = () => {
+      // A page may have asked for a file of this install, without asking for the whole library item.
+      if (!shared && [...files].every(([id, queue]) => queue.solelyFor(id, agent))) controller.abort(signal.reason)
+    }
+    const tracking: DownloadWork = {
+      ...work,
+      signal: controller.signal,
+      file(queue, id) {
+        if (files.has(id)) return
+        files.set(id, queue)
+        if (shared) callUnderWay.exit(() => queue.share(id))
+        work.file(queue, id)
+        // A library may return to 'available' between a download and its installation. Only the queue knows cancellation.
+        void queue.finished(id).catch((error: unknown) => controller.abort(error))
+      },
+    }
+    signal.addEventListener('abort', stop, { once: true })
+    if (signal.aborted) stop()
+    const done = workUnderWay
+      .run(tracking, () =>
+        this.invoke(target, 'downloadAndWait', args, {
+          signal: controller.signal,
+          progress: (_, value) => {
+            if (typeof value === 'string') status = value
+          },
+        }),
+      )
+      .finally(() => {
+        signal.removeEventListener('abort', stop)
+        this.#library.delete(key)
+      })
+    this.#library.set(key, { agent, done, status: () => status, share })
+  }
+
   /** Calls `method` of a target the plugin registered, such as `check` of `backend:moss`, and settles with its result. */
   invoke(
     target: string,
@@ -328,6 +382,18 @@ export class PluginHost {
     args: unknown[],
     { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, aside, account, cloud }: InvokeOptions = {},
   ): Promise<unknown> {
+    const work = workUnderWay.getStore()
+    if (target.startsWith('library:') && method === 'download' && typeof args[0] === 'string') {
+      const key = JSON.stringify([target, args[0]])
+      const existing = this.#library.get(key)
+      if (existing && existing.agent !== work?.agent) existing.share()
+      if (work?.follow) {
+        if (!existing) this.#download(key, target, args, work)
+        const job = this.#library.get(key)!
+        work.follow(job.done, job.status)
+        return Promise.resolve()
+      }
+    }
     const call = nextCall++
     const engine = this.#plugin.backends.find((b) => target === `backend:${b.id}`)?.name
     return new Promise((resolve, reject) => {
@@ -395,10 +461,12 @@ export class PluginHost {
         resolve: done(resolve, () => cloud === true),
         reject: done(reject, (error) => cloud === true && !jobRunsOn(signal?.reason) && paidFor(error)),
         ...(progress ? { progress } : {}),
+        ...(method === 'downloadAndWait' && { started: () => clearTimeout(late) }),
         ...(spend ? { spend } : {}),
         ...(aside ? { aside } : {}),
         ...(account === undefined ? {} : { account }),
         over: over.signal,
+        ...(callUnderWay.getStore() || workUnderWay.getStore() ? { within: AsyncLocalStorage.snapshot() } : {}),
         ...(engine === undefined ? {} : { engine }),
         ...(cloud ? { cloud } : {}),
       })
@@ -446,7 +514,10 @@ export class PluginHost {
     const before = oomKills()
     let child: ChildProcess
     try {
-      child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })
+      // It outlives the tool call that may have started it, and what it does later is none of that.
+      child = workUnderWay.exit(() =>
+        callUnderWay.exit(() => fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })),
+      )
     } catch (error) {
       // As for want of memory. Not at once: whoever makes this host does not listen yet.
       return queueMicrotask(() => {
@@ -525,6 +596,7 @@ export class PluginHost {
   /** Hands on what a call reports, and once whoever made the call has dealt with it, lets a plugin that waits on that go on. */
   #reported(from: ChildProcess, { call, kind, value, request }: Extract<HostMessage, { type: 'progress' }>): void {
     const pending = this.#pending.get(call)
+    pending?.started?.()
     if (pending?.calledOff) {
       pending.calledOff.heard()
       this.#events.heard(pending.calledOff.why)
@@ -578,7 +650,11 @@ export class PluginHost {
       ...(pending.aside ? { aside: pending.aside } : {}),
       ...(pending.account === undefined ? {} : { account: pending.account }),
     }
-    this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during).then(
+    const invoke = () => this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during)
+    const installs = method === 'downloads.enqueue' || method === 'python.install' || method === 'components.need'
+    if (installs) pending?.started?.()
+    const response = (installs || method === 'document.execute') && pending?.within ? pending.within(invoke) : invoke()
+    response.then(
       (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
       (error: unknown) => {
         if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${messageOf(error)}`)

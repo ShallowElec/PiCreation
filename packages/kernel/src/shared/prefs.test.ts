@@ -1,6 +1,18 @@
 import { expect, it } from 'vitest'
-import { netSchema, preferencesSchema, renamedDefault } from './prefs'
+import { defaultPreferences, netSchema, preferencesPatchSchema, preferencesSchema, renamedDefault, withPreferences } from './prefs'
 import type { ChoiceKind } from './models'
+
+it('changes one animation and one agent preference without replacing the other choices', () => {
+  const before = defaultPreferences('1.2.3')
+  before.still = ['place', 'coast']
+  before.agent.provider = 'local'
+  const patch = preferencesPatchSchema.parse({ still: { place: false, glide: true }, agent: { effort: 'high' } })
+  const next = withPreferences(before, patch)
+  expect(next.still).toEqual(['coast', 'glide'])
+  expect(next.agent).toEqual({ ...before.agent, provider: 'local', effort: 'high' })
+  expect(withPreferences(next, patch)).toEqual(next)
+  expect(withPreferences(next, { still: [] }).still).toEqual([])
+})
 
 const net = (proxy: string) => netSchema.safeParse({ proxy, bandwidth: 0, parallel: 2 }).success
 

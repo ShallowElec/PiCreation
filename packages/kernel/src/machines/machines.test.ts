@@ -762,6 +762,37 @@ it('connects a billed machine only once the spend gate let it, weighed at its st
   ])
 })
 
+it('keeps remote machines off across a restart while an agent waits, and weighs every start before saving the preference', async () => {
+  relay = await startRelay(server.port)
+  const first = await client()
+  first.refuse = true
+  const { id } = await billedMachine(first, { idleMinutes: 10 })
+  await billedMachine(first, { idleMinutes: 20 })
+  await first.close()
+  let on = false
+  const enable = async () => {
+    on = true
+  }
+  const waiting = await client(first.folder, () => on)
+  const offers: Cost[][] = []
+  const price = async (request: Spend) => {
+    offers.push(await request.estimate())
+    if (offers.length === 1) throw new KernelError('refused', 'waiting')
+    await request.spend()
+  }
+  await expect(waiting.machines.enable({ spend: price }, enable)).rejects.toThrow('waiting')
+  expect(on).toBe(false)
+  expect(() => waiting.machines.list()).toThrow('远程机器没有打开')
+  await waiting.close()
+  const again = await client(first.folder, () => on)
+  expect(again.weighed).toEqual([])
+  await again.machines.enable({ spend: price }, enable)
+  expect(on).toBe(true)
+  expect(offers).toHaveLength(2)
+  for (const cost of offers) expect(cost.reduce((sum, item) => sum + item.amount, 0)).toBeCloseTo(3.4)
+  expect(again.weighed).toEqual([])
+  await reaches(again, id, 'connected')
+})
 it('weighs connecting a billed machine as the spend of the person who asked, at their page', async () => {
   relay = await startRelay(server.port)
   const c = await client()
@@ -2222,6 +2253,49 @@ it.each([
   }
 })
 
+it('a transfer uses the quoted connection, does not ask as a person, and never gives standing permission for a login', async () => {
+  relay = await startRelay(server.port)
+  const files = await fileServer({ '/model.safetensors': lora(81) })
+  try {
+    const c = await client()
+    c.refuse = true
+    const { id } = await billedMachine(c, { idleMinutes: 10 })
+    const on = c.machines.machine(id)
+    const { price, connect } = on.connection()
+    expect(await price?.estimate()).toEqual([{ amount: 1.2, currency: 'CNY' }])
+    const model = entry(81, { url: `${files.url}/model.safetensors`, siteId: 'hub' })
+    const path = join(c.folder, 'other.safetensors')
+    await writeFile(path, lora(82))
+    const other = entry(82, {}, { path })
+    c.library.push(model, other)
+    const { signal } = new AbortController()
+    const download = await c.models.download(id, model.id, OWNER_ACCOUNT, { signal, connect, model: model.id })
+    await vi.waitFor(() => expect(downloadsOn(c, id).find((d) => d.id === download)?.state).toBe('done'), WAIT)
+    expect(files.gets[0]?.authorization).toBe('Bearer hub-token')
+    expect(on.login('hub')).toBeUndefined()
+    const upload = await c.models.upload(id, other.id, 'owner', { signal, connect, model: other.id })
+    await vi.waitFor(() => expect(downloadsOn(c, id).find((d) => d.id === upload)?.state).toBe('done'), WAIT)
+    expect(c.asked).toEqual([])
+    expect(c.weighed).toEqual([[{ amount: 1.2, currency: 'CNY' }]])
+  } finally {
+    await files.close()
+  }
+})
+
+it('an approval for a transfer does not start a connection stopped or repriced since', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  c.refuse = true
+  const { id } = await billedMachine(c)
+  const on = c.machines.machine(id)
+  const quoted = on.connection()
+  await c.machines.settings(id, { idleMinutes: 45 })
+  expect(() => quoted.connect(on)).toThrow()
+  const again = on.connection()
+  await c.machines.disconnect(id)
+  expect(() => again.connect(on)).toThrow()
+  expect(on.info().state).toEqual({ state: 'disconnected' })
+})
 it.each([
   ['sends it once the person agreed', 'accept', 'Bearer hub-token'],
   ['downloads without it once the person said no', 'decline', undefined],

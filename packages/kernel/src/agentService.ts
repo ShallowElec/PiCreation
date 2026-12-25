@@ -4,6 +4,7 @@
  * cost put in the project's ledger and weighed against the turn's caps, and its logins asked of the person through
  * Ask. `@picreation/agent` holds no policy; everything a turn may do is decided here, by the dispatcher and by the bus.
  */
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost, type TurnSummary } from '@picreation/agent'
 import type { Actor, Change, ProjectDocument } from '@picreation/core'
@@ -11,15 +12,20 @@ import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/
 import { MESSAGES } from '@picreation/provider-kit'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
+import { agentKey } from './agentModes'
 import { accountOf, OWNER, refusal } from './auth'
+import { askerOf, isNo, titleOf, type Question } from './questions'
+import { inNews } from './tools/questions'
 import type { Session } from './session'
 import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type ReceiptCounts } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
 import { messageOf, worded } from './shared/reason'
+import { modeNow, type ModeSet } from './shared/agentMode'
 import { KernelError, type CallContext } from './shared/rpc'
-import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
+import type { Live } from './live'
+import { tierOf, type Dispatcher, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolRegistry } from './tools/registry'
 import { withoutPaths } from './withoutPaths'
 
@@ -46,7 +52,7 @@ const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
 const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
 const CAPPED = '这一轮的花费到了上限，已经停下。已经开始的生成会继续完成。'
 /** The questions a turn puts to its page, which go with the turn when it stops. */
-const TURN_ASKS = new Set<AskOrigin['kind']>(['agent', 'plan'])
+const TURN_ASKS = new Set<AskOrigin['kind']>(['agent'])
 /** Why a login did not finish, by how its question ended. */
 const NOT_LOGGED_IN: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
   decline: '已取消登录',
@@ -78,10 +84,13 @@ export interface AgentServiceOptions {
   models?(providers: readonly LoginProvider[], secrets: AgentSecrets): AgentModels
   registry: Pick<ToolRegistry, 'list' | 'schema'>
   dispatcher: Pick<Dispatcher, 'call'>
-  plans: Pick<Plans, 'of'>
+  /** Hears of each turn as it begins and ends, and stops one. */
+  live?: Pick<Live, 'turnBegan' | 'turnEnded'>
   asks: Pick<Ask, 'ask' | 'cancel'>
   /** `account`'s choices of provider, model and effort, and their cap on a turn. */
   preferences(account: string): AgentPreferences
+  /** How far `account`'s agent goes by itself, as they have it now. */
+  mode(account: string): ModeSet
   systemPrompt: string
   emit(state: AgentState): void
   newId(): string
@@ -93,8 +102,14 @@ export interface AgentServiceOptions {
 
 interface Conversation {
   agent: BuiltInAgent
+  /** Whose page it is, and who it is to the questions it asks (`askerOf`). */
+  caller: CallContext
+  asker: string
   running?: Running
 }
+
+/** The most of an agent's last reply that 活动 keeps. */
+const MAX_REPLY = 2_000
 
 interface Running {
   turn: string
@@ -174,6 +189,7 @@ const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (
  */
 const scopeOf = (principal: Principal | undefined): Scope => ({
   audience: 'builtin',
+  ...(principal && { principal }),
   tier: principal ? (tierOf(principal.scopes) ?? 'read') : 'run',
   admin: refusal(principal, 'admin') === null,
 })
@@ -313,8 +329,21 @@ export class AgentService {
    * client id, whose questions go to that page.
    */
   async prompt(text: string, caller: CallContext = {}): Promise<{ turn: string }> {
+    const { questions } = this.#open()
+    const begun = await this.#prompt(text, caller, text)
+    // They may want by now what they said no to.
+    await questions?.heard(askerOf({ ...agentOf(caller.principal), client: caller.client }))
+    return begun
+  }
+
+  #open(): Session {
     const session = this.#o.open()
     if (!session) throw new KernelError('unavailable', '没有打开的项目')
+    return session
+  }
+
+  async #prompt(text: string, caller: CallContext, title: string, continuedFrom?: string): Promise<{ turn: string }> {
+    const session = this.#open()
     const conversation = this.#conversation(session, caller)
     if (conversation.running) return this.#steer(conversation.running, text)
     const account = accountOf(caller.principal)
@@ -330,9 +359,9 @@ export class AgentService {
       conversation,
       ...(caller.client === undefined ? {} : { client: caller.client }),
       ...(owner === undefined ? {} : { owner }),
-      label: `Agent：${[...text].slice(0, LABEL_LENGTH).join('')}`,
+      label: `Agent：${[...title].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
-      scope: scopeOf(caller.principal),
+      scope: { ...scopeOf(caller.principal), ...(caller.remote && { remote: true }) },
       modelCap: this.#o.preferences(account).turnCap,
       stop: new AbortController(),
       started: false,
@@ -342,9 +371,35 @@ export class AgentService {
     conversation.running = running
     this.#turns.set(running.turn, running)
     this.#listen(session)
+    const { turn, actor, accountName } = running
+    if (continuedFrom !== undefined) session.questions?.continued(conversation.asker, continuedFrom, turn)
+    const agent = { turn, actor, account, standing: this.#o.mode(account), ...(accountName === undefined ? {} : { accountName }) }
+    this.#o.live?.turnBegan(agent, session, () => this.#stop(running))
     this.#changed()
     void this.#run(running, text, choice)
     return { turn: running.turn }
+  }
+
+  /**
+   * The person answered `question` of the agent in `session`: the turn that still runs hears it, else a yes starts the
+   * conversation's next one. A no starts none, which would cost money to say nothing; the agent hears it when next asked.
+   */
+  answered(session: Session, { who, lines, turn }: Question): void {
+    const conversation = [...(this.#conversations.get(session)?.values() ?? [])].find(({ asker }) => asker === who)
+    if (!conversation || !session.questions) return
+    const yes = lines.filter(({ answer }) => answer?.yes)
+    if (!conversation.running && !yes.length) return
+    const tell = async () => {
+      const news = await session.questions!.news(who)
+      if (news.length && this.#o.open() === session)
+        await this.#prompt(
+          inNews(news),
+          conversation.caller,
+          `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`,
+          turn,
+        )
+    }
+    tell().catch((error: unknown) => this.#o.warn(`could not tell the agent what the person answered: ${messageOf(error)}`))
   }
 
   /**
@@ -364,14 +419,20 @@ export class AgentService {
   reset(caller: CallContext = {}): void {
     this.abort(caller)
     const session = this.#o.open()
-    if (session) this.#conversations.get(session)?.delete(keyOf(caller))
+    if (!session) return
+    this.#conversations.get(session)?.delete(keyOf(caller))
+    const asker = askerOf({ ...agentOf(caller.principal), client: caller.client })
+    void session.questions?.withdraw(({ who }) => who === asker, 'gone')
+    session.questions
+      ?.forget(asker)
+      .catch((error: unknown) => this.#o.warn(`could not save that a conversation is over: ${messageOf(error)}`))
   }
 
   /**
    * Logs the caller's account in with provider `id`, asking the calling page what the login needs; refused when the
-   * person says no.
+   * person says no. Resolves to the provider's name.
    */
-  async login(id: string, type: 'api_key' | 'oauth', caller: CallContext = {}): Promise<void> {
+  async login(id: string, type: 'api_key' | 'oauth', caller: CallContext = {}): Promise<string> {
     const { client } = caller
     const account = accountOf(caller.principal)
     const { models, logins, refused } = this.#person(account)
@@ -421,6 +482,7 @@ export class AgentService {
     try {
       await models.login(id, type, interaction)
       refused.delete(id)
+      return provider.name
     } catch (error) {
       if (ended !== undefined) throw new KernelError('refused', NOT_LOGGED_IN[ended])
       throw error
@@ -430,13 +492,15 @@ export class AgentService {
     }
   }
 
-  /** Logs `account` out of provider `id`. */
-  async logout(id: string, account: string): Promise<void> {
+  /** Logs `account` out of provider `id`, and gives its name. */
+  async logout(id: string, account: string): Promise<string> {
     const { models, refused } = this.#person(account)
-    if (!(await models.status()).some((p) => p.id === id)) throw new KernelError('not-found', `没有登录方式 ${id}`)
+    const provider = (await models.status()).find((p) => p.id === id)
+    if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
     await models.logout(id)
     refused.delete(id)
     this.#changed()
+    return provider.name
   }
 
   /** The agent as `account` has it: their logins, and their turns running and ended in the open project. */
@@ -479,7 +543,7 @@ export class AgentService {
     const { entries, total } = running.session.ledger.turn(running.turn)
     const { currency } = running.modelCap
     const llm = entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
-    const plan = this.#o.plans.of(running.session, running.actor, running.turn)
+    const { cap } = running.session.questions?.given(askerOf(this.#caller(running, running.stop.signal)), running.turn) ?? {}
     return {
       turn: running.turn,
       ...(running.client === undefined ? {} : { client: running.client }),
@@ -487,7 +551,7 @@ export class AgentService {
       status: running.status,
       spent: total,
       model: { spent: { amount: amountIn(llm, currency), currency }, cap: running.modelCap },
-      ...(plan ? { plan: plan.cap } : {}),
+      ...(cap ? { agreed: cap } : {}),
     }
   }
 
@@ -516,6 +580,8 @@ export class AgentService {
       stream: (model, context, options) => person().stream(model, context, options),
     }
     const conversation: Conversation = {
+      caller,
+      asker: askerOf({ ...agentOf(caller.principal), client: caller.client }),
       agent: new BuiltInAgent({
         models,
         host: this.#host,
@@ -587,8 +653,25 @@ export class AgentService {
     } finally {
       session.bus.endTurn(turn)
       this.#turns.delete(turn)
+      this.#o.live?.turnEnded(turn)
       if (conversation.running === running) delete conversation.running
     }
+    const { actor, account, label } = running
+    session.activity?.add({
+      id: randomUUID(),
+      at: Date.now(),
+      kind: 'end',
+      actor,
+      account,
+      turn,
+      task: label.replace(/^Agent：/, ''),
+      title: ended.outcome === 'done' ? '完成任务' : '任务结束',
+      // Stopped by the person, it was their no to the rest.
+      outcome: ended.outcome === 'done' ? 'done' : ended.outcome === 'aborted' ? 'declined' : 'failed',
+      ...(ended.outcome === 'aborted' ? { reason: '已停止' } : ended.message === undefined ? {} : { reason: ended.message }),
+      ...(ended.detail === undefined ? {} : { detail: ended.detail }),
+      ...(ended.reply ? { said: ended.reply.slice(0, MAX_REPLY) } : {}),
+    })
     const changes = session.bus.turnChanges(turn)
     const receipt: Ended = {
       turn,
@@ -599,7 +682,6 @@ export class AgentService {
       ...ended,
       // Taken as the turn ends, so undoing the turn afterwards leaves the receipt saying what the turn did.
       counts: nodeCounts(changes, session.bus.document),
-      wrote: changes.length > 0,
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()
@@ -632,10 +714,16 @@ export class AgentService {
    * the agent's and the pictures in it count as seen.
    */
   async #viewNote(running: Running): Promise<string> {
-    const result = await this.#o.dispatcher.call('canvas_view', {}, this.#caller(running, running.stop.signal), running.scope)
+    const result = await this.#o.dispatcher.call('canvas_view', {}, this.#caller(running, running.stop.signal), this.#scope(running))
     if (!result.isError) return result.text
     this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
     return ''
+  }
+
+  /** What `running` may do, by the mode its person has the agent in now, which they may change as it works. */
+  #scope({ scope, account }: Running): Scope {
+    const mode = modeNow(this.#o.mode(account))
+    return { ...scope, ...(mode && { mode }) }
   }
 
   async #call(name: string, args: unknown, turn: string, signal: AbortSignal): ReturnType<ToolHost['call']> {
@@ -646,10 +734,11 @@ export class AgentService {
       this.#stop(running)
       return { content: [{ type: 'text', text: 'The project was closed, so the turn stops.' }], isError: true }
     }
-    const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), running.scope)
+    const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), this.#scope(running))
     return {
       content: [
         { type: 'text', text: result.text },
+        ...(result.news ? [{ type: 'text' as const, text: result.news }] : []),
         ...(result.images ?? []).map(({ data, mime }) => ({ type: 'image' as const, data, mimeType: mime })),
       ],
       ...(result.isError ? { isError: true } : {}),
@@ -680,6 +769,7 @@ export class AgentService {
     running.stop.abort()
     running.conversation.agent.abort()
     this.#o.asks.cancel((ask) => TURN_ASKS.has(ask.origin.kind) && ask.client === running.client)
+    void running.session.questions?.withdraw(({ turn }, line) => turn === running.turn && !isNo(line), 'stopped')
   }
 
   /** Has each entry of a running turn weighed against its caps, and the pages told what the turns spent. */
@@ -699,22 +789,14 @@ export class AgentService {
   }
 
   /**
-   * Whether `running` spent what it may: its model calls their cap (in USD, as models are priced), or everything it
-   * spent in the currency of the plan approved for it that plan's cap. The two are weighed apart, as no rate converts
-   * one currency into the other, so a turn always has a cap on its model calls.
+   * Whether the model calls of `running` reached their cap. What else it spends is asked about before it is spent
+   * (`tools/consent.ts`), so it stops no turn.
    */
   #reached(running: Running): boolean {
-    const { entries, total } = running.session.ledger.turn(running.turn)
-    const cap = running.modelCap
-    if (
-      amountIn(
-        entries.flatMap((e) => (e.kind === 'llm' ? e.cost : [])),
-        cap.currency,
-      ) >= cap.amount
-    )
-      return true
-    const plan = this.#o.plans.of(running.session, running.actor, running.turn)
-    return plan !== undefined && amountIn(total, plan.cap.currency) >= plan.cap.amount
+    const { actor, account, session } = running
+    if ((modeNow(session.modes?.of(agentKey({ actor, account }))) ?? modeNow(this.#o.mode(account))) === 'bypass') return false
+    const llm = session.ledger.turn(running.turn).entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
+    return amountIn(llm, running.modelCap.currency) >= running.modelCap.amount
   }
 
   /**

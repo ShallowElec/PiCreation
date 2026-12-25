@@ -91,9 +91,17 @@ export function fixRoutes({
       const { fix, ...run } = failed
       const { action } = fix
       requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'admin')
+      if (ctx.transfer && action.kind !== 'machineDownload') throw new KernelError('conflict', '这个修复已经不能用了')
       // The model takes a while to get there, so the run is not tried again now; the download shows in the list.
-      if (action.kind === 'machineDownload')
-        return void (await machineModels.download(action.machine, action.model, namedAccount(ctx.principal)))
+      if (action.kind === 'machineDownload') {
+        if (ctx.agent && !ctx.transfer) throw new KernelError('conflict', '这个修复已经不能用了')
+        return void (await machineModels.download(
+          action.machine,
+          action.model,
+          namedAccount(ctx.principal),
+          ...(ctx.transfer ? [ctx.transfer] : []),
+        ))
+      }
       if (action.kind === 'machineCard') throw new KernelError('refused', '在「引擎与平台」的这台机器上修复')
       if (action.kind === 'link') throw new KernelError('refused', `请在浏览器中打开 ${action.url}`)
       if (action.kind === 'free') {
@@ -104,15 +112,14 @@ export function fixRoutes({
         const outcome = session.execute({ command: 'image.setRecipe', args: { id: node, recipe: action.recipe } }, ctx.principal)
         if (!outcome.ok) throw new KernelError('refused', outcome.message)
       }
-      // As `run` and `runSteps` start it: whoever reaches this call is the person.
-      await spend.run({
-        ...originOf(ctx.principal),
+      const request = {
         ...run,
         nodes: [node],
-        client: ctx.client,
         ...(said?.price && { prices: { [node]: said.price } }),
         ...(said?.steps && { shown: { [node]: said.steps } }),
-      })
+      }
+      if (ctx.agent) await ctx.agent.spend(request)
+      else await spend.run({ ...request, ...originOf(ctx.principal), client: ctx.client })
     },
   }
 }

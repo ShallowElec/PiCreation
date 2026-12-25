@@ -1,8 +1,10 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { AskDetail } from '@picreation/kernel/shared/ask'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { Details } from './Details'
+
+vi.mock('../shell', () => ({ serverShell: undefined }))
 
 const render = (details: AskDetail[]) => renderToStaticMarkup(<Details details={details} />)
 

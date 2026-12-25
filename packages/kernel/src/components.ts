@@ -17,6 +17,7 @@ import { messageOf, worded, type Worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
+import { followInstall, workUnderWay } from './downloadWork'
 import { installFailure } from './installFailure'
 import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet, type Unusable } from './runtimes'
 
@@ -349,7 +350,12 @@ export class Components {
     if (this.#elsewhere !== undefined) return Promise.reject(new KernelError('unavailable', this.#elsewhere))
     const e = this.#entryOf(id)
     const { runtime, status: s } = e
-    if (s.job) return s.job.done
+    const status = () => `${id} ${Math.floor((s.job?.fraction ?? 1) * 100)}%`
+    if (s.job) {
+      followInstall(s.job.done, status)
+      return s.job.done
+    }
+    workUnderWay.getStore()?.signal.throwIfAborted()
     const abort = new AbortController()
     let shown = 0
     const job: NonNullable<Status['job']> = { abort, fraction: 0, done: Promise.resolve() }
@@ -383,6 +389,7 @@ export class Components {
         this.#emit()
       })
     s.job = job
+    followInstall(job.done, status, () => abort.abort())
     delete s.problem
     this.#emit()
     return job.done

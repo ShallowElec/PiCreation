@@ -27,10 +27,11 @@ import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type P
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
+import { workUnderWay } from './downloadWork'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { plain } from './plain'
-import { pluginApi, type Payer, type PluginApiServices, type PluginCaller, type ProjectPluginApi } from './pluginApi'
+import { commandAgent, pluginApi, type Payer, type PluginApiServices, type PluginCaller, type ProjectPluginApi } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
@@ -60,6 +61,7 @@ import type {
   Plugins,
 } from './shared/api'
 import { contributionId } from './shared/appContributions'
+import type { Principal } from './shared/auth'
 import { APP } from './shared/nodeTypes'
 import type { PersonPlugin } from './shared/calls/worker'
 import type { NetSettings } from './shared/models'
@@ -998,11 +1000,16 @@ export class PluginManager {
   }
 
   /**
-   * Runs a plugin's command in the plugin's process; what its handler changes in the document is the plugin's doing
-   * (pluginApi.ts), what it spends `payer` pays for, and what it asks goes to the person `account`. A plugin that is off
-   * runs nothing, and one with no handler for it cannot run it.
+   * A page's command edits as the plugin; an agent's edits in its own turn. In either case `payer` pays for what
+   * the plugin spends and its questions go to the person `account`.
    */
-  async runCommand(entry: Contribution<'commands'>, args: unknown, payer: Payer | undefined, account: string): Promise<unknown> {
+  async runCommand(
+    entry: Contribution<'commands'>,
+    args: unknown,
+    payer: Payer | undefined,
+    account: string,
+    acting?: Principal['acting'],
+  ): Promise<unknown> {
     const name = this.#found.find((p) => p.manifest.id === entry.plugin)?.manifest.name ?? entry.plugin
     if (!entry.enabled) throw new KernelError('refused', `插件「${name}」已停用`)
     const waking = this.#wake(entry.plugin)
@@ -1010,7 +1017,10 @@ export class PluginManager {
     const host = this.#hosts.get(entry.plugin)
     if (!host) throw new KernelError('unavailable', `插件「${name}」没有在运行`)
     try {
-      return await host.invoke(`command:${entry.id}`, 'run', [args], { ...(payer ? { spend: payer } : {}), account })
+      const signal = acting && workUnderWay.getStore()?.signal
+      const options = { ...(payer && { spend: payer }), account, ...(signal && { signal }) }
+      const run = () => host.invoke(`command:${entry.id}`, 'run', [args], options)
+      return await (acting ? commandAgent.run(acting, run) : run())
     } catch (error) {
       if (error instanceof NoTarget) throw new KernelError('unavailable', `插件「${name}」没有处理「${entry.data.title}」的代码`)
       throw error

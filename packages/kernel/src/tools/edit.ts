@@ -1,10 +1,10 @@
 /**
  * The tools agents change the canvas with: add pictures, change their recipes, lines and edit steps, arrange, like and
  * delete them, and show them on a page. Each writes through the session's bus as the caller, in its turn, so the bus
- * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against the
- * revisions at which the caller last read what it relies on, so it never writes over an edit it has not seen.
+ * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against what the
+ * caller last read of what it relies on, so it never writes over an edit it has not seen.
  */
-import { equal, type EdgeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
+import { equal, type Change, type EdgeRecord, type NodeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
@@ -25,12 +25,14 @@ import {
   promptOf,
   promptSource,
   readImage,
+  recipeSchema,
   replacedLine,
   roles,
   sameShot,
   shotPrompt,
   sockets,
   storedTextMode,
+  takes,
   textModeOf,
   videoOf,
   withLayout,
@@ -38,11 +40,13 @@ import {
   type Offering,
   type Recipe,
   type Role,
+  roleName,
   type Socket,
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { mediaKinds } from '../shared/media'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
+import { worded } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { cardSettings, withoutSetting } from '../shared/shotPlaces'
 import { shotRecipe } from '../shared/shotRecipe'
@@ -63,10 +67,15 @@ import {
   type TextParams,
 } from '../shared/text'
 import { frameAroundCards, tidyMoves } from '../shared/tidy'
+import { othersPictures } from '../othersPictures'
 import type { Views } from '../views'
+import { billing, takesFrom, type Act } from './acts'
+import { asked, type Words } from './asked'
 import { handle } from './handles'
+import { sendView } from './pageActions'
 import { JOINED, nodeHandle, shotNames } from './read'
-import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
+import { overwrites, type Overwrites } from './fresh'
+import type { ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
   views: Pick<Views, 'of' | 'active' | 'command'>
@@ -89,6 +98,27 @@ export interface EditToolsOptions {
   newId(): string
   /** The edit steps of the plugins turned on. */
   steps(): Contribution<'editSteps'>[]
+}
+
+const MEDIA_WORDS = { image: '图片', video: '视频', audio: '音频' }
+
+/** The names of the models and backends of `offering`, by their ids. */
+const offeringWords = (offering: Offering): Words => {
+  const backends = 'backends' in offering ? offering.backends : []
+  const named = backends.flatMap((b) => ('name' in b && typeof b.name === 'string' ? [{ id: b.id, name: b.name }] : []))
+  const names = new Map([...offering.models, ...named].map(({ id, name }) => [id, name]))
+  return (text) => names.get(text)
+}
+
+/** The names of the `kinds` of edit steps and of their settings, by their ids. */
+export function stepWords(kinds: readonly Contribution<'editSteps'>[]): Words {
+  const names = new Map(
+    kinds.flatMap((kind) => [
+      ...Object.entries(kind.data.settings).flatMap(([key, field]) => ('title' in field ? [[key, field.title] as const] : [])),
+      ...[kind.id, kindOf(kind)].map((id) => [id, kind.data.name] as const),
+    ]),
+  )
+  return (text) => names.get(text)
 }
 
 const picture = handle('p')
@@ -166,53 +196,93 @@ function fitted(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Reci
 }
 
 /** `recipe` with `patch`, fitted only when what it is fitted to changes, as the recipe bar does: new words keep every LoRA. */
-const changedRecipe = (recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe =>
-  [patch.model, patch.output, patch.width, patch.height].some((v) => v !== undefined)
-    ? fitted(recipe, patch, catalog)
-    : { ...recipe, ...patch }
+function changedRecipe(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
+  if ([patch.model, patch.output, patch.width, patch.height].some((v) => v !== undefined)) return fitted(recipe, patch, catalog)
+  const next = { ...recipe, ...patch }
+  if (patch.duration !== undefined) {
+    // Picking a length in the bar changes only that field, even if the catalog no longer offers some of the rest.
+    const fit = fitChange(recipe, patch, catalog)
+    if (fit.model === recipe.model) next.duration = fit.duration
+  }
+  return next
+}
 
 /** The fields of `fields` that were given; a seed of null is one, for a new seed every run. */
 const given = <T extends object>(fields: T): Partial<T> =>
   Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<T>
 
-const describe = (r: Recipe) =>
-  [r.model, `${r.width}×${r.height}`, ...(r.output === 'video' ? [`${r.duration} s`] : []), `${r.count} per run`].join(', ')
+/** Node `id` as it is given `params`. */
+function paramsSet(ctx: ToolContext, id: string, params: Record<string, unknown>): Change {
+  const before = ctx.session.bus.document.nodes[id]
+  if (!before) throw new KernelError('not-found', `${id} is not on the canvas.`)
+  return { table: 'nodes', id, before, after: { ...before, params: { ...before.params, ...params } } }
+}
+
+const describe = (r: Recipe, offering: Offering) => {
+  const length = r.output === 'video' && offering.models.some((m) => m.id === r.model) && takes(offering, r).duration
+  return [r.model, `${r.width}×${r.height}`, ...(length ? [`${r.duration} s`] : []), `${r.count} per run`].join(', ')
+}
 
 /** Where the models of the pictures run from now on, kept for each model as the person's 运行于 is. */
-const runsOnField = z
-  .string()
-  .min(1)
-  .optional()
-  .describe(
-    'A backend id from find_models to run the model on. A model several backends offer runs nowhere until one is chosen; the choice is kept for that model, for the person too.',
-  )
+const runsOnField = asked(
+  '运行于',
+  z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'A backend id from find_models to run the model on. A model several backends offer runs nowhere until one is chosen; the choice is kept for that model, for the person too.',
+    ),
+  { named: true },
+)
 
-/** `backend` offers `model`, or the call is refused before anything is written. */
-function offers(catalog: Offering, model: string, backend: string): void {
-  if (!catalog.models.some((m) => m.id === model && m.backend === backend))
+/** As in the page's catalog, look up a model on its chosen backend first, before the choice is saved. */
+function onBackend(catalog: Offering, backend: string | undefined): Offering {
+  if (!backend) return catalog
+  const selected = { ...catalog }
+  selected.models = catalog.models.toSorted((a, b) => Number(b.backend === backend) - Number(a.backend === backend))
+  return selected
+}
+
+function checkSelection(catalog: Offering, recipe: Recipe, backend: string | undefined, duration: number | undefined): void {
+  const { model } = recipe
+  if (backend && !catalog.models.some((m) => m.id === model && m.backend === backend))
     throw new KernelError('invalid', `Backend ${backend} does not offer ${model}. Call find_models for where it runs.`)
+  if (duration !== undefined && !takes(catalog, recipe).duration)
+    throw new KernelError('invalid', `Model ${model} does not take a duration. Omit duration or choose another model with find_models.`)
 }
 
 /** The fields of a recipe a tool may set as they are; the description has its own patch. */
 const recipeFields = {
-  negative: z.string().optional().describe('What must not appear.'),
-  model: z.string().optional().describe('A model id from find_models.'),
-  output: z.enum(mediaKinds).optional().describe('What a run makes.'),
-  width: z.int().optional(),
-  height: z.int().optional(),
-  count: z.int().optional().describe('Pictures per run, 1–4.'),
-  seed: z.int().nullable().optional().describe('null draws a new seed for every run.'),
+  negative: asked('反向提示词', z.string().optional().describe('What must not appear.')),
+  model: asked('模型', z.string().optional().describe('A model id from find_models.'), { named: true }),
+  output: asked('类型', z.enum(mediaKinds).optional().describe('What a run makes.'), { words: MEDIA_WORDS }),
+  width: asked('宽度', z.int().optional()),
+  height: asked('高度', z.int().optional()),
+  duration: asked(
+    '时长（秒）',
+    recipeSchema.shape.duration
+      .unwrap()
+      .optional()
+      .describe('Video length in seconds, fitted to the nearest duration in find_models. Overrides the storyboard shot’s default.'),
+  ),
+  count: asked('数量', z.int().optional().describe('Pictures per run, 1–4.')),
+  seed: asked('种子', z.int().nullable().optional().describe('null draws a new seed for every run.'), { words: { null: '每次随机' } }),
 }
 
 const ROLES =
   'reference: a picture to take style or content from; init: the picture to redraw; control: a picture whose layout to follow, by the depth read from it; first, last: the frames a video starts and ends on.'
-const lineRoles = z.enum(roles).describe(ROLES)
-const layoutField = z
-  .enum(['picture', 'map'])
-  .optional()
-  .describe(
-    "What a control line's picture is: a picture, such as a photo, whose depth is read first (a new line's way), or the depth map already.",
-  )
+const lineRoles = asked('用作', z.enum(roles).describe(ROLES), { words: roleName })
+const layoutField = asked(
+  '输入图片',
+  z
+    .enum(['picture', 'map'])
+    .optional()
+    .describe(
+      "What a control line's picture is: a picture, such as a photo, whose depth is read first (a new line's way), or the depth map already.",
+    ),
+  { words: { picture: '普通图片', map: '深度图' } },
+)
 /** Why a line of another role is refused with a `layout`. */
 const NO_LAYOUT = 'only control lines have a layout.'
 
@@ -220,47 +290,58 @@ const createInput = z.object({
   pictures: z
     .array(
       z.object({
-        prompt: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "What the picture shows. Left out, a variant keeps its original's, and a video that starts on a storyboard shot's picture follows the shot's words.",
-          ),
-        name: z
-          .string()
-          .optional()
-          .describe(
-            'Left out, a variant is named after its original and a video after the picture it starts on, all else after the prompt.',
-          ),
-        variantOf: picture
-          .optional()
-          .describe(
-            'Makes it another version of this picture, for the same storyboard shot. The prompt, recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
-          ),
+        prompt: asked(
+          '提示词',
+          z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              "What the picture shows. Left out, a variant keeps its original's, and a video that starts on a storyboard shot's picture follows the shot's words.",
+            ),
+        ),
+        name: asked(
+          '名称',
+          z
+            .string()
+            .optional()
+            .describe(
+              'Left out, a variant is named after its original and a video after the picture it starts on, all else after the prompt.',
+            ),
+        ),
+        variantOf: asked(
+          '变体，来自',
+          picture
+            .optional()
+            .describe(
+              'Makes it another version of this picture, for the same storyboard shot. The prompt, recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
+            ),
+        ),
         ...recipeFields,
         runsOn: runsOnField,
         inputs: z
-          .array(z.object({ from: picture, role: lineRoles, layout: layoutField }))
+          .array(z.object({ from: asked('输入', picture), role: lineRoles, layout: layoutField }))
           .optional()
           .describe(
             'Pictures that feed it, by line role. Of two in a role that takes one line (init, control, first, last), the later is kept. [] for none in a variant.',
           ),
       }),
     )
-    .min(1)
-    .max(8),
-  beside: pictures.optional().describe('Place the new pictures beside these; left out, in the middle of the page’s view.'),
+    .min(1),
+  beside: asked(
+    '放在旁边',
+    pictures.optional().describe('Place the new pictures beside these; left out, in the middle of the page’s view.'),
+  ),
 })
 
 const promptPatch = z.union([
-  z.object({ set: z.string() }),
-  z.object({ append: z.string() }),
-  z.object({ replace: z.object({ find: z.string().min(1), with: z.string() }) }),
+  z.object({ set: asked('提示词', z.string()) }),
+  z.object({ append: asked('提示词末尾加上', z.string()) }),
+  z.object({ replace: z.object({ find: asked('提示词里的', z.string().min(1)), with: asked('换成', z.string()) }) }),
 ])
 
 const editInput = z.object({
-  items: pictures,
+  items: asked('', pictures),
   prompt: promptPatch
     .optional()
     .describe(
@@ -268,17 +349,21 @@ const editInput = z.object({
     ),
   ...recipeFields,
   runsOn: runsOnField,
-  strength: z.number().optional().describe('How far a redraw may move from its init picture, 0–1.'),
+  strength: asked('重绘幅度', z.number().optional().describe('How far a redraw may move from its init picture, 0–1.')),
   fields: z
     .record(z.string(), z.json())
     .optional()
     .describe("Values for the fields of the picture's model's own, by id, as inspect_item lists them; a field left out keeps its value."),
-  settings: z
-    .union([z.literal('shot'), z.strictObject({ takeOff: z.array(z.string().min(1)).min(1) })])
-    .optional()
-    .describe(
-      'The people, places and the like that go along by the storyboard, as inspect_item lists them: takeOff leaves those of these names out of this picture alone, and "shot" follows its shot again.',
-    ),
+  settings: asked(
+    '带上的设定',
+    z
+      .union([z.literal('shot'), z.strictObject({ takeOff: asked('去掉的设定', z.array(z.string().min(1)).min(1)) })])
+      .optional()
+      .describe(
+        'The people, places and the like that go along by the storyboard, as inspect_item lists them: takeOff leaves those of these names out of this picture alone, and "shot" follows its shot again.',
+      ),
+    { words: { shot: '跟随镜头' } },
+  ),
 })
 
 type CastArgs = Pick<ImageParams, 'cast' | 'castOut'>
@@ -288,23 +373,31 @@ const connectInput = z.object({
     .array(
       z.union([
         z.object({
-          from: z.union([picture, text]),
-          to: picture,
-          role: z
-            .enum(sockets)
-            .describe(
-              `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
-            ),
-          strength: z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.'),
+          from: asked('从', z.union([picture, text])),
+          to: asked('连到', picture),
+          role: asked(
+            '用作',
+            z
+              .enum(sockets)
+              .describe(
+                `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
+              ),
+            { words: { ...roleName, prompt: '提示词' } },
+          ),
+          strength: asked('强度', z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.')),
           layout: layoutField,
-          join: z
-            .enum(TEXT_MODES)
-            .optional()
-            .describe(
-              "For a prompt line: the text's words go after the picture's own prompt (a new line's way), before it, or replace it. Where the text says {prompt}, the picture's own prompt goes there, whichever the join.",
-            ),
+          join: asked(
+            '和原提示词',
+            z
+              .enum(TEXT_MODES)
+              .optional()
+              .describe(
+                "For a prompt line: the text's words go after the picture's own prompt (a new line's way), before it, or replace it. Where the text says {prompt}, the picture's own prompt goes there, whichever the join.",
+              ),
+            { words: { after: '加在后面', before: '加在前面', replace: '替换' } },
+          ),
         }),
-        z.object({ from: z.union([picture, text]), to: picture, disconnect: z.literal(true) }),
+        z.object({ from: asked('从', z.union([picture, text])), to: asked('连到', picture), disconnect: asked('断开', z.literal(true)) }),
       ]),
     )
     .min(1),
@@ -315,40 +408,52 @@ const textsInput = z.object({
     .array(
       z.union([
         z.object({
-          create: z.string().describe('The words of a new text.'),
-          name: z.string().min(1).optional().describe('Left out, 提示词片段 and a number.'),
-          feeds: pictures
-            .optional()
-            .describe(
-              "Pictures whose prompt takes its words after their own from now on, by a line into their prompt port; a picture another text feeds takes this one in that one's place.",
-            ),
+          create: asked('新的提示词片段', z.string().describe('The words of a new text.')),
+          name: asked('名称', z.string().min(1).optional().describe('Left out, 提示词片段 and a number.')),
+          feeds: asked(
+            '连到',
+            pictures
+              .optional()
+              .describe(
+                "Pictures whose prompt takes its words after their own from now on, by a line into their prompt port; a picture another text feeds takes this one in that one's place.",
+              ),
+          ),
         }),
         z.object({
-          item: text,
-          text: z.string().optional().describe('Its new words, which join the prompt of every picture it feeds.'),
-          name: z.string().min(1).optional(),
+          item: asked('提示词片段', text),
+          text: asked('内容', z.string().optional().describe('Its new words, which join the prompt of every picture it feeds.')),
+          name: asked('名称', z.string().min(1).optional()),
         }),
       ]),
     )
-    .min(1)
-    .max(8),
+    .min(1),
 })
 
 const ALIGNMENTS = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const satisfies readonly Alignment[]
 
 const arrangeInput = z.object({
-  items: z.array(pictureOrFrame).min(1).describe('Pictures; a frame only to tidy or rename it.'),
-  tidy: z
-    .literal(true)
+  items: asked('', z.array(pictureOrFrame).min(1).describe('Pictures; a frame only to tidy or rename it.')),
+  tidy: asked(
+    '整理',
+    z
+      .literal(true)
+      .optional()
+      .describe(
+        'Lays the items out again without overlaps, as tidying on the canvas does: pictures joined by lines left to right along them, the rest in rows in reading order. A frame among them moves with what is in it; one frame alone has what is in it tidied.',
+      ),
+  ),
+  move: z
+    .object({ x: asked('移到横向', z.number()), y: asked('移到纵向', z.number()) })
     .optional()
-    .describe(
-      'Lays the items out again without overlaps, as tidying on the canvas does: pictures joined by lines left to right along them, the rest in rows in reading order. A frame among them moves with what is in it; one frame alone has what is in it tidied.',
-    ),
-  move: z.object({ x: z.number(), y: z.number() }).optional().describe('Moves the items together so the box around them starts here.'),
-  align: z.enum(ALIGNMENTS).optional(),
-  distribute: z.enum(['horizontal', 'vertical']).optional().describe('Equal gaps between three or more items.'),
-  frame: z.string().min(1).optional().describe('Groups the items into a new frame of this name.'),
-  rename: z.string().min(1).optional().describe('Renames the one item.'),
+    .describe('Moves the items together so the box around them starts here.'),
+  align: asked('对齐', z.enum(ALIGNMENTS).optional(), {
+    words: { left: '左', center: '水平居中', right: '右', top: '上', middle: '垂直居中', bottom: '下' },
+  }),
+  distribute: asked('等距', z.enum(['horizontal', 'vertical']).optional().describe('Equal gaps between three or more items.'), {
+    words: { horizontal: '水平', vertical: '垂直' },
+  }),
+  frame: asked('放进新画框', z.string().min(1).optional().describe('Groups the items into a new frame of this name.')),
+  rename: asked('改名为', z.string().min(1).optional().describe('Renames the one item.')),
 })
 
 const settings = z
@@ -358,24 +463,28 @@ const settings = z
   )
 
 const stepsInput = z.object({
-  item: picture,
+  item: asked('', picture),
   ops: z
     .array(
       z.union([
         z.object({
-          add: z
-            .string()
-            .min(1)
-            .describe('The kind of step: <plugin>:<step>, or the step alone when one plugin offers it, such as upscale or inpaint.'),
+          add: asked(
+            '添加步骤',
+            z
+              .string()
+              .min(1)
+              .describe('The kind of step: <plugin>:<step>, or the step alone when one plugin offers it, such as upscale or inpaint.'),
+            { named: true },
+          ),
           settings: settings.optional(),
-          at: z.int().min(1).optional().describe('Position, from 1; left out, last.'),
+          at: asked('位置', z.int().min(1).optional().describe('Position, from 1; left out, last.')),
         }),
         z.object({
-          change: z.int().min(1).describe('The step’s position, from 1.'),
+          change: asked('修改第几步', z.int().min(1).describe('The step’s position, from 1.')),
           settings: settings.optional(),
-          on: z.boolean().optional(),
+          on: asked('启用', z.boolean().optional()),
         }),
-        z.object({ remove: z.int().min(1).describe('The step’s position, from 1.') }),
+        z.object({ remove: asked('移除第几步', z.int().min(1).describe('The step’s position, from 1.')) }),
       ]),
     )
     .min(1)
@@ -422,36 +531,71 @@ export function changedStep(
   return { ...step, settings: parsed.data as Step['settings'] }
 }
 
+/** Where a card is and how large; one that is no picture or frame is as large as its words make it. */
+function boxOf(node: NodeRecord): unknown {
+  const p = readImage(node)
+  if (p) return nodeRect(node, p)
+  const frame = readFrame(node)
+  return frame ? { ...node.position, w: frame.w, h: frame.h } : [node.position, node.params]
+}
+
+/** What a tool says of a write that did not happen, with what the model is told of it beside the person's words. */
+const told = ({ message, detail }: KernelError): string => (detail === undefined ? message : `${message}: ${detail}`)
+
 /**
  * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
  * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
- * when one of them, or a record it changes, was written after the caller last read those pictures; `lines` narrows the
- * latter to the pictures the lines it changes arrive at, where a picture's inputs are read, for a write that changes
- * only lines. They are then read as of this write, so the caller's next change to them or their lines goes through.
+ * when it changes a field of one of them that someone wrote after the caller last read it (`overwrites`), or when one it
+ * relies on but leaves alone, or takes away, is not as the caller read it. Another record it changes, as a line or what a
+ * frame carries along, is refused when it was written after that; `lines` narrows this to the pictures the lines it
+ * changes arrive at, where a picture's inputs are read, for a write that changes only lines. A write that only places
+ * cards (`places`) relies on nothing of them but where they are and how large.
  */
 export function write(
   ctx: ToolContext,
   command: string,
   args: unknown,
   read: string[],
-  { grant, lines = read }: { grant?: string; lines?: string[] } = {},
+  { grant, lines = read, places = false }: { grant?: string; lines?: string[]; places?: boolean } = {},
 ): unknown {
   const { bus } = ctx.session
-  // The bus checks only the records a command changes; a picture the write relies on but leaves alone, such as an
-  // end of a new line, is checked here, so the caller is never taken to have read an edit it has not seen.
-  if (read.some((id) => bus.writtenAt('nodes', id) > ctx.handles.readAt([id]))) throw new KernelError('conflict', STALE)
+  const { handles } = ctx
+  let own: readonly Change[] = []
+  let over: Overwrites | undefined
+  const unseen = (changes: readonly Change[]): string | null => {
+    own = changes
+    const changed = new Map(changes.flatMap((c) => (c.table === 'nodes' && c.before && c.after ? [[c.id, c]] : [])))
+    const whole = read.filter((id) => !changed.has(id) || !handles.seen(id))
+    const knows = (id: string) => {
+      const [seen, now] = [handles.seen(id), bus.document.nodes[id]]
+      return (places && !!seen && !!now && equal(boxOf(seen), boxOf(now))) || handles.knows(id, now, bus.writtenAt('nodes', id))
+    }
+    if (whole.some((id) => !knows(id))) return STALE
+    const others = lines.length ? changes.filter(({ table, id }) => table === 'edges' || !read.includes(id)) : []
+    const at = handles.readAt(lines)
+    // A line the caller drew or changed itself since is as it left it.
+    const isStale = ({ table, id }: Change) => bus.writtenAt(table, id) > Math.max(at, handles.readAt([id]))
+    if (others.some((c) => isStale(c) && !(places && c.table === 'nodes' && handles.seen(c.id) && knows(c.id)))) return STALE
+    const cards = [...new Set(read)].flatMap((id) => changed.get(id) ?? [])
+    over = overwrites(bus, ctx.actor, handles, cards, (id) => handleOf(ctx, id))
+    return over?.error.message ?? null
+  }
   const outcome = bus.execute({
     command,
     args,
     actor: ctx.actor,
     ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
     ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
-    ...(lines.length ? { baseRev: ctx.handles.readAt(lines) } : {}),
+    unseen,
     ...ctx.session.stepAccount(ctx.account),
     ...(grant === undefined ? {} : { grant }),
   })
-  if (!outcome.ok) throw refusal(outcome)
-  ctx.handles.saw(read, outcome.rev)
+  if (!outcome.ok) {
+    if (outcome.code !== 'stale' || !over) throw refusal(outcome)
+    over.tell()
+    throw over.error
+  }
+  handles.wrote(own, outcome.rev)
   return outcome.result
 }
 
@@ -481,19 +625,35 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   }
   /**
    * Runs `ops` one after another, each saying what it did. One that fails stops the rest and the result says what was
-   * done before it, which stays done.
+   * done before it, which stays done. Where the ops have nothing to do with each other (`apart`), one that someone's change
+   * stands in the way of does not, so the model hears of all of those at once.
    */
-  function each<T>(ops: T[], op: (item: T) => string): ToolResult {
+  function each<T>(ops: T[], op: (item: T) => string, { apart = false } = {}): ToolResult {
     const done: string[] = []
+    const refused: KernelError[] = []
     for (const item of ops) {
       try {
         done.push(op(item))
       } catch (error) {
-        if (!(error instanceof KernelError) || !done.length) throw error
-        return { text: `${done.join('\n')}\nThen stopped: ${error.message} The rest was not done.`, isError: true }
+        if (!(error instanceof KernelError)) throw error
+        if (apart && error.code === 'conflict') refused.push(error)
+        else if (!done.length && !refused.length) throw error
+        else
+          return {
+            text: `${[...done, ...refused.map(told)].join('\n')}\nThen stopped: ${told(error)} The rest was not done.`,
+            isError: true,
+          }
       }
     }
-    return { text: done.join('\n') }
+    const [first] = refused
+    if (first && !done.length)
+      throw new KernelError(first.code, first.message, {
+        detail: refused
+          .map((e) => worded(e))
+          .map(({ message, detail }) => detail ?? message)
+          .join('\n'),
+      })
+    return { text: [...done, ...refused.map(told)].join('\n'), ...(first ? { isError: true } : {}) }
   }
 
   /**
@@ -511,28 +671,43 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: createInput,
     source: 'builtin',
+    does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
+    words: (ctx) => offeringWords(catalog(personOf(ctx))),
     targets: ({ beside }) => beside ?? [],
-    confirm: ({ pictures: wanted }) => billedPlaces(wanted.map((p) => p.runsOn)),
+    acts: ({ pictures: wanted }) => [{ does: 'canvas.paste' }, ...movesTo(wanted.map((p) => p.runsOn))],
     async run({ pictures: wanted, beside }, ctx) {
-      const offering = catalog(personOf(ctx))
+      const available = catalog(personOf(ctx))
       const placed = new Map<string, string>()
-      const recipes = wanted.map(({ prompt, inputs: _inputs, name: _name, runsOn, variantOf, ...fields }) => {
+      const recipeFor = (picture: (typeof wanted)[number], offering: Offering) => {
+        const { prompt, inputs: _inputs, name: _name, runsOn, variantOf, ...fields } = picture
         // As 变体 has it, a new seed every run; a picture brought in has no recipe to start from.
         const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
         const recipe = original
           ? changedRecipe({ ...original, ...(prompt !== undefined && { prompt }), seed: null }, given(fields), offering)
           : fitted(newRecipe(prompt ?? '', personOf(ctx)), given(fields), offering)
-        if (runsOn) {
-          offers(offering, recipe.model, runsOn)
-          placed.set(recipe.model, runsOn)
-        }
+        checkSelection(offering, recipe, runsOn, fields.duration)
         return recipe
+      }
+      // A backend choice belongs to the model, including cards earlier in the batch that left it out.
+      const explicit = new Map<number, Recipe>()
+      wanted.forEach((picture, i) => {
+        const { runsOn } = picture
+        if (!runsOn) return
+        const recipe = recipeFor(picture, onBackend(available, runsOn))
+        const other = placed.get(recipe.model)
+        if (other && other !== runsOn)
+          throw new KernelError('invalid', `Nothing added: choose one runsOn for ${recipe.model}, not both ${other} and ${runsOn}.`)
+        placed.set(recipe.model, runsOn)
+        explicit.set(i, recipe)
       })
+      const offering = { ...available }
+      if (placed.size) offering.models = available.models.filter((m) => !placed.has(m.id) || placed.get(m.id) === m.backend)
+      const recipes = wanted.map((picture, i) => explicit.get(i) ?? recipeFor(picture, offering))
       const models = [...new Set(recipes.map((r) => r.model))]
       const kept = new Map(await Promise.all(models.map(async (m) => [m, await options.keptSource(m, personOf(ctx))] as const)))
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
-      const made = wanted.map(({ prompt, name, variantOf, inputs: chosen, width, height }, i) => {
+      const made = wanted.map(({ prompt, name, variantOf, inputs: chosen, width, height, duration }, i) => {
         const inputs: { from: string; role: Role; layout?: 'picture' | 'map' | undefined }[] =
           chosen ?? (variantOf === undefined ? [] : inputEdges(doc, variantOf).map(({ edge, role }) => ({ from: edge.from.node, role })))
         if (inputs.some((l) => l.layout && l.role !== 'control')) throw new KernelError('invalid', `Nothing added: ${NO_LAYOUT}`)
@@ -545,7 +720,14 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const shows = videoOf(doc, output, inputs)
         const fresh = variantOf === undefined ? shotRecipe(doc, shows.shotId, asked, offering) : asked
         const sized = width !== undefined || height !== undefined
-        const recipe = carrying({ ...fresh, ...(sized && { width: asked.width, height: asked.height }) }, kept.get(asked.model))
+        const recipe = carrying(
+          {
+            ...fresh,
+            ...(sized && { width: asked.width, height: asked.height }),
+            ...(duration !== undefined && { duration: asked.duration }),
+          },
+          kept.get(asked.model),
+        )
         const params: ImageParams = {
           name: nameFromPrompt(prompt ?? ''),
           recipe: layout ? withLayout(recipe, layout) : recipe,
@@ -620,7 +802,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const sources = [...new Set([...edges.map((e) => e.from), ...wanted.flatMap((p) => p.variantOf ?? [])])]
       // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card.
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges, use }, sources, { lines: [] }) as { ids: string[] }
-      ctx.handles.saw(ids, ctx.session.bus.rev)
+      ctx.handles.saw(ids, ctx.session.bus)
       const shots = shotNames(doc)
       const added = ids.map((id, i) => {
         const { inUse, params } = made[i]!
@@ -628,7 +810,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const shot = shots.get(shotId ?? '')
         const follows = promptOf(ctx.session.bus.document, id).follows ? ', whose words it follows' : ''
         const shown = inUse ? ', which shows it from now on' : ''
-        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}${follows}${shown}` : ''} (${describe(recipe!)})`
+        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}${follows}${shown}` : ''} (${describe(recipe!, offering)})`
       })
       const instead = replaced.map(
         ({ picture, from, line }) =>
@@ -671,35 +853,66 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'edit_recipes',
     title: '修改参数',
     description:
-      "Changes fields of the recipes of pictures, keeping the rest. A new model, output or size is fitted to what the model can do, as the recipe bar does. The words a text on the canvas joins to a picture's prompt, or puts in its place, are changed by edit_texts, not here. Pictures are not made again until generate.",
+      "Changes fields of the recipes of pictures, keeping the rest. A new model, output, size or duration is fitted to what the model can do, as the recipe bar does. The words a text on the canvas joins to a picture's prompt, or puts in its place, are changed by edit_texts, not here. Pictures are not made again until generate.",
     effect: 'edit',
     input: editInput,
     source: 'builtin',
+    does: ['image.setRecipe', 'image.setRecipes', 'image.setCast', 'image.takeSettingOff', 'runOn'],
+    words: (ctx) => offeringWords(catalog(personOf(ctx))),
     targets: ({ items }) => items,
-    confirm: ({ runsOn }) => billedPlaces([runsOn]),
-    async run({ items, prompt, runsOn, fields: own, settings, ...fields }, ctx) {
-      const offering = catalog(personOf(ctx))
+    acts: ({ runsOn }) => [{ does: 'image.setRecipes' }, ...movesTo([runsOn])],
+    async would(args, ctx) {
+      const { items, runsOn, fields, settings } = args
+      const next = await nextRecipes(args, ctx)
+      const { nodes } = ctx.session.bus.document
+      return {
+        changes: items.map((id): Change => {
+          const before = nodes[id]!
+          return { table: 'nodes', id, before, after: { ...before, params: { ...before.params, recipe: next(id).recipe } } }
+        }),
+        rest: given({ runsOn, fields, settings }),
+      }
+    },
+    async run(args, ctx) {
+      const { items, prompt, runsOn, settings } = args
       const placed = new Map<string, string>()
-      const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
-      const result = each(items, (id) => {
-        const p = pictureOf(ctx, id)
-        if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
-        const fit = changedRecipe(p.recipe, { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }, offering)
-        const fielded = own ? withFields(fit, own, offering) : fit
-        const next = carrying(fielded, kept)
-        if (runsOn) {
-          offers(offering, next.model, runsOn)
-          placed.set(next.model, runsOn)
-        }
-        const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
-        const cast = settings && castFor(ctx, id, p, settings)
-        if (!Object.keys(changed).length && !cast) return `${handleOf(ctx, id)}: already so.`
-        write(ctx, 'image.setRecipe', { id, recipe: changed, ...(cast && { cast }) }, [id])
-        const said = `${handleOf(ctx, id)}: set ${[...Object.keys(changed), ...(cast ? ['settings'] : [])].join(', ')} (${describe(next)}).`
-        return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt)
-      })
+      const nextOf = await nextRecipes(args, ctx)
+      const result = each(
+        items,
+        (id) => {
+          const { recipe: next, offering } = nextOf(id)
+          const p = pictureOf(ctx, id)
+          if (runsOn) placed.set(next.model, runsOn)
+          const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
+          const cast = settings && castFor(ctx, id, p, settings)
+          if (!Object.keys(changed).length && !cast)
+            return `${handleOf(ctx, id)}: already ${args.duration === undefined ? 'so' : `at ${next.duration} s`}.`
+          write(ctx, 'image.setRecipe', { id, recipe: changed, ...(cast && { cast }) }, [id])
+          const keys = [...Object.keys(changed), ...(cast ? ['settings'] : [])]
+          const said = `${handleOf(ctx, id)}: set ${keys.join(', ')} (${describe(next, offering)}).`
+          return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt)
+        },
+        { apart: true },
+      )
       return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
     },
+  }
+
+  /** What the recipe of each picture is once `edit_recipes` changed it, or why it cannot. */
+  async function nextRecipes(
+    { prompt, fields: own, ...args }: z.infer<typeof editInput>,
+    ctx: ToolContext,
+  ): Promise<(id: string) => { recipe: Recipe; offering: Offering }> {
+    const { items: _items, runsOn, settings: _settings, ...fields } = args
+    const offering = onBackend(catalog(personOf(ctx)), runsOn)
+    const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
+    return (id) => {
+      const { recipe } = pictureOf(ctx, id)
+      if (!recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
+      const fit = changedRecipe(recipe, { ...given(fields), prompt: patched(ctx, id, recipe.prompt, prompt) }, offering)
+      checkSelection(offering, fit, runsOn, fields.duration)
+      return { recipe: carrying(own ? withFields(fit, own, offering) : fit, kept), offering }
+    }
   }
 
   /** What is picture `id`'s own of its settings once `asked` is done to them. */
@@ -741,14 +954,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     )
   }
 
-  /**
-   * The question before a model is sent to run on a machine billed by the time, which costs money for as long as it
-   * runs: only the person sends runs there unasked.
-   */
-  function billedPlaces(places: (string | undefined)[]): Confirm | undefined {
-    const names = [...new Set(places.flatMap((place) => (place === undefined ? [] : (options.billed(place) ?? []))))]
-    return names.length ? { title: `改到按时计费的「${names.join('」「')}」上运行`, accept: '允许', danger: true } : undefined
-  }
+  /** The models sent to run in `places`: on a machine billed by the time that costs money for as long as it runs. */
+  const movesTo = (places: (string | undefined)[]): Act[] =>
+    [...new Set(places)].flatMap((place) => (place === undefined ? [] : [{ does: 'runOn', known: [billing(options.billed(place))] }]))
 
   /** Keeps where each model of `placed` runs, and says so. */
   async function runOn(placed: Map<string, string>, account: string): Promise<string> {
@@ -796,6 +1004,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: connectInput,
     source: 'builtin',
+    does: ['edge.connect', 'edge.connectText', 'edge.connectLayout', 'edge.rewire', 'edge.disconnect'],
     targets: ({ links }) => [...new Set(links.map((l) => l.to))],
     async run({ links }, ctx) {
       // Checked before anything is written: a refused strength must not leave a line behind that the model hears failed.
@@ -861,7 +1070,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         } catch (error) {
           // The line is in place by now, which the model must hear even when this is the call's first link.
           if (!(error instanceof KernelError)) throw error
-          throw new KernelError(error.code, `${fed}, but its strength was not set: ${error.message}`)
+          throw new KernelError(error.code, `${fed}, but its strength was not set: ${told(error)}`)
         }
         return `${fed}, strength ${strength}.`
       })
@@ -893,7 +1102,19 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: textsInput,
     source: 'builtin',
+    does: ['node.create', 'node.setParams'],
     targets: ({ texts }) => texts.flatMap((t) => ('item' in t ? [t.item] : (t.feeds ?? []))),
+    would({ texts }, ctx) {
+      const added = texts.filter((t) => !('item' in t))
+      return {
+        changes: texts.flatMap((t) => {
+          if (!('item' in t)) return []
+          textOf(ctx, t.item)
+          return [paramsSet(ctx, t.item, given({ text: t.text, name: t.name }))]
+        }),
+        rest: added.length ? { texts: added } : {},
+      }
+    },
     async run({ texts }, ctx) {
       return each(texts, (op) => {
         if ('item' in op) {
@@ -929,7 +1150,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         })
         const nodes = [{ key: 'new', type: TEXT, position, params }]
         const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, feeds) as { ids: string[] }
-        ctx.handles.saw(ids, ctx.session.bus.rev)
+        ctx.handles.saw(ids, ctx.session.bus)
         const made = handleOf(ctx, ids[0]!)
         const described = feeds.length ? `, after the prompt of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''
         return `Added ${made} "${params.name}"${described}${replaced.join('')}.`
@@ -945,7 +1166,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: arrangeInput,
     source: 'builtin',
+    does: ['node.move', 'node.create', 'node.setParams'],
     targets: ({ items }) => items,
+    would: ({ rename, ...rest }, ctx) => ({
+      changes: rename === undefined ? [] : [paramsSet(ctx, rest.items[0]!, { name: rename })],
+      rest,
+    }),
     async run({ items, tidy, move, align, distribute, frame, rename }, ctx) {
       if (!tidy && !move && !align && !distribute && !frame && rename === undefined)
         throw new KernelError('invalid', 'Say what to do: tidy, move, align, distribute, frame or rename.')
@@ -963,7 +1189,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           return node && p ? [{ id, rect: nodeRect(node, p) }] : []
         })
       const moveTo = (moves: { id: string; position: { x: number; y: number } }[], what: string) => {
-        if (moves.length) write(ctx, 'node.move', { moves }, items)
+        if (moves.length) write(ctx, 'node.move', { moves }, items, { places: true })
         done.push(what)
       }
       for (const id of items) if (!frames.includes(id)) pictureOf(ctx, id)
@@ -977,12 +1203,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             'Not tidied: it would move pictures into or out of a frame. A frame too small to hold its pictures tidied must be made larger first.',
           )
         // What a frame carries along is read with the frame: no read tool lists it all, and the bus refuses the move
-        // if the person changed any of it since the agent read the items. The agent has now seen where it went.
+        // if the person changed any of it since the agent read the items.
         moveTo(moves, moves.length ? 'tidied' : 'already tidy')
-        ctx.handles.saw(
-          moves.map((m) => m.id),
-          ctx.session.bus.rev,
-        )
       }
       if (move) {
         const box = bounds(rects().map((r) => r.rect))!
@@ -998,8 +1220,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           items.flatMap((id) => ctx.session.bus.document.nodes[id] ?? []),
           frame,
         )!
-        const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items) as { id: string }
-        ctx.handles.saw([id], ctx.session.bus.rev)
+        const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items, { places: true }) as { id: string }
+        ctx.handles.saw([id], ctx.session.bus)
         done.push(`grouped into ${handleOf(ctx, id)} "${frame}"`)
       }
       if (rename !== undefined) {
@@ -1015,8 +1237,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     title: '标记喜欢',
     description: 'Likes or unlikes the result each picture shows now: what comparing, filtering and exporting keep to.',
     effect: 'edit',
-    input: z.object({ items: pictures, liked: z.boolean() }),
+    input: z.object({ items: asked('', pictures), liked: asked('喜欢', z.boolean()) }),
     source: 'builtin',
+    does: ['image.like'],
     targets: ({ items }) => items,
     async run({ items, liked }, ctx) {
       const empty = items.filter((id) => !currentResult(pictureOf(ctx, id)))
@@ -1034,6 +1257,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: stepsInput,
     source: 'builtin',
+    does: ['image.setSteps', 'image.putStep'],
+    words: () => stepWords(offered()),
     targets: ({ item }) => [item],
     async run({ item, ops }, ctx) {
       const steps = stepsOf(pictureOf(ctx, item))
@@ -1069,11 +1294,18 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'delete_items',
     title: '删除',
     description:
-      'Deletes pictures, frames or texts, with the lines into and out of them. The person is asked first unless the plan they approved names them; undo brings them back.',
+      'Deletes pictures, frames or texts, with the lines into and out of them. Undo brings them back. The person may be asked first.',
     effect: 'destructive',
-    input: z.object({ items: z.array(z.union([picture, handle('f'), text])).min(1) }),
+    input: z.object({ items: asked('', z.array(z.union([picture, handle('f'), text])).min(1)) }),
     source: 'builtin',
+    does: ['node.delete'],
     targets: ({ items }) => items,
+    acts({ items }, { session, account }) {
+      const person = session.stepAccount(account).account
+      const theirs =
+        person === undefined ? [] : othersPictures(session.bus.document, { command: 'node.delete', args: { ids: items } }, person)
+      return [{ does: 'node.delete', known: [takesFrom(theirs)] }]
+    },
     async run({ items }, ctx) {
       const named = items.map((id) => handleOf(ctx, id))
       write(ctx, 'node.delete', { ids: items }, items, { grant: ctx.grant('node.delete') })
@@ -1085,17 +1317,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'show',
     title: '展示',
     description:
-      'Glides the camera of the page you act for to the pictures, or with compare, opens them side by side (2–4 pictures). Changes nothing in the project.',
+      'Points the person to pictures, or with compare, to them side by side (2–4 pictures). Opens there only while they follow you; otherwise they get a hint.',
     effect: 'read',
     input: z.object({ items: pictures, compare: z.boolean().default(false) }),
     source: 'builtin',
+    does: ['page.fitSelection', 'page.compare'],
     async run({ items, compare }, ctx) {
       if (compare && (items.length < 2 || items.length > 4)) throw new KernelError('invalid', 'compare takes 2 to 4 pictures.')
-      const client = ctx.client ?? views.active(personOf(ctx))?.client
-      if (client === undefined) throw new KernelError('unavailable', 'No page is open to show them on.')
-      if (!views.command({ client, kind: compare ? 'compare' : 'focus', nodes: items }))
-        throw new KernelError('unavailable', 'The page is not open any more.')
-      return { text: compare ? `Comparing ${items.length} pictures on the page.` : `Showing ${items.length} pictures on the page.` }
+      sendView(ctx, views, compare ? '对比图片' : '展示图片', { kind: compare ? 'compare' : 'focus', nodes: items }, false)
+      return { text: `Sent ${items.length} pictures to the person's page. They open only if the person follows you or presses the hint.` }
     },
   }
 

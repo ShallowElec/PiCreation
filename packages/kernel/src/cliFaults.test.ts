@@ -88,7 +88,8 @@ it('stops once it runs when it is told to while it starts, though the keychain l
   kernel.on('message', (report: KernelReport) => said.push(report.type))
   // Before its first line runs: Node keeps it for the first who listens.
   kernel.send({ type: 'shutdown' } satisfies ShellMessage)
-  await once(kernel, 'exit')
+  // The last report can still reach the shell after exit.
+  await Promise.all([once(kernel, 'exit'), once(kernel, 'disconnect')])
   expect(said).toContain('ready')
   // Only a kernel that stopped lets go of its folder.
   expect(await readdir(dir)).not.toContain('.lock')

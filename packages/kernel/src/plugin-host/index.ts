@@ -77,6 +77,8 @@ const calls = new Map<number, AbortController>()
 const requests = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
 /** The kernel's `invoke` the code running now answers, carried across its awaits, for the facade calls it makes. */
 const answering = new AsyncLocalStorage<number>()
+/** Deferred callbacks of a stopped tool must not submit a new download as an unrelated plugin request. */
+const downloadSignal = new AsyncLocalStorage<AbortSignal>()
 let nextRequest = 1
 let settings: Record<string, unknown> = {}
 const settingsListeners = new Set<() => void>()
@@ -298,7 +300,10 @@ function downloadsFor(plugin: string): DownloadQueue {
   const listeners = new Set<(download: DownloadInfo) => void>()
   progressListeners.set(plugin, listeners)
   return {
-    enqueue: async (wanted) => (await request('downloads.enqueue', randomUUID(), wanted)) as string,
+    enqueue: async (wanted) => {
+      downloadSignal.getStore()?.throwIfAborted()
+      return (await request('downloads.enqueue', randomUUID(), wanted)) as string
+    },
     finished: (id) =>
       new Promise((resolve, reject) => {
         waiting.set(id, [...(waiting.get(id) ?? []), { resolve, reject }])
@@ -368,7 +373,38 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
 
 /** Target `library:<id>`: the backend's Library methods, which answer nothing. */
 function libraryTarget(target: string, library: Library): TargetHandler {
-  return async (method, args) => {
+  return async (method, args, { progress, signal }) => {
+    if (method === 'downloadAndWait' && typeof args[0] === 'string') {
+      const id = args[0]
+      const item = () => library.state().items.find((i) => i.id === id)
+      const result = Promise.withResolvers<void>()
+      const before = item()
+      const own = before?.state !== 'downloading'
+      const observe = () => {
+        const current = item()
+        if (!current || current.state === 'installed') return result.resolve()
+        if (current.state === 'failed') return result.reject(new Error(current.problem ?? current.state))
+        // The archive is no longer downloading before its installer has started.
+        if (current.state !== 'downloading') return
+        const fraction = current.progress?.fraction
+        progress('progress', fraction === undefined ? current.state : `${Math.floor(fraction * 100)}%`)
+      }
+      const cancel = () => {
+        result.reject(signal.reason)
+        if (own) library.cancel(id)
+      }
+      const off = library.onChange(observe)
+      signal.addEventListener('abort', cancel, { once: true })
+      try {
+        if (own || before?.paused) library.download(id)
+        observe()
+        await result.promise
+        return null
+      } finally {
+        off()
+        signal.removeEventListener('abort', cancel)
+      }
+    }
     const run = (library as unknown as Record<string, unknown>)[method]
     if (typeof run !== 'function') throw unsupported(target, method)
     await (run as (...args: unknown[]) => unknown).apply(library, args)
@@ -648,7 +684,9 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
     }
     const progress = (kind: ProgressKind, value: unknown) => send({ type: 'progress', call, kind, value })
     const asked = (kind: ProgressKind, value: unknown) => replied((request) => ({ type: 'progress', call, kind, value, request }))
-    const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress, asked }))
+    const run = () => handler(method, args, { signal: abort.signal, progress, asked })
+    const watched = target.startsWith('agentTool:') || method === 'downloadAndWait'
+    const value = await answering.run(call, () => (watched ? downloadSignal.run(abort.signal, run) : run()))
     send({ type: 'result', call, ok: true, value })
   } catch (error) {
     // The result carries only the message, which is for the person; the system's words under it are for the log.

@@ -10,9 +10,11 @@ import type { Session } from '../session'
 import { COLAB_LANE, COLAB_URL, type ColabPending, type ColabPreview, type ColabStatus, type colabCalls } from '../shared/calls/colab'
 import { worded } from '../shared/reason'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import type { Spend } from '../spend'
 
 interface PendingPreview {
   preview: ColabPreview
+  agent: string | undefined
   documentId: string
   client: string | undefined
   expires: number
@@ -47,7 +49,7 @@ export function colabRoutes(
   const busy = () => active !== undefined || cli.held().length > 0
 
   function local(ctx: CallContext) {
-    return desktop && !ctx.remote && (!ctx.principal || ctx.principal.kind === 'owner')
+    return desktop && !ctx.remote && (!ctx.principal || ctx.principal.kind === 'owner' || ctx.agent !== undefined)
   }
   function requireLocal(ctx: CallContext) {
     if (!local(ctx)) throw new KernelError('forbidden', '仅限本机所有者使用 Colab')
@@ -110,10 +112,12 @@ export function colabRoutes(
       enabled(ctx)
       const session = current()
       const preview = colabPicture(session, node, asset)
-      for (const [id, entry] of previews) if (entry.expires <= Date.now() || entry.client === ctx.client) previews.delete(id)
+      for (const [id, entry] of previews)
+        if (entry.expires <= Date.now() || (entry.client === ctx.client && entry.agent === ctx.agent?.actor)) previews.delete(id)
       if (previews.size >= 16) throw new KernelError('conflict', '请关闭多余的确认窗口')
       previews.set(preview.id, {
         preview: { ...preview },
+        agent: ctx.agent?.actor,
         documentId: session.documentId,
         client: ctx.client,
         expires: Date.now() + 5 * 60_000,
@@ -122,11 +126,21 @@ export function colabRoutes(
     },
     async colabGenerate(id, ctx) {
       enabled(ctx)
-      const entry = previews.get(id)
-      if (!entry || entry.client !== ctx.client) throw new KernelError('conflict', '请重新确认发送内容')
-      previews.delete(id)
       const session = current()
-      if (entry.expires <= Date.now() || entry.documentId !== session.documentId) throw new KernelError('conflict', '请重新确认发送内容')
+      const pending = () => {
+        const entry = previews.get(id)
+        if (
+          !entry ||
+          entry.client !== ctx.client ||
+          entry.agent !== ctx.agent?.actor ||
+          entry.expires <= Date.now() ||
+          entry.documentId !== session.documentId ||
+          current() !== session
+        )
+          throw new KernelError('conflict', '请重新确认发送内容')
+        return entry
+      }
+      const entry = pending()
       const job = confirmedJob(session, entry.preview)
       const { asset, prompt, seed } = entry.preview
       const run: Run = async (signal, progress) => {
@@ -155,12 +169,10 @@ export function colabRoutes(
         }
       }
       const origin = originOf(ctx.principal)
-      await spend.run({
-        ...origin,
+      const request: Spend = {
         kind: 'spend',
         title: '用 Google Colab 生成',
         targets: [job.node],
-        client: ctx.client,
         // As for a run on a machine without a rate: there is no price to weigh, ask about or put down.
         estimate: async () => [],
         spend: async () => {
@@ -168,10 +180,16 @@ export function colabRoutes(
           enabled(ctx)
           if (session.runs.states().some((r) => r.node === job.node && r.state !== 'failed'))
             throw new KernelError('conflict', '这张图片正在生成')
+          // Approval may end an agent call before it spends. Consume only the same preview, at the instant the run starts.
+          if (pending() !== entry) throw new KernelError('conflict', '请重新确认发送内容')
+          confirmedJob(session, entry.preview)
+          previews.delete(id)
           session.runs.add(job.node, run, COLAB_LANE, origin)
           return []
         },
-      })
+      }
+      if (ctx.agent) await ctx.agent.spend(request)
+      else await spend.run({ ...request, ...origin, client: ctx.client })
     },
     async colabRelease(id, ctx) {
       requireLocal(ctx)

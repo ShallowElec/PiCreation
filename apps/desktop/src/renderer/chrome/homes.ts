@@ -16,6 +16,7 @@ const HOMES: Partial<Record<AppCommand | 'update', Home>> = {
   models: 'places',
   engines: 'places',
   plugins: 'places',
+  activity: 'places',
   settings: 'places',
   members: 'places',
   servers: 'places',

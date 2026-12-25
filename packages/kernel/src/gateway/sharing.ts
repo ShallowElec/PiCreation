@@ -32,7 +32,7 @@ const GONE = '你已不能访问这个项目'
 export function sharingHandlers(o: SharingOptions): Pick<GatewayHandlers, SharingCall> {
   const nameOf = (account: string) => o.accounts.get(account)?.name ?? account
   /** Project `id`, which `caller` owns; to anyone it is not shared with either, there is no such project. */
-  const owned = (id: string, { account }: Caller): ProjectEntry => {
+  const owned = (id: string, { account }: Pick<Caller, 'account'>): ProjectEntry => {
     const project = o.projects.get(id)
     const role = project && roleIn(project, account.id)
     if (!project || role === undefined) throw new KernelError('not-found', NO_PROJECT)

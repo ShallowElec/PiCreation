@@ -28,7 +28,14 @@ afterEach(() => {
 
 const commands = [
   ...stepCommands,
-  defineCommand({ id: 'node.delete', title: '删除', effect: 'edit', args: anyArgs<string>(), run: (tx, id) => tx.remove('nodes', id) }),
+  defineCommand({
+    id: 'node.delete',
+    title: '删除',
+    effect: 'edit',
+    about: { plumbing: 'a test' },
+    args: anyArgs<string>(),
+    run: (tx, id) => tx.remove('nodes', id),
+  }),
 ]
 
 const step = (id: string, settings: Step['settings'], more: Partial<Step> = {}): Step => ({

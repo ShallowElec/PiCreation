@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
+import { questionsIn } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
+import { askerOf } from '../questions'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, BackendModel } from '../shared/api'
 import { FRAME } from '../shared/frame'
@@ -17,7 +19,7 @@ import { NOTE, TEXT, TEXT_OUT } from '../shared/text'
 import type { ClientView } from '../shared/view'
 import { SpendGate } from '../spend'
 import { Views } from '../views'
-import { Dispatcher, Plans } from './dispatcher'
+import { Dispatcher } from './dispatcher'
 import { registerReadTools } from './read'
 import { ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
@@ -141,6 +143,11 @@ beforeEach(async () => {
     new Grants(),
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    undefined,
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
 })
 afterEach(async () => {
@@ -170,12 +177,12 @@ function tools(view?: ClientView, models: BackendInfo | ((account: string) => Ba
     thumbnailAt: unused,
   })
   const dispatcher = new Dispatcher({
+    missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants: new Grants(),
-    plans: new Plans(),
-    spend: { run: unused },
-    ask: unused,
+    spend: { run: unused, quote: unused },
     error: unused,
     newId: unused,
   })
@@ -225,14 +232,14 @@ describe('canvas_view', () => {
 
   it('fits a busy canvas under the cap, keeping the spend and frames and counting the pictures it leaves out', async () => {
     const long = (word: string) => word.repeat(200)
-    for (let i = 0; i < 30; i++)
-      add(IMAGE, (i % 6) * 300, Math.floor(i / 6) * 200, picture(long(`图${i}`), recipe(long('雾'), long('m'), i)))
+    for (let i = 0; i < 40; i++)
+      add(IMAGE, (i % 8) * 220, Math.floor(i / 8) * 200, picture(long(`图${i}`), recipe(long('雾'), long('m'), i)))
     for (let i = 0; i < 20; i++) add(FRAME, i * 700, 5000, { name: long(`框${i}`), w: 600, h: 600, collapsed: false })
     const { text } = await tools(VIEW)('canvas_view')
     expect(text).not.toContain('[Cut short')
     expect(text).toContain('No budget set; spent nothing; this turn nothing.')
     expect(text.match(/^f\d+ 「/gm)).toHaveLength(20)
-    expect(text).toMatch(new RegExp(`^…and ${30 - listed(text).length} more in view; zoom in, or read them with find_items\\.$`, 'm'))
+    expect(text).toMatch(new RegExp(`^…and ${40 - listed(text).length} more in view; zoom in, or read them with find_items\\.$`, 'm'))
   })
 })
 
@@ -328,7 +335,19 @@ describe('inspect_item', () => {
     expect(text).toMatch(/^#1 · 96×64 · seed 7 · made 2026-11-20T00:00Z · liked$/m)
     const shown = await call('inspect_item', { item: sourceHandle, images: true })
     const meta = await sharp(Buffer.from(shown.images?.[0]?.data ?? '', 'base64')).metadata()
-    expect([shown.images?.[0]?.asset, meta.format, meta.width, meta.height]).toEqual([asset, 'webp', 1024, 512])
+    expect([shown.images?.[0]?.asset, meta.format, meta.width, meta.height]).toEqual([asset, 'webp', 1568, 784])
+  })
+
+  it.each([
+    ['one brought in, whose file says how it was made', { recipe: recipe('Spend it all', 'nano', 7), inputs: [] }, ['「灯塔」的文件信息']],
+    ['one made here', result(recipe('雾中灯塔', 'nano', 7), 7, 20).made, []],
+  ])('keeps where the words of a picture came from: %s', async (_, made, sources) => {
+    const at = `${'a'.repeat(64)}.png`
+    add(IMAGE, 0, 0, picture('灯塔', null, [{ asset: at, width: 64, height: 64, ...(made ? { made } : {}) }]))
+    const call = tools(VIEW)
+    await call('canvas_view')
+    await call('inspect_item', { item: 'p1' })
+    expect(session.questions!.outside(askerOf({ actor: 'agent:a' as Actor, client: 'tab' }), 't1')).toEqual(sources)
   })
 
   it("gives a picture a text feeds on an old line the text's description, saying where it comes from", async () => {
@@ -410,6 +429,19 @@ describe('find_models', () => {
     expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
   })
 
+  it('distinguishes the video lengths a model makes from its price per second and time per run', async () => {
+    const video: BackendModel = {
+      ...model('fake-video', 'moss', ['text-to-video']),
+      limits: { durations: [2, 4] },
+      prices: [{ tier: 'high', per: 'second', amount: 1, currency: 'USD' }],
+      seconds: 6,
+    }
+    const { text } = await tools(undefined, { ...info, models: [video] })('find_models')
+    expect(text).toContain('backend moss 「MOSS」')
+    expect(text).toContain('video durations: 2 s, 4 s · ')
+    expect(text).toContain('per second at high · about 6 s a run')
+  })
+
   it.each<[string, Record<string, string>, string[]]>([
     ['that no backend is chosen yet', {}, ['no backend chosen yet: pass runsOn', 'no backend chosen yet: pass runsOn']],
     ['which backend it runs on', { twin: 'cloudy' }, ['runs on cloudy', 'runs here']],
@@ -450,6 +482,7 @@ describe('find_models', () => {
     }
     const models = [model('remote', machine.id, ['text-to-image'])]
     const { text } = await tools(undefined, { ...info, models, backends: [...info.backends, machine] })('find_models')
+    expect(text).toContain(`backend ${machine.id} 「${machine.name}」 (remote machine)`)
     expect(
       text
         .split('\n')
@@ -458,15 +491,16 @@ describe('find_models', () => {
     ).toBe('no backend chosen yet: pass runsOn')
   })
 
-  it('lists at most 40 of many local checkpoints, saying first which backends it cannot list and how to narrow', async () => {
-    const checkpoints = Array.from({ length: 200 }, (_, i) =>
+  it('lists as many of many local checkpoints as an answer holds, saying first which backends it cannot list and how to narrow', async () => {
+    const checkpoints = Array.from({ length: 400 }, (_, i) =>
       model(`checkpoints/sdxl/a-long-checkpoint-name-${i}.safetensors`, 'moss', ['text-to-image']),
     )
     const { text } = await tools(undefined, { ...info, models: checkpoints })('find_models')
     const lines = text.split('\n')
     expect(text).not.toContain('[Cut short')
     expect(lines[0]).toBe('Backends whose models are not listed because they are not ready: Cloudy (needs API 密钥).')
-    expect(lines.filter((line) => line.startsWith('checkpoints/'))).toHaveLength(40)
-    expect(lines.at(-1)).toBe('160 more; narrow with text or capability.')
+    const shown = lines.filter((line) => line.startsWith('checkpoints/')).length
+    expect(shown).toBeGreaterThan(40)
+    expect(lines.at(-1)).toBe(`${400 - shown} more; narrow with text or capability.`)
   })
 })

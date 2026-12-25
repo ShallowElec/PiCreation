@@ -1,5 +1,4 @@
 import type { Actor } from '@picreation/core'
-import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session, type Update } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
 import { createElement } from 'react'
@@ -90,28 +89,6 @@ function page(account?: string) {
   )
   return { store, write: (rev: number, actor: Actor, id: string) => store.update(added(rev, actor, id)) }
 }
-const turning: AgentState = { providers: [], running: [{ turn: 't' } as AgentTurn], receipts: [] }
-
-it('outlines the pictures the agent writes while a turn runs, and none once no turn runs', () => {
-  const { store, write } = page()
-  write(1, 'agent:builtin', 'before the turn')
-  store.set({ agent: turning })
-  write(2, 'agent:builtin', 'by the agent')
-  write(3, 'user', 'by the person')
-  expect([...store.state.agentTouched]).toEqual(['by the agent'])
-  store.set({ agent: { ...turning, running: [] } })
-  expect(store.state.agentTouched.size).toBe(0)
-})
-
-it("outlines on a server the pictures the person's own agent writes, not another person's", () => {
-  const { store, write } = page('ann')
-  store.set({ agent: turning })
-  write(1, 'agent:ann', 'by her agent')
-  write(2, 'agent:bob', "by bob's agent")
-  write(3, 'agent:builtin', 'by no one')
-  expect([...store.state.agentTouched]).toEqual(['by her agent'])
-})
-
 const settings = { model: 'm', tier: '', width: 1024, height: 1024, count: 1 }
 const offered = { capabilities: [], models: [], samplers: [], schedulers: [], controls: [] }
 /** What was written on an empty canvas: `prompt`, and the models picked for it and to start with. */
@@ -392,6 +369,7 @@ function tab(load = connect) {
     models: { models: [], folders: [] },
     downloads: { downloads: [] },
     asks: [],
+    questions: [],
     unseenLogs: 0,
     principal: { name: '本机', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
     saved: { state: 'saved' },

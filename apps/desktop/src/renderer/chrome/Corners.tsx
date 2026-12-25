@@ -22,6 +22,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { client } from '../bridge'
 import * as act from '../actions'
 import { PromptLine } from '../agent/PromptLine'
+import { usePageHints } from '../agent/pageHints'
 import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
@@ -76,6 +77,11 @@ interface RowItem {
 }
 
 export function Corners({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
+  const importRecipes = useCallback(() => {
+    const middle = toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 })
+    void act.importRecipeFile(store, middle).catch(act.failed)
+  }, [store, view])
+  usePageHints(store, importRecipes)
   const [unfolded, setUnfolded] = useState(false)
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
   // A place's page ends above the row, as tall as its billing pills and, on a phone, the lines its icons wrap to (shell.css `.place`).
@@ -176,14 +182,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     if (!openAgent) return
     openLine()
     // Already open, the field takes the keys again; opening, it takes them once it is there.
-    agentField.current?.focus()
+    if (!store.state.agentDrafts.length) agentField.current?.focus()
     store.set({ openAgent: false })
   }, [openAgent, openLine, store])
   // What this page's running turn does; undefined while none runs.
-  const agentStatus = useStore(store, (s) => s.agent?.running.find((t) => t.client === client)?.status)
-  const agentRunning = agentStatus !== undefined
-  // The line says what the turn does while it is open; closed, the rail's item does.
-  const agentUnseen = agentRunning && !agentOpen
   const searchField = useRef<HTMLInputElement>(null)
   const openSearch = useStore(store, (s) => s.openSearch)
   useEffect(() => {
@@ -217,11 +219,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     agent: {
-      label: agentUnseen ? `Agent 正在做：${agentStatus}` : `交给 Agent ${keyOf('agent')}`,
+      label: `交给 Agent ${keyOf('agent')}`,
       icon: <icon.Spark />,
       onClick: openLine,
       on: agentOpen,
-      busy: agentUnseen,
     },
     onlyLiked: {
       label: `${onlyLiked ? '显示全部图片' : '只看喜欢的图片'} ${keyOf('onlyLiked')}`,
@@ -232,10 +233,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     importRecipes: {
       label: '导入参数…',
       icon: <icon.Import />,
-      onClick: () => {
-        const middle = toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 })
-        void act.importRecipeFile(store, middle).catch(act.failed)
-      },
+      onClick: importRecipes,
     },
     exportLiked: {
       label: '导出喜欢的图片',
@@ -273,6 +271,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       onClick: () => again('plugins'),
       on: place === 'plugins',
       ...(repair ? { mark: '!' } : {}),
+    },
+    activity: {
+      label: PLACE_NAMES.activity,
+      name: PLACE_NAMES.activity,
+      icon: <icon.Activity />,
+      onClick: () => again('activity'),
+      on: place === 'activity',
     },
     settings: {
       label: PLACE_NAMES.settings,
@@ -387,15 +392,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       )}
     </>
   )
-  const prompt = (
-    <PromptLine
-      store={store}
-      open={agentOpen}
-      close={closeAgent}
-      field={agentField}
-      covered={carded || panel !== null || away || home || inStory}
-    />
-  )
+  const prompt = <PromptLine store={store} open={agentOpen} close={closeAgent} field={agentField} />
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
   const railGroups = [
     // A picture's page takes no new node.
@@ -432,7 +429,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     <>
       <div ref={setCorner} className="corner">
         <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : running + queued > 0 || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : running + queued > 0 ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
           aria-expanded={unfolded}
           aria-label={starTip}
           data-tip={unfolded ? undefined : starTip}
@@ -492,14 +489,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 }
 
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
-const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'members', 'servers'])
+const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'activity', 'settings', 'members', 'servers'])
 
 /**
  * What a toast must not hide, along the bottom's middle where toasts show: the card selected, which a toast about it,
- * such as how to drag it out, is read beside; the Agent's receipt; the row of states on a picture's page; and the bars
- * of comparing and reviewing.
+ * such as how to drag it out, is read beside; the row of states on a picture's page; and the bars
+ * of comparing and reviewing. The next suggestion must not cover the send button of a draft being reviewed.
  */
-const UNDER_TOASTS = '.node.selected, .draft-card, .flyout.receipt, .states, .compare-foot, .review-foot'
+const UNDER_TOASTS = '.node.selected, .draft-card, .states, .compare-foot, .review-foot, .agent-dock'
 
 function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()
@@ -515,7 +512,13 @@ function Toasts({ store }: { store: Store }) {
     <div ref={ref} className="toasts" role="status">
       {toasts.map((t) => (
         // Read, or about to be acted on: its time stops meanwhile.
-        <p key={t.id} onPointerEnter={() => hold(t.id, true)} onPointerLeave={() => hold(t.id, false)}>
+        <p
+          key={t.id}
+          onPointerEnter={() => hold(t.id, true)}
+          onPointerLeave={(e) => hold(t.id, e.currentTarget.matches(':focus-within'))}
+          onFocus={() => hold(t.id, true)}
+          onBlur={(e) => hold(t.id, e.currentTarget.matches(':hover'))}
+        >
           <SettingsText store={store} text={t.text} />
           {t.action && (
             <button className="link" onClick={t.action.run}>

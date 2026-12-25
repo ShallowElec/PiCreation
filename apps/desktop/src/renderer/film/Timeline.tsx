@@ -14,7 +14,7 @@ import {
   type Track,
 } from '@picreation/kernel/shared/timeline'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
-import { soundName } from './clipProperties'
+import { soundName, withTrack } from '@picreation/kernel/shared/clipProperties'
 import './timeline.css'
 
 export interface TimelineProps {
@@ -32,6 +32,8 @@ export interface TimelineProps {
   tools?: ReactNode
   /** A local-only URL resolver. It is deliberately optional so project data never stores a path. */
   audioUrl?(source: FilmSource): string | undefined
+  /** What a clip, sound or caption wears while an agent is at work on it. */
+  mark?(id: string): ReactNode
   /** The clips' own sounds of which nothing is heard. */
   silent?: readonly string[]
 }
@@ -200,8 +202,7 @@ function ClipThumb({ source }: { source: FilmClip['source'] }) {
 function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, 'cut' | 'onChange' | 'readOnly'> & { track: Track }) {
   const toggle = (field: 'locked' | 'muted' | 'solo' | 'sync') => {
     if (readOnly) return
-    const values = cut[field]
-    onChange({ ...cut, [field]: values.includes(track) ? values.filter((value) => value !== track) : [...values, track] })
+    onChange(withTrack(cut, track, field, !cut[field].includes(track)))
   }
   return (
     <span className="film-track-controls">
@@ -268,7 +269,20 @@ function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, '
   )
 }
 
-export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onChange, readOnly, audioUrl, silent, tools }: TimelineProps) {
+export function Timeline({
+  cut,
+  frame,
+  selected,
+  onSelect,
+  onSeek,
+  onEdit,
+  onChange,
+  readOnly,
+  audioUrl,
+  mark,
+  silent,
+  tools,
+}: TimelineProps) {
   const [scale, setScale] = useState(3)
   const [width, setWidth] = useState(960)
   const [hidden, setHidden] = useState<Track[]>([])
@@ -383,6 +397,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
         onPointerDown={(event) => begin(event, { kind: 'clip', id: item.id, start: item.start, frames: item.frames, startX: 0 }, 'picture')}
         onPointerUp={endDrag}
       >
+        {mark?.(item.id)}
         <ClipThumb source={item.source} />
         <b>{item.name}</b>
         {lost > 0 && (
@@ -503,6 +518,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                     }
                     onPointerUp={endDrag}
                   >
+                    {mark?.(item.id)}
                     {item.text}
                   </button>
                 ))}
@@ -548,6 +564,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                                 }
                                 onPointerUp={endDrag}
                               >
+                                {mark?.(item.id)}
                                 <span className="film-sound-content">
                                   <span className="film-sound-title">
                                     <b>{soundName(item)}</b>

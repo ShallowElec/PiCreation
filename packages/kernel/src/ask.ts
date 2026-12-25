@@ -1,9 +1,10 @@
 /**
  * The kernel's questions to the person at a page, for its own services: whoever needs a yes asks here and waits. It
- * fails closed: a question no page can see, and no other way reaches, is `unavailable` at once, and one nobody answers
+ * fails closed: a question no page can see is `unavailable` at once, and one nobody answers
  * ends as `timeout`, so a caller that goes ahead only on `accept` never acts without the user.
  */
 import { randomUUID } from 'node:crypto'
+import { callUnderWay, type CallRecord } from './activity'
 import { accountOf, refusal } from './auth'
 import type { Principal, Scope } from './shared/auth'
 import { validateAnswer, type AskAnswer, type AskReply, type AskRequest, type PendingAsk } from './shared/ask'
@@ -17,13 +18,6 @@ const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000
  */
 const MIN_TIMEOUT_MS = 1000
 const MAX_TIMEOUT_MS = 60 * 60 * 1000
-
-/**
- * Another way to the person than a page, such as the MCP client of the agent that asks: it puts `ask` to them and gives
- * their answer, which counts as a page's does, or gives null when it cannot carry this question. `over` aborts once the
- * question ends another way, a page's answer or the timeout among them. Its answer never rejects.
- */
-export type AskVia = (ask: PendingAsk, over: AbortSignal) => Promise<AskAnswer> | null
 
 export interface AskOptions {
   /**
@@ -57,22 +51,25 @@ export class Ask {
     this.#options = options
   }
 
-  /**
-   * Asks and waits for the answer; never rejects. Aborting `signal` ends the question as `cancel`. With no page to ask,
-   * it goes `via` instead, when given; a page that comes meanwhile is shown it too, and the first answer wins. A
-   * question for a scope never goes `via`: whoever answers there is not a page that holds it.
-   */
-  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
+  /** Asks and waits for the answer; never rejects. Aborting `signal` ends the question as `cancel`. */
+  async ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer> {
+    const at = Date.now()
+    // Whatever tool call it is asked for: about a delete, a plan, or what a run costs.
+    const call = callUnderWay.getStore()
+    const answer = await this.#ask(request, signal, call)
+    call?.answered(answer.action, Date.now() - at)
+    return answer
+  }
+
+  #ask(request: AskRequest, signal?: AbortSignal, call?: CallRecord): Promise<AskAnswer> {
     if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
     if (this.#options.accountNeeded && request.account === undefined) return Promise.resolve({ action: 'unavailable' })
-    const shown = this.#options.present(request.client, request.scope, request.account)
+    if (!this.#options.present(request.client, request.scope, request.account)) return Promise.resolve({ action: 'unavailable' })
     const { timeoutMs: asked = DEFAULT_TIMEOUT_MS, ...rest } = request
     const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, asked))
     const at = Date.now()
     const ask: PendingAsk = { ...rest, id: randomUUID(), at, expiresAt: at + timeoutMs }
-    const over = new AbortController()
-    const elsewhere = shown || request.scope !== undefined ? null : (via?.(ask, over.signal) ?? null)
-    if (!shown && !elsewhere) return Promise.resolve({ action: 'unavailable' })
+    const settled = call?.asked(ask.id)
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.#end(ask.id, { action: 'timeout' }), timeoutMs)
       const abort = () => this.#end(ask.id, { action: 'cancel' })
@@ -82,12 +79,11 @@ export class Ask {
         end(answer) {
           clearTimeout(timer)
           signal?.removeEventListener('abort', abort)
-          over.abort()
+          settled?.()
           resolve(answer)
         },
       })
       this.#changed()
-      void elsewhere?.then((answer) => this.#end(ask.id, answer))
     })
   }
 

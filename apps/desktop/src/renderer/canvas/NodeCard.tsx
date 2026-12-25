@@ -37,6 +37,7 @@ import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
+import { AgentMark } from '../agent/AgentMark'
 import * as act from '../actions'
 import {
   Alert,
@@ -430,8 +431,6 @@ interface CardProps {
   pulse: Pulse | null
   /** A search is open that does not find it. */
   dimmed: boolean
-  /** The agent's running turn has written to it. */
-  agent: boolean
   /** Someone else with the project open who has it selected. */
   seenBy?: Presence | undefined
   actions: CardActions
@@ -532,7 +531,6 @@ function PictureCardView(props: CardProps) {
     away,
     pulse,
     dimmed,
-    agent,
     seenBy,
     actions,
     also,
@@ -631,10 +629,11 @@ function PictureCardView(props: CardProps) {
   const liked = !!p.results[p.current]?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
-    `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}${agent ? ' by-agent' : ''}` +
+    `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}` +
     `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}`
   const dropHue = drop && !drop.choose && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
+  const mark = <AgentMark store={store} place={id} />
   const media = { height: rect.h }
 
   if (tier === 'dot')
@@ -642,6 +641,7 @@ function PictureCardView(props: CardProps) {
       <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
         <div className="card2d-box" style={media}>
           {ring}
+          {mark}
         </div>
       </div>
     )
@@ -652,6 +652,7 @@ function PictureCardView(props: CardProps) {
           <div className="card2d-media">{shown && <img src={shown} alt={p.name} draggable={false} />}</div>
           {liked && <span className="card2d-liked-dot" role="img" aria-label="喜欢" />}
           {ring}
+          {mark}
         </div>
       </div>
     )
@@ -726,6 +727,7 @@ function PictureCardView(props: CardProps) {
         {older > 0 && <span className="card2d-peek far" />}
         {older > 0 && <span className="card2d-peek" />}
         <div className="card2d-box">
+          {mark}
           <div className="card2d-media" style={media}>
             {overview ? (
               <JustMade
@@ -1739,6 +1741,7 @@ export const TextCard = memo(function TextCard({
         </TitleRow>
       )}
       <div className="card2d-box" style={{ height: rect.h }}>
+        <AgentMark store={store} place={id} />
         {/* Too far to read its words, it shows what it is, as a picture shows its thumbnail. */}
         {tier === 'block' && (
           <span className="card2d-kind" role="img" aria-label={text.name}>
@@ -1844,6 +1847,7 @@ export const OtherCard = memo(function OtherCard({
     >
       {near && <TitleRow icon={<Plugin />} name={view.title} titled={titled} />}
       <div className="card2d-box" style={{ height: rect.h }}>
+        <AgentMark store={store} place={id} />
         {near &&
           (view.kind === 'undrawn' ? (
             <PluginMount

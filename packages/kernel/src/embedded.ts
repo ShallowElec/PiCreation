@@ -9,7 +9,7 @@
  */
 import type { ImportedSettings } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { ImageFormats } from './imageFormats'
+import type { ImageFormats, ReadOptions } from './imageFormats'
 import type { FoundRecipe } from './shared/api'
 import type { Account } from './shared/calls/worker'
 import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe, type RecipeRef } from './shared/image'
@@ -140,8 +140,7 @@ function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
 
 /**
  * The recipe the picture in `file`, of type `mime`, the project keeps as `asset`, carries (`fromAnswer`); null when no
- * importer finds one. `account` is the person it is read for, as an importer on a server's worker is told; without one,
- * only the importers here read it (`ReadOptions`).
+ * importer finds one. An inspection uses `keepsNothing`; an import can also name the person for the worker (`ReadOptions`).
  */
 export async function embeddedRecipe(
   formats: Pick<ImageFormats, 'read'>,
@@ -150,9 +149,9 @@ export async function embeddedRecipe(
   asset: string,
   base: Recipe,
   here: Listed,
-  account?: Account,
+  options: Pick<ReadOptions, 'account' | 'keepsNothing'> = {},
 ): Promise<FoundRecipe | null> {
-  const read = await formats.read(file, mime, fromAnswer(base, here, asset), account ? { account } : {})
+  const read = await formats.read(file, mime, fromAnswer(base, here, asset), options)
   return read && { importer: read.by, ...read.value }
 }
 

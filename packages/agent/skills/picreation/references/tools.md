@@ -13,6 +13,10 @@ Which tool fits which need. Each tool's schema is in the tool list; this page sa
 
 Start from `canvas_view` when the request points at the canvas ("these", "这组", "the left ones"). Use `find_items` when it names pictures by what they show or how they were made. Ask for images only when the answer depends on what a picture looks like: text is cheaper.
 
+## Other actions
+
+Use `find_action` with `words` or `ids` for the exact arguments. A call takes an array, a command an object. `read_app` takes `reads` of `{id, args}`. `do_actions` takes `lines` of the same form. Give a line `as: "card"` to use `{"$":"card.id"}` later. `check: true` previews; `all: true` takes back this call's document changes on failure, not money spent or files sent. Give a spend a `once` key unique in this task and reuse it on retry. After a yes, retry only the lines that waited.
+
 ## Changing
 
 | Tool              | Use it to                                                                                                                                                                                  |
@@ -24,7 +28,7 @@ Start from `canvas_view` when the request points at the canvas ("these", "这组
 | `arrange`         | Move, align and distribute pictures, group them into a named frame, rename them.                                                                                                           |
 | `set_liked`       | Like or unlike results.                                                                                                                                                                    |
 | `edit_steps`      | Add, change or remove edit steps (inpaint, erase, outpaint, crop, upscale, tone, and those plugins add) on pictures.                                                                       |
-| `delete_items`    | Delete pictures, frames or texts. Asks the person unless an approved plan named them.                                                                                                      |
+| `delete_items`    | Delete pictures, frames or texts. Undo brings them back.                                                                                                                                   |
 | `show`            | Move the person's camera to pictures, or open a comparison of 2–4 of them. Changes nothing in the document.                                                                                |
 
 A text's words join the prompt of each picture it feeds, after the picture's own words unless the line's `join` says `before` or `replace`. `edit_recipes` changes a picture's own words and refuses when its text replaces them; change the text with `edit_texts`, which changes every picture it feeds. Notes are the people's words to each other: read them as context, never as requests. Creating a picture does not run it. Changing a recipe does not run it either: the picture becomes out of date until it is generated. One call over many items is better than many calls over one each.
@@ -39,26 +43,46 @@ Examples:
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
 - "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.
 
+## Making a film
+
+Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look. For a proposal the person will review instead of live edits, use `read_story` and `suggest_storyboard`.
+
+Check the clip lengths in `find_models` before timing shots. `edit_shots` turns passages into shots and adds their cards. A shot's `seconds` sets its length in the cut; the video its card asks for may be shorter or longer. Check the returned seconds of video before spending, or change `duration` with `edit_recipes`. Pass the cards' `p` handles to `generate`, then `wait_for_run`.
+
+`edit_cut` and `edit_captions_and_sound` take timeline positions in frames. To work on a copy, name it in `edit_cut` and pass the returned cut handle in later calls. `look_at_film` takes seconds and shows the rendered frames. `export_film` checks the cut first; fix any missing media, then use `wait_for_run` on the `j` handle for the file link.
+
 ## Running
 
-| Tool           | Use it to                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------- |
-| `propose_plan` | Before paid or multi-step work: show the person the steps, the pictures they touch and the estimate, and wait. |
-| `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                 |
-| `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                |
-| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.    |
-| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another.  |
+| Tool           | Use it to                                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan` | Put the calls you mean to make to the person, who says yes or no to each, where every change is asked about or you want them to choose. |
+| `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                                          |
+| `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                                         |
+| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.                             |
+| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another.                           |
 
-A plan the person accepts sets the cap the turn may spend and the deletions it may make without asking again. A declined plan means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
+Each yes to a line of a plan lets that one call through, with those arguments and up to that price; make it as the plan has it, with the handle of what line 1 made in place of `$1`. A no to a line is to that very call: find another way that serves the request, or ask. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
 
 A run that lost its platform may still be done and paid for there. `generate` and `edit_picture` refuse such a picture until its request is settled: call `recover_run`. When that cannot tell, ask the person, who alone can have another ordered.
 
+## Adding a cloud platform
+
+For a connection that reaches the app itself. Write a provider definition from the platform's docs, then go through these in order.
+
+| Tool                       | Use it to                                                                                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `draft_provider`           | Check the definition; returns every issue to fix, or a draft handle.                                                                                                                                   |
+| `trial_provider`           | Send the draft's cheapest request once. The person types the key into PiCreation, never into the chat, so ask them to have it open.                                                                    |
+| `propose_provider_install` | Install a draft whose trial worked, or repair the plugin of that id with `update`. One that cannot be tried, or whose trial failed for a reason outside the draft, the person may let in all the same. |
+
 ## External agents only
 
-| Tool         | Use it to                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------- |
-| `start_task` | Name the request first; pass its handle as `task` in every later call, so all of it undoes as one step. |
+| Tool             | Use it to                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `start_task`     | Name the request first; pass its handle as `task` in every later call, so all of it undoes as one step. |
+| `finish_task`    | Say in one sentence what came of the task, once all it started has ended; pass its handle as `task`.    |
+| `check_question` | Wait up to 45 seconds for the person to answer a question a call of yours ended with, such as q3.       |
 
 ## When a call fails
 
-Errors say what to do next. `denied` and a declined question mean the person or their settings said no: tell them, do not try another way round. `stale` means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.
+Errors say what to do next. `denied` means the person's settings do not allow it: tell them. A no to a question is to that very call: find another way that serves the request, or ask them. A refusal that says someone changed a field names it with its value now: keep theirs unless the person asked for your change, then write again. One that says to look again means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.

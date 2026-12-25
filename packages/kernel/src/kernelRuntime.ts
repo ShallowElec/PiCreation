@@ -57,6 +57,7 @@ interface RuntimeHost {
     contributed(): void
     ffmpegReady(): void
     downloads(): DownloadsState['downloads']
+    downloadAsked(id: string, queued: boolean): void
   }
   worker?: {
     naming: ReturnType<typeof workerNaming>
@@ -236,6 +237,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
   const queue = new Downloads(
     join(dataDir, 'downloads.json'),
     {
+      ...(project && { asked: project.downloadAsked }),
       changed: (list) => {
         emit('downloads', downloads())
         plugins.downloads(list)

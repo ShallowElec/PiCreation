@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
+import { callUnderWay, CallRecord } from './activity'
+import { workUnderWay } from './downloadWork'
 import type { LedgerEntry } from './ledger'
 import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
@@ -663,6 +665,113 @@ export function activate(context) {
         expect([host!.status().state, await read('fine')]).toEqual(['active', 'fine'])
       })
     })
+  })
+
+  it('keeps simultaneous plugin downloads in the agent tool calls that asked for them', async () => {
+    const source = `export function activate(context) {
+  context.agentTools.register('get', async ({ file }) => {
+    const id = await context.downloads.enqueue({ into: 'models', name: file, file, urls: ['https://example.org/m'] })
+    return { text: id }
+  })
+}`
+    const on = events({
+      api: async (_, method) => (method === 'downloads.enqueue' ? callUnderWay.getStore()?.id : undefined),
+    })
+    const host = await start(source, on, { agentTools: ['get'] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const ask = (file: string) => callUnderWay.run(new CallRecord(file), () => host.invoke('agentTool:get', 'run', [{ file }, file]))
+    expect(await Promise.all([ask('one'), ask('two')])).toEqual([{ text: 'one' }, { text: 'two' }])
+  })
+
+  it.each(['installed', 'failed', 'closed'])('follows multi-file library work until the plugin reports %s', async (state) => {
+    const source = `export function activate(context) {
+  let status = 'available'
+  const listeners = new Set()
+  context.backends.register({
+    id: 'shelf',
+    catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: () => () => {},
+    library: {
+      state: () => ({ items: [{ id: 'm', kind: 'model', name: 'model', state: status, problem: 'failed' }] }),
+      onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+      download: () => {
+        status = 'downloading'
+        void (async () => {
+          for (const file of ['one', 'two']) await context.downloads.enqueue({ into: 'models', name: file, file, urls: ['https://example.org/m'] })
+          if ('${state}' === 'closed') return
+          status = '${state}'
+          for (const fn of listeners) fn()
+        })()
+      },
+    },
+  })
+}`
+    const calls: (string | undefined)[] = []
+    const on = events({
+      api: async (_, method) => {
+        if (method === 'downloads.enqueue') calls.push(callUnderWay.getStore()?.id)
+      },
+    })
+    const host = await start(source, on, { backends: [{ id: 'shelf', name: 'shelf' }] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const jobs: Promise<unknown>[] = []
+    const transfer = { agent: 'owner', signal: new AbortController().signal, file: () => {}, follow: (p: Promise<unknown>) => jobs.push(p) }
+    await callUnderWay.run(new CallRecord('asked'), () => workUnderWay.run(transfer, () => host.invoke('library:shelf', 'download', ['m'])))
+    const ended = Promise.allSettled(jobs)
+    await expect.poll(() => calls.length).toBe(2)
+    if (state === 'closed') await host.stop()
+    expect(await ended).toMatchObject([{ status: state === 'installed' ? 'fulfilled' : 'rejected' }])
+    expect(calls).toEqual(['asked', 'asked'])
+  })
+
+  it.each(['finish', 'stop', 'shared'])('follows a quiet install past the archive download, then %s', async (how) => {
+    const source = `export function activate(context) {
+  let state = 'available'
+  let stopped = false
+  const listeners = new Set()
+  const tell = (next) => { state = next; for (const fn of listeners) fn() }
+  context.commands.register('phase', (next) => { if (next) tell(next); return stopped })
+  context.backends.register({
+    id: 'shelf',
+    catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: () => () => {},
+    library: {
+      state: () => ({ items: [{ id: 'm', kind: 'engine', name: 'engine', state }] }),
+      onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+      download: () => { tell('downloading'); void context.python.install('env') },
+      cancel: () => { stopped = true; tell('available') },
+    },
+  })
+}`
+    const asked = Promise.withResolvers<string | undefined>()
+    const host = await start(
+      source,
+      events({
+        api: async (_, method) => {
+          if (method === 'python.install') asked.resolve(workUnderWay.getStore()?.agent)
+        },
+      }),
+      { backends: [{ id: 'shelf', name: 'shelf' }], commands: ['phase'] },
+    )
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const stop = new AbortController()
+    const jobs: Promise<unknown>[] = []
+    const transfer = { agent: 'owner', signal: stop.signal, file: () => {}, follow: (job: Promise<unknown>) => jobs.push(job) }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await workUnderWay.run(transfer, () => host.invoke('library:shelf', 'download', ['m']))
+    const ended = Promise.allSettled(jobs)
+    expect(await asked.promise).toBe('owner')
+    const phase = (state?: string) => host.invoke('command:phase', 'run', [state])
+    // Some engines report available between the last queue notification and the beginning of extraction.
+    await phase('available')
+    await phase('downloading')
+    await vi.advanceTimersByTimeAsync(120_000)
+    vi.useRealTimers()
+    if (how === 'shared') await host.invoke('library:shelf', 'download', ['m'])
+    if (how !== 'finish') stop.abort()
+    expect(await phase()).toBe(how === 'stop')
+    if (how !== 'stop') await phase('installed')
+    expect(await ended).toMatchObject([{ status: how === 'stop' ? 'rejected' : 'fulfilled' }])
   })
 
   it('hands the kernel the person a call is for with each question the plugin asks while answering it', async () => {

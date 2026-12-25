@@ -27,8 +27,9 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
+import { hearKernel } from '@picreation/kernel/faults'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
-import type { Work } from '@picreation/kernel/shared/admin'
+import { ADMIN_CALLS, type Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
@@ -36,12 +37,13 @@ import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { messageOf } from '@picreation/kernel/shared/reason'
+import { parseArgs } from '@picreation/kernel/shared/rpc'
 import { opensExternally } from '../shared/external'
 import { inFull } from '../shared/failure'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { endKernel } from './kernelEnd'
-import { mayLeave, savePage, unsavedDialog, type LeaveDeps } from './leaveGuard'
+import { mayLeave, savedToReload, savePage, type LeaveDeps } from './leaveGuard'
 import { LocalKernel, openFirst, rejoin } from './localKernel'
 import { portFree, readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
@@ -49,7 +51,19 @@ import { trackSessions } from './proxy'
 import { openOutside } from './outside'
 import { boundQuit } from './quitBound'
 import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
-import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
+import {
+  agentName,
+  agentTokenRequest,
+  confirmAgentToken,
+  confirmInvite,
+  confirmJoin,
+  confirmLetLoose,
+  confirmRaise,
+  inviteName,
+  ownAppImage,
+  security,
+  type AdminCalls,
+} from './remote'
 import { AppWindow } from './appWindow'
 import { saveSkill } from './agentInstall'
 import { FolderInUse, startingNotice, startOrLeave, takeStarts, toldTheFirst } from './secondStart'
@@ -271,6 +285,7 @@ async function startKernel(token: string, asked: number, over?: number): Promise
     // and run the agent on a scripted model.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...((await hasKeychain()) ? ['--keychain'] : []),
+    '--desktop-app',
     ...(over === undefined ? [] : ['--take-over', String(over)]),
     ...['--app-version', app.getVersion()],
   ]
@@ -291,7 +306,7 @@ async function startKernel(token: string, asked: number, over?: number): Promise
   })
   kernel = child
   return new Promise((resolve, reject) => {
-    child.on('message', (report: KernelReport) => {
+    const hear = (report: KernelReport) => {
       if (report.type === 'ready') {
         listened.add(child)
         resolve(report.port)
@@ -300,7 +315,9 @@ async function startKernel(token: string, asked: number, over?: number): Promise
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
-    })
+    }
+    const exited = (status: string) => `后台服务已退出（${status}）`
+    hearKernel(child, hear, (status) => reject(new Error(exited(status))))
     child.on('error', (error: NodeJS.ErrnoException) => {
       console.error('[kernel]', error)
       // One that never began gives no `exit`; one that a message did not reach is followed by it.
@@ -310,8 +327,7 @@ async function startKernel(token: string, asked: number, over?: number): Promise
     })
     child.once('exit', (code, signal) => {
       if (kernel === child) kernel = null
-      const problem = `后台服务已退出（${code ?? signal}）`
-      reject(new Error(problem))
+      const problem = exited(String(code ?? signal))
       if (listened.has(child) && !quitting && child !== stopping)
         localKernel.ended(problem).catch((error: unknown) => console.error('[kernel] could not start the kernel again:', error))
     })
@@ -548,7 +564,12 @@ function handleShellRequests(): void {
     setLanShare: (_event, enabled: boolean) => access.setLanShare(enabled),
     pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
     createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
+    raiseToken: (_event, id: unknown) => access.raiseToken(text(id)),
+    letLoose: (_event, request: Parameters<typeof access.letLoose>[0]) => access.letLoose(request),
     installAgent: (_event, request: Parameters<typeof access.installAgent>[0]) => access.installAgent(request),
+    agentConnections: () => access.agentConnections(),
+    disconnectAgent: (_event, client: Parameters<typeof access.disconnectAgent>[0]) => access.disconnectAgent(client),
+    removeAgent: (_event, request: Parameters<typeof access.removeAgent>[0]) => access.removeAgent(request),
     servers: () => servers.list.view(servers.problems),
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
     chooseServer: async (_event, id: unknown) => void (await choose(id === null ? null : text(id))),
@@ -611,6 +632,51 @@ function handleShellRequests(): void {
       const request = agentTokenRequest(GATEWAY_CALLS['agentTokens.create'], asked)
       if (!(await confirmAgentToken(theWindow.window, request, entry.name))) return null
       return servers.agentToken(entry, request)
+    },
+    raiseServerToken: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      const token = (await servers.agentTokens(entry)).find((t) => t.id === id)
+      if (!token) throw new Error('没有这个访问令牌')
+      if (!(await confirmRaise(theWindow.window, token, entry.name))) return false
+      await servers.raiseToken(entry, id)
+      return true
+    },
+    letLooseOnServer: async (event, asked: unknown) => {
+      const entry = shownServer()
+      const [request] = parseArgs(ADMIN_CALLS['agents.letLoose'], [asked])
+      // The page's own address, which the server gave it: one open project's kernel sets it for all of the person's.
+      const project = /^\/p\/([0-9a-f]{16})\//.exec(new URL(event.sender.getURL()).pathname)?.[1]
+      if (!project) throw new Error('没有打开的项目')
+      const name = agentName(request.agent, await servers.agentTokens(entry))
+      if (!(await confirmLetLoose(theWindow.window, name, request, entry.name))) return false
+      await servers.letLoose(entry, project, request)
+      return true
+    },
+    approveJoin: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      // Read from the server, as the page could name another device than the one it has let in.
+      const join = (await servers.joins(entry)).find((waiting) => waiting.id === id)
+      if (!join) throw new Error('这台设备已经不在等待加入')
+      if (!(await confirmJoin(theWindow.window, join, entry.name, await servers.marked(entry)))) return false
+      await servers.approveJoin(entry, id)
+      return true
+    },
+    invite: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const name = inviteName(asked)
+      return (await confirmInvite(theWindow.window, name, entry.name, { marked: await servers.marked(entry) }))
+        ? servers.invite(entry, name)
+        : null
+    },
+    reinvite: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      const member = (await servers.members(entry)).find((one) => one.id === id)
+      if (!member) throw new Error('没有这个成员')
+      const marked = await servers.marked(entry)
+      return (await confirmInvite(theWindow.window, member.name, entry.name, { marked, again: true })) ? servers.reinvite(entry, id) : null
     },
   })
 }
@@ -756,10 +822,14 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
       if (go && !opened.isDestroyed()) opened.close()
     })
   })
-  // What the page holds is saved before each way out above. On any other, such as 重新加载 in macOS's menu, the page asks
-  // to stay while something waits, which Electron takes for a no and says nothing.
+  // What the page holds is saved before each way out above. The only other one is 重新加载, as in macOS's menu, where the
+  // page asks to stay while something waits, which Electron takes for a no and says nothing.
+  const reload = savedToReload(beforeLeaving, () => {
+    if (!opened.isDestroyed()) opened.reload()
+  })
+  opened.webContents.on('did-navigate', reload.gone)
   opened.webContents.on('will-prevent-unload', (event) => {
-    if (goes() || dialog.showMessageBoxSync(opened, unsavedDialog('', '继续')) === 1) event.preventDefault()
+    if (goes() || reload.mayGo()) event.preventDefault()
   })
   // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
   // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its

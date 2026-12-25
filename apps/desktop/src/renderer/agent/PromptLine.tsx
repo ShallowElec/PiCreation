@@ -2,32 +2,29 @@
  * The built-in agent on the canvas, with no panel of its own: one line that grows out of the ✦ along the bottom edge,
  * where the row would unfold. Enter or its send button sends its words to the agent (`agentPrompt`), once until the
  * kernel has taken them. While this page's turn runs, the line says what the turn does and what it spent against its
- * cap beside 停止, and Enter steers the turn. ↑ and ↓ bring back earlier prompts with their receipts, and Escape folds
- * the line back into the star. The newest turn's receipt sits above the line (Receipt.tsx); one that stopped or failed
- * stays there with the line folded, until dismissed. With no provider logged in, the line says so and leads to the
- * Agent settings.
+ * cap beside 停止, and Enter steers the turn. ↑ and ↓ bring back earlier prompts, and Escape folds the line back into the
+ * star. What a turn came to shows at the top right (Receipt.tsx). With no provider logged in, the line says so and leads
+ * to the Agent settings.
  */
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { AgentTurn } from '@picreation/kernel/shared/agent'
 import * as act from '../actions'
 import { api, client } from '../bridge'
 import type { Rect } from '../canvas/camera'
-import { bounds } from '../canvas/geometry'
 import { isEnter } from '../keys'
 import * as icon from '../icons'
 import { duration } from '../motion'
 import { jump, placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
 import { Stat } from '../ui/labels'
-import { ReceiptCard } from './Receipt'
-import { shownReceipt, spendText, walk } from './receiptText'
+import { spendText, walk } from './receiptText'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
-/** The screen box of the line and the receipt above it, which stands outside the line's own box. */
+/** The screen box of the line. */
 function docked(): Rect | null {
-  const parts = [...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt')].map((el) => el.getBoundingClientRect())
-  return bounds(parts.map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height })))
+  const box = document.querySelector('.agent-dock')?.getBoundingClientRect()
+  return box ? { x: box.left, y: box.top, w: box.width, h: box.height } : null
 }
 
 export function PromptLine({
@@ -35,20 +32,17 @@ export function PromptLine({
   open,
   close,
   field,
-  covered,
 }: {
   store: Store
   open: boolean
   close(): void
   /** The field, which / puts the keys back in while the line is open. */
   field: RefObject<HTMLInputElement | null>
-  /** Something else holds the place above the row, such as a question or a panel, so the receipt waits. */
-  covered: boolean
 }) {
   const agent = useStore(store, (s) => s.agent)
   const prompts = useStore(store, (s) => s.agentPrompts)
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
-  const [undone, setUndone] = useState<ReadonlySet<string>>(new Set())
+  const proposals = useStore(store, (s) => s.agentDrafts)
+  const [proposal] = proposals
   // The line stays while it folds back, after it was closed.
   const [shown, setShown] = useState(open)
   if (open && !shown) setShown(true)
@@ -56,116 +50,117 @@ export function PromptLine({
   const [at, setAt] = useState(-1)
   const [draft, setDraft] = useState('')
   const running = agent?.running.find((t) => t.client === client)
-  const receipt = agent && shownReceipt({ receipts: agent.receipts, prompts, at, open, running: running !== undefined, dismissed })
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
 
-  // What the document held as this page sent its prompt, and the turn that took it. Once the turn's receipt is in and
-  // the document holds what the receipt counts as made, the canvas brings that into sight above the receipt, which is
-  // laid out by then. A turn may end before this page ever hears it run, so the receipt is what is waited for.
-  const before = useRef<{ nodes: ReadonlySet<string>; turn?: string } | null>(null)
+  // Once the newest turn of this page's is over and the document holds the cards it made, the canvas brings them into
+  // sight above the line. A turn may end before this page ever hears it run, so its receipt is what is waited for.
+  const [sent] = prompts
   const doc = useStore(store, (s) => s.doc)
   useLayoutEffect(() => {
-    const was = before.current
-    const ended = was?.turn !== undefined && !running && agent?.receipts.find((r) => r.turn === was.turn)
-    if (!was || !ended) return
-    const made = Object.keys(doc.nodes).filter((id) => !was.nodes.has(id))
+    const ended = sent?.before && !running && agent?.receipts.find((r) => r.turn === sent.turn)
+    if (!ended) return
+    const made = Object.keys(doc.nodes).filter((id) => !sent.before?.has(id))
     if (made.length < ended.counts.created) return
-    before.current = null
-    if (made.length) store.set({ bringIntoSight: { ids: made, clear: docked() } })
-  }, [agent, running, doc, prompts, store])
+    const { before: _seen, ...rest } = sent
+    store.set({
+      agentPrompts: store.state.agentPrompts.map((p) => (p === sent ? rest : p)),
+      ...(made.length ? { bringIntoSight: { ids: made, clear: docked() } } : {}),
+    })
+  }, [agent, running, doc, sent, store])
 
   // Words on their way to the kernel: Enter again before it answers would send them twice.
   const [sending, setSending] = useState(false)
-  /**
-   * Sends `words`; `typed` ones were the field's, which then empties but for what is typed meanwhile, where a receipt's
-   * 重试 leaves a draft alone.
-   */
-  const send = async (words: string, typed: boolean) => {
+  const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
+  /** Only the explicit draft button can send a proposal. Never clear the person's own field on that path. */
+  const send = async (suggestion?: typeof proposal) => {
+    const words = (suggestion?.text ?? text).trim()
     if (!words || sending) return
     setSending(true)
-    try {
-      // The agent reads the project as the kernel has it.
-      if (!(await act.allSaved('发送'))) return
-      const sent = { nodes: new Set(Object.keys(store.state.doc.nodes)) }
-      before.current = sent
-      const { turn } = await api.agentPrompt(words)
-      if (before.current === sent) before.current = { ...sent, turn }
-      store.set({ agentPrompts: [{ turn, text: words }, ...store.state.agentPrompts] })
-      if (typed) setDraft((now) => (now.trim() === words ? '' : now))
-      setAt(-1)
-    } catch (error) {
-      act.failed(error)
-    } finally {
-      setSending(false)
+    const isTaken = await act.askAgent(store, words)
+    setSending(false)
+    if (!isTaken) return
+    if (suggestion) {
+      if (store.state.agentDrafts[0] === suggestion) dismissDraft()
+      return
     }
+    setDraft((now) => (now.trim() === words ? '' : now))
+    setAt(-1)
   }
-  const retry = receipt && prompts.find((p) => p.turn === receipt.turn)?.text
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     // An input method's keys pick its candidates.
     if (e.nativeEvent.isComposing) return
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault()
       setAt(walk(at, e.key === 'ArrowUp' ? 1 : -1, prompts.length))
-    } else if (isEnter(e)) void send(text.trim(), true)
+    } else if (isEnter(e)) void send()
   }
 
+  if (!shown) return null
   return (
-    <>
-      {receipt && !covered && (
-        <ReceiptCard
-          key={receipt.turn}
-          store={store}
-          receipt={receipt}
-          undone={undone.has(receipt.turn)}
-          onUndo={() => void act.undoTurn(store, receipt.turn).then((done) => done && setUndone((u) => new Set(u).add(receipt.turn)))}
-          onRetry={retry ? () => void send(retry, false) : undefined}
-          onDismiss={() => {
+    <Line closing={!open} onGone={gone} onEscape={close}>
+      {proposal && (
+        <div className="agent-proposal">
+          <label>
+            <bdi>{proposal.name}</bdi> 拟稿
+            <textarea
+              autoFocus
+              aria-label={`${proposal.name} 拟稿`}
+              value={proposal.text}
+              rows={3}
+              onChange={(e) => store.set({ agentDrafts: [{ ...proposal, text: e.target.value }, ...proposals.slice(1)] })}
+            />
+          </label>
+          {proposals.length > 1 && <span>还有 {proposals.length - 1} 份</span>}
+          <button type="button" className="link quiet-link" disabled={sending} onClick={dismissDraft}>
+            不用
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            disabled={signedOut || sending || !proposal.text.trim()}
+            onClick={() => void send(proposal)}
+          >
+            发送草稿
+          </button>
+        </div>
+      )}
+      {signedOut ? (
+        <p className="agent-note">
+          先登录一个模型提供商
+          <button
+            className="link"
+            onClick={() => {
+              close()
+              jump(store, placeAt('agent'))
+            }}
+          >
+            去设置
+          </button>
+        </p>
+      ) : (
+        <input
+          ref={field}
+          className="agent-field"
+          value={text}
+          placeholder={running ? '补充一句，Agent 会接着做…' : '一句话告诉 Agent 要做什么…'}
+          aria-label="让 Agent 做"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => {
             setAt(-1)
-            setDismissed((d) => new Set(d).add(receipt.turn))
+            setDraft(e.target.value)
           }}
+          onKeyDown={keys}
         />
       )}
-      {shown && (
-        <Line closing={!open} onGone={gone} onEscape={close}>
-          {signedOut ? (
-            <p className="agent-note">
-              先登录一个模型提供商
-              <button
-                className="link"
-                onClick={() => {
-                  close()
-                  jump(store, placeAt('agent'))
-                }}
-              >
-                去设置
-              </button>
-            </p>
-          ) : (
-            <input
-              ref={field}
-              className="agent-field"
-              value={text}
-              placeholder={running ? '补充一句，Agent 会接着做…' : '一句话告诉 Agent 要做什么…'}
-              aria-label="让 Agent 做"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => {
-                setAt(-1)
-                setDraft(e.target.value)
-              }}
-              onKeyDown={keys}
-            />
-          )}
-          {running && <Running turn={running} />}
-          {!signedOut && (
-            <icon.IconButton label="发送" disabled={!text.trim() || sending} onClick={() => void send(text.trim(), true)}>
-              <icon.Send />
-            </icon.IconButton>
-          )}
-        </Line>
+      {running && <Running turn={running} />}
+      {!signedOut && (
+        <icon.IconButton label="发送" disabled={!text.trim() || sending} onClick={() => void send()}>
+          <icon.Send />
+        </icon.IconButton>
       )}
-    </>
+    </Line>
   )
 }
 
@@ -182,7 +177,7 @@ function Running({ turn }: { turn: AgentTurn }) {
           {text}
         </Stat>
       </span>
-      <button className="pill" onClick={() => void api.agentAbort().catch(act.failed)}>
+      <button className="pill" onClick={() => void api.stopAgent(turn.turn).catch(act.failed)}>
         <icon.Stop />
         停止
       </button>
@@ -207,7 +202,7 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
       ],
       { ...GROW, duration: duration('unfold', GROW.duration), fill: 'both' },
     )
-    el.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true })
+    el.querySelector<HTMLElement>('textarea, input, button')?.focus({ preventScroll: true })
   }, [])
   useLayoutEffect(() => {
     const animation = growing.current

@@ -1,10 +1,15 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { catalogue } from '@picreation/kernel/shared/catalogue'
+import { SHELL_ACTIONS } from '@picreation/kernel/shared/shellActions'
+import type { ViewCommand } from '@picreation/kernel/shared/view'
+import { pageAction, pageCaller, Views } from '@picreation/kernel/testing'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import { act } from 'react'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { logFrom } from './actions/commands'
 import { App } from './App'
-import { api } from './bridge'
+import { api, client } from './bridge'
 import { Part, SidePart } from './chrome/Part'
 import { mount } from './fakeDom'
 import { hearFaults } from './faults'
@@ -68,6 +73,7 @@ function app(workspace: 'canvas' | 'script' | 'board' | 'edit') {
     runs: [],
     downloads: { downloads: [] },
     asks: [],
+    questions: [],
     plugins: { plugins: [], problems: [] },
     contributions: { entries: [] },
     backend: { models: [], backends: [], runsOn: {} },
@@ -84,6 +90,76 @@ function app(workspace: 'canvas' | 'script' | 'board' | 'edit') {
   const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
   return { store, logged, page: mount(<App store={store} />) }
 }
+
+const entries = new Map(catalogue({ shell: SHELL_ACTIONS }).map((entry) => [entry.id, entry]))
+
+/** Drive the real view listener with what a tool actually sent, from a workspace where the canvas is not mounted. */
+function listening() {
+  const subscriptions = vi.spyOn(api, 'on')
+  const { page, store } = app('script')
+  const receive = subscriptions.mock.calls.find(([channel]) => channel === 'view')![1] as (message: ViewCommand) => void
+  const views = new Views({ present: () => true, emit: receive })
+  views.report(client, { viewport: { x: 0, y: 0, width: 620, height: 480, zoom: 1 }, selection: [], focused: true })
+  const ctx = pageCaller()
+  const point = (id: string, args: unknown) =>
+    act(async () => {
+      await pageAction(entries.get(id)!, args, ctx, views)
+    })
+  const follow = (id: string) =>
+    page.settle(() => store.set({ following: id, agents: [{ id, actor: 'external:one', name: 'Codex', colour: 0, runs: 0 }] }))
+  return { store, page, point, follow }
+}
+
+it.each([null, 'external:other', 'external:one'])('opens a page only on request or while following the right agent (%s)', async (id) => {
+  const { store, page, point, follow } = listening()
+  if (id) await follow(id)
+  await point('page.settings', { section: 'keys' })
+  const follows = id === 'external:one'
+  expect(store.state.place.place).toBe(follows ? 'settings' : 'canvas')
+  expect(page.text().includes('Codex 建议：设置')).toBe(!follows)
+  if (!follows) await page.click('去看看')
+  expect(store.state.place).toMatchObject({ place: 'settings', section: 'keys' })
+  expect(page.text()).not.toContain('去看看')
+})
+
+it('opens an attributed prompt draft on request and sends only what the person reviewed, leaving their own words alone', async () => {
+  const { store, page, point, follow } = listening()
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'turn' })
+  await follow('external:one')
+  await point('agentPrompt', ['Draw the lighthouse\nat night'])
+  expect(store.state.workspace).toBe('script')
+  await page.click('去看看')
+  expect(store.state.workspace).toBe('canvas')
+  expect(page.valueOf('Codex 拟稿')).toBe('Draw the lighthouse\nat night')
+  expect(page.valueOf('让 Agent 做')).toBe('')
+  await page.type('让 Agent 做', 'My own draft')
+  await page.type('Codex 拟稿', 'At sunrise')
+  await page.press('Codex 拟稿', 'Enter')
+  await point('agentPrompt', ['Second draft'])
+  await page.click('去看看')
+  expect(prompt).not.toHaveBeenCalled()
+  expect(page.valueOf('Codex 拟稿')).toBe('At sunrise')
+  await page.click('发送草稿')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('At sunrise')
+  expect(page.valueOf('Codex 拟稿')).toBe('Second draft')
+  await page.click('不用')
+  expect(page.valueOf('让 Agent 做')).toBe('My own draft')
+  expect(prompt).toHaveBeenCalledTimes(1)
+})
+
+it('shows the full external address before a separate press opens it, even while following', async () => {
+  const { page, point, follow } = listening()
+  const open = vi.fn()
+  Object.assign(window, { open })
+  await follow('external:one')
+  const url = 'https://example.org/draw?name=sea'
+  await point('shell.openExternal', { url })
+  await page.click('去看看')
+  expect(page.text()).toContain(url)
+  expect(open).not.toHaveBeenCalled()
+  await page.click('打开网页')
+  expect(open).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer')
+})
 
 it.each([
   ['canvas', '画布', '剪辑', 'edit'],

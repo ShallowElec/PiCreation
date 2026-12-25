@@ -12,13 +12,14 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { TokenRequest } from '../shared/admin'
-import type { Scope } from '../shared/auth'
-import { PAGE_TOKEN_DAYS, type AgentTokenInfo, type GatewayCall } from '../shared/gateway'
+import { inPlaceOf, type AgentMode, type ModeSet } from '../shared/agentMode'
+import { ROLES, type Principal, type Scope } from '../shared/auth'
+import { AGENT_SCOPES, PAGE_TOKEN_DAYS, UNMARKED, type AgentTokenInfo, type GatewayCall } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Accounts } from './accounts'
 import type { Device } from './devices'
 import type { ProjectIndex } from './projects'
-import type { Caller, GatewayHandlers } from './rpc'
+import type { Caller, GatewayCaller, GatewayHandlers } from './rpc'
 import { listWriter, readList } from './store'
 
 export interface AgentToken extends AgentTokenInfo {
@@ -63,7 +64,12 @@ export class AgentTokens {
    * Makes a token of `account`; the token is in this answer only. Refused when the account holds `AGENT_TOKEN_LIMIT`
    * that have not expired, checked before anything is written.
    */
-  async add(account: string, { name, scopes, ttlMs, limits }: TokenRequest): Promise<{ info: AgentTokenInfo; token: string }> {
+  async add(
+    account: string,
+    { name, scopes, ttlMs, limits }: TokenRequest,
+    onPage: boolean,
+    mode?: AgentMode,
+  ): Promise<{ info: AgentTokenInfo; token: string }> {
     const now = Date.now()
     if (this.of(account).filter((token) => !expired(token, now)).length >= AGENT_TOKEN_LIMIT)
       throw new KernelError('refused', `访问令牌已达 ${AGENT_TOKEN_LIMIT} 个：先撤销一个`)
@@ -75,6 +81,8 @@ export class AgentTokens {
       name,
       scopes: [...new Set<Scope>(scopes)],
       ...(limits ? { limits } : {}),
+      ...(mode ? { mode: { is: mode } } : {}),
+      onPage,
       createdAt: now,
       expiresAt: ttlMs === null ? null : now + ttlMs,
       hash: sha256(secret).toString('hex'),
@@ -115,6 +123,54 @@ export class AgentTokens {
     return token && shown(token)
   }
 
+  /** Has token `id` of `account` go by `mode`, kept with it with `keep`; answers its name and the mode it may have. */
+  async setMode(account: string, id: string, mode: ModeSet | null, keep: boolean): Promise<{ name: string; mode: ModeSet | null }> {
+    const token = this.#own(account, id)
+    const allowed = mode && bounded(mode, token)
+    if (keep && allowed) await this.#change(token, { mode: inPlaceOf(allowed, token.mode) })
+    return { name: token.name, mode: (keep || !allowed ? token.mode : allowed) ?? null }
+  }
+
+  /**
+   * Has token `id` of `account` reach all there is for one, as far as its person does, keeping its limits, its end and
+   * its mode; `onPage`, the device whose page asks, holds it to what a token made there may be.
+   */
+  async raise(account: string, id: string, onPage?: Pick<Device, 'kind' | 'shell'>): Promise<string> {
+    const token = this.#own(account, id)
+    const ttlMs = token.expiresAt === null ? null : token.expiresAt - Date.now()
+    if (onPage) boundedOnPage({ ...token, scopes: AGENT_SCOPES, ttlMs }, onPage)
+    // Whoever saw it on a page may hold it by now, however it was made.
+    await this.#change(token, { scopes: [...AGENT_SCOPES], ...(onPage ? { onPage: true } : {}) })
+    return token.name
+  }
+
+  /** Has token `id` of `account` stay stopped since `at`, until null lets it go on; answers its name. */
+  async setStopped(account: string, id: string, at: number | null): Promise<string> {
+    const token = this.#own(account, id)
+    await this.#change(token, { stoppedAt: at ?? undefined, ...(at === null ? {} : { lastStop: at }) })
+    return token.name
+  }
+
+  #own(account: string, id: string): AgentToken {
+    const token = this.#tokens.get(id)
+    if (token?.account !== account) throw new KernelError('not-found', NO_TOKEN)
+    return token
+  }
+
+  /** Has `token` hold `change`, and as before again when that cannot be saved. */
+  async #change(
+    token: AgentToken,
+    change: Partial<Pick<AgentToken, 'mode' | 'stoppedAt' | 'lastStop' | 'scopes' | 'onPage'>>,
+  ): Promise<void> {
+    const { mode, stoppedAt, lastStop, scopes, onPage } = token
+    Object.assign(token, change)
+    await this.#save().catch((error: unknown) => {
+      Object.assign(token, { mode, stoppedAt, lastStop, scopes, onPage })
+      throw error
+    })
+    this.#told(token.account)
+  }
+
   /** Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. */
   async revoke(id: string): Promise<void> {
     const token = this.#tokens.get(id)
@@ -149,6 +205,22 @@ export class AgentTokens {
   }
 }
 
+/**
+ * `mode` as `token` may have it. One made on a page, which page code or someone else may hold, goes by 全部放行 for a
+ * time only, and never past its own end. One from before it was noted where a token is made counts as made on a page
+ * when it lasts no longer than those do.
+ */
+function bounded(mode: ModeSet, { onPage, createdAt, expiresAt }: AgentToken): ModeSet {
+  const paged = onPage ?? (expiresAt !== null && expiresAt - createdAt <= PAGE_TTL_MS)
+  if (mode.is !== 'bypass' || !paged) return mode
+  if (mode.until === undefined) throw new KernelError('invalid', '在浏览器里创建的访问令牌只能限时全部放行')
+  return { ...mode, until: Math.min(mode.until, expiresAt ?? mode.until) }
+}
+
+/** The scopes `token` has by now: those it was made with that its person, whose role may have changed, still holds. */
+export const agentScopes = (scopes: readonly Scope[], role: 'owner' | 'member'): Scope[] =>
+  scopes.filter((scope) => (ROLES[role] as readonly Scope[]).includes(scope))
+
 export type AgentTokenCall = Extract<GatewayCall, `agentTokens.${string}`>
 
 export interface AgentTokenOptions {
@@ -157,8 +229,10 @@ export interface AgentTokenOptions {
   projects: Pick<ProjectIndex, 'ownedBy'>
   /** Where the MCP's address starts, when the gateway knows it better than the page (`AgentMcp.origin`). */
   origin(): string | undefined
-  /** Tells `account`'s devices other than `device` that the token `name` was made on it. */
-  made(account: string, device: Device, name: string): void
+  /** The mode `account` has their new agents begin with. */
+  newMode(account: string): Promise<AgentMode | undefined>
+  /** Tells `account`'s devices other than `device` that the token `name` was made on it, or `raised` to 「全部」. */
+  made(account: string, device: Pick<Device, 'id' | 'name'>, name: string, raised?: true): void
   log(line: string): void
 }
 
@@ -167,23 +241,36 @@ export interface AgentTokenOptions {
  * `PAGE_TOKEN_DAYS`, when it may run carries an allowance, and never asks its own client: a page-made token taken
  * by someone else would otherwise approve its own spending past the allowance.
  */
-function fromPage({ ttlMs, scopes, limits }: TokenRequest, caller: Caller): void {
+function fromPage(token: PageToken, caller: Caller): void {
   if (!caller.page) throw new KernelError('forbidden', ELSEWHERE)
-  if (ttlMs === null || ttlMs > PAGE_TTL_MS) throw new KernelError('invalid', `在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效`)
-  if (scopes.includes('run') && !limits?.allowance) throw new KernelError('invalid', '在浏览器里创建可生成的访问令牌要设额度')
-  if (limits?.elicit) throw new KernelError('invalid', '在浏览器里创建的访问令牌不能在 Agent 客户端中确认')
+  boundedOnPage(token, caller.device)
+}
+
+type PageToken = { ttlMs: number | null; scopes: readonly Scope[]; limits?: Principal['limits'] | undefined }
+
+function boundedOnPage({ ttlMs, scopes, limits }: PageToken, { kind, shell }: Pick<Device, 'kind' | 'shell'>): void {
+  const why = (words: string) => new KernelError('invalid', kind === 'desktop' && !shell ? UNMARKED : words)
+  if (ttlMs === null || ttlMs > PAGE_TTL_MS) throw why(`在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效`)
+  if (scopes.includes('run') && !limits?.allowance) throw why('在浏览器里创建可生成的访问令牌要设额度')
 }
 
 export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, AgentTokenCall> {
   /** Whether `caller` may see and revoke the tokens of `account`: their own, or anyone's for the owner. */
-  const reaches = (caller: Caller, account: string) => caller.account.id === account || caller.account.role === 'owner'
+  const reaches = (caller: GatewayCaller, account: string) =>
+    caller.account.id === account || (caller.account.role === 'owner' && (!caller.agent || caller.agent.scopes.includes('admin')))
   return {
     'agentTokens.create': async (request, caller) => {
-      if (!caller.shell) fromPage(request, caller)
-      const { account, device } = caller
-      const { info, token } = await o.tokens.add(account.id, request)
-      o.log(`made the agent token ${info.id} of ${account.id} on ${caller.shell ? 'the desktop app' : 'a page'}, ${info.scopes.join(', ')}`)
-      o.made(account.id, device, info.name)
+      if (!caller.agent && !caller.shell) fromPage(request, caller)
+      const { account, agent } = caller
+      if (
+        agentScopes(request.scopes, account.role).length < request.scopes.length ||
+        (agent && request.scopes.some((s) => !agent.scopes.includes(s)))
+      )
+        throw new KernelError('forbidden', '访问令牌的权限不能超过你自己的权限')
+      const { info, token } = await o.tokens.add(account.id, request, !caller.shell && !agent, await o.newMode(account.id))
+      const by = agent ? 'an agent' : caller.shell ? 'the desktop app' : 'a page'
+      o.log(`made the agent token ${info.id} of ${account.id} on ${by}, ${info.scopes.join(', ')}`)
+      o.made(account.id, caller.agent ? caller.agent : caller.device, info.name)
       const origin = o.origin()
       const projects = o.projects.ownedBy(account.id).map(({ id, name }) => ({ id, name, path: `/p/${id}/mcp` }))
       return { token, info, mcp: { ...(origin && { origin }), projects } }
@@ -193,6 +280,18 @@ export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, 
       // Another person's tokens are no business of a member's; it says no more than that there is no such account.
       if (!reaches(caller, whose) || !o.accounts.get(whose)) throw new KernelError('not-found', '没有这个成员')
       return o.tokens.of(whose)
+    },
+    'agentTokens.raise': async (id, caller) => {
+      const { account, device, agent } = caller
+      if (agent && agentScopes(AGENT_SCOPES, account.role).some((scope) => !agent.scopes.includes(scope)))
+        throw new KernelError('forbidden', '访问令牌的权限不能超过你自己的权限')
+      if (!agent && !caller.shell && !caller.page) throw new KernelError('forbidden', ELSEWHERE)
+      // Its own dialog confirms it there, which code of a plugin in the page would go past.
+      if (!caller.shell && device?.shell)
+        throw new KernelError('forbidden', '把权限改为「全部」要在桌面应用的系统对话框里确认。没有出现对话框时，请更新桌面应用')
+      const name = await o.tokens.raise(account.id, id, caller.shell ? undefined : device)
+      o.log(`let the agent token ${id} of ${account.id} reach all it may`)
+      o.made(account.id, caller.agent ? caller.agent : caller.device, name, true)
     },
     'agentTokens.revoke': async (id, caller) => {
       const token = o.tokens.get(id)

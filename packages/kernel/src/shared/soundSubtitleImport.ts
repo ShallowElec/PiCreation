@@ -1,5 +1,5 @@
-import { nextTimelineId } from '@picreation/kernel/shared/editCut'
-import { laidOut, pictureLength, type Cut, type DrawnSound, type PlayedCaption } from '@picreation/kernel/shared/timeline'
+import { timelineIds } from './editCut'
+import { laidOut, pictureLength, type Cut, type DrawnSound, type PlayedCaption } from './timeline'
 import { parseSubtitles, placeCues } from './subtitleImport'
 
 export interface PreparedSoundCaptionImport {
@@ -52,10 +52,11 @@ function prepareSoundCaptionImportFromCues(
   const { placed, rounded } = placeCues(parsed.cues, frameAt, Math.min(sound.frames, pictureFrames - sound.start))
   const present = captionsOf(cut)
   const captions: PlayedCaption[] = []
+  const nextId = timelineIds(cut, `subtitle-${sound.id}`)
   for (const cue of placed) {
     const caption: PlayedCaption = {
       ...cue,
-      id: nextTimelineId({ ...cut, captions: [...cut.captions, ...captions] }, `subtitle-${sound.id}`),
+      id: nextId(),
       start: sound.start + cue.start,
       soundId: sound.id,
       review: true,
@@ -95,9 +96,10 @@ export function applySoundCaptionImport(cut: Cut, sound: DrawnSound, prepared: P
   if (!isSoundCaptionImportCurrent(cut, sound, prepared)) throw new Error('字幕预览已失效，请重新导入')
   const present = captionsOf(cut)
   const captions: PlayedCaption[] = []
+  const nextId = timelineIds(cut, `subtitle-${sound.id}`)
   for (const caption of prepared.captions) {
     if (present.some((existing) => sameCaption(existing, caption))) continue
-    captions.push({ ...caption, id: nextTimelineId({ ...cut, captions: [...cut.captions, ...captions] }, `subtitle-${sound.id}`) })
+    captions.push({ ...caption, id: nextId() })
   }
   return captions.length ? { ...cut, captions: [...cut.captions, ...captions] } : cut
 }

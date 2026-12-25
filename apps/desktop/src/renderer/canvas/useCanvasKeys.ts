@@ -119,6 +119,8 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
       if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target) && !ends) return
       if (e.code === 'Space') {
+        // A button reached by Tab keeps its native press, in particular a question's answer, which ignores Enter.
+        if (isPressable(e.target)) return
         space.current = true
         root.current?.classList.add('panning')
         e.preventDefault()

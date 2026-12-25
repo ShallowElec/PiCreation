@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest'
 import { isFor, personalViews, type PersonChannel } from './personal'
+import type { ActivityNews } from './shared/activity'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
 import { ROLES, type Principal } from './shared/auth'
+import type { QuestionOver } from './shared/question'
 
 const of = (account?: string): Principal => ({
   id: account ?? 'device',
@@ -30,6 +32,7 @@ const personal = personalViews({
   agent: agentOf,
   spent: spentOf,
   llmSpent: llmOf,
+  activity: (entry, account) => ({ ...entry, name: account }),
   openRequests: (account) => [{ id: account, title: '生成', at: 1, status: 'unknown' }],
 })
 
@@ -82,6 +85,36 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
   expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(theirs)
 })
 
+it('keeps the destination of a page hint out of other accounts and other event streams', () => {
+  const hint: Events['view'] = {
+    client: 'laptop',
+    account: 'a',
+    agent: 'external:one',
+    title: '搜索',
+    manual: false,
+    target: { kind: 'search', query: 'private' },
+  }
+  expect(isFor('view', hint, of('a'), 'laptop')).toBe(true)
+  expect(isFor('view', hint, of('a'), 'phone')).toBe(false)
+  expect(isFor('view', hint, of('b'), 'laptop')).toBe(false)
+  expect(isFor('view', hint, of('a'))).toBe(false)
+})
+
+it("tells what was changed of a person's settings to them alone, and of a shared project to whoever has it open", () => {
+  const own: ActivityNews = { own: { account: 'b' }, unsaved: true }
+  expect([isFor('activity', own, of('a')), isFor('activity', own, of('b'))]).toEqual([false, true])
+  expect(isFor('activity', { unsaved: true }, of('a'))).toBe(true)
+})
+
+it.each([
+  ['the person it was put to', undefined, of('a'), true],
+  ['nobody it was not put to', undefined, of('b'), false],
+  ['of the machine: not that person where they do not run it', 'admin' as const, { ...of('a'), scopes: [...ROLES.member] }, false],
+])('how an agent’s question ended is told to %s', (_, scope, principal, hears) => {
+  const over: QuestionOver = { id: 'question:1', account: 'a', agent: 'Codex', how: 'yes', ...(scope ? { scope } : {}) }
+  expect(isFor('questionOver', over, principal)).toBe(hears)
+})
+
 it.each([
   ['its owner hears them', of('a'), true],
   ['someone it is only shared with does not', { ...of('b'), projectOwner: 'a' }, false],
@@ -116,4 +149,23 @@ it.each([
     problems: [],
     allowsUnlisted: false,
   })
+})
+
+it('tells everyone in a shared project which agents are at work and whose they are, and how far one goes and what it spends to its person alone', () => {
+  const agent = {
+    id: 'external:x',
+    actor: 'external:x',
+    name: 'Codex',
+    account: 'a',
+    person: '小林',
+    colour: 0,
+    runs: 0,
+    spent: spentOf('a'),
+    mode: { is: 'bypass' },
+  } as const
+  const heard = (principal: Principal) => personal('agents', [agent], { principal, client: undefined })[0]
+  const { person, spent, mode, ...bare } = agent
+  expect(heard(of('a'))).toEqual({ ...bare, spent, mode })
+  expect(heard(of('b'))).toEqual({ ...bare, person })
+  expect(heard({ ...of('b'), projectOwner: '小林' })).toEqual({ ...bare, person, locked: true })
 })

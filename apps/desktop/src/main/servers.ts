@@ -23,8 +23,16 @@ import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { cleanName } from '@picreation/kernel/shared/delivery'
-import type { TokenRequest } from '@picreation/kernel/shared/admin'
-import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import type { LetLoose, TokenRequest } from '@picreation/kernel/shared/admin'
+import {
+  SHELL_HEADER,
+  type AgentMcp,
+  type AgentTokenInfo,
+  type DeviceInfo,
+  type InviteInfo,
+  type JoinInfo,
+  type MemberInfo,
+} from '@picreation/kernel/shared/gateway'
 import { because, messageOf, worded } from '@picreation/kernel/shared/reason'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
@@ -448,12 +456,62 @@ export class Servers {
 
   /** Makes agent token `request` of this desktop's account at server `entry`, as only main may (`SHELL_HEADER`). */
   agentToken(entry: ServerEntry, request: TokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp }> {
+    return this.#ask(entry, 'agentTokens.create', request)
+  }
+
+  /** The agent tokens of this desktop's account at server `entry`. */
+  agentTokens(entry: ServerEntry): Promise<AgentTokenInfo[]> {
+    return this.#ask(entry, 'agentTokens.list', null)
+  }
+
+  /** Has this desktop's account's agent token `id` at server `entry` reach all they may, as main makes one. */
+  async raiseToken(entry: ServerEntry, id: string): Promise<void> {
+    await this.#ask(entry, 'agentTokens.raise', id)
+  }
+
+  /** Has an agent of this desktop's account go by 全部放行 as `request` says, set at the kernel of its project `project`. */
+  async letLoose(entry: ServerEntry, project: string, request: LetLoose): Promise<void> {
+    await this.#ask(entry, 'setAgentMode', { ...request, mode: 'bypass' }, `/p/${project}/rpc`)
+  }
+
+  /** The devices asking to join this desktop's account at server `entry`. */
+  joins(entry: ServerEntry): Promise<JoinInfo[]> {
+    return this.#ask(entry, 'devices.joins')
+  }
+
+  /** Lets in the device asking as join `id` at server `entry`, as one that may ask the person as this desktop does. */
+  async approveJoin(entry: ServerEntry, id: string): Promise<void> {
+    await this.#ask(entry, 'devices.approve', id)
+  }
+
+  /** Whether server `entry` lets this desktop do what only the system's dialog confirms, and pass that on (`DeviceInfo.shell`). */
+  async marked(entry: ServerEntry): Promise<boolean> {
+    return (await this.#ask<DeviceInfo[]>(entry, 'devices.list')).some((device) => device.current && device.shell)
+  }
+
+  /** The people of server `entry`, whose owner this desktop is signed in as. */
+  members(entry: ServerEntry): Promise<MemberInfo[]> {
+    return this.#ask(entry, 'members.list')
+  }
+
+  /** Makes a member called `name` at server `entry`, whose invite lets their desktop app ask them as this one does. */
+  invite(entry: ServerEntry, name: string): Promise<{ member: MemberInfo; invite: InviteInfo }> {
+    return this.#ask(entry, 'members.invite', name)
+  }
+
+  /** Makes such an invite for member `id` of server `entry`. */
+  reinvite(entry: ServerEntry, id: string): Promise<InviteInfo> {
+    return this.#ask(entry, 'members.reinvite', id)
+  }
+
+  /** What server `entry` answers call `name` of main's own, the gateway's or at `path` a project's, marked as only main may (`SHELL_HEADER`). */
+  #ask<T>(entry: ServerEntry, name: string, arg?: unknown, path = '/gateway/rpc'): Promise<T> {
     return this.#reach(entry, async (at) =>
-      answer(
-        await this.#fetch(at, '/gateway/rpc/agentTokens.create', {
+      answer<T>(
+        await this.#fetch(at, `${path}/${name}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', [SHELL_HEADER]: this.#mark },
-          body: JSON.stringify([request]),
+          body: JSON.stringify(arg === undefined ? [] : [arg]),
         }),
       ),
     )

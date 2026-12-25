@@ -153,6 +153,8 @@ export interface RunOrigin {
   turn?: string
   account?: string
   accountName?: string
+  /** What asked for it, by its id in 活动: a tool call, or a person's press. */
+  call?: string
 }
 
 export const originSchema = z.object({
@@ -160,7 +162,15 @@ export const originSchema = z.object({
   turn: z.string().optional(),
   account: z.string().min(1).optional(),
   accountName: z.string().optional(),
+  call: z.string().optional(),
 }) satisfies z.ZodType<RunOrigin>
+
+/** The run's activity id stays the same after a restart. Only the node id may itself contain a slash. */
+export const runEntry = (call: string, node: string): string => `${call}/${node}`
+export const callOfRun = (entry: string): [call: string, node: string] => {
+  const at = entry.indexOf('/')
+  return [entry.slice(0, at), entry.slice(at + 1)]
+}
 
 /** The account `origin` names, with its name, as a server's worker is told whose a run's calls are; none if it names none. */
 export const originAccount = (origin: RunOrigin | undefined): Account | undefined =>
@@ -230,6 +240,8 @@ interface StartOptions {
 export interface RunHooks {
   /** A restored job may already be running at its provider while waiting here. */
   cancelWaiting?(node: string): void
+  /** The run of `node` was cancelled, waiting or under way: it ends without having failed. */
+  cancelled?(node: string): void
   changed(runs: RunState[]): void
   /**
    * What a run failed with as its card may say it: a plugin that throws an error as it got it gives the computer's paths
@@ -462,10 +474,12 @@ export class RunQueue {
    * holds while a step is out of date, as the page's `failedStep` shows it, so it clears once there is none to run.
    */
   #holding(): [string, Failure][] {
-    return [...this.#failed].filter(([node, { kind, from, step }]) => {
-      if (kind === 'steps' && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
-      return from === undefined || equal(from, this.#hooks.madeFrom?.(node))
-    })
+    return [...this.#failed].filter(([node, failure]) => this.#holds(node, failure))
+  }
+
+  #holds(node: string, { kind, from, step }: Failure, draft?: () => unknown): boolean {
+    if (kind === 'steps' && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
+    return from === undefined || equal(from, draft ? draft() : this.#hooks.madeFrom?.(node))
   }
 
   /**
@@ -491,9 +505,10 @@ export class RunQueue {
     return JSON.stringify(this.#holding().map(([node, failure]) => [node, this.#upTo(node, failure)]))
   }
 
-  /** What the generation of `node` that is listed as failed made before it did. */
-  partial(node: string): PartlyMade | undefined {
-    return this.#holding().find(([id]) => id === node)?.[1].partial
+  /** What a failed generation already made, if it still holds for the preview's draft or the live card. */
+  partial(node: string, draft?: () => unknown): PartlyMade | undefined {
+    const failure = this.#failed.get(node)
+    return failure?.partial && this.#holds(node, failure, draft) ? failure.partial : undefined
   }
 
   /** Fix `index` of those `node`'s failed run offers, and the run to start again; undefined once it runs again, or for no such fix. */
@@ -756,6 +771,7 @@ export class RunQueue {
     if (index >= 0) {
       this.#waiting.splice(index, 1)
       this.#hooks.cancelWaiting?.(node)
+      this.#hooks.cancelled?.(node)
     }
     this.#failed.delete(node)
     this.#leave(node)
@@ -863,7 +879,8 @@ export class RunQueue {
       .catch((error: unknown) => {
         const { message, detail } = worded(error, this.#hooks.accountNeeded)
         const shown = (text: string) => this.#hooks.shown?.(text) ?? text
-        if (!running.abort.signal.aborted)
+        if (running.abort.signal.aborted) this.#hooks.cancelled?.(job.node)
+        else
           this.#failed.set(job.node, {
             // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
             kind: error instanceof RunFailure && error.step ? 'steps' : job.kind,

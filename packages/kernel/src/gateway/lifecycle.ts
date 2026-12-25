@@ -13,13 +13,16 @@ import { mkdir, realpath, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { GatewayAnswer, GatewayAsk, GatewayAsks, TurnAsk, WorkerAsk } from '../gatewayLink'
 import { jailedTo } from '../jail'
+import type { AgentTokens } from './agentTokens'
 import { KeptRuns } from '../keptRuns'
+import { moveProjectFiles } from '../projectFiles'
 import { lockProject } from '../lock'
 import { folderThere, Project, refuseFolderGone, refuseMissing } from '../project'
 import { Offers } from '../sites/registry'
 import { deleteEmpty, hasProject, holdsProject, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { EXPORTING_NOW } from '../shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH, UNTITLED } from '../shared/calls/project'
+import type { ModeSet } from '../shared/agentMode'
 import { KernelError } from '../shared/rpc'
 import { Shares } from '../shares'
 import { newBatch } from '../trash'
@@ -37,6 +40,9 @@ export interface LifecycleOptions {
   projects: ProjectIndex
   people: People
   kernels: Kernels
+  agentTokens: Pick<AgentTokens, 'setMode' | 'setStopped'>
+  /** Tells the devices of `account` other than `device` that their agent `name` was set to 全部放行 on it. */
+  letLoose(account: string, device: { id: string; name: string }, name: string): void
   log(line: string): void
 }
 
@@ -74,8 +80,15 @@ export class Lifecycle {
     this.#o = options
   }
 
+  /** It may be at work in another project of theirs too, which then goes by the mode at once. */
+  async #mode(account: string, { agent, mode, keep }: { agent: string; mode: ModeSet | null; keep: boolean }): Promise<GatewayAnswer> {
+    const held = await this.#o.agentTokens.setMode(account, agent, mode, keep)
+    if (keep && held.mode) this.#o.kernels.tell({ type: 'agentMode', agent, mode: held.mode })
+    return held
+  }
+
   /** Answers what `project`'s kernel asks. */
-  async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk>): Promise<GatewayAnswer> {
+  async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk | { op: 'agentAction' }>): Promise<GatewayAnswer> {
     if (ask.op === 'renamed') {
       await this.#o.projects.rename(project, ask.name)
       return null
@@ -88,6 +101,25 @@ export class Lifecycle {
         return this.#o.people.get(account)
       case 'patch':
         return this.#patch(account, ask.patch)
+      case 'agentMode':
+        return this.#mode(account, ask)
+      case 'agentStopped': {
+        const { agent, at } = ask
+        const name = await this.#o.agentTokens.setStopped(account, agent, at)
+        // It may be at work in another project of theirs too.
+        this.#o.kernels.tell({
+          type: 'agentStopped',
+          account,
+          accountName: this.#o.accounts.get(account)?.name ?? account,
+          agent,
+          name,
+          at,
+        })
+        return null
+      }
+      case 'agentLetLoose':
+        this.#o.letLoose(account, ask.device, ask.name)
+        return null
       case 'create':
         return this.#navigation(await this.create(account))
       case 'open':
@@ -321,6 +353,7 @@ export class Lifecycle {
     await shares.load()
     await shares.move(from, to)
     await KeptRuns.move(data, from, to)
+    await moveProjectFiles(data, from, to)
   }
 
   /** Has `account`'s recent projects, and the one they opened last, lead to `to`, where the project in `from` went. */

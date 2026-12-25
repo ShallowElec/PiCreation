@@ -1,0 +1,47 @@
+/* What a task came to, in its sheet (Receipt.tsx). */
+.task-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.task-reason {
+  color: var(--sr-err);
+  overflow-wrap: anywhere;
+}
+
+.task-said {
+  max-height: 9em;
+  overflow: auto;
+  color: var(--sr-t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-none {
+  color: var(--sr-t3);
+}
+
+/* What a provider answered a failed request, often a line of JSON: a few lines, broken anywhere, readable. */
+.task-detail {
+  max-height: 7.5em;
+  overflow: auto;
+  color: var(--sr-t3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.task-waiting {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+/* What an agent wants may name several things. */
+.task-waiting .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  text-align: left;
+  white-space: normal;
+}

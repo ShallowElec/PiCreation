@@ -8,7 +8,8 @@ type JsonSchema = z.core.JSONSchema.JSONSchema
 /**
  * A tool's input as JSON Schema: an object at the top, in a form the app can check arguments against. A string field
  * with `"x-picreation-handle": "p"` takes a picture handle such as `p12`, which the model is shown instead of an id; the
- * plugin gets the picture's id. `f` stands for frames, `r` for runs and `t` for tasks.
+ * plugin gets the picture's id. `f` stands for frames, `r` for runs and `t` for tasks. A field with `"format": "password"`
+ * or `"writeOnly": true` holds a secret: 活动 shows neither it nor where an error repeats it.
  */
 const inputSchema = z.record(z.string(), z.json()).superRefine((schema, ctx) => {
   if (schema['type'] !== 'object') {

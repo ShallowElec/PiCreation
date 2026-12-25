@@ -5,7 +5,7 @@
  * files cleaned out of `assets/` as unused, in batches, for 30 days.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, renameSync } from 'node:fs'
+import { createReadStream, existsSync, renameSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
@@ -416,6 +416,17 @@ export class Project {
       }
     })
     return id
+  }
+
+  /** Where a file is now, without a preview or inspection bringing it back from the trash. */
+  peekAsset(id: string): string | null {
+    if (!ASSET_ID.test(id)) return null
+    const active = join(this.dir, ASSETS, id)
+    if (existsSync(active)) return active
+    const batch = this.#trashed.get(id)
+    if (batch === undefined) return null
+    const trashed = join(this.dir, TRASH, batch, id)
+    return existsSync(trashed) ? trashed : null
   }
 
   /**

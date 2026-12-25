@@ -4,6 +4,8 @@ import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { AgentStandings } from './agentModes'
+import { modeHeld, modeSetter, modesHere } from './modeSetter'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, refusal } from './auth'
@@ -17,6 +19,9 @@ import { runFailure } from './gpu/fixes'
 import { ImageFormats } from './imageFormats'
 import { KeptRuns } from './keptRuns'
 import { KeptSources } from './keptSources'
+import { dropProjectFiles, moveProjectFiles } from './projectFiles'
+import { OwnActivity } from './ownActivity'
+import { Live } from './live'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, serverRelease, type Bundle } from './machines/bundle'
 import { LEDGER, Ledger } from './ledger'
@@ -72,6 +77,7 @@ import { projectRoutes } from './routes/project'
 import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
+import { activityRoutes } from './routes/activity'
 import { personFolder, PERSON_FILES } from './secrets'
 import type { Session } from './session'
 import type { ServerAdmin } from './serverAdmin'
@@ -91,15 +97,21 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
-import { Dispatcher, Plans, startTask } from './tools/dispatcher'
+import { Dispatcher, finishTask, startTask } from './tools/dispatcher'
+import { checkReach, registerGeneral, type Invoke } from './tools/general'
+import { actionRoutes } from './tools/actionRoutes'
+import { importAction } from './tools/actionImports'
+import { pageAction } from './tools/pageActions'
+import { checkQuestion } from './tools/questions'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
 import { PluginTools } from './tools/pluginTools'
 import { Drafts, providerTools } from './tools/provider'
 import { providerTrialTools } from './tools/providerTrial'
 import { registerReadTools } from './tools/read'
+import { registerFilmTools } from './tools/film'
 import { registerRunTools } from './tools/run'
-import { ToolRegistry } from './tools/registry'
+import { type ToolContext, ToolRegistry } from './tools/registry'
 import { registerStoryTools } from './tools/storySuggestions'
 import { Views } from './views'
 import { atMostEvery } from './worker'
@@ -153,7 +165,7 @@ export function createLocalKernel(options: ProjectOptions): Promise<Kernel> {
 
 /** Project state belongs here, never to a worker. A platform supplies the machine that executes its requests. */
 export async function createProjectKernel(options: ProjectOptions, platform: ProjectPlatform): Promise<Kernel> {
-  const { gateway, dataDir, version, base = '/' } = options
+  const { gateway, dataDir, version, base = '/', desktopApp = false } = options
   const hasMaterials = !gateway && !platform.server
   const revokedAccounts = new Set<(account: string, closed?: string) => void>()
   let session: Session | null = null
@@ -190,6 +202,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       },
       ffmpegReady: () => materials.read(),
       downloads: () => machines.downloads(),
+      downloadAsked: (id, queued) => live.downloadAsked(id, queued),
     },
     backendChanged(info) {
       emit('backend', info)
@@ -222,6 +235,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     components,
     backends,
     downloads,
+    queue,
     library,
     plugins,
     sites,
@@ -241,8 +255,6 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     ...persons.get(account).preferences,
     ...machinePreferences(),
   })
-  // The agent's choices, and what a machine's rate is shown against, are the owner's: the machine and its agent are.
-  const ownerPreferences = () => preferences(OWNER)
   const settings = (account: string): Settings => ({
     ...defaultSettings(runnableModels(backends.info(account))),
     ...persons.get(account).settings,
@@ -335,15 +347,23 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     warn: (message) => logs.add('kernel', 'warn', message),
   })
   backends.carriedIn(() => (session ? sourceModels(session.bus.document) : new Set()))
+  // Every project kernel on the server reaches the same folder for each person.
+  const personFile = (account: string, file: string) => {
+    if (account === OWNER) return join(dataDir, file)
+    const folder = options.people === undefined ? null : personFolder(options.people, account)
+    return folder && join(folder, file)
+  }
   const keptSources = new KeptSources(
-    (account) => {
-      if (account === OWNER) return join(dataDir, PERSON_FILES.sources)
-      // On a server, in the person's own folder, which every project kernel of theirs reaches and which goes where they go.
-      const folder = options.people === undefined ? null : personFolder(options.people, account)
-      return folder && join(folder, PERSON_FILES.sources)
-    },
+    (account) => personFile(account, PERSON_FILES.sources),
     (message) => logs.add('kernel', 'warn', message),
   )
+  const ownActivity = new OwnActivity({
+    file: (account) => personFile(account, PERSON_FILES.activity),
+    cut: runtime.shown,
+    warn: (message) => logs.add('kernel', 'warn', message),
+    heard: (account, entry, unsaved) => emit('activity', { own: { account }, ...(entry ? { entry } : { unsaved }) }),
+    shared: options.people !== undefined,
+  })
   /** The source of model `model` from `account`'s kept copy, put into the open project (`KeptSources.into`). */
   const keptSource = (model: string, account: string) => {
     const plugins = backends.info(account).models.flatMap((m) => (m.id === model ? [backends.pluginOf(m.backend) ?? ''] : []))
@@ -402,7 +422,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       if (session) await spend.run({ ...s, ...(by ?? { actor: 'user', account: OWNER }) })
       else await s.spend()
     },
-    budget: () => ownerPreferences().budget,
+    budget: () => preferences(OWNER).budget,
     ...(platform.server && { server: platform.server(emit, plugins) }),
   })
   const tunnels = new ServerTunnels({
@@ -478,9 +498,10 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     spent: (account) => spend.spent(account),
     openRequests: (account) => session?.openRequests(account) ?? [],
     llmSpent: (account) => spend.outsideRuns(account),
+    activity: (entry, account) => session?.viewOf(entry, account) ?? entry,
   })
   const views = new Views({
-    present: (client, account) => clients.present(client, undefined, account),
+    present: (client, account, scope) => clients.present(client, scope, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -501,7 +522,8 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       return yes?.on === on && yes.model === model && yes.prices?.length === 0
     },
     accountNeeded: options.principalHeader ?? false,
-    ask: (request, signal, via) => asks.ask(request, signal, via),
+    ask: (request, signal) => asks.ask(request, signal),
+    platform: (id) => backends.platform(id),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
   const tools = new ToolRegistry()
@@ -519,7 +541,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   pictureEdits.sync()
   const drafts = new Drafts()
-  const providers = providerTools({ net: network, drafts, ask: (request, signal) => asks.ask(request, signal) })
+  const providers = providerTools({ net: network, drafts })
   tools.register(providers.readDocs)
   tools.register(providers.draftProvider)
   const generatedProviders = providerTrialTools({
@@ -536,15 +558,44 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   tools.register(generatedProviders.trialProvider)
   tools.register(generatedProviders.proposeProviderInstall)
-  const plans = new Plans()
+  const standings: AgentStandings = gateway
+    ? {
+        setMode: (account, agent, mode, keep) => gateway.ask('agentMode', { account, agent, mode, keep }),
+        setStopped: async (account, agent, at) => void (await gateway.ask('agentStopped', { account, agent, at })),
+      }
+    : principals
+  const live = new Live({
+    open: () => session,
+    keepStopped: (account, id, at) => standings.setStopped(account, id, at),
+    emit: () => emit('agents', live.list()),
+    downloads: {
+      underWay: (id) => queue.list().some((d) => d.id === id && (d.state === 'queued' || d.state === 'running' || d.state === 'paused')),
+      filesOf: (id) => queue.filesOf(id),
+      cancel: (id) =>
+        void queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'warn', `could not cancel a download: ${messageOf(error)}`)),
+    },
+  })
+  const billed = (backend: string) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name
   const dispatcher = new Dispatcher({
     registry: tools,
+    desktop: desktopApp,
+    owner: () => principals.owner,
+    keptSource,
+    pluginEffect: (id) => plugins.command(id).data.effect,
+    billed,
+    live,
     session: current,
     grants,
-    plans,
     spend,
-    ask: (request, signal, via) => asks.ask(request, signal, via),
+    turnCap: (account) => preferences(account).agent.turnCap,
     served: options.principalHeader !== undefined,
+    missing: async (id) => {
+      if (await components.present(id)) return null
+      const known = components.list().find((c) => c.id === id)
+      const bytes = known?.size
+      return { name: known?.name ?? id, ...(bytes === undefined ? {} : { bytes }) }
+    },
+    own: (account = OWNER) => ownActivity.of(account),
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })
@@ -554,9 +605,10 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     ...(options.agentModels ? { models: options.agentModels } : {}),
     registry: tools,
     dispatcher,
-    plans,
+    live,
     asks,
     preferences: (account) => preferences(account).agent,
+    mode: (account) => preferences(account).agentMode,
     systemPrompt: SYSTEM_PROMPT,
     emit: (state) => emit('agent', state),
     newId: randomUUID,
@@ -564,14 +616,18 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     error: (message) => logs.add('kernel', 'error', message),
   })
   tools.register(startTask)
+  tools.register(finishTask)
+  tools.register(checkQuestion)
+  const catalog = (account: string) => backends.info(account)
+  const newRecipe = (prompt: string, account: string) => newPictureRecipe(settings(account), catalog(account), prompt)
   for (const tool of editTools({
     views,
-    catalog: (account) => backends.info(account),
-    newRecipe: (prompt, account) => newPictureRecipe(settings(account), backends.info(account), prompt),
+    catalog,
+    newRecipe,
     runOn: (model, backend, account) => backends.runOn(model, backend, account),
     pluginOf: (backend) => backends.pluginOf(backend),
     keptSource,
-    billed: (backend) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name,
+    billed,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
   }))
@@ -584,10 +640,14 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
     assetPath: handed,
+    activity: (account, limit) => current().activityFor(account, { limit }),
     skills,
     warn: (message) => logs.add('kernel', 'warn', message),
   })
-  principals.onRevoke((id) => mcp.revoke(id))
+  const stopRevocations = principals.onRevoke((id) => {
+    live.gone(`external:${id}`)
+    void session?.questions?.withdraw(({ who }) => who === `external:${id}`, 'gone')
+  })
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
   // Remote access stays on the port the owner set; share links have no port to set, so they move off a taken one.
@@ -606,20 +666,13 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   const thumbnailAt = thumbnails(thumbDir)
   registerReadTools(tools, {
     views,
-    backends: (account) => backends.info(account),
+    backends: catalog,
     budget: (account) => preferences(account).budget,
     spend,
     thumbnailAt,
   })
-  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views, catalog: (account) => backends.info(account) })
-  registerRunTools(tools, {
-    spend,
-    plans,
-    ask: (request, signal) => asks.ask(request, signal),
-    budget: (account) => preferences(account).budget,
-    // A plan's cap is offered at no less than what one agent turn's model calls may spend.
-    turnCap: () => ownerPreferences().agent.turnCap,
-  })
+  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views, catalog })
+  registerRunTools(tools, { spend })
   const unfinished = new Unfinished(join(dataDir, 'unfinished'), (message) => logs.add('kernel', 'warn', message))
   const projects = new Projects({
     workspace,
@@ -632,20 +685,38 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       const closing = session
       await closing?.close()
       // Only now, as one that could not close goes on, with what it could not write still to save.
-      if (session === closing) session = null
+      if (session === closing) setSession(null)
     },
     async moved(from, to) {
       if (to === null) {
         await KeptRuns.drop(dataDir, from)
+        await dropProjectFiles(dataDir, from)
         return shares.drop(from)
       }
       // The runs first, as they are only renamed, which a full disk still takes.
       await KeptRuns.move(dataDir, from, to)
+      await moveProjectFiles(dataDir, from, to)
       await shares.move(from, to)
       if (hasMaterials) await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
+
+  let stopQuestions: (() => void) | undefined
+  function setSession(opened: Session | null) {
+    stopQuestions?.()
+    stopQuestions = undefined
+    session = opened
+    if (!opened?.questions) return
+    const { questions } = opened
+    stopQuestions = questions.listen(({ answered, ended = [] }) => {
+      if (opened.closed) return
+      for (const over of ended) emit('questionOver', over)
+      emit('questions', questions.pending())
+      live.changed()
+      if (answered) agent.answered(opened, answered)
+    })
+  }
 
   function current(): Session {
     if (!session) throw new KernelError('unavailable', '没有打开的项目')
@@ -744,7 +815,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       await projects.named({ [at]: called }, account)
       await closing?.close(false, leaving?.now)
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
-      if (session === closing) session = null
+      if (session === closing) setSession(null)
       opened = await start()
       if (closing) opened.films.follow(closing.films.job)
     } catch (error) {
@@ -754,7 +825,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     }
     // A switch that finished meanwhile has its session closed rather than left running, and its lock let go.
     const other = session
-    session = opened
+    setSession(opened)
     const before = locked
     if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
@@ -801,6 +872,8 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     carried,
     keptSources,
     keptSource,
+    ownActivity,
+    live,
     personAt: (actor) => {
       const principal = clients.principalOf(actor)
       return principal && namedAccount(principal)
@@ -831,28 +904,43 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     return once
   }
 
+  const { routes: filmHandlers, render } = filmRoutes(parts, processes)
+  registerFilmTools(tools, { views, newId: randomUUID, now: Date.now, catalog, newRecipe, keptSource, routes: filmHandlers, render })
   const siteHandlers = sitesRoutes(parts)
   // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
   for (const tool of siteTools({
-    offerAt: async (url) => siteHandlers.siteOffer(url, {}),
+    offerAt: async (url, { principal }) => siteHandlers.siteOffer(url, principal ? { principal } : {}),
     pageOf: (sha256) => updates.lookup({ sha256 }),
     offer: (id) => sites.offer(id),
-    // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
-    // goes as the kernel's own, as the dispatcher lets only a caller that holds `admin` reach an `admin` tool.
-    download: async (request) => siteHandlers.downloadModel(request, {}),
+    has: (sha256) => library.list().some((m) => m.sha256 === sha256),
+    download: async (request, { principal }) => siteHandlers.downloadModel(request, principal ? { principal } : {}),
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway)
+  const setAgentMode = modeSetter({
+    standings,
+    persons,
+    ownActivity,
+    preferences,
+    inApp: desktopApp,
+    open: () => session,
+    hold: (key, own) => modeHeld(session, live, key, own),
+    letLoose: (principal, name) => {
+      const { account, device } = principal ?? {}
+      if (gateway && account !== undefined && device)
+        return gateway.ask('agentLetLoose', { account, device: { id: device.id, name: device.name }, name })
+    },
+  })
   const handlers = {
-    ...agentRoutes(agent),
+    ...agentRoutes(agent, parts, setAgentMode, (principal, agents) => modesHere(session?.modes, principal, agents)),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
-    ...projectRoutes(parts),
+    ...projectRoutes(parts, setAgentMode, agent),
     ...target.runtimes(parts),
     ...bundleRoutes(parts, prepared),
     ...colab.handlers,
-    ...filmRoutes(parts, processes),
+    ...filmHandlers,
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
@@ -871,6 +959,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     ...accessRoutes(parts),
     ...siteHandlers,
     ...viewRoutes(parts),
+    ...activityRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch: answer } = target.bind(handlers, personal)
   // A member's page names paths from their own folder, and is answered so (`ownFolder.ts`).
@@ -896,9 +985,37 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
         film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
+      setAgentMode,
       options.mcpLaunch,
     ),
   )
+
+  const hint: Invoke = (entry, args, ctx) => pageAction(entry, args, ctx, views)
+  const routes = actionRoutes({ answerPage, admin: admin.dispatch, gateway, serverAdmin, machines, hint })
+  const uploads = { image: importImage(parts), media: importMedia(parts) }
+  const checkProject = (ctx: ToolContext) => {
+    ctx.signal.throwIfAborted()
+    if (ctx.session !== current()) throw new KernelError('conflict', '项目已切换')
+  }
+  registerGeneral(tools, (entry, args, ctx) => {
+    checkProject(ctx)
+    checkReach(entry, ctx)
+    if (entry.source === 'page' || entry.source === 'shell') return hint(entry, args, ctx)
+    if (entry.source === 'upload') {
+      // A path can take time to read. Never deliver it to the project opened in the meantime.
+      return importAction(entry, args, ctx, {
+        image: (bytes) => {
+          checkProject(ctx)
+          return uploads.image(bytes)
+        },
+        media: (stream) => {
+          checkProject(ctx)
+          return uploads.media(stream)
+        },
+      })
+    }
+    return routes(entry, args, ctx)
+  })
 
   const kernel: Kernel = {
     ...common,
@@ -912,8 +1029,8 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     jobs: null,
     workerClients: null,
     dispatch: answerPage,
-    importImage: importImage(parts),
-    importMedia: importMedia(parts),
+    importImage: uploads.image,
+    importMedia: uploads.media,
     uploadProject: uploadProject(parts),
     uploadPluginArchive: (body, ctx) => {
       if (!serverAdmin) return Promise.reject(new KernelError('not-found', '不在服务器上：从本机文件安装插件包'))
@@ -960,6 +1077,10 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close(next = () => undefined) {
       const { part, finish } = runtime.stopping(next)
+      stopGateway?.()
+      stopPersonNews()
+      stopRevocations()
+      stopQuestions?.()
       serverAdmin?.stop()
       await part('the collaboration', collaboration.close())
       await part('remote access', remote.close())
@@ -991,12 +1112,13 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       await part('Google Colab', colab.close())
       await part('the plugins and their programs', stopped)
       await part('the machines', disconnected)
+      await part('the record of settings', ownActivity.saved())
       await finish(materialsClosed)
     },
   }
 
   // A person's own state changed, on a server perhaps at another kernel, or was first read here.
-  persons.on((account) => {
+  const stopPersonNews = persons.on((account) => {
     if (gateway) {
       backends.reread(account)
       runtime.renameDefaultModel()
@@ -1012,12 +1134,15 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       (error: unknown) => logs.add('kernel', 'warn', `could not tell who may open the project: ${String(error)}`),
     )
   }
-  gateway?.on((message) => {
+  const stopGateway = gateway?.on((message) => {
     if (message.type === 'shutdown' && message.closed !== undefined) emit('closed', message.closed)
     if (message.type === 'revokeAccount') {
       askPeople()
       // Questions put to their pages end as those pages leave; those for them in particular end only with their access.
-      if (message.closed !== undefined) asks.cancel((ask) => ask.account === message.account)
+      if (message.closed !== undefined) {
+        asks.cancel((ask) => ask.account === message.account)
+        void session?.questions?.withdraw((q) => q.account === message.account, 'gone')
+      }
       for (const listener of revokedAccounts) listener(message.account, message.closed)
     }
     if (message.type === 'server-closing') machines.closing({ at: message.at, reason: message.reason })
@@ -1026,8 +1151,17 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       // The turns first, so none puts a new question once the person's are cancelled.
       agent.stopAccount(account)
       asks.cancel((ask) => ask.account === account)
+      void session?.questions?.withdraw((q) => q.account === account, 'stopped')
       session?.cancelAccount(account)
     }
+    if (message.type === 'agentStopped') {
+      const { account, accountName, agent, name, at } = message
+      live.heardStopped({ actor: `external:${agent}`, name, account, accountName }, at)
+    }
+    if (message.type === 'agentMode')
+      modeHeld(session, live, `external:${message.agent}`, message.mode).catch((error: unknown) =>
+        logs.add('kernel', 'warn', `could not go by an agent's mode set elsewhere: ${messageOf(error)}`),
+      )
     if (message.type !== 'rename') return
     const renamed = (async () => {
       const s = current()
@@ -1063,6 +1197,10 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }
 
   await runtime.prepare()
+  for (const { id, name, stoppedAt, lastStop } of principals.list()) {
+    if (stoppedAt !== undefined) live.heardStopped({ actor: `external:${id}`, name }, stoppedAt)
+    else live.wasStopped(`external:${id}`, lastStop)
+  }
   await shares.load()
   if (!gateway) await projects.recoverRelocations()
   await carried.load()

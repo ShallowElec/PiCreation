@@ -4,6 +4,7 @@
  * between the processes stays as it is. The process is not trusted: every argument is checked here, and the caller is
  * the plugin the kernel started the process for, never what the process says it is.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
@@ -12,6 +13,7 @@ import type { BackendCatalog, Cost, DocumentSnapshot, LibraryState } from '@picr
 import type { Backends } from './backend'
 import { pluginRuntime, type Components } from './components'
 import { netFileSchema, requestSchema, within, type Downloads } from './downloads'
+import { workUnderWay } from './downloadWork'
 import type { GpuArbiter, Lease } from './gpu/arbiter'
 import type { Gpu } from './gpu/probe'
 import type { StepRuns } from './editSteps'
@@ -24,10 +26,14 @@ import { unready, type PythonEnvs } from './pythonEnvs'
 import type { Aside } from './runs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
+import type { Principal } from './shared/auth'
 import { worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import { costSchema, sizeBlocker } from './shared/steps'
 import type { Spend, Spender, SpendGate } from './spend'
+
+/** A host may answer several agents and a page at once. PluginHost restores only the pending command's context. */
+export const commandAgent = new AsyncLocalStorage<Principal['acting']>()
 
 /**
  * Hands a spend to the budget gate as whoever pays for it, such as the agent whose tool call the plugin answers, and
@@ -400,19 +406,20 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
     },
     'document.execute': {
       args: z.tuple([z.string().min(1), z.unknown(), z.strictObject({ baseRev: z.int().nonnegative().optional() }).optional()]),
-      // The actor, the turn and the account are the facade's, never the process's word, so the history names the plugin
-      // for what it changes, and a plugin's process cannot put its edits into a turn, or the undo, of another's.
-      run: ({ actor, turn, account }, [command, args, options]) =>
-        result(
+      // The facade supplies the identity. A command run for an agent never inherits the plugin's turn, even if the agent has none.
+      run: ({ actor, turn, account }, [command, args, options]) => {
+        const acting = commandAgent.getStore()
+        if (acting) workUnderWay.getStore()?.signal.throwIfAborted()
+        return result(
           project().execute({
             command,
             args,
-            actor,
-            ...(turn ? { turn } : {}),
+            ...(acting ?? { actor, ...(turn ? { turn } : {}) }),
             ...(account === undefined ? {} : { account }),
             ...(options?.baseRev === undefined ? {} : { baseRev: options.baseRev }),
           }),
-        ),
+        )
+      },
     },
     'document.read': {
       args: z.tuple([]),
@@ -427,7 +434,8 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
     /** Queues a download under the id given, unless the file is downloading already; answers the download's id. */
     'downloads.enqueue': {
       args: z.tuple([z.string().min(1), requestSchema]),
-      run: ({ id }, [download, { file, into, ...request }]) => {
+      run: ({ id, signal }, [download, { file, into, ...request }]) => {
+        signal?.throwIfAborted()
         const root = into === 'models' ? s.library.dir : join(s.dataDir, 'plugins', id)
         return s.queue.add(id, { ...request, file: within(root, file) }, download)
       },

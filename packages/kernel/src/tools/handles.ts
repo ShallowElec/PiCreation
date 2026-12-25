@@ -4,10 +4,31 @@
  * reliably where it garbles a UUID, and each one says what it stands for. Handles are made on first mention and keep
  * their meaning for the actor's whole conversation with the project.
  */
+import { equal, type Change, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { KernelError } from '../shared/rpc'
+import { withOwn } from './fresh'
 
-const KINDS = { p: 'picture', f: 'frame', x: 'text', n: 'note', r: 'run', s: 'edit step', t: 'task', d: 'provider draft' } as const
+const KINDS = {
+  p: 'picture',
+  f: 'frame',
+  x: 'text',
+  n: 'note',
+  r: 'run',
+  s: 'edit step',
+  t: 'task',
+  d: 'provider draft',
+  e: 'film episode',
+  c: 'cut',
+  h: 'shot',
+  b: 'setting',
+  v: 'version',
+  m: 'material',
+  a: 'media file',
+  i: 'timeline item',
+  j: 'film job',
+  w: 'review',
+} as const
 export type HandleKind = keyof typeof KINDS
 
 /** The JSON Schema keyword that marks a field as taking handles of a kind; kept out of the schemas a model is shown. */
@@ -20,24 +41,41 @@ export const handle = (kind: HandleKind) =>
 const SHAPE = /^([a-z])(\d+)$/
 
 /**
- * One actor's handles in one project, both ways, and the revision at which the actor last read each record. A write to
- * records is refused when one changed after that, so the actor looks again instead of writing over what it has not seen.
+ * One actor's handles in one project, both ways, and what the actor last read of each record: the revision, and of a
+ * card what it held. A write is refused where it goes over what changed after that, so the actor never writes over what
+ * it has not seen.
  */
 export class Handles {
   readonly #byId = new Map<string, string>()
   readonly #byHandle = new Map<string, string>()
-  readonly #next: Record<HandleKind, number> = { p: 1, f: 1, x: 1, n: 1, r: 1, s: 1, t: 1, d: 1 }
+  readonly #next: Partial<Record<HandleKind, number>> = {}
   readonly #read = new Map<string, number>()
+  readonly #seen = new Map<string, NodeRecord>()
+
+  /** The task slot recorded in the ledger survives a restart, unlike handles for in-memory work. */
+  restoreTask(id: string, slot: number): void {
+    const handle = `t${slot}`
+    this.#byId.set(`t:${id}`, handle)
+    this.#byHandle.set(handle, id)
+    this.#next.t = Math.max(this.#next.t ?? 0, slot)
+  }
 
   /** The handle of the `kind` with id `id`, the same one each time. */
   of(kind: HandleKind, id: string): string {
     const key = `${kind}:${id}`
     const known = this.#byId.get(key)
     if (known !== undefined) return known
-    const made = `${kind}${this.#next[kind]++}`
+    const next = (this.#next[kind] ?? 0) + 1
+    this.#next[kind] = next
+    const made = `${kind}${next}`
     this.#byId.set(key, made)
     this.#byHandle.set(made, id)
     return made
+  }
+
+  /** A catalogue argument may also be a literal id, including the agent's choice of id for a new edit step. */
+  lookup(value: string): string | undefined {
+    return this.#byHandle.get(value)
   }
 
   /**
@@ -63,14 +101,52 @@ export class Handles {
   }
 
   /**
-   * Notes that the actor has read the records `ids` as they were at revision `rev`: a tool showed what they hold, or
-   * the actor just wrote them. Handing out a handle is not reading, since a message may name a record it does not show.
+   * Notes that the actor has read the records `ids` of `document` as they were at revision `rev`: a tool showed what they
+   * hold, or the actor just made them. Handing out a handle is not reading, since a message may name a record it does not show.
    */
-  saw(ids: Iterable<string>, rev: number): void {
-    for (const id of ids) this.#read.set(id, rev)
+  saw(ids: Iterable<string>, { rev, document }: { rev: number; document: ProjectDocument }): void {
+    for (const id of ids) {
+      this.#read.set(id, rev)
+      const node = document.nodes[id]
+      if (node) this.#seen.set(id, node)
+      else this.#seen.delete(id)
+    }
   }
 
-  /** The oldest revision at which the actor last read any of `ids`, for a write to them to send as its `baseRev`. */
+  /** What the actor knows of card `id`: as it last read it, with what it wrote there since. */
+  seen(id: string): NodeRecord | undefined {
+    return this.#seen.get(id)
+  }
+
+  /** Whether card `id`, which is `now`, is as the actor knows it; one it never read is none but one nobody `wrote`. */
+  knows(id: string, now: NodeRecord | undefined, wrote: number): boolean {
+    const seen = this.#seen.get(id)
+    return seen ? equal(seen, now) : wrote === 0
+  }
+
+  /** The actor was told what card `id` holds, as far as `node` differs from what it knew of it. */
+  told(id: string, node: NodeRecord): void {
+    this.#seen.set(id, node)
+  }
+
+  /**
+   * The actor itself made `changes` at revision `rev`. Of a card it knows it has seen those alone: what anyone else
+   * changed of it since it was read stays unseen, and then it still counts as read before that. One it never read, as a
+   * picture a frame carried along, is as it left it, and as unread as before (`knows`).
+   */
+  wrote(changes: readonly Change[], rev: number): void {
+    for (const { table, id, before, after } of changes) {
+      if (table === 'edges') this.#read.set(id, rev)
+      else {
+        const seen = this.#seen.get(id)
+        if (!before || !after) continue
+        if (!seen || equal(seen, before)) this.#read.set(id, rev)
+        if (seen) this.#seen.set(id, withOwn(seen, before as NodeRecord, after as NodeRecord))
+      }
+    }
+  }
+
+  /** The oldest revision at which the actor last read any of `ids`, or wrote it where it is a line. */
   readAt(ids: readonly string[]): number {
     // A record the actor never read counts as read before anything was written, so any change to it refuses the write.
     return Math.min(...ids.map((id) => this.#read.get(id) ?? 0))
@@ -93,11 +169,10 @@ const isKind = (kind: unknown): kind is HandleKind => typeof kind === 'string' &
  * `value` with every field that `schema` marks with `HANDLE_KEYWORD` turned from handles into ids, before the value is
  * checked against the tool's own schema. `schema` is the input as zod reads it (objects not closed for the model), so
  * of the branches of a union the first one the value fits is followed, as zod takes the first branch that parses.
- * Fitting looks at structure only: types, constants, required and extra fields, item counts, and the kind letter of a
- * handle. That is what tells union branches apart; a branch it picks that a length or pattern check would turn down is
- * followed all the same.
+ * Fitting looks at types, constants, required and extra fields, item counts, string patterns and the kind of a handle.
+ * A string pattern can tell a displayed shot number from a raw id, which must not slip through a handle branch unchecked.
  */
-export function resolveHandles(schema: Schema, value: unknown, handles: Handles): unknown {
+export function resolveHandles(schema: Schema, value: unknown, handles: Pick<Handles, 'id'>): unknown {
   const found: Found[] = []
   visit(schema, schema, value, ['input'], found)
   // Collected first and set afterwards: two parts of an `allOf` may name the same field, which must resolve once.
@@ -153,7 +228,7 @@ const propertySchema = (schema: Schema, key: string): Sub | undefined =>
   schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : schema.additionalProperties
 
 /** The schema a local `$ref` names; zod writes only `#` and `#/$defs/<name>`. */
-function deref(root: Schema, ref: string): Sub | undefined {
+export function deref(root: Schema, ref: string): Sub | undefined {
   if (ref === '#') return root
   const name = ref.startsWith('#/$defs/') ? ref.slice('#/$defs/'.length) : undefined
   return name !== undefined && root.$defs && Object.hasOwn(root.$defs, name) ? root.$defs[name] : undefined
@@ -169,6 +244,7 @@ function fits(root: Schema, schema: Sub, value: unknown, kinds: boolean): boolea
   if (target !== undefined && !fits(root, target, value, kinds)) return false
   const kind = schema[HANDLE_KEYWORD]
   if (kinds && isKind(kind) && (typeof value !== 'string' || SHAPE.exec(value)?.[1] !== kind)) return false
+  if (typeof value === 'string' && schema.pattern !== undefined && !new RegExp(schema.pattern, 'u').test(value)) return false
   if ('const' in schema && value !== schema.const) return false
   if (schema.enum && !schema.enum.some((option) => option === value)) return false
   if (schema.type !== undefined && ![schema.type].flat().some((type) => isOfType(type, value))) return false

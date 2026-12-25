@@ -1,4 +1,3 @@
-import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { ImportReport, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
@@ -55,6 +54,7 @@ function rail(at: 'canvas' | 'edit', more: object = {}, then: (store: Store) => 
     saved: { state: 'saved' },
     runs: [],
     asks: [],
+    questions: [],
     plugins: { plugins: [] },
     unseenLogs: 0,
     backend: { models: [], backends: [], runsOn: {} },
@@ -140,29 +140,6 @@ function imported() {
   }
   vi.mocked(importedReport).mockReturnValue(report)
 }
-
-it('a page just imported shows the Agent’s receipt for the turn last asked, beside what the project lacks', () => {
-  imported()
-  const receipt: Receipt = {
-    turn: 't1',
-    label: 'Agent：画一只猫',
-    at: 0,
-    outcome: 'done',
-    reply: '',
-    entries: [],
-    total: [],
-    counts: { created: 1, changed: 0, generated: 0 },
-    wrote: true,
-  }
-  const page = rail('canvas', {}, (store) =>
-    store.set({
-      agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [receipt] } as never,
-      agentPrompts: [{ turn: 't1', text: '画一只猫' }],
-      agentLine: true,
-    }),
-  )
-  expect([page.text().includes('已导入「示例项目」'), page.said().includes('撤销这一轮')]).toEqual([true, true])
-})
 
 it.each([
   ['shows on the canvas', 'canvas', {}, true],
@@ -304,6 +281,7 @@ it('a ✦ icon does not take the window from a page that keeps it, such as a tok
     saved: { state: 'saved' },
     runs: [],
     asks: [],
+    questions: [],
     plugins: { plugins: [] },
     unseenLogs: 0,
     backend: { models: [], backends: [], runsOn: {} },

@@ -12,6 +12,8 @@ import {
   cutSchema,
   CAPTION_HEIGHT,
   captionFoot,
+  clipAt,
+  endOf,
   fadeFrames,
   ownSounds,
   pictureLength,
@@ -221,29 +223,35 @@ function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): str
   return preferred.find((encoder) => encoders.includes(encoder))
 }
 
+function checkStop(signal: CancelSignal | undefined): void {
+  if (signal?.aborted) throw new KernelError('refused', '已取消')
+}
+
 /** Whether FFmpeg can draw captions, which one built without libass cannot, as Homebrew's is. Asked, it says so and exits with 0. */
-async function drawsCaptions(runtime: FilmRuntime): Promise<boolean> {
+async function drawsCaptions(runtime: FilmRuntime, signal?: CancelSignal): Promise<boolean> {
   const said: string[] = []
-  await run(runtime, ['-h', 'filter=subtitles'], { onLine: (_stream, line) => said.push(line) })
+  await run(runtime, ['-h', 'filter=subtitles'], { signal, onLine: (_stream, line) => said.push(line) })
   return !said.some((line) => line.startsWith('Unknown filter'))
 }
 
-async function lackingIn(text: string, runtime: FilmRuntime) {
+async function lackingIn(text: string, runtime: FilmRuntime, signal?: CancelSignal) {
+  checkStop(signal)
   const dir = await mkdtemp(join(tmpdir(), 'picreation-letters-'))
   try {
-    return await lettersLacking(text, dir, (args) => run(runtime, args, { cwd: dir }))
+    return await lettersLacking(text, dir, (args) => run(runtime, args, { cwd: dir, signal }))
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 }
 
 /** The clips' own sounds that nothing is heard of: their clip shows a still, or a video without a sound, as a new take may be. */
-async function silentSounds(cut: Cut, resolve: ResolveFilmAsset, runtime: FilmRuntime): Promise<string[]> {
+async function silentSounds(cut: Cut, resolve: ResolveFilmAsset, runtime: FilmRuntime, signal?: CancelSignal): Promise<string[]> {
   const own = ownSounds(cut).filter(({ track }) => audible(cut, track))
   const silent = new Set<string | undefined>([undefined])
   for (const asset of new Set(own.flatMap(({ source }) => source?.asset ?? []))) {
+    checkStop(signal)
     const path = await resolve(asset)
-    if (path && (await probe(runtime, path))?.audio === false) silent.add(asset)
+    if (path && (await probe(runtime, path, signal))?.audio === false) silent.add(asset)
   }
   return own.flatMap(({ id, source }) => (silent.has(source?.asset) ? id : []))
 }
@@ -252,8 +260,10 @@ async function silentSounds(cut: Cut, resolve: ResolveFilmAsset, runtime: FilmRu
 export async function preflightCut(
   cutInput: Cut,
   resolve: ResolveFilmAsset,
-  options?: { format?: ExportFormat; captions?: CaptionExport; runtime?: FilmRuntime },
+  options?: { format?: ExportFormat; captions?: CaptionExport; runtime?: FilmRuntime; signal?: CancelSignal | undefined },
 ): Promise<FilmPreflight> {
+  const { signal, runtime } = options ?? {}
+  checkStop(signal)
   const cut = playedCut(cutSchema.parse(cutInput))
   const errors: FilmIssue[] = []
   const warnings: FilmIssue[] = []
@@ -262,7 +272,8 @@ export async function preflightCut(
   const durationFrames = renderedFrames(cut)
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
   const format = options?.format ?? 'mp4'
-  const encoder = options?.runtime && (await videoEncoder(options.runtime, format, cut))
+  // Only the encoder trial is shared with other callers; every other process belongs to this check.
+  const encoder = runtime && (await untilStopped(() => videoEncoder(runtime, format, cut), signal))
   if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '没有可用的视频编码器' })
   if (format === 'mp4' && encoder?.codec === 'AV1')
     warnings.push({ code: 'encoder', message: '没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
@@ -270,18 +281,20 @@ export async function preflightCut(
     errors.push({ code: 'encoder', message: '没有可用的音频编码器' })
   }
   if (options?.runtime && options.captions === 'burn' && srtOf(cut)) {
-    if (await drawsCaptions(options.runtime)) {
+    if (await drawsCaptions(options.runtime, signal)) {
       const { lacking, most } = await lackingIn(
         captionLines(cut)
           .map(({ text }) => text)
           .join('\n'),
         options.runtime,
+        signal,
       )
       if (most) errors.push({ code: 'caption-font', message: '没有能显示这些字幕的字体，请安装后重试，或改用「内嵌字幕」' })
       else if (lacking.length) warnings.push({ code: 'caption-font', message: `没有字体能显示「${lacking.slice(0, 6).join('')}」` })
     } else errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
   }
   for (const [index, clip] of clips.entries()) {
+    checkStop(signal)
     if (!clip.source) {
       errors.push({ code: 'empty-clip', message: '镜头没有媒体', item: clip.id })
       continue
@@ -305,6 +318,7 @@ export async function preflightCut(
       warnings.push({ code: 'transition-clamped', message: '转场长度超过镜头，已按可用长度处理', item: clip.id })
     }
   }
+  checkStop(signal)
   for (const caption of options?.captions === 'none' ? [] : cut.captions) {
     if (!caption.text.trim()) {
       warnings.push({ code: 'empty-caption', message: '空字幕不会导出', item: caption.id })
@@ -315,6 +329,7 @@ export async function preflightCut(
     if (options?.captions && caption.review) warnings.push({ code: 'caption-review', message: '字幕待复核', item: caption.id })
   }
   for (const sound of sounds) {
+    checkStop(signal)
     if (sound.source.kind === 'image') {
       errors.push({ code: 'missing-media', message: '声音媒体没有音频', item: sound.id })
       continue
@@ -325,8 +340,9 @@ export async function preflightCut(
     }
   }
   // Another take was chosen for the picture, which is no reason not to export.
-  for (const item of options?.runtime ? await silentSounds(cutInput, resolve, options.runtime) : [])
+  for (const item of runtime ? await silentSounds(cutInput, resolve, runtime, signal) : [])
     warnings.push({ code: 'sound-review', message: '声音待复核：画面没有原声', item })
+  checkStop(signal)
   if (cut.sounds.length && !sounds.length) {
     warnings.push({ code: 'muted-sound', message: '全部声音轨已静音' })
   }
@@ -375,8 +391,9 @@ export const diskFull = (cause?: unknown) => new KernelError('unavailable', NO_R
 async function run(
   runtime: FilmRuntime,
   args: string[],
-  options: { cwd?: string; signal?: CancelSignal; onLine?: (stream: 'stdout' | 'stderr', line: string) => void } = {},
+  options: { cwd?: string; signal?: CancelSignal | undefined; onLine?: (stream: 'stdout' | 'stderr', line: string) => void } = {},
 ): Promise<string[]> {
+  checkStop(options.signal)
   const report: string[] = []
   const running = runtime.process.run({
     name: 'FFmpeg',
@@ -394,6 +411,7 @@ async function run(
     // It ran when its encoders were tried, so it has gone since, as when it is updated: no file is at fault.
     throw new KernelError('unavailable', 'FFmpeg 无法启动，请重试', { cause: error })
   })
+  checkStop(options.signal)
   if (ended.code === 0) return report
   if (report.some((line) => line.includes('No space left on device'))) throw diskFull()
   throw new Error(`FFmpeg: ${ended.tail.at(-1) ?? `exit code ${ended.code}`}`)
@@ -411,6 +429,7 @@ const secondsOf = (time: string): number => time.split(':').reduce((total, part)
 
 /** What ffprobe says of a file, with its frames counted if `count`; undefined when it cannot read the file. */
 export async function probe(runtime: FilmRuntime, path: string, signal?: CancelSignal, count = false): Promise<Probe | undefined> {
+  checkStop(signal)
   const lines: string[] = []
   const ended = await runtime.process.run({
     name: 'ffprobe',
@@ -422,6 +441,7 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
       if (stream === 'stdout') lines.push(line)
     },
   })
+  checkStop(signal)
   if (ended.code !== 0) return
   const value = JSON.parse(lines.join('\n')) as {
     format?: { duration?: string }
@@ -656,39 +676,41 @@ interface Part {
   frames: number
 }
 
+function partOf(clips: PlayedClip[], from: number, to: number): Part {
+  const start = clips[from]!.start
+  return { from, to, start, frames: endOf(clips[to - 1]!) - start }
+}
+
 /** The film's clips in parts of about the same number each, so that none is left with a frame or two. */
-function partsOf(clips: ClipInput[]): Part[] {
+function partsOf(clips: PlayedClip[]): Part[] {
   const count = Math.ceil(clips.length / OPEN_CLIPS)
-  const length = (from: number, to: number) => clips.slice(from, to).reduce((frames, { clip }) => frames + clip.frames, 0)
-  return Array.from({ length: count }, (_, n) => {
-    const from = Math.round((n * clips.length) / count)
-    const to = Math.round(((n + 1) * clips.length) / count)
-    return { from, to, start: length(0, from), frames: length(from, to) }
-  })
+  const edge = (n: number) => Math.round((n * clips.length) / count)
+  return Array.from({ length: count }, (_, n) => partOf(clips, edge(n), edge(n + 1)))
 }
 
 /** For how many seconds a film shows 「AI 生成」, from its first frame on. GB 45438—2025 asks for two. */
 const MARK_SECONDS = 3
 
-/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them, with the film's captions or mark on it. */
+/** A part opening on a dissolve needs the last frame of the previous clip. */
+const firstRead = ({ from }: Part, cut: PlayedCut) => (from > 0 && dissolveFrames(cut.clips[from]!) ? from - 1 : from)
+
+/** The filters that make `[picture]` from `read`, including the film's captions and mark. */
 function pictureOf(
-  clips: ClipInput[],
+  read: ClipInput[],
   part: Part,
   cut: PlayedCut,
-  encoder: VideoEncoder,
+  encoder: VideoEncoder | undefined,
   { burn, mark }: { burn: readonly Burnt[]; mark: boolean },
-): { read: ClipInput[]; graph: string } {
-  // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
-  const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
-  const first = lead ? part.from - 1 : part.from
-  const read = clips.slice(first, part.to)
+): string {
+  const first = firstRead(part, cut)
+  const lead = first < part.from
   const graph = read.map((input, i) => {
     const { clip } = input
     const filters = clipPictures(input, cut)
     if (lead && i === 0) filters.push(`trim=start_frame=${clip.frames - 1}`, 'setpts=PTS-STARTPTS')
     else {
-      const fadeIn = fadeFrames(clip, clips[first + i - 1]?.clip)
-      const fadeOut = fadeFrames(clips[first + i + 1]?.clip, clip)
+      const fadeIn = fadeFrames(clip, cut.clips[first + i - 1])
+      const fadeOut = fadeFrames(cut.clips[first + i + 1], clip)
       if (fadeIn) filters.push(`fade=t=in:st=0:d=${number(seconds(fadeIn, cut.fps))}`)
       if (fadeOut) filters.push(`fade=t=out:st=${number(seconds(clip.frames - fadeOut, cut.fps))}:d=${number(seconds(fadeOut, cut.fps))}`)
     }
@@ -726,10 +748,10 @@ function pictureOf(
           'setpts=PTS-STARTPTS',
         ]
       : []),
-    encoder.upload?.filter ?? 'null',
+    encoder?.upload?.filter ?? 'null',
   ]
   graph.push(`[${label}]${finish.join(',')}[picture]`)
-  return { read, graph: graph.join(';') }
+  return graph.join(';')
 }
 
 /** Something the film sounds of: what the person calls it, its file, what is done to that, and its frames `start` up to `end`. */
@@ -844,28 +866,11 @@ async function inspect(runtime: FilmRuntime, output: string, dir: string, signal
   }
 }
 
-/** The part of an export its picture takes; adding the sound and checking the file share the rest. */
-const PICTURE = 0.9
-
-/**
- * Renders a validated cut below its private temporary directory. The output filename and every filter argument are
- * renderer-controlled; source paths only occupy FFmpeg's argv input positions.
- */
-export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
-  const cut = playedCut(cutSchema.parse(options.cut))
-  // Either may wait for encoders to be tried, each of which takes as long as TRIAL_MS when its driver hangs.
-  const check = await untilStopped(
-    () => preflightCut(options.cut, options.resolve, { format: options.format, captions: options.captions, runtime: options.runtime }),
-    options.signal,
-  )
-  const choose = (failed?: VideoEncoder) => untilStopped(() => videoEncoder(options.runtime, options.format, cut, failed), options.signal)
-  if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
-  let encoder = await choose()
-  if (!encoder) throw new KernelError('unavailable', '没有可用的视频编码器')
-  await mkdir(options.dir, { recursive: true })
+async function readClips(options: RenderFilm, cut: PlayedCut, played: PlayedClip[]): Promise<ClipInput[]> {
   const clips: ClipInput[] = []
-  for (const clip of cut.clips) {
-    if (!clip.source) continue
+  for (const clip of played) {
+    checkStop(options.signal)
+    if (!clip.source || clip.source.kind === 'audio') throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
     const path = await options.resolve(clip.source.asset)
     if (!path) throw new KernelError('not-found', `${clipNamed(clip)}找不到媒体`)
     if (clip.source.kind === 'image') {
@@ -887,20 +892,16 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const { audio, mono } = source
     clips.push({ clip, path, audio, mono, hold, hd: !source.tagged && source.height >= 720, alpha: false })
   }
-  const sounds: SoundInput[] = []
-  const silent = check.warnings.flatMap(({ code, item }) => (code === 'sound-review' ? item : []))
-  /** The clips' own sounds, which end with their files as the clips do. */
-  const own = new Set(options.cut.sounds.flatMap(({ id, source }) => (source ? [] : id)))
-  for (const sound of cut.sounds.filter(({ id, track }) => audible(cut, track) && !silent.includes(id))) {
-    const path = await options.resolve(sound.source.asset)
-    if (!path) throw new KernelError('not-found', `${soundNamed(sound)}找不到媒体`)
-    const source = await probe(options.runtime, path, options.signal)
-    if (!source) throw new KernelError('unavailable', `${soundNamed(sound)}无法读取`)
-    if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
-    if (!own.has(sound.id) && goesPast(sound, source, cut.fps)) throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
-    sounds.push({ sound, path, mono: source.mono })
-  }
-  const duration = seconds(check.durationFrames, cut.fps)
+  return clips
+}
+
+async function overlays(options: RenderFilm, cut: PlayedCut) {
+  if (options.mark)
+    await (
+      await loadSharp()
+    )(cornerMark(cut.width, cut.height, 'top'))
+      .png()
+      .toFile(join(options.dir, 'mark.png'))
   const srt = srtOf(cut)
   const captions = join(options.dir, 'captions.srt')
   const written = (lines: string) => withoutMarkup(lines, options.captions, options.format)
@@ -917,6 +918,87 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
         }),
       )
     : { burn: [], sure: true }
+  return { srt, captions, burnt, font, burn, sure }
+}
+
+/**
+ * Samples the export's picture before encoding. Each dissolve holds the preceding composite, except across an
+ * encoding boundary where the export reads just the preceding clip. Unrelated media need not be ready.
+ */
+export async function renderStills(options: RenderFilm, frames: number[]): Promise<string[]> {
+  const cut = playedCut(options.cut)
+  const { burn } = await overlays(options, cut)
+  const paths: string[] = []
+  const parts = partsOf(cut.clips)
+  const chainStart = (frame: number) => {
+    const index = cut.clips.indexOf(clipAt(cut.clips, frame)!)
+    const { from } = parts.find(({ to }) => to > index)!
+    let first = index
+    while (first > from && dissolveFrames(cut.clips[first]!)) first--
+    return first
+  }
+  for (const [from, requested] of Map.groupBy(frames, chainStart)) {
+    checkStop(options.signal)
+    const last = clipAt(cut.clips, requested.at(-1)!)!
+    const part = partOf(cut.clips, from, cut.clips.indexOf(last, from) + 1)
+    const read = await readClips(options, cut, cut.clips.slice(firstRead(part, cut), part.to))
+    const graph = pictureOf(read, part, cut, undefined, { burn, mark: !!options.mark })
+    const select = requested.map((frame) => `eq(n,${frame - part.start})`).join('+')
+    await run(
+      options.runtime,
+      [
+        ...read.flatMap((input) => inputOf(input, cut)),
+        '-filter_complex',
+        `${graph};[picture]select='${select}'[stills]`,
+        '-map',
+        '[stills]',
+        '-fps_mode',
+        'passthrough',
+        '-frames:v',
+        String(requested.length),
+        '-start_number',
+        String(paths.length),
+        'frame-%d.png',
+      ],
+      { cwd: options.dir, signal: options.signal },
+    )
+    for (let i = 0; i < requested.length; i++) paths.push(join(options.dir, `frame-${paths.length}.png`))
+  }
+  return paths
+}
+
+/** The part of an export its picture takes; adding the sound and checking the file share the rest. */
+const PICTURE = 0.9
+
+/**
+ * Renders a validated cut below its private temporary directory. The output filename and every filter argument are
+ * renderer-controlled; source paths only occupy FFmpeg's argv input positions.
+ */
+export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
+  const cut = playedCut(cutSchema.parse(options.cut))
+  const check = await preflightCut(options.cut, options.resolve, options)
+  const choose = (failed?: VideoEncoder) => untilStopped(() => videoEncoder(options.runtime, options.format, cut, failed), options.signal)
+  if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
+  let encoder = await choose()
+  if (!encoder) throw new KernelError('unavailable', '没有可用的视频编码器')
+  await mkdir(options.dir, { recursive: true })
+  const clips = await readClips(options, cut, cut.clips)
+  const sounds: SoundInput[] = []
+  const silent = check.warnings.flatMap(({ code, item }) => (code === 'sound-review' ? item : []))
+  /** The clips' own sounds, which end with their files as the clips do. */
+  const own = new Set(options.cut.sounds.flatMap(({ id, source }) => (source ? [] : id)))
+  for (const sound of cut.sounds.filter(({ id, track }) => audible(cut, track) && !silent.includes(id))) {
+    checkStop(options.signal)
+    const path = await options.resolve(sound.source.asset)
+    if (!path) throw new KernelError('not-found', `${soundNamed(sound)}找不到媒体`)
+    const source = await probe(options.runtime, path, options.signal)
+    if (!source) throw new KernelError('unavailable', `${soundNamed(sound)}无法读取`)
+    if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
+    if (!own.has(sound.id) && goesPast(sound, source, cut.fps)) throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
+    sounds.push({ sound, path, mono: source.mono })
+  }
+  const duration = seconds(check.durationFrames, cut.fps)
+  const { srt, captions, burnt, font, burn, sure } = await overlays(options, cut)
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
   if (layers.length && !audioEncoder) throw new KernelError('unavailable', '没有可用的音频编码器')
@@ -953,17 +1035,13 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }
   }
-  if (options.mark)
-    await (
-      await loadSharp()
-    )(cornerMark(cut.width, cut.height, 'top'))
-      .png()
-      .toFile(join(options.dir, 'mark.png'))
-  const parts = partsOf(clips)
+  const parts = partsOf(cut.clips)
   /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
   const encode = async (by: VideoEncoder): Promise<string | undefined> => {
     for (const [n, part] of parts.entries()) {
-      const { read, graph } = pictureOf(clips, part, cut, by, { burn, mark: !!options.mark })
+      checkStop(options.signal)
+      const read = clips.slice(firstRead(part, cut), part.to)
+      const graph = pictureOf(read, part, cut, by, { burn, mark: !!options.mark })
       const frames = await ffmpeg(
         [
           ...(by.upload?.device ?? []),
@@ -1004,6 +1082,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     })
   const files = (group: Layer[]) => group.flatMap(({ path }) => ['-i', path])
   for (let n = 0; layers.length > OPEN_SOUNDS; n++) {
+    checkStop(options.signal)
     const group = layers.splice(0, OPEN_SOUNDS)
     // Not the first one's: a mix made before starts where its own earliest does.
     const start = Math.min(...group.map((layer) => layer.start))

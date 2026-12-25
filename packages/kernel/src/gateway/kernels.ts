@@ -30,6 +30,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { KernelReport, ShellMessage } from '../cli'
+import { hearKernel } from '../faults'
 import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
 import { dataFolderHeld, LOCK } from '../lock'
@@ -443,7 +444,7 @@ export class Kernels {
       this.#fail(kernel, '项目启动超时', { detail: kernel.lastLine })
       child.kill('SIGTERM')
     }, START_MS)
-    child.on('message', (report: KernelReport) => {
+    const hear = (report: KernelReport) => {
       if (report.type === 'ready' && kernel.state.phase === 'starting') {
         clearTimeout(late)
         kernel.state = { phase: 'ready', port: report.port, token }
@@ -477,6 +478,10 @@ export class Kernels {
         if (report.error) waiting?.reject(new KernelError(report.error.code, report.error.message, { detail: report.error.detail }))
         else waiting?.resolve()
       }
+    }
+    hearKernel(child, hear, (status) => {
+      if (kernel.state.phase === 'starting')
+        this.#fail(kernel, inWords(kernel.lastLine, true) ?? `项目已停止运行（${status}）`, { detail: kernel.lastLine })
     })
     // Its last messages, an ask for a turn among them, may come after its exit, but not after this.
     child.once('disconnect', () => this.#filmTurns.end(kernel))
@@ -491,9 +496,7 @@ export class Kernels {
       }
       for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))
       kernel.waiting.clear()
-      if (kernel.state.phase === 'starting')
-        this.#fail(kernel, inWords(kernel.lastLine, true) ?? `项目已停止运行（${code ?? signal}）`, { detail: kernel.lastLine })
-      else if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {
+      if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {
         this.#kernels.delete(id)
         this.#o.log(`the kernel of project ${id} exited (${code ?? signal})${kernel.lastLine && `: ${kernel.lastLine}`}`)
         this.#again(kernel.project)

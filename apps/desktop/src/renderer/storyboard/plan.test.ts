@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { agentRequest, emptyShot, readShots, speakersIn } from './plan'
+import { emptyShot, readShots, speakersIn } from '@picreation/kernel/shared/shotTable'
+import { agentRequest } from './plan'
 
 const shotsIn = (text: string) => readShots(text).shots
 

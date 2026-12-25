@@ -1,7 +1,8 @@
 /**
- * What the page in the app's window has not saved, before the page goes: as the app quits, or its window closes or goes
- * to a server or back. The page saves it then (`Shell.onLeave`), and the person is asked only about what could not be.
+ * What the page in the app's window has not saved, before the page goes: as the app quits, its window closes or goes to
+ * a server or back, or it is loaded anew. The page saves it then (`Shell.onLeave`), and the person is asked only about what could not be.
  */
+import { messageOf } from '@picreation/kernel/shared/reason'
 import { withoutPaths } from '@picreation/kernel/withoutPaths'
 import type { QuitDeps, Then } from './quitGuard'
 
@@ -106,4 +107,33 @@ export async function mayLeave(deps: LeaveDeps, then: Then, others?: () => Promi
   if (!(await others())) return false
   const since = left === '' ? await savePage(d) : ''
   return since === '' || d.confirm(unsavedDialog(since, then))
+}
+
+/**
+ * Has a page that is loaded anew, as from macOS's menu, saved first. `mayGo` answers its asking to stay, which it does
+ * while anything waits, if only for the answer to a save, and cannot wait for: it stays, and is loaded anew by `load` once
+ * it saved or the person gave up the rest. `gone` says that it went.
+ */
+export function savedToReload(d: LeaveDeps, load: () => void) {
+  let going: 'saving' | 'yes' | undefined
+  return {
+    mayGo(): boolean {
+      if (going) return going === 'yes'
+      going = 'saving'
+      mayLeave(d, '继续').then(
+        (go) => {
+          going = go ? 'yes' : undefined
+          if (go) load()
+        },
+        (error: unknown) => {
+          going = undefined
+          d.log(`could not have the page save before it is loaded anew: ${withoutPaths(messageOf(error), [])}`)
+        },
+      )
+      return false
+    },
+    gone(): void {
+      going = undefined
+    },
+  }
 }

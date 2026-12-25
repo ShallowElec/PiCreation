@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { ACTIVITY, Activity } from './activity'
+import { AgentModes } from './agentModes'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
 import { onceAMinute } from './faults'
@@ -9,7 +11,9 @@ import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
 import { ASSETS, folderThere, Project } from './project'
+import { projectFile } from './projectFiles'
 import { hasProject } from './projects'
+import { keepAnswers, Questions } from './questions'
 import { laneAt } from './runs'
 import { Session } from './session'
 import type { GpuState, LostTasks } from './shared/api'
@@ -34,6 +38,7 @@ type StartParts = Pick<
   | 'library'
   | 'carried'
   | 'personAt'
+  | 'live'
   | 'spend'
   | 'accountNeeded'
   | 'grants'
@@ -49,7 +54,7 @@ type StartParts = Pick<
  * `tell` hears what the person is to be told of them once.
  */
 export async function openSession(
-  parts: StartParts & KeptRunsParts & Pick<KernelParts, 'dataDir' | 'projects'>,
+  parts: StartParts & KeptRunsParts & Pick<KernelParts, 'dataDir' | 'projects' | 'principals' | 'gateway'>,
   dir: string,
   name: string,
   tell: (notice: LostTasks) => void,
@@ -64,13 +69,33 @@ export async function openSession(
   await readFile(keptFile).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error
   })
+  const modesFile = projectFile(dataDir, 'agents', dir)
+  await mkdir(dirname(modesFile), { recursive: true })
+  const questionsFile = projectFile(dataDir, 'questions', dir)
+  await mkdir(dirname(questionsFile), { recursive: true })
   // Opened, as one whose last line is cut has to be written to. What it warns of is said at the start.
   await Ledger.open(join(dir, LEDGER), () => undefined)
   return {
     name: project.name,
     async start() {
       const kept = await keptRuns(parts, keptFile, project, tell)
-      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
+      const warn = (message: string) => logs.add('kernel', 'warn', message)
+      // Unlike the ledger it opens whatever its file is like, so it is not tried before.
+      const activity = await Activity.open(join(dir, ACTIVITY), { cut: logs.shown, warn })
+      const modes = await AgentModes.open(modesFile, warn)
+      const { live, principals, gateway } = parts
+      const questions = await Questions.open(
+        questionsFile,
+        warn,
+        ({ who, at }) => {
+          // The built-in agent's conversations ended with the kernel or the project; an external one may have been stopped,
+          // or its token revoked, while the project was closed. A server's tokens are its gateway's.
+          if (who.startsWith('agent:') || live.stoppedSince(who, at)) return false
+          return gateway !== undefined || principals.list().some(({ id }) => who === `external:${id}`)
+        },
+        activity,
+      )
+      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity, modes, questions)
     },
   }
 }
@@ -105,7 +130,15 @@ async function keptRuns(
   return kept
 }
 
-function start(parts: StartParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
+function start(
+  parts: StartParts,
+  project: Project,
+  kept: KeptRuns,
+  ledger: Ledger,
+  activity: Activity,
+  modes: AgentModes,
+  questions: Questions,
+): Session {
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
@@ -202,7 +235,11 @@ function start(parts: StartParts, project: Project, kept: KeptRuns, ledger: Ledg
         emit('runs', runs)
       },
       // As the owner sees them, which the person channel turns into each hearer's own (`personal.ts`).
-      openRequests: () => emit('openRequests', session.openRequests(OWNER)),
+      openRequests: () => {
+        emit('openRequests', session.openRequests(OWNER))
+        // What a stopped agent's runs may still cost.
+        parts.live.changed()
+      },
       llmSpent: () => emit('llmSpent', parts.spend.outsideRuns(OWNER, session)),
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),
@@ -222,7 +259,15 @@ function start(parts: StartParts, project: Project, kept: KeptRuns, ledger: Ledg
     parts.nodeTypes,
     ledger,
     parts.accountNeeded,
+    activity,
+    (actor) => parts.personAt(actor)?.name,
+    modes,
+    questions,
   )
+  activity.listen((entry) => {
+    if (!session.closed) emit('activity', entry ? { entry: session.viewOf(entry, OWNER) } : { unsaved: activity.unsaved })
+  })
+  keepAnswers(questions, activity)
   session.films.listen((job) => emit('filmJob', job))
   resuming = true
   session.resume()

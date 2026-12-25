@@ -1614,7 +1614,7 @@ input.number {
   display: flex;
   align-items: center;
   gap: 6px;
-  /* The agent's line and its receipt: as wide as reads well, clear of the minimap at the other end. */
+  /* The agent's line: as wide as reads well, clear of the minimap at the other end. */
   --agent-width: max(16em, min(36em, calc(100vw - 400px)));
   /* The corner's box spans the folded row too, an empty strip beside the star that grows with every icon; only what
      the corner shows takes the pointer, so a press there reaches the canvas. The row takes it while unfolded. */
@@ -1773,6 +1773,47 @@ input.number {
     var(--sr-float);
 }
 
+.agent-line:has(.agent-proposal) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.agent-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  flex-basis: 100%;
+  min-width: 0;
+  padding: 8px 6px 10px 0;
+  border-bottom: 1px solid var(--sr-field);
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.agent-proposal label {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.agent-proposal textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 35dvh;
+  margin-top: 6px;
+  padding: 6px 8px;
+  resize: vertical;
+  border: 1px solid var(--sr-field);
+  border-radius: 6px;
+  background: none;
+  color: var(--sr-t1);
+  font: inherit;
+  line-height: 1.5;
+  user-select: text;
+}
+
 .agent-field::placeholder {
   color: var(--sr-t3);
 }
@@ -1848,109 +1889,6 @@ input.number {
 
 .agent-line .icon-button {
   flex: none;
-}
-
-/* A turn's receipt rises out of the line, as wide and in line with it, and its actions unfold upward above it
-   (agent/Receipt.tsx). */
-.corner .flyout.receipt {
-  left: 50px;
-  box-sizing: border-box;
-  width: var(--agent-width);
-  padding: 12px 16px;
-  gap: 6px;
-  user-select: text;
-  animation: receipt-rise var(--sr-slow) var(--sr-drift) both;
-}
-
-.flyout .receipt-line {
-  margin: 0;
-  color: var(--sr-t1);
-  font-variant-numeric: tabular-nums;
-}
-
-/* The turn's own line: how it ended and what it spent, then its count chips. */
-.flyout .receipt-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-
-.flyout .receipt-line.bad {
-  color: var(--sr-err);
-}
-
-.flyout .receipt-reply {
-  max-height: 7.5em;
-  overflow: auto;
-  color: var(--sr-t2);
-  white-space: pre-wrap;
-}
-
-.receipt-foot {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.receipt-foot .icon-button {
-  margin-left: auto;
-}
-
-.receipt-entries {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 40vh;
-  margin: 0 0 8px;
-  padding: 0;
-  overflow: auto;
-  list-style: none;
-  font-size: 12.5px;
-  animation: receipt-rise var(--sr-medium) var(--sr-drift) both;
-}
-
-/* What a provider answered a failed request, often a line of JSON: kept to a few lines, broken anywhere, readable. */
-.flyout .receipt-detail {
-  max-height: 7.5em;
-  margin: 0 0 8px;
-  overflow: auto;
-  color: var(--sr-t3);
-  font:
-    12px/1.5 ui-monospace,
-    'JetBrains Mono',
-    'Cascadia Mono',
-    Menlo,
-    Consolas,
-    monospace;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.receipt-entries li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* An action and a chip for each picture it was done to. */
-.receipt-entry {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-}
-
-@keyframes receipt-rise {
-  from {
-    transform: translateY(10px);
-    clip-path: inset(100% 0 0 0 round 14px);
-  }
-}
-
-:root[data-motion='off'] .flyout.receipt,
-:root[data-motion='off'] .receipt-entries {
-  animation: none;
 }
 
 /* A picture the agent's running turn has written to wears a faint contour of the agent's own hue, as thin at any zoom. */
@@ -2494,6 +2432,8 @@ input.number {
 
 .ask-field small {
   color: var(--sr-t4);
+  /* What an agent says of a field is a line of its own. */
+  white-space: pre-line;
 }
 
 .ask-costs {
@@ -2655,6 +2595,8 @@ input.number {
   position: fixed;
   left: 50%;
   bottom: 64px;
+  max-height: calc(100dvh - 128px);
+  overflow-y: auto;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -2664,7 +2606,7 @@ input.number {
   z-index: 90;
 }
 
-/* Over a selected card, the Agent's receipt or a view's bar at the bottom, they show at the top instead (Corners.tsx). */
+/* Over a selected card or a view's bar at the bottom, they show at the top instead (Corners.tsx). */
 .toasts.top {
   top: 64px;
   bottom: auto;
@@ -2673,6 +2615,8 @@ input.number {
 .toasts p {
   display: flex;
   flex-wrap: wrap;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   align-items: center;
   max-width: min(640px, calc(100vw - 32px));
   box-sizing: border-box;
@@ -3206,7 +3150,8 @@ input.number {
   font-size: 13.5px;
 }
 
-.models-switch {
+.models-switch,
+.agent-skill-switch {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3493,11 +3438,12 @@ input.number {
    gaps above its toolbar and cards, so two rows of cards show under them. */
 @media (max-height: 860px) {
   .place {
-    --head: 76px;
+    --head: 104px;
   }
 
   .place-head {
-    padding: 20px 0 12px;
+    /* The agents at work have the corner over it (agent/atWork.css), so that the page does not move as the first comes. */
+    padding: 48px 0 12px;
   }
 
   .place[data-place='models'] .settings-head {
@@ -3846,6 +3792,18 @@ input.number {
   flex-direction: column;
   gap: 4px;
   margin-top: 4px;
+}
+
+.agent-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.agent-feedback small:not(.bad) {
+  color: var(--sr-t2);
 }
 
 /* A chip under a row's words is as wide as what it says, as everywhere else. */
@@ -7198,7 +7156,12 @@ p.offline button {
   font-size: 12px;
 }
 
-.btn:hover:not(:disabled),
+.btn[aria-disabled='true'] {
+  color: var(--sr-t4);
+  cursor: default;
+}
+
+.btn:hover:not(:disabled, [aria-disabled='true']),
 .btn[aria-expanded='true'] {
   background: var(--sr-s3);
 }
@@ -7872,7 +7835,6 @@ p.offline button {
   .corner .flyout,
   .corner .flyout.wide,
   .corner .flyout.log,
-  .corner .flyout.receipt,
   .flyout.ask {
     position: fixed;
     left: var(--dock-left);
@@ -7921,7 +7883,7 @@ p.offline button {
   }
 
   .place-head {
-    padding: 20px 0 16px;
+    padding: 48px 0 16px;
   }
 
   .place-head h1 {

@@ -675,7 +675,6 @@ function pictureCard(store: Store) {
       away={false}
       pulse={null}
       dimmed={false}
-      agent={false}
       actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }}
     />,
   )

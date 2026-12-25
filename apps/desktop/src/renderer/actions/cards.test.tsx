@@ -72,6 +72,7 @@ const commands = [
     id: 'image.setRecipe',
     title: '编辑参数',
     effect: 'edit',
+    about: { plumbing: 'a test' },
     args: anyArgs<{ id: string; recipe: Partial<Recipe>; name?: string }>(),
     run(tx, { id, recipe, name }) {
       const node = tx.document.nodes[id]!
@@ -83,6 +84,7 @@ const commands = [
     id: 'node.setParams',
     title: '编辑',
     effect: 'edit',
+    about: { plumbing: 'a test' },
     args: anyArgs<{ id: string; params: NodeRecord['params'] }>(),
     run(tx, { id, params }) {
       const node = tx.document.nodes[id]!
@@ -93,17 +95,26 @@ const commands = [
     id: 'node.delete',
     title: '删除',
     effect: 'edit',
+    about: { plumbing: 'a test' },
     args: anyArgs<string>(),
     run(tx, id) {
       for (const line of Object.values(tx.document.edges)) if ([line.from.node, line.to.node].includes(id)) tx.remove('edges', line.id)
       tx.remove('nodes', id)
     },
   }),
-  defineCommand({ id: 'edge.delete', title: '断开', effect: 'edit', args: anyArgs<string>(), run: (tx, id) => tx.remove('edges', id) }),
+  defineCommand({
+    id: 'edge.delete',
+    title: '断开',
+    effect: 'edit',
+    about: { plumbing: 'a test' },
+    args: anyArgs<string>(),
+    run: (tx, id) => tx.remove('edges', id),
+  }),
   defineCommand({
     id: 'node.create',
     title: '添加',
     effect: 'edit',
+    about: { plumbing: 'a test' },
     args: anyArgs<Omit<NodeRecord, 'id'>>(),
     run(tx, node) {
       tx.add('nodes', { ...node, id: 't2' })
@@ -114,6 +125,7 @@ const commands = [
     id: 'canvas.paste',
     title: '粘贴',
     effect: 'edit',
+    about: { plumbing: 'a test' },
     args: anyArgs<{ nodes: [Omit<NodeRecord, 'id'>]; edges: [Record<'to' | 'port' | 'fromPort', string> & { replace?: string }] }>(),
     run(tx, { nodes: [{ type, position, params }], edges: [line] }) {
       if (!tx.document.nodes[line.to] || (line.replace && !tx.document.edges[line.replace])) throw new CommandError('gone')

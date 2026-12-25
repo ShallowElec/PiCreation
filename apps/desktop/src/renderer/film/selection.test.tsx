@@ -51,6 +51,7 @@ function filmStore() {
     project: { name: '潮汐来信', dir: '/projects/tide' },
     runs: [],
     asks: [],
+    questions: [],
     plugins: { plugins: [] },
     contributions: { entries: [] },
     backend: { models: [], backends: [], runsOn: {} },

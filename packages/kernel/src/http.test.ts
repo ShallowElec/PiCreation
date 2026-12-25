@@ -43,9 +43,13 @@ import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
+import type { AgentMode } from './shared/agentMode'
+import { replying } from './fixtures/decided'
+import type { AgentQuestion } from './shared/question'
 import { patched, type Person } from './workspace'
 
 const TOKEN = 'test-token'
+const TEST = { plumbing: 'a test' }
 const auth = { authorization: `Bearer ${TOKEN}` }
 const ADMIN = 'admin-secret'
 /** The smallest PNG there is: one transparent pixel. */
@@ -330,7 +334,7 @@ describe('the HTTP layer', () => {
   })
 
   it('tells a handler which tab called, by its x-picreation-client header, and no tab for an in-process call', async () => {
-    const echo = bindCalls({ whoCalled: defineCall('view').returns<string | undefined>() }, { whoCalled: (ctx) => ctx.client })
+    const echo = bindCalls({ whoCalled: defineCall('view').returns<string | undefined>(TEST) }, { whoCalled: (ctx) => ctx.client })
     const own = await serve({ ...kernel, dispatch: echo.dispatch }, { host: '127.0.0.1', port: 0 })
     try {
       const res = await fetch(`http://127.0.0.1:${own.port}/rpc/whoCalled`, {
@@ -346,7 +350,7 @@ describe('the HTTP layer', () => {
 
   it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and the system’s own beside them', async (code) => {
     const full = Object.assign(new Error(`${code}: no room, open '/home/ming/prefs.json'`), { code })
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
@@ -369,7 +373,7 @@ describe('the HTTP layer', () => {
     ['a machine out of reach in one line, by its code', away, 503, 'warn', ['[rpc] fail: unavailable']],
     ['a bug with its stack', bug, 500, 'error', ['[rpc]', 'fail', bug]],
   ] as const)('logs %s', async (_, error, status, level, line) => {
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(error) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(error) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = { warn: vi.spyOn(console, 'warn').mockReturnValue(), error: vi.spyOn(console, 'error').mockReturnValue() }
     try {
@@ -1211,7 +1215,7 @@ describe('a gateway naming the person a request is for', () => {
 
   it('tells a person that the server’s disk is full, which only its owner can make room on, and none of its folders', async () => {
     const full = Object.assign(new Error("ENOSPC: no space left on device, open '/srv/owner/models/index.db'"), { code: 'ENOSPC' })
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
@@ -1230,7 +1234,7 @@ describe('a gateway naming the person a request is for', () => {
   ] as const)('names a folder of a server’s in a sentence as %s may know it, and leaves its other slashes', async (_, role, folder) => {
     const said = (at: string) => `图片/视频（9:16/3:4，2026/12/23）不能放在 ${at}`
     const refused = new KernelError('refused', said('/srv/模型/flux'))
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(refused) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(refused) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     const logged = vi.spyOn(console, 'warn').mockReturnValue()
     try {
@@ -2128,12 +2132,56 @@ describe('the MCP endpoint', () => {
     })
   })
 
-  it('does not delete for an agent while no page is open to ask the person', { timeout: 20_000 }, async () => {
-    const { token } = await agentToken(['view', 'edit', 'run'])
+  it('goes by the mode its person has the agent in, from its next call on, the one for the open project before its own', async () => {
+    const { principal, token } = await agentToken(['view', 'edit'])
+    const mode = (mode: AgentMode | null, here: boolean) =>
+      call('setAgentMode', { agent: principal.id, mode, here, ...(mode === 'bypass' ? { forMs: 60_000 } : {}) })
+    const deletes = async () => {
+      const item = await pictureFor(token, `模式 ${Math.random()}`)
+      return (await tool(token, 'delete_items', { items: [item] }, '2026-07-28')).content[0]!.text.startsWith('Deleted')
+    }
+    expect(await deletes()).toBe(true)
+    await mode('review', false)
+    expect(await deletes()).toBe(false)
+    const here = async () => (await call('agentModesHere', [principal.id, 'builtin'])).body
+    expect(await here()).toEqual({})
+    const asked = async () =>
+      ((await call('session')).body as Session).questions.filter((q) => q.lines[0]?.objects[0]?.name.startsWith('模式'))
+    expect(await asked()).toHaveLength(1)
+    await mode('bypass', true)
+    // What it asked about it may do now.
+    expect(await asked()).toEqual([])
+    expect(await deletes()).toBe(true)
+    expect(await here()).toMatchObject({ [principal.id]: { is: 'bypass' } })
+    await mode(null, true)
+    expect([await deletes(), await here()]).toEqual([false, {}])
+  })
+
+  it('has a delete that no page is open for wait for the person, whose yes later lets it through once', { timeout: 20_000 }, async () => {
+    const { principal, token } = await agentToken(['view', 'edit', 'run'])
+    await call('setAgentMode', { agent: principal.id, mode: 'review', here: false })
     const item = await pictureFor(token, '无人可问')
-    const result = await tool(token, 'delete_items', { items: [item] }, '2026-07-28')
-    expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('No page is open') as string }] })
-    expect((await tool(token, 'find_items', { text: '无人可问' })).content[0]!.text).toContain(item)
+    const said = async (name: string, args: object) => (await tool(token, name, args, '2026-07-28')).content[0]!.text
+    const asked = await said('delete_items', { items: [item] })
+    const [, q] = /^Not done yet: it waits for the person to say yes \((q\d+): /.exec(asked)!
+    expect(await said('delete_items', { items: [item] })).toContain(`(${q}: `)
+    expect(await said('find_items', { text: '无人可问' })).toContain(item)
+    const { questions } = (await call('session')).body as Session
+    const mine = questions.filter((q) => q.lines[0]?.objects[0]?.name === '无人可问')
+    const [question] = mine
+    expect([mine.length, question?.agent, question?.lines.length]).toEqual([1, '外部 Agent', 1])
+    const reply = [question!.id, replying(question!.lines, true)]
+    // The agent's own token says yes to nothing.
+    const itself = await fetch(`${base}/rpc/answerQuestion`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify(reply),
+    })
+    expect(itself.status).toBe(401)
+    const waiting = said('check_question', { question: q })
+    expect([(await call('answerQuestion', ...reply)).status, (await call('answerQuestion', ...reply)).status]).toEqual([200, 409])
+    expect(await waiting).toContain(`The person said yes to ${q}`)
+    expect(await said('delete_items', { items: [item] })).toMatch(/^Deleted/)
   })
 
   it(
@@ -2141,19 +2189,24 @@ describe('the MCP endpoint', () => {
     { timeout: 20_000 },
     async () => {
       const { principal, token } = await agentToken(['view', 'edit'])
+      await call('setAgentMode', { agent: principal.id, mode: 'review', here: false })
       const item = await pictureFor(token, '吊销')
+      const about = (count: number) => (list: AgentQuestion[]) =>
+        list.filter((q) => q.lines[0]?.objects[0]?.name === '吊销').length === count
       const page = await openStream('tab-mcp')
       try {
+        const asked = await tool(token, 'delete_items', { items: [item] }, '2026-07-28')
+        const [, question] = /\((q\d+): /.exec(asked.content[0]!.text)!
         // Of 2026-07-28, whose calls the SDK stops only by the request's signal, unlike 2025-11-25 ones, which also stop
         // when their event stream is cut. Caught at once: the connection is cut while the revocation is being answered.
-        const deleting = tool(token, 'delete_items', { items: [item] }, '2026-07-28').then(
+        const waiting = tool(token, 'check_question', { question }, '2026-07-28').then(
           () => 'answered',
           () => 'cut off',
         )
-        await page.next<PendingAsk[]>('asks', (list) => list.length === 1)
+        await page.next<AgentQuestion[]>('questions', about(1))
         expect((await call('revokeDevice', principal.id)).status).toBe(200)
-        expect(await deleting).toBe('cut off')
-        await page.next<PendingAsk[]>('asks', (list) => list.length === 0)
+        expect(await waiting).toBe('cut off')
+        await page.next<AgentQuestion[]>('questions', about(0))
         expect((await post({ authorization: `Bearer ${token}` }, 'tools/list')).status).toBe(401)
       } finally {
         await page.close()

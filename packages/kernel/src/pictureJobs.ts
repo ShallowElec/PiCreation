@@ -9,7 +9,7 @@ import type { DepthMaps } from './depthMaps'
 import { untilStopped } from './film/jobs'
 import type { PaidRequests } from './paid'
 import type { Project } from './project'
-import { RunFailure, type Run, type RunQueue } from './runs'
+import { RunFailure, type Run, type RunOrigin, type RunQueue } from './runs'
 import type { SessionBackends } from './session'
 import type { PipelineInfo } from './shared/api'
 import type { Dearer, ObjectPoint } from './shared/calls/document'
@@ -19,6 +19,8 @@ import {
   castAmong,
   castOf,
   currentInputs,
+  madeNow,
+  offersFor,
   promptOf,
   promptSource,
   readImage,
@@ -87,7 +89,7 @@ export const forAccount = (job: Job, account: string | undefined): Job => (accou
 interface PictureJobsOptions {
   bus: Pick<CommandBus, 'document'>
   project: Pick<Project, 'assetPath' | 'putAsset'>
-  backends: Pick<SessionBackends, 'offering' | 'check' | 'checkTask' | 'task' | 'newRecipe' | 'priceable' | 'pipeline'>
+  backends: Pick<SessionBackends, 'offering' | 'listed' | 'check' | 'checkTask' | 'task' | 'newRecipe' | 'priceable' | 'pipeline'>
   runs: Pick<RunQueue, 'partial'>
   depth: Pick<DepthMaps, 'known' | 'of'>
   paid: Pick<PaidRequests, 'follow' | 'release'>
@@ -110,13 +112,15 @@ export class PictureJobs {
    * What a generation of `node` would be sent as now, or why it would not run (`blockerOf`), as the backends are for
    * `account`. After one that made some of its pictures it makes the others, unless the card asks for more or fewer by now.
    */
-  job(node: string, account: string | undefined, blockerOf = runBlocker): Job | string {
-    const doc = this.#use.bus.document
-    const offering = this.#use.backends.offering(account)
+  job(node: string, account: string | undefined, blockerOf = runBlocker, doc = this.#use.bus.document): Job | string {
+    return this.#job(node, doc, this.#use.backends.offering(account), blockerOf)
+  }
+
+  #job(node: string, doc: ProjectDocument, offering: Offering, blockerOf = runBlocker): Job | string {
     const blocker = blockerOf(doc, node, offering)
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是图片'
-    const partial = this.#use.runs.partial(node)
+    const partial = this.#use.runs.partial(node, doc === this.#use.bus.document ? undefined : () => madeNow(doc, node))
     return { ...jobOf(doc, node, p.recipe, offering), ...(partial?.of === p.recipe.count ? { skip: partial.made } : {}) }
   }
 
@@ -183,6 +187,20 @@ export class PictureJobs {
     return { ...sent, ...(blocker ? { blocker } : {}), inputs: job.inputs, steps: p?.steps.filter((s) => s.on) ?? [] }
   }
 
+  /** Use the same blockers and partial results as pricing: a yes to a blocked, free draft cannot lift a paid refusal. */
+  jobsForQuestion(document: ProjectDocument, account: string | undefined) {
+    const offering = this.#use.backends.offering(account)
+    return (node: string) => {
+      const asked = this.#job(node, document, offering)
+      if (typeof asked === 'string') return null
+      const job = forAccount(asked, account)
+      const on = this.#use.backends.listed(job)?.on
+      const backend = 'backends' in offering && offering.backends.find((b) => b.id === on)
+      const engine = backend && !backend.cloud ? (backend.name ?? backend.id) : undefined
+      return { job, on, engine, controls: offersFor(offering, job.recipe.model).controls }
+    }
+  }
+
   /** What picture `node` would run as now for `account`, with the inputs that have a picture, as `pipeline` shows it. */
   runJob(node: string, account: string | undefined): Job {
     const doc = this.#use.bus.document
@@ -206,6 +224,7 @@ export class PictureJobs {
     pay: (spend: Spend) => Promise<unknown>,
     account: Account | undefined,
     place?: Listed,
+    origin?: RunOrigin,
   ): Promise<string | null | Dearer> {
     const path = this.#use.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -226,7 +245,8 @@ export class PictureJobs {
     }
     const dir = await mkdtemp(join(tmpdir(), 'picreation-segment-'))
     const title = '选择物体'
-    const about = { title, ...(account ? { origin: { actor: 'user' as const, account: account.id, accountName: account.name } } : {}) }
+    const by = origin ?? (account && { actor: 'user' as const, account: account.id, accountName: account.name })
+    const about = { title, ...(by && { origin: by }) }
     const { signal } = this.#use.ending
     try {
       if (!points.length) {

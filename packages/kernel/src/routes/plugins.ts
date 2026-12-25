@@ -1,3 +1,4 @@
+import { equal } from '@picreation/core'
 import { accountOf, EFFECT_SCOPE, originOf, requireScope } from '../auth'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
@@ -8,7 +9,10 @@ import type { CallContext, Handlers, WorkerCalls } from '../shared/rpc'
 
 type MachineParts = Pick<KernelParts, 'plugins' | 'backends' | 'contributions'>
 
-export function machinePluginsRoutes({ plugins, backends, contributions }: MachineParts): Handlers<WorkerCalls<typeof pluginsCalls>> {
+export function machinePluginsRoutes(
+  { plugins, backends, contributions }: MachineParts,
+  ownActivity?: KernelParts['ownActivity'],
+): Handlers<WorkerCalls<typeof pluginsCalls>> {
   // The calls on credentials need `own`; a plugin's that are not shown to be the person's are the machine's and need `admin` too.
   const mayTouchCredentials = (plugin: string, ctx: CallContext) => {
     if (!personalCredentials(plugin, contributions, backends)) requireScope(ctx.principal, 'admin')
@@ -20,15 +24,37 @@ export function machinePluginsRoutes({ plugins, backends, contributions }: Machi
       const jail = (v: unknown) => (typeof v === 'string' ? jailed(ctx.principal, v) : v)
       const paths =
         type === 'file' ? await jail(value) : type === 'folders' && Array.isArray(value) ? await Promise.all(value.map(jail)) : value
-      return plugins.saveSetting(plugin, key, paths)
+      const setting =
+        ownActivity &&
+        plugins
+          .info()
+          .plugins.find((p) => p.id === plugin)
+          ?.settings.find((s) => s.key === key)
+      const before = setting?.value
+      await plugins.saveSetting(plugin, key, paths)
+      if (ownActivity && !equal(before, paths))
+        await ownActivity.record(ctx.principal, [ownActivity.change(`plugin.${plugin}.${key}`, before, paths, setting?.title)])
     },
-    saveCredential: (plugin, key, value, ctx) => {
+    async saveCredential(plugin, key, value, ctx) {
       mayTouchCredentials(plugin, ctx)
-      return plugins.saveCredential(plugin, key, value, accountOf(ctx.principal))
+      await plugins.saveCredential(plugin, key, value, accountOf(ctx.principal))
+      if (!ownActivity) return
+      const title = contributions.get('credentials', plugin, key)?.data.title
+      await ownActivity.record(ctx.principal, [
+        {
+          field: `credential.${plugin}.${key}`,
+          title: [plugins.name(plugin), title].filter(Boolean).join(' '),
+          secret: value.trim() ? 'replaced' : 'removed',
+        },
+      ])
     },
     credentialHint: (plugin, key, ctx) => {
       mayTouchCredentials(plugin, ctx)
-      return plugins.credentialHint(plugin, key, accountOf(ctx.principal))
+      const account = accountOf(ctx.principal)
+      // A short key has no safe suffix but is still present. No part of a key is shown to an agent.
+      if (ctx.agent)
+        return plugins.credentialsInfo(plugin, account).some((c) => c.key === key && c.type === 'secret' && c.saved) ? 'saved' : null
+      return plugins.credentialHint(plugin, key, account)
     },
     enablePlugin: (id, on) => plugins.enable(id, on),
     installPlugin: async (source, ctx) => plugins.install(await jailed(ctx.principal, source)),
@@ -39,18 +65,25 @@ export function machinePluginsRoutes({ plugins, backends, contributions }: Machi
   }
 }
 
-export function pluginsRoutes(parts: MachineParts & Pick<KernelParts, 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
-  const { plugins, current, spend } = parts
+export function pluginsRoutes(parts: MachineParts & Pick<KernelParts, 'current' | 'spend' | 'ownActivity'>): Handlers<typeof pluginsCalls> {
+  const { plugins, current, spend, ownActivity } = parts
   return {
-    ...machinePluginsRoutes(parts),
+    ...machinePluginsRoutes(parts, ownActivity),
     runPluginCommand: async (id, args, ctx) => {
       const command = plugins.command(id)
       requireScope(ctx.principal, EFFECT_SCOPE[command.data.effect])
-      // A command that may spend spends as the person who ran it, as a run they start does; the money of any other is
-      // the plugin's, which the person is asked about.
-      const payer: Payer | undefined =
-        command.data.effect === 'run' ? (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }) : undefined
-      return plugins.runCommand(command, args, payer, accountOf(ctx.principal))
+      // A run spends as whoever asked for the command, through the same allowance as their other calls.
+      const { agent } = ctx
+      const payer: Payer | undefined = agent
+        ? (s) => {
+            requireScope(ctx.principal, 'run')
+            return agent.spend(s)
+          }
+        : command.data.effect === 'run'
+          ? (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client })
+          : undefined
+      const acting = agent && (ctx.principal?.acting ?? { actor: agent.actor })
+      return plugins.runCommand(command, args, payer, accountOf(ctx.principal), acting)
     },
     pluginCall: (plugin, method, args) => plugins.pluginCall(plugin, method, args),
     pluginExecute: (plugin, { command, args, baseRev }, ctx) => {

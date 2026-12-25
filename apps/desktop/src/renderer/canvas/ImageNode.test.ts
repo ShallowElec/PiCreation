@@ -99,7 +99,6 @@ it('keeps showing the thumbnail it has until the next size of the picture is dec
       quiet: false,
       pulse: null,
       dimmed: false,
-      agent: false,
     })
   const page = mount(picture(1))
   page.show(picture(2))
@@ -148,7 +147,6 @@ it('the picture edited shows only the state looked at, with no older result behi
       quiet: false,
       pulse: null,
       dimmed: false,
-      agent: false,
     }),
   )
   expect(page.tagged('img').map((i) => i.src)).toEqual([`assets/${results[2]?.asset}`])
@@ -172,7 +170,6 @@ it('keeps the picture clear and confines a running masked edit step’s grain to
       quiet: false,
       pulse: null,
       dimmed: false,
-      agent: false,
     }),
   )
   expect({
@@ -200,7 +197,6 @@ it('covers an unmasked running edit step with grain across the whole picture', (
       quiet: false,
       pulse: null,
       dimmed: false,
-      agent: false,
     }),
   )
   expect({ veil: page.styleOf('veil')?.opacity, mask: page.styleOf('veil')?.maskImage }).toEqual({ veil: '0.35', mask: undefined })
@@ -221,7 +217,6 @@ const looked = (state: string | null, asset: string, run?: RunningState) =>
     quiet: false,
     pulse: null,
     dimmed: false,
-    agent: false,
   })
 
 it('shows another state looked at during a run at once, without developing it from the grain of the one being made', () => {
@@ -256,7 +251,6 @@ it('turns a crop preview in a swapped box without stretching it, then mirrors it
       quiet: false,
       pulse: null,
       dimmed: false,
-      agent: false,
     }),
   )
   expect(page.styleOf('turned')).toMatchObject({

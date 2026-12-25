@@ -1,8 +1,7 @@
 /** Turns an approved text shot list into ordinary, unrun canvas cards. */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import { IMAGE, OUT, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
-import { kindOf } from '@picreation/kernel/shared/media'
+import { IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
 import { CARD_CHROME, CAST_ROW, CONTROL_ROW, NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { shotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
@@ -16,18 +15,10 @@ import { allRects } from '../actions/added'
 import * as image from '../actions/image'
 import { send } from '../actions/commands'
 import type { Store } from '../store'
-import type { Shot } from './plan'
+import type { Shot } from '@picreation/kernel/shared/shotTable'
+import { referenceChoices, shotPicture } from '@picreation/kernel/shared/storyboard'
 
 export type StoryPlan = StoryDraft
-
-/** Existing generated stills that can safely feed a shot's reference socket. */
-export function referenceChoices(doc: ProjectDocument): { id: string; name: string }[] {
-  return Object.values(doc.nodes).flatMap((node) => {
-    const picture = readImage(node)
-    const result = picture && shownResult(picture)
-    return result && kindOf(result) === 'image' ? [{ id: node.id, name: picture.name }] : []
-  })
-}
 
 /**
  * What of the canvas shows the boards that pictures `ids` stand in: the innermost frame round each, whose name, script
@@ -100,16 +91,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   for (const [index, item] of shots.entries()) {
     const { shot, recipe, words } = item
     const key = `shot-${index}`
-    const picture: ImageParams = {
-      name: shot.number ? `镜头 ${shot.number}` : `镜头 ${index + 1}`,
-      shotId: shot.id,
-      recipe,
-      results: [],
-      current: 0,
-      size: NODE_SIZE,
-      steps: [],
-      outputs: {},
-    }
+    const picture = shotPicture(store.state.doc, shot, index, recipe, key)
     const x = left + index * (NODE_SIZE + gap)
     // Under its card, which grows down over it with who comes along.
     if (words)
@@ -119,8 +101,8 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
         position: { x, y: top + noteTop },
         params: { name: `镜头 ${shot.number || index + 1}`, text: words } satisfies TextParams,
       })
-    nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture })
-    for (const source of new Set(shot.imageIds)) edges.push({ from: source, to: key, port: 'reference', fromPort: OUT })
+    nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture.params })
+    edges.push(...picture.edges)
   }
   if (script && scriptBox)
     nodes.push({

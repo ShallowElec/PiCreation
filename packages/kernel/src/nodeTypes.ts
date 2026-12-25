@@ -20,6 +20,8 @@ export interface NodeTypeDef {
   params: z.ZodType
   /** Raises params stored at version `from` to this one. A type without it reads its older params as they are, and leaves their version as stored. */
   migrate?(params: Record<string, unknown>, from: number): Record<string, unknown>
+  /** Whether params say something of each other that does not hold, which the schema lets pass; only a write that makes it so is refused. */
+  isAtOdds?(params: Record<string, unknown>): boolean
   /** The ports lines leave and arrive by; a type without them takes lines at any port. */
   sockets?: { in: readonly string[]; out: readonly string[] }
   /** The param that says what the numbers in the others are counted in (`BusOptions.basis`), as a cut's `fps` does. */
@@ -123,6 +125,9 @@ export class NodeTypes {
     if (isFilmType(after.type) ? filmPlace(after.id)?.type !== after.type : filmPlace(after.id)) return `记录标识无效：${after.id}`
     // A move leaves the params as they were, so a node stored before its type checked them can still be moved.
     if (before && before.type === after.type && before.params === after.params && before.version === after.version) return null
+    // One stored so before this was checked can still be changed.
+    const isAtOdds = this.#types.get(after.type)?.def.isAtOdds
+    if (before && isAtOdds?.(after.params) && !isAtOdds(before.params)) return `记录前后不一致：${after.id}`
     return this.validate(after)
   }
 

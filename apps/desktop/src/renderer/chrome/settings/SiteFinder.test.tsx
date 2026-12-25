@@ -212,7 +212,13 @@ it('on a server pairs a member’s own extension with a code of their account, a
   const start = vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 300_000 })
   const remove = vi.spyOn(gateway, 'devices.remove').mockResolvedValue(undefined)
   const store = new Store(
-    { runs: [], asks: [], principal: { scopes: [...ROLES.member] }, server: { name: '机房', role: 'member' } } as unknown as Session,
+    {
+      runs: [],
+      asks: [],
+      questions: [],
+      principal: { scopes: [...ROLES.member] },
+      server: { name: '机房', role: 'member' },
+    } as unknown as Session,
     { state: 'idle' },
   )
   const page = mount(<ServerExtensionPairing store={store} />)

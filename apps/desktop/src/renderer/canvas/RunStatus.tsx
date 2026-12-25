@@ -154,13 +154,24 @@ type OnFix = (index: number, said?: SaidCost) => void
  * 重试 does: of the picture as it is, which one made smaller or shorter costs no more than. That one makes every picture
  * the card asks for, and its tip says that those the run made stay.
  */
-function Fixes({ store, run, onFix }: { store: Store; run: Extract<RunState, { state: 'failed' }>; onFix: OnFix }) {
+export function Fixes({
+  store,
+  run,
+  onFix,
+  most,
+}: {
+  store: Store
+  run: Extract<RunState, { state: 'failed' }>
+  onFix: OnFix
+  /** How many there is room for, the first ones. */
+  most?: number
+}) {
   const recipe = readImage(useStore(store, (s) => s.doc.nodes[run.node]))?.recipe
   const again = run.fixes?.some((fix) => fix.runs) ? run : undefined
   const failure = useFailure(store, run.node, again)
   const left = useAgainCosts(store, again, failure)
   const all = useAgainCosts(store, run.partial && again, failure, true)
-  return run.fixes?.map((fix, i) => {
+  return run.fixes?.slice(0, most).map((fix, i) => {
     const kept = fix.runs === 'all' && run.partial
     const cost = kept ? all : left
     const price = fix.runs && cost && amounts(cost.costs, cost.unpriced)

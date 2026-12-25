@@ -60,12 +60,18 @@ const DISK: DiskInfo = { free: 50e9, total: 500e9, floor: 25e9, low: false }
 async function page(disk: Promise<DiskInfo> = Promise.resolve(DISK)) {
   vi.useFakeTimers({ now: NOW })
   const read = vi.spyOn(gateway, 'server.disk').mockReturnValue(disk)
-  const session = { runs: [], asks: [], principal: { scopes: ['view', 'edit', 'run', 'own'] }, server: { name: '机房', role: 'member' } }
+  const session = {
+    runs: [],
+    asks: [],
+    questions: [],
+    principal: { scopes: ['view', 'edit', 'run', 'own'] },
+    server: { name: '机房', role: 'member' },
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   followGateway(store)
   stream.open()
   await vi.advanceTimersByTimeAsync(0)
-  const asked = () => visibleAsks(pageAsks(store.state.asks, store.state.joins), client).map((a) => a.title)
+  const asked = () => visibleAsks(pageAsks(store.state), client).map((a) => a.title)
   return { store, asked, read }
 }
 
@@ -110,11 +116,20 @@ it('stops asking about a join that lapsed while the computer slept once the stre
   expect(asked()).toEqual([])
 })
 
-it('says an agent token made on another device of the person’s, with 查看 leading to 外部 Agent', async () => {
+it.each<[string, string, string, { raised?: true }?]>([
+  ['a token made', 'agentTokenMade', '新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销'],
+  [
+    'a token raised',
+    'agentTokenMade',
+    '令牌的权限已改为「全部」：「Claude Code」，来自「书房的电脑」；不是本人操作的请撤销',
+    { raised: true },
+  ],
+  ['an agent set to 全部放行', 'agentLetLoose', '「Claude Code」已设为全部放行，来自「书房的电脑」；不是本人设置的请改回'],
+])('says %s on another device of the person’s, with 查看 leading to 外部 Agent', async (_, news, said, more = {}) => {
   const { store } = await page()
-  stream.send('agentTokenMade', { name: 'Claude Code', device: '书房的电脑' })
+  stream.send(news, { name: 'Claude Code', device: '书房的电脑', ...more })
   const [text, , action] = toasted.mock.lastCall ?? []
-  expect(text).toBe('新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销')
+  expect(text).toBe(said)
   action?.run()
   expect(store.state.place).toEqual({ ...placeAt('external-agents'), from: CANVAS })
 })

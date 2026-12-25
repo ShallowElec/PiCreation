@@ -1,0 +1,103 @@
+/* Which agent is at work where (AgentMark.tsx). Nothing of it takes the pointer, so what it lies over works as ever. */
+.agent-mark {
+  position: absolute;
+  inset: -4px;
+  z-index: 1;
+  border: 2px solid oklch(var(--agent));
+  border-radius: 17px;
+  pointer-events: none;
+}
+
+.agent-mark.fading {
+  opacity: 0;
+  transition: opacity var(--sr-medium) linear;
+}
+
+:root[data-motion='off'] .agent-mark.fading {
+  transition: none;
+}
+
+.agent-plate {
+  --t: 1;
+  position: absolute;
+  left: -2px;
+  bottom: calc(100% + 3px);
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--t));
+  height: calc(20px * var(--t));
+  padding: 0 calc(8px * var(--t));
+  border-radius: calc(6px * var(--t));
+  background: oklch(var(--agent));
+  color: var(--sr-star-ink);
+  font-size: calc(12px * var(--t));
+  white-space: nowrap;
+}
+
+.agent-plate b {
+  overflow: hidden;
+  max-width: 10em;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+/* How many it is of: dark on the plate's own colour, as the badges of the bar would be light on light. */
+.agent-plate small {
+  min-width: calc(16px * var(--t));
+  padding: 0 calc(4px * var(--t));
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: oklch(0 0 0 / 0.2);
+  font-size: calc(11px * var(--t));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* Above the card's title, not over it; far away it is sized by the card's width, so that it reads at that zoom. */
+.card2d[data-tier='full'] .agent-plate {
+  bottom: calc(100% + 28px);
+}
+
+.card2d[data-tier='compact'] .agent-mark {
+  border-width: 4px;
+}
+
+.card2d[data-tier='compact'] .agent-plate {
+  --t: 2;
+  bottom: calc(100% + 56px);
+}
+
+.card2d:is([data-tier='block'], [data-tier='dot']) .agent-plate {
+  --t: calc(var(--w) / 90px);
+}
+
+.card2d:is([data-tier='block'], [data-tier='dot']) .agent-mark {
+  border-width: calc(var(--w) / 40);
+}
+
+/* The plate stands past what the card's own paint would keep. */
+.node.card2d:has(.agent-mark) {
+  z-index: 1;
+  contain: layout style;
+}
+
+:is(.story-shot, .film-library-entity):has(> .agent-mark) {
+  position: relative;
+}
+
+:is(.story-shot, .film-library-entity) > .agent-mark {
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* A clip's row and the panel cut off what stands past them, so the plate lies within. */
+:is(.story-shot, .film-library-entity, .film-item) > .agent-mark > .agent-plate {
+  bottom: auto;
+  top: 0;
+  left: 0;
+}
+
+.film-item > .agent-mark {
+  inset: 0;
+  border-radius: inherit;
+}

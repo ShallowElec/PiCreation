@@ -7,5 +7,5 @@ export const viewCalls = {
    * Keeps what the calling page looks at, until its next report or until its event stream closes. It needs `edit`, as
    * the `view` channel does: what a page reports steers what an agent changes, and the tab id it gives is no credential.
    */
-  reportView: call('edit', clientViewSchema).returns(),
+  reportView: call('edit', clientViewSchema).returns({ plumbing: 'A page says what it looks at' }),
 } satisfies CallTable

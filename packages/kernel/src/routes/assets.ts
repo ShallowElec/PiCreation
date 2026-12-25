@@ -70,7 +70,8 @@ export function assetsRoutes({
   return {
     importUrl: async (url) => current().project.putAsset(await asBroughtIn(await fetchPicture(url))),
     async pictureInfo(asset, ctx) {
-      const path = current().project.assetPath(asset)
+      const { project } = current()
+      const path = ctx.agent ? project.peekAsset(asset) : project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
       const meta = await (await loadSharp())(path).metadata()
       // Turned as EXIF says, which is how the page shows it.
@@ -80,10 +81,14 @@ export function assetsRoutes({
       const base = { ...defaultRecipe(settings(accountOf(ctx.principal)), backend), width: fit(width), height: fit(height) }
       const type = assetType(asset)
       // An importer on a server's worker keeps what it reads there, which a person who may only view must not cause.
-      const account = refusal(ctx.principal, 'edit') === null ? namedAccount(ctx.principal) : undefined
-      const found = await embeddedRecipe(formats, path, type.startsWith('image/') ? type : '', asset, base, listed(ctx), account)
+      const options = ctx.agent
+        ? { keepsNothing: true }
+        : refusal(ctx.principal, 'edit') === null
+          ? { account: namedAccount(ctx.principal) }
+          : {}
+      const found = await embeddedRecipe(formats, path, type.startsWith('image/') ? type : '', asset, base, listed(ctx), options)
       if (!found) return { width, height, recipe: null }
-      if (found.recipe.source) await brought(found.recipe.source, path, ctx)
+      if (!ctx.agent && found.recipe.source) await brought(found.recipe.source, path, ctx)
       return { width, height, ...found, recipe: applyRefs(found.recipe, backends.info(accountOf(ctx.principal)), library.list()) }
     },
     async jsonRecipe(name, text, ctx) {

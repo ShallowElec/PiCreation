@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mayLeave, SAVE_MS, type LeaveDeps } from './leaveGuard'
+import { mayLeave, SAVE_MS, savedToReload, type LeaveDeps } from './leaveGuard'
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -65,6 +65,30 @@ it.each<[string, Parameters<typeof leave>[0], boolean, string[]]>([
   ],
 ])('a page that is to go %s', async (_, given, goes, did) => {
   expect(await leave(given)).toEqual({ goes, did })
+})
+
+it.each<[string, unknown, boolean[], string[]]>([
+  ['once it saved, asking nothing', [], [], ['saves', 'stays', 'stays', 'loads', 'goes']],
+  ['once the person gave up what it named', OFFLINE, [true], ['saves', 'stays', 'stays', OFFLINE[0]!, 'loads', 'goes']],
+  [
+    'not on 取消, and saves again the next time',
+    OFFLINE,
+    [false, false],
+    ['saves', 'stays', 'stays', OFFLINE[0]!, 'saves', 'stays', OFFLINE[0]!],
+  ],
+])('a page that has something to save is loaded anew %s', async (_, left, picks, expected) => {
+  const did: string[] = []
+  const save = async () => (did.push('saves'), left)
+  const confirm = async ({ detail }: Electron.MessageBoxOptions) => (did.push(detail!), picks.shift()!)
+  const tries = () => void did.push(reload.mayGo() ? 'goes' : 'stays')
+  const reload = savedToReload({ save, confirm, log: () => undefined }, () => did.push('loads'))
+  // The second time while it still saves.
+  tries()
+  tries()
+  await vi.runAllTimersAsync()
+  tries()
+  await vi.runAllTimersAsync()
+  expect(did).toEqual(expected)
 })
 
 it('logs what it asks before it does, of the page and of the person, without the folders of a path, and each answer', async () => {

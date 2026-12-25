@@ -174,10 +174,45 @@ export function stalled(message: string): boolean {
   return message === MESSAGES.stalled
 }
 
+/** As many as `fetch` follows. */
+const REDIRECTS = 20
+
+/**
+ * `fetch` of a request that may carry the key, which a redirect to another origin never does: it goes on there without
+ * its headers, where `fetch` itself would leave out Authorization alone, and with a body, which may hold the key too, it
+ * goes nowhere.
+ */
+async function withoutKeyElsewhere(transport: Pick<Transport, 'fetch'>, url: URL, init: RequestInit): Promise<Response> {
+  let [at, sent] = [url, init]
+  for (let hop = 0; ; hop++) {
+    const response = await transport.fetch(at, { ...sent, redirect: 'manual' })
+    const { status } = response
+    const location = [301, 302, 303, 307, 308].includes(status) ? response.headers.get('location') : null
+    if (location === null) return response
+    await response.body?.cancel()
+    const next = URL.parse(location, at)
+    if (!/^https?:$/.test(next?.protocol ?? '') || !next || hop >= REDIRECTS) throw new NotAllowed('平台把请求转到了无法访问的地址')
+    // As `fetch` has it: what is done is looked at, and only 307 and 308 ask for the same again.
+    if (sent.method !== 'GET' && (status === 303 || (status < 303 && sent.method === 'POST'))) {
+      const headers = new Headers(sent.headers)
+      headers.delete('content-type')
+      const { body: _, ...rest } = sent
+      sent = { ...rest, method: 'GET', headers }
+    }
+    if (next.origin !== at.origin) {
+      if (sent.body != null) throw new NotAllowed(`平台把请求转到了 ${next.host}，密钥不会发送到那里`)
+      const { headers: _, ...rest } = sent
+      sent = rest
+    }
+    at = next
+  }
+}
+
 /**
  * `transport.fetch`, given up as `MESSAGES.stalled` when no answer comes within `answerMs` of its body being sent
  * (`SENDING_BYTES_PER_MS`), and as `MESSAGES.unreachable` when it cannot be sent, unless that is not allowed
- * (`NotAllowed`); once the answer has come, only `signal` stops reading its body.
+ * (`NotAllowed`); once the answer has come, only `signal` stops reading its body. Redirects are followed as
+ * `withoutKeyElsewhere` does, or as `fetch` does for a request that is `keyless`.
  */
 export async function answered(
   transport: Pick<Transport, 'fetch'>,
@@ -185,6 +220,7 @@ export async function answered(
   init: RequestInit,
   signal: CancelSignal,
   answerMs = ANSWER_MS,
+  keyless = false,
 ): Promise<Response> {
   const to = URL.parse(url)
   const late = new AbortController()
@@ -192,9 +228,10 @@ export async function answered(
   const timer = setTimeout(() => late.abort(), waits)
   try {
     // A platform may answer with an address in its own storage, such as gs://, which `fetch` fails as it does a lost connection.
-    if (!/^https?:$/.test(to?.protocol ?? '')) throw new NotAllowed('平台给出的地址不是网址，无法访问')
+    if (!to || !/^https?:$/.test(to.protocol)) throw new NotAllowed('平台给出的地址不是网址，无法访问')
     // The app hands every backend the platform's AbortSignal; plugin-api only names its shape.
-    return await transport.fetch(url, { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) })
+    const request = { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) }
+    return await (keyless ? transport.fetch(url, request) : withoutKeyElsewhere(transport, to, request))
   } catch (error) {
     if (signal.aborted) throw signal.reason
     if (late.signal.aborted)

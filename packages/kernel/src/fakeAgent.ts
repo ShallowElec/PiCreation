@@ -2,7 +2,7 @@
  * A built-in agent that needs no provider or network, for the app's end-to-end tests (`--fake-agent`): each prompt
  * adds one picture it describes, through the same tools, ledger and undo as a real turn, and each model answer costs
  * US$0.01, so the receipt has something to show. A prompt that holds `HOLD` is not answered until its turn is stopped,
- * so a test can see a turn run.
+ * so a test can see a turn run; one that begins with `CALLS` has the calls to make, one after another.
  */
 import type { AgentModels } from '@picreation/agent'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
@@ -11,13 +11,40 @@ const COST = 0.01
 /** The faux provider answers from a list that runs out; this is more answers than any test asks for. */
 const ANSWERS = 1000
 const HOLD = '等到停止'
+/** Before the calls a prompt has the agent make, as JSON: `调用 [["generate", { "items": ["p1"] }]]`. */
+const CALLS = '调用 '
+
+type Message = Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]['messages'][number]
+
+/** The words of `message`; of a turn's, the person's, which the canvas note goes before. */
+const wordsOf = ({ content }: Message): string =>
+  typeof content === 'string' ? content : (content.findLast((c) => c.type === 'text')?.text ?? '')
+
+/**
+ * What comes next of the calls the person last asked for in `messages`; undefined once all are made. As an agent does,
+ * it ends its turn at a call that waits for a yes, and makes that again after the answer, but for a plan.
+ */
+function nextCall(messages: readonly Message[]) {
+  const from = messages.findLastIndex((message) => message.role === 'user' && wordsOf(message).startsWith(CALLS))
+  if (from < 0) return undefined
+  const calls = JSON.parse(wordsOf(messages[from]!).slice(CALLS.length)) as Parameters<typeof fauxToolCall>[]
+  const waits = (message: Message) => wordsOf(message).startsWith('Not done yet')
+  if (messages.at(-1)?.role === 'toolResult' && waits(messages.at(-1)!)) return fauxAssistantMessage('等你回答。')
+  const made = messages.slice(from).filter((m) => m.role === 'toolResult' && (m.toolName === 'propose_plan' || !waits(m)))
+  const next = calls[made.length]
+  return next && fauxAssistantMessage(fauxToolCall(...next))
+}
 
 /** Adds a picture for the person's newest words, and once the tool has answered, says it is done. */
 const answer: FauxResponseStep = (context, options) => {
+  const next = nextCall(context.messages)
+  if (next) return next
   const last = context.messages.at(-1)
+  // A plan's answer is not proof a repeat was turned away: report the tool's own verdict.
+  if (last?.role === 'toolResult' && last.isError)
+    return fauxAssistantMessage(/^The person said no to q\d+ \(/.test(wordsOf(last)) ? '这次调用未获同意。' : '调用失败。')
   if (last?.role !== 'user') return fauxAssistantMessage('加好了。')
-  // A turn's message puts the canvas note before the person's words.
-  const prompt = typeof last.content === 'string' ? last.content : (last.content.findLast((c) => c.type === 'text')?.text ?? '')
+  const prompt = wordsOf(last)
   const signal = options?.signal
   // The faux provider sees the signal stopped as the answer comes and ends the turn as stopped.
   if (prompt.includes(HOLD) && signal)

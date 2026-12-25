@@ -45,6 +45,7 @@ export type Claim =
   { state: 'waiting'; name: string } | { state: 'approved'; token: string; account: string } | { state: 'rejected' | 'gone' }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest()
+const shown = ({ id, name, kind, address, at, expiresAt }: Join): JoinInfo => ({ id, name, kind, address, at, expiresAt })
 
 /** What the account a join is for is told of it: that it asks, and that it ended. */
 export type JoinNews = <C extends 'join' | 'joinEnded'>(account: string, channel: C, payload: GatewayEvents[C]) => void
@@ -112,18 +113,27 @@ export class Pairing {
     }
     this.#joins.set(id, join)
     this.#log(`a ${kind} ${JSON.stringify(name)} at ${address} asks to join account ${found.account}`)
-    this.#told(found.account, 'join', { id, name, kind, address, at: now, expiresAt: join.expiresAt })
+    this.#told(found.account, 'join', shown(join))
     return { id, secret }
   }
 
-  /** Lets the device asking as `id` into `account`, making it; its token waits for it to be claimed. */
-  async approve(account: string, id: string): Promise<void> {
+  /** The devices asking to join `account` now. */
+  waiting(account: string): JoinInfo[] {
+    this.sweep()
+    return [...this.#joins.values()].filter((join) => join.account === account && join.state === 'waiting').map(shown)
+  }
+
+  /**
+   * Lets the device asking as `id` into `account`, making it; its token waits for it to be claimed. `shell` says that a
+   * desktop app asked the person in the system's dialog, by which one it lets in may do the same (`Device.shell`).
+   */
+  async approve(account: string, id: string, { shell = false }: { shell?: boolean } = {}): Promise<void> {
     const join = this.#waiting(account, id)
     if (join.approving) throw new KernelError('refused', '这台设备正在加入')
     join.approving = true
     let made: Awaited<ReturnType<Devices['add']>>
     try {
-      made = await this.#devices.add(account, join.name, join.kind, join.address)
+      made = await this.#devices.add(account, join.name, join.kind, join.address, { shell })
     } finally {
       join.approving = false
     }

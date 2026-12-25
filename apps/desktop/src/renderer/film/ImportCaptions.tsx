@@ -12,7 +12,7 @@ import {
   prepareCaptionImport,
   type CaptionImportMode,
   type PreparedCaptionImport,
-} from './subtitleImport'
+} from '@picreation/kernel/shared/subtitleImport'
 import './exportDialog.css'
 import './subtitleImport.css'
 

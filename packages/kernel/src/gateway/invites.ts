@@ -14,6 +14,8 @@ import { listWriter, readList } from './store'
 interface Invite {
   idHash: string
   account: string
+  /** Made at the command line or by the desktop app after the system's dialog, where no plugin's code runs (`Device.shell`). */
+  shell?: true
   codeHash: string
   expiresAt: number
   wrong: number
@@ -51,12 +53,15 @@ export class Invites {
     for (const invite of await readList<Invite>(this.#file, 'invites')) this.#invites.set(invite.idHash, invite)
   }
 
-  /** Makes an invite to sign in as `account`; its id and code are in this answer only. */
-  async create(account: string): Promise<{ id: string; code: string; expiresAt: number }> {
+  /** Makes an invite to sign in as `account`, by whom `shell` says; its id and code are in this answer only. */
+  async create(account: string, { shell = false }: { shell?: boolean } = {}): Promise<{ id: string; code: string; expiresAt: number }> {
     const id = randomBytes(16).toString('hex')
     const code = String(randomInt(1_000_000)).padStart(6, '0')
     const expiresAt = Date.now() + INVITE_MS
-    this.#invites.set(hash(id), { idHash: hash(id), account, codeHash: codeHash(id, code), expiresAt, wrong: 0 })
+    this.#invites.set(hash(id), {
+      ...{ idHash: hash(id), account, codeHash: codeHash(id, code), expiresAt, wrong: 0 },
+      ...(shell ? { shell } : {}),
+    })
     await this.#save()
     return { id, code, expiresAt }
   }
@@ -82,16 +87,24 @@ export class Invites {
   }
 
   /**
-   * Redeems invite `id` with `code`: the invite stops working before `issue` signs its account in, and works again if
-   * `issue` throws (a device too many), unless `voidFor` voided it meanwhile.
+   * Redeems invite `id` with `code`: the invite stops working before `issue` signs its account in, told who
+   * `made` it, and works again if `issue` throws (a device too many), unless `voidFor` voided it meanwhile.
    */
-  redeem<T>(id: string, code: string, issue: (account: string) => Promise<T>): Promise<{ issued: T } | { refused: Refusal }> {
+  redeem<T>(
+    id: string,
+    code: string,
+    issue: (account: string, made: { shell: boolean }) => Promise<T>,
+  ): Promise<{ issued: T } | { refused: Refusal }> {
     const turn = this.#queue.then(() => this.#redeem(id, code, issue))
     this.#queue = turn.catch(() => undefined)
     return turn
   }
 
-  async #redeem<T>(id: string, code: string, issue: (account: string) => Promise<T>): Promise<{ issued: T } | { refused: Refusal }> {
+  async #redeem<T>(
+    id: string,
+    code: string,
+    issue: (account: string, made: { shell: boolean }) => Promise<T>,
+  ): Promise<{ issued: T } | { refused: Refusal }> {
     const invite = this.#live(id)
     if (!invite) return { refused: 'unknown' }
     const now = Date.now()
@@ -111,7 +124,7 @@ export class Invites {
     this.#issuing = invite
     let issued: T
     try {
-      issued = await issue(invite.account)
+      issued = await issue(invite.account, { shell: invite.shell === true })
     } catch (error) {
       if (this.#issuing === invite) this.#invites.set(invite.idHash, invite)
       throw error

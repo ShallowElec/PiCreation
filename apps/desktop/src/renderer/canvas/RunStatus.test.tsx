@@ -106,7 +106,6 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       away={false}
       pulse={null}
       dimmed={false}
-      agent={false}
       actions={actionsOn(store)}
     />
   ),

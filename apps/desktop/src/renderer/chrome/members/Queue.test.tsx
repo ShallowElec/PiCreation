@@ -1,5 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import type { JobList } from '@picreation/kernel/shared/calls/worker'
+import { catalogue } from '@picreation/kernel/shared/catalogue'
+import { pageAction, pageCaller, Views } from '@picreation/kernel/testing'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
@@ -24,8 +26,25 @@ it('names a job’s model from the library and cancels another person’s runnin
     backend: { models: [], backends: [] },
     models: { models: [{ id: 'sha256:abc', card: { name: 'FLUX.1 dev' } }] },
   }
-  const page = mount(<Queue store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const views = new Views({
+    present: () => true,
+    emit: ({ target }) => {
+      if (target.kind === 'place') store.set({ place: target })
+    },
+  })
+  views.report('page', { viewport: { x: 0, y: 0, width: 620, height: 480, zoom: 1 }, selection: [], focused: true })
+  const ctx = pageCaller()
+  await pageAction(
+    catalogue({}).find((entry) => entry.id === 'jobsCancel')!,
+    ['j1'],
+    ctx,
+    views,
+  )
+  const page = mount(<Queue store={store} />)
   await page.settle()
+  expect(page.scrolled()).toMatchObject([{ attrs: { 'aria-current': true } }])
+  expect(calls.mock.calls.map(([name]) => name)).toEqual(['jobsList'])
   expect(page.text()).toContain('FLUX.1 dev')
   expect(page.text()).not.toContain('sha256:abc')
   await page.click('取消任务')

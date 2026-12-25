@@ -33,6 +33,7 @@ import {
   textModeOf,
   type CastMember,
   type ImageParams,
+  ran,
 } from '../shared/image'
 import { kindOf, stillOf } from '../shared/media'
 import { ASSET_ID } from '../shared/mediaId'
@@ -69,7 +70,6 @@ const MAX_FRAMES = 20
 const MAX_TEXTS = 10
 const MAX_RESULTS = 16
 const MAX_INPUTS = 3
-const MAX_MODELS = 40
 /** Pictures to a page of `find_items`. */
 const PAGE = 20
 /** The longest line for a picture, so that a page of `find_items` always fits under the dispatcher's cap. */
@@ -303,6 +303,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       image: z.boolean().default(false).describe('Also return a schematic picture of the view; costs more context than text'),
     }),
     source: 'builtin',
+    does: [],
     async run({ image }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
@@ -396,7 +397,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...frames.slice(0, MAX_FRAMES).map((f) => f.id),
           ...textsShown.map((t) => t.id),
         ],
-        rev,
+        { rev, document: doc },
       )
 
       if (!image) return { text: lines.join('\n') }
@@ -430,6 +431,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       page: z.int().min(1).default(1),
     }),
     source: 'builtin',
+    does: ['page.search'],
     async run({ text, model, seed, liked, frame, after, page }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
@@ -473,7 +475,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           doc,
           shown.map((s) => s.id),
         ),
-        rev,
+        { rev, document: doc },
       )
       if (page < pages) lines.push(`Call find_items again with page: ${page + 1} for more.`)
       return { text: lines.join('\n') }
@@ -485,7 +487,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '查看卡片',
     description:
       'One picture in full: its recipe, the pictures feeding it and those it feeds with their roles, its results, and its ' +
-      'edit steps. With images: true, also the picture it shows now, at most 1024 pixels on its longest side. Or one text ' +
+      'edit steps. With images: true, also the picture it shows now, at most 1568 pixels on its longest side. Or one text ' +
       'or note in full: its name, the pictures a text feeds, and all its words.',
     effect: 'read',
     input: z.object({
@@ -493,6 +495,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       images: z.boolean().default(false).describe('Also return the picture it shows now; costs more context than text'),
     }),
     source: 'builtin',
+    does: [],
     async run({ item, images }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
@@ -502,7 +505,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const text = note ?? scene.texts.find((x) => x.id === item)
       if (text) {
         const feeds = feedsOf(doc, item).map((id) => handles.of('p', id))
-        handles.saw([item], rev)
+        handles.saw([item], { rev, document: doc })
         return {
           text: [
             [
@@ -524,6 +527,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (!s) throw new KernelError('not-found', 'It is no longer on the canvas. Find it again with find_items or canvas_view.')
       const own = handles.of('p', item)
       const { p } = s
+      // Its prompt and settings are what its file says, which anyone may have written.
+      if (p.results.some((r) => r.made && !ran(r))) await ctx.outside(`「${excerpt(p.name)}」的文件信息`)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const shot = shotNames(doc).get(p.shotId ?? '')
       const lines = [
@@ -599,7 +604,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           )
         })
       }
-      handles.saw(withSources(doc, [item]), rev)
+      handles.saw(withSources(doc, [item]), { rev, document: doc })
       if (!images) return { text: lines.join('\n') }
       const result = shownResult(p)
       const still = result && stillOf(result)
@@ -618,7 +623,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '找模型',
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
-      'what it needs, where it runs when several backends offer it, base model, tiers, what it can do, and price. Use ' +
+      'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, video durations and price. Use ' +
       'the id in a recipe, and the backend as its runsOn when the model has no backend chosen yet.',
     effect: 'read',
     input: z.object({
@@ -627,6 +632,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       ready: z.boolean().optional().describe('true: only models that can run now'),
     }),
     source: 'builtin',
+    does: ['queryModels'],
     async run({ text, capability, ready }, ctx) {
       const info = options.backends(ctx.account ?? OWNER)
       const backends = new Map(info.backends.map((b) => [b.id, b]))
@@ -654,19 +660,22 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               ),
             ]
           : []
-      const models = found.slice(0, MAX_MODELS).map((m) => {
+      const models = found.map((m) => {
         const b = backends.get(m.backend)
         const places = placesOf(info, m.id)
         const place = placeOf(info, m.id)
         return [
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
-          `${excerpt(b?.name ?? m.backend, 40)} (${b?.cloud ? 'cloud' : 'this machine'})`,
+          `backend ${m.backend}${b && b.name !== m.backend ? ` 「${excerpt(b.name, 40)}」` : ''} (${b?.cloud ? 'cloud' : b?.machine ? 'remote machine' : 'this machine'})`,
           b?.ready ? 'ready' : b?.missing ? `needs ${excerpt(b.missing, 40)}` : 'not ready',
           // Also of one place that is not taken unasked, as a billed machine is: the agent must pass runsOn for it.
           ...(places.length > 1 || (places.length && place === undefined) ? [runsOnText(place, m.backend)] : []),
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           `tiers ${excerpt(m.tiers.join(', '))}`,
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
+          ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
+            ? [`video durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`]
+            : []),
           m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud ? 'price unknown' : 'free',
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
         ].join(' · ')
