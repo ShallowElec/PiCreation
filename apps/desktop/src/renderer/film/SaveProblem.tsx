@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CancelButton } from '../icons'
 import { Said } from '../said'
-import { useStore, type Store } from '../store'
+import { useStore, type State, type Store } from '../store'
 import { clashName, clashValue, theirsOf, takeTheirs } from './names'
 import { useFilm } from './project'
 import './project.css'
@@ -12,7 +12,6 @@ import './project.css'
  */
 export function SaveProblem({ store }: { store: Store }) {
   const { error, detail, status, nodes, asked, answer, flush } = useFilm(store)
-  const wrote = useStore(store, (s) => s.wrote)
   const away = useStore(store, (s) => s.place.place !== 'canvas')
   const backend = useStore(store, (s) => s.backend)
   // What only tells of something, as of a script that cannot be read, goes once it is read. What waits to be saved stays.
@@ -35,7 +34,8 @@ export function SaveProblem({ store }: { store: Store }) {
               全部用我的
             </button>
             <button type="button" onClick={() => answer('theirs', asked)}>
-              全部{takeTheirs(wrote, asked)}
+              全部
+              <Whose store={store} say={(s) => takeTheirs(s, asked)} />
             </button>
           </>
         )}
@@ -48,7 +48,7 @@ export function SaveProblem({ store }: { store: Store }) {
             {asked.length > 1 && <span>{place}</span>}
             {(['mine', 'theirs'] as const).map((whose) => (
               <button type="button" key={whose} onClick={() => answer(whose, [one])}>
-                <small>{whose === 'mine' ? '我的' : theirsOf(wrote, [one])}</small>
+                <small>{whose === 'mine' ? '我的' : <Whose store={store} say={(s) => theirsOf(s, [one])} />}</small>
                 <span>{clashValue(nodes, one, whose, backend)}</span>
               </button>
             ))}
@@ -58,3 +58,6 @@ export function SaveProblem({ store }: { store: Store }) {
     </div>
   )
 }
+
+/** Whose the other side is, which may be known only once the page hears of the agent that wrote it. */
+const Whose = ({ store, say }: { store: Store; say(state: State): string }) => useStore(store, say)

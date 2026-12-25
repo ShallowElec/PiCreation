@@ -9,7 +9,7 @@ import type { TextMode } from '@picreation/kernel/shared/text'
 import { cardOf, unnamed } from '../actions/cards'
 import { joinName } from '../canvas/wires'
 import { tierName } from '../labels'
-import type { State } from '../store'
+import { writerName, type State } from '../store'
 import { paramsOf, type Asked, type Held, type Nodes } from './edits'
 
 const PARTS: Record<string, string> = {
@@ -228,10 +228,16 @@ export function alsoDeleted(count: Partial<Record<Deleted, number>>, changed = f
 type Deleted = 'cards' | 'clips' | 'inserted' | 'sounds' | 'captions'
 
 /** The other side of `asked` as whose it is, 「Gemini 的」, where that is one whose name is known. */
-export function theirsOf(wrote: State['wrote'], asked: readonly Asked[]): string {
-  const [name, ...others] = new Set(asked.map(({ id }) => wrote.get(id)))
+export function theirsOf(state: Pick<State, 'wrote' | 'agents' | 'results' | 'clients'>, asked: readonly Asked[]): string {
+  const nameOf = (id: string) => {
+    const by = state.wrote.get(id)
+    // An agent that is gone by now has left its name with what its task came to.
+    return by && (by.name ?? writerName(state, by.actor) ?? state.results.findLast(({ end }) => end.actor === by.actor)?.end.name)
+  }
+  const [name, ...others] = new Set(asked.map(({ id }) => nameOf(id)))
   return name === undefined || others.length ? '对方的' : `${spaced(name)}的`
 }
 
 /** 「用 Gemini 的」. */
-export const takeTheirs = (wrote: State['wrote'], asked: readonly Asked[]): string => `用${theirsOf(wrote, asked).replace(/^\w/, ' $&')}`
+export const takeTheirs = (state: Parameters<typeof theirsOf>[0], asked: readonly Asked[]): string =>
+  `用${theirsOf(state, asked).replace(/^\w/, ' $&')}`

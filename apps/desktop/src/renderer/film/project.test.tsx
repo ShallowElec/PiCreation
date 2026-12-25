@@ -25,7 +25,7 @@ import { mount } from '../fakeDom'
 import { anyArgs, FULL, openProject } from '../fakeProject'
 import { goTo } from '../pages'
 import { saveToLeave } from '../leave'
-import { keepOpened } from '../store'
+import { keepOpened, type State } from '../store'
 import { toast } from '../toast'
 import { useFilm, type FilmEditor } from './project'
 import { SaveProblem } from './SaveProblem'
@@ -493,6 +493,22 @@ it('names the agent that changed the same, there and once its words were taken',
   expect(notice.said()).toEqual(['我的灯灭着', 'Gemini 的灯闪着'])
   await notice.click('Gemini 的灯闪着')
   expect(vi.mocked(toast).mock.lastCall?.[0]).toBe('已改用 Gemini 的')
+})
+
+it.each<[string, Partial<State>]>([
+  [
+    'only now heard of',
+    { agents: [{ id: 'external:gemini', actor: 'external:gemini', name: 'Gemini', colour: 0, runs: 0, spent: [] }] as never },
+  ],
+  ['gone by now', { results: [{ end: { actor: 'external:gemini', name: 'Gemini' } }] as never }],
+])('names the agent that changed the same, though it was %s', async (_, known) => {
+  const page = open()
+  await page.edit(pictured('s1', '灯灭着'))
+  page.others(pictured('s1', '灯闪着'), 'external:gemini')
+  await page.pass(400)
+  const notice = mount(<SaveProblem store={page.store} />)
+  act(() => page.store.set(known))
+  expect(notice.said()).toEqual(['我的灯灭着', 'Gemini 的灯闪着'])
 })
 
 it.each([

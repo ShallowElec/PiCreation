@@ -241,8 +241,8 @@ export interface State {
   agent: AgentState | null
   /** The agents at work in the project, those that wait for an answer first. */
   agents: AgentAtWork[]
-  /** Who last wrote each record someone else changed while the page was open, by the record's id, where their name is known. */
-  wrote: ReadonlyMap<string, string>
+  /** Who last wrote each record someone else changed while the page was open, by the record's id, with their name where it was known then. */
+  wrote: ReadonlyMap<string, { actor: Actor; name: string | undefined }>
   /** The tasks of agents that ended since the project was opened here, the newest last, and the one whose sheet is open. */
   results: readonly TaskResult[]
   result: string | null
@@ -491,14 +491,14 @@ export function writerName({ clients, agents }: Pick<State, 'clients' | 'agents'
   return clients.find((c) => (actor === 'user' ? c.kind === 'owner' : actor === `user:${c.principalId}`))?.name
 }
 
-/** The names of those who last wrote the records others changed, by id, once `broadcast` came. */
+/** `State.wrote` once `broadcast` came. The first that an agent writes can come before the page hears that it is at work. */
 function wroteOf(state: State, { actor, changes }: Broadcast): State['wrote'] {
   if (actor === 'system') return state.wrote
-  const name = actor === actorOf(state.principal) ? undefined : writerName(state, actor)
+  const by = actor === actorOf(state.principal) ? undefined : { actor, name: writerName(state, actor) }
   const wrote = new Map(state.wrote)
   for (const { id } of changes)
-    if (name === undefined) wrote.delete(id)
-    else wrote.set(id, name)
+    if (by) wrote.set(id, by)
+    else wrote.delete(id)
   return wrote
 }
 
