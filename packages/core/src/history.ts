@@ -33,6 +33,10 @@ export interface HistoryEntry {
    * undo, which brings the agent's step back, and then among the others theirs to redo.
    */
   by?: TakenBack
+  /** The revision it was last undone or redone at, if it was. */
+  at?: number
+  /** Of an undone step: what went with the records it had made (`Carried`). */
+  carried?: readonly Carried[]
   changes: Write[]
 }
 
@@ -41,6 +45,8 @@ export interface TakenBack {
   account?: string
   /** What they said should become of what was changed since the step; a redo does the same again. */
   edited?: 'keep' | 'replace'
+  /** What undoing that changed: where all is still as it left it, a redo puts back just what there was before. */
+  back?: readonly Change[]
 }
 
 /** A change as history keeps it, with the revision it was made at: a turn's entry holds writes older than steps below it. */
@@ -64,6 +70,17 @@ export interface Write extends Change {
   left?: AnyRecord
 }
 
+/**
+ * A later write to a record an undo deleted, with the step it is of, which has it no more: a redo that makes the record
+ * again puts it back there, so that what others did to the record is theirs to undo as before.
+ */
+export interface Carried {
+  step: HistoryEntry
+  write: Write
+  /** The revision of the write that made the record, which it goes by again, as it is older than `write`. */
+  made: number
+}
+
 /** `changes` made at `rev` as history keeps them, `shown` giving each its `Write.shown`, if it has one. */
 export const written = (changes: Change[], rev: number, shown: (change: Change) => AnyRecord | undefined): Write[] =>
   deepFreeze(
@@ -82,10 +99,13 @@ export function telling(undone: Write[], step: readonly Write[], lost: ReadonlyS
   return undone.map((write) => {
     const [own, now] = [writes.get(keyOf(write)) ?? [], write.after]
     if (!write.before || !lost.has(keyOf(write))) return write
-    const [first, last] = [own[0]?.before, own.at(-1)?.after]
+    const last = own.at(-1)?.after
+    // Write by write, as what others wrote between two of the step's is in the later one too.
+    const did = (record: AnyRecord, { before, after }: Write) =>
+      before && after ? (merge(before, after, record, { clash: ({ mine }) => mine }) as AnyRecord) : (after ?? record)
     // Of a line someone drew to a card of the step's the step wrote nothing: all of it is theirs.
-    const left = now && first && last ? merge(first, last, now, { clash: ({ mine }) => mine }) : (last ?? write.before)
-    return deepFreeze({ ...write, left: left as AnyRecord })
+    const left = last && (now ?? (own[0]!.before ? undefined : last)) ? own.reduce(did, now ?? last) : (last ?? write.before)
+    return deepFreeze({ ...write, left })
   })
 }
 
@@ -150,7 +170,7 @@ interface TakenWords extends Remainder {
 }
 
 /** An undo or redo of a step, as it would leave the document. */
-interface Reverted {
+export interface Reverted {
   /**
    * What comes of it. `nothing`: all the step wrote is gone or written over. `conflict`: nothing goes back either, and
    * whoever asked is told, as a record stays whole, or others changed the same in one the step was the first to store.
@@ -317,22 +337,30 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
   }
 }
 
+/** What `replace` put back. */
+export interface Replaced {
+  doc: ProjectDocument
+  applied: Change[]
+  /** The writes of the step to the records it put back, by `keyOf`, by their revisions: nothing of them stands any more. */
+  revs: ReadonlyMap<string, ReadonlySet<number>>
+  /** The same for `rebase`: what others wrote after is to go back to what the step had replaced, and not to the step's. */
+  taken: Taken[]
+}
+
 /**
  * Puts back in `doc`, the document an undo of `changes` leaves, what the step replaced in the `kept` records, whatever was
  * written there since: the values the undo let stand. A record that would be one its type cannot read stays.
  */
-export function replace(
-  doc: ProjectDocument,
-  changes: Write[],
-  kept: readonly Conflict[],
-  rules: Rules,
-): Pick<Reverted, 'doc' | 'applied'> {
+export function replace(doc: ProjectDocument, changes: Write[], kept: readonly Conflict[], rules: Rules): Replaced {
   const applied: Change[] = []
+  const revs = new Map<string, ReadonlySet<number>>()
+  const taken: Taken[] = []
   for (const { table, id, kind } of kept) {
     const current = doc[table][id]
     if (kind !== 'kept' || !current) continue
+    const own = changes.filter((one) => one.table === table && one.id === id)
     let next = current
-    for (const write of changes.filter((one) => one.table === table && one.id === id).reverse()) {
+    for (const write of own.toReversed()) {
       const [before, after] = ends(write)
       if (before && after) next = share(next, merge(after, before, next, { clash: ({ mine }) => mine })) as AnyRecord
     }
@@ -341,8 +369,13 @@ export function replace(
     if (equal(current, next) || rules.check([change], changed) !== null) continue
     doc = changed
     applied.push(change)
+    revs.set(keyOf(change), new Set(own.flatMap(revsOf)))
+    for (const write of own.toReversed()) {
+      const [to, from] = ends(write)
+      if (from && to) taken.push({ write, from, to })
+    }
   }
-  return { doc, applied }
+  return { doc, applied, revs, taken }
 }
 
 /** What a write replaced and what it left. A record the document showed without holding it was there all the same. */
@@ -402,9 +435,9 @@ function retold(write: Write, spoken: readonly TakenWords[]): Write {
  * its texts read as they do without the words that went. The undone step is among them, and what others had written over
  * stays of it. A write that no longer changes anything is dropped, and so are the later writes to a record the undo
  * deleted. One counted at another `basis` stays as it is, since it only ever goes back whole. When nothing is left of the
- * write that first stored a record, the next one becomes the first.
+ * write that first stored a record, the next one becomes the first. Returns the writes of others it dropped with a record.
  */
-export function rebase(history: HistoryEntry[], taken: readonly Taken[], spoken: readonly TakenWords[], rules: Rules): void {
+export function rebase(history: HistoryEntry[], taken: readonly Taken[], spoken: readonly TakenWords[], rules: Rules): Carried[] {
   const { basis, restate, prose } = rules
   const writes = Map.groupBy(taken, ({ write }) => keyOf(write))
   const others = history.flatMap((entry) => entry.changes.filter((other) => writes.has(keyOf(other)))).sort((a, b) => a.rev - b.rev)
@@ -415,7 +448,9 @@ export function rebase(history: HistoryEntry[], taken: readonly Taken[], spoken:
       return [other, run.rev === other.rev ? retold(run, spoken) : undefined]
     }),
   )
+  const dropped = new Map<Write, number>()
   for (const [key, same] of Map.groupBy(others, keyOf)) {
+    const undone = new Set(writes.get(key)!.flatMap(({ write }) => revsOf(write)))
     for (const { write, from, to } of writes.get(key)!) {
       const since = same.flatMap((other) => (other.rev < write.rev ? [] : (rewritten.get(other) ?? [])))
       /** The record from the undo back to the write, as what stays of the writes since has it. */
@@ -435,6 +470,8 @@ export function rebase(history: HistoryEntry[], taken: readonly Taken[], spoken:
         if (!own && !stores && from === to) continue
         if (to && !own && !portable(from, to, [other.before, other.after], basis)) continue
         rewritten.set(kept, undefined)
+        // One of a record that was gone already goes too, also the step's own: it stands again once that is made again.
+        if (!to && (!from || !undone.has(kept.rev))) dropped.set(kept, write.rev)
         if (!to) continue
         const was = own ? ends(other)[0] : without(other.before)
         const put = { ...other, after: share(was, without(other.after)) as typeof was }
@@ -448,10 +485,37 @@ export function rebase(history: HistoryEntry[], taken: readonly Taken[], spoken:
       }
     }
   }
+  const carried = history.flatMap((step) =>
+    step.changes.flatMap((write) => (dropped.has(write) ? { step, write, made: dropped.get(write)! } : [])),
+  )
   for (const entry of history) {
     if (!entry.changes.some((write) => rewritten.has(write))) continue
     entry.changes = deepFreeze(entry.changes.flatMap((write) => (rewritten.has(write) ? (rewritten.get(write) ?? []) : [write])))
   }
+  return carried
+}
+
+/**
+ * Puts the writes `carried` by an undone step back in the steps of `history` they are of, now that its redo left `doc` and
+ * is `again` in history, but for those to a record that was made anew without it.
+ */
+export function restore(history: HistoryEntry[], again: HistoryEntry, carried: readonly Carried[], doc: ProjectDocument): void {
+  const back = new Set(again.changes.flatMap((write) => (!write.before && write.after ? [keyOf(write)] : [])))
+  const made = new Map(carried.map((one) => [keyOf(one.write), one.made]))
+  // What others did to the record is in history again, so it needs no note of its own that they did.
+  again.changes = again.changes.map((write) => {
+    const rev = made.get(keyOf(write))
+    if (rev === undefined || !back.has(keyOf(write))) return write
+    const { edited: _, ...rest } = write
+    return { ...rest, rev }
+  })
+  for (const { step: of, write } of carried) {
+    if (!back.has(keyOf(write)) && doc[write.table][write.id]) continue
+    const step = of.id === again.id ? again : of
+    if (!history.includes(step)) history.push(step)
+    step.changes = [...step.changes, write].sort((a, b) => a.rev - b.rev)
+  }
+  for (const step of [again, ...carried.map(({ step }) => step)]) deepFreeze(step.changes)
 }
 
 /**
