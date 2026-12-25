@@ -28,9 +28,9 @@ import {
   type QuestionReply,
   type Withdrawn,
 } from './shared/question'
-import { money } from './shared/image'
+import { currentResult, madeNow, money, readImage } from './shared/image'
 import { KernelError } from './shared/rpc'
-import { costSchema, listedSchema } from './shared/steps'
+import { callOf, costSchema, listedSchema, stepsOf } from './shared/steps'
 import { beyond } from './spend'
 
 /** How long a yes may wait for its call, after which what was agreed to may be long past what the person has in mind. */
@@ -268,16 +268,19 @@ export function cardState({ nodes, edges }: ProjectDocument, id: string, loose =
 }
 
 /**
- * What card `id` is and what leads into it but for what runs made of it, which another run does over: edit steps alone
- * work on the picture it shows, so that counts for those.
+ * What a run of `kind` of card `id` reads, by which it is the same run whatever else is done to the card: what a picture
+ * is made from (`madeNow`) and how many, or for edit steps alone the picture they work on, and its steps.
  */
 function stoodState(document: ProjectDocument, id: string, kind: string): string {
-  const { nodes } = document
-  const node = nodes[id]
-  if (!node) return cardState(document, id)
-  const { outputs: _outputs, startedBy: _startedBy, ...shows } = node.params
-  const params = kind === 'steps' ? shows : (unmade(node.params) as typeof node.params)
-  return cardState({ ...document, nodes: { ...nodes, [id]: { ...node, params } } }, id)
+  const node = document.nodes[id]
+  const p = readImage(node)
+  if (!p) {
+    const { name: _name, size: _size, ...reads } = node?.params ?? {}
+    return hash(reads)
+  }
+  const from = kind === 'steps' || !p.recipe ? currentResult(p)?.asset : [madeNow(document, id), p.recipe.count]
+  const steps = stepsOf(p).flatMap((step) => (step.on ? [callOf(step)] : []))
+  return hash([from ?? null, steps])
 }
 
 /** `params` of a card without what runs made of it, which leaves those of a picture brought in from elsewhere. */
@@ -498,7 +501,7 @@ export class Questions {
   /**
    * The newest no that stands to any of `runs`: of each, to it with its card as it is, which only a yes to that lifts, or
    * else the person's last word on it, as a changed one is asked about too. `same` where each was refused
-   * as it is in `turn`, beside none that is not here.
+   * as it is in `turn` by a no to none that is not here.
    */
   #refusedOf(who: string, turn: string | undefined, runs: Readonly<Record<string, string>>): Refused | undefined {
     const nos = Object.entries(runs).map(([run, state]) => {
@@ -506,10 +509,12 @@ export class Questions {
       if (PLACE.test(node)) return undefined
       const of = (which: string) => this.#of(who, ({ runs: had }, q) => `${which}\n${q.plan?.made[node] ?? node}` in (had ?? {}))
       const had = of(kind!)
-      const asIs = refusalOf(had.filter(({ line }) => line.runs![run] === state))
+      const asIs = lately(had.filter(({ line }) => line.runs![run] === state))
+      const stand = asIs.slice(asIs.findLastIndex(({ line }) => line.answer!.yes) + 1)
+      const here = stand.findLast(({ q, line }) => q.turn === turn && Object.keys(line.runs!).every((one) => one in runs))
       // A generation runs the edit steps after it, so a no to those is one to it.
-      const no = asIs ?? refusalOf(kind === 'generate' ? [...had, ...of('steps')] : had)
-      return no && { ...no, same: no === asIs && no.q.turn === turn && Object.keys(no.line.runs!).every((one) => one in runs) }
+      const no = here ?? stand.at(-1) ?? refusalOf(kind === 'generate' ? [...had, ...of('steps')] : had)
+      return no && { ...no, same: here !== undefined }
     })
     const last = nos.filter((no) => no !== undefined).toSorted((a, b) => b.line.answer!.at - a.line.answer!.at)[0]
     return last && { ...last, same: nos.every((no) => no?.same) }
@@ -859,13 +864,8 @@ export class Questions {
         if (no.includes(line.id)) return { ...line, answer: { yes: false, at, ...(word === undefined ? {} : { word: plain(word, 500) }) } }
         if (!agreed(line)) return line
         const cards = Object.fromEntries(this.#cardsNow(question, line).map(({ card, is }) => [card, { ...line.cards[card]!, was: is }]))
-        const document = this.#document?.()
-        const runs = Object.entries(line.runs ?? {}).map(([run, state]) => {
-          const [kind, node = ''] = run.split('\n')
-          const [, given] = state.split('\n')
-          return document && node in document.nodes ? runsOf(document, kind!, [node], given) : { [run]: state }
-        })
-        return { ...line, cards, ...(line.runs ? { runs: Object.assign({}, ...runs) as Line['runs'] } : {}), answer: { yes: true, at } }
+        // Its runs stay as the question showed them: a yes to one picture is none to four it was set to meanwhile.
+        return { ...line, cards, answer: { yes: true, at } }
       }
       const answered: Question = { ...question, lines: question.lines.map(said) }
       const over = waits(answered) ? undefined : [overOf(answered, howOf(answered), on)]

@@ -1,11 +1,12 @@
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Broadcast, ProjectDocument } from '@picreation/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { replying } from './fixtures/decided'
 import { modeHeld } from './modeSetter'
-import { askerOf, cardState, digestOf, Questions, type Change, type Wanted } from './questions'
+import { askerOf, cardState, digestOf, Questions, runsOf, type Change, type Wanted } from './questions'
 
 let dir: string
 let file: string
@@ -385,6 +386,20 @@ it.each<[string, ProjectDocument, boolean]>([
   ['with a line less', { ...doc({ a: 1, b: 2 }, { t: 1 }), edges: {} }, false],
 ])('takes a card %s for the same or not', (_, now, same) => {
   expect(cardState(now, 'p') === cardState(doc({ a: 1, b: 2 }, { t: 1 }), 'p')).toBe(same)
+})
+
+const shown = { asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }
+const step = { id: 's', on: true, kind: 'a.b:c', version: 1, settings: { by: 2 } }
+const drawn = { name: '灯塔', recipe: null, results: [shown], current: 0, size: 200, steps: [step], outputs: {} }
+it.each<[string, object, boolean]>([
+  ['is renamed and resized', { name: '改过', size: 300 }, true],
+  ['has a step set otherwise', { steps: [{ ...step, settings: { by: 4 } }] }, false],
+  ['has a step turned off', { steps: [{ ...step, on: false }] }, false],
+  ['shows another picture', { results: [{ ...shown, asset: `${'b'.repeat(64)}.png` }] }, false],
+])('knows a run of edit steps as the same, or not, once its card %s', (_, change, same) => {
+  const of = (params: Record<string, unknown>) => runsOf(doc(params, {}), 'steps', ['p'])
+  expect(Object.values(of(drawn))).toHaveLength(1)
+  expect(isDeepStrictEqual(of({ ...drawn, ...change }), of(drawn))).toBe(same)
 })
 
 it('tells the conversations of one person’s built-in agent apart', () => {

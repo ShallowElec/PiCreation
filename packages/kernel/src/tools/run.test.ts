@@ -19,7 +19,8 @@ import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentMode } from '../shared/agentMode'
 import type { AgentQuestion } from '../shared/question'
-import { IMAGE, type ImageParams, type Recipe } from '../shared/image'
+import { IMAGE, PROMPT, type ImageParams, type Recipe } from '../shared/image'
+import { TEXT, TEXT_OUT } from '../shared/text'
 import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
 import { handle } from './handles'
@@ -617,11 +618,22 @@ describe('a run the person said no to', () => {
     const { recipe: was } = session.bus.document.nodes[node]!.params as { recipe: object }
     session.execute({ command: 'node.setParams', args: { id: node, params: { recipe: { ...was, count } } } }, undefined)
   }
+  const done = (command: string, args: object) => {
+    const outcome = session.execute({ command, args }, undefined)
+    if (!outcome.ok) throw new Error(outcome.message)
+  }
+  const again = ({ call }: Pick<Setup, 'call'>) => call('generate', { items: ['p1'] })
+
   /** The person said no to four pictures of p1, with `others`, then yes to one, which is made; now it makes four again. */
   async function fourAgain(...others: string[]) {
     const all = await setup(['cloud×4', 'cloud'], { turnCap: yuan(5) })
     const { nodes, call, answer } = all
     const p1 = nodes[0]!
+    const words = { type: TEXT, position: { x: 0, y: 300 }, params: { name: '词', text: '黄昏' } }
+    const text = session.execute({ command: 'node.create', args: words }, undefined)
+    if (!text.ok) throw new Error(text.message)
+    const { id: fed } = text.result as { id: string }
+    done('edge.connect', { from: { node: fed, port: TEXT_OUT }, to: { node: p1, port: PROMPT } })
     await call('generate', { items: ['p1', ...others] })
     await answer(false)
     ofCount(p1, 1)
@@ -632,22 +644,31 @@ describe('a run the person said no to', () => {
     await vi.waitUntil(() => (session.bus.document.nodes[p1]!.params as unknown as ImageParams).results.length === 1)
     ofCount(p1, 4)
     hold = new Promise(() => undefined)
-    return all
+    return { ...all, p1, fed }
   }
 
-  type Setup = Awaited<ReturnType<typeof setup>>
+  type Setup = Awaited<ReturnType<typeof fourAgain>>
+  const like = (id: string) => {
+    const { results } = session.bus.document.nodes[id]!.params as unknown as ImageParams
+    done('node.setParams', { id, params: { results: results.map((result) => ({ ...result, liked: true })) } })
+  }
   it.each<[string, 'no' | 'asks', (o: Setup) => Promise<ToolResult>]>([
-    ['by itself', 'no', ({ call }) => call('generate', { items: ['p1'] })],
+    ['by itself', 'no', again],
+    ['renamed', 'no', (o) => (done('node.setParams', { id: o.p1, params: { name: '改过' } }), again(o))],
+    ['resized', 'no', (o) => (done('node.setParams', { id: o.p1, params: { size: 300 } }), again(o))],
+    ['moved', 'no', (o) => (done('node.move', { moves: [{ id: o.p1, position: { x: 90, y: 90 } }] }), again(o))],
+    ['its picture liked', 'no', (o) => (like(o.p1), again(o))],
+    ['with the text that feeds it renamed', 'no', (o) => (done('node.setParams', { id: o.fed, params: { name: '改过' } }), again(o))],
     ['by another tool', 'no', ({ call }) => call('redraw', { item: 'p1' })],
     ['in another task', 'asks', ({ call }) => call('generate', { items: ['p1'] }, 't2')],
     ['before another', 'asks', ({ call }) => call('generate', { items: ['p1', 'p2'] })],
     ['after another', 'asks', ({ call }) => call('generate', { items: ['p2', 'p1'] })],
     ['in a plan', 'asks', ({ plan }) => plan([generate('p2'), generate('p1')])],
-    ['past a restart', 'no', async ({ restart, call }) => (await restart(), call('generate', { items: ['p1'] }))],
+    ['past a restart', 'no', async (o) => (await o.restart(), again(o))],
     ['with another, past a restart', 'asks', async ({ restart, call }) => (await restart(), call('generate', { items: ['p1', 'p2'] }))],
-  ])('starts no four pictures on the yes to one that came after the no to four: %s', async (_, is, again) => {
+  ])('starts no four pictures on the yes to one that came after the no to four: %s', async (_, is, then) => {
     const all = await fourAgain()
-    expect((await again(all)).text).toContain(is === 'no' ? 'The person said no to q1' : 'Not done yet')
+    expect((await then(all)).text).toContain(is === 'no' ? 'The person said no to q1' : 'Not done yet')
     const marked = session.questions!.pending().flatMap(({ lines }) => lines.flatMap(({ refused: no }) => no?.cost ?? []))
     expect(marked).toEqual(is === 'no' ? [] : [yuan(1)])
     expect(all.queued()).toEqual([])
@@ -678,19 +699,29 @@ describe('a run the person said no to', () => {
     expect(await enlarge(['p2'], 4)).toBe('enlarged')
   })
 
-  it('goes once the person changed it back themselves while a question about it waited, and said yes', async () => {
-    const { nodes, call, answer, queued } = await setup(['cloud×4'], { turnCap: yuan(5) })
+  it('goes on no yes to one picture given once it makes four again, with money left', async () => {
+    const { nodes, call, answer, queued } = await setup(['cloud×4', 'cloud'], { turnCap: yuan(5) })
     await call('generate', { items: ['p1'] })
     await answer(false)
     ofCount(nodes[0]!, 1)
     await call('generate', { items: ['p1'] })
+    await call('generate', { items: ['p2'] })
     ofCount(nodes[0]!, 4)
+    hold = new Promise(() => undefined)
     await answer(true)
-    // What was weighed at one picture is asked about at four, beside no refusal, as the person agreed to four since.
-    await call('generate', { items: ['p1'] })
-    expect((await answer(true))[0]!.lines[0]!.refused).toBeUndefined()
-    await call('generate', { items: ['p1'] })
-    await vi.waitUntil(() => !queued().length)
+    await call('generate', { items: ['p2'] })
+    expect((await call('generate', { items: ['p1'] })).text).toContain('The person said no to q1')
+    expect(queued()).toEqual([nodes[1]])
+  })
+
+  it('gets the no to it alone also after one to it with another', async () => {
+    const { call, answer, queued } = await setup(['cloud', 'cloud'])
+    for (const items of [['p1'], ['p1', 'p2']]) {
+      await call('generate', { items })
+      await answer(false)
+    }
+    expect((await call('generate', { items: ['p1'] })).text).toContain('The person said no to q1')
+    expect(queued()).toEqual([])
   })
 
   it('starts once the person has written again', async () => {
