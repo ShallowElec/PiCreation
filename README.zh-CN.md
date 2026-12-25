@@ -1,6 +1,6 @@
 # PiCreation
 
-![PiCreation：女孩穿过三个画框，从海边跃过夜晚的港口，跑进樱花里](.github/images/cover.zh-CN.webp)
+![PiCreation](.github/images/cover.zh-CN.webp)
 
 [English](README.md) | 简体中文
 

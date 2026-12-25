@@ -1,6 +1,6 @@
 # PiCreation
 
-![PiCreation: a girl leaps through three picture frames, from the sea through a harbour at night into cherry blossom](.github/images/cover.webp)
+![PiCreation](.github/images/cover.webp)
 
 English | [简体中文](README.zh-CN.md)
 
