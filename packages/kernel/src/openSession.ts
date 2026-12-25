@@ -12,10 +12,33 @@ import { ASSETS, folderThere, Project } from './project'
 import { hasProject } from './projects'
 import { laneAt } from './runs'
 import { Session } from './session'
-import type { LostTasks } from './shared/api'
+import type { GpuState, LostTasks } from './shared/api'
 import { readImage } from './shared/image'
 import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { newPictureRecipe } from './shared/standing'
+
+const UNMONITORED_GPU: GpuState = { devices: [], holders: [], others: [], pressure: 'ok' }
+
+type KeptRunsParts = Pick<KernelParts, 'logs' | 'persons'>
+type StartParts = Pick<
+  KernelParts,
+  | 'backends'
+  | 'formats'
+  | 'logs'
+  | 'emit'
+  | 'version'
+  | 'plugins'
+  | 'gpuMonitor'
+  | 'steps'
+  | 'settings'
+  | 'library'
+  | 'carried'
+  | 'personAt'
+  | 'spend'
+  | 'accountNeeded'
+  | 'grants'
+  | 'nodeTypes'
+>
 
 /**
  * Opens the project in `dir`, and returns its name and how to start it, with the runs kept from its last time, as a
@@ -26,7 +49,7 @@ import { newPictureRecipe } from './shared/standing'
  * `tell` hears what the person is to be told of them once.
  */
 export async function openSession(
-  parts: KernelParts,
+  parts: StartParts & KeptRunsParts & Pick<KernelParts, 'dataDir' | 'projects'>,
   dir: string,
   name: string,
   tell: (notice: LostTasks) => void,
@@ -54,7 +77,7 @@ export async function openSession(
 
 /** The runs kept in `file` for `project`, and what their people chose, read for them to go on with. */
 async function keptRuns(
-  { logs, persons }: KernelParts,
+  { logs, persons }: KeptRunsParts,
   file: string,
   { dir, name }: Project,
   tell: (notice: LostTasks) => void,
@@ -82,7 +105,7 @@ async function keptRuns(
   return kept
 }
 
-function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
+function start(parts: StartParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
@@ -115,7 +138,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
             }
           },
           settings: (plugin) => parts.plugins.settingsOf(plugin),
-          gpu: () => parts.gpuMonitor.state(),
+          gpu: () => parts.gpuMonitor?.state() ?? UNMONITORED_GPU,
         }),
       shown: logs.shown,
       current: (kind, id) => backends.current(kind, id),

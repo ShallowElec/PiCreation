@@ -98,7 +98,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     lostJob: () => undefined,
     othersJobs: () => [],
     openCosts: () => open,
-    runSteps: (node, _origin, at) => {
+    runSteps: (node, _origin, { weighed: at }) => {
       queued.push(`steps:${node}`)
       weighed.set(node, at)
     },
@@ -160,7 +160,7 @@ describe('SpendGate', () => {
       ...project().session,
       estimate: () => priced.promise,
       lostJob: (node) => (node === 'b' ? lost : undefined),
-      generate: (nodes, _origin, _weighed, _jobs, { waiting }) => void ordered.push(...nodes.filter((node) => !waiting.has(node))),
+      generate: (nodes, _origin, { waiting }) => void ordered.push(...nodes.filter((node) => !waiting.has(node))),
     }
     const { spend, asked } = gate(session, budget)
     const runs = [spend.run(agent(['a']), allowance(5)), spend.run(user(['b']))]
@@ -354,7 +354,7 @@ describe('SpendGate', () => {
       ...project().session,
       priceable,
       lostJob: (node) => (node === 'b' ? lost : undefined),
-      generate: (nodes, _origin, _weighed, _jobs, { waiting }) => void ordered.push(...nodes.filter((node) => !waiting.has(node))),
+      generate: (nodes, _origin, { waiting }) => void ordered.push(...nodes.filter((node) => !waiting.has(node))),
     }
     await gate(session, 100).spend.run(user(['a', 'b']))
     expect([priceable.mock.calls.length, ordered]).toEqual([1, ['a']])
@@ -480,7 +480,11 @@ describe('SpendGate', () => {
     const free = vi.spyOn(session, 'runSteps')
     const { spend, asked } = gate(session, 0.1)
     await spend.run(user(['a'], { kind: 'steps', until: 's', free: true }))
-    expect({ asked, queued, free: free.mock.calls.map((c) => c[3].free) }).toEqual({ asked: [], queued: ['steps:a'], free: [true] })
+    expect({ asked, queued, free: free.mock.calls.map(([, , terms]) => terms.how.free) }).toEqual({
+      asked: [],
+      queued: ['steps:a'],
+      free: [true],
+    })
   })
 
   it('starts nothing when another project opened while the person was asked', async () => {

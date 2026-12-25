@@ -40,38 +40,26 @@ async function exists(path: string): Promise<boolean> {
   )
 }
 
-export function sitesRoutes({
-  sites,
-  network,
-  library,
-  queue,
-  plugins,
-  updates,
-  backends,
-  settings,
-  current,
-  logs,
-  base,
-  serverDownload,
-  machines,
-  gateway,
-}: Pick<
-  KernelParts,
-  | 'sites'
-  | 'network'
-  | 'library'
-  | 'queue'
-  | 'plugins'
-  | 'updates'
-  | 'backends'
-  | 'settings'
-  | 'current'
-  | 'logs'
-  | 'base'
-  | 'serverDownload'
-  | 'machines'
-  | 'gateway'
->): Handlers<typeof sitesCalls> {
+type MachineParts = Pick<KernelParts, 'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'logs'>
+type ServerParts = Pick<KernelParts, 'serverDownload' | 'machines' | 'gateway'>
+export type StarterSites = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
+
+/** Where on its site the model of `offer` is, as the library keeps it: `ref` is what the site names it by. */
+const sourceOf = (rule: SiteEntry['rule'], offer: KitOffer, ref: Record<string, string>) => ({
+  site: rule.name,
+  page: offer.page,
+  siteId: rule.id,
+  ref,
+  ...(offer.version ? { version: offer.version } : {}),
+})
+
+/** Starter plans read and queue a model on the worker without giving clients any of the sites' calls. */
+export function starterSites(parts: MachineParts): StarterSites {
+  return modelOffers(parts).downloads
+}
+
+function modelOffers({ sites, network, library, queue, plugins, logs }: MachineParts, server?: ServerParts) {
+  const { gateway, serverDownload } = server ?? {}
   const { signIn, drive } = siteReader(network, plugins)
 
   /** The next step on `match` of `entry`'s site, its offer made by the site's hook when it has one. */
@@ -90,8 +78,8 @@ export function sitesRoutes({
    */
   function askedBy(account: string | undefined): Map<string, 'waiting' | 'declined'> {
     const asked = new Map<string, 'waiting' | 'declined'>()
-    if (!serverDownload || account === undefined) return asked
-    const requests = machines.machine(SERVER_MACHINE).serverInfo().view?.requests ?? []
+    if (!server?.serverDownload || account === undefined) return asked
+    const requests = server.machines.machine(SERVER_MACHINE).serverInfo().view?.requests ?? []
     for (const r of requests.filter((r) => r.account.id === account).sort((a, b) => a.at - b.at))
       if (r.offered !== undefined) asked.set(r.offered, r.declinedAt === undefined ? 'waiting' : 'declined')
     return asked
@@ -136,6 +124,13 @@ export function sitesRoutes({
     return { offer: { ...offer, files, groups: shownGroups, ...(shownExamples ? { examples: shownExamples } : {}) } }
   }
 
+  /** Without a site's token the page may supply its own answers; a pasted link has none. */
+  async function stepAt(entry: SiteEntry, match: PageMatch, account: string | undefined, answers?: Record<string, SiteAnswer>) {
+    const token = await signIn(entry, account)
+    const next = stepOf(entry, match)
+    return shown(!token && answers ? await next(answers) : await drive(entry.rule, next, token ?? {}), account)
+  }
+
   /** What the page `url` offers, the kernel reading the site itself. */
   async function offerAt(url: string, account: string | undefined): Promise<SiteStep> {
     const all = await sites.sites()
@@ -145,7 +140,7 @@ export function sitesRoutes({
     )
     const entry = match && all.find((s) => s.rule.id === match.site)
     if (!match || !entry) return NONE
-    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry, account)) ?? {}), account)
+    return stepAt(entry, match, account)
   }
 
   /**
@@ -163,13 +158,6 @@ export function sitesRoutes({
     return credential ? { headers: { [new URL(url).origin]: credential }, account } : {}
   }
 
-  /** The site `site` of the plugins turned on. */
-  async function siteOf(site: string): Promise<SiteEntry> {
-    const entry = (await sites.sites()).find((s) => s.rule.id === site)
-    if (!entry) throw new KernelError('not-found', `没有网站 ${site}`)
-    return entry
-  }
-
   /**
    * The offer `id` the kernel made and keeps, or on a server the one any kernel of `account`'s made, with its site;
    * refused once it expired or its site was turned off.
@@ -182,80 +170,10 @@ export function sitesRoutes({
     return { offer, entry }
   }
 
-  /** Where on its site the model of `offer` is, as the library keeps it: `ref` is what the site names it by. */
-  const sourceOf = (rule: SiteEntry['rule'], offer: KitOffer, ref: Record<string, string>) => ({
-    site: rule.name,
-    page: offer.page,
-    siteId: rule.id,
-    ref,
-    ...(offer.version ? { version: offer.version } : {}),
-  })
-
-  /** The offer of the page a lookup found; null when it found none or the page offers nothing. */
-  async function foundOffer(page: string | null, account: string | undefined): Promise<SiteOffer | null> {
-    const next = page === null ? NONE : await offerAt(page, account)
-    return 'offer' in next ? next.offer : null
-  }
-
-  const handlers: Handlers<typeof sitesCalls> = {
-    siteRules: async () =>
-      (await sites.sites()).map(({ plugin, rule }) => {
-        const shown = { ...shellRule(rule), ...(rule.icon ? { icon: base + pluginIconUrl(plugin, rule.icon) } : {}) }
-        if (!rule.auth) return shown
-        const { credential, help } = rule.auth
-        return { ...shown, token: { plugin, credential, ...(help ? { help } : {}) } }
-      }),
-
-    async siteStep(site, url, answers, ctx) {
-      // Elsewhere what a page offers is for this machine's library, which is its owner's (`downloadModel`).
-      if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
-      const entry = await siteOf(site)
-      const match = matchPage([entry.rule], url)
-      if (!match) return NONE
-      const account = accountOf(ctx.principal)
-      const token = await signIn(entry, account)
-      const next = stepOf(entry, match)
-      return shown(token ? await drive(entry.rule, next, token) : await next(answers), account)
-    },
-
+  const downloads: StarterSites = {
     siteOffer: async (url, ctx) => {
       if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
       return offerAt(url, accountOf(ctx.principal))
-    },
-
-    reproduceExample(offer, index, cookie, ctx) {
-      requireScope(ctx.principal, 'edit')
-      return reproduceExample(examples(ctx), offer, index, cookie)
-    },
-
-    lookupModel: async (hashes, ctx) => {
-      // On a server anyone with their own things may look a model up, to ask for its download (`downloadModel`).
-      if (!serverDownload) requireScope(ctx.principal, 'admin')
-      return foundOffer(await updates.lookup(hashes), accountOf(ctx.principal))
-    },
-
-    identifyModel: async (id, ctx) => foundOffer(await updates.identify(id), accountOf(ctx.principal)),
-
-    async adoptSiteSource(id, offerId, ctx) {
-      const { offer, entry } = await offerWithSite(offerId, accountOf(ctx.principal))
-      const model = library.list().find((m) => m.id === id)
-      if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
-      // The offer's file with the model's bytes names it on the site as a download of that file would have.
-      const file = model.sha256 ? offer.files.find((f) => f.sha256 === model.sha256) : undefined
-      // Card and source in one write, from the kept offer: adopting is all or nothing, and the card is the site's.
-      await library.register({ path: model.path, card: offer.card, source: sourceOf(entry.rule, offer, file?.ref ?? offer.ref) })
-    },
-
-    checkModelUpdates: () => updates.check(),
-
-    async clearSiteLogin(site, ctx) {
-      const { plugin, rule } = await siteOf(site)
-      const account = accountOf(ctx.principal)
-      // Saving none removes the credential; the plugin's other credentials stay.
-      if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '', account)
-      // The site's downloads hold the token, or the window's cookie, in their headers, and downloads.json with them;
-      // only this person's go, as everyone else's downloads from the site carry their own login.
-      await queue.forget(`site:${rule.id}`, account)
     },
 
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }, ctx) {
@@ -328,52 +246,6 @@ export function sitesRoutes({
       }
       return result
     },
-
-    async downloadModelAgain(id, ctx) {
-      const model = library.state().models.find((m) => m.id === id)
-      if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
-      const address = againFrom(model)
-      if (address === undefined || model.path === undefined) throw new KernelError('refused', '不知道它的下载地址：在「发现」中重新下载')
-      const { site, page, siteId, ref, version } = model.source
-      const entry = (await sites.sites()).find((s) => s.rule.id === siteId)
-      // Its site may no longer keep files there, whose sign-in is for its own hosts alone.
-      const own = entry && onHosts(address, entry.rule.hosts) ? entry : undefined
-      queue.add(own ? `site:${own.rule.id}` : APP, {
-        urls: [address],
-        file: model.path,
-        name: model.card.name,
-        ...(own ? await signedIn(own, address, undefined, accountOf(ctx.principal)) : {}),
-        // The library keeps a card by the file's bytes, which are about to be others.
-        model: {
-          card: model.card,
-          ...(site ? { site } : {}),
-          ...(page ? { page } : {}),
-          ...(siteId ? { siteId } : {}),
-          ...(ref ? { ref } : {}),
-          ...(version ? { version } : {}),
-        },
-      })
-    },
-
-    async captureDownload({ site, page, url, filename, cookie }, ctx) {
-      const entry = await siteOf(site)
-      const { rule } = entry
-      const match = matchPage([rule], page)
-      const file = match && captured(rule, match, url, filename)
-      if (!file) throw new KernelError('refused', '只能从模型网站的下载地址下载模型文件')
-      const target = within(library.dir, file.path)
-      // The site gives no hash to tell the same bytes by, so a file already there is never replaced.
-      if (await exists(target)) throw new KernelError('conflict', '模型库中已有同名文件，没有覆盖')
-      const card = { name: file.name, notes: `来源页面：${page}` }
-      const wanted: Wanted = {
-        urls: [file.url],
-        file: target,
-        name: file.name,
-        ...(await signedIn(entry, file.url, cookie, accountOf(ctx.principal))),
-        model: { card, site: rule.name, page, siteId: rule.id },
-      }
-      return { queued: [queue.add(`site:${rule.id}`, wanted)], already: [] }
-    },
   }
 
   /**
@@ -420,6 +292,129 @@ export function sitesRoutes({
       if (sent.id !== null) (sent.requested ? requested : queued).push(sent.id)
     }
     return { queued, already: [], requested }
+  }
+
+  return { downloads, stepAt, offerAt, offerWithSite, signedIn }
+}
+
+export function sitesRoutes(
+  parts: MachineParts & ServerParts & Pick<KernelParts, 'updates' | 'backends' | 'settings' | 'current' | 'base'>,
+): Handlers<typeof sitesCalls> {
+  const { sites, library, queue, plugins, updates, backends, settings, current, base, serverDownload } = parts
+  const { downloads, stepAt, offerAt, offerWithSite, signedIn } = modelOffers(parts, parts)
+
+  /** The site `site` of the plugins turned on. */
+  async function siteOf(site: string): Promise<SiteEntry> {
+    const entry = (await sites.sites()).find((s) => s.rule.id === site)
+    if (!entry) throw new KernelError('not-found', `没有网站 ${site}`)
+    return entry
+  }
+
+  /** The offer of the page a lookup found; null when it found none or the page offers nothing. */
+  async function foundOffer(page: string | null, account: string | undefined): Promise<SiteOffer | null> {
+    const next = page === null ? NONE : await offerAt(page, account)
+    return 'offer' in next ? next.offer : null
+  }
+
+  const handlers: Handlers<typeof sitesCalls> = {
+    ...downloads,
+    siteRules: async () =>
+      (await sites.sites()).map(({ plugin, rule }) => {
+        const shown = { ...shellRule(rule), ...(rule.icon ? { icon: base + pluginIconUrl(plugin, rule.icon) } : {}) }
+        if (!rule.auth) return shown
+        const { credential, help } = rule.auth
+        return { ...shown, token: { plugin, credential, ...(help ? { help } : {}) } }
+      }),
+
+    async siteStep(site, url, answers, ctx) {
+      // Elsewhere what a page offers is for this machine's library, which is its owner's (`downloadModel`).
+      if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
+      const entry = await siteOf(site)
+      const match = matchPage([entry.rule], url)
+      if (!match) return NONE
+      return stepAt(entry, match, accountOf(ctx.principal), answers)
+    },
+
+    reproduceExample(offer, index, cookie, ctx) {
+      requireScope(ctx.principal, 'edit')
+      return reproduceExample(examples(ctx), offer, index, cookie)
+    },
+
+    lookupModel: async (hashes, ctx) => {
+      // On a server anyone with their own things may look a model up, to ask for its download (`downloadModel`).
+      if (!serverDownload) requireScope(ctx.principal, 'admin')
+      return foundOffer(await updates.lookup(hashes), accountOf(ctx.principal))
+    },
+
+    identifyModel: async (id, ctx) => foundOffer(await updates.identify(id), accountOf(ctx.principal)),
+
+    async adoptSiteSource(id, offerId, ctx) {
+      const { offer, entry } = await offerWithSite(offerId, accountOf(ctx.principal))
+      const model = library.list().find((m) => m.id === id)
+      if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
+      // The offer's file with the model's bytes names it on the site as a download of that file would have.
+      const file = model.sha256 ? offer.files.find((f) => f.sha256 === model.sha256) : undefined
+      // Card and source in one write, from the kept offer: adopting is all or nothing, and the card is the site's.
+      await library.register({ path: model.path, card: offer.card, source: sourceOf(entry.rule, offer, file?.ref ?? offer.ref) })
+    },
+
+    checkModelUpdates: () => updates.check(),
+
+    async clearSiteLogin(site, ctx) {
+      const { plugin, rule } = await siteOf(site)
+      const account = accountOf(ctx.principal)
+      // Saving none removes the credential; the plugin's other credentials stay.
+      if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '', account)
+      // The site's downloads hold the token, or the window's cookie, in their headers, and downloads.json with them;
+      // only this person's go, as everyone else's downloads from the site carry their own login.
+      await queue.forget(`site:${rule.id}`, account)
+    },
+
+    async downloadModelAgain(id, ctx) {
+      const model = library.state().models.find((m) => m.id === id)
+      if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
+      const address = againFrom(model)
+      if (address === undefined || model.path === undefined) throw new KernelError('refused', '不知道它的下载地址：在「发现」中重新下载')
+      const { site, page, siteId, ref, version } = model.source
+      const entry = (await sites.sites()).find((s) => s.rule.id === siteId)
+      // Its site may no longer keep files there, whose sign-in is for its own hosts alone.
+      const own = entry && onHosts(address, entry.rule.hosts) ? entry : undefined
+      queue.add(own ? `site:${own.rule.id}` : APP, {
+        urls: [address],
+        file: model.path,
+        name: model.card.name,
+        ...(own ? await signedIn(own, address, undefined, accountOf(ctx.principal)) : {}),
+        // The library keeps a card by the file's bytes, which are about to be others.
+        model: {
+          card: model.card,
+          ...(site ? { site } : {}),
+          ...(page ? { page } : {}),
+          ...(siteId ? { siteId } : {}),
+          ...(ref ? { ref } : {}),
+          ...(version ? { version } : {}),
+        },
+      })
+    },
+
+    async captureDownload({ site, page, url, filename, cookie }, ctx) {
+      const entry = await siteOf(site)
+      const { rule } = entry
+      const match = matchPage([rule], page)
+      const file = match && captured(rule, match, url, filename)
+      if (!file) throw new KernelError('refused', '只能从模型网站的下载地址下载模型文件')
+      const target = within(library.dir, file.path)
+      // The site gives no hash to tell the same bytes by, so a file already there is never replaced.
+      if (await exists(target)) throw new KernelError('conflict', '模型库中已有同名文件，没有覆盖')
+      const card = { name: file.name, notes: `来源页面：${page}` }
+      const wanted: Wanted = {
+        urls: [file.url],
+        file: target,
+        name: file.name,
+        ...(await signedIn(entry, file.url, cookie, accountOf(ctx.principal))),
+        model: { card, page, site: rule.name, siteId: rule.id },
+      }
+      return { queued: [queue.add(`site:${rule.id}`, wanted)], already: [] }
+    },
   }
 
   /** What making an example again takes: the kernel's own lookups, downloads into the library, and the open project. */

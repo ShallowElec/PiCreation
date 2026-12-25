@@ -77,7 +77,26 @@ const inHidden = (dir: string, home: string) =>
     }),
   )
 
-export function modelsRoutes({
+type MachineParts = Pick<KernelParts, 'library' | 'backends' | 'queue' | 'updates' | 'plugins' | 'envs' | 'dataDir' | 'persons'>
+
+export function modelsRoutes(parts: MachineParts & Pick<KernelParts, 'projects' | 'current'>): Handlers<typeof modelsCalls> {
+  const { library, backends, projects, current } = parts
+  return {
+    ...machineModelsRoutes(parts),
+    projectModels: (ctx) => {
+      // Named as the 模型库 lists them, so a project counts as using a model it names by an id the model went by before:
+      // a backend's own or former one, or the path of a file hashed since, which no backend may list now.
+      const entries = library.state().models
+      const listedAs = (kind: ChoiceKind, id: string) => {
+        const now = backends.current(kind, id) ?? id
+        return now.startsWith(PATH_ID) ? (entryFor(entries, now.slice(PATH_ID.length))?.id ?? now) : now
+      }
+      return projects.models(accountOf(ctx.principal), current().bus.document, listedAs)
+    },
+  }
+}
+
+export function machineModelsRoutes({
   library,
   backends,
   queue,
@@ -86,9 +105,7 @@ export function modelsRoutes({
   envs,
   dataDir,
   persons,
-  projects,
-  current,
-}: KernelParts): Handlers<typeof modelsCalls> {
+}: MachineParts): Omit<Handlers<typeof modelsCalls>, 'projectModels'> {
   const listed = () =>
     libraryModels({
       entries: library.state().models,
@@ -113,17 +130,7 @@ export function modelsRoutes({
     // A model stands as the person's own keys do, as on the cards their page draws.
     queryModels: (query, ctx) => {
       const account = accountOf(ctx.principal)
-      return queryModels(models(account), query, library.state().folders, backends.info(account), envs.list())
-    },
-    projectModels: (ctx) => {
-      // Named as the 模型库 lists them, so a project counts as using a model it names by an id the model went by before:
-      // a backend's own or former one, or the path of a file hashed since, which no backend may list now.
-      const entries = library.state().models
-      const listedAs = (kind: ChoiceKind, id: string) => {
-        const now = backends.current(kind, id) ?? id
-        return now.startsWith(PATH_ID) ? (entryFor(entries, now.slice(PATH_ID.length))?.id ?? now) : now
-      }
-      return projects.models(accountOf(ctx.principal), current().bus.document, listedAs)
+      return queryModels(models(account), query, library.state().folders, backends.info(account), envs?.list() ?? [])
     },
     importModels: async (paths, ctx) => library.import(await Promise.all(paths.map((path) => jailed(ctx.principal, path)))),
     forgetModels: (path) => library.forget(path),

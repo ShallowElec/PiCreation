@@ -7,8 +7,12 @@ import type { downloadsCalls } from '../shared/calls/downloads'
 import type { NetSettings } from '../shared/models'
 import type { Handlers } from '../shared/rpc'
 
+type NetParts = Pick<KernelParts, 'net' | 'proxy' | 'network' | 'plugins' | 'queue' | 'proxyChanged'>
+type MachineParts = NetParts & Pick<KernelParts, 'library' | 'prefs' | 'emit' | 'downloads'>
+type ProjectParts = Pick<KernelParts, 'machines' | 'serverCancel'>
+
 /** Puts the network settings to work: in the kernel, the plugin host, the queue and the shell. `before` is what they replace. */
-export function applyNet({ net, proxy, network, plugins, queue, proxyChanged }: KernelParts, before?: NetSettings): void {
+export function applyNet({ net, proxy, network, plugins, queue, proxyChanged }: NetParts, before?: NetSettings): void {
   const n = net()
   network.apply()
   plugins.proxy(proxy())
@@ -27,13 +31,18 @@ async function diskOf(path: string): Promise<StatsFs> {
   }
 }
 
-export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCalls> {
-  const { queue, library, prefs, emit, net, network, machines, serverCancel } = parts
+export function downloadsRoutes(parts: MachineParts & ProjectParts): Handlers<typeof downloadsCalls> {
+  return machineDownloadsRoutes(parts, parts)
+}
+
+export function machineDownloadsRoutes(parts: MachineParts, project?: ProjectParts): Handlers<typeof downloadsCalls> {
+  const { queue, library, prefs, emit, net, network } = parts
+  const { machines, serverCancel } = project ?? {}
   /** Call `call` on download `id`: by the worker of the remote machine that has it, else by `here`, on this machine's queue. */
   const on =
-    (call: Parameters<typeof machines.forward>[0], here: (id: string) => void | Promise<void>) =>
+    (call: Parameters<KernelParts['machines']['forward']>[0], here: (id: string) => void | Promise<void>) =>
     async (id: string): Promise<void> => {
-      if (!(await machines.forward(call, id))) await here(id)
+      if (!machines || !(await machines.forward(call, id))) await here(id)
     }
   const cancel = on('cancelDownload', (id) => queue.cancel(id))
   const cancelSoon = on('cancelSoonDownload', (id) => queue.cancelSoon(id))
@@ -64,14 +73,14 @@ export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCa
     },
     async clearDownloads() {
       queue.clear()
-      await machines.clearDownloads()
+      if (machines) await machines.clearDownloads()
     },
     async saveNetSettings(settings) {
       const before = net()
       await prefs.update({ net: settings })
       applyNet(parts, before)
       emit('downloads', parts.downloads())
-      if (settings.mirrors !== before.mirrors) await machines.mirrorsChanged()
+      if (machines && settings.mirrors !== before.mirrors) await machines.mirrorsChanged()
     },
     probeMirrors: () => network.probe(),
   }

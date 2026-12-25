@@ -5,6 +5,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { currentResult, readImage, shownResult, stepChain, type ImageParams, type Result } from './image'
+import type { MediaAsset } from './media'
 import { resultsOf, type Step, type StepResult } from './steps'
 
 /**
@@ -18,17 +19,33 @@ const pickSchema = z.strictObject({
   state: z.strictObject({ step: z.string().nullable(), asset: z.string(), at: z.number().optional() }).optional(),
 })
 export type PicturePick = z.infer<typeof pickSchema>
-export type PictureState = NonNullable<PicturePick['state']>
+type PictureState = NonNullable<PicturePick['state']>
 
-/**
- * `state` of picture `p`: its file, the result it began as, and each step it went through with what that made of it.
- * Undefined once any of these is gone.
- */
-export function stateIn(
-  p: ImageParams,
-  { step, asset, at }: PictureState,
-): { file: Result | StepResult; from: Result; through: { step: Step; made: StepResult }[] } | undefined {
-  const original = (asset: string) => [currentResult(p), ...p.results].find((r) => r?.asset === asset)
+/** The file to deliver, the result it began as and the edits that led from one to the other. */
+export interface ResolvedPick {
+  file: MediaAsset
+  from: Result
+  through: { step: Step; made: StepResult }[]
+}
+
+/** A named state takes precedence. Only the current result goes through the edits in use. */
+export function resolvePick(p: ImageParams, { state, result }: PicturePick): ResolvedPick | undefined {
+  if (state) return stateIn(p, state)
+  const index = result ?? p.current
+  const from = p.results[index]
+  if (!from) return undefined
+  if (index !== p.current) return { file: from, from, through: [] }
+  const through: ResolvedPick['through'] = []
+  for (const { step, used } of stepChain(p)) if (step.on && used) through.push({ step, made: used })
+  return { file: through.at(-1)?.made ?? from, from, through }
+}
+
+/** A state is gone once its file or the result it began as is gone. */
+function stateIn(p: ImageParams, { step, asset, at }: PictureState): ResolvedPick | undefined {
+  const original = (asset: string) => {
+    const current = currentResult(p)
+    return current?.asset === asset ? current : p.results.find((r) => r.asset === asset)
+  }
   if (step === null) {
     const from = original(asset)
     return from && { file: from, from, through: [] }
@@ -39,11 +56,15 @@ export function stateIn(
   if (!file) return undefined
   // Back by what each was made from: the steps before may have other results in use since.
   const through = [{ step: links[last]!.step, made: file }]
-  for (const { step, output, used } of links.slice(0, last).reverse()) {
-    const made = [used, ...resultsOf(output)].find((r) => r?.asset === through[0]!.made.made.input)
-    if (made) through.unshift({ step, made })
+  let input = file.made.input
+  for (let i = last - 1; i >= 0; i--) {
+    const { step, output, used } = links[i]!
+    const made = used?.asset === input ? used : resultsOf(output).find((r) => r.asset === input)
+    if (!made) continue
+    through.unshift({ step, made })
+    input = made.made.input
   }
-  const from = original(through[0]!.made.made.input)
+  const from = original(input)
   return from && { file, from, through }
 }
 

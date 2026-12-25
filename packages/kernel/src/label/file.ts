@@ -54,17 +54,18 @@ export const fileSays = (path: string): Promise<Pick<Carrier, 'label' | 'credent
     ...(generated ? { generated } : {}),
   }))
 
-/** The seconds that the video or sound at `path` lasts; undefined when it does not say. */
-export const fileSeconds = (path: string): Promise<number | undefined> =>
+/** A container may identify the tracks even when it gives no usable duration. */
+export const fileTiming = (path: string) =>
   reading(path, async (carrier) => {
+    let duration: number | undefined
     try {
       const seconds = await carrier.seconds?.()
-      return seconds !== undefined && seconds > 0 && Number.isFinite(seconds) ? seconds : undefined
+      if (seconds !== undefined && seconds > 0 && Number.isFinite(seconds)) duration = seconds
     } catch (error) {
       // Tables not understood tell nothing, as in `carrierOf`; a disk that does not answer is no fault of theirs.
       if (error instanceof Error && 'syscall' in error) throw error
-      return undefined
     }
+    return { duration, trackKind: carrier.trackKind }
   })
 
 async function* joined(path: string, pieces: Piece[]): AsyncGenerator<Uint8Array> {

@@ -9,11 +9,9 @@
 import type { Cost, EditStepContribution, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunState, TaskPlace } from './api'
+import { visualAssetSchema } from './media'
 import type { EngineWait, Offer, StepPlaces } from './places'
 
-const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
-/** What a step reads or makes: a picture or a video. */
-const media = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm)$/)
 const seed = z.int().optional()
 export const costSchema = z.object({ amount: z.number().min(0), currency: z.string().min(1) })
 
@@ -76,22 +74,9 @@ export const invalidSettings = (why: string): string => `步骤设置无效：${
 /** A step's call, without its id and on/off: what its output depends on. */
 export const callOf = (step: Step): StepCallRecord => ({ kind: step.kind, version: step.version, settings: step.settings })
 
-/** A picture or video a step made. */
-const madeMedia = z.object({
-  asset: media,
-  /** Absent for a picture. */
-  kind: z.literal('video').optional(),
-  width: z.int().positive(),
-  height: z.int().positive(),
-  /** For a video: seconds, frames per second, and the picture it shows when it is not playing. */
-  duration: z.number().positive().optional(),
-  fps: z.number().positive().optional(),
-  poster: picture.optional(),
-})
-
 /** What a run of a step made its results from, so a change to either shows them out of date, and what that cost. */
 const madeSchema = z.object({
-  input: media,
+  input: visualAssetSchema.shape.asset,
   step: callSchema,
   seed,
   /** What the run cost, all its results together. */
@@ -103,7 +88,7 @@ const madeSchema = z.object({
   /** What may be wrong with it, in words for the person, as a picture's own `made.note`. */
   note: z.string().optional(),
 })
-const resultSchema = madeMedia.extend({ made: madeSchema })
+const resultSchema = visualAssetSchema.extend({ made: madeSchema })
 /** One picture or video a step made. */
 export type StepResult = z.infer<typeof resultSchema>
 
@@ -113,7 +98,7 @@ export type StepResult = z.infer<typeof resultSchema>
  * is from before runs added to those before them: it is of the output's run, with a seed of its own.
  */
 export const outputSchema = resultSchema.extend({
-  variants: z.array(madeMedia.extend({ made: madeSchema.optional(), seed })).optional(),
+  variants: z.array(visualAssetSchema.extend({ made: madeSchema.optional(), seed })).optional(),
 })
 export type Output = z.infer<typeof outputSchema>
 

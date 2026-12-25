@@ -380,7 +380,7 @@ describe('wait_for_run', () => {
     await call('generate', { items: ['p1'] })
     await call('wait_for_run', { runs: ['r1'] })
     hold = new Promise(() => undefined)
-    session.runs.start([nodes[0] as string], 'generate', { actor: 'user' })
+    session.generate([nodes[0] as string], { actor: 'user' })
     const result = await call('wait_for_run', { runs: ['r1'], timeout_s: 30 })
     expect(result.text).toMatch(/^r1 for p1: done, 1 new result\.$/m)
     expect(result.text).not.toContain('Still under way')

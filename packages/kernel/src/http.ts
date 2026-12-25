@@ -57,7 +57,7 @@
  * relative addresses resolve against the folder it is in. Share links the page makes stay at the root (`/s/…`); routing
  * them to the kernel is the server's.
  *
- * A worker (`Kernel.files`) serves its clients alone: `GET /hello`, calls, events, the inputs of its jobs as
+ * A `WorkerKernel` serves its clients alone: `GET /hello`, calls, events, the inputs of its jobs as
  * `PUT /files/<sha256>` with the bytes, and of each job (see `workerJobs.ts`) its events as Server-Sent Events from
  * number `from` on at `GET /jobs/<job>/events?from=<n>`, its newest preview at `GET /jobs/<job>/preview` and the files
  * it made at `GET /jobs/<job>/<index>`, all needing `run`, a job's only to the client that submitted it and the admin;
@@ -78,7 +78,7 @@ import { BUNDLE_LIMIT } from './bundle'
 import { codePage } from './codePage'
 import { accountOf, PRINCIPAL_HEADER, principalFor, refusal, REQUEST_HEADER } from './auth'
 import type { FileStore } from './fileStore'
-import type { Kernel } from './kernel'
+import type { Kernel, WorkerKernel } from './kernel'
 import { Unreachable } from './machines/client'
 import { checkAccount } from './worker'
 import type { WorkerClients } from './workerClients'
@@ -88,7 +88,7 @@ import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
 import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type Update } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
-import { ASSET_TYPES } from './shared/image'
+import { ASSET_TYPES } from './shared/mediaId'
 import { ACCOUNT_HEADER } from './shared/calls/worker'
 import { inWords, UNKNOWN } from './shared/reason'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
@@ -462,12 +462,19 @@ export function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: 
 }
 
 export async function serve(
-  kernel: Kernel,
+  kernel: Kernel | WorkerKernel,
   { host, port, nextFree, adminSecret, webRoot, tls, principalHeader, sharesOnly }: ServeOptions,
 ): Promise<Server> {
   // First, so a certificate that does not load stops the server before anything else is set up, with OpenSSL's reason.
   const secure = tls && createSecureServer(await readTls(tls))
   const server = secure || createServer()
+  const isProject = 'admin' in kernel
+  // Workers have no project or pages. Only these person channels describe the machine to its clients.
+  const channels = isProject
+    ? CHANNELS
+    : CHANNELS.filter(
+        (channel) => EVENTS[channel].kind === 'machine' || channel === 'backend' || channel === 'plugins' || channel === 'server',
+      )
   // Cookies are not kept apart by port, so two kernels on one host need a cookie each.
   let cookie = ''
   const { base } = kernel
@@ -486,16 +493,17 @@ export async function serve(
   const setCookie = (token: string, maxAgeS?: number) =>
     `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=${base}${tls ? '; Secure' : ''}${maxAgeS === undefined ? '' : `; Max-Age=${maxAgeS}`}`
 
-  const mayTry = attemptLimit(PAIR_TRIES, PAIR_WINDOW_MS)
+  let mayTry: ReturnType<typeof attemptLimit> | undefined
   /**
    * Redeems a pairing code. A pairing page's form lets the browser in as the device it names, by the cookie; a program,
    * such as the browser extension, posts JSON and is given the token itself, as it calls with `Authorization` and keeps
    * no cookie of the kernel's.
    */
-  async function pair(req: IncomingMessage, res: ServerResponse) {
+  async function pair(kernel: Kernel, req: IncomingMessage, res: ServerResponse) {
     const program = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() === 'application/json'
     const turnAway = (status: number, why: string) =>
       program ? failCall(res, status, status === 429 ? 'refused' : 'invalid', why) : pairingPage(req, res, status, why)
+    mayTry ??= attemptLimit(PAIR_TRIES, PAIR_WINDOW_MS)
     if (!mayTry(req.socket.remoteAddress ?? '')) return turnAway(429, TOO_MANY)
     const sent = pairingOf((await body(req, 4096)).toString('utf8'), program)
     if (!sent) return failCall(res, 400, 'invalid', 'a pairing is { code, name? }')
@@ -519,9 +527,11 @@ export async function serve(
     for (const stream of streams.get(id) ?? []) stream.end()
   })
   // A person whose rights in the project a server's gateway changed: their pages hear why, if they lost it, then reconnect.
-  const stopAccounts = kernel.onAccountRevoked((account, closed) => {
-    for (const set of streams.values()) for (const stream of set) if (stream.principal.account === account) stream.end(closed)
-  })
+  const stopAccounts = isProject
+    ? kernel.onAccountRevoked((account, closed) => {
+        for (const set of streams.values()) for (const stream of set) if (stream.principal.account === account) stream.end(closed)
+      })
+    : undefined
   const sweep = setInterval(() => {
     const now = Date.now()
     for (const set of streams.values())
@@ -575,7 +585,7 @@ export async function serve(
   }
 
   /** A call of the admin channel; the caller was let in by its peer address and the secret. */
-  async function admin(name: string, req: IncomingMessage, res: ServerResponse) {
+  async function admin(kernel: Kernel, name: string, req: IncomingMessage, res: ServerResponse) {
     try {
       json(res, 200, await kernel.admin(name, JSON.parse((await body(req, RPC_BODY_LIMIT)).toString('utf8') || '[]')))
     } catch (error) {
@@ -607,7 +617,7 @@ export async function serve(
    * gateway let the agent's token in, and checked where the request came from, at its own address, which is not this
    * machine's.
    */
-  async function mcp(req: IncomingMessage, res: ServerResponse) {
+  async function mcp(kernel: Kernel, req: IncomingMessage, res: ServerResponse) {
     const named = req.headers[PRINCIPAL_HEADER]
     const gated = principalHeader !== undefined && typeof named === 'string'
     const why = !gated && mcpRefusal(req.socket.remoteAddress, req.headers.host, req.headers.origin)
@@ -650,26 +660,28 @@ export async function serve(
     res.write(': connected\n\n')
     const hearer = { principal, client: client ?? undefined }
     const own = ownFolder(principal)
-    const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
-      kernel.on(
-        channel,
-        (payload) => {
-          if (!isFor(channel, payload, principal)) return
-          // A person channel's news is made for this principal and page, questions included. A change names the steps
-          // this principal's own undo and redo would take, which for anyone but the owner are only their own.
-          const shown = isPersonChannel(channel)
-            ? kernel.personal(channel, payload as Events[typeof channel], hearer)
-            : channel === 'update' && principal.kind !== 'owner'
-              ? { ...(payload as Update), history: kernel.historyOf(principal) }
-              : payload
-          res.write(`event: ${channel}\ndata: ${JSON.stringify(own ? shownEvent(own, channel, shown) : shown)}\n\n`)
-        },
-        principal,
-        request,
-      ),
-    )
+    const stops = channels
+      .filter((channel) => principal.scopes.includes(EVENTS[channel].scope))
+      .map((channel) =>
+        kernel.on(
+          channel,
+          (payload) => {
+            if (!isFor(channel, payload, principal)) return
+            // A person channel's news is made for this principal and page, questions included. A change names the steps
+            // this principal's own undo and redo would take, which for anyone but the owner are only their own.
+            const shown = isPersonChannel(channel)
+              ? kernel.personal(channel, payload as Events[typeof channel], hearer)
+              : isProject && channel === 'update' && principal.kind !== 'owner'
+                ? { ...(payload as Update), history: kernel.historyOf(principal) }
+                : payload
+            res.write(`event: ${channel}\ndata: ${JSON.stringify(own ? shownEvent(own, channel, shown) : shown)}\n\n`)
+          },
+          principal,
+          request,
+        ),
+      )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
-    const disconnect = client ? kernel.connect(client, principal) : null
+    const disconnect = isProject && client ? kernel.connect(client, principal) : null
     track(res, principal, (closed) =>
       closed === undefined ? res.destroy() : res.end(`event: closed\ndata: ${JSON.stringify(closed)}\n\n`),
     )
@@ -783,7 +795,7 @@ export async function serve(
     res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': lasting ? IMMUTABLE : 'no-store' }).end(bytes)
   }
 
-  async function picture(req: IncomingMessage, res: ServerResponse, kind: string, id: string) {
+  async function picture(kernel: Kernel, req: IncomingMessage, res: ServerResponse, kind: string, id: string) {
     if (kind === 'thumbs') {
       const [, w, asset] = id.match(/^(\d+)\/([^/]+)$/) ?? []
       const width = Number(w)
@@ -794,7 +806,7 @@ export async function serve(
   }
 
   /** A file of 素材库, or a small picture of it. */
-  async function material(req: IncomingMessage, res: ServerResponse, rest: string) {
+  async function material(kernel: Kernel, req: IncomingMessage, res: ServerResponse, rest: string) {
     const [, hash = '', w] = rest.match(/^([0-9a-f]{64})\/(?:file|thumbs\/(\d+))$/) ?? []
     if (w !== undefined) {
       const width = Number(w)
@@ -809,7 +821,7 @@ export async function serve(
   }
 
   /** A share link's requests: the page, the share's data and pictures, and likes; all need the share's key. */
-  async function shared(req: IncomingMessage, res: ServerResponse, url: URL, id: string, part?: string, index?: string) {
+  async function shared(kernel: Kernel, req: IncomingMessage, res: ServerResponse, url: URL, id: string, part?: string, index?: string) {
     const access = kernel.share(id, url.searchParams.get('k') ?? '')
     if (!access) return refuse(req, res, NOT_SHARED, 404)
     const get = req.method === 'GET'
@@ -863,7 +875,7 @@ export async function serve(
    * A file of a plugin's page module folder, `<id>[@<tag>]/ui/<path>`, or an icon file of its folder,
    * `<id>[@<tag>]/icons/<path>`; 404 for any the kernel does not allow.
    */
-  async function pluginFile(res: ServerResponse, rest: string) {
+  async function pluginFile(kernel: Kernel, res: ServerResponse, rest: string) {
     // An id has no `@`; what follows it only gives the page an address of its own (`PluginInfo.ui`).
     const [, id, folder, path] = rest.match(/^([^/@]+)(?:@[^/]*)?\/(ui|icons)\/(.+)$/) ?? []
     const name = path === undefined ? null : decoded(path)
@@ -886,7 +898,7 @@ export async function serve(
       .end(bytes)
   }
 
-  const root = webRoot && resolve(webRoot)
+  const root = isProject && webRoot ? resolve(webRoot) : undefined
   async function page(path: string, res: ServerResponse) {
     if (!root) return fail(res, 404, 'this kernel serves no web UI')
     if (!(await sendWebFile(res, root, path === '/' ? '/index.html' : path))) fail(res, 404, 'not found')
@@ -903,55 +915,55 @@ export async function serve(
     }
     const { pathname } = url
     const get = req.method === 'GET'
-    const share = pathname.match(SHARE_ROUTE)
-    if (sharesOnly) {
-      if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
-      if (get && (await sharePageFile(root, pathname))) return page(pathname, res)
-      return fail(res, 404, 'not found')
-    }
-    if (get && pathname === '/hello')
+    if (!sharesOnly && get && pathname === '/hello')
       return json(res, 200, { app: 'PiCreation', version: kernel.version, protocol: PROTOCOL } satisfies Hello)
     const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
-    if (kernel.files && !['rpc', 'events', 'files', 'jobs'].includes(first ?? '')) return fail(res, 404, 'not found')
-    // The browser extension calls from its own origin. With the host permission it asks for, the browser lets it read
-    // the answers anyway; without it, these headers do, for pairing and the calls its token may make and nothing else.
-    // No site's page is let in: the origin must be an extension's, and no cookie is ever allowed along.
-    const origin = req.headers.origin
-    if (origin && EXTENSION_ORIGIN.test(origin) && (pathname === '/pair' || (first === 'rpc' && SITES_CALLS.has(rest ?? '')))) {
-      res.setHeader('access-control-allow-origin', origin)
-      res.setHeader('vary', 'origin')
-      if (req.method === 'OPTIONS')
-        return res
-          .writeHead(204, {
-            'access-control-allow-methods': 'POST',
-            'access-control-allow-headers': 'authorization, content-type',
-            'access-control-max-age': '600',
-          })
-          .end()
-    }
-    if (first === 'admin') {
-      if (!adminSecret || req.method !== 'POST' || !rest) return fail(res, 404, 'not found')
-      if (!acceptsAdmin(req.socket.remoteAddress, req.headers.authorization, adminSecret))
-        return failCall(res, 403, 'forbidden', '管理通道只接受本机带管理密钥的请求')
-      return admin(rest, req, res)
-    }
-    if (pathname === '/mcp') return mcp(req, res)
-    const given = url.searchParams.get('token')
-    if (get && pathname === '/' && given !== null) {
-      const principal = kernel.authenticate(given)
-      if (!principal) return refuse(req, res, BAD_TOKEN)
-      if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
-      res.writeHead(302, { location: base, 'set-cookie': setCookie(given) }).end()
-      return
-    }
-    if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
-    if (req.method === 'POST' && pathname === '/pair') return pair(req, res)
+    if (isProject) {
+      const share = pathname.match(SHARE_ROUTE)
+      if (share?.[1]) return shared(kernel, req, res, url, share[1], share[2], share[3])
+      if (sharesOnly) {
+        if (get && (await sharePageFile(root, pathname))) return page(pathname, res)
+        return fail(res, 404, 'not found')
+      }
+      // The browser extension calls from its own origin. With the host permission it asks for, the browser lets it read
+      // the answers anyway; without it, these headers do, for pairing and the calls its token may make and nothing else.
+      // No site's page is let in: the origin must be an extension's, and no cookie is ever allowed along.
+      const origin = req.headers.origin
+      if (origin && EXTENSION_ORIGIN.test(origin) && (pathname === '/pair' || (first === 'rpc' && SITES_CALLS.has(rest ?? '')))) {
+        res.setHeader('access-control-allow-origin', origin)
+        res.setHeader('vary', 'origin')
+        if (req.method === 'OPTIONS')
+          return res
+            .writeHead(204, {
+              'access-control-allow-methods': 'POST',
+              'access-control-allow-headers': 'authorization, content-type',
+              'access-control-max-age': '600',
+            })
+            .end()
+      }
+      if (first === 'admin') {
+        if (!adminSecret || req.method !== 'POST' || !rest) return fail(res, 404, 'not found')
+        if (!acceptsAdmin(req.socket.remoteAddress, req.headers.authorization, adminSecret))
+          return failCall(res, 403, 'forbidden', '管理通道只接受本机带管理密钥的请求')
+        return admin(kernel, rest, req, res)
+      }
+      if (pathname === '/mcp') return mcp(kernel, req, res)
+      const given = url.searchParams.get('token')
+      if (get && pathname === '/' && given !== null) {
+        const principal = kernel.authenticate(given)
+        if (!principal) return refuse(req, res, BAD_TOKEN)
+        if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
+        res.writeHead(302, { location: base, 'set-cookie': setCookie(given) }).end()
+        return
+      }
+      if (req.method === 'POST' && pathname === '/pair') return pair(kernel, req, res)
+    } else if (sharesOnly || !['rpc', 'events', 'files', 'jobs'].includes(first ?? '')) return fail(res, 404, 'not found')
     const token = credential(req)
     let principal = token === undefined ? null : kernel.authenticate(token)
     const named = req.headers[PRINCIPAL_HEADER]
     /** The gateway's id of this request, trusted as far as the person it names is. */
     let request: string | undefined
-    if (principalHeader && typeof named === 'string') {
+    if (isProject && principalHeader && typeof named === 'string') {
       // Anyone else could name themselves anyone with it.
       if (principal?.kind !== 'owner') return failCall(res, STATUS.forbidden, 'forbidden', GATEWAY_ONLY)
       const id = req.headers[REQUEST_HEADER]
@@ -966,8 +978,8 @@ export async function serve(
       }
     }
     if (!principal) {
-      if (get && (await sharePageFile(root, pathname))) return page(pathname, res)
-      if (get && pathname === '/' && req.headers.accept?.includes('text/html'))
+      if (isProject && get && (await sharePageFile(root, pathname))) return page(pathname, res)
+      if (isProject && get && pathname === '/' && req.headers.accept?.includes('text/html'))
         return pairingPage(req, res, 200, token === undefined ? undefined : BAD_TOKEN)
       return refuse(req, res, token === undefined ? NO_TOKEN : BAD_TOKEN)
     }
@@ -977,10 +989,16 @@ export async function serve(
     // What a token may do is looked up before all of the request came, which its sender can hold back for minutes: it ends
     // with the token until then, and what came whole runs on. A gateway ends those of its people itself (`gateway/serve.ts`).
     if (!get && principal.account === undefined) track(res, principal, () => void (req.complete || res.destroy()))
-    if (first === 'files' && kernel.files && kernel.workerClients)
-      return storeFile(req, res, kernel.files, kernel.workerClients, rest ?? '', principal)
-    if (first === 'jobs' && kernel.jobs && kernel.files) return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal, request)
+    if (pathname === '/events' && (get || req.method === 'POST')) {
+      if (!allowed(res, principal, 'view')) return
+      return events(req, res, url.searchParams.get('client'), principal, request)
+    }
+    if (!isProject) {
+      if (first === 'files') return storeFile(req, res, kernel.files, kernel.workerClients, rest ?? '', principal)
+      if (first === 'jobs') return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)
+      return get ? fail(res, 404, 'not found') : fail(res, 405, 'not allowed')
+    }
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
@@ -1013,8 +1031,7 @@ export async function serve(
         source: await kernel.uploadPluginArchive(archive, { principal, ...(request === undefined ? {} : { request }) }),
       })
     }
-    const eventStream = pathname === '/events' && (get || req.method === 'POST')
-    if (!get && !eventStream) return fail(res, 405, 'not allowed')
+    if (!get) return fail(res, 405, 'not allowed')
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs, as 素材库's do.
     const scope =
       first === 'library' || first === 'materials'
@@ -1023,8 +1040,7 @@ export async function serve(
           ? 'view'
           : null
     if (scope && !allowed(res, principal, scope)) return
-    if (eventStream) return events(req, res, url.searchParams.get('client'), principal, request)
-    if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
+    if ((first === 'assets' || first === 'thumbs') && rest) return picture(kernel, req, res, first, rest)
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')
       if (!download) return fail(res, 404, '下载已过期：重新导出')
@@ -1041,8 +1057,8 @@ export async function serve(
       const width = Number(w)
       return thumb(res, key && asset && isThumbWidth(width) ? await kernel.libraryThumbnail(key, asset, width) : null)
     }
-    if (first === 'materials' && rest) return material(req, res, rest)
-    if (first === 'plugins' && rest) return pluginFile(res, rest)
+    if (first === 'materials' && rest) return material(kernel, req, res, rest)
+    if (first === 'plugins' && rest) return pluginFile(kernel, res, rest)
     // The skills MCP offers, as files to install into an agent's client by hand.
     if (first === 'skills' && rest) {
       const bytes = await kernel.skillFile(rest)
@@ -1072,7 +1088,7 @@ export async function serve(
     const failed = (error: Error) => {
       clearInterval(sweep)
       stopRevoke()
-      stopAccounts()
+      stopAccounts?.()
       reject(error)
     }
     let tried = port
@@ -1102,7 +1118,7 @@ export async function serve(
         clearInterval(sweep)
         stopRenewing()
         stopRevoke()
-        stopAccounts()
+        stopAccounts?.()
         server.close((error) => {
           // A process that ends for a fault closes it at once, and a stop asked for meanwhile still has its last save to make.
           if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error)

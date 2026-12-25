@@ -17,7 +17,20 @@ export function projectRoutes({
   machines,
   machinePreferences,
   gateway,
-}: KernelParts): Handlers<typeof projectCalls> {
+}: Pick<
+  KernelParts,
+  | 'version'
+  | 'current'
+  | 'prefs'
+  | 'persons'
+  | 'workspace'
+  | 'projects'
+  | 'leave'
+  | 'openProject'
+  | 'machines'
+  | 'machinePreferences'
+  | 'gateway'
+>): Handlers<typeof projectCalls> {
   return {
     async newProject(ctx) {
       // On a server the new project gets a page of its own, which the gateway makes.

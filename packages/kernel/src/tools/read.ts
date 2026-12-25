@@ -13,13 +13,11 @@ import type { BackendInfo, RunState } from '../shared/api'
 import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
-  ASSET_ID,
   castOf,
   feedsOf,
   freshness,
   inputEdges,
   isStale,
-  kindOf,
   money,
   placeOf,
   placesOf,
@@ -31,12 +29,13 @@ import {
   shotPrompt,
   shownResult,
   stepChain,
-  stillOf,
   sumCosts,
   textModeOf,
   type CastMember,
   type ImageParams,
 } from '../shared/image'
+import { kindOf, stillOf } from '../shared/media'
+import { ASSET_ID } from '../shared/mediaId'
 import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
 import { runsOf } from '../shared/steps'

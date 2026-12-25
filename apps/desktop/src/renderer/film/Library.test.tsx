@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { callOf } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store, type State } from '../store'
@@ -379,30 +380,22 @@ it('distinguishes an empty library from a search with no matches', async () => {
   await filtered.page.type('搜索素材', '不存在')
   expect(filtered.page.text()).toContain('没有匹配的素材')
 })
-it('keeps a canvas video asset while carrying its playback metadata', () => {
-  const video = `${'b'.repeat(64)}.mp4`
-  const poster = `${'c'.repeat(64)}.png`
-  const fromCanvas = {
-    state: {
-      doc: {
-        nodes: {
-          node: {
-            type: 'image',
-            params: {
-              name: '渡轮',
-              recipe: null,
-              results: [{ asset: video, kind: 'video', width: 1280, height: 720, duration: 4, fps: 24, poster }],
-              current: 0,
-              size: 1,
-              steps: [],
-              outputs: {},
-            },
-          },
-        },
-      },
-    },
-  } as never
-  expect(canvasMedia(fromCanvas)).toEqual([{ asset: video, kind: 'video', name: '渡轮', nodeId: 'node', poster, duration: 4 }])
+it('keeps both card references and only playback metadata when an edit shows the same video as another card', () => {
+  const video = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 1280, height: 720, duration: 4, poster: `${'c'.repeat(64)}.png` }
+  const original = { ...video, asset: `${'d'.repeat(64)}.mp4`, duration: 8 }
+  const step = { id: 'trim', on: true, kind: 'test.steps:trim', version: 1, settings: { end: 4 } }
+  const outputs = { trim: { ...video, fps: 24, made: { input: original.asset, step: callOf(step), seed: 7 } } }
+  const card = { type: 'image', position: { x: 0, y: 0 } }
+  const params = { recipe: null, current: 0, size: 320 }
+  const nodes = {
+    first: { ...card, id: 'first', params: { ...params, name: '渡轮', results: [{ ...video, fps: 24, liked: true }] } },
+    edit: { ...card, id: 'edit', params: { ...params, name: '截取', results: [original], steps: [step], outputs } },
+  }
+  const store = storeOf({ state: { doc: { nodes, edges: {} } } })
+  expect(canvasMedia(store)).toEqual([
+    { ...video, name: '渡轮', nodeId: 'first' },
+    { ...video, name: '截取', nodeId: 'edit' },
+  ])
 })
 it('adds an entity with a frozen initial revision', async () => {
   const { edited, page } = render()

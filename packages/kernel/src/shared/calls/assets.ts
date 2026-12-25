@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import type { FoundRecipe, PictureInfo } from '../api'
-import { ASSET_ID } from '../image'
+import { ASSET_ID } from '../mediaId'
 import type { FilmSource } from '../timeline'
 import { call, type CallTable } from '../rpc'
 

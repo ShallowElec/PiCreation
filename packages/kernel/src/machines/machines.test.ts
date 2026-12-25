@@ -12,7 +12,7 @@ import { OWNER } from '../auth'
 import { Backends, Starting, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
-import { createKernel, type Kernel } from '../kernel'
+import { createKernel, type WorkerKernel } from '../kernel'
 import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
@@ -44,7 +44,7 @@ import { LOCAL_LANE, RunFailure } from '../runs'
 const TOKEN = 'client-token'
 const MODEL = 'moss-image-sft'
 let dir: string
-let worker: Kernel
+let worker: WorkerKernel
 let server: Server
 /** Between the clients and the worker, so a test can cut the connection as a network would. */
 let relay: Relay
@@ -417,7 +417,7 @@ const listed = async (state: JobState) =>
 const ended = (id: string) =>
   new Promise<JobEvent[]>((resolve) => {
     const got: JobEvent[] = []
-    worker.jobs?.events(
+    worker.jobs.events(
       id,
       0,
       { client: 'owner', admin: true },
@@ -478,7 +478,7 @@ describe.each<[string, () => Promise<Client>, string]>([
 
   it('is told as a job fails for it', async () => {
     const c = await connected()
-    vi.spyOn(worker.files!, 'keep').mockRejectedValue(full)
+    vi.spyOn(worker.files, 'keep').mockRejectedValue(full)
     await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
   })
 })

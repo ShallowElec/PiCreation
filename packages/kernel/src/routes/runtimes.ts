@@ -8,28 +8,22 @@ import type { PythonEnvs } from '../pythonEnvs'
 import type { RunQueue } from '../runs'
 import type { Session } from '../session'
 import type { runtimesCalls } from '../shared/calls/runtimes'
-import { KernelError, type Handlers } from '../shared/rpc'
+import { KernelError, type Handlers, type WorkerCalls } from '../shared/rpc'
 import type { SpendGate } from '../spend'
 
-export function runtimesRoutes({
-  envs,
-  contributions,
-  gpuArbiter,
-  gpuMonitor,
-  current,
-  plugins,
-  spend,
-  machineModels,
-}: {
+interface MachineParts {
   envs: Pick<PythonEnvs, 'list' | 'install' | 'cancel' | 'remove' | 'repair' | 'rollback'>
   contributions: Pick<Contributions, 'get'>
   gpuArbiter: Pick<GpuArbiter, 'free'>
   gpuMonitor: Pick<GpuMonitor, 'state'>
-  current(): { runs: Pick<RunQueue, 'fix'>; execute: Session['execute'] }
-  plugins: Pick<PluginManager, 'saveSetting'>
-  spend: Pick<SpendGate, 'run'>
-  machineModels: Pick<MachineModels, 'download'>
-}): Handlers<typeof runtimesCalls> {
+}
+
+export function machineRuntimesRoutes({
+  envs,
+  contributions,
+  gpuArbiter,
+  gpuMonitor,
+}: MachineParts): Handlers<WorkerCalls<typeof runtimesCalls>> {
   const known = (plugin: string, id: string) => {
     const info = envs.list().find((e) => e.plugin === plugin && e.id === id)
     if (!info) throw new KernelError('not-found', `没有 ${plugin} 的运行环境 ${id}`)
@@ -66,6 +60,29 @@ export function runtimesRoutes({
       if (!gpuMonitor.state().holders.some((h) => h.plugin === plugin)) throw new KernelError('not-found', `${plugin} 没有占用显卡`)
       return gpuArbiter.free(plugin)
     },
+  }
+}
+
+interface FixParts {
+  current(): { runs: Pick<RunQueue, 'fix'>; execute: Session['execute'] }
+  gpuArbiter?: Pick<GpuArbiter, 'free'>
+  plugins: Pick<PluginManager, 'saveSetting'>
+  spend: Pick<SpendGate, 'run'>
+  machineModels: Pick<MachineModels, 'download'>
+}
+
+export function runtimesRoutes(parts: MachineParts & FixParts): Handlers<typeof runtimesCalls> {
+  return { ...machineRuntimesRoutes(parts), ...fixRoutes(parts) }
+}
+
+export function fixRoutes({
+  current,
+  gpuArbiter,
+  plugins,
+  spend,
+  machineModels,
+}: FixParts): Pick<Handlers<typeof runtimesCalls>, 'applyFix'> {
+  return {
     // The action is the one the kernel stored with the failure: the page names it only by its place in the list.
     applyFix: async (node, index, said, ctx) => {
       const session = current()
@@ -79,8 +96,10 @@ export function runtimesRoutes({
         return void (await machineModels.download(action.machine, action.model, namedAccount(ctx.principal)))
       if (action.kind === 'machineCard') throw new KernelError('refused', '在「引擎与平台」的这台机器上修复')
       if (action.kind === 'link') throw new KernelError('refused', `请在浏览器中打开 ${action.url}`)
-      if (action.kind === 'free') await gpuArbiter.free(action.plugin)
-      else if (action.kind === 'setting') await plugins.saveSetting(action.plugin, action.setting, action.value)
+      if (action.kind === 'free') {
+        if (!gpuArbiter) throw new KernelError('unavailable', '服务器的运行环境由所有者管理')
+        await gpuArbiter.free(action.plugin)
+      } else if (action.kind === 'setting') await plugins.saveSetting(action.plugin, action.setting, action.value)
       else {
         const outcome = session.execute({ command: 'image.setRecipe', args: { id: node, recipe: action.recipe } }, ctx.principal)
         if (!outcome.ok) throw new KernelError('refused', outcome.message)

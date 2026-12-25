@@ -1,6 +1,6 @@
 /**
- * Image nodes: the pictures on the canvas, a video being one that moves. A node is a picture; a generated one carries
- * its recipe, and every run it had is kept as a result, so the node is a stack of pictures with the current one on top.
+ * A card holds its recipe and a stack of results, selecting one to show. Each result references media by content
+ * and may record how it was made. Two cards using the same file need not share a recipe, selection or edit history.
  * Edges feed one picture into another as a reference, the picture to redraw, the layout to follow, or the frame a video
  * starts or ends on.
  */
@@ -23,7 +23,8 @@ import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
-import { MEDIA_ID } from './mediaId'
+import { kindOf, mediaAssetSchema, mediaKinds } from './media'
+import { ASSET_ID, isPictureAsset } from './mediaId'
 import { filmId, filmPlace } from './film'
 import { onCanvas } from './nodeTypes'
 import { cardSettings, settingName, settingsNamed, shotAt, type SettingRef, type ShotSetting } from './shotPlaces'
@@ -34,8 +35,6 @@ import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type T
 export const IMAGE = 'image'
 /** The port a picture leaves by; the port it arrives at is its role. */
 export const OUT = 'image'
-
-export const mediaKinds = ['image', 'video', 'audio'] as const satisfies readonly MediaKind[]
 
 export const roles = ['reference', 'init', 'control', 'first', 'last'] as const
 export type Role = (typeof roles)[number]
@@ -157,12 +156,6 @@ export const modelRefSchema = z.object({
   title: z.string().optional(),
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
-
-/**
- * Any file in the project's assets/ folder: a `MEDIA_ID`, or a workflow's JSON a recipe came from (`Recipe.source`).
- * Checked here too, so an id from a damaged project file can never become a path outside that folder.
- */
-export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3|json)$/
 
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */
@@ -321,20 +314,7 @@ export function fitBlocker(catalog: Offering, recipe: Recipe): string | null {
   return unfitWords.lora(offersFor(catalog, model.id).loras.find((c) => c.id === dropped.id)?.name ?? dropped.id)
 }
 
-/** The media type of an asset, by the extension its id ends in. */
-export const ASSET_TYPES = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-  '.json': 'application/json',
-} as const
-/** Whether an asset is a still picture, by its file type. */
-export const isPictureAsset = (asset: string): boolean => /\.(png|jpg|webp)$/.test(asset)
-const asset = z.string().regex(MEDIA_ID)
+const { asset } = mediaAssetSchema.shape
 
 export const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
 export type Input = z.infer<typeof inputSchema>
@@ -357,57 +337,47 @@ const settingRef = z.strictObject({ entityId: z.string(), revisionId: z.string()
 const madeCast = settingRef.extend({ pictures: z.array(asset) })
 export type MadeCast = z.infer<typeof madeCast>
 
-export const resultSchema = z.object({
-  /** Absent for a picture. */
-  kind: z.enum(mediaKinds).optional(),
-  asset,
-  /** As it shows; sound shows as a strip. */
-  width: z.int().positive(),
-  height: z.int().positive(),
-  /** For video and sound: seconds. */
-  duration: z.number().positive().optional(),
-  fps: z.number().positive().optional(),
-  /** For video: the picture it shows when it is not playing, and in small. */
-  poster: asset.optional(),
+/**
+ * The settings a file was brought in with, or the record of a generation. Early projects did not keep the time,
+ * elapsed milliseconds or provenance. A file can occur in different records, so this is never keyed by asset alone.
+ */
+const generationRecordSchema = z.object({
+  recipe: recipeSchema,
   /**
-   * How it was made, and what that cost; of an imported picture only the settings its file tells, if any. Results from
-   * before the app kept them have no `at` (when it was stored, in ms since the epoch), `ms` (how long its request took)
-   * or `provenance`.
+   * The picture's own prompt, which `recipe` holds joined with the words of a text that fed the run: what
+   * 用这张的参数 gives back to the picture while a text feeds it (`ownRecipe`), as the text's line joins them again.
+   * None where the text's words took its place (`replacesOwn`), as it had no part in the result, or the result was
+   * made before format 5.
    */
-  made: z
-    .object({
-      recipe: recipeSchema,
-      /**
-       * The picture's own prompt, which `recipe` holds joined with the words of a text that fed the run: what
-       * 用这张的参数 gives back to the picture while a text feeds it (`ownRecipe`), as the text's line joins them again.
-       * None where the text's words took its place (`replacesOwn`), as it had no part in the result, or the result was
-       * made before format 5.
-       */
-      ownPrompt: z.string().optional(),
-      /** In place of `ownPrompt`, the words of the picture's shot, which it ran with as it had none of its own (`promptOf`). */
-      followed: z.string().optional(),
-      /** Its own negative prompt, where `recipe` holds it joined with what its settings are to be without (`cast`). */
-      ownNegative: z.string().optional(),
-      /**
-       * The pictures it was made from. One of a setting names the setting's record as its node (`settingNode`), as no line
-       * brought it.
-       */
-      inputs: z.array(inputSchema),
-      /**
-       * The people, places and things it was made with (`cardSettings`), each with its version and the pictures that had
-       * then, also those its model had no room for. None in a result of a card of no shot, or made before runs took them.
-       */
-      cast: z.array(madeCast).optional(),
-      /** Absent when the backend told none and none was sent, as a platform that draws its own. */
-      seed: z.int().optional(),
-      cost: costSchema.optional(),
-      /** What it did not follow of `recipe`, in words for the user (plugin-api's `Made.note`). */
-      note: z.string().optional(),
-      at: z.int().nonnegative().optional(),
-      ms: z.number().nonnegative().optional(),
-      provenance: provenanceSchema.optional(),
-    })
-    .optional(),
+  ownPrompt: z.string().optional(),
+  /** In place of `ownPrompt`, the words of the picture's shot, which it ran with as it had none of its own (`promptOf`). */
+  followed: z.string().optional(),
+  /** Its own negative prompt, where `recipe` holds it joined with what its settings are to be without (`cast`). */
+  ownNegative: z.string().optional(),
+  /**
+   * The pictures it was made from. One of a setting names the setting's record as its node (`settingNode`), as no line
+   * brought it.
+   */
+  inputs: z.array(inputSchema),
+  /**
+   * The people, places and things it was made with (`cardSettings`), each with its version and the pictures that had
+   * then, also those its model had no room for. None in a result of a card of no shot, or made before runs took them.
+   */
+  cast: z.array(madeCast).optional(),
+  /** Absent when the backend told none and none was sent, as a platform that draws its own. */
+  seed: z.int().optional(),
+  cost: costSchema.optional(),
+  /** What it did not follow of `recipe`, in words for the user (plugin-api's `Made.note`). */
+  note: z.string().optional(),
+  at: z.int().nonnegative().optional(),
+  ms: z.number().nonnegative().optional(),
+  provenance: provenanceSchema.optional(),
+})
+export type GenerationRecord = z.infer<typeof generationRecordSchema>
+
+/** A card's use of a file. The flat shape is also the project and recovery journal format. */
+export const resultSchema = mediaAssetSchema.extend({
+  made: generationRecordSchema.optional(),
   /** Marked as liked while picking: what comparing, filtering and exporting keep to. */
   liked: z.boolean().optional(),
 })
@@ -417,7 +387,7 @@ export type Result = z.infer<typeof resultSchema>
  * Whether a run made `result`, so that it is known when, with what or for how much. One brought in with its settings has a
  * `made` of those alone.
  */
-export const ran = (result: Result): result is Result & { made: NonNullable<Result['made']> } =>
+export const ran = (result: Result): result is Result & { made: GenerationRecord } =>
   result.made !== undefined && [result.made.at, result.made.provenance, result.made.cost].some((known) => known !== undefined)
 
 export const imageParamsSchema = z.object({
@@ -519,9 +489,6 @@ export function videoOf(doc: ProjectDocument, output: MediaKind, inputs: Inputs,
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
 
-/** What a result, the picture's own or an edit step's, is: a picture unless it says otherwise. */
-export const kindOf = (r: Result | StepResult): MediaKind => ('kind' in r && r.kind) || 'image'
-
 /**
  * What a run of picture `p` makes, as its recipe says, where the picture it has does not tell: it has none yet, or one
  * made at another size or length. Its edit steps read that, so it is what they cost after the run. Undefined where the
@@ -545,10 +512,6 @@ export function isVideo(p: ImageParams): boolean {
   const shown = shownResult(p)
   return shown ? kindOf(shown) === 'video' : p.recipe?.output === 'video'
 }
-
-/** The picture a result shows when small or still: itself, a video's poster, nothing for sound. */
-export const stillOf = (r: Result | StepResult): string | undefined =>
-  kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined
 
 /** The picture's edit steps in order, each with the picture it reads, its result in use and whether that is current. */
 export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.asset ?? null, stepsOf(p), p.outputs)
@@ -721,7 +684,7 @@ export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe, se
  * (`replacesOwn`), its own prompt is out of sight and of what it runs with, and stays as it is. A picture that followed
  * its shot goes back to following it while the shot still says the same, and else has those words as its own.
  */
-export function ownRecipe(doc: ProjectDocument, node: string, made: NonNullable<Result['made']>): Recipe {
+export function ownRecipe(doc: ProjectDocument, node: string, made: GenerationRecord): Recipe {
   const source = promptSource(doc, node)
   const own = readImage(doc.nodes[node])?.recipe?.prompt
   const negative = made.ownNegative ?? made.recipe.negative
@@ -741,7 +704,7 @@ export function ownRecipe(doc: ProjectDocument, node: string, made: NonNullable<
 export function ownCast(
   doc: ProjectDocument,
   node: string,
-  made: Pick<NonNullable<Result['made']>, 'cast'>,
+  made: Pick<GenerationRecord, 'cast'>,
 ): Pick<ImageParams, 'cast' | 'castOut'> | undefined {
   if (!made.cast) return undefined
   const refs = made.cast.map(({ entityId, revisionId }) => ({ entityId, revisionId }))
@@ -843,7 +806,7 @@ export function madeFrom(
  * now (results of one run differ only by the seed drawn, which the recipe leaves open), for one not made here, and for
  * the newest result, which the picture's own settings stay shown for, marked out of date, while it is changed.
  */
-export function olderMade(doc: ProjectDocument, node: string): NonNullable<Result['made']> | undefined {
+export function olderMade(doc: ProjectDocument, node: string): GenerationRecord | undefined {
   const p = readImage(doc.nodes[node])
   if (!p || p.current >= p.results.length - 1 || !isStale(freshness(doc, node))) return undefined
   return currentResult(p)?.made

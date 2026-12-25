@@ -2,7 +2,7 @@
  * Which files of a project's assets/ are in use. Any string that is an asset id, anywhere in what is looked at, counts
  * as a use: no schema is read, so the params of a plugin's node type and formats yet to come are covered too.
  */
-import { ASSET_ID } from './shared/image'
+import { ASSET_ID } from './shared/mediaId'
 
 /** A file of a project's assets/ folder. */
 export interface AssetFile {

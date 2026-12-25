@@ -23,6 +23,7 @@ import {
   type Recipe,
   settingNode,
   settingsFor,
+  type GenerationRecord,
   type ImageParams,
   type Result,
 } from '@picreation/kernel/shared/image'
@@ -100,7 +101,7 @@ const SETTINGS: Partial<Record<keyof Recipe, Setting>> = {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-type Inputs = NonNullable<Result['made']>['inputs']
+type Inputs = GenerationRecord['inputs']
 type InputRoles = readonly Pick<Inputs[number], 'node' | 'role'>[]
 
 const inputRoles = (inputs: InputRoles, node: string) =>
@@ -114,7 +115,7 @@ const inputRoles = (inputs: InputRoles, node: string) =>
 const inputNodes = (a: InputRoles, b: InputRoles) =>
   new Set([...a, ...b].flatMap((input) => (isSettingNode(input.node) ? [] : [input.node])))
 
-type Cast = NonNullable<NonNullable<Result['made']>['cast']>
+type Cast = NonNullable<GenerationRecord['cast']>
 
 /** The settings `then` and `now` differ in: one added, taken off, or in another version. Neither is told where one is of before results kept theirs. */
 function castDifferences(then: Cast | undefined, now: Cast | undefined, name: Names): Difference[] {
@@ -207,7 +208,7 @@ const SETS: readonly (keyof Recipe)[] = ['plugins', 'modelFields']
  * `image.setRecipe` leaves out, so the recipe is the result's again and the result is up to date.
  * Empty when nothing it would set differs.
  */
-export function settingsPatch(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): Partial<Recipe> {
+export function settingsPatch(doc: ProjectDocument, id: string, made: GenerationRecord): Partial<Recipe> {
   const own = readImage(doc.nodes[id])?.recipe
   if (!own) return {}
   const then = ownRecipe(doc, id, made)
@@ -221,7 +222,7 @@ export function settingsPatch(doc: ProjectDocument, id: string, made: NonNullabl
 }
 
 /** What 用这张的参数 makes of picture `id`'s own settings (`ownCast`); undefined where they are as result `made` had them already. */
-export function castPatch(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): ReturnType<typeof ownCast> {
+export function castPatch(doc: ProjectDocument, id: string, made: GenerationRecord): ReturnType<typeof ownCast> {
   const then = ownCast(doc, id, made)
   const p = readImage(doc.nodes[id])
   if (!then || !p) return undefined
@@ -234,7 +235,7 @@ export function castPatch(doc: ProjectDocument, id: string, made: NonNullable<Re
  * 用这张的参数 has set what it sets (`settingsPatch`): the words of a text that feeds it, or fed it then, and how they
  * join, which no setting of its own brings back. Told on the prompt as the text's; undefined when nothing is left.
  */
-export function snippetDifference(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): Difference | undefined {
+export function snippetDifference(doc: ProjectDocument, id: string, made: GenerationRecord): Difference | undefined {
   const own = readImage(doc.nodes[id])?.recipe
   if (!own) return undefined
   // With the settings it was made with, whose words are no text's.
@@ -262,7 +263,7 @@ export function changedSince(doc: ProjectDocument, id: string, field: Names['fie
 }
 
 /** Whether an older result's inputs differ from the picture's current input lines. */
-export function inputsDiffer(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): boolean {
+export function inputsDiffer(doc: ProjectDocument, id: string, made: GenerationRecord): boolean {
   const now = inputEdges(doc, id).map(({ edge, role }) => ({ node: edge.from.node, role }))
   return [...inputNodes(made.inputs, now)].some((node) => inputRoles(made.inputs, node) !== inputRoles(now, node))
 }

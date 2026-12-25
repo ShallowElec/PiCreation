@@ -6,7 +6,7 @@ import type { KernelParts } from '../parts'
 import { OWN_FOLDER, type filesCalls } from '../shared/calls/files'
 import type { CallContext, Handlers } from '../shared/rpc'
 
-export function filesRoutes({ workspace }: KernelParts): Handlers<typeof filesCalls> {
+export function filesRoutes({ workspace }: Pick<KernelParts, 'workspace'>): Handlers<typeof filesCalls> {
   const mayBrowse = (where: 'machine' | undefined, ctx: CallContext) => {
     if (where === 'machine') requireScope(ctx.principal, 'admin')
   }

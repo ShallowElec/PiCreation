@@ -7,7 +7,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
-import { inputSlot, modelInputs, readImage, roleName, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { inputSlot, modelInputs, readImage, roleName, shownResult } from '@picreation/kernel/shared/image'
+import { stillOf, type MediaAsset } from '@picreation/kernel/shared/media'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
@@ -243,7 +244,7 @@ export const FocusScene = memo(function FocusScene({
       shown && <img src={assetUrl(shown.asset)} alt="" draggable={false} />
     )
   const thumb = (asset: string, w: number) => thumbUrl(asset, steppedWidth(w * zoom, window.devicePixelRatio) ?? 1024)
-  const still = (r: Parameters<typeof stillOf>[0] | undefined, at: Placed) => {
+  const still = (r: MediaAsset | undefined, at: Placed) => {
     const file = r && stillOf(r)
     return file && <img src={thumb(file, at.w)} alt="" draggable={false} />
   }

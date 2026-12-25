@@ -7,7 +7,8 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { currentResult, readImage, remakesSame, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
+import { currentResult, readImage, remakesSame, type ImageParams } from '@picreation/kernel/shared/image'
+import { stillOf } from '@picreation/kernel/shared/media'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { failedStep, staleSteps, stepsOf, type Size, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -321,7 +322,7 @@ const Later = () => (
 /** What a step's card shows: the result in use, else the last it made of another picture, else the picture it waits to change. */
 function stillFor({ used, output, in: input }: FrameLink): string | undefined {
   const made = used ?? output ?? input
-  return made && stillOf(made as Result)
+  return made && stillOf(made)
 }
 
 function StateCard({

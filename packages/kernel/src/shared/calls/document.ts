@@ -43,7 +43,7 @@ export interface Dearer {
 const planned = z.strictObject({ on: nodeId, recipe: recipeSchema, price: shownPriceSchema.optional() })
 
 export const documentCalls = {
-  session: call('view').returns<Session>(),
+  session: call({ scope: 'view', offline: 'refresh' }).returns<Session>(),
   /**
    * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
@@ -65,9 +65,9 @@ export const documentCalls = {
    * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last
    * wrote at (`History.undoRev`), it is refused as `other_step` when it would take back another.
    */
-  undo: call('edit', baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>(),
+  undo: call({ scope: 'edit', offline: 'each' }, baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>(),
   /** Brings back the newest undone step, of anyone for the owner and only one's own for anyone else, as `undo` takes them. */
-  redo: call('edit', baseRev).returns<Outcome>(),
+  redo: call({ scope: 'edit', offline: 'each' }, baseRev).returns<Outcome>(),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
   undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>(),
   /**
@@ -80,7 +80,7 @@ export const documentCalls = {
    * by then, or was not shown, and names it, once for all of these that would.
    */
   run: call(
-    'run',
+    { scope: 'run', spending: '生成' },
     nodeIds,
     z
       .strictObject({
@@ -105,7 +105,7 @@ export const documentCalls = {
    * held to none as it was started (`RunState.asks`).
    */
   continueRuns: call(
-    'run',
+    { scope: 'run', spending: '生成' },
     nodeIds,
     z
       .strictObject({
@@ -132,7 +132,7 @@ export const documentCalls = {
    * once it may start.
    */
   runSteps: call(
-    'run',
+    { scope: 'run', spending: '运行' },
     nodeId,
     z.string().nullish(),
     z
@@ -181,7 +181,9 @@ export const documentCalls = {
    * is no mask. Given a place, that one selects, as one that costs does only when the person chose it (`SMALL_TOOLS`).
    * Where it asks more than the prices given with it, nothing is sent, and the answer is why, with what it asks now.
    */
-  selectObject: call('edit', z.string(), z.array(objectPoint).max(64), listedSchema.optional()).returns<string | null | Dearer>(),
+  selectObject: call({ scope: 'edit', spending: '选择' }, z.string(), z.array(objectPoint).max(64), listedSchema.optional()).returns<
+    string | null | Dearer
+  >(),
   /**
    * The depth map of the project's picture `asset`, gray, the nearest white, as the id of an asset: what a layout input
    * that is a photo is followed by. An engine reads it the first time it is asked for; refused, with what is lacking,

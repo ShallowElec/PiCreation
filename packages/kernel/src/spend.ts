@@ -168,6 +168,27 @@ export interface WeighMore {
   weigh(node: string, weighed: Estimate | undefined, past: Estimate, signal: AbortSignal, aside: Aside): Promise<unknown>
 }
 
+/** The job snapshots and terms of one approved press. Runs not priced in advance have no entry in `jobs`. */
+export interface GenerationTerms {
+  weighed: ReadonlyMap<string, Estimate>
+  jobs: ReadonlyMap<string, Job | string>
+  waiting: ReadonlySet<string>
+  anew?: boolean
+  shown?: Record<string, ShownPlaces>
+  prices?: Record<string, ShownPrice | null>
+  more?: WeighMore
+}
+
+export interface StepTerms {
+  weighed: Estimate
+  how: StepsRun
+  shown?: ShownPlaces
+  more?: WeighMore
+}
+
+/** A run weighed again in full has no prior agreement to count against the budget. */
+export const agreedCost = (at: Estimate, more?: WeighMore): Cost[] | null | undefined => more && (more.whole ? null : at.cost)
+
 /** What the gate reads of the open project, and how it starts runs there; the session is one. */
 export interface Spending {
   readonly bus: { readonly document: ProjectDocument }
@@ -222,25 +243,13 @@ export interface Spending {
    * is where the person was told the steps go, by node, and `prices` what they were told each picture costs, for those
    * held to that. With `more`, each is weighed again as it is sent.
    */
-  generate(
-    nodes: string[],
-    origin: RunOrigin,
-    weighed: Map<string, Estimate>,
-    jobs: Map<string, Job | string>,
-    how: {
-      waiting: ReadonlySet<string>
-      anew?: boolean
-      shown?: Record<string, ShownPlaces>
-      prices?: Record<string, ShownPrice | null>
-    },
-    more?: WeighMore,
-  ): void
+  generate(nodes: string[], origin: RunOrigin, terms: GenerationTerms): void
   /**
    * Runs `node`'s edit steps that `how` asks for, for `origin`; `weighed` is what the gate weighed them at, which their
    * engine calls use up. `shown` is where the person was told they go; a run of `node` that gives way to that ends for
    * this one. With `more`, one whose whole is weighed again is as it starts.
    */
-  runSteps(node: string, origin: RunOrigin, weighed: Estimate, how: StepsRun, shown?: ShownPlaces, more?: WeighMore): void
+  runSteps(node: string, origin: RunOrigin, terms: StepTerms): void
   /**
    * Lets those of the held runs of `nodes` go that `account` started; `weighed` is what the gate weighed each at. With
    * `more`, each is weighed again as it is sent. `said` is what the person was told it costs, as `generate` takes it.
@@ -504,10 +513,17 @@ export class SpendGate {
       else if (request.kind === 'held')
         session.continueRuns(nodes, request.account, each, more, { shown: told(shownOf), prices: told(priceOf) })
       else if (request.kind === 'steps')
-        for (const [node, cost] of each) session.runSteps(node, origin, cost, request, shownOf(request, node), more)
+        for (const [node, weighed] of each) session.runSteps(node, origin, { weighed, how: request, shown: shownOf(request, node), more })
       else {
-        const how = { waiting, ...(request.anew ? { anew: true } : {}), shown: told(shownOf), prices: told(priceOf) }
-        session.generate(nodes, origin, each, jobs, how, more)
+        session.generate(nodes, origin, {
+          weighed: each,
+          jobs,
+          waiting,
+          anew: request.anew,
+          shown: told(shownOf),
+          prices: told(priceOf),
+          more,
+        })
         for (const others of this.#meanwhile) for (const node of nodes) others.add(node)
       }
     }

@@ -326,13 +326,15 @@ export const SERVER_WORKER_CALLS = [
 const sshServer = z.strictObject({ alias: draftId, host: sshHost, port, user: sshUser, remote: port })
 export type SshServer = z.infer<typeof sshServer>
 
+const localAdmin = { scope: 'admin', serverBlock: 'machines' } as const
+
 export const machinesCalls = {
   machinesList: call('admin').returns<MachinesState>(),
   /** Adds a machine and connects to it. The first one added keeps where each model runs now, as if chosen. */
-  machinesAdd: call('admin', newMachineSchema).returns<MachineInfo>(),
+  machinesAdd: call(localAdmin, newMachineSchema).returns<MachineInfo>(),
   /** Disconnects from a machine and forgets it; the models chosen to run there run where the app finds them again. */
-  machinesRemove: call('admin', machineId).returns(),
-  machinesRename: call('admin', machineId, machineName).returns(),
+  machinesRemove: call(localAdmin, machineId).returns(),
+  machinesRename: call(localAdmin, machineId, machineName).returns(),
   /** Connects to a machine. */
   machinesConnect: call('admin', machineId).returns(),
   /** Stops talking to a machine; what runs there goes on, and its results are fetched once it is connected again. */
@@ -341,9 +343,9 @@ export const machinesCalls = {
    * Adding a machine over SSH, in the order of its screens. `machineParse` reads a pasted command such as
    * `ssh -p 10309 root@host`, `ssh root@host -p 10309` or `ssh://root@host:10309`.
    */
-  machineParse: call('admin', z.string().max(2000)).returns<SshTarget & { note?: string }>(),
+  machineParse: call(localAdmin, z.string().max(2000)).returns<SshTarget & { note?: string }>(),
   /** Reads the machine's host keys, for the person to compare, and starts a draft that lasts 30 minutes. */
-  machineScan: call('admin', z.strictObject({ name: machineName, host: sshHost, port, user: sshUser })).returns<{
+  machineScan: call(localAdmin, z.strictObject({ name: machineName, host: sshHost, port, user: sshUser })).returns<{
     draft: string
     keys: HostKeyInfo[]
   }>(),
@@ -351,15 +353,15 @@ export const machinesCalls = {
    * Pins the host keys scanned and installs the app's key on the machine, logging in once with `password`, which is
    * neither kept nor logged; then proves that the key alone logs in. A machine that already takes the key needs none.
    */
-  machineTrust: call('admin', draftId, z.string().max(1024).optional()).returns(),
+  machineTrust: call(localAdmin, draftId, z.string().max(1024).optional()).returns(),
   /** What the machine has, with the sources it reaches, and the data folder suggested. */
-  machineProbe: call('admin', draftId).returns<MachineProbe>(),
+  machineProbe: call(localAdmin, draftId).returns<MachineProbe>(),
   /**
    * Installs the worker in `dataDir` (Node, the bundle, a start), telling each step on the channel `machineInstall`,
    * and adds the machine; with `rate` it is billed.
    */
   machineInstall: call(
-    'admin',
+    localAdmin,
     draftId,
     z.strictObject({
       dataDir: remoteFolder,
@@ -374,7 +376,7 @@ export const machinesCalls = {
    * billed by the time.
    */
   machineSettings: call(
-    'admin',
+    localAdmin,
     machineId,
     z.strictObject({
       rate: money.nullable().optional(),
@@ -384,19 +386,19 @@ export const machinesCalls = {
     }),
   ).returns(),
   /** Keeps machine `machine` on `minutes` longer than idle shutdown would: the billing pill's 「保持开机 +15 分钟」. */
-  machineKeep: call('admin', machineId, minutes).returns(),
+  machineKeep: call(localAdmin, machineId, minutes).returns(),
   /**
    * Shuts machine `machine` down as soon as no job runs or waits there, whether or not idle shutdown is on: what the
    * person chooses on quitting the app while the machine would go on billing (`staysBilling`).
    */
-  machineShutdown: call('admin', machineId).returns(),
+  machineShutdown: call(localAdmin, machineId).returns(),
   /** How many jobs run and wait on machine `machine`'s worker, everyone's: what shutting it down would cut short. */
-  machineJobs: call('admin', machineId).returns<{ running: number; queued: number }>(),
+  machineJobs: call(localAdmin, machineId).returns<{ running: number; queued: number }>(),
   /**
    * Restarts the engines on machine `machine` that did not answer that a run was cancelled (`MachineInfo.unanswered`),
    * which ends whatever else runs on them, everyone's.
    */
-  machineRestartEngine: call('admin', machineId).returns(),
+  machineRestartEngine: call(localAdmin, machineId).returns(),
   /**
    * Opens machine `machine`, added over SSH, to several people (开放给多人使用): fetches the server's release of this
    * app's version onto it, stops its worker and starts the server's gateway in its place on the same folder, which then
@@ -404,14 +406,14 @@ export const machinesCalls = {
    * cost cap and when idle, as its billing says, while this computer is off too. Refused while jobs run or wait there.
    * Answers the owner's invite, which only this computer reads.
    */
-  machineServe: call('admin', machineId, z.strictObject({ port, tls: serverTlsSchema })).returns<ServerOpened>(),
+  machineServe: call(localAdmin, machineId, z.strictObject({ port, tls: serverTlsSchema })).returns<ServerOpened>(),
   /**
    * The owner's invite of the server on machine `machine`, as `machineServe` answered it, again, until it was used: for
    * signing this computer in as the owner after that failed (用所有者邀请登录).
    */
-  machineOwnerInvite: call('admin', machineId).returns<ServerOpened>(),
+  machineOwnerInvite: call(localAdmin, machineId).returns<ServerOpened>(),
   /** Updates the server on machine `machine` to this app's version (更新服务器), telling each step on the channel `machineServe`. */
-  machineServerUpdate: call('admin', machineId).returns(),
+  machineServerUpdate: call(localAdmin, machineId).returns(),
   /**
    * Has machine `machine` download model `model` of the library from where it came from, as this machine would, through
    * its own queue and mirror rules; its site's login goes along only once the person agreed for that machine and site.

@@ -55,7 +55,7 @@ import {
   type WorkerLine,
   type WorkerState,
 } from '../shared/calls/worker'
-import { ASSET_TYPES } from '../shared/image'
+import { ASSET_TYPES } from '../shared/mediaId'
 import { costSchema } from '../shared/steps'
 import {
   cardSchema,

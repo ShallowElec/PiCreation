@@ -15,6 +15,8 @@ export interface Carrier {
   credentials?: boolean
   /** It says there, or a picture in its XMP, that a model made it or part of it (`saysGenerated`). */
   generated?: boolean
+  /** The primary track when the same container can hold a film or sound alone. */
+  trackKind?: 'audio' | 'video'
   /**
    * The seconds it lasts, as its own tables have it; of a picture none. One cut short, or not all described by what is
    * read here, says nothing rather than something wrong, and may throw why.

@@ -3,17 +3,13 @@
  * a model's context and links to its full file here, which an agent reads only when it needs more than that copy.
  */
 import { readFile } from 'node:fs/promises'
-import { extname } from 'node:path'
 import { ResourceNotFoundError, ResourceTemplate, type McpServer } from '@modelcontextprotocol/server'
-import { ASSET_TYPES } from '../shared/image'
+import { assetType } from '../shared/mediaId'
 
 const ASSETS = 'picreation://asset/'
 
 /** Where the full file of the asset `id` is read. */
 export const assetUri = (id: string): string => `${ASSETS}${id}`
-
-/** The media type of the asset `id`, by its extension. */
-export const assetType = (id: string): string => (ASSET_TYPES as Record<string, string>)[extname(id)] ?? 'application/octet-stream'
 
 /**
  * Serves `picreation://asset/<id>` on `mcp` from `assetPath`, which names the open project's files and none other: an

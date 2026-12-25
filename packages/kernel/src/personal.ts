@@ -90,20 +90,27 @@ function ownServer(info: ServerInfo, account: string): ServerInfo {
   }
 }
 
+/** Machine settings and credentials are never shown to a caller who cannot run the machine. */
+export function pluginsFor(
+  of: Pick<PersonViews, 'credentials' | 'personal'>,
+  state: Events['plugins'],
+  { principal }: Hearer,
+  account: string,
+): Events['plugins'] {
+  return runsMachine(principal)
+    ? { ...state, plugins: state.plugins.map((plugin) => ({ ...plugin, credentials: of.credentials(plugin.id, account) })) }
+    : {
+        ...state,
+        problems: [],
+        plugins: state.plugins.filter((plugin) => of.personal(plugin.id)).map((p) => machineFree(p, of.credentials(p.id, account))),
+      }
+}
+
 /** How each person channel reads for a hearer. */
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
     asks: (list, { principal, client }) => shownTo(list, principal, client),
-    // Someone who may not run the machine keys only the plugins whose keys are each person's (`routes/plugins.ts`),
-    // such as a cloud platform's; an engine or an edit step on the machine is the owner's alone.
-    plugins: (state, { principal }, account) =>
-      runsMachine(principal)
-        ? { ...state, plugins: state.plugins.map((plugin) => ({ ...plugin, credentials: of.credentials(plugin.id, account) })) }
-        : {
-            ...state,
-            problems: [],
-            plugins: state.plugins.filter((plugin) => of.personal(plugin.id)).map((p) => machineFree(p, of.credentials(p.id, account))),
-          },
+    plugins: (state, hearer, account) => pluginsFor(of, state, hearer, account),
     backend: (_info, { principal }, account) => of.backend(account, runsMachine(principal)),
     agent: (_state, _hearer, account) => of.agent(account),
     openRequests: (_list, _hearer, account) => of.openRequests(account),

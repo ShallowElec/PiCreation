@@ -3,7 +3,7 @@
  * works that out, and everything that plays, draws, edits or exports takes the cut it gives (`Cut`).
  */
 import { z } from 'zod'
-import { MEDIA_ID } from './mediaId'
+import { mediaAssetSchema, mediaKinds } from './media'
 
 const id = z.string().min(1).max(256)
 const frame = z.int().min(0).max(10_000_000)
@@ -12,15 +12,16 @@ const length = frame.positive()
 const offset = z.int().min(-10_000_000).max(10_000_000)
 const gain = z.number().min(0).max(4)
 const speed = z.number().min(0.1).max(8)
-const asset = z.string().regex(MEDIA_ID)
+const { asset, duration, poster, width, height } = mediaAssetSchema.shape
 
+/** A source plays by asset even if its card is gone. A clip's timing and framing belong to the clip alone. */
 export const sourceSchema = z.strictObject({
   asset,
-  kind: z.enum(['image', 'video', 'audio']),
-  duration: z.number().positive().optional(),
-  poster: asset.optional(),
-  width: z.int().positive().optional(),
-  height: z.int().positive().optional(),
+  kind: z.enum(mediaKinds),
+  duration,
+  poster,
+  width: width.optional(),
+  height: height.optional(),
   nodeId: id.optional(),
   name: z.string(),
 })

@@ -484,7 +484,7 @@ describe('Session', () => {
   it('adds a finished run as the current results of the picture, made from the recipe it ran with', async () => {
     const { session, create, idle } = await open()
     const id = create(params())
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     const p = readImage(session.bus.document.nodes[id])
     expect(p?.results.map((r) => [r.width, r.height, r.made?.seed])).toEqual([
@@ -501,7 +501,7 @@ describe('Session', () => {
     const { session, create, idle } = opened
     const a = create(params({ count: 1 }))
     const b = create(params({ count: 1, prompt: '灯塔下的船' }))
-    session.runs.start([a])
+    session.generate([a])
     await idle()
     session.execute({ command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } } }, undefined)
     const image = (id: string) => readImage(session.bus.document.nodes[id])!
@@ -548,7 +548,7 @@ describe('Session', () => {
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) })
     const a = create(params({ count: 1 }))
     const b = create(params({ count: 1, model: 'cloud' }))
-    session.runs.start([a])
+    session.generate([a])
     await idle()
     change(session, a, b)
     session.generate([a, b])
@@ -573,7 +573,7 @@ describe('Session', () => {
       }),
     })
     const id = create(params({ model: 'cloud', count: 4 }))
-    session.runs.start([id])
+    session.generate([id])
     await third.promise
     if (what === 'is cancelled') session.runs.cancel(id)
     await idle()
@@ -606,7 +606,7 @@ describe('Session', () => {
     const set = vi.spyOn(KeptRuns.prototype, 'set').mockImplementation((kept) => (kept.state ? written.promise : Promise.resolve()))
     onTestFinished(() => set.mockRestore())
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, runner: (path) => real.runner(path) })
-    session.runs.start([create(params({ model: 'local', count: 1 }))])
+    session.generate([create(params({ model: 'local', count: 1 }))])
     await handing.promise
     await new Promise((resolve) => setImmediate(resolve))
     expect(went).not.toHaveBeenCalled()
@@ -638,7 +638,7 @@ describe('Session', () => {
     }
     const { session, create, idle } = await open(APP_NODE_TYPES, using, false, () => undefined)
     const node = create(params({ model: 'cloud', count: 1 }))
-    session.runs.start([node], 'generate', { actor: 'user:ann', account: 'ann' })
+    session.generate([node], { actor: 'user:ann', account: 'ann' })
     await sent.promise
     await session.flush()
     // A disk that is full from here on.
@@ -705,7 +705,7 @@ describe('Session', () => {
       }),
     }
     const { session, create, idle } = await open(APP_NODE_TYPES, using, false, () => undefined)
-    session.runs.start([create(params({ model: 'cloud', count: 1 }))], 'generate')
+    session.generate([create(params({ model: 'cloud', count: 1 }))])
     await idle()
     const [request] = session.openRequests(OWNER)
     expect(request).toMatchObject({ status: 'lost' })
@@ -747,7 +747,7 @@ describe('Session', () => {
       laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE),
     })
     const [a, b, c] = [create(params({ count: 1 })), create(params({ count: 1 })), create(params({ count: 1, model: 'cloud' }))]
-    session.runs.start([b])
+    session.generate([b])
     await idle()
     session.execute({ command: 'edge.connect', args: { from: { node: b, port: 'image' }, to: { node: c, port: 'reference' } } }, undefined)
     sent.length = 0
@@ -767,7 +767,7 @@ describe('Session', () => {
     const { session, idle } = await open(APP_NODE_TYPES, lanes)
     session.resume()
     session.continueRuns([id], undefined)
-    session.runs.start([other])
+    session.generate([other])
     expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
       [id, 'running'],
       [other, 'queued'],
@@ -782,8 +782,8 @@ describe('Session', () => {
     const job = session.job(id, undefined)
     // The model is changed while the person is asked about the cost of the job weighed with the cloud one.
     session.execute({ command: 'image.setRecipe', args: { id, recipe: { model: params().recipe!.model } } }, undefined)
-    session.runs.start([busy])
-    session.generate([id], undefined, new Map(), new Map([[id, job]]))
+    session.generate([busy])
+    session.generate([id], undefined, { jobs: new Map([[id, job]]) })
     expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
       [busy, 'running'],
       [id, 'running'],
@@ -905,7 +905,7 @@ describe('Session', () => {
 
   it('drops the failure of a picture whose prompt was edited while it waited, as that prompt was never sent', async () => {
     const { session, idle, create, b } = await chained()
-    session.runs.start([b])
+    session.generate([b])
     await idle()
     session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { width: 4096, height: 4096 } } }, undefined)
     session.generate([create(params({ count: 1 })), b])
@@ -922,7 +922,7 @@ describe('Session', () => {
     const nowhere: SessionBackends = { ...backends, runner: () => ({ generate }), blocked: (recipe) => `没有能运行「${recipe.model}」` }
     const { session, create } = await open(APP_NODE_TYPES, nowhere)
     const id = create(params())
-    session.runs.start([id])
+    session.generate([id])
     expect(session.runs.states()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: '没有能运行「moss-image-sft」' }])
     await session.runs.settled()
     expect(generate).not.toHaveBeenCalled()
@@ -951,7 +951,7 @@ describe('Session', () => {
     const refused: SessionBackends = { ...backends, blocked: () => '平台拒绝了提示词' }
     const { session, create, runs } = await open(APP_NODE_TYPES, refused)
     const id = create(params())
-    session.runs.start([id])
+    session.generate([id])
     const told = [runs().map((r) => r.state)]
     session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '新提示词' } } }, undefined)
     told.push(runs().map((r) => r.state))
@@ -974,7 +974,7 @@ describe('Session', () => {
       undefined,
     )
     if (!outcome.ok) throw new Error(outcome.message)
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     const p = readImage(session.bus.document.nodes[id])
     expect(p?.results.map((r) => r.made?.recipe.prompt)).toEqual(['雪中灯塔', '雪中灯塔'])
@@ -1013,7 +1013,7 @@ describe('Session', () => {
       const outcome = session.execute({ command: 'edge.connectText', args: { from, to, mode: 'after' } }, undefined)
       if (!outcome.ok) throw new Error(outcome.message)
     }
-    session.runs.start(ids)
+    session.generate(ids)
     await idle()
     const prompts = ids.map((id) => readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.recipe.prompt))
     expect(prompts).toEqual([['雾中灯塔，水彩，柔和的光'], ['海边的小屋，水彩，柔和的光'], ['山间小路，水彩，柔和的光']])
@@ -1048,7 +1048,7 @@ describe('Session', () => {
       const connect = () =>
         session.execute({ command: 'edge.connectText', args: { from: textIn(session, '水彩'), to: id, mode: 'after' } }, undefined)
       if (fed) connect()
-      session.runs.start([id])
+      session.generate([id])
       await idle()
       session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '狗' } } }, undefined)
       if (!fed) connect()
@@ -1073,7 +1073,7 @@ describe('Session', () => {
       const from = { node: textIn(session, words), port: TEXT_OUT }
       const connected = session.execute({ command: 'edge.connect', args: { from, to: { node: id, port: 'prompt' } } }, undefined)
       if (!connected.ok) throw new Error(connected.message)
-      session.runs.start([id])
+      session.generate([id])
       await idle()
       expect(readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.ownPrompt)).toEqual([kept])
     },
@@ -1083,7 +1083,7 @@ describe('Session', () => {
     const { session, create, idle } = await open()
     const id = create({ ...params({ prompt: '', count: 1 }), shotId: 's1' })
     const run = async () => {
-      session.runs.start([id])
+      session.generate([id])
       await idle()
       return readImage(session.bus.document.nodes[id])?.results.at(-1)?.made?.recipe.prompt
     }
@@ -1104,7 +1104,7 @@ describe('Session', () => {
     const id = create({ ...params({ prompt: '', count: 1 }), shotId: 's1' })
     writeShot(session, '海鸥掠过水面')
     if (fed) session.execute({ command: 'edge.connectText', args: { from: textIn(session, '水彩'), to: id, mode: 'after' } }, undefined)
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     writeShot(session, says)
     session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '狗' } } }, undefined)
@@ -1134,7 +1134,7 @@ describe('Session', () => {
 
   it('has the finished run forgotten on disk once a flush returns', async () => {
     const { session, create, idle } = await open()
-    session.runs.start([create(params())])
+    session.generate([create(params())])
     await idle()
     await session.flush()
     expect((await KeptRuns.open(join(dir, 'runs.json'), () => undefined)).list()).toEqual([])
@@ -1144,7 +1144,7 @@ describe('Session', () => {
     const { session, create, idle } = await open()
     const id = create(params())
     session.execute({ command: 'image.setRecipe', args: { id, recipe: { steps: 8 } } }, undefined)
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     session.bus.undo({ actor: 'user' })
     const p = readImage(session.bus.document.nodes[id])
@@ -1163,7 +1163,7 @@ describe('Session', () => {
   it('likes the results of several pictures as one step that one undo takes back', async () => {
     const { session, create, idle } = await open()
     const [a, b] = [create(params()), create(params())]
-    session.runs.start([a, b])
+    session.generate([a, b])
     await idle()
     session.execute(
       {
@@ -1606,6 +1606,28 @@ describe('Session', () => {
       expect(session.ledger.turn('t').entries).toEqual([madeBy(actor), madeBy(actor)].map((e) => ({ ...e, targets: [id] })))
     })
 
+    it('waits across lanes for the source it priced even when its line is removed during approval', async () => {
+      const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+      const { session, idle, a, b, made, asset } = await chained({ ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) })
+      const before = asset(a)
+      session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { model: 'cloud' } } }, undefined)
+      const spend = new SpendGate({
+        session: () => session,
+        budget: () => yuan(0.1),
+        warn: (m) => expect.fail(m),
+        ask: async () => {
+          const [id] = Object.keys(session.bus.document.edges)
+          session.execute({ command: 'edge.disconnect', args: { id } }, undefined)
+          return { action: 'accept', values: {} }
+        },
+      })
+      await spend.run({ ...pressed(b, 0.25), nodes: [b, a] })
+      await idle()
+      expect(asset(a)).not.toBe(before)
+      expect(made(b)?.inputs).toEqual([{ node: a, role: 'reference', asset: asset(a) }])
+      expect(freshness(session.bus.document, b)).toBe('stale-inputs')
+    })
+
     it('sends a picture without a 底图 connected while the person was asked about its cost, and leaves it changed in its inputs', async () => {
       const sent: string[][] = []
       const runner = backends.runner(() => null)
@@ -1713,7 +1735,7 @@ describe('Session', () => {
 
   it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
     const { session, create, idle, reported } = await open()
-    session.runs.start([create(params({ model: 'cloud' }))])
+    session.generate([create(params({ model: 'cloud' }))])
     await idle()
     const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
     expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual([0.5, 0.2, 0.4])
@@ -1772,7 +1794,7 @@ describe('Session', () => {
     const opened = await open(APP_NODE_TYPES, rising)
     const id = opened.create(params({ model: 'cloud', count: 3 }))
     const generated = async (shown = told) => {
-      opened.session.generate([id], undefined, new Map(), new Map(), shown && { prices: { [id]: shown } })
+      opened.session.generate([id], undefined, shown && { prices: { [id]: shown } })
       await opened.idle()
       return readImage(opened.session.bus.document.nodes[id])!.results.length
     }
@@ -1824,7 +1846,7 @@ describe('Session', () => {
     const first = await open(APP_NODE_TYPES, keeping)
     const id = first.create(params({ model: 'cloud', count: 3 }))
     const made = ({ session }: typeof first) => readImage(session.bus.document.nodes[id])!.results.length
-    first.session.generate([id], undefined, new Map(), new Map(), { prices: { [id]: { cost: yuan(0.75) } } })
+    first.session.generate([id], undefined, { prices: { [id]: { cost: yuan(0.75) } } })
     await vi.waitUntil(() => first.runs().some((r) => r.state === 'running' && r.cost?.amount === 0.2))
     await first.session.close(true)
     quitting = false
@@ -1991,7 +2013,7 @@ describe('Session', () => {
       made: [1, 0],
       stopped: [[ids[0], '已生成 1 张：其余 3 张未生成，共约 ¥1.20。运行前显示的是 ¥1.00', { made: 1, of: 3 }]],
     })
-    session.generate([ids[1]!], undefined, new Map(), new Map(), { prices: { [ids[1]!]: at(0.4) } })
+    session.generate([ids[1]!], undefined, { prices: { [ids[1]!]: at(0.4) } })
     expect(stopped().map((r) => [r.message, r.retry])).toEqual([
       ['已生成 1 张，第 2 张未生成：重试约 ¥0.80。运行前显示的是 ¥0.75', { ...at(0.8), places: {} }],
     ])
@@ -2039,7 +2061,7 @@ describe('Session', () => {
     const { session, runs, idle } = closed ? await open(APP_NODE_TYPES, platform) : first
     if (closed) session.resume()
     const says = [1, 2].map((i) => {
-      session.generate([ids[i]!], undefined, new Map(), new Map(), { prices: { [ids[i]!]: at(0.25) } })
+      session.generate([ids[i]!], undefined, { prices: { [ids[i]!]: at(0.25) } })
       return runs().flatMap((r) => (r.state === 'failed' ? [[r.message, r.retry]] : []))
     })
     const two = { cost: yuan(0.5), places: {}, all: { [ids[0]!]: at(0.25), [ids[2]!]: at(0.25) } }
@@ -2117,7 +2139,7 @@ describe('Session', () => {
       }),
     }
     const { session, ids, idle } = await several([{}, {}], slow)
-    session.generate(ids, undefined, new Map(), new Map(), { prices: { [ids[0]!]: at(0.25), [ids[1]!]: at(0.4) } })
+    session.generate(ids, undefined, { prices: { [ids[0]!]: at(0.25), [ids[1]!]: at(0.4) } })
     await asking.promise
     session.runs.cancel(ids[0]!)
     await idle()
@@ -2159,7 +2181,7 @@ describe('Session', () => {
     }
     const first = await open(APP_NODE_TYPES, stalling)
     const id = first.create(params({ model: 'cloud' }))
-    first.session.runs.start([id], 'generate', { actor: 'agent:a', turn: 't' })
+    first.session.generate([id], { actor: 'agent:a', turn: 't' })
     await vi.waitUntil(() => first.runs().some((r) => r.state === 'running' && r.cost?.amount === 0.2))
     expect(first.session.charged(id)).toEqual([yuan(0.2)])
     await first.session.close(true)
@@ -2207,7 +2229,7 @@ describe('Session', () => {
     const [id, other] = [create(params({ model: 'cloud', count: 1 })), create(params({ model: 'cloud', count: 1 }))]
     const ask = vi.fn(async (_request: AskRequest) => ({ action: 'decline' }) as const)
     const spend = new SpendGate({ session: () => session, budget: () => yuan(0.01), ask, warn: () => {} })
-    session.runs.start([id])
+    session.generate([id])
     then(session, id, await sent.promise)
     await expect(spend.run(pressed(other, 0.25))).rejects.toThrow('未生成')
     expect(ask.mock.calls[0]?.[0].details).toMatchObject([{ total: [yuan(0.25 * times + 0.25)] }])
@@ -2216,6 +2238,69 @@ describe('Session', () => {
   })
 
   const ACME = { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }
+
+  async function paidPng(initial: { fps: number } | { width: number }) {
+    const states: (JobState | undefined)[] = []
+    const size = { width: 48, height: 32 }
+    const file = join(dir, 'paid.png')
+    const using: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: async (_, hooks) => {
+          const call = hooks.paid!(0, ACME)
+          states.push(call.state)
+          if (call.state === undefined) {
+            await call.sending(yuan(0.2))
+            await call.submitted({ id: 'job' })
+          }
+          await sharp({ create: { ...size, channels: 3, background: '#368' } })
+            .png()
+            .toFile(file)
+          const extra = call.state === undefined ? initial : {}
+          await hooks.made(0, { outputs: [{ kind: 'image', file, mime: 'image/png', ...size, ...extra }], cost: yuan(0.2) })
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, using)
+    const id = create(params({ model: 'cloud', count: 1 }))
+    session.generate([id])
+    await idle()
+    const reopen = async () => {
+      await session.close()
+      const next = await open(APP_NODE_TYPES, using)
+      next.session.resume()
+      await next.idle()
+      return next
+    }
+    return { session, id, states, reopen }
+  }
+
+  it('keeps a paid PNG on its card after a restart without the frame rate the engine sent with it', async () => {
+    const { id, states, reopen } = await paidPng({ fps: 0 })
+    const { session } = await reopen()
+    const result = currentResult(readImage(session.bus.document.nodes[id])!)
+    expect(result).toMatchObject({ asset: expect.stringMatching(/\.png$/), width: 48, height: 32 })
+    expect(result && 'fps' in result).toBe(false)
+    expect(session.openRequests(OWNER)).toEqual([])
+    expect(states).toEqual([undefined])
+    expect(session.ledger.total()).toEqual([yuan(0.2)])
+  })
+
+  it('fetches a paid PNG with corrected dimensions after a restart without ordering or charging again', async () => {
+    const { session, id, states, reopen } = await paidPng({ width: 0 })
+    expect(readImage(session.bus.document.nodes[id])?.results).toEqual([])
+    expect(session.ledger.total()).toEqual([yuan(0.2)])
+    const [request] = session.openRequests(OWNER)
+    expect(request).toMatchObject({ node: id, status: 'lost' })
+
+    const next = await reopen()
+    next.session.reconnect(OWNER, request!.id)
+    await next.idle()
+    expect(states).toEqual([undefined, { id: 'job' }])
+    expect(readImage(next.session.bus.document.nodes[id])?.results).toMatchObject([{ width: 48, height: 32 }])
+    expect(next.session.openRequests(OWNER)).toEqual([])
+    expect(next.session.ledger.total()).toEqual([yuan(0.2)])
+  })
 
   describe.each<['starts' | 'started' | 'stops' | 'fails', string]>([
     ['starts', 'while a platform starts and tells no price'],
@@ -2622,7 +2707,7 @@ describe('Session', () => {
     const both = ['s', 't'].flatMap((of) => step(PAID).map((one) => ({ ...one, id: of })))
     session.execute({ command: 'node.setParams', args: { id, params: { steps: both } } }, undefined)
     for (const _ of ['lost', 'lost again', 'fetched']) {
-      session.runSteps(id, undefined, await session.estimate(id, 'steps', undefined))
+      session.runSteps(id, undefined, { weighed: await session.estimate(id, 'steps', undefined) })
       await idle()
       await count()
     }
@@ -2784,7 +2869,7 @@ describe('Session', () => {
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
     const results = [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64 }]
     const id = create({ ...params(), results, steps: step(PAID) })
-    session.runSteps(id, undefined, { cost: [yuan(0.5)], unpriced: [] })
+    session.runSteps(id, undefined, { weighed: { cost: [yuan(0.5)], unpriced: [] } })
     await idle()
     expect(seen).toEqual([[yuan(0.5)]])
   })
@@ -2887,11 +2972,15 @@ describe('Session', () => {
     }
     const next = await open(APP_NODE_TYPES, counting, accountNeeded)
     next.session.resume()
-    return { ...next, id, sent }
+    return { ...next, id, sent, counting }
   }
 
-  it('holds a run that was still queued when the app closed, sending and spending nothing until the person lets it go', async () => {
-    const { session, id, sent, idle, runs } = await heldAfterRestart()
+  it.each([1, 2])('holds an unsent run across %i restart(s) until the person lets it go', async (starts) => {
+    const first = await heldAfterRestart()
+    const { id, sent, counting } = first
+    if (starts === 2) await first.session.close(true)
+    const { session, idle, runs } = starts === 1 ? first : await open(APP_NODE_TYPES, counting)
+    if (starts === 2) session.resume()
     const before = {
       sent: [...sent],
       runs: runs().map((r) => [r.node, r.state, r.state === 'queued' && !!r.paused]),
@@ -2904,6 +2993,34 @@ describe('Session', () => {
       sent: [id],
       made: 1,
     })
+  })
+
+  it.each([
+    ['without a destination', undefined],
+    ['with only a destination', ACME],
+  ] as const)('does not reorder a paid job missing its state %s, even when the plugin returns', async (_, to) => {
+    const first = await open()
+    const recipe = params({ model: 'cloud', count: 1 }).recipe!
+    const node = first.create({ ...params(), recipe })
+    await first.session.close(true)
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    const job = { node, recipe, inputs: [] }
+    await kept.keepPaid({ id: 'r', status: 'sent', at: 1, title: '生成', node, to, of: { kind: 'generate', job, index: 0 } })
+    await kept.set({ job, results: [], index: 0, sent: true })
+    const generate = vi.fn(backends.runner(() => null).generate)
+    const { session, idle, runs } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner: () => ({ generate }),
+      platforms: { ...backends.platforms, holds: () => true, platformOf: () => ACME },
+    })
+    session.resume()
+    session.pluginsChanged()
+    await idle()
+    expect(generate).not.toHaveBeenCalled()
+    expect(runs()).toMatchObject([{ node, state: 'failed', interrupted: true, request: 'r', message: '已中断：平台可能已经计费' }])
+    expect(session.openRequests(OWNER)).toMatchObject([{ id: 'r', status: 'unknown' }])
+    expect(readImage(session.bus.document.nodes[node])?.results).toEqual([])
+    expect(session.ledger.total()).toEqual([])
   })
 
   it.each<[string, number, Step[], object[], number]>([
@@ -3295,7 +3412,7 @@ describe('Session', () => {
         },
       }),
     })
-    session.runs.start([create(params())])
+    session.generate([create(params())])
     await vi.waitUntil(() => progress)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     progress?.({ fraction: 0.5 })
@@ -3310,8 +3427,8 @@ describe('Session', () => {
   it('cancels the runs one person started, running or queued, and keeps another’s', async () => {
     const { session, create, idle } = await open()
     const [a1, a2, b] = [create(params()), create(params()), create(params())]
-    session.runs.start([a1, a2], 'generate', { actor: 'user:a', account: 'a' })
-    session.runs.start([b], 'generate', { actor: 'user:b', account: 'b' })
+    session.generate([a1, a2], { actor: 'user:a', account: 'a' })
+    session.generate([b], { actor: 'user:b', account: 'b' })
     session.cancelAccount('a')
     await idle()
     // The one under way had made the first of its two.
@@ -3323,7 +3440,7 @@ describe('Session', () => {
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, used: (job) => void used.push(job.node) })
     const id = create(params())
     const failing = create(params({ width: 4096, height: 4096 }))
-    session.runs.start([id, failing])
+    session.generate([id, failing])
     await idle()
     expect(used).toEqual([id, id])
   })
@@ -3360,7 +3477,7 @@ describe('Session', () => {
       provenance: made,
     })
     const id = create(params())
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     const results = readImage(session.bus.document.nodes[id])?.results ?? []
     expect(results.map((r) => [r.made?.at, r.made?.ms, r.made?.provenance])).toEqual([
@@ -3380,7 +3497,7 @@ describe('Session', () => {
       },
     })
     const id = create(params())
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     const stored = await Promise.all(
       (readImage(session.bus.document.nodes[id])?.results ?? []).map(async ({ asset }) => {
@@ -3424,7 +3541,7 @@ describe('Session', () => {
         }),
       })
       const id = create(params({ output: 'video', count: 1 }))
-      session.runs.start([id])
+      session.generate([id])
       await idle()
       const [made] = readImage(session.bus.document.nodes[id])!.results
       expect([await fileOf(session, made?.asset), await fileOf(session, made?.poster)]).toEqual([producer, producer])
@@ -3522,7 +3639,7 @@ describe('Session', () => {
       embed: async (_file, _mime, meta) => void written.push(JSON.stringify(meta)),
     })
     const id = create(params({ model, loras: [{ id: 'path:/home/zoe7/loras/ink.safetensors', strength: 1 }] }))
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     expect(written).toHaveLength(2)
     for (const meta of written) {
@@ -3535,7 +3652,7 @@ describe('Session', () => {
   it('reports a run the backend refuses as failed with its reason', async () => {
     const { session, create, idle, runs } = await open()
     const id = create(params({ width: 4096, height: 4096 }))
-    session.runs.start([id])
+    session.generate([id])
     await idle()
     expect(runs()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
     expect(readImage(session.bus.document.nodes[id])?.results).toEqual([])
@@ -3545,7 +3662,7 @@ describe('Session', () => {
   async function restartedAfterFailure() {
     const first = await open()
     const id = first.create(params({ width: 4096, height: 4096 }))
-    first.session.runs.start([id])
+    first.session.generate([id])
     await first.idle()
     await first.session.close(true)
     const next = await open()
@@ -3571,9 +3688,9 @@ describe('Session', () => {
     it("puts a person's run down to their account, so re-running someone else's picture is the re-runner's spend", async () => {
       const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params({ model: 'cloud' }))
-      session.runs.start([id], 'generate', bob)
+      session.generate([id], bob)
       await idle()
-      session.runs.start([id], 'generate', ann)
+      session.generate([id], ann)
       await idle()
       expect([session.ledger.spentBy('ann'), session.ledger.spentBy('bob')]).toEqual([[yuan(0.4)], [yuan(0.4)]])
     })
@@ -3581,9 +3698,9 @@ describe('Session', () => {
     it('has a picture say who started its newest run', async () => {
       const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params())
-      session.runs.start([id], 'generate', bob)
+      session.generate([id], bob)
       await idle()
-      session.runs.start([id], 'generate', ann)
+      session.generate([id], ann)
       await idle()
       expect(readImage(session.bus.document.nodes[id])?.startedBy).toEqual({ account: 'ann', name: 'Ann' })
     })
@@ -3670,7 +3787,7 @@ describe('Session', () => {
     it('refuses to start a run that names no account, and queues nothing', async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params())
-      expect(() => session.runs.start([id], 'generate', { actor: 'user:ann' })).toThrow(expect.objectContaining({ code: 'invalid' }))
+      expect(() => session.generate([id], { actor: 'user:ann' })).toThrow(expect.objectContaining({ code: 'invalid' }))
       expect(session.runs.states()).toEqual([])
     })
   })
@@ -3733,7 +3850,7 @@ describe('Session', () => {
     async function edited(steps: Step[], recipe: Partial<ImageParams['recipe'] & object> = {}, using = backends) {
       const opened = await open(APP_NODE_TYPES, using)
       const id = opened.create(params({ count: 1, ...recipe }))
-      opened.session.runs.start([id])
+      opened.session.generate([id])
       await opened.idle()
       opened.session.execute({ command: 'image.setSteps', args: { id, steps } }, undefined)
       const run = async () => {
@@ -3763,7 +3880,7 @@ describe('Session', () => {
       ])('a run of edit steps %s', async (_, settings, state) => {
         const { session, id, create, idle } = await edited([step('u', PAID, settings)], {}, placed)
         const busy = create(params({ count: 1 }))
-        session.runs.start([busy])
+        session.generate([busy])
         session.runSteps(id)
         expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
           [busy, 'running'],
@@ -3778,7 +3895,7 @@ describe('Session', () => {
       ])('a cloud picture whose edit step’s model %s', async (_, model, state) => {
         const { session, id, create, idle } = await edited([step('u', PAID, { model })], { model: 'cloud' }, placed)
         const busy = create(params({ count: 1 }))
-        session.runs.start([busy])
+        session.generate([busy])
         session.generate([id])
         expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
           [busy, 'running'],
@@ -3801,7 +3918,7 @@ describe('Session', () => {
       const card = readImage(session.bus.document.nodes[id])!.recipe!
       const place = { backend, name: backend, model: 'cloud', tier: '', card }
       const shown = { [id]: { u: { places: { upscale: place }, cost: [yuan(0.5)] } } }
-      session.generate([id], undefined, new Map(), new Map(), { shown })
+      session.generate([id], undefined, { shown })
       expect(session.runs.states().map((r) => r.state !== 'failed' && r.lane?.id)).toEqual([there ? cloud.id : undefined])
       await idle()
     })
@@ -3875,7 +3992,7 @@ describe('Session', () => {
 
     it('runs the steps out of date only up to the step named, leaving those after it out of date', async () => {
       const { session, id, idle, image } = await edited([step('a'), step('b'), step('c')])
-      session.runSteps(id, undefined, NOTHING, { until: 'b' })
+      session.runSteps(id, undefined, { how: { until: 'b' } })
       await idle()
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b'])
     })
@@ -3896,7 +4013,7 @@ describe('Session', () => {
       ['runs no step that cannot run, and fails nothing', BLOCKED, backends, []],
     ])('a free run of edit steps, as an instant one is, %s', async (_, kind, using, made) => {
       const { session, id, idle, image } = await edited([step('a', kind)], {}, using)
-      session.runSteps(id, undefined, NOTHING, { until: 'a', free: true })
+      session.runSteps(id, undefined, { how: { until: 'a', free: true } })
       await idle()
       expect({ made: Object.keys(image()?.outputs ?? {}), failed: session.runs.states(), spent: session.ledger.total() }).toEqual({
         made,
@@ -3974,7 +4091,7 @@ describe('Session', () => {
       ['is made as it was by a run that spends nothing, so the picture follows a slider', { until: 'a', free: true }, ['a']],
     ])('a step set to something else before its turn %s', async (_, how, made) => {
       const { session, id, idle, image } = await edited([step('a')])
-      session.runSteps(id, undefined, NOTHING, how)
+      session.runSteps(id, undefined, { how })
       session.execute({ command: 'image.setSteps', args: { id, steps: [step('a', FREE, { brightness: 1 })] } }, undefined)
       await idle()
       expect(Object.keys(image()!.outputs)).toEqual(made)
@@ -4013,7 +4130,7 @@ describe('Session', () => {
       await run()
       const first = shownResult(image()!)?.asset
       vi.advanceTimersByTime(1000)
-      session.runSteps(id, undefined, NOTHING, { until: 'u', again: true })
+      session.runSteps(id, undefined, { how: { until: 'u', again: true } })
       await idle()
       expect(resultsOf(image()?.outputs['u']).map((r) => r.asset)).toEqual([shownResult(image()!)?.asset, first])
       expect(projectCost(session.bus.document)).toEqual([yuan(1)])
@@ -4033,7 +4150,7 @@ describe('Session', () => {
       const underWay = async () => (await session.estimate(id, 'steps', undefined)).cost
       await run()
       expect(await underWay()).toEqual([])
-      session.runSteps(id, undefined, NOTHING, { until: 'u', again: true })
+      session.runSteps(id, undefined, { how: { until: 'u', again: true } })
       expect(await underWay()).toEqual([yuan(0.5)])
       await making.promise
       expect(await underWay()).toEqual([yuan(0.5)])
@@ -4046,7 +4163,7 @@ describe('Session', () => {
       const { session, create, idle, id, run } = await edited([step('a')])
       const fed = create(params({ count: 1 }))
       session.execute({ command: 'edge.connect', args: { from: { node: id, port: 'image' }, to: { node: fed, port: 'init' } } }, undefined)
-      session.runs.start([fed])
+      session.generate([fed])
       await idle()
       expect(freshness(session.bus.document, fed)).toBe('fresh')
       await run()
@@ -4139,7 +4256,7 @@ describe('Session', () => {
       const press = { command: 'image.putStep', args: { id, after: null, step: step('t', PAID) } }
       session.execute({ ...press, args: { ...press.args, step: { ...step('t', PAID), on: false } } }, undefined)
       session.execute(press, undefined)
-      session.runSteps(id, { actor: 'user' }, NOTHING, { until: 't' })
+      session.runSteps(id, { actor: 'user' }, { how: { until: 't' } })
       await idle()
       expect([image()?.steps[0]?.draft, image()?.outputs['t'] !== undefined]).toEqual(['owner', true])
       session.execute(press, undefined)
@@ -4389,7 +4506,7 @@ describe('Session', () => {
         },
       }
       const { session, id, idle, image } = await edited([step('t', FREE)], {}, waiting)
-      session.runSteps(id, undefined, NOTHING, { free: true })
+      session.runSteps(id, undefined, { how: { free: true } })
       await idle()
       expect(image()?.outputs).toEqual({})
     })
@@ -4496,7 +4613,7 @@ describe('Session', () => {
     it('names on a failed run the step it was asked to go up to, or once that is removed, the one it stopped on', async () => {
       const [stops, pressed, after] = [step('a', BLOCKED), step('b'), step('c')]
       const { session, id, idle } = await edited([stops, pressed, after])
-      session.runSteps(id, undefined, NOTHING, { until: 'b' })
+      session.runSteps(id, undefined, { how: { until: 'b' } })
       await idle()
       const asked = session.runs.states()
       expect(session.execute({ command: 'image.setSteps', args: { id, steps: [stops, after] } }, undefined)).toMatchObject({ ok: true })
@@ -5451,7 +5568,7 @@ describe('Session.renameModels', () => {
     }
     const { session, create, idle } = await open(APP_NODE_TYPES, using)
     const id = create(params({ model: OLD, count: 1 }))
-    session.runs.start([id])
+    session.generate([id])
     await running
     ids.set(`model ${OLD}`, SDXL)
     session.renameModels()
@@ -5650,7 +5767,7 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     const id = create({ ...params({ count: 1, model: 'm', tier: '', ...own }), shotId: 's1' })
     const at = () => readImage(session.bus.document.nodes[id])!
     const run = async () => {
-      session.runs.start([id])
+      session.generate([id])
       await idle()
       return sent.at(-1)
     }

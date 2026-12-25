@@ -8,11 +8,9 @@ import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { OWNER } from './auth'
 import { Backends, type BackendCalls, type Call } from './backend'
-import { codec } from './codec'
 import { Components } from './components'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
-import { EditSteps } from './editSteps'
 import { Logs } from './logs'
 import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
@@ -247,16 +245,6 @@ async function start(
     ),
     queue: new Downloads(join(data, 'downloads.json'), { changed: () => {}, finished: async () => {}, error: () => {} }, net),
     contributions,
-    steps: new EditSteps({
-      contributions,
-      invoke: () => Promise.reject(new Error('not used')),
-      backends,
-      codec,
-      assetPath: async () => null,
-      requests,
-      spend: { run: () => Promise.reject(new Error('not used')) },
-      failure: (error) => error,
-    }),
     processes: new ProcessSupervisor({
       log: (source, level, message) => logs.add(source, level, message),
       net,
@@ -273,15 +261,6 @@ async function start(
     },
     network: net,
     net: () => DEFAULT_NET,
-    ask: async () => ({ action: 'unavailable' }),
-    spend: { run: () => Promise.reject(new Error('not used')) },
-    execute: () => {
-      throw new Error('no plugin here edits a document')
-    },
-    read: () => {
-      throw new Error('no plugin here reads the document')
-    },
-    agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),
     silent: () => {},

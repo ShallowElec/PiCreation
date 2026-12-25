@@ -4,7 +4,7 @@
  * is relative, so it resolves against the page's base: the kernel's routes are under it, at `/` on a desktop and at
  * `/p/<project>/` on a server.
  */
-import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
+import { CALLS, CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
 import { UPLOAD_PART, type SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
 import { isReloading } from './reload'
@@ -98,36 +98,20 @@ async function send(name: string, body: string): Promise<unknown> {
  * nothing yet is pressed more than once. Not an earlier one, or a value changed and changed back would stay changed.
  */
 const waiting = new Map<string, { body: string; answer: Promise<unknown> }>()
-/** The calls that take another back: each is a step of its own, and what is asked again after one is no repetition. */
-const TAKES_BACK = new Set(['undo', 'redo', 'undoCancelSoonDownload'])
-/**
- * The calls that can spend, by what the person asks for with them. None waits for the kernel: it would go ahead with what
- * others set meanwhile, which nobody here has seen.
- */
-const SPENDS = new Map([
-  ['run', '生成'],
-  ['applyFix', '生成'],
-  ['continueRuns', '生成'],
-  ['colabGenerate', '生成'],
-  ['runSteps', '运行'],
-  ['runPluginCommand', '运行'],
-  ['agentPrompt', '发送'],
-  ['answerAsk', '发送'],
-  ['selectObject', '选择'],
-])
 
-const call =
-  (name: string) =>
-  async (...args: unknown[]): Promise<unknown> => {
+const call = (name: keyof typeof CALLS) => {
+  const def = CALLS[name]
+  return async (...args: unknown[]): Promise<unknown> => {
     refuseStill()
-    const then = SPENDS.get(name)
-    if (then && (gone || state === 'offline')) throw new KernelError('unavailable', `未连接，未${then}`)
+    // Spending must not go ahead with settings changed while the page could not see them.
+    if (def.offline === 'reject' && (gone || state === 'offline')) throw new KernelError('unavailable', `未连接，未${def.spending}`)
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
     const body = JSON.stringify(args)
     // Joined to the kernel again, the page asks for its session ahead of all that waits (`connected`).
-    if (!gone || (name === 'session' && state === 'online')) return send(name, body)
-    if (TAKES_BACK.has(name)) {
+    if (!gone || (def.offline === 'refresh' && state === 'online')) return send(name, body)
+    if (def.offline === 'each') {
+      // What is asked again after an undo is no repetition.
       waiting.clear()
       return there().then(() => send(name, body))
     }
@@ -143,6 +127,7 @@ const call =
     waiting.set(name, asked)
     return asked.answer
   }
+}
 
 const listeners = new Map<Channel, Set<(payload: never) => void>>()
 

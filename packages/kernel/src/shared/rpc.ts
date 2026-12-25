@@ -61,15 +61,38 @@ export interface CallContext {
 
 type Schemas = readonly z.ZodType[]
 
+/** A page action that may start or approve a charge, in the words of the refusal when offline. */
+type Spending = '生成' | '运行' | '发送' | '选择'
+type WorkerAccess = 'machine' | 'owner' | 'requester'
+type ServerBlock = 'machines' | 'materials' | 'runtimes'
+type Forward = 'personal' | 'credential' | 'folder' | { readonly backend: number }
+
 export interface CallDef<A extends Schemas = Schemas, R = unknown> {
   /** What the caller's token must allow; required, so no call is left open by forgetting it. */
   readonly scope: Needs
+  /** Only unsent calls can wait. Join identical requests, keep each in order, refresh before releasing the wait, or refuse. */
+  readonly offline: 'join' | 'each' | 'refresh' | 'reject'
+  readonly spending?: Spending
+  /** Absent for project-only calls. Owner-only and requester calls have extra checks in workerDispatch. */
+  readonly worker?: WorkerAccess
+  /** How to decide whether an owner's machine call belongs on the worker. By default it does. */
+  readonly forward?: Forward
+  /** Why a server project cannot handle this call itself, after any authorized forwarding. */
+  readonly serverBlock?: ServerBlock
   readonly args: z.ZodTuple<A, null>
   /** Never set: it carries the result's type. */
   readonly result?: R
 }
 
 export type CallTable = Record<string, CallDef>
+
+/** Only explicit opt-ins contribute handlers on a worker or refusals on a server. */
+export type WorkerCalls<T extends CallTable> = {
+  [K in keyof T as T[K] extends { worker: WorkerAccess } ? K : never]: T[K]
+}
+export type BlockedCalls<T extends CallTable, B extends ServerBlock> = {
+  [K in keyof T as T[K] extends { serverBlock: B } ? K : never]: T[K]
+}
 
 /** The arguments as a caller passes them, and as a handler gets them once checked (with defaults filled in). */
 export type ArgsIn<D extends CallDef> = z.input<D['args']>
@@ -87,14 +110,23 @@ export type Handlers<T extends CallTable> = {
   [K in keyof T]: (...args: [...ArgsOut<T[K]>, ctx: CallContext]) => Promise<ResultOf<T[K]>> | ResultOf<T[K]>
 }
 
-/**
- * `call('own', z.string(), absolutePath('项目文件夹')).returns<void>()`: a call that needs the scope `own`, takes
- * two arguments and answers nothing.
- */
-export function call<const A extends Schemas>(scope: Needs, ...args: A): { returns<R = void>(): CallDef<A, R> } {
+/** A spending action cannot opt into waiting, and only a worker call can specify how the owner reaches it. */
+type CallOptions = { scope: Needs; serverBlock?: ServerBlock } & (
+  { spending: Spending; offline?: never } | { spending?: never; offline?: 'each' | 'refresh' }
+) &
+  ({ worker: WorkerAccess; forward?: Forward } | { worker?: never; forward?: never })
+
+type Declaration<A extends Schemas, P = unknown> = { returns<R = void>(): CallDef<A, R> & P }
+
+/** A scope alone declares an ordinary project call. Keep literal policies in the type so handler tables follow them. */
+export function call<const A extends Schemas>(scope: Needs, ...args: A): Declaration<A>
+export function call<const P extends CallOptions, const A extends Schemas>(options: P, ...args: A): Declaration<A, P>
+export function call<const A extends Schemas>(access: Needs | CallOptions, ...args: A): Declaration<A> {
+  const options: CallOptions = typeof access === 'object' && 'scope' in access ? access : { scope: access }
   // z.tuple's overloads want a non-empty literal tuple or []; any list of schemas makes the same tuple.
   const schema = z.tuple(args as unknown as [z.ZodType]) as unknown as z.ZodTuple<A, null>
-  return { returns: () => ({ scope, args: schema }) }
+  const offline = options.spending ? 'reject' : (options.offline ?? 'join')
+  return { returns: () => ({ ...options, offline, args: schema }) }
 }
 
 /** The arguments `def` takes, checked; refuses wrong ones and extra ones, naming the argument by its index. */

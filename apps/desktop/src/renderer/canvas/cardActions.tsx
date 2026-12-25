@@ -12,7 +12,6 @@ import { readFilm } from '@picreation/kernel/shared/film'
 import {
   canStartFromPicture,
   freshness,
-  kindOf,
   olderMade,
   placeOf,
   readImage,
@@ -20,6 +19,7 @@ import {
   stepChain,
   type Recipe,
 } from '@picreation/kernel/shared/image'
+import { kindOf, mediaOf } from '@picreation/kernel/shared/media'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
 import { staleSteps, stepsToRun } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
@@ -368,8 +368,7 @@ export function cardActions(
             label: entity.name,
             hint: kindName[entity.kind],
             ...(has && { disabled: `已是「${entity.name}」的主图` }),
-            run: () =>
-              void givePicture(store, entity, { asset: shown.asset, kind: 'image', name: p!.name, nodeId: first! }).catch(act.failed),
+            run: () => void givePicture(store, entity, mediaOf(p!.name, shown, first)).catch(act.failed),
           }
         }),
         run: () => undefined,

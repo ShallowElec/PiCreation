@@ -2,7 +2,7 @@ import type { KernelParts } from '../parts'
 import type { viewCalls } from '../shared/calls/view'
 import { KernelError, type Handlers } from '../shared/rpc'
 
-export function viewRoutes({ views }: KernelParts): Handlers<typeof viewCalls> {
+export function viewRoutes({ views }: Pick<KernelParts, 'views'>): Handlers<typeof viewCalls> {
   return {
     reportView: (view, ctx) => {
       // A view kept for no page could never be forgotten nor told apart from another's.

@@ -7,7 +7,8 @@
  * find step back on the canvas (NodesLayer).
  */
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage, stillOf } from '@picreation/kernel/shared/image'
+import { readImage } from '@picreation/kernel/shared/image'
+import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { readNote, readWords } from '@picreation/kernel/shared/text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { TILES } from '../canvas/AddPanel'

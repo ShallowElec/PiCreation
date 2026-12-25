@@ -22,7 +22,6 @@ import {
   inputEdges,
   inputIssue,
   inputSlot,
-  kindOf,
   modelBlocker,
   modelInputs,
   money,
@@ -35,7 +34,6 @@ import {
   runnableModels,
   runSockets,
   shownResult,
-  stillOf,
   takes,
   unfitWords,
   wordsTaken,
@@ -47,6 +45,7 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { readiness } from '@picreation/kernel/shared/readiness'

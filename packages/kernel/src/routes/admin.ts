@@ -8,7 +8,7 @@ import type { Handlers } from '../shared/rpc'
  * `KernelOptions.mcpLaunch`.
  */
 export function adminRoutes(
-  { principals, projects, remote, lanShare }: KernelParts,
+  { principals, projects, remote, lanShare }: Pick<KernelParts, 'principals' | 'projects' | 'remote' | 'lanShare'>,
   saved: () => Promise<void>,
   work: () => Promise<Work>,
   mcpLaunch?: () => McpLaunch,

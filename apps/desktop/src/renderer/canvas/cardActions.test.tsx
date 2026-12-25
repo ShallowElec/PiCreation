@@ -661,7 +661,8 @@ it('设为参考 gives the picture to the person picked under it, and greys one 
   await toolbar.click('林夏角色')
   await vi.waitFor(() => expect(given).toHaveBeenCalled())
   const { put } = (given.mock.lastCall![0] as { args: { put: { params: Entity }[] } }).args
-  expect(put[0]?.params.revisions[0]?.references).toEqual([{ asset: shown, kind: 'image', name: '灯塔', nodeId: 'p' }])
+  const references = put[0]?.params.revisions[0]?.references
+  expect(references).toEqual([{ asset: shown, kind: 'image', name: '灯塔', nodeId: 'p', width: 4, height: 3 }])
   store.set({ doc: { nodes: { ...nodes, ...linOf(shown) }, edges } })
   const menu = await menuOf(store, ['p'])
   expect(entry(menu, '设为设定图')?.choices).toEqual([expect.objectContaining({ label: '林夏', disabled: '已是「林夏」的主图' })])

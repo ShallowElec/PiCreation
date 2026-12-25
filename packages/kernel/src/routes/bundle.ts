@@ -18,6 +18,11 @@ import type { PreparedDownloads } from './delivery'
 /** What `exportProject` answers: where on the kernel's machine the file is, or where it is downloaded from. */
 type Exported = { path?: string; download?: string }
 
+type UnpackParts = Pick<
+  KernelParts,
+  'workspace' | 'persons' | 'projects' | 'unfinished' | 'leave' | 'openProject' | 'backends' | 'plugins' | 'library' | 'gateway' | 'logs'
+>
+
 /** Where uploads to `POST /projects/import` wait to be imported. */
 const uploadsOf = (dataDir: string): string => join(dataDir, 'uploads')
 
@@ -28,22 +33,7 @@ const uploadsOf = (dataDir: string): string => join(dataDir, 'uploads')
  * the project is shared with may not write to, and whose projects the new one would be listed and charged as.
  */
 export async function unpackProject(
-  {
-    workspace,
-    persons,
-    projects,
-    unfinished,
-    leave,
-    openProject,
-    backends,
-    plugins,
-    library,
-    gateway,
-    logs,
-  }: Pick<
-    KernelParts,
-    'workspace' | 'persons' | 'projects' | 'unfinished' | 'leave' | 'openProject' | 'backends' | 'plugins' | 'library' | 'gateway' | 'logs'
-  >,
+  { workspace, persons, projects, unfinished, leave, openProject, backends, plugins, library, gateway, logs }: UnpackParts,
   archive: string,
   by: CallContext,
 ): Promise<ImportReport> {
@@ -79,7 +69,10 @@ export async function unpackProject(
   }
 }
 
-export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof bundleCalls> {
+export function bundleRoutes(
+  parts: UnpackParts & Pick<KernelParts, 'version' | 'dataDir' | 'current' | 'contributions' | 'steps'>,
+  prepared: PreparedDownloads,
+): Handlers<typeof bundleCalls> {
   const { version, dataDir, current, projects, unfinished, backends, library, contributions, steps, logs } = parts
 
   /** The project in `dir`, and its document as its file has it: a bundle is read from the file. */
@@ -166,6 +159,6 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
 }
 
 /** Keeps a bundle for `importProject`, answering its upload id. Not a call: the bundle arrives as the body of `POST /projects/import`. */
-export function uploadProject({ dataDir }: KernelParts): (body: AsyncIterable<Uint8Array>) => Promise<string> {
+export function uploadProject({ dataDir }: Pick<KernelParts, 'dataDir'>): (body: AsyncIterable<Uint8Array>) => Promise<string> {
   return (body) => receiveUpload(uploadsOf(dataDir), body)
 }

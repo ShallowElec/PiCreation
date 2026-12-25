@@ -16,7 +16,7 @@ import { useProxy } from './download'
 import { GatewayLink, type WorkerAsk, type WorkerLink } from './gatewayLink'
 import { WorkerAdmin } from './gateway/workerAdmin'
 import { serve, type Server } from './http'
-import { createKernel, type Kernel } from './kernel'
+import { createKernel, type Kernel, type WorkerKernel } from './kernel'
 import { WorkerClient } from './machines/client'
 import { extract } from './extract'
 import { FORMAT } from './formats'
@@ -107,7 +107,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const TOKEN = 'client-token'
 let dir: string
-let worker: Kernel
+let worker: WorkerKernel
 let server: Server
 let base: string
 /** What the fake backend is asked to draw. */
@@ -204,6 +204,20 @@ it('starts, answers its client and keeps its files without loading sharp', async
   expect(sharp.loaded).toBe(false)
 })
 
+it('starts and serves jobs despite a damaged record of the models carried by projects', async () => {
+  const dataDir = join(dir, 'damaged-project-record')
+  await mkdir(dataDir)
+  const record = join(dataDir, 'carried.json')
+  await writeFile(record, '{')
+  const running = await createKernel({ dataDir, worker: true, noHalt: true, version: '1.2.3', fakeBackend: true })
+  try {
+    expect(await running.dispatch('jobsList', [], {})).toMatchObject({ jobs: [] })
+  } finally {
+    await running.close()
+  }
+  expect(await readFile(record, 'utf8')).toBe('{')
+})
+
 it.each([
   ['project', 'newProject'],
   ['document', 'session'],
@@ -214,6 +228,9 @@ it.each([
   ['sites', 'siteRules'],
   ['ask', 'answerAsk'],
   ['runtimes fix of a project picture', 'applyFix'],
+  ['plugin command on a project', 'runPluginCommand'],
+  ['project setup', 'openSampleBoard'],
+  ['prototype property', 'constructor'],
 ])('answers a %s call as no call at all', async (_, name) => {
   await expect(worker.dispatch(name, [], {})).rejects.toMatchObject({ code: 'not-found' })
 })
@@ -704,7 +721,7 @@ async function pathsWorker(
   failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
   flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly'> = { id: `workflow:${data}/flows/a.json` },
   state: { ready: boolean; busy?: string } = { ready: true },
-): Promise<{ kernel: Kernel; flow: string }> {
+): Promise<{ kernel: WorkerKernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
   await mkdir(join(plugins, 'paths'), { recursive: true })
   const manifest = {
@@ -823,7 +840,9 @@ it('renames on open a server recipe naming a workflow by the id the worker liste
   }
 })
 
-it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Principal }, at: string, token: string) => Promise<unknown>]>([
+it.each<
+  [string, (kernel: WorkerKernel, request: JobRequest, client: { principal?: Principal }, at: string, token: string) => Promise<unknown>]
+>([
   [
     'a job’s failure',
     async (kernel, request, client, at, token) => {
@@ -1887,6 +1906,15 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
       ['openMaterials', []],
     ] as const)
       await expect(kernel.dispatch(name, args, {})).rejects.toMatchObject({ code: 'unavailable' })
+    // The server still checks scopes and argument schemas before saying who manages a runtime.
+    await expect(kernel.dispatch('envInstall', ['plugin', 'torch'], { principal: MEMBER_PAGE })).rejects.toMatchObject({
+      code: 'forbidden',
+    })
+    await expect(kernel.dispatch('envInstall', [], {})).rejects.toMatchObject({ code: 'invalid' })
+    await expect(kernel.dispatch('envInstall', ['plugin', 'torch'], {})).rejects.toMatchObject({
+      code: 'unavailable',
+      message: '服务器的运行环境由所有者管理',
+    })
     expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
     expect((await kernel.session()).components).toEqual([])
     for (const name of ['machines.json', 'materials'])

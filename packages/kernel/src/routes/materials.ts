@@ -4,7 +4,7 @@ import type { materialsCalls } from '../shared/calls/materials'
 import type { Handlers } from '../shared/rpc'
 
 /** The calls on 素材库, which its class answers; the paths in them are held to what the caller may read. */
-export function materialsRoutes({ materials }: KernelParts): Handlers<typeof materialsCalls> {
+export function materialsRoutes({ materials }: Pick<KernelParts, 'materials'>): Handlers<typeof materialsCalls> {
   return {
     openMaterials: () => materials.refresh(),
     queryMaterials: (query) => materials.search(query),

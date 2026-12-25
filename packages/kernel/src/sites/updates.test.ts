@@ -70,7 +70,7 @@ let latest: ModelsState | undefined
 const asked: string[] = []
 /** Whether the site answers its newest versions with a server error. */
 let failing = false
-let options: KernelOptions
+let options: Extract<KernelOptions, { projectsDir: string }>
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-site-updates-'))

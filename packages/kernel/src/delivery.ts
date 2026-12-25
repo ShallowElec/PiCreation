@@ -19,32 +19,24 @@ import {
   day,
   extensionOf,
   fileName,
-  stateIn,
+  resolvePick,
   type ExportOptions,
   type ExportResult,
   type PicturePick,
+  type ResolvedPick,
   type SheetOptions,
 } from './shared/delivery'
 import { fileSays, labelFile } from './label/file'
 import { cornerMark, letters, MARK_HEIGHT } from './label/mark'
 import { loadSharp } from './loadSharp'
-import {
-  ASSET_TYPES,
-  currentResult,
-  kindOf,
-  readImage,
-  shownResult,
-  stepChain,
-  type ImageParams,
-  type Provenance,
-  type Recipe,
-  type Result,
-} from './shared/image'
 import { exportedMade, exportedStep, type StepFields } from './shared/exported'
+import { readImage, type GenerationRecord, type ImageParams, type Provenance, type Recipe } from './shared/image'
+import { kindOf } from './shared/media'
+import { assetType } from './shared/mediaId'
 import { pathFree } from './shared/models'
 import { shownSettings } from './shared/recipe'
 import { KernelError } from './shared/rpc'
-import { callOf, type Step, type StepCallRecord, type StepResult } from './shared/steps'
+import { callOf, type StepCallRecord } from './shared/steps'
 import { ZipWriter } from './zip'
 
 /** One picture to write, resolved from the document. */
@@ -74,9 +66,6 @@ export interface Picture {
   label?: string
 }
 
-/** How a result was made, as the document keeps it. */
-export type MadeRecord = NonNullable<Result['made']>
-
 /** What making the files takes besides the options. */
 export interface Making {
   /** Writes a picture's recipe into its encoded file, as `ImageFormats.embed` does. */
@@ -102,30 +91,29 @@ export async function resolvePictures(
   modelName: (recipe: Recipe) => string,
   fields: StepFields,
   labelOf: (asset: string) => Promise<string | undefined>,
-  describe?: (made: MadeRecord, node: string) => Promise<RequestDescription | null>,
+  describe?: (made: GenerationRecord, node: string) => Promise<RequestDescription | null>,
 ): Promise<Picture[]> {
   const found: Picture[] = []
   for (const pick of picks) {
     const p = readImage(doc.nodes[pick.node])
-    const state = p && pick.state && stateIn(p, pick.state)
-    if (pick.state && !state) throw new KernelError('refused', '要导出的图片已删除，请重新选择')
-    if (!p) continue
-    const shows = pick.result === undefined || pick.result === p.current
-    const result = state ? state.from : shows ? currentResult(p) : p.results[pick.result ?? 0]
-    const file = state ? state.file : shows ? shownResult(p) : result
-    const path = file && assetPath(file.asset)
-    if (!file || !path) continue
+    const resolved = p && resolvePick(p, pick)
+    if (!p || !resolved) {
+      if (pick.state) throw new KernelError('refused', '要导出的图片已删除，请重新选择')
+      continue
+    }
+    const { file, from } = resolved
+    const path = assetPath(file.asset)
+    if (!path) continue
     const there = await stat(path).then(
       () => true,
       () => false,
     )
     if (!there) throw new Error(`「${p.name}」的图片文件不在项目文件夹里`)
-    const recipe = result?.made?.recipe ?? p.recipe
-    const poster = 'poster' in file && file.poster ? assetPath(file.poster) : null
-    // A candidate went through none of the steps.
-    const edits = state ? state.through.map(({ step, made }) => madeCall(step, made, p, fields)) : shows ? shownEdits(p, fields) : []
+    const { made } = from
+    const recipe = made?.recipe ?? p.recipe
+    const poster = file.poster ? assetPath(file.poster) : null
+    const edits = editsOf(resolved, p, fields)
     const kind = kindOf(file)
-    const made = result?.made
     const described = describe && made && kind === 'image' ? await describe(made, pick.node) : null
     const label = await labelOf(file.asset)
     found.push({
@@ -134,11 +122,11 @@ export async function resolvePictures(
       asset: file.asset,
       path,
       ...(poster ? { poster } : {}),
-      ...('duration' in file && file.duration ? { duration: file.duration } : {}),
+      ...(file.duration ? { duration: file.duration } : {}),
       width: file.width,
       height: file.height,
-      ...exportedMade(recipe, result?.made?.provenance, p),
-      ...(result?.made ? { seed: result.made.seed } : {}),
+      ...exportedMade(recipe, made?.provenance, p),
+      ...(made ? { seed: made.seed } : {}),
       // A model nothing names but its id goes by that, which may hold a path.
       ...(recipe ? { modelName: pathFree('model', modelName(recipe), p) } : {}),
       edits,
@@ -209,13 +197,9 @@ const metaOf = (p: Pick<Picture, 'name' | 'recipe' | 'seed' | 'modelName' | 'edi
   ...(p.request ? { request: p.request } : {}),
 })
 
-/** The call step `step` of picture `p` made `made` with, without the files its settings name and with no path. */
-const madeCall = (step: Step, { made }: StepResult, p: ImageParams, fields: StepFields): StepCallRecord =>
-  callOf(exportedStep({ ...step, ...made.step }, fields, p))
-
-/** The edit steps what picture `p` shows went through: those that are on with a result in use, each as it made that one. */
-const shownEdits = (p: ImageParams, fields: StepFields): StepCallRecord[] =>
-  stepChain(p).flatMap(({ step, used }) => (step.on && used ? [madeCall(step, used, p, fields)] : []))
+/** The settings each step ran with, not its settings now, without project files or paths. */
+const editsOf = (pick: ResolvedPick | undefined, p: ImageParams, fields: StepFields): StepCallRecord[] =>
+  pick?.through.map(({ step, made: result }) => callOf(exportedStep({ ...step, ...result.made.step }, fields, p))) ?? []
 
 /**
  * What an export of what each picture among `ids` shows writes into its file (`metaOf`), with the settings a copy of
@@ -228,14 +212,14 @@ export function settingsMetas(
   modelName: (recipe: Recipe) => string,
   fields: StepFields,
 ): ExportMeta[] {
-  return shownSettings(doc, ids).map(({ p, recipe, seed, provenance }) =>
+  return shownSettings(doc, ids).map(({ id, p, recipe, seed, provenance }) =>
     metaOf({
       name: p.name,
       ...exportedMade(recipe, provenance, p),
       ...(seed === undefined ? {} : { seed }),
       // A model nothing names but its id goes by that, which may hold a path.
       modelName: pathFree('model', modelName(recipe), p),
-      edits: shownEdits(p, fields),
+      edits: editsOf(resolvePick(p, { node: id }), p, fields),
     }),
   )
 }
@@ -336,8 +320,7 @@ export function exportFile(
   date = new Date(),
 ): { name: string; type: string; bytes(): Promise<Uint8Array> } {
   const name = named([p], o, date)[0]![1]
-  // A video's or sound's asset id ends in one of the types an asset may have (ASSET_ID).
-  const type = p.kind === 'image' ? `image/${o.format}` : ASSET_TYPES[extname(p.asset) as keyof typeof ASSET_TYPES]
+  const type = p.kind === 'image' ? `image/${o.format}` : assetType(p.asset)
   return { name, type, bytes: () => encode(p, o, by) }
 }
 

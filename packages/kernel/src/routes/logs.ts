@@ -2,7 +2,7 @@ import type { KernelParts } from '../parts'
 import type { logsCalls } from '../shared/calls/logs'
 import { KernelError, type Handlers } from '../shared/rpc'
 
-export function logsRoutes({ logs, plugins }: KernelParts): Handlers<typeof logsCalls> {
+export function logsRoutes({ logs, plugins }: Pick<KernelParts, 'logs' | 'plugins'>): Handlers<typeof logsCalls> {
   return {
     logs: () => logs.state(),
     markLogsSeen: () => logs.markSeen(),

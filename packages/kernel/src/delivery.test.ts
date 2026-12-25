@@ -16,18 +16,8 @@ import { whiteOf } from './label/testing'
 import { aiLabel, APP, labelledPicture } from './shared/aiLabel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions, type SheetOptions } from './shared/delivery'
-import {
-  defaultRecipe,
-  fitChange,
-  fitRecipe,
-  IMAGE,
-  inputEdges,
-  PROMPT,
-  readImage,
-  type ImageParams,
-  type Recipe,
-  type Result,
-} from './shared/image'
+import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
+import type { MediaAsset } from './shared/media'
 import { TEXT, TEXT_OUT } from './shared/text'
 import { readiness } from './shared/readiness'
 import { importRecipes, recipeFile } from './shared/recipe'
@@ -123,7 +113,7 @@ async function picture(name: string, made: Recipe | null, width = 64, height = 4
 }
 
 /** Adds a card that shows `file`, made from a recipe or, without one or not `ran`, imported; returns its id. */
-async function card(name: string, made: Recipe | null, file: Result, at = { x: 0, y: 0 }, ran = true): Promise<string> {
+async function card(name: string, made: Recipe | null, file: MediaAsset, at = { x: 0, y: 0 }, ran = true): Promise<string> {
   const params: ImageParams = {
     name,
     recipe: made,
@@ -353,6 +343,29 @@ describe('exporting pictures', () => {
       const file = await sharp(join(out, (await readdir(out))[0] ?? '')).metadata()
       const says = JSON.parse(file.comments?.find((c) => c.keyword === 'picreation')?.text ?? '{}') as { edits?: { settings: object }[] }
       expect([file.width, (says.edits ?? []).map((edit) => edit.settings)]).toEqual([width, went])
+    })
+
+    it('keeps an earlier edit and its recipe apart from a new result with the same file', async () => {
+      const { node } = await edited()
+      const p = readImage((await kernel.session()).document.nodes[node])!
+      const { asset, width, height } = p.outputs['s1']!
+      const made = { recipe: recipe('雪中灯塔', 22), inputs: [], seed: 22 }
+      const results = [...p.results, { asset, width, height, made }]
+      await kernel.execute({ command: 'node.setParams', args: { id: node, params: { results } } })
+      await kernel.execute({ command: 'image.setCurrent', args: { id: node, index: 1 } })
+      const pictures = [{ node }, { node, result: 0 }, { node, state: { step: 's1', asset } }]
+      const out = await folder()
+      await kernel.exportPictures(options([], { pictures, metadata: true, naming: '{n}' }), out, 'job')
+      const read = async (name: string) => {
+        const { width, comments } = await sharp(join(out, name)).metadata()
+        const meta: unknown = JSON.parse(comments?.find((c) => c.keyword === 'picreation')?.text ?? '{}')
+        return { width, meta }
+      }
+      expect(await Promise.all(['01.png', '02.png', '03.png'].map(read))).toMatchObject([
+        { width: 16, meta: { recipe: { prompt: '雪中灯塔' }, seed: 22, edits: [] } },
+        { width: 64, meta: { recipe: { prompt: '雾中灯塔' }, seed: 11, edits: [] } },
+        { width: 16, meta: { recipe: { prompt: '雾中灯塔' }, seed: 11, edits: settings.map((settings) => ({ settings })) } },
+      ])
     })
 
     it('refuses one that is gone, and writes no other in its place', async () => {

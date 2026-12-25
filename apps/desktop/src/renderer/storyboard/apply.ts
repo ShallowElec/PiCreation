@@ -1,7 +1,8 @@
 /** Turns an approved text shot list into ordinary, unrun canvas cards. */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import { IMAGE, OUT, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { IMAGE, OUT, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { kindOf } from '@picreation/kernel/shared/media'
 import { CARD_CHROME, CAST_ROW, CONTROL_ROW, NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { shotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'

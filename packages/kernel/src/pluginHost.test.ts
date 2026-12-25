@@ -11,7 +11,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
 import { oomKills } from './oomKills'
 import type { HostedPlugin } from './plugin-host/protocol'
-import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
+import { pluginApi, PluginApiError, type Payer, type PluginApiOptions, type ProjectPluginApi } from './pluginApi'
 import { ENGINE_GRACE_MS, ENGINE_LIMIT_MS, PluginError, PluginHost, type HostEvents } from './pluginHost'
 import { StartError } from './processes'
 import { STRUCK_REASON } from './shared/api'
@@ -722,7 +722,8 @@ export function activate(context) {
         }),
       warn: (message) => expect.fail(message),
     })
-    const api = pluginApi({ spend: gate } as Partial<PluginApiServices> as PluginApiServices)
+    const projectApi: Partial<ProjectPluginApi> = { spend: gate }
+    const api = pluginApi({ projectApi } as PluginApiOptions)
     const caller = { id: 'test.c', actor: 'plugin:test.c' as const }
     const said: string[] = []
     const on = events({
@@ -749,7 +750,9 @@ export function activate(context) {
   context.commands.register('dub', () => context.ask({ title: '继续？', accept: '继续' }))
 }`
     const ask = async (): Promise<AskAnswer> => ({ action: 'accept', values: {} })
-    const api = pluginApi({ ask, name: () => 'C' } as Partial<PluginApiServices> as PluginApiServices)
+    const projectApi: Partial<ProjectPluginApi> = { ask }
+    const name: PluginApiOptions['name'] = () => 'C'
+    const api = pluginApi({ projectApi, name } as PluginApiOptions)
     const caller = { id: 'test.c', actor: 'plugin:test.c' as const }
     const on = events({ api: (_, method, args, _call, during) => api.call({ ...caller, ...during }, method, args) })
     const host = await start(source, on, { commands: ['dub'] })
@@ -969,13 +972,13 @@ export function activate(context) { context.log(readFileSync(${JSON.stringify(fi
         settings: () => ({ ...DEFAULT_NET, proxy }),
         error: () => {},
       })
-      const services: Partial<PluginApiServices> = {
+      const services: Partial<PluginApiOptions> = {
         dataDir: dir,
         library: { dir: join(dir, 'models'), unreachable: async () => undefined } as unknown as ModelLibrary,
         net,
         tell: (_, topic, payload) => host?.event(topic, payload),
       }
-      const api = pluginApi(services as PluginApiServices)
+      const api = pluginApi(services as PluginApiOptions)
       const caller = { id: 'test.c', actor: 'plugin:test.c' as const }
       return { net, api: (async (_, method, args) => api.call(caller, method, args)) satisfies HostEvents['api'] }
     }

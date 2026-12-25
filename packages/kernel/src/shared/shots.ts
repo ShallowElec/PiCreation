@@ -7,7 +7,6 @@ import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { filmId, readFilm } from './film'
 import {
   inputEdges,
-  kindOf,
   NOTHING_OFFERED,
   readImage,
   setInMotion,
@@ -19,8 +18,8 @@ import {
   type Recipe,
   type Result,
 } from './image'
+import { kindOf, mediaOf } from './media'
 import { cardSettings, shotAt, shotNow } from './shotPlaces'
-import type { Output } from './steps'
 import type { FilmSource } from './timeline'
 
 type Nodes = ProjectDocument['nodes']
@@ -49,28 +48,13 @@ interface Shown {
   source: FilmSource
 }
 
-/** `made`, a result of a card named `name` or what the card's edit steps made of one, as a film plays it. */
-export function mediaOf(name: string, made: Result | Output): FilmSource {
-  const { asset, width, height, duration } = made
-  const poster = 'poster' in made ? made.poster : undefined
-  return {
-    asset,
-    kind: kindOf(made),
-    name,
-    width,
-    height,
-    ...(duration !== undefined && { duration }),
-    ...(poster !== undefined && { poster }),
-  }
-}
-
 function shotCard(node: NodeRecord): ShotCard | null {
   const p = readImage(node)
   if (p?.shotId === undefined) return null
   const shown = shownResult(p)
   // A voice or a sound made for the shot is heard with it, and is no picture of it.
   if ((shown ? kindOf(shown) : p.recipe?.output) === 'audio') return null
-  return { id: node.id, p, ...(shown && { source: { ...mediaOf(p.name, shown), nodeId: node.id } }) }
+  return { id: node.id, p, ...(shown && { source: mediaOf(p.name, shown, node.id) }) }
 }
 
 /** Records never change once stored, so each card is read once, and each document's cards are sorted by shot once. */
@@ -259,7 +243,7 @@ export function shotVersions(doc: ProjectDocument, shot: string): Version[] {
   return cardsOf(doc.nodes, shot).flatMap(({ id, p, source }) =>
     p.results.map((result, i) => {
       const current = i === p.current
-      const plays = current && source ? source : { ...mediaOf(p.name, result), nodeId: id }
+      const plays = current && source ? source : mediaOf(p.name, result, id)
       return { card: id, result, source: plays, current, inUse: current && id === shown }
     }),
   )

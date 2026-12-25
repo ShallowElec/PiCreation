@@ -1,5 +1,6 @@
 /** Files and folders the user chooses or is handed: projects, plugins, recipe files, and pictures for other apps. */
-import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { stillOf } from '@picreation/kernel/shared/media'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
 import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
