@@ -2,7 +2,7 @@
   "name": "@picreation/desktop",
   "productName": "PiCreation",
   "version": "0.1.1",
-  "description": "A local-first AI image workbench: one infinite canvas of pictures that feed each other.",
+  "description": "The agent-native studio for AI images and film: one infinite canvas of pictures that feed each other.",
   "desktopName": "picreation.desktop",
   "private": true,
   "type": "module",
