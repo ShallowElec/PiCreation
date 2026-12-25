@@ -97,7 +97,7 @@ const isKind = (kind: unknown): kind is HandleKind => typeof kind === 'string' &
  * handle. That is what tells union branches apart; a branch it picks that a length or pattern check would turn down is
  * followed all the same.
  */
-export function resolveHandles(schema: Schema, value: unknown, handles: Handles): unknown {
+export function resolveHandles(schema: Schema, value: unknown, handles: Pick<Handles, 'id'>): unknown {
   const found: Found[] = []
   visit(schema, schema, value, ['input'], found)
   // Collected first and set afterwards: two parts of an `allOf` may name the same field, which must resolve once.

@@ -18,7 +18,7 @@ import type { AgentQuestion } from '../shared/question'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { IMAGE, readImage, type Recipe } from '../shared/image'
 import { SpendGate } from '../spend'
-import { Dispatcher, Plans } from './dispatcher'
+import { Dispatcher } from './dispatcher'
 import { editTools } from './edit'
 import { editPicture } from './editPicture'
 import { ToolRegistry } from './registry'
@@ -207,7 +207,6 @@ async function setup(answers: AskAnswer['action'][] = []) {
     registry,
     session: () => session,
     grants: new Grants(),
-    plans: new Plans(),
     spend,
     error: (message) => expect.fail(message),
     newId: unused,

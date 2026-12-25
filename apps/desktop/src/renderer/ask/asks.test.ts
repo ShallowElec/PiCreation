@@ -48,6 +48,18 @@ it.each([
   expect(sent).toHaveBeenCalledExactlyOnceWith('question:1', { l1: yes, l2: yes })
 })
 
+it('shows an agent’s plan by what it says it does, line by line in its order', () => {
+  const line = { id: 'l1', objects: ['灯塔'], facts: ['预计花费 ¥0.25。'], irreversible: true }
+  const lines = [
+    { ...line, nth: 1, title: '生成', why: '换成夜景' },
+    { ...line, id: 'l2', nth: 3, title: '删除图片', facts: [] },
+  ]
+  const shown = agentAsk({ id: 'question:1', at: 1, agent: 'Codex', task: '夜景', summary: '重画灯塔', account: 'local', lines })
+  expect(shown.message).toBe('重画灯塔')
+  const texts = ['1. 生成：换成夜景', '「灯塔」', '预计花费 ¥0.25。', '3. 删除图片', '「灯塔」']
+  expect(shown.details).toEqual(texts.map((text) => ({ type: 'text', text })))
+})
+
 describe('visibleAsks', () => {
   const mine = ask('mine', 3, { client: 'tab' })
   const anyone = ask('anyone', 1)

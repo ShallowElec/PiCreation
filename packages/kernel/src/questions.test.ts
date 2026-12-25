@@ -20,12 +20,14 @@ const none = () => undefined
 const open = () => Questions.open(file, none)
 const PERSON = { account: 'ann', admin: false }
 
+const DIGEST = digestOf('delete_items', { items: ['p'] })
 /** Codex wants to delete 灯塔, which is as `was` says. */
 const wanted = (line: Partial<Wanted['line']> = {}, more: Partial<Wanted> = {}): Wanted => ({
   who: 'external:codex',
   agent: 'Codex',
   account: 'ann',
   joins: false,
+  as: () => line.digest ?? DIGEST,
   ...more,
   line: {
     title: '删除图片',
@@ -33,7 +35,7 @@ const wanted = (line: Partial<Wanted['line']> = {}, more: Partial<Wanted> = {}):
     facts: [],
     irreversible: false,
     call: 'c1',
-    digest: digestOf('delete_items', { items: ['p'] }),
+    digest: DIGEST,
     cards: { p: { name: '灯塔', was: 'a' } },
     terms: ['purge'],
     modes: ['auto'],

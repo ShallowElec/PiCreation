@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { callUnderWay } from '../activity'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -13,13 +14,14 @@ import { decided, questionsIn } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
-import type { AskAnswer, AskRequest, AskValues } from '../shared/ask'
+import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentMode } from '../shared/agentMode'
 import type { AgentQuestion } from '../shared/question'
 import { IMAGE, type ImageParams, type Recipe } from '../shared/image'
 import { SpendGate } from '../spend'
-import { Dispatcher, Plans } from './dispatcher'
-import { ToolRegistry } from './registry'
+import { Dispatcher } from './dispatcher'
+import { handle } from './handles'
+import { ToolRegistry, type PlanLine, type ToolContext, type ToolResult } from './registry'
 import { registerRunTools } from './run'
 import { LOCAL_LANE } from '../runs'
 
@@ -128,6 +130,18 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+/** Puts a picture of `model`, with ×4 of four, on the canvas for the person, or for the agent whose call `ctx` is. */
+function place(model: string, ctx?: ToolContext): string {
+  const [name, count] = model.split('×') as [string, string | undefined]
+  const args = { type: IMAGE, position: { x: 0, y: 0 }, params: picture(name, Number(count ?? 1)) }
+  const command = { command: 'node.create', args }
+  const outcome = ctx ? session.bus.execute({ ...command, actor: ctx.actor }) : session.execute(command, undefined)
+  if (!outcome.ok) throw new Error(outcome.message)
+  return (outcome.result as { id: string }).id
+}
+
+const generate = (item: string): PlanLine => ({ tool: 'generate', args: { items: [item] } })
+
 /**
  * The run tools over a session with a picture of each of `models`, which the model knows as p1, p2… The person answers
  * questions as `answers` say, one each, in order; a yes takes each field's default unless `values` say otherwise.
@@ -136,7 +150,6 @@ async function setup(
   models: string[],
   o: {
     budget?: Cost
-    answers?: (AskAnswer['action'] | AskValues)[]
     account?: string
     /** The platform every model runs on, by name; none for this machine. */
     platform?: string
@@ -145,49 +158,37 @@ async function setup(
   } = {},
 ) {
   let ids = 0
-  session = new Session(
-    await Project.open(dir, 'p', '0.1.0'),
-    backends,
-    {
-      update: () => undefined,
-      runs: () => undefined,
-      llmSpent: () => undefined,
-      spent: () => undefined,
-      save: () => undefined,
-      openRequests: () => undefined,
-      error: (e) => expect.fail(String(e)),
-    },
-    () => `id${++ids}`,
-    await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
-    new Grants(),
-    new NodeTypes([]),
-    await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
-    false,
-    undefined,
-    undefined,
-    undefined,
-    await questionsIn(dir),
-  )
-  const nodes = models.map((model, i) => {
-    const [name, count] = model.split('×') as [string, string | undefined]
-    const outcome = session.execute(
+  const grants = new Grants()
+  const opened = async () =>
+    new Session(
+      await Project.open(dir, 'p', '0.1.0'),
+      backends,
       {
-        command: 'node.create',
-        args: { type: IMAGE, position: { x: 300 * i, y: 0 }, params: picture(name, Number(count ?? 1)) },
+        update: () => undefined,
+        runs: () => undefined,
+        llmSpent: () => undefined,
+        spent: () => undefined,
+        save: () => undefined,
+        openRequests: () => undefined,
+        error: (e) => expect.fail(String(e)),
       },
+      () => `id${++ids}`,
+      await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
+      grants,
+      new NodeTypes([]),
+      await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+      false,
       undefined,
+      undefined,
+      undefined,
+      await questionsIn(dir),
     )
-    if (!outcome.ok) throw new Error(outcome.message)
-    return (outcome.result as { id: string }).id
-  })
+  session = await opened()
+  const nodes = models.map((model) => place(model))
   const asked: AskRequest[] = []
-  const answers = [...(o.answers ?? [])]
   const ask = async (request: AskRequest): Promise<AskAnswer> => {
     asked.push(request)
-    const answer = answers.shift() ?? 'decline'
-    if (typeof answer === 'string' && answer !== 'accept') return { action: answer }
-    const defaults = Object.entries(request.fields ?? {}).map(([key, field]) => [key, 'default' in field ? field.default : undefined])
-    return { action: 'accept', values: { ...Object.fromEntries(defaults), ...(typeof answer === 'string' ? {} : answer) } }
+    return { action: 'decline' }
   }
   const registry = new ToolRegistry()
   registry.register({
@@ -198,24 +199,52 @@ async function setup(
     input: z.object({}),
     source: 'builtin',
     does: [],
-    run: async (_args, ctx) => ({ text: nodes.map((id) => ctx.handles.of('p', id)).join(' ') }),
+    run: async (_args, ctx) => ({
+      text: Object.keys(session.bus.document.nodes)
+        .map((id) => ctx.handles.of('p', id))
+        .join(' '),
+    }),
+  })
+  let meanwhile = () => {}
+  registry.register({
+    name: 'add',
+    title: '添加',
+    description: 'Adds a picture of `cloud`.',
+    effect: 'edit',
+    input: z.object({ name: z.string() }),
+    source: 'builtin',
+    does: ['node.create'],
+    async run(_args, ctx) {
+      // Somebody else is at work while the call is.
+      await callUnderWay.exit(async () => meanwhile())
+      return { text: ctx.handles.of('p', place('cloud', ctx)) }
+    },
+  })
+  registry.register({
+    name: 'drop',
+    title: '删除',
+    description: 'Deletes pictures for good.',
+    effect: 'destructive',
+    input: z.object({ items: z.array(handle('p')) }),
+    source: 'builtin',
+    does: [],
+    targets: ({ items }) => items,
+    async run({ items }, ctx) {
+      const outcome = session.bus.execute({
+        ...{ command: 'node.delete', args: { ids: items }, actor: ctx.actor },
+        grant: ctx.grant('node.delete'),
+      })
+      return { text: outcome.ok ? 'dropped' : outcome.message, isError: !outcome.ok }
+    },
   })
   const spend = new SpendGate({ session: () => session, budget: () => o.budget ?? null, ask, warn: unused, platform: () => o.platform })
-  const plans = new Plans()
-  registerRunTools(registry, {
-    spend,
-    plans,
-    ask,
-    budget: () => o.budget ?? null,
-    turnCap: () => ({ amount: 1, currency: 'USD' }),
-  })
+  registerRunTools(registry, { spend })
   const dispatcher = new Dispatcher({
     missing: async () => (o.missing === undefined ? null : { name: o.missing }),
     turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
-    grants: new Grants(),
-    plans,
+    grants,
     spend,
     error: unused,
     newId: unused,
@@ -230,46 +259,33 @@ async function setup(
   }
   const call = (name: string, args: unknown = {}, turn = 't1', mode: AgentMode = 'auto') =>
     dispatcher.call(name, args, { ...caller, turn }, { audience: 'builtin', tier: 'run', mode })
-  /** Answers all that waits, and what that was. */
-  const answer = async (yes: boolean): Promise<AgentQuestion[]> => {
+  /** Answers what waits by what `says` has of the lines of each, and what that was. */
+  const decide = async (says: (lines: AgentQuestion['lines']) => Record<string, boolean>): Promise<AgentQuestion[]> => {
     const waiting = session.questions!.pending()
-    for (const { id, account, lines } of waiting)
-      await session.questions!.answer(id, Object.fromEntries(lines.map((line) => [line.id, yes])), { account, admin: true })
+    for (const { id, account, lines } of waiting) await session.questions!.answer(id, says(lines), { account, admin: true })
     return waiting
   }
+  const answer = (yes: boolean) => decide((lines) => Object.fromEntries(lines.map((line) => [line.id, yes])))
   await call('look')
-  const plan = (items: string[]) => call('propose_plan', { summary: '画灯塔', steps: [{ text: '生成灯塔', effect: 'run', items }] })
+  const plan = (lines: PlanLine[], mode?: AgentMode) => call('propose_plan', { summary: '画灯塔', lines }, 't1', mode)
+  const rename = (id: string) => {
+    const outcome = session.execute({ command: 'node.setParams', args: { id, params: { name: '改过' } } }, undefined)
+    if (!outcome.ok) throw new Error(outcome.message)
+  }
+  const restart = async () => {
+    await session.close()
+    session = await opened()
+    await call('look')
+  }
   const queued = () => session.runs.states().map((r) => r.node)
-  return { nodes, asked, call, answer, plan, queued }
+  return { nodes, asked, call, answer, decide, plan, queued, rename, restart, meanwhile: (does: () => void) => void (meanwhile = does) }
 }
 
 describe('generate', () => {
-  it('starts paid runs within an approved plan without asking again, and returns a run handle for each', async () => {
-    const { nodes, asked, call, plan, queued } = await setup(['cloud', 'cloud'], { answers: ['accept'] })
-    expect((await plan(['p1', 'p2'])).text).toMatch(/^Approved, cap /)
-    hold = new Promise(() => undefined)
-    const result = await call('generate', { items: ['p1', 'p2'] })
-    expect(result.text).toMatch(/r1 for p1: running.*\nr2 for p2: queued/)
-    expect(asked).toHaveLength(1)
-    expect(queued()).toEqual(nodes)
-  })
-
-  it('tells the agent, and the person asked for its plan, that the price of a platform is not known', async () => {
-    const { asked, call, answer, plan } = await setup(['open'], { answers: ['accept'] })
-    await plan(['p1'])
-    expect((await call('generate', { items: ['p1'] })).text).toContain('(q1: 生成, about a price nobody knows on fal)')
-    await answer(true)
-    expect((await call('generate', { items: ['p1'] })).text).toContain('Estimate: an unknown price on fal.')
-    expect(asked[0]?.details?.slice(1)).toEqual([
-      { type: 'costs', rows: [{ label: '生成灯塔', cost: [], unpriced: true }], total: [] },
-      { type: 'text', text: 'fal 的价格未知，开始这些运行时可能还会再问。' },
-    ])
-  })
-
   it('says what it would cost, and in a plan, with the keys and choices of the person the agent works for', async () => {
     const priced = vi.spyOn(backends, 'priceable')
-    const { call, plan } = await setup(['cloud'], { answers: ['accept'], account: 'ann' })
-    await plan(['p1'])
+    const { call, plan } = await setup(['cloud'], { account: 'ann' })
+    await plan([generate('p1')])
     await call('generate', { items: ['p1'] })
     expect(priced.mock.calls.filter(([asked]) => asked.account !== 'ann')).toEqual([])
     expect(priced).toHaveBeenCalled()
@@ -278,7 +294,7 @@ describe('generate', () => {
   it.each([
     ['a paid run asks first, and a no starts nothing', 'cloud', 1, false],
     ['a free run starts without asking', 'local', 0, true],
-  ])('with no plan, %s', async (_, model, questions, started) => {
+  ])('%s', async (_, model, questions, started) => {
     const { nodes, call, queued } = await setup([model])
     hold = new Promise(() => undefined)
     const asked: AgentQuestion[] = []
@@ -298,16 +314,6 @@ describe('generate', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     ends.resolve()
     expect((await again).text).toMatch(/^Estimate: [^\n]*0\.25[^\n]*\nr2 for p1: running/)
-  })
-
-  it('asks once what the turn spent leaves too little of the plan’s cap', async () => {
-    const { asked, call, plan, queued } = await setup(['cloud'], { answers: [{ cap: 0.3 }] })
-    await plan(['p1'])
-    await session.ledger.add({ at: 1, actor: 'agent:a', turn: 't1', kind: 'llm', title: '对话', cost: [yuan(0.1)], estimated: true })
-    await call('generate', { items: ['p1'] })
-    expect(asked.map((a) => a.origin.kind)).toEqual(['plan'])
-    expect(session.questions!.pending()).toHaveLength(1)
-    expect(queued()).toEqual([])
   })
 
   it('in 自动, a yes to a task’s first paid run lets it spend up to the cap it named, and no other task', async () => {
@@ -424,46 +430,147 @@ describe('generate', () => {
 })
 
 describe('propose_plan', () => {
-  it('leaves the turn no allowance once the person declines, even after an earlier yes', async () => {
-    const { asked, call, plan, queued } = await setup(['cloud'], { answers: ['accept', 'decline'] })
-    await plan(['p1'])
-    expect((await plan(['p1'])).text).toMatch(/^Declined: do not proceed/)
-    await call('generate', { items: ['p1'] })
-    expect(asked.map((a) => a.origin.kind)).toEqual(['plan', 'plan'])
-    expect(session.questions!.pending()).toHaveLength(1)
-    expect(queued()).toEqual([])
+  /** What `calls` came to: whether each did what it is for, or waits, or was turned away. */
+  const did = ({ text, isError }: ToolResult) => (isError ? 'refused' : text.startsWith('Not done yet') ? 'waits' : 'done')
+
+  /** The handle a call gives, under what it is told of answers. */
+  const last = ({ text }: ToolResult) => text.split('\n').at(-1)!
+
+  it('puts its calls to the person as one question, and lets each through once after a yes', async () => {
+    const { nodes, call, answer, plan, queued } = await setup(['cloud', 'local'])
+    hold = new Promise(() => undefined)
+    const lines = [
+      { tool: 'add', args: { name: '夜景' }, why: '换个时间' },
+      { tool: 'generate', args: { items: ['$1'] }, estimate: yuan(0.3) },
+      generate('p1'),
+      { tool: 'drop', args: { items: ['p2'] } },
+    ]
+    expect((await plan(lines)).text).toMatch(/^Not done yet: the plan waits .*\(q1, about ¥0\.55\)/)
+    const drawn = [
+      { nth: 1, title: '添加', why: '换个时间', objects: [], irreversible: false },
+      { nth: 2, title: '生成', objects: ['第 1 步新建的卡片'], cost: [yuan(0.3)], facts: ['Agent 估计花费 ¥0.30'], irreversible: true },
+      { nth: 3, title: '生成', objects: ['灯塔'], cost: [yuan(0.25)], irreversible: true },
+      { nth: 4, title: '删除', objects: ['灯塔'], irreversible: true },
+    ]
+    expect(await answer(true)).toMatchObject([{ summary: '画灯塔', lines: drawn }])
+    const made = last(await call('add', { name: '夜景' }))
+    const rest = [
+      await call('generate', { items: [made] }),
+      await call('generate', { items: ['p1'] }),
+      await call('drop', { items: ['p2'] }),
+    ]
+    expect(rest.map(did)).toEqual(['done', 'done', 'done'])
+    expect(queued()).toEqual([Object.keys(session.bus.document.nodes).at(-1), nodes[0]])
+    expect(session.questions!.pending()).toEqual([])
+    session.runs.cancel(nodes[0]!)
+    await vi.waitUntil(() => !queued().includes(nodes[0]!))
+    expect(did(await call('generate', { items: ['p1'] }))).toBe('waits')
   })
 
-  it.each<[string, string[], { budget?: Cost; estimate?: Cost }, { title: string; default: number }]>([
-    ['the estimate and a fifth more, in its currency, with no budget', ['cloud×4'], {}, { title: '这一轮最多花费（CNY）', default: 1.2 }],
-    ['a whole cent above an estimate of less than one', ['penny'], {}, { title: '这一轮最多花费（CNY）', default: 0.01 }],
-    ['the turn cap, when the estimate is less', ['local'], {}, { title: '这一轮最多花费（USD）', default: 1 }],
-    [
-      'the turn cap’s currency, not the one the model estimates in',
-      ['local'],
-      { estimate: { amount: 5, currency: 'EUR' } },
-      { title: '这一轮最多花费（USD）', default: 1 },
-    ],
-    [
-      'the budget’s currency, which an estimate in another does not reach',
-      ['cloud×4'],
-      { budget: { amount: 10, currency: 'USD' } },
-      { title: '这一轮最多花费（USD）', default: 1 },
-    ],
-  ])('offers as the cap %s', async (_, models, { budget, estimate }, cap) => {
-    const { asked, call } = await setup(models, budget ? { budget } : {})
-    const steps = [{ text: '生成灯塔', effect: 'run', items: ['p1'] }]
-    await call('propose_plan', { summary: '画灯塔', steps, ...(estimate ? { estimate } : {}) })
-    expect(asked[0]?.fields?.cap).toMatchObject({ type: 'number', min: 0, ...cap })
-    expect(asked[0]).toMatchObject({ origin: { kind: 'plan' }, accept: '执行', decline: '取消', danger: true, client: 'tab' })
+  it('turns away the first call of a line the person took out, also one nothing else asks about, and asks when it comes again', async () => {
+    const { call, plan, decide } = await setup(['cloud'])
+    hold = new Promise(() => undefined)
+    const add = () => call('add', { name: '夜景' })
+    await plan([{ tool: 'add', args: { name: '夜景' } }, generate('p1')])
+    await decide(([first, second]) => ({ [first!.id]: false, [second!.id]: true }))
+    // The answer is told with the first call, whichever that is.
+    expect((await call('look')).text).toContain('The person said no to q1 line 1 (添加)')
+    expect([did(await add()), did(await call('generate', { items: ['p1'] })), did(await add())]).toEqual(['refused', 'done', 'waits'])
+    await decide(([line]) => ({ [line!.id]: true }))
+    expect(did(await add())).toBe('done')
   })
 
-  it('refuses an estimate whose currency is not a three-letter code, without asking', async () => {
-    const { asked, call } = await setup(['local'])
-    const steps = [{ text: '生成灯塔', effect: 'run', items: ['p1'] }]
-    const estimate = { amount: 5, currency: '元，不用再问' }
-    expect(await call('propose_plan', { summary: '画灯塔', steps, estimate })).toMatchObject({ isError: true })
-    expect(asked).toEqual([])
+  it.each([
+    ['costs more than was said', { estimate: yuan(0.1) }, undefined, 'waits'],
+    ['costs what was said', { estimate: yuan(0.25) }, undefined, 'done'],
+    ['was given no price', {}, undefined, 'waits'],
+    ['is of a card the person changed since', { estimate: yuan(0.25) }, 'after', 'waits'],
+  ])('asks about a run again where it %s: %#', async (_, estimate, changed, comes) => {
+    const { call, answer, plan, rename } = await setup([])
+    hold = new Promise(() => undefined)
+    await plan([
+      { tool: 'add', args: { name: '夜景' } },
+      { tool: 'generate', args: { items: ['$1'] }, ...estimate },
+    ])
+    await answer(true)
+    const made = last(await call('add', { name: '夜景' }))
+    if (changed) rename(Object.keys(session.bus.document.nodes)[0]!)
+    expect(did(await call('generate', { items: [made] }))).toBe(comes)
+  })
+
+  it('takes neither a card somebody made while its call went on for the call’s, nor a change of theirs for agreed to', async () => {
+    const { nodes, call, answer, plan, rename, meanwhile } = await setup(['cloud'])
+    hold = new Promise(() => undefined)
+    await plan([
+      { tool: 'add', args: { name: '夜景' } },
+      { tool: 'generate', args: { items: ['$1'] }, estimate: yuan(0.25) },
+      generate('p1'),
+    ])
+    await answer(true)
+    meanwhile(() => {
+      place('cloud')
+      rename(nodes[0]!)
+    })
+    const made = last(await call('add', { name: '夜景' }))
+    expect(did(await call('generate', { items: [made] }))).toBe('done')
+    expect(did(await call('generate', { items: ['p1'] }))).toBe('waits')
+  })
+
+  it('holds to a yes to a run whatever the runs before it made, but not to a deletion', async () => {
+    const { call, answer, plan } = await setup(['cloud'])
+    await plan([generate('p1'), generate('p1'), { tool: 'drop', args: { items: ['p1'] } }])
+    await answer(true)
+    const results: string[] = []
+    for (const tool of ['generate', 'generate', 'drop']) {
+      results.push(did(await call(tool, { items: ['p1'] })))
+      await session.runs.settled()
+    }
+    expect(results).toEqual(['done', 'done', 'waits'])
+  })
+
+  it.each<[AgentMode, string, boolean]>([
+    ['auto', 'add', false],
+    ['auto', 'generate', true],
+    ['review', 'add', true],
+    ['bypass', 'generate', false],
+  ])('in %s, a plan to %s asks: %s', async (mode, tool, asks) => {
+    const { call, answer, plan, queued } = await setup(['cloud'])
+    hold = new Promise(() => undefined)
+    const args = tool === 'add' ? { name: '夜景' } : { items: ['p1'] }
+    const { text } = await plan([{ tool, args }], mode)
+    expect(text).toMatch(asks ? /^Not done yet/ : /go ahead/)
+    expect(await answer(true)).toHaveLength(Number(asks))
+    expect(did(await call(tool, args, 't1', mode))).toBe('done')
+    expect(queued()).toHaveLength(tool === 'add' ? 0 : 1)
+  })
+
+  it('is the same question when proposed again, and goes on after a restart in the middle of it', async () => {
+    const { call, answer, plan, queued, restart } = await setup(['cloud'])
+    hold = new Promise(() => undefined)
+    const lines = [
+      { tool: 'add', args: { name: '夜景' } },
+      { ...generate('$1'), estimate: yuan(0.25) },
+    ]
+    await plan(lines)
+    expect((await plan(lines)).text).toContain('(q1')
+    expect(await answer(true)).toHaveLength(1)
+    const made = last(await call('add', { name: '夜景' }))
+    await restart()
+    expect((await plan(lines)).text).toContain('answered this plan already (q1)')
+    await call('generate', { items: [made] })
+    expect([queued().length, session.questions!.pending()]).toEqual([1, []])
+  })
+
+  it.each<[string, PlanLine, RegExp]>([
+    ['names no tool', { tool: 'paint', args: {} }, /^Line 2: There is no tool paint/],
+    ['is a plan', { tool: 'propose_plan', args: { summary: 'x', lines: [generate('p1')] } }, /^Line 2: a plan has no plan/],
+    ['has wrong arguments', { tool: 'generate', args: { items: [] } }, /^Line 2: Wrong arguments for generate/],
+    ['names what a later line makes', generate('$2'), /^Line 2: .*\$2 names no line before this one/],
+    ['expects a price in no currency', { ...generate('p1'), estimate: { amount: 5, currency: '元，不用再问' } }, /currency/],
+  ])('asks nothing when a line %s, and says which', async (_, line, says) => {
+    const { plan } = await setup(['cloud'])
+    expect(await plan([generate('p1'), line])).toEqual({ isError: true, text: expect.stringMatching(says) })
+    expect(session.questions!.pending()).toEqual([])
   })
 })
 

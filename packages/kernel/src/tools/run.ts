@@ -1,21 +1,18 @@
 /**
- * The tools that spend: a plan the person approves before paid or many-step work, runs started through the budget
+ * The tools that spend: a plan put to the person before paid or many-step work, runs started through the budget
  * gate, and a wait for what they made. A run handle stands for one run of a picture, not for the picture, so a wait
  * never takes a later run of the same picture for the one it waits on.
  */
-import type { Actor } from '@picreation/core'
 import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import type { RunPlace, RunQueue } from '../runs'
 import { SETTLED, type OpenRequest, type RunKind } from '../shared/api'
 import type { Session } from '../session'
-import type { AskAnswer, AskRequest } from '../shared/ask'
-import { kindOf, money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
+import { kindOf, money, readImage, stepChain, stillOf, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { costSchema, resultsOf, staleSteps } from '../shared/steps'
-import { HEADROOM, NOTHING, upToCent, type SpendGate } from '../spend'
-import type { Plans } from './dispatcher'
+import { type SpendGate } from '../spend'
 import { installs } from './acts'
 import { handle } from './handles'
 import { downscale } from './picture'
@@ -24,13 +21,6 @@ import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
 export interface RunToolsOptions {
   spend: Pick<SpendGate, 'estimate'>
-  /** Where `propose_plan` puts what the person approved, which the dispatcher holds the turn's calls to. */
-  plans: Plans
-  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
-  /** The budget of the person `account`. */
-  budget(account: string): Cost | null
-  /** What a turn may spend when its plan's estimate comes to less. */
-  turnCap(): Cost
 }
 
 /** The longest a wait may last: a model call held open longer than this times out at many providers. */
@@ -39,8 +29,6 @@ const MAX_WAIT_S = 60
 const MAX_IMAGES = 4
 const MAX_ITEMS = 50
 const MAX_STEPS = 20
-/** Pictures to be deleted that a plan's question names; the rest it counts. */
-const MAX_NAMED = 10
 
 /** One run that `generate` started or found under way, as its handle stands for it. */
 interface Started {
@@ -140,18 +128,8 @@ const STOPS_MS = 15_000
 const stopped = ({ session: { runs }, signal }: ToolContext, nodes: string[]) =>
   until(runs, () => !nodes.some((node) => runs.stopping(node)), STOPS_MS, signal)
 
-const labelOf = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
-
 /** Who asks what a run would cost, for whom, and until when. */
 const asking = ({ actor, account, signal }: ToolContext) => ({ actor, signal, ...(account === undefined ? {} : { account }) })
-
-/** Why a plan was not approved, by how its question ended, for the model. */
-const NOT_APPROVED = {
-  decline: 'Declined: do not proceed with this plan. Ask the person what to change.',
-  cancel: 'Not approved: the question was cancelled. Do not proceed with this plan.',
-  timeout: 'Not approved: nobody answered in time. Do not proceed with this plan.',
-  unavailable: 'Not approved: no page is open to ask the person. Do not proceed with this plan.',
-} as const
 
 /** How a job stands at platform `at`, for the model. */
 const STANDS: Record<JobStatus, (at: string) => string> = {
@@ -255,7 +233,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     description:
       'Starts runs: making pictures from their recipes, then running their edit steps that are on (what: generate), or ' +
       'running only their edit steps that are out of date (what: steps). Returns a run handle for each picture at once, with the estimate; the person sees the runs ' +
-      'on the canvas. A paid run past what the turn’s approved plan allows asks the person first. Call wait_for_run ' +
+      'on the canvas. A paid run may have to wait for the person to say yes. Call wait_for_run ' +
       'only when your reply depends on the results.',
     effect: 'run',
     input: z.object({
@@ -266,7 +244,11 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     does: ['run', 'runSteps'],
     targets: ({ items }) => items,
     acts: async ({ items, what }, ctx) => [
-      { does: what === 'generate' ? 'run' : 'runSteps', spends: true, known: [installs(await missingFor(ctx, items))] },
+      {
+        does: what === 'generate' ? 'run' : 'runSteps',
+        spends: { kind: what, nodes: items },
+        known: [installs(await missingFor(ctx, items))],
+      },
     ],
     async run({ items, what }, ctx) {
       const { session, handles } = ctx
@@ -383,127 +365,32 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     name: 'propose_plan',
     title: '提出计划',
     description:
-      'Before paid or many-step work, shows the person the steps, the pictures they act on and what the runs will cost, ' +
-      'and waits for their answer. Accepted, the turn may spend up to the cap they set and delete the pictures of its ' +
-      'destructive steps without asking again. Declined: do not do it.',
+      'Before work of many steps, or that costs or deletes: puts the calls you mean to make to the person as one question, whose ' +
+      'lines they can each say no to, with what the app finds of each, such as its price. Each yes lets that one call through as ' +
+      'the plan has it. Give each line the tool and its whole arguments, as in the call itself. Where a card does not exist yet, ' +
+      'write $1 for the first card that line 1 makes, and give the runs of it an estimate. Leave out calls that only look.',
     effect: 'read',
     input: z.object({
       summary: z.string().min(1).max(300).describe('What the plan does, in a sentence for the person, in their language'),
-      steps: z
+      lines: z
         .array(
           z.object({
-            text: z.string().min(1).max(200).describe('The step, in words for the person, in their language'),
-            effect: z.enum(['read', 'edit', 'run', 'destructive']),
-            items: z
-              .array(handle('p'))
-              .max(MAX_ITEMS)
+            tool: z.string().describe('The name of the tool'),
+            args: z.record(z.string(), z.json()).describe('Its arguments, as the call will have them'),
+            why: z.string().max(200).optional().describe('What it is for, in words for the person, in their language'),
+            estimate: costSchema
+              .extend({ currency: z.string().regex(/^[A-Z]{3}$/) })
               .optional()
-              .describe('The pictures it acts on: for run, those it runs, which are priced; for destructive, those it deletes'),
-            what: z.enum(['generate', 'steps']).default('generate').describe('For run: make the pictures, or run their edit steps'),
+              .describe('For a run that cannot be priced yet: what you expect it to cost, which a yes covers up to'),
           }),
         )
         .min(1)
         .max(MAX_STEPS),
-      estimate: costSchema
-        .extend({ currency: z.string().regex(/^[A-Z]{3}$/) })
-        .optional()
-        .describe('What you expect runs of pictures not made yet to cost, which cannot be priced before they exist'),
     }),
     source: 'builtin',
     does: [],
-    async run({ summary, steps, estimate }, ctx) {
-      const { session, turn, actor } = ctx
-      if (turn === undefined)
-        throw new KernelError('invalid', 'A plan is approved for a turn, and this call is part of none. Call start_task first.')
-      const costs = await Promise.all(
-        steps.map((s) =>
-          s.effect === 'run' && s.items?.length
-            ? options.spend.estimate({ ...asking(ctx), kind: s.what, nodes: s.items })
-            : Promise.resolve(NOTHING),
-        ),
-      )
-      const priced = sumCosts(costs.flatMap((c) => c.cost))
-      const unknown = [...new Set(costs.flatMap((c) => c.unpriced.map((call) => call.platform)))].join('、')
-      const total = sumCosts([...priced, ...(estimate ? [estimate] : [])])
-      const turnCap = options.turnCap()
-      // The cap is in the budget's currency, which what the turn spends is weighed against; with no budget, in that of
-      // the kernel's estimates, never the model's, so the model does not pick the currency the person approves. What is
-      // estimated in another currency is not covered, so those runs ask again when they start.
-      const currency = options.budget(ctx.account ?? OWNER)?.currency ?? priced[0]?.currency ?? turnCap.currency
-      const expected = total.find((c) => c.currency === currency)?.amount ?? 0
-      const cap = Math.max(upToCent(expected * HEADROOM), turnCap.currency === currency ? turnCap.amount : 0)
-      const uncovered = total.filter((c) => c.currency !== currency)
-      const destructive = [...new Set(steps.flatMap((s) => (s.effect === 'destructive' ? (s.items ?? []) : [])))]
-      const label = labelOf(actor)
-      const rows = [
-        ...steps.flatMap((s, i) => {
-          const { cost, unpriced } = costs[i] ?? NOTHING
-          if (!cost.length && !unpriced.length) return []
-          return [{ label: s.text, cost: sumCosts(cost), ...(unpriced.length ? { unpriced: true } : {}) }]
-        }),
-        ...(estimate ? [{ label: `${label}估计的其余花费`, cost: [estimate] }] : []),
-      ]
-      const answer = await options.ask(
-        {
-          title: `${label}的计划`,
-          message: summary,
-          details: [
-            {
-              type: 'steps',
-              steps: steps.map((s, i) => {
-                const { cost } = costs[i] ?? NOTHING
-                return { text: s.text, effect: s.effect, ...(cost.length ? { cost: sumCosts(cost) } : {}) }
-              }),
-            },
-            ...(rows.length ? [{ type: 'costs' as const, rows, total }] : []),
-            ...(uncovered.length
-              ? [{ type: 'text' as const, text: `${uncovered.map(money).join(' + ')} 不在上限的币种里，开始这些运行时还会再问。` }]
-              : []),
-            ...(unknown ? [{ type: 'text' as const, text: `${unknown} 的价格未知，开始这些运行时可能还会再问。` }] : []),
-            ...(destructive.length ? [{ type: 'text' as const, text: `同意后不再询问就会删除：${namesOf(session, destructive)}` }] : []),
-          ],
-          fields: { cap: { type: 'number', title: `这一轮最多花费（${currency}）`, min: 0, default: cap } },
-          accept: '执行',
-          decline: '取消',
-          // Approving lets the turn spend money and delete without asking again, so no key press says yes.
-          danger: true,
-          origin: { kind: 'plan', label, ...nodeOf(steps) },
-          ...(ctx.client === undefined ? {} : { client: ctx.client }),
-        },
-        ctx.signal,
-      )
-      if (answer.action !== 'accept') {
-        // A plan declined leaves the turn with none, so an earlier yes does not outlast this no.
-        options.plans.withdraw(session, actor, turn)
-        return { text: NOT_APPROVED[answer.action] }
-      }
-      const amount = answer.values.cap
-      if (typeof amount !== 'number') throw new Error('the answer to a plan has no cap')
-      const approved = { amount, currency }
-      options.plans.approve(session, actor, { turn, cap: approved, destructive })
-      return {
-        text:
-          `Approved, cap ${money(approved)}: this turn may spend up to it without asking; runs past it ask the person.` +
-          `${destructive.length ? ` It may delete ${destructive.map((id) => ctx.handles.of('p', id)).join(' ')} without asking again.` : ''}` +
-          ' Go ahead with the plan.',
-      }
-    },
+    run: async ({ summary, lines }, ctx) => ctx.plan(summary, lines),
   })
-}
-
-/** The picture the plan's question is about: the first one any step names. */
-function nodeOf(steps: { items?: string[] | undefined }[]): { node?: string } {
-  const node = steps.find((s) => s.items?.length)?.items?.[0]
-  return node === undefined ? {} : { node }
-}
-
-/** The names of pictures `ids`, for the person, the first few of them. */
-function namesOf(session: Session, ids: string[]): string {
-  const names = ids.slice(0, MAX_NAMED).map((id) => {
-    const name = readImage(session.bus.document.nodes[id])?.name
-    return name ? `「${name}」` : '未命名图片'
-  })
-  return `${names.join('')}${ids.length > MAX_NAMED ? ` 等 ${ids.length} 张` : ''}`
 }
 
 /** `made` as images a model is shown, from the files of the project the call began in. */

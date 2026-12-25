@@ -119,7 +119,7 @@ it('has a question wait past a restart, but not of an agent whose token went mea
     const line = { title: '删除图片', objects: [], facts: [], irreversible: false, digest: 'd', cards: {}, terms: [], modes: [] }
     const kept = await Questions.open(projectFile(options.dataDir, 'questions', project.dir), (message) => expect.fail(message))
     for (const who of [`external:${principal.id}`, 'external:gone', 'agent:local\ntab'])
-      await kept.rule({ who, agent: who, account: OWNER, joins: false, line: { ...line, call: who } })
+      await kept.rule({ who, agent: who, account: OWNER, joins: false, as: () => 'd', line: { ...line, call: who } })
     kernel = await createKernel(options)
     expect((await kernel.session()).questions.map((q) => q.agent)).toEqual([`external:${principal.id}`])
   } finally {

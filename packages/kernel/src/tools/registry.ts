@@ -62,8 +62,19 @@ export interface ToolContext extends CallerContext {
   spend(request: (Omit<SpendRequest, keyof Spender> | Spend) & Pick<Spender, 'signal'>): Promise<{ grant?: string }>
   /** The shared component `id` when this machine lacks it, so that what needs it installs it first; null when it is there. */
   missing(id: ComponentId): Promise<{ name: string; bytes?: number } | null>
+  /** Puts to the person, as one question, the calls the agent means to make; see `propose_plan`. */
+  plan(summary: string, lines: readonly PlanLine[]): Promise<ToolResult>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
+}
+
+/** A call an agent means to make, with its arguments as the model gave them and why, in its own words. */
+export interface PlanLine {
+  tool: string
+  args: Record<string, unknown>
+  why?: string | undefined
+  /** What it expects a run to cost that cannot be priced yet. */
+  estimate?: Cost | undefined
 }
 
 interface ToolImage {

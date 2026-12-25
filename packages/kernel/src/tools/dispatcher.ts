@@ -2,7 +2,7 @@
  * Every tool call, from the built-in agent and from MCP, passes here: the tool is looked up, its arguments are checked
  * and their handles resolved, and its effect is held to what the caller may do before it runs. This is the first of two
  * lines: the bus refuses the deletes of any actor but the person that carry no grant, and only this dispatcher issues
- * grants, once its agent's mode, a plan or the person let the call through, so a call that comes around it is still stopped.
+ * grants, once its agent's mode or the person let the call through, so a call that comes around it is still stopped.
  */
 import { randomUUID } from 'node:crypto'
 import type { Actor, Change, EdgeRecord, Effect } from '@picreation/core'
@@ -14,7 +14,7 @@ import { atMost, declared, nameOf, without } from '../activityChanges'
 import type { Grants } from '../permissions'
 import { STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
-import { askerOf, digestOf, modesThat } from '../questions'
+import { askerOf, cardState, digestOf, modesThat, renamed, type Wanted } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { Scope as TokenScope } from '../shared/auth'
@@ -27,6 +27,7 @@ import { told } from '../told'
 import { actsOf, judge, type Judged } from './acts'
 import { Handles, resolveHandles } from './handles'
 import { SpendConsent } from './consent'
+import { proposed, resultsAside } from './plan'
 import { cardsAsked, inNews, inWaiting, ruledOut } from './questions'
 import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
@@ -55,47 +56,13 @@ export interface Scope {
   mode?: AgentMode
 }
 
-/** What the person approved for a turn: what it may spend, and the pictures it may delete without asking again. */
-export interface ApprovedPlan {
-  turn: string
-  cap: Cost
-  destructive: string[]
-}
-
-/**
- * The plans the person approved, each for one actor's turn in one project. Only the tool that asks the person about a
- * plan is handed this, so no other tool can approve one for itself.
- */
-export class Plans {
-  readonly #plans = new WeakMap<Session, Map<string, ApprovedPlan>>()
-
-  /** Makes `plan` the one `actor`'s turn goes by in `session`, in place of any approved before. */
-  approve(session: Session, actor: Actor, plan: ApprovedPlan): void {
-    const plans = this.#plans.get(session) ?? new Map<string, ApprovedPlan>()
-    this.#plans.set(session, plans)
-    plans.set(key(actor, plan.turn), plan)
-  }
-
-  /** Takes back the plan of `actor`'s `turn`, as when the person declines a new one for it. */
-  withdraw(session: Session, actor: Actor, turn: string): void {
-    this.#plans.get(session)?.delete(key(actor, turn))
-  }
-
-  of(session: Session, actor: Actor, turn: string): ApprovedPlan | undefined {
-    return this.#plans.get(session)?.get(key(actor, turn))
-  }
-}
-
-const key = (actor: Actor, turn: string) => `${actor}\n${turn}`
-
 export interface DispatcherOptions {
   registry: ToolRegistry
   /** The open project's session; throws when none is open. */
   session(): Session
   /** The grants the session's bus checks. */
   grants: Grants
-  plans: Plans
-  spend: Pick<SpendGate, 'run'>
+  spend: Pick<SpendGate, 'run' | 'quote'>
   /** What the person `account` lets one turn of an agent spend, which a yes to a task's first spend offers at least. */
   turnCap(account: string): Cost
   /** `ToolContext.missing`. */
@@ -118,7 +85,7 @@ const MAX_IMAGES = 2
 
 const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
 
-/** The tier a call of `effect` needs; a delete is an edit that the person or the plan must also approve. */
+/** The tier a call of `effect` needs; a delete is an edit that the person may have to approve too. */
 const NEEDS: Record<Effect, Tier> = { read: 'read', edit: 'edit', destructive: 'edit', run: 'run' }
 
 export class Dispatcher {
@@ -133,8 +100,7 @@ export class Dispatcher {
   }
 
   /**
-   * Calls tool `name` with `rawArgs` as the model gave them. A plan approved for the caller's turn takes the place of the
-   * scope's allowance. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it, and where
+   * Calls tool `name` with `rawArgs` as the model gave them. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it, and where
    * that cannot be the call goes on all the same.
    */
   async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
@@ -292,8 +258,9 @@ export class Dispatcher {
     }
   }
 
-  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
-    const { registry, grants } = this.#options
+  /** Tool `name` and its arguments, once `scope` may call it and they are right, with the ids its handles stand for in `handles`. */
+  #checked(name: string, rawArgs: unknown, scope: Scope, handles: () => Pick<Handles, 'id'>): { def: ToolDef; args: unknown } {
+    const { registry } = this.#options
     const def = registry.get(name)
     if (!def || !registry.list(scope.audience).includes(def)) {
       const names = registry
@@ -307,15 +274,18 @@ export class Dispatcher {
       throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
     if (def.admin && !scope.admin)
       throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
+    const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles()), IN_ENGLISH)
+    if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
+    return { def, args: parsed.data }
+  }
+
+  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
+    const { grants } = this.#options
+    const { def, args } = this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
-    const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles), IN_ENGLISH)
-    if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
-    const args = parsed.data
-    const plan = caller.turn === undefined ? undefined : this.#options.plans.of(session, caller.actor, caller.turn)
-    // What the person approved for the turn, less what the turn has spent: the ledger has its runs that are over and its
-    // model calls, and the gate adds what the actor's runs under way will still cost.
-    const allowance: Allowance | undefined = plan ? { cap: plan.cap, used: () => session.ledger.turn(plan.turn).total } : scope.allowance
+    const { allowance } = scope
+    const mode = modeNow(session.modes?.of(agentKey(caller))) ?? scope.mode ?? 'auto'
     let approved = false
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
     this.#tasks.set(session, tasks)
@@ -334,8 +304,26 @@ export class Dispatcher {
         this.#options.live?.taskBegan(caller.actor, title)
         return handles.of('t', turn)
       },
+      plan: (summary, lines) => {
+        const { questions } = session
+        if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
+        return proposed(summary, lines, {
+          ctx,
+          questions,
+          mode,
+          audience: scope.audience,
+          asks: { agent: origin(caller.actor, undefined).label, ...(record.task.task === undefined ? {} : { task: record.task.task }) },
+          check: (tool, given, refs) => this.#checked(tool, given, scope, () => refs),
+          quote: (request) =>
+            this.#options.spend.quote(
+              { ...request, actor: caller.actor, ...turnOf(caller), ...startedBy(caller), signal: caller.signal },
+              allowance,
+            ),
+          allowed: allowance !== undefined,
+        })
+      },
       grant(command) {
-        // Only what the agent's mode, the plan or the person let through, and only once it has.
+        // Only what the agent's mode or the person let through, and only once it has.
         if (!approved || def.effect !== 'destructive' || session.effectOf(command) !== 'destructive')
           throw new Error(`no approval to grant ${command}`)
         return grants.issue(caller.actor, command)
@@ -361,7 +349,6 @@ export class Dispatcher {
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
     record.tell()
-    const mode = modeNow(session.modes?.of(agentKey(caller))) ?? scope.mode ?? 'auto'
     const doing = await (def.acts?.(args, ctx) ?? actsOf(def))
     const acts = doing.map((act) => judge(act, mode))
     // Stopped or given up while that was found out: it has done nothing yet, and does nothing now.
@@ -369,6 +356,53 @@ export class Dispatcher {
     // What a run needs besides its price is asked with that, in one question: two would each wait for the other's yes.
     const spends = acts.filter((_, i) => doing[i]?.spends)
     const asked = acts.filter((act) => act.verdict !== 'do' && !spends.includes(act))
+    const cards = cardsAsked(session.bus.document, targets)
+    const title = titleOf(def, acts, asked)
+    const facts = [...new Set(asked.flatMap((act) => act.facts))]
+    const digest = (made: Readonly<Record<string, string>> = {}) => digestOf(name, renamed(args, made))
+    const wanted: Wanted = {
+      who: askerOf(caller),
+      ...turnOf(caller),
+      agent: origin(caller.actor, undefined).label,
+      ...(record.task.task === undefined ? {} : { task: record.task.task }),
+      account: caller.account ?? OWNER,
+      ...(def.admin ? { scope: 'admin' as const } : {}),
+      ...(targets[0] === undefined ? {} : { node: targets[0] }),
+      // In 全部审核 many small changes would each be a question of its own.
+      joins: mode === 'review',
+      free: !asked.length,
+      as: digest,
+      planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, resultsAside(def))])),
+      line: {
+        title,
+        objects: Object.values(cards).map((card) => card.name),
+        facts,
+        irreversible: asked.some((act) => act.irreversible),
+        call: record.id,
+        digest: digest(),
+        cards,
+        terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
+        modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other).verdict !== 'do')),
+      },
+    }
+    const { questions } = session
+    /** The line of a plan that this call is, once the person said yes to it. */
+    let line: string | undefined
+    // What a plan says of a call holds also where the mode would not have asked: the person may have taken it out.
+    if (asked.length || (mode !== 'bypass' && questions?.planned(wanted))) {
+      if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
+      const ruling = await questions.rule(wanted)
+      caller.signal.throwIfAborted()
+      if (ruling.is === 'wait' || ruling.is === 'no') {
+        record.ruled = ruling
+        return ruledOut(ruling, title, scope.audience)
+      }
+      if (ruling.is === 'yes') {
+        line = ruling.line
+        record.waited = ruling.waited
+        record.agreed = true
+      }
+    }
     const consent = new SpendConsent({
       session,
       caller,
@@ -376,62 +410,33 @@ export class Dispatcher {
       def,
       args,
       mode,
-      planned: plan !== undefined,
       allowance,
+      line,
       acts: spends,
       auto: doing.some((act) => act.spends && judge(act, 'auto').verdict !== 'do'),
       audience: scope.audience,
       turnCap: () => this.#options.turnCap(caller.account ?? OWNER),
     })
-    if (asked.length) {
-      // A plan names what it deletes; a tool that names no targets is approved for nothing in particular, so it asks.
-      const destructive = def.effect === 'destructive'
-      const planned = destructive && plan !== undefined && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
-      if (!planned) {
-        const title = titleOf(def, acts, asked)
-        const { questions } = session
-        if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
-        const cards = cardsAsked(session.bus.document, targets)
-        const facts = [...new Set(asked.flatMap((act) => act.facts))]
-        const ruling = await questions.rule({
-          who: askerOf(caller),
-          ...turnOf(caller),
-          agent: origin(caller.actor, undefined).label,
-          ...(record.task.task === undefined ? {} : { task: record.task.task }),
-          account: caller.account ?? OWNER,
-          ...(def.admin ? { scope: 'admin' as const } : {}),
-          ...(targets[0] === undefined ? {} : { node: targets[0] }),
-          // In 全部审核 many small changes would each be a question of its own.
-          joins: mode === 'review',
-          line: {
-            title,
-            objects: Object.values(cards).map((card) => card.name),
-            facts,
-            irreversible: asked.some((act) => act.irreversible),
-            call: record.id,
-            digest: digestOf(name, args),
-            cards,
-            terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
-            modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other).verdict !== 'do')),
-          },
-        })
-        caller.signal.throwIfAborted()
-        if (ruling.is !== 'yes') {
-          record.ruled = ruling
-          return ruledOut(ruling, title, scope.audience)
-        }
-        record.waited = ruling.waited
-      }
-      record.agreed = true
-    }
     approved = true
     const written = caller.turn === undefined ? 0 : session.bus.turnChanges(caller.turn).length
-    const ran = await def.run(args, ctx).catch((error: unknown) => {
+    const before = session.bus.document
+    let made: string | undefined
+    const others = new Set<string>()
+    const off =
+      line === undefined
+        ? undefined
+        : session.bus.subscribe(({ changes }) => {
+            if (callUnderWay.getStore() === record) made ??= changes.find((c) => c.table === 'nodes' && c.before === undefined)?.id
+            else for (const id of cardsOf(changes)) others.add(id)
+          })
+    const run = def.run(args, ctx).finally(() => off?.())
+    const ran = await run.catch((error: unknown) => {
       // It stopped at the question, whatever a plugin's tool made of that on the way.
       const waits = consent.waits
       if (!waits || caller.signal.aborted) throw error
       return waits
     })
+    if (line !== undefined) await questions?.went(line, { before, after: session.bus.document, made, others })
     const { spent, ...result } = ran
     if (ran === consent.waits) return ran
     // A plugin's tool may go on without what it could not spend, and says only so; the agent hears what waits all the same.
@@ -456,7 +461,7 @@ export class Dispatcher {
         estimated: spent?.estimated ?? false,
       })
       .catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
-    return cap(def, registry.schema(def), args, result)
+    return cap(def, this.#options.registry.schema(def), args, result)
   }
 
   /**

@@ -8,7 +8,7 @@ import type { AgentMode } from '../shared/agentMode'
 import { OWNER } from '../auth'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { askerOf, digestOf, type Ruling, type Wanted } from '../questions'
+import { askerOf, digestOf, renamed, type Ruling, type Wanted } from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
@@ -17,6 +17,9 @@ import { cardsAsked, ruledOut } from './questions'
 import type { Audience, CallerContext, ToolContext, ToolDef, ToolResult } from './registry'
 
 type Request = Parameters<ToolContext['spend']>[0]
+
+/** Among what a yes was told of (`terms`): that it goes past the budget. */
+export const PAST_BUDGET = '超出预算'
 
 /** Ends a call whose spend has no yes yet; its message says so to the model, and what to do. */
 export class Waits extends KernelError {
@@ -34,9 +37,9 @@ interface Parts {
   def: ToolDef
   args: unknown
   mode: AgentMode
-  /** The person approved a plan for the turn, whose cap is `allowance`. */
-  planned: boolean
   allowance: Allowance | undefined
+  /** The line of a plan it is made by, which the person said yes to. */
+  line?: string | undefined
   /** What its runs do besides what they cost, as `mode` has them, and whether 自动 asks about any of that. */
   acts: readonly Judged[]
   auto: boolean
@@ -54,8 +57,8 @@ export class SpendConsent {
 
   constructor(parts: Parts) {
     this.#p = parts
-    // In 全部审核 each spend is asked about by itself, so none stands for another but as a plan has it.
-    const own = parts.mode === 'review' && !parts.planned ? undefined : parts.allowance
+    // In 全部审核 each spend is asked about by itself, so none stands for another.
+    const own = parts.mode === 'review' ? undefined : parts.allowance
     this.allowance = own ?? (parts.mode === 'auto' ? this.#ofTask() : undefined)
   }
 
@@ -68,7 +71,7 @@ export class SpendConsent {
   }
 
   of(request: Request): Consent {
-    const { session, caller, mode, planned, acts, record } = this.#p
+    const { session, caller, mode, acts, record } = this.#p
     const { turn } = caller
     const sent = turn === undefined ? [] : (session.questions?.given(askerOf(caller), turn).platforms ?? [])
     // Made again after a yes, the call would do over what it did before this spend, and pay again for one before it. A
@@ -76,7 +79,7 @@ export class SpendConsent {
     const over = this.#spent || (request.kind === 'spend' && record.changes.length > 0)
     this.#spent = true
     return {
-      mode: mode === 'review' && planned ? 'auto' : mode,
+      mode,
       asks: acts.some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0),
       sends: (platform) => sent.includes(platform),
       ...(over ? {} : { ask: (need) => this.#ask(request, need) }),
@@ -84,10 +87,14 @@ export class SpendConsent {
   }
 
   async #ask(request: Request, need: Need): Promise<Allowance | undefined> {
-    const { session, caller, record, def, args, mode, acts, auto, audience } = this.#p
+    const { session, caller, record, def, args, mode, acts, auto, audience, line } = this.#p
     const { questions } = session
     if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
     const { turn } = caller
+    const terms = [...acts.flatMap((act) => [...act.risks, ...act.facts]), ...(need.past ? [PAST_BUDGET] : [])]
+    const { platforms } = need
+    const price = { cost: need.price.cost, unpriced: need.price.unpriced, hourly: need.price.hourly ?? [] }
+    if (line !== undefined && questions.covers(line, { price, platforms, terms })) return undefined
     const { signal: _signal, ...what } = request
     const run = what.kind === 'spend' ? undefined : { ...what, nodes: [...new Set(what.nodes)].toSorted() }
     const cards = cardsAsked(session.bus.document, run?.nodes ?? (what.kind === 'spend' ? (what.targets ?? []) : []))
@@ -104,6 +111,10 @@ export class SpendConsent {
       run && record.changes.length
         ? `start that run alone, with generate and what: ${run.kind}, as what this call changed before it is done`
         : undefined
+    const digest = (made: Readonly<Record<string, string>> = {}) =>
+      run
+        ? digestOf('run', { ...run, nodes: run.nodes.map((id) => made[id] ?? id) })
+        : digestOf(def.name, [renamed(args, made), need.title])
     const wanted: Wanted = {
       who: askerOf(caller),
       ...(turn === undefined ? {} : { turn }),
@@ -114,6 +125,7 @@ export class SpendConsent {
       ...(Object.keys(cards)[0] === undefined ? {} : { node: Object.keys(cards)[0] }),
       joins: mode === 'review',
       ...(turn === undefined ? {} : { spent: (currency: string) => amountIn(session.ledger.turn(turn).total, currency) }),
+      as: digest,
       line: {
         title: need.title,
         objects: Object.values(cards).map((card) => card.name),
@@ -121,12 +133,12 @@ export class SpendConsent {
         irreversible: need.price.cost.length > 0 || need.price.unpriced.length > 0,
         call: record.id,
         // A run is the same run whichever tool starts it.
-        digest: run ? digestOf('run', run) : digestOf(def.name, [args, need.title]),
+        digest: digest(),
         cards,
-        terms: [...new Set([...acts.flatMap((act) => [...act.risks, ...act.facts]), ...need.platforms])],
+        terms: [...new Set([...terms, ...platforms])],
         modes: need.always || auto ? ['review', 'auto'] : ['review'],
-        price: { cost: need.price.cost, unpriced: need.price.unpriced, hourly: need.price.hourly ?? [] },
-        platforms: need.platforms,
+        price,
+        platforms,
         ...(cost.length ? { cost } : {}),
         ...(cap ? { cap } : {}),
         ...(again ? { again } : {}),
@@ -134,17 +146,18 @@ export class SpendConsent {
     }
     const ruling = await questions.rule(wanted)
     caller.signal.throwIfAborted()
+    if (ruling.is === 'free') return undefined
     if (ruling.is === 'yes') {
       record.waited = ruling.waited
       record.agreed = true
       return mode === 'auto' ? (this.#p.allowance ?? this.#ofTask()) : undefined
     }
     const unknown = [...new Set(need.price.unpriced.map(({ platform }) => platform))]
-    const price = [...cost.map(money), ...unknown.map((platform) => `a price nobody knows on ${platform}`)].join(' + ')
-    throw this.#waiting(ruling, price && ruling.is === 'wait' ? `${need.title}, about ${price}` : need.title, audience, again)
+    const about = [...cost.map(money), ...unknown.map((platform) => `a price nobody knows on ${platform}`)].join(' + ')
+    throw this.#waiting(ruling, about && ruling.is === 'wait' ? `${need.title}, about ${about}` : need.title, audience, again)
   }
 
-  #waiting(ruling: Exclude<Ruling, { is: 'yes' }>, title: string, audience: Audience, again: string | undefined): Waits {
+  #waiting(ruling: Extract<Ruling, { is: 'no' | 'wait' }>, title: string, audience: Audience, again: string | undefined): Waits {
     this.#p.record.ruled = ruling
     this.waits = ruledOut(ruling, title, audience, again)
     return new Waits(this.waits)

@@ -27,7 +27,7 @@ import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { undoAsking } from '../undo'
 import { Views } from '../views'
-import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
+import { Dispatcher, startTask } from './dispatcher'
 import { editTools, handleOf } from './edit'
 import { Handles } from './handles'
 import { registerReadTools } from './read'
@@ -192,15 +192,13 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     },
   })
   registerReadTools(registry, { views, backends: () => info, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
-  const plans = new Plans()
   const dispatcher = new Dispatcher({
     missing: async () => null,
     turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants,
-    plans,
-    spend: { run: unused },
+    spend: { run: unused, quote: unused },
     error: (message) => expect.fail(message),
     newId,
   })
@@ -212,8 +210,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     signal: new AbortController().signal,
     progress: () => undefined,
   }
-  const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, plan?: ApprovedPlan, mode: AgentMode = 'auto') => {
-    if (plan) plans.approve(session, caller.actor ?? agent.actor, plan)
+  const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, mode: AgentMode = 'auto') => {
     const once = () =>
       dispatcher.call(
         name,
@@ -498,6 +495,7 @@ describe('edit tools', () => {
       grant: unused,
       missing: unused,
       spend: unused,
+      plan: unused,
       startTask: unused,
     }
     await expect(editTexts.run({ texts: [{ item: 'broken', text: '雾中灯塔' }] }, context)).rejects.toMatchObject({
@@ -630,15 +628,12 @@ describe('edit tools', () => {
   })
 
   it.each([
-    ['deletes at once in 自动, as undo brings them back', 'auto', false, 0],
-    ['asks the person in 全部审核 when no plan names the pictures', 'review', false, 1],
-    ['deletes without asking in 全部审核 when the approved plan names them', 'review', true, 0],
-  ] as const)('%s', async (_, mode, planned, asks) => {
+    ['deletes at once in 自动, as undo brings them back', 'auto', 0],
+    ['asks the person in 全部审核', 'review', 1],
+  ] as const)('%s', async (_, mode, asks) => {
     const { call, asked } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
-    const ids = pictureIds()
-    const plan = planned ? { turn: 'turn1', cap: { amount: 1, currency: 'USD' }, destructive: ids } : undefined
-    expect(await call('delete_items', { items: ['p1'] }, {}, plan, mode)).toEqual({ text: 'Deleted p1.' })
+    expect(await call('delete_items', { items: ['p1'] }, {}, mode)).toEqual({ text: 'Deleted p1.' })
     expect(asked).toHaveLength(asks)
     expect(pictureIds()).toEqual([])
   })
@@ -660,7 +655,7 @@ describe('edit tools', () => {
   it('keeps the pictures the person refused to let go', async () => {
     const { call } = await setup('decline')
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
-    expect(await call('delete_items', { items: ['p1'] }, {}, undefined, 'review')).toMatchObject({ isError: true })
+    expect(await call('delete_items', { items: ['p1'] }, {}, 'review')).toMatchObject({ isError: true })
     expect(pictureIds()).toHaveLength(1)
   })
 

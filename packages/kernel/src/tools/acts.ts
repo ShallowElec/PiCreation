@@ -8,6 +8,7 @@ import { appCommands } from '../commands'
 import type { AgentMode } from '../shared/agentMode'
 import { catalogue, gate, risksOf, type CatalogueEntry } from '../shared/catalogue'
 import { sizeText } from '../shared/size'
+import type { SpendRequest } from '../spend'
 
 /** What an action no person has does, as a plugin's tool. */
 interface Own {
@@ -24,14 +25,17 @@ interface Known {
   facts?: readonly string[]
 }
 
+/** Runs that can be priced before they are started. */
+export type Quoted = Pick<SpendRequest, 'kind' | 'nodes'>
+
 export interface Act {
   /** The action, by its id in the catalogue. */
   does: string | Own
   /** What it is given, of settings only those that change; left out, it may risk all the action can. */
   args?: unknown
   known?: readonly Known[]
-  /** Its price is weighed as it is about to be spent (`ToolContext.spend`), so what it costs and sends out is asked then. */
-  spends?: true
+  /** Its price is weighed as it is about to be spent (`ToolContext.spend`), so what it costs and sends out is asked then: `true` for what only the call itself can price. */
+  spends?: true | Quoted
 }
 
 /** An act as the gate has it, with what to tell the person of it. */

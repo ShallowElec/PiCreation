@@ -61,6 +61,8 @@ export interface Need {
   platforms: string[]
   /** Whether 自动 asks about it too, as 全部审核 does about every one. */
   always: boolean
+  /** It goes, or may go, past the person's budget, which a yes to its price alone does not say. */
+  past: boolean
 }
 
 /** How far an agent goes with a spend by itself. */
@@ -479,6 +481,22 @@ export class SpendGate {
   }
 
   /**
+   * What `request` of an agent that may spend `allowance` would need a yes to now, asking nobody and holding nothing; null
+   * when it would start nothing.
+   */
+  async quote(request: SpendRequest, allowance?: Allowance): Promise<Need | null> {
+    const session = this.#options.session()
+    const waits = waitsOf(session, request)
+    await this.#priceable(session, request, waits)
+    let need: Need | null = null
+    // Every spend needs one in 全部审核.
+    const consent: Consent = { mode: 'review', sends: () => false, ask: async (n) => void (need = n) }
+    const weighed = await this.#inTurn(() => this.#weigh(session, { ...request, consent }, allowance, waits))
+    if (weighed.each.size) await weighed.ask?.()
+    return need
+  }
+
+  /**
    * What the project in `session`, the open one when left out, has spent so far, as its ledger has it: what is written
    * down there stays spent, whatever happens to the pictures that record it. On a server it is what the person
    * `account` spent.
@@ -736,7 +754,7 @@ export class SpendGate {
     /** Whether an agent's spend needs a yes that neither the budget nor its allowance asks for, and in 自动 too. */
     const always = !!consent && (consent.asks === true || (free && platforms.some((platform) => !consent.sends(platform))))
     const must = always || consent?.mode === 'review'
-    const needs = (facts: string[], also: boolean) => async (): Promise<Allowance | undefined> => {
+    const needs = (facts: string[], also: boolean, over: boolean) => async (): Promise<Allowance | undefined> => {
       const sent = platforms.length ? [`图片和提示词会发送到 ${platforms.join('、')}`] : []
       return consent?.ask?.({
         title: verbOf(request),
@@ -744,11 +762,13 @@ export class SpendGate {
         price: { cost: adds, unpriced: unweighed, hourly },
         platforms,
         always: always || also,
+        past: over,
       })
     }
     const holding = { actor: request.actor, account, unpriced }
     // A free run needs no grant either: weighed again once added, its pictures are still free.
-    if (free && must && consent?.ask) return { ask: needs([], false), hold: { ...holding, cost: [] }, each, more: NOTHING, jobs, waiting }
+    if (free && must && consent?.ask)
+      return { ask: needs([], false, false), hold: { ...holding, cost: [] }, each, more: NOTHING, jobs, waiting }
     if (free && !must) return { ask: null, adds, each, more: NOTHING, jobs, waiting }
     const grant =
       request.kind !== 'spend' && request.grant !== undefined
@@ -883,7 +903,14 @@ export class SpendGate {
       if (action !== 'accept') throw new KernelError('refused', `未${verb}：${REFUSED[action]}`)
       return undefined
     }
-    return { ask: consent?.ask ? needs([ask.message ?? ''], !may || others.length > 0) : inAsk, hold, each, more, jobs, waiting }
+    return {
+      ask: consent?.ask ? needs([ask.message ?? ''], !may || others.length > 0, !!past || !!doubt) : inAsk,
+      hold,
+      each,
+      more,
+      jobs,
+      waiting,
+    }
   }
 
   /** The platforms that what was estimated at `parts` goes to, by name, those of its calls of `unpriced` among them. */

@@ -21,7 +21,7 @@ import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentQuestion } from '../shared/question'
 import { decided, questionsIn } from '../fixtures/decided'
-import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
+import { Dispatcher, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
@@ -154,7 +154,6 @@ async function setup(o: {
   tools.sync()
   const asked: AskRequest[] = []
   const waited: AgentQuestion[] = []
-  const plans = new Plans()
   const ask = async (request: AskRequest): Promise<AskAnswer> => {
     asked.push(request)
     const action = o.answer ?? 'accept'
@@ -166,7 +165,6 @@ async function setup(o: {
     registry,
     session: () => session,
     grants,
-    plans,
     spend: new SpendGate({ session: () => session, budget: () => null, ask, warn: (message) => expect.fail(message) }),
     error: () => undefined,
     newId: unused,
@@ -179,8 +177,7 @@ async function setup(o: {
     signal: new AbortController().signal,
     progress: () => undefined,
   }
-  const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) => {
-    if (plan) plans.approve(session, caller.actor, plan)
+  const call = (name: string, args: unknown, tier: Tier = 'run') => {
     const once = () => dispatcher.call(name, args, caller, { audience: 'builtin', tier })
     return decided(session, once, (o.answer ?? 'accept') === 'accept', waited)
   }
@@ -422,16 +419,10 @@ describe('PluginTools', () => {
     expect(nameOf(set.pictures[0]!)).toBe(written ? '夜景' : '灯塔')
   })
 
-  it('asks about a destructive plugin tool by the pictures it names, which the turn’s plan can approve', async () => {
+  it('asks about a destructive plugin tool by the pictures it names', async () => {
     const set = await setup({ tools: [declared('drop', 'destructive')], invoke: answering(async () => ({ text: 'done' })) })
     await set.call('paint_drop', { items: ['p1'] }, 'edit')
     expect(set.waited.map((q) => q.lines.map((line) => line.objects))).toEqual([[['灯塔']]])
-    await set.call('paint_drop', { items: ['p1'] }, 'edit', {
-      turn: 't1',
-      cap: { amount: 0, currency: 'USD' },
-      destructive: [set.pictures[0]!],
-    })
-    expect(set.waited).toHaveLength(1)
   })
 
   it('keeps a call’s tool while another plugin changes, so the call ends with its own result', async () => {

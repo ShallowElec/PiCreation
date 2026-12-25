@@ -15,7 +15,7 @@ import { defaultRecipe, IMAGE, type Offering } from '../shared/image'
 import type { StoryDraft } from '../shared/story'
 import type { ClientView } from '../shared/view'
 import { Views } from '../views'
-import { Dispatcher, Plans } from './dispatcher'
+import { Dispatcher } from './dispatcher'
 import { ToolRegistry } from './registry'
 import { registerStoryTools } from './storySuggestions'
 
@@ -133,8 +133,7 @@ beforeEach(async () => {
     registry,
     session: () => session,
     grants: new Grants(),
-    plans: new Plans(),
-    spend: { run: unused },
+    spend: { run: unused, quote: unused },
     error: unused,
     newId: unused,
   })

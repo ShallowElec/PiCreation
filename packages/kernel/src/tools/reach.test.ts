@@ -12,7 +12,7 @@ import type { Contribution } from '../shared/api'
 import { SERVER_WORKER_CALLS } from '../shared/calls/machines'
 import { catalogue } from '../shared/catalogue'
 import { siteTools } from '../sites/tools'
-import { Plans, startTask } from './dispatcher'
+import { startTask } from './dispatcher'
 import { editTools } from './edit'
 import { editPicture } from './editPicture'
 import { checkQuestion } from './questions'
@@ -306,7 +306,7 @@ function builtinTools() {
   for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, has: unused, download: unused })) registry.register(tool)
   registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
   registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
-  registerRunTools(registry, { spend: { estimate: unused }, plans: new Plans(), ask: unused, budget: unused, turnCap: unused })
+  registerRunTools(registry, { spend: { estimate: unused } })
   return [...registry.list('builtin'), ...registry.list('mcp')]
 }
 

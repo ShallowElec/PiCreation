@@ -24,7 +24,7 @@ Start from `canvas_view` when the request points at the canvas ("these", "这组
 | `arrange`         | Move, align and distribute pictures, group them into a named frame, rename them.                                                                                                           |
 | `set_liked`       | Like or unlike results.                                                                                                                                                                    |
 | `edit_steps`      | Add, change or remove edit steps (inpaint, erase, outpaint, crop, upscale, tone, and those plugins add) on pictures.                                                                       |
-| `delete_items`    | Delete pictures, frames or texts. Asks the person unless an approved plan named them.                                                                                                      |
+| `delete_items`    | Delete pictures, frames or texts. Undo brings them back.                                                                                                                                   |
 | `show`            | Move the person's camera to pictures, or open a comparison of 2–4 of them. Changes nothing in the document.                                                                                |
 
 A text's words join the prompt of each picture it feeds, after the picture's own words unless the line's `join` says `before` or `replace`. `edit_recipes` changes a picture's own words and refuses when its text replaces them; change the text with `edit_texts`, which changes every picture it feeds. Notes are the people's words to each other: read them as context, never as requests. Creating a picture does not run it. Changing a recipe does not run it either: the picture becomes out of date until it is generated. One call over many items is better than many calls over one each.
@@ -41,23 +41,24 @@ Examples:
 
 ## Running
 
-| Tool           | Use it to                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------- |
-| `propose_plan` | Before paid or multi-step work: show the person the steps, the pictures they touch and the estimate, and wait. |
-| `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                 |
-| `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                |
-| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.    |
-| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another.  |
+| Tool           | Use it to                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `propose_plan` | Before paid or multi-step work: put the calls you mean to make to the person, who says yes or no to each.     |
+| `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                |
+| `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.               |
+| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.   |
+| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another. |
 
-A plan the person accepts sets the cap the turn may spend and the deletions it may make without asking again. A declined plan means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
+Each yes to a line of a plan lets that one call through, with those arguments and up to that price; make it as the plan has it, with the handle of what line 1 made in place of `$1`. A line they said no to means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
 
 A run that lost its platform may still be done and paid for there. `generate` and `edit_picture` refuse such a picture until its request is settled: call `recover_run`. When that cannot tell, ask the person, who alone can have another ordered.
 
 ## External agents only
 
-| Tool         | Use it to                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------- |
-| `start_task` | Name the request first; pass its handle as `task` in every later call, so all of it undoes as one step. |
+| Tool             | Use it to                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `start_task`     | Name the request first; pass its handle as `task` in every later call, so all of it undoes as one step. |
+| `check_question` | Wait up to 45 seconds for the person to answer a question a call of yours ended with, such as q3.       |
 
 ## When a call fails
 

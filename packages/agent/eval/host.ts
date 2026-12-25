@@ -191,7 +191,7 @@ export function fixtureHost(fixture: Fixture, selection: readonly string[]): { h
         return text(`Created ${ids.join(' ')}; not run yet.`)
       }
       case 'propose_plan':
-        return text('The person accepted the plan.')
+        return text('The person answered this plan already (q1): make the calls they said yes to, each as the plan has it.')
       case 'generate': {
         const ids = touched(call).map((id) => `r${++runs} (${id})`)
         return text(`Started ${ids.join(', ')}.`)

@@ -155,7 +155,7 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
-import { Dispatcher, Plans, startTask } from './tools/dispatcher'
+import { Dispatcher, startTask } from './tools/dispatcher'
 import { checkQuestion } from './tools/questions'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
@@ -1253,7 +1253,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   tools.register(generatedProviders.trialProvider)
   tools.register(generatedProviders.proposeProviderInstall)
-  const plans = new Plans()
   const live = new Live({
     open: () => session,
     keepStopped: (account, id, at) => standings.setStopped(account, id, at),
@@ -1270,7 +1269,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     live,
     session: current,
     grants,
-    plans,
     spend,
     turnCap: (account) => preferences(account).agent.turnCap,
     served: options.principalHeader !== undefined,
@@ -1291,7 +1289,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     registry: tools,
     dispatcher,
     live,
-    plans,
     asks,
     preferences: (account) => preferences(account).agent,
     mode: (account) => preferences(account).agentMode,
@@ -1367,11 +1364,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   registerStoryTools(tools, { newId: randomUUID, now: Date.now, views, catalog: (account) => backends.info(account) })
   registerRunTools(tools, {
     spend,
-    plans,
-    ask: (request, signal) => asks.ask(request, signal),
-    budget: (account) => preferences(account).budget,
-    // A plan's cap is offered at no less than what one agent turn's model calls may spend.
-    turnCap: () => ownerPreferences().agent.turnCap,
   })
   const unfinished = new Unfinished(join(dataDir, 'unfinished'), (message) => logs.add('kernel', 'warn', message))
   const projects = new Projects({

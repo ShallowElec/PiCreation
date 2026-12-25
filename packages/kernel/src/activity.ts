@@ -393,7 +393,7 @@ export class CallRecord {
   /** Whether the person said yes to any, and how long they took over all. */
   agreed = false
   /** What became of the question it needed a yes to, where it had none. */
-  ruled: Exclude<Ruling, { is: 'yes' }> | undefined
+  ruled: Extract<Ruling, { is: 'no' | 'wait' }> | undefined
   waited = 0
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false

@@ -41,8 +41,8 @@ export interface AgentTurn {
   spent: Cost[]
   /** What its model calls have cost, against the cap they may reach (USD, the currency models are priced in). */
   model: { spent: Cost; cap: Cost }
-  /** The cap of the plan the person approved for the turn, which everything it spends in that currency counts against. */
-  plan?: Cost
+  /** What the person agreed that it spends without asking again, which everything it spends in that currency counts against. */
+  agreed?: Cost
 }
 
 /** One action of a turn, as the project's ledger has it. */

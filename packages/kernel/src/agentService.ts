@@ -24,7 +24,7 @@ import { messageOf, worded } from './shared/reason'
 import { modeNow, type ModeSet } from './shared/agentMode'
 import { KernelError, type CallContext } from './shared/rpc'
 import type { Live } from './live'
-import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
+import { tierOf, type Dispatcher, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolRegistry } from './tools/registry'
 import { withoutPaths } from './withoutPaths'
 
@@ -51,7 +51,7 @@ const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
 const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
 const CAPPED = '这一轮的花费到了上限，已经停下。已经开始的生成会继续完成。'
 /** The questions a turn puts to its page, which go with the turn when it stops. */
-const TURN_ASKS = new Set<AskOrigin['kind']>(['agent', 'plan'])
+const TURN_ASKS = new Set<AskOrigin['kind']>(['agent'])
 /** Why a login did not finish, by how its question ended. */
 const NOT_LOGGED_IN: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
   decline: '已取消登录',
@@ -85,7 +85,6 @@ export interface AgentServiceOptions {
   dispatcher: Pick<Dispatcher, 'call'>
   /** Hears of each turn as it begins and ends, and stops one. */
   live?: Pick<Live, 'turnBegan' | 'turnEnded'>
-  plans: Pick<Plans, 'of'>
   asks: Pick<Ask, 'ask' | 'cancel'>
   /** `account`'s choices of provider, model and effort, and their cap on a turn. */
   preferences(account: string): AgentPreferences
@@ -518,7 +517,7 @@ export class AgentService {
     const { entries, total } = running.session.ledger.turn(running.turn)
     const { currency } = running.modelCap
     const llm = entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
-    const plan = this.#o.plans.of(running.session, running.actor, running.turn)
+    const { cap } = running.session.questions?.given(askerOf(this.#caller(running, running.stop.signal)), running.turn) ?? {}
     return {
       turn: running.turn,
       ...(running.client === undefined ? {} : { client: running.client }),
@@ -526,7 +525,7 @@ export class AgentService {
       status: running.status,
       spent: total,
       model: { spent: { amount: amountIn(llm, currency), currency }, cap: running.modelCap },
-      ...(plan ? { plan: plan.cap } : {}),
+      ...(cap ? { agreed: cap } : {}),
     }
   }
 
@@ -748,24 +747,14 @@ export class AgentService {
   }
 
   /**
-   * Whether `running` spent what it may: its model calls their cap (in USD, as models are priced), or everything it
-   * spent in the currency of the plan approved for it that plan's cap. The two are weighed apart, as no rate converts
-   * one currency into the other, so a turn always has a cap on its model calls.
+   * Whether the model calls of `running` reached their cap. What else it spends is asked about before it is spent
+   * (`tools/consent.ts`), so it stops no turn.
    */
   #reached(running: Running): boolean {
     const { actor, account, session } = running
     if ((modeNow(session.modes?.of(agentKey({ actor, account }))) ?? modeNow(this.#o.mode(account))) === 'bypass') return false
-    const { entries, total } = running.session.ledger.turn(running.turn)
-    const cap = running.modelCap
-    if (
-      amountIn(
-        entries.flatMap((e) => (e.kind === 'llm' ? e.cost : [])),
-        cap.currency,
-      ) >= cap.amount
-    )
-      return true
-    const plan = this.#o.plans.of(running.session, running.actor, running.turn)
-    return plan !== undefined && amountIn(total, plan.cap.currency) >= plan.cap.amount
+    const llm = session.ledger.turn(running.turn).entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
+    return amountIn(llm, running.modelCap.currency) >= running.modelCap.amount
   }
 
   /**

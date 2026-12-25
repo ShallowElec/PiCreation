@@ -14,7 +14,7 @@ import { pictureLabel } from '../shared/aiLabel'
 import type { AskAnswer, AskRequest, AskValues } from '../shared/ask'
 import { DEFAULT_NET } from '../shared/prefs'
 import { Grants } from '../permissions'
-import { Dispatcher, Plans } from './dispatcher'
+import { Dispatcher } from './dispatcher'
 import { Handles } from './handles'
 import { Drafts, providerTools } from './provider'
 import { definitionChanges, providerTrialTools } from './providerTrial'
@@ -483,8 +483,7 @@ it.each(['trial_provider', 'propose_provider_install'])(
       registry,
       session: () => expect.fail('a refused call reads no project'),
       grants: new Grants(),
-      plans: new Plans(),
-      spend: { run: () => expect.fail('a refused call spends nothing') },
+      spend: { run: () => expect.fail('a refused call spends nothing'), quote: () => expect.fail('a refused call is not priced') },
       error: (message) => expect.fail(message),
       newId: () => 'turn',
     })

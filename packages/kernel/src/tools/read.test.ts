@@ -17,7 +17,7 @@ import { NOTE, TEXT, TEXT_OUT } from '../shared/text'
 import type { ClientView } from '../shared/view'
 import { SpendGate } from '../spend'
 import { Views } from '../views'
-import { Dispatcher, Plans } from './dispatcher'
+import { Dispatcher } from './dispatcher'
 import { registerReadTools } from './read'
 import { ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
@@ -175,8 +175,7 @@ function tools(view?: ClientView, models: BackendInfo | ((account: string) => Ba
     registry,
     session: () => session,
     grants: new Grants(),
-    plans: new Plans(),
-    spend: { run: unused },
+    spend: { run: unused, quote: unused },
     error: unused,
     newId: unused,
   })

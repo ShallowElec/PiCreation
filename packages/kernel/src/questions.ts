@@ -28,6 +28,13 @@ const YES_MS = 24 * 60 * 60_000
 const lineSchema = questionLineSchema.extend({
   /** The tool and its arguments, hashed: they can hold a whole prompt. */
   digest: z.string(),
+  /**
+   * It is of a plan, whose runs before it may change what its cards show: `loose`, that does not matter to it, `asIs` it
+   * does, as to a deletion (`cardState`).
+   */
+  planned: z.enum(['loose', 'asIs']).optional(),
+  /** Its price is what the agent expects, as nothing can say it yet; nor where it goes. */
+  guessed: z.literal(true).optional(),
   /** The call that asked, by its entry in 活动. */
   call: z.string(),
   /** What each card it is about was, by id (`cardState`). */
@@ -70,6 +77,8 @@ const keptSchema = z.object({
   account: z.string(),
   scope: z.literal('admin').optional(),
   node: z.string().optional(),
+  /** Of a plan: what the agent says it does, and the cards its calls made so far, by id, as its lines name them (`$1`). */
+  plan: z.object({ summary: z.string(), made: z.record(z.string(), z.string()) }).optional(),
   /** Takes further lines while it waits. */
   open: z.boolean().optional(),
   lines: z.array(lineSchema),
@@ -83,12 +92,23 @@ export interface Wanted extends Pick<Question, 'who' | 'turn' | 'agent' | 'task'
   joins: boolean
   /** What its task has spent so far in `currency`. */
   spent?: (currency: string) => number
-  line: Omit<Line, 'id' | 'answer' | 'told' | 'used' | 'by'>
+  line: Omit<Line, 'id' | 'answer' | 'told' | 'used' | 'by' | 'planned' | 'guessed' | 'nth' | 'why'>
+  /** Its digest with the cards of `made` named as a plan's lines name them. */
+  as(made: Readonly<Record<string, string>>): string
+  /** What each card is to a line of a plan, by id (`Line.planned`). */
+  planned?: Readonly<Record<string, string>>
+  /** Nothing but what a plan says of it holds it back. */
+  free?: boolean
 }
+
+/** What a yes covers of what a call does, as it finds out only once under way. */
+export type Covered = Pick<Wanted['line'], 'price' | 'terms'> & { platforms: readonly string[] }
 
 /** What a call may do: go ahead on the yes it had, wait for the answer to `no`, or leave it as the person said no. */
 export type Ruling =
-  | { is: 'yes'; no: number; waited: number }
+  /** `line` is the one agreed to. */
+  | { is: 'yes'; no: number; line: string; waited: number }
+  | { is: 'free' }
   | { is: 'no'; no: number }
   /** `known`: it was asked already. `changed`: why the yes it had is not for this, by the names of the cards that changed. */
   | { is: 'wait'; no: number; known: boolean; changed?: string[] }
@@ -96,6 +116,8 @@ export type Ruling =
 /** What an answer is told to its agent as. */
 export interface News {
   no: number
+  /** Its place in a plan. */
+  nth?: number | undefined
   title: string
   yes: boolean
   again?: string | undefined
@@ -120,6 +142,9 @@ const waits = (question: Question) => question.lines.some(({ answer }) => !answe
 /** Whether a yes `line` had is still there to be used. */
 const usable = ({ answer, used }: Line, now: number) => answer?.yes === true && !used && now - answer.at < YES_MS
 
+/** Whether the no to `line` still holds. */
+const refuses = ({ answer }: Line, now: number) => answer?.yes === false && now - answer.at < YES_MS
+
 const hash = (value: unknown) =>
   createHash('sha256')
     .update(JSON.stringify(sorted(value)))
@@ -138,12 +163,31 @@ function sorted(value: unknown): unknown {
 /** Call `tool` with `args`, its handles replaced by the ids they stand for. */
 export const digestOf = (tool: string, args: unknown): string => hash([tool, args])
 
-/** What card `id` is and what leads into it, which decides what a run of it makes and what its deletion takes. */
-export function cardState({ nodes, edges }: ProjectDocument, id: string): string {
+/** `value` with the cards of `made` in it named so, wherever one stands by itself. */
+export function renamed(value: unknown, made: Readonly<Record<string, string>>): unknown {
+  if (typeof value === 'string') return Object.hasOwn(made, value) ? made[value] : value
+  if (Array.isArray(value)) return value.map((v) => renamed(v, made))
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, renamed(v, made)]))
+}
+
+/**
+ * What card `id` is and what leads into it, which decides what a run of it makes and what its deletion takes; for a line
+ * of a plan, `loose`, without what runs made there, as those the plan has before it are to.
+ */
+export function cardState({ nodes, edges }: ProjectDocument, id: string, loose = false): string {
+  const params = (of: string) => (loose ? unmade(nodes[of]?.params) : nodes[of]?.params)
   const into = Object.values(edges)
     .filter(({ to }) => to.node === id)
-    .map(({ from, to }) => JSON.stringify(sorted([from, to, nodes[from.node]?.params])))
-  return hash([nodes[id]?.params, into.toSorted()])
+    .map(({ from, to }) => JSON.stringify(sorted([from, to, params(from.node)])))
+  return hash([params(id), into.toSorted()])
+}
+
+/** `params` of a card without what runs made of it, which leaves those of a picture brought in from elsewhere. */
+function unmade(params: Record<string, unknown> | undefined): unknown {
+  if (!Array.isArray(params?.['results'])) return params
+  const { results, current: _current, outputs: _outputs, startedBy: _startedBy, ...rest } = params
+  return { ...rest, results: (results as unknown[]).filter((r) => typeof r !== 'object' || r === null || !('made' in r)) }
 }
 
 export class Questions {
@@ -193,20 +237,23 @@ export class Questions {
 
   /** The questions waiting, oldest first, as pages have them. */
   pending(): AgentQuestion[] {
-    return this.#questions.filter(waits).map(({ id, at, agent, task, account, scope, node, lines }) => ({
+    return this.#questions.filter(waits).map(({ id, at, agent, task, account, scope, node, plan, lines }) => ({
       id,
       at,
       agent,
       account,
       ...(task === undefined ? {} : { task }),
+      ...(plan ? { summary: plan.summary } : {}),
       ...(scope === undefined ? {} : { scope }),
       ...(node === undefined ? {} : { node }),
       lines: lines
         .filter(({ answer }) => !answer)
-        .map(({ id, title, objects, facts, irreversible, cost, cap }) => ({
+        .map(({ id, title, objects, facts, irreversible, cost, cap, nth, why }) => ({
           ...{ id, title, objects, facts, irreversible },
           ...(cost ? { cost } : {}),
           ...(cap ? { cap } : {}),
+          ...(nth === undefined ? {} : { nth }),
+          ...(why === undefined ? {} : { why }),
         })),
     }))
   }
@@ -239,18 +286,18 @@ export class Questions {
     return this.#inTurn(async () => {
       const { who, line } = wanted
       const now = Date.now()
-      const had = this.#questions
-        .flatMap((q) => (q.who === who ? q.lines.map((line) => ({ q, line })) : []))
-        .filter((l) => l.line.digest === line.digest)
+      const had = this.#had(wanted)
       const open = had.find((l) => !l.line.answer)
       if (open) return { is: 'wait', no: open.q.no, known: true }
-      const no = had.find((l) => l.line.answer?.yes === false && !l.line.told)
+      const nos = had.filter((l) => l.line.answer?.yes === false)
+      // Nothing else would ask about a free one, so a no turns its first call away, told or not, and has the next ask.
+      const no = nos.find(({ line }) => (wanted.free ? refuses(line, now) && !line.used : !line.told))
       if (no) {
-        await this.#save(this.#with(no.line, { told: true }))
+        await this.#save(this.#with(no.line, { told: true, ...(wanted.free ? { used: true } : {}) }))
         return { is: 'no', no: no.q.no }
       }
       const yeses = had.filter((l) => usable(l.line, now))
-      const yes = yeses.find((l) => same(l.line, line))
+      const yes = yeses.find((l) => same(l, wanted))
       if (yes) {
         // The cap was offered on top of what the task had spent; the one that uses it may be another, or have spent more.
         const { cap } = yes.line
@@ -259,13 +306,19 @@ export class Questions {
         await this.#save(
           this.#with(yes.line, { used: true, told: true, ...(turn === undefined ? {} : { by: turn }), ...(raised ? { cap: raised } : {}) }),
         )
-        return { is: 'yes', no: yes.q.no, waited: yes.line.answer!.at - yes.q.at }
+        return { is: 'yes', no: yes.q.no, line: yes.line.id, waited: yes.line.answer!.at - yes.q.at }
       }
       const [stale] = yeses
-      const changed = stale && changedIn(stale.line, line)
+      if (wanted.free && !nos.some((l) => refuses(l.line, now))) {
+        // It asks about its price as it is about to spend, if at all.
+        if (stale) await this.#save(this.#with(stale.line, { used: true }))
+        return { is: 'free' }
+      }
+      const changed = stale && changedIn(stale, wanted)
       const asked: Line = {
         ...line,
-        ...(changed ? { facts: [...line.facts, since(stale.line, line, changed)] } : {}),
+        ...(wanted.free ? { modes: ['review', 'auto'] as AgentMode[] } : {}),
+        ...(changed ? { facts: [...line.facts, since(stale, wanted, changed)] } : {}),
         id: randomUUID(),
       }
       // One that was agreed to as it was is no use any more.
@@ -273,13 +326,97 @@ export class Questions {
       const joined = wanted.joins
         ? rest.find((q) => q.open && q.who === who && q.turn === wanted.turn && q.scope === wanted.scope && waits(q))
         : undefined
-      const { joins, line: _line, spent: _spent, ...asks } = wanted
+      const { joins, line: _line, spent: _spent, as: _as, planned: _planned, free: _free, ...asks } = wanted
       const question: Question = joined
         ? { ...joined, lines: [...joined.lines, asked] }
         : { ...asks, id: `${QUESTION}${randomUUID()}`, no: this.#next, at: now, ...(joins ? { open: true } : {}), lines: [asked] }
       await this.#save(joined ? rest.map((q) => (q === joined ? question : q)) : [...rest, question], joined ? this.#next : this.#next + 1)
       return { is: 'wait', no: question.no, known: false, ...(changed ? { changed } : {}) }
     })
+  }
+
+  /**
+   * Puts `lines` to the person as one question, the plan `asks` is of; the same one proposed again while it waits, or
+   * while a yes to it is not used, is that one.
+   */
+  propose(asks: Omit<Question, 'id' | 'no' | 'at' | 'open' | 'lines'>, lines: Omit<Line, 'id'>[]): Promise<{ no: number; known: boolean }> {
+    return this.#inTurn(async () => {
+      const now = Date.now()
+      const digests = (q: Pick<Question, 'lines'> | { lines: Omit<Line, 'id'>[] }) => q.lines.map(({ digest }) => digest).join()
+      const same = this.#questions.find(
+        (q) => q.plan && q.who === asks.who && digests(q) === digests({ lines }) && (waits(q) || q.lines.some((l) => usable(l, now))),
+      )
+      if (same) return { no: same.no, known: true }
+      const no = this.#next
+      const question = {
+        ...asks,
+        id: `${QUESTION}${randomUUID()}`,
+        no,
+        at: now,
+        lines: lines.map((line) => ({ ...line, id: randomUUID() })),
+      }
+      await this.#save([...this.#questions, question], no + 1)
+      return { no, known: false }
+    })
+  }
+
+  /** Whether a plan says anything of `wanted` that still holds. */
+  planned(wanted: Wanted): boolean {
+    const now = Date.now()
+    return this.#had(wanted).some(({ line }) => line.planned && (!line.answer || usable(line, now) || refuses(line, now)))
+  }
+
+  /** Whether the yes to line `id`, which its call has used, says yes to `what` too. */
+  covers(id: string, what: Covered): boolean {
+    const line = this.#questions.flatMap((q) => q.lines).find((l) => l.id === id)
+    const goes = !!line?.guessed || what.platforms.every((platform) => line?.platforms?.includes(platform))
+    return !!line?.planned && goes && what.terms.every((term) => line.terms.includes(term)) && !dearer(line, what)
+  }
+
+  /**
+   * The call of line `id` of a plan is done, which made the card `made` first: the lines left know that as theirs, and go
+   * by their cards as they are now, where they had them right before it and only the call changed them since, not
+   * `others`, the cards that somebody else wrote meanwhile.
+   */
+  went(
+    id: string,
+    {
+      before,
+      after,
+      made,
+      others,
+    }: { before: ProjectDocument; after: ProjectDocument; made: string | undefined; others: ReadonlySet<string> },
+  ): Promise<void> {
+    return this.#inTurn(async () => {
+      const question = this.#questions.find((q) => q.lines.some((l) => l.id === id))
+      const nth = question?.lines.find((l) => l.id === id)?.nth
+      if (!question?.plan || nth === undefined) return
+      const names = { ...question.plan.made, ...(made === undefined ? {} : { [made]: `$${nth}` }) }
+      const byName = new Map(Object.entries(names).map(([node, name]) => [name, node]))
+      const feeds = Object.values(after.edges)
+      const theirs = (node: string) => others.has(node) || feeds.some(({ from, to }) => to.node === node && others.has(from.node))
+      const now = ({ cards, planned }: Line): Line['cards'] =>
+        Object.fromEntries(
+          Object.entries(cards).map(([card, { name, was }]) => {
+            const loose = planned === 'loose'
+            const node = byName.get(card) ?? card
+            const stood = !theirs(node) && (was === '' || cardState(before, node, loose) === was)
+            return [card, { name, was: stood && node in after.nodes ? cardState(after, node, loose) : was }]
+          }),
+        )
+      const lines = question.lines.map((l) => (l.used ? l : { ...l, cards: now(l) }))
+      await this.#save(this.#questions.map((q) => (q === question ? { ...q, plan: { ...question.plan!, made: names }, lines } : q)))
+    })
+  }
+
+  /** The lines there are of the call `wanted` is. */
+  #had(wanted: Wanted): Had[] {
+    return this.#questions
+      .filter((q) => q.who === wanted.who)
+      .flatMap((q) => {
+        const digest = q.plan ? wanted.as(q.plan.made) : wanted.line.digest
+        return q.lines.filter((line) => line.digest === digest).map((line) => ({ q, line }))
+      })
   }
 
   /** The person `account`, whose page may answer for the machine with `admin`, answers lines of question `id`. */
@@ -329,7 +466,7 @@ export class Questions {
     return this.#inTurn(async () => {
       const told = (q: Question, line: Line) => q.who === who && !!line.answer && !line.told
       const news = this.#questions.flatMap((q) =>
-        q.lines.filter((line) => told(q, line)).map(({ title, answer, again }) => ({ no: q.no, title, yes: answer!.yes, again })),
+        q.lines.filter((line) => told(q, line)).map(({ nth, title, answer, again }) => ({ no: q.no, nth, title, yes: answer!.yes, again })),
       )
       if (news.length)
         await this.#save(this.#questions.map((q) => ({ ...q, lines: q.lines.map((l) => (told(q, l) ? { ...l, told: true } : l)) })))
@@ -342,7 +479,9 @@ export class Questions {
     const stands = () => {
       const question = this.#questions.find((q) => q.who === who && q.no === no)
       if (!question) return 'gone'
-      return waits(question) ? 'waiting' : question.lines.map(({ title, answer, again }) => ({ no, title, yes: answer!.yes, again }))
+      return waits(question)
+        ? 'waiting'
+        : question.lines.map(({ nth, title, answer, again }) => ({ no, nth, title, yes: answer!.yes, again }))
     }
     const now = stands()
     if (now !== 'waiting' || signal.aborted) return now
@@ -397,26 +536,34 @@ export class Questions {
   }
 }
 
-/** Whether a yes to `was` is one to `is`: of the same cards as they were, risking nothing more and costing no more. */
-const same = (was: Line, is: Wanted['line']) =>
-  !changedIn(was, is).length && is.terms.every((term) => was.terms.includes(term)) && !dearer(was, is)
+interface Had {
+  q: Question
+  line: Line
+}
+
+/** Whether a yes to `had` is one to `is`: of the same cards as they were, risking nothing more and costing no more. */
+const same = (had: Had, is: Wanted) =>
+  !changedIn(had, is).length && is.line.terms.every((term) => had.line.terms.includes(term)) && !dearer(had.line, is.line)
 
 /** Whether `is` costs more than a yes to `was` covers. */
-function dearer(was: Line, is: Wanted['line']): boolean {
+function dearer(was: Line, is: Pick<Covered, 'price'>): boolean {
   if (!is.price) return false
   const { cost, unpriced } = beyond(was.price ?? { cost: [], unpriced: [] }, is.price).past
   return cost.length > 0 || unpriced.length > 0
 }
 
-/** What the person is told of why a yes to `was` is not one to `is`, whose cards `changed`. */
-const since = (was: Line, is: Wanted['line'], changed: string[]): string => {
+/** What the person is told of why a yes to `had` is not one to `is`, whose cards `changed`. */
+const since = ({ line }: Had, is: Wanted, changed: string[]): string => {
   if (changed.length) return `${changed.join('、')}在上次同意后改过`
-  return dearer(was, is) && was.cost?.length ? `比上次同意的贵，当时是 ${was.cost.map(money).join(' + ')}` : '和上次同意的内容不同'
+  return dearer(line, is.line) && line.cost?.length ? `比上次同意的贵，当时是 ${line.cost.map(money).join(' + ')}` : '和上次同意的内容不同'
 }
 
-/** The names of the cards that are not as they were in `was`. */
-const changedIn = (was: Line, is: Wanted['line']): string[] =>
-  Object.entries(is.cards).flatMap(([id, { name, was: state }]) => (state === was.cards[id]?.was ? [] : [`「${name}」`]))
+/** The names of the cards that are not as they were in `had`. */
+const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Wanted): string[] =>
+  Object.entries(cards).flatMap(([id, { name, was }]) => {
+    const had = line.cards[q.plan?.made[id] ?? id]?.was
+    return had === (line.planned ? planned?.[id] : was) ? [] : [`「${name}」`]
+  })
 
 /** What `lines` do, each action once. */
 export const titleOf = (lines: readonly { title: string }[]): string => [...new Set(lines.map(({ title }) => title))].join('、')

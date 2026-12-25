@@ -27,7 +27,7 @@ import { because } from '../shared/reason'
 import type { AgentQuestion } from '../shared/question'
 import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
-import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
+import { Dispatcher, type Scope, type Tier } from './dispatcher'
 import type { Act } from './acts'
 import { write } from './edit'
 import { handle } from './handles'
@@ -224,7 +224,6 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const registry = new ToolRegistry()
   const ran: string[] = []
   register(registry, ran)
-  const plans = new Plans()
   const live = new Live({
     open: () => session,
     emit: () => undefined,
@@ -238,7 +237,6 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     live,
     session: () => session,
     grants,
-    plans,
     spend: new SpendGate({ session: () => spending, budget: () => null, ask, warn: unused }),
     served,
     error: (message) => errors.push(message),
@@ -253,8 +251,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     progress: () => undefined,
     ...(via ? { via } : {}),
   }
-  const call = (name: string, args: unknown, scope: Partial<Scope> = {}, plan?: ApprovedPlan) => {
-    if (plan) plans.approve(session, caller.actor, plan)
+  const call = (name: string, args: unknown, scope: Partial<Scope> = {}) => {
     const once = () =>
       dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run', allowance: { cap: usd(1), used: () => [] }, ...scope })
     return decided(session, once, answer === 'accept', waited)
@@ -267,29 +264,19 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
 
 describe('Dispatcher', () => {
   type Expect = 'runs' | 'asks' | 'refused'
-  const plan =
-    (turn: string, destructive: string[]): ((ids: string[]) => ApprovedPlan) =>
-    (ids) => ({
-      turn,
-      cap: usd(1),
-      destructive: destructive.map((d) => ids[Number(d)] ?? d),
-    })
-  it.each<[string, Expect, Effect, Tier, ((ids: string[]) => ApprovedPlan) | undefined, number]>([
-    ['read with a read scope', 'runs', 'read', 'read', undefined, 0.5],
-    ['edit with a read scope', 'refused', 'edit', 'read', undefined, 0.5],
-    ['edit with an edit scope', 'runs', 'edit', 'edit', undefined, 0.5],
-    ['delete with a read scope', 'refused', 'destructive', 'read', plan('t1', ['0', '1']), 0.5],
-    ['delete with no plan', 'asks', 'destructive', 'edit', undefined, 0.5],
-    ['delete planned for both', 'runs', 'destructive', 'edit', plan('t1', ['0', '1']), 0.5],
-    ['delete planned for one of the two', 'asks', 'destructive', 'edit', plan('t1', ['0']), 0.5],
-    ['delete planned in another turn', 'asks', 'destructive', 'edit', plan('t2', ['0', '1']), 0.5],
-    ['run with an edit scope', 'refused', 'run', 'edit', undefined, 0.5],
-    ['run within the allowance', 'runs', 'run', 'run', undefined, 0.5],
-    ['run past the allowance', 'asks', 'run', 'run', undefined, 2],
-  ])('%s: %s', async (_, expected, effect, tier, planOf, price) => {
-    const { a, b, call, ran, asked, waited } = await setup('accept', price)
+  it.each<[string, Expect, Effect, Tier, number]>([
+    ['read with a read scope', 'runs', 'read', 'read', 0.5],
+    ['edit with a read scope', 'refused', 'edit', 'read', 0.5],
+    ['edit with an edit scope', 'runs', 'edit', 'edit', 0.5],
+    ['delete with a read scope', 'refused', 'destructive', 'read', 0.5],
+    ['delete', 'asks', 'destructive', 'edit', 0.5],
+    ['run with an edit scope', 'refused', 'run', 'edit', 0.5],
+    ['run within the allowance', 'runs', 'run', 'run', 0.5],
+    ['run past the allowance', 'asks', 'run', 'run', 2],
+  ])('%s: %s', async (_, expected, effect, tier, price) => {
+    const { call, ran, asked, waited } = await setup('accept', price)
     const name = { read: 'look', edit: 'rename', destructive: 'remove', run: 'make' }[effect]
-    const result = await call(name, effect === 'read' ? {} : { items: ['p1', 'p2'] }, { tier }, planOf?.([a, b]))
+    const result = await call(name, effect === 'read' ? {} : { items: ['p1', 'p2'] }, { tier })
     expect({ ran: ran.length > 0, asked: asked.length + waited.length > 0, isError: result.isError === true }).toEqual({
       ran: expected !== 'refused',
       asked: expected === 'asks',
@@ -561,8 +548,7 @@ describe('Dispatcher', () => {
       session: unused,
       own: async () => own,
       grants: new Grants(),
-      plans: new Plans(),
-      spend: { run: unused },
+      spend: { run: unused, quote: unused },
       error: () => undefined,
       newId: unused,
     })

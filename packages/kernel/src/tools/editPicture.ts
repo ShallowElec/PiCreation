@@ -91,7 +91,12 @@ function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDe
     targets: ({ picture }) => [picture],
     async acts({ picture, add = [], remove = [], run }, ctx) {
       const acts: Act[] = add.length || remove.length ? [{ does: 'image.setSteps' }] : []
-      if (run) acts.push({ does: 'runSteps', spends: true, known: [installs(await missingFor(ctx, [picture]))] })
+      if (run)
+        acts.push({
+          does: 'runSteps',
+          spends: add.length ? true : { kind: 'steps', nodes: [picture] },
+          known: [installs(await missingFor(ctx, [picture]))],
+        })
       return acts
     },
     async run({ picture: item, add = [], remove = [], run }, ctx) {

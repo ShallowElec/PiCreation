@@ -10,6 +10,9 @@ import { costSchema } from './steps'
 export const questionLineSchema = z.object({
   id: z.string(),
   title: z.string(),
+  /** Its place in the agent's plan, from 1, and why the agent wants it, in its own words. */
+  nth: z.number().optional(),
+  why: z.string().optional(),
   /** The names of the cards it does it to. */
   objects: z.array(z.string()),
   /** What the kernel found of it, such as what it downloads first. */
@@ -32,6 +35,8 @@ export interface AgentQuestion {
   /** What the agent is called, and what its task is, where it said. */
   agent: string
   task?: string
+  /** What the agent says its plan does, where the lines are one. */
+  summary?: string
   /** The person it asks, by their account. */
   account: string
   /** Only a page that holds it may answer. */

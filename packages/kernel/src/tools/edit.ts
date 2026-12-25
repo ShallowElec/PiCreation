@@ -1073,7 +1073,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'delete_items',
     title: '删除',
     description:
-      'Deletes pictures, frames or texts, with the lines into and out of them. Undo brings them back. The person may be asked first, unless the plan they approved names them.',
+      'Deletes pictures, frames or texts, with the lines into and out of them. Undo brings them back. The person may be asked first.',
     effect: 'destructive',
     input: z.object({ items: z.array(z.union([picture, handle('f'), text])).min(1) }),
     source: 'builtin',

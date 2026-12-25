@@ -62,13 +62,17 @@ export interface PageAsk extends PendingAsk {
 }
 
 /** What an agent waits for the person to decide, as a question whose answer is for all of its lines. */
-export const agentAsk = ({ id, at, agent, task, node, lines }: AgentQuestion): PageAsk => ({
+export const agentAsk = ({ id, at, agent, task, summary, node, lines }: AgentQuestion): PageAsk => ({
   id,
   lines: lines.map((line) => line.id),
   title: `${agent}想${[...new Set(lines.map((line) => line.title))].join('、')}`,
-  ...(task === undefined ? {} : { message: task }),
+  ...((summary ?? task) === undefined ? {} : { message: summary ?? task }),
   details: lines
-    .flatMap(({ objects, facts }) => [...objects.map((name) => `「${name}」`), ...facts])
+    .flatMap(({ nth, title, why, objects, facts }) => [
+      ...(nth === undefined ? [] : [`${nth}. ${title}${why === undefined ? '' : `：${why}`}`]),
+      ...objects.map((name) => `「${name}」`),
+      ...facts,
+    ])
     .map((text) => ({ type: 'text' as const, text })),
   accept: '允许',
   decline: '不允许',

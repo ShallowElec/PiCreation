@@ -1,6 +1,6 @@
 import type { AgentModels, AgentSecrets } from '@picreation/agent'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
-import type { Cost, Kind } from '@picreation/plugin-api'
+import type { Kind } from '@picreation/plugin-api'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,7 +23,7 @@ import type { Contribution } from './shared/api'
 import type { AgentMode } from './shared/agentMode'
 import type { AskReply, PendingAsk } from './shared/ask'
 import type { AgentQuestion } from './shared/question'
-import { Dispatcher, Plans } from './tools/dispatcher'
+import { Dispatcher } from './tools/dispatcher'
 import { ToolRegistry } from './tools/registry'
 import { LOCAL_LANE } from './runs'
 
@@ -237,20 +237,6 @@ async function setup(
     },
   })
   registry.register({
-    name: 'pay',
-    title: '付钱',
-    description: 'Spends on a run.',
-    effect: 'read',
-    input: none,
-    source: 'builtin',
-    does: [],
-    async run(_args, ctx) {
-      const cost = [{ amount: 2, currency: 'CNY' }]
-      await ctx.session.ledger.add({ at: 0, actor: ctx.actor, turn: ctx.turn, kind: 'run', title: '生成', cost, estimated: false })
-      return { text: 'paid' }
-    },
-  })
-  registry.register({
     name: 'ask_page',
     title: '询问',
     description: 'Asks the person.',
@@ -279,23 +265,21 @@ async function setup(
         at: 0,
         actor: ctx.actor,
         turn: ctx.turn,
-        kind: 'run',
-        title: '生成',
-        cost: [{ amount: 2, currency: 'CNY' }],
+        kind: 'llm',
+        title: '对话',
+        cost: [{ amount: 2, currency: 'USD' }],
         estimated: false,
       })
       return { text: 'paid' }
     },
   })
-  const plans = new Plans()
   const dispatcher = new Dispatcher({
     missing: async () => null,
     turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => current,
     grants,
-    plans,
-    spend: { run: unused },
+    spend: { run: unused, quote: unused },
     error: (message) => expect.fail(message),
     newId: unused,
   })
@@ -312,7 +296,6 @@ async function setup(
     models: (_providers, secrets) => o.make?.(secrets) ?? o.models ?? fauxAgentModels([]),
     registry,
     dispatcher,
-    plans,
     asks,
     preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
     mode: () => ({ is: o.mode ?? 'auto' }),
@@ -332,7 +315,7 @@ async function setup(
   const use = (next: Session) => {
     current = next
   }
-  return { agent, session: opened, asks, asked, plans, receipt, release, use, grants }
+  return { agent, session: opened, asks, asked, receipt, release, use, grants }
 }
 
 describe('AgentService', () => {
@@ -465,16 +448,9 @@ describe('AgentService', () => {
     expect(session.bus.undoLabel).toBe('Agent：后来的')
   })
 
-  it.each<[string, { cost: number; first: FauxResponseStep; plan?: Cost }]>([
-    ['its model calls reach the turn cap', { cost: 0.6, first: calls(['add_note', { name: '灯塔' }]) }],
-    [
-      'what it spends in the plan’s currency reaches the plan’s cap',
-      { cost: 0, first: calls(['pay', {}]), plan: { amount: 2, currency: 'CNY' } },
-    ],
-  ])('stops a turn when %s and says so on its receipt', async (_, { cost, first, plan }) => {
-    const models = fauxAgentModels([first, calls(['add_note', { name: '海' }]), fauxAssistantMessage('不该到这里')], { cost })
-    const { agent, session, plans, receipt } = await setup({ models })
-    if (plan) plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: plan, destructive: [] })
+  it('stops a turn when its model calls reach the turn cap and says so on its receipt', async () => {
+    const replies = [calls(['add_note', { name: '灯塔' }]), calls(['add_note', { name: '海' }]), fauxAssistantMessage('不该到这里')]
+    const { agent, receipt } = await setup({ models: fauxAgentModels(replies, { cost: 0.6 }) })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     expect(await receipt(turn)).toMatchObject({ outcome: 'capped', message: expect.stringContaining('上限') })
   })
@@ -584,8 +560,7 @@ describe('AgentService', () => {
 
   it('a turn stopped by 新对话 that spends to its cap afterwards leaves the next turn and its questions alone', async () => {
     const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
-    const { agent, session, asks, plans, receipt, release } = await setup({ models })
-    plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: { amount: 2, currency: 'CNY' }, destructive: [] })
+    const { agent, asks, receipt, release } = await setup({ models })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
     agent.reset({ client: 'tab' })
@@ -633,7 +608,6 @@ describe('AgentService', () => {
       secrets: () => ({ get: async () => ({}), set: unused }),
       registry: new ToolRegistry(),
       dispatcher: { call: unused },
-      plans: new Plans(),
       asks: { ask: unused, cancel: unused },
       preferences: unused,
       mode: unused,
