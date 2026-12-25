@@ -27,9 +27,7 @@ export interface RunToolsOptions {
 /** The longest a wait may last: a model call held open longer than this times out at many providers. */
 const MAX_WAIT_S = 60
 /** New results a wait shows as images; the rest it links to. */
-const MAX_IMAGES = 4
-const MAX_ITEMS = 50
-const MAX_STEPS = 20
+const MAX_IMAGES = 8
 
 /** One run that `generate` started or found under way, as its handle stands for it. */
 interface Started {
@@ -239,7 +237,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       'only when your reply depends on the results.',
     effect: 'run',
     input: z.object({
-      items: asked('', z.array(handle('p')).min(1).max(MAX_ITEMS)),
+      items: asked('', z.array(handle('p')).min(1)),
       what: asked('运行', z.enum(['generate', 'steps']).default('generate'), { words: { generate: '生成', steps: '编辑步骤' } }),
     }),
     source: 'builtin',
@@ -319,7 +317,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     effect: 'read',
     maxImages: MAX_IMAGES,
     input: z.object({
-      runs: z.array(handle('r')).min(1).max(MAX_ITEMS),
+      runs: z.array(handle('r')).min(1),
       timeout_s: z.int().min(1).max(MAX_WAIT_S).default(MAX_WAIT_S).describe('How long to wait at most, in seconds'),
     }),
     source: 'builtin',
@@ -367,27 +365,26 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     name: 'propose_plan',
     title: '提出计划',
     description:
-      'Before work of many steps, or that costs or deletes: puts the calls you mean to make to the person as one question, whose ' +
+      'For where every change is asked about, or the person is to choose: puts the calls you mean to make to them as one question, whose ' +
       'lines they can each say no to, with what the app finds of each, such as its price. Each yes lets that one call through as ' +
       'the plan has it. Give each line the tool and its whole arguments, as in the call itself. Where a card does not exist yet, ' +
       'write $1 for the first card that line 1 makes, and give the runs of it an estimate. Leave out calls that only look.',
     effect: 'read',
     input: z.object({
-      summary: z.string().min(1).max(300).describe('What the plan does, in a sentence for the person, in their language'),
+      summary: z.string().min(1).describe('What the plan does, in a sentence for the person, in their language'),
       lines: z
         .array(
           z.object({
             tool: z.string().describe('The name of the tool'),
             args: z.record(z.string(), z.json()).describe('Its arguments, as the call will have them'),
-            why: z.string().max(200).optional().describe('What it is for, in words for the person, in their language'),
+            why: z.string().optional().describe('What it is for, in words for the person, in their language'),
             estimate: costSchema
               .extend({ currency: z.string().regex(/^[A-Z]{3}$/) })
               .optional()
               .describe('For a run that cannot be priced yet: what you expect it to cost, which a yes covers up to'),
           }),
         )
-        .min(1)
-        .max(MAX_STEPS),
+        .min(1),
     }),
     source: 'builtin',
     does: [],

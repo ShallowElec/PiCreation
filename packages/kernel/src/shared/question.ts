@@ -7,6 +7,18 @@ import { z } from 'zod'
 import { changeSchema } from './activity'
 import { costSchema } from './steps'
 
+/** What the person said no to before, of the same as a line is about. */
+const refusedSchema = z.object({
+  /** What it gave and cost then, as the line says it now. */
+  changes: z.array(changeSchema).optional(),
+  gives: z.array(z.object({ title: z.string(), value: z.string() })),
+  cost: z.array(costSchema).optional(),
+  /** What its cards hold otherwise since, as a run goes by their recipes. */
+  since: z.array(changeSchema).optional(),
+  /** What the person said with their no. */
+  word: z.string().optional(),
+})
+
 /** What the kernel writes down of a line; pages have it as `QuestionLine`. */
 export const questionLineSchema = z.object({
   id: z.string(),
@@ -32,6 +44,8 @@ export const questionLineSchema = z.object({
   cap: costSchema.optional(),
   /** The platforms it sends to. */
   platforms: z.array(z.string()).optional(),
+  /** The person said no to this before, as it was then. */
+  refused: refusedSchema.optional(),
 })
 
 /** One thing an agent wants to do, which the person lets it do or not apart from the rest of the question. */

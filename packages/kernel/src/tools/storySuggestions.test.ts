@@ -252,7 +252,7 @@ describe('story MCP tools', () => {
   })
 
   it('returns complete JSON for a large selected shot and refuses to mix revisions across pages', async () => {
-    const action = 'The "lantern" goes out.\n'.repeat(600)
+    const action = 'The "lantern" goes out.\n'.repeat(2000)
     saveStory({ ...live, shots: [{ ...live.shots[0]!, action }] })
     const selected = { episodeId: 'episode-1', scene: live.title, anchor: range }
     const first = JSON.parse((await call('read_story', selected)).text)

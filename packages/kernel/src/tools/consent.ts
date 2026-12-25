@@ -3,6 +3,7 @@
  * call puts to the person, which it ends at (`questions.ts`). The budget gate weighs and says what a yes is needed for;
  * this has it asked, and says what a yes given before still covers.
  */
+import type { ProjectDocument } from '@picreation/core'
 import type { CallRecord } from '../activity'
 import type { AgentMode } from '../shared/agentMode'
 import { OWNER } from '../auth'
@@ -10,23 +11,12 @@ import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { nameIn } from '../plain'
 import type { QuestionLine } from '../shared/question'
-import {
-  askerOf,
-  digestOf,
-  runDigest,
-  runsOf,
-  spendsOf,
-  taskOf,
-  type Questions,
-  type RunRefusal,
-  type Ruling,
-  type Wanted,
-} from '../questions'
+import { askerOf, cardState, digestOf, runDigest, runsOf, taskOf, type Questions, type Ruling, type Wanted } from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
 import type { Judged } from './acts'
-import { cardName, cardsAsked, readFacts, ruledOut } from './questions'
+import { cardsAsked, readFacts, ruledOut } from './questions'
 import type { Audience, CallerContext, ToolContext, ToolDef, ToolResult } from './registry'
 
 type Request = Parameters<ToolContext['spend']>[0]
@@ -56,7 +46,7 @@ interface Parts {
   gives(): QuestionLine['gives']
   /** The mode by now, which the person may have changed since the call began. */
   mode(): AgentMode
-  /** What its agent was given to spend, by which it does not go in 全部审核, nor in 自动 once it read words from outside. */
+  /** What its agent was given to spend, by which it does not go in 全部审核. */
   allowance: Allowance | undefined
   /** What the agent read from outside (`Questions.outside`), which the person is told of. */
   outside: readonly string[]
@@ -88,12 +78,7 @@ export class SpendConsent {
   get allowance(): Allowance | undefined {
     const mode = this.#p.mode()
     // In 全部审核 each spend is asked about by itself, so none stands for another.
-    return mode === 'review' ? undefined : (this.#own(mode) ?? (mode === 'auto' ? this.#ofTask() : undefined))
-  }
-
-  /** What its agent was given; that was before anybody knew what it would read. */
-  #own(mode: AgentMode): Allowance | undefined {
-    return mode === 'auto' && this.#p.outside.length ? undefined : this.#p.allowance
+    return mode === 'review' ? undefined : (this.#p.allowance ?? (mode === 'auto' ? this.#ofTask() : undefined))
   }
 
   /** What a yes of the task lets it spend. */
@@ -107,28 +92,29 @@ export class SpendConsent {
   /** The runs `request` starts, as a no to any of them knows them. */
   #runsOf(request: Request): string[] {
     if (request.kind !== 'spend') return runsOf(request.kind, request.nodes)
-    return spendsOf(this.#p.def.name, this.#p.digest({}), [...this.#p.targets, ...(request.targets ?? [])])
+    return runsOf(this.#p.def.name, [...this.#p.targets, ...(request.targets ?? [])])
   }
 
-  /** What the person said of what `request` starts (`Questions.refusedRun`); throws the no that holds for it, whatever else would let it go. */
-  #said(request: Request): 'ask' | undefined {
-    const { session, caller, record } = this.#p
-    const said = session.questions?.refusedRun({ who: askerOf(caller), ...taskOf(caller), call: record.id }, this.#runsOf(request))
-    if (typeof said === 'object') throw this.#refused(said)
-    return said
-  }
-
-  #refused({ node, ...no }: RunRefusal): Waits {
-    const { session, def, audience, handle } = this.#p
-    const waits = this.#waiting(no, node ? `${def.title}「${cardName(session.bus.document, node)}」` : def.title, audience, undefined)
-    if (!node) return waits
-    waits.answer.text = `Nothing was started, as ${handle(node)} is among it.\n${waits.answer.text}`
-    return waits
+  /** The no that is the person's last word on what `request` starts (`Questions.refusedRun`). */
+  #refused(request: Request) {
+    const { session, caller } = this.#p
+    const { document } = session.bus
+    const call = request.kind === 'spend' ? undefined : request
+    return session.questions?.refusedRun(
+      { who: askerOf(caller), ...taskOf(caller) },
+      this.#runsOf(request),
+      call && {
+        as: (made) => runDigest(call, made),
+        planned: runState(document, call.nodes),
+        line: { digest: runDigest(call), cards: cardsAsked(document, call.nodes) },
+      },
+    )
   }
 
   of(request: Request): Consent {
     const { session, caller, record } = this.#p
-    const before = this.#said(request)
+    const before = this.#refused(request)
+    if (before?.same) throw this.#waiting(before, before.title, this.#p.audience, undefined)
     const { mode, acts } = this.#p
     const { turn } = taskOf(caller)
     const sent = turn === undefined ? [] : (session.questions?.given(askerOf(caller), turn).platforms ?? [])
@@ -145,12 +131,16 @@ export class SpendConsent {
       get asks() {
         const now = mode()
         if (now === 'bypass') return false
-        return before === 'ask' || acts(now).some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0)
+        return before !== undefined || acts(now).some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0)
       },
       // Whoever let it spend by itself let it send, too.
-      sends: (platform) => this.#own(mode()) !== undefined || sent.includes(platform),
+      sends: (platform) => this.#p.allowance !== undefined || sent.includes(platform),
       ask: (need) => this.#ask(request, need, held, mode()),
-      stands: () => void this.#said(request),
+      stands: () => {
+        // Said while the price was looked up: made again, the call is put to them beside it.
+        const no = this.#refused(request)
+        if (no && no.id !== before?.id) throw this.#waiting(no, no.title, this.#p.audience, undefined)
+      },
     }
   }
 
@@ -163,11 +153,11 @@ export class SpendConsent {
     const terms = [...acts.flatMap((act) => [...act.risks, ...act.facts]), ...(need.past ? [PAST_BUDGET] : [])]
     const { platforms } = need
     const price = { cost: need.price.cost, unpriced: need.price.unpriced, hourly: need.price.hourly ?? [] }
-    if (line !== undefined && questions.covers(line, { price, platforms, terms })) return undefined
+    if (line !== undefined && !this.#refused(request) && questions.covers(line, { price, platforms, terms })) return undefined
     const { signal: _signal, ...what } = request
     const run = what.kind === 'spend' ? undefined : what
     const about = run?.nodes ?? (what.kind === 'spend' ? (what.targets ?? []) : [])
-    const cards = cardsAsked(session.bus.document, about)
+    const cards = cardsAsked(session.bus.document, about, run !== undefined)
     const cost = sumCosts(need.price.cost)
     const cap = mode === 'auto' ? this.#offered(cost) : undefined
     const facts = [
@@ -202,6 +192,7 @@ export class SpendConsent {
         !platforms.length &&
         !acts.some((act) => act.risks.length),
       as: digest,
+      planned: runState(session.bus.document, about),
       line: {
         title: run ? need.title : nameIn(need.title),
         effect: def.effect,
@@ -224,7 +215,10 @@ export class SpendConsent {
       },
     }
     const ruling = held
-      ? await this.#held(questions, () => ({ ...wanted, line: { ...wanted.line, cards: cardsAsked(session.bus.document, about) } }))
+      ? await this.#held(questions, () => ({
+          ...wanted,
+          line: { ...wanted.line, cards: cardsAsked(session.bus.document, about, run !== undefined) },
+        }))
       : await questions.rule(wanted)
     caller.signal.throwIfAborted()
     if (ruling.is === 'free') return undefined
@@ -273,7 +267,7 @@ export class SpendConsent {
     const { caller, turnCap, session } = this.#p
     const { turn } = taskOf(caller)
     const [only, other] = cost
-    if (this.#own('auto') || turn === undefined || !only || other) return undefined
+    if (this.#p.allowance || turn === undefined || !only || other) return undefined
     const most = turnCap()
     const { currency } = only
     const more = Math.max(upToCent(only.amount * HEADROOM), most.currency === currency ? most.amount : 0)
@@ -281,4 +275,7 @@ export class SpendConsent {
   }
 }
 
+/** The cards of a run as a line of a plan knows them (`Line.planned`). */
+const runState = (document: ProjectDocument, nodes: readonly string[]) =>
+  Object.fromEntries(nodes.map((id) => [id, cardState(document, id, true)]))
 const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => sum + (c.currency === currency ? c.amount : 0), 0)

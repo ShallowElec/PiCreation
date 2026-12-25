@@ -100,8 +100,15 @@ function byEffect(title: string, effect: Effect): Act[] {
 export const actsOf = ({ title, effect, does = [] }: { title: string; effect: Effect; does?: readonly string[] }): Act[] =>
   does.length ? does.map((id) => ({ does: id })) : byEffect(title, effect)
 
-/** What `mode` has become of `act`, of an agent that read words from outside or not (`gate`). */
-export function judge({ does, args, known = [], spends }: Act, mode: AgentMode, outside = false): Judged {
+/** What a call of `def` is about (`Line.about`): what its tool says, else its cards. */
+export const aboutOf = <A>(
+  { name, about }: { name: string; about?: ((args: A) => string) | undefined },
+  args: A,
+  targets: readonly string[],
+) => (about ? [about(args)] : targets).map((what) => `${name}\n${what}`)
+
+/** What `mode` has become of `act` (`gate`). */
+export function judge({ does, args, known = [], spends }: Act, mode: AgentMode): Judged {
   const action = typeof does === 'string' ? entry(does) : does
   const not = new Set([...known.flatMap((k) => k.not ?? []), ...(spends ? (['money', 'send'] as const) : [])])
   const all = typeof does === 'string' && args !== undefined ? risksOf(entry(does), args) : action.risks
@@ -109,7 +116,7 @@ export function judge({ does, args, known = [], spends }: Act, mode: AgentMode, 
   return {
     title: action.title,
     risks,
-    verdict: gate(mode, { undo: action.undo, risks, own: false, outside }),
+    verdict: gate(mode, { undo: action.undo, risks, own: false }),
     facts: known.flatMap((k) => k.facts ?? []),
     irreversible: risks.includes('purge'),
     ordinary: !risks.length && action.undo !== 'none',

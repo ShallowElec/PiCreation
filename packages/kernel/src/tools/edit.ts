@@ -299,8 +299,7 @@ const createInput = z.object({
           ),
       }),
     )
-    .min(1)
-    .max(8),
+    .min(1),
   beside: asked(
     '放在旁边',
     pictures.optional().describe('Place the new pictures beside these; left out, in the middle of the page’s view.'),
@@ -399,8 +398,7 @@ const textsInput = z.object({
         }),
       ]),
     )
-    .min(1)
-    .max(8),
+    .min(1),
 })
 
 const ALIGNMENTS = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const satisfies readonly Alignment[]

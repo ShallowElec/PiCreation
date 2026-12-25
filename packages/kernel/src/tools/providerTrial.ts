@@ -11,6 +11,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   API_VERSION,
   type Backend,
@@ -35,7 +36,7 @@ import { money } from '../shared/image'
 import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { withoutPaths } from '../withoutPaths'
-import { askerOf, taskOf } from '../questions'
+import { askerOf, taskOf, type Questions } from '../questions'
 import { origin } from '../spend'
 import type { Act } from './acts'
 import { asked } from './asked'
@@ -309,7 +310,7 @@ async function writePlugin(dir: string, id: string, name: string, draft: Provide
 }
 
 type TrialContext = Pick<ToolContext, 'actor' | 'account' | 'turn' | 'loose' | 'signal' | 'client' | 'handles' | 'progress' | 'mode'> & {
-  session: { project: Pick<Project, 'putFile'> }
+  session: { project: Pick<Project, 'putFile'>; questions?: Pick<Questions, 'heardAt'> | undefined }
 }
 
 interface TrialArgs {
@@ -327,8 +328,8 @@ interface ProposeArgs {
 export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialOptions) {
   /** The key each draft's trial worked with; a draft the conversation has moved on from takes it along. */
   const tried = new WeakMap<ProviderDraft, Credentials>()
-  /** The trials the person said no to, each for the platform and hosts of its draft, by the task it was said in. */
-  const refused: { by: string; platform: string; hosts: string[]; at: number }[] = []
+  /** The trials the person said no to, by the task it was said in. */
+  const refused: { by: string; draft: ProviderDraft; what: string; at: number }[] = []
 
   const draftOf = (id: string): ProviderDraft => {
     const draft = drafts.get(id)
@@ -362,16 +363,18 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       const draft = draftOf(id)
       const { definition } = draft
       const by = `${askerOf(ctx)}\n${taskOf(ctx).turn ?? ''}`
-      const no = refused.find(
+      const no = refused.findLast(
         (r) =>
           r.by === by &&
           Date.now() - r.at < REFUSED_MS &&
-          (r.platform === definition.id || draft.hosts.some((host) => declares(r.hosts, host) || r.hosts.some((h) => declares([host], h)))),
+          r.at > (ctx.session.questions?.heardAt(askerOf(ctx)) ?? 0) &&
+          (r.draft.definition.id === definition.id ||
+            draft.hosts.some((host) => declares(r.draft.hosts, host) || r.draft.hosts.some((h) => declares([host], h)))),
       )
-      if (no)
+      if (no && isDeepStrictEqual(no.draft, draft))
         return failed(
-          `Nothing was sent, and the person was not asked again: they said no to trying ${no.platform} (${no.hosts.join(', ')}) in this task, ` +
-            'which holds for its hosts too. Go on without it, or tell them what it stops.',
+          `Nothing was sent, and the person was not asked again: they said no to trying this very draft in this task. A changed one is put ` +
+            'to them again; or find another way that serves what they asked for, or ask them about it.',
         )
       let answered = false
       const fetch = trialFetch(net, draft.hosts, () => (answered = true))
@@ -404,6 +407,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
               details: [
                 { type: 'link', url: draft.docsUrl, label: '平台文档' },
                 { type: 'text', text: `只会访问：${draft.hosts.join('、')}` },
+                ...(no ? [{ type: 'text' as const, text: `你之前拒绝过：${no.what}` }] : []),
               ],
               fields: {
                 ...keys,
@@ -430,7 +434,13 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           )
       if (answer.action === 'unavailable')
         return failed('Nothing was sent: the person enters the key in PiCreation, which is not open. Ask them to open it, then try again.')
-      if (answer.action === 'decline') refused.push({ by, platform: definition.id, hosts: draft.hosts, at: Date.now() })
+      if (answer.action === 'decline')
+        refused.push({
+          by,
+          draft,
+          what: `${definition.id}，${what}${cost ? `，预计 ${money(cost)}` : ''}，访问 ${draft.hosts.join('、')}`,
+          at: Date.now(),
+        })
       if (answer.action !== 'accept') return failed(`Nothing was sent: the person did not approve the trial (${answer.action}).`)
       const { values } = answer
       if (cost && typeof values['cap'] === 'number' && cost.amount > values['cap'])

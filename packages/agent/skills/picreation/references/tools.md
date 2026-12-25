@@ -41,15 +41,15 @@ Examples:
 
 ## Running
 
-| Tool           | Use it to                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------- |
-| `propose_plan` | Before paid or multi-step work: put the calls you mean to make to the person, who says yes or no to each.     |
-| `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                |
-| `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.               |
-| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.   |
-| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another. |
+| Tool           | Use it to                                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan` | Put the calls you mean to make to the person, who says yes or no to each, where every change is asked about or you want them to choose. |
+| `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                                          |
+| `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                                         |
+| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.                             |
+| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another.                           |
 
-Each yes to a line of a plan lets that one call through, with those arguments and up to that price; make it as the plan has it, with the handle of what line 1 made in place of `$1`. A line they said no to means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
+Each yes to a line of a plan lets that one call through, with those arguments and up to that price; make it as the plan has it, with the handle of what line 1 made in place of `$1`. A no to a line is to that very call: find another way that serves the request, or ask. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
 
 A run that lost its platform may still be done and paid for there. `generate` and `edit_picture` refuse such a picture until its request is settled: call `recover_run`. When that cannot tell, ask the person, who alone can have another ordered.
 
@@ -73,4 +73,4 @@ For a connection that reaches the app itself. Write a provider definition from t
 
 ## When a call fails
 
-Errors say what to do next. `denied` and a declined question mean the person or their settings said no: tell them, do not try another way round. A refusal that says someone changed a field names it with its value now: keep theirs unless the person asked for your change, then write again. One that says to look again means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.
+Errors say what to do next. `denied` means the person's settings do not allow it: tell them. A no to a question is to that very call: find another way that serves the request, or ask them. A refusal that says someone changed a field names it with its value now: keep theirs unless the person asked for your change, then write again. One that says to look again means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.

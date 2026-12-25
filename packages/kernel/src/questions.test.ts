@@ -5,7 +5,7 @@ import type { Broadcast, ProjectDocument } from '@picreation/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { replying } from './fixtures/decided'
 import { modeHeld } from './modeSetter'
-import { askerOf, cardState, digestOf, Questions, type Change, type Wanted } from './questions'
+import { askerOf, cardState, digestOf, Questions, runsOf, type Change, type Wanted } from './questions'
 
 let dir: string
 let file: string
@@ -128,7 +128,7 @@ it('takes no yes given to another agent', async () => {
   expect(await questions.rule(wanted({}, { who: 'external:other' }))).toMatchObject({ is: 'wait' })
 })
 
-it('holds a no for the rest of its task, past a restart and in a plan too, and asks anew in another', async () => {
+it('gives the very same call the same no in its task, past a restart, and asks anew in another', async () => {
   const questions = await open()
   const of = (turn: string) => wanted({}, { turn })
   await questions.rule(of('t1'))
@@ -136,21 +136,64 @@ it('holds a no for the rest of its task, past a restart and in a plan too, and a
   expect(await questions.rule(of('t1'))).toEqual({ is: 'no', no: 1 })
   const again = await open()
   expect(await again.rule(of('t1'))).toEqual({ is: 'no', no: 1 })
-  const plan = { who: 'external:codex', turn: 't1', agent: 'Codex', account: 'ann', plan: { summary: '清理', made: {} } }
-  await expect(again.propose(plan, [{ ...of('t1').line, nth: 1 }])).rejects.toThrow('said no to line 1')
-  expect(again.pending()).toEqual([])
   expect(await again.rule(of('t2'))).toMatchObject({ is: 'wait', no: 2 })
 })
 
-it('holds a no for whatever else is about the same in its task, also in a plan, and for nothing after it', async () => {
+it('shows another call about the same beside the no to the one before, also in a plan, and in no other task', async () => {
   const questions = await open()
-  const page = (digest: string, turn = 't1') => wanted({ digest, about: 'read_docs\nfal.example', cards: {} }, { turn })
+  const page = (digest: string, turn = 't1') => wanted({ digest, about: ['read_docs\nfal.example'], cards: {} }, { turn })
   await questions.rule(page('a'))
   await answer(questions, false)
-  expect(await questions.rule(page('b'))).toEqual({ is: 'no', no: 1 })
+  expect(await questions.rule(page('b'))).toMatchObject({ is: 'wait', no: 2 })
   const plan = { who: 'external:codex', turn: 't1', agent: 'Codex', account: 'ann', plan: { summary: '读文档', made: {} } }
-  await expect(questions.propose(plan, [{ ...page('c').line, nth: 1 }])).rejects.toThrow('said no to line 1')
-  expect(await questions.rule(page('b', 't2'))).toMatchObject({ is: 'wait', no: 2 })
+  await questions.propose(plan, [{ ...page('c').line, nth: 1 }])
+  await questions.rule(page('d', 't2'))
+  const before = { gives: page('a').line.gives }
+  expect(questions.pending().map(({ lines }) => lines[0]!.refused)).toEqual([before, before, undefined])
+})
+
+it('keeps the no beside a question that waits when its card changes', async () => {
+  const questions = await open()
+  const now = (was: string) => wanted({ cards: { p: { name: '灯塔', was } } }, { turn: 't1' })
+  await questions.rule(now('a'))
+  await answer(questions, false)
+  await questions.rule(now('b'))
+  await questions.rule(now('c'))
+  expect(questions.pending()).toMatchObject([{ lines: [{ refused: { gives: [] } }] }])
+})
+
+it('takes no yes to a run the person said no to since, in another call', async () => {
+  const questions = await open()
+  const run = (digest: string) => wanted({ digest, runs: runsOf('generate', ['p']) }, { turn: 't1' })
+  await questions.rule(run('a'))
+  await answer(questions, true)
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 1000 })
+  await questions.rule(run('b'))
+  await answer(questions, false)
+  expect(await questions.rule(run('a'))).toMatchObject({ is: 'wait', no: 3 })
+})
+
+it('gives the very same plan the same no in its task, once all of it was refused, and asks about a changed one', async () => {
+  const questions = await open()
+  const propose = (digest: string, turn = 't1') =>
+    questions.propose({ who: 'external:codex', turn, agent: 'Codex', account: 'ann', plan: { summary: '清理', made: {} } }, [
+      { ...wanted({ digest }).line, nth: 1 },
+    ])
+  await propose('a')
+  await answer(questions, false)
+  expect(await propose('a')).toEqual({ no: 1, known: true, refused: true })
+  expect([await propose('b'), await propose('a', 't2')]).toMatchObject([
+    { no: 2, known: false },
+    { no: 3, known: false },
+  ])
+})
+
+it('holds no no the person wrote again after, past a restart', async () => {
+  const questions = await open()
+  await questions.rule(wanted({}, { turn: 't1' }))
+  await answer(questions, false)
+  await questions.heard('external:codex')
+  expect(await (await open()).rule(wanted({}, { turn: 't1' }))).toMatchObject({ is: 'wait', no: 2 })
 })
 
 it.each<['auto' | 'bypass', string]>([
@@ -167,7 +210,7 @@ it.each<['auto' | 'bypass', string]>([
 
 it.each([
   ['20 questions', false, 20],
-  ['50 calls in one question', true, 50],
+  ['500 calls in one question', true, 500],
 ])('has an agent wait with at most %s, also past a restart, and leaves others theirs', async (_, joins, most) => {
   let questions = await open()
   const ask = (n: number, who = 'external:codex') => questions.rule(wanted({ digest: `${n}` }, { joins, turn: 't1', who }))

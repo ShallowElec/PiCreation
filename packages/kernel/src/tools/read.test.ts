@@ -232,14 +232,14 @@ describe('canvas_view', () => {
 
   it('fits a busy canvas under the cap, keeping the spend and frames and counting the pictures it leaves out', async () => {
     const long = (word: string) => word.repeat(200)
-    for (let i = 0; i < 30; i++)
-      add(IMAGE, (i % 6) * 300, Math.floor(i / 6) * 200, picture(long(`图${i}`), recipe(long('雾'), long('m'), i)))
+    for (let i = 0; i < 40; i++)
+      add(IMAGE, (i % 8) * 220, Math.floor(i / 8) * 200, picture(long(`图${i}`), recipe(long('雾'), long('m'), i)))
     for (let i = 0; i < 20; i++) add(FRAME, i * 700, 5000, { name: long(`框${i}`), w: 600, h: 600, collapsed: false })
     const { text } = await tools(VIEW)('canvas_view')
     expect(text).not.toContain('[Cut short')
     expect(text).toContain('No budget set; spent nothing; this turn nothing.')
     expect(text.match(/^f\d+ 「/gm)).toHaveLength(20)
-    expect(text).toMatch(new RegExp(`^…and ${30 - listed(text).length} more in view; zoom in, or read them with find_items\\.$`, 'm'))
+    expect(text).toMatch(new RegExp(`^…and ${40 - listed(text).length} more in view; zoom in, or read them with find_items\\.$`, 'm'))
   })
 })
 
@@ -335,7 +335,7 @@ describe('inspect_item', () => {
     expect(text).toMatch(/^#1 · 96×64 · seed 7 · made 2026-11-20T00:00Z · liked$/m)
     const shown = await call('inspect_item', { item: sourceHandle, images: true })
     const meta = await sharp(Buffer.from(shown.images?.[0]?.data ?? '', 'base64')).metadata()
-    expect([shown.images?.[0]?.asset, meta.format, meta.width, meta.height]).toEqual([asset, 'webp', 1024, 512])
+    expect([shown.images?.[0]?.asset, meta.format, meta.width, meta.height]).toEqual([asset, 'webp', 1568, 784])
   })
 
   it.each([
@@ -477,15 +477,16 @@ describe('find_models', () => {
     ).toBe('no backend chosen yet: pass runsOn')
   })
 
-  it('lists at most 40 of many local checkpoints, saying first which backends it cannot list and how to narrow', async () => {
-    const checkpoints = Array.from({ length: 200 }, (_, i) =>
+  it('lists as many of many local checkpoints as an answer holds, saying first which backends it cannot list and how to narrow', async () => {
+    const checkpoints = Array.from({ length: 400 }, (_, i) =>
       model(`checkpoints/sdxl/a-long-checkpoint-name-${i}.safetensors`, 'moss', ['text-to-image']),
     )
     const { text } = await tools(undefined, { ...info, models: checkpoints })('find_models')
     const lines = text.split('\n')
     expect(text).not.toContain('[Cut short')
     expect(lines[0]).toBe('Backends whose models are not listed because they are not ready: Cloudy (needs API 密钥).')
-    expect(lines.filter((line) => line.startsWith('checkpoints/'))).toHaveLength(40)
-    expect(lines.at(-1)).toBe('160 more; narrow with text or capability.')
+    const shown = lines.filter((line) => line.startsWith('checkpoints/')).length
+    expect(shown).toBeGreaterThan(40)
+    expect(lines.at(-1)).toBe(`${400 - shown} more; narrow with text or capability.`)
   })
 })

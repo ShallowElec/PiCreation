@@ -25,7 +25,7 @@ import { CALLS } from '../shared/api'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
-import { actsOf, judge, type Judged } from './acts'
+import { aboutOf, actsOf, judge, type Judged } from './acts'
 import { callDigest, givenBy, toldOf } from './asked'
 import { Handles, resolveHandles } from './handles'
 import { SpendConsent } from './consent'
@@ -82,8 +82,8 @@ export interface DispatcherOptions {
 }
 
 /** What a result may hold: past this, a model's context fills with one answer. */
-export const MAX_TEXT = 8000
-const MAX_IMAGES = 2
+export const MAX_TEXT = 32_000
+const MAX_IMAGES = 8
 
 const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
 
@@ -332,8 +332,6 @@ export class Dispatcher {
     // What it read stays in its conversation past the turn or task it read it in, and may be what it does the next for.
     const reader = [askerOf(caller), undefined] as const
     const outside = questions?.outside(...reader) ?? []
-    // What it was given to spend was given before anybody knew what it would read.
-    const allowance = mode === 'auto' && outside.length ? undefined : scope.allowance
     let approved = false
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
     this.#tasks.set(session, tasks)
@@ -347,7 +345,7 @@ export class Dispatcher {
       get mode() {
         return modeOf()
       },
-      stands: () => line !== undefined || doing.every((act) => act.spends || judge(act, modeOf(), outside.length > 0).verdict === 'do'),
+      stands: () => line !== undefined || doing.every((act) => act.spends || judge(act, modeOf()).verdict === 'do'),
       handles,
       missing: this.#options.missing,
       startTask: (title) => {
@@ -374,9 +372,9 @@ export class Dispatcher {
           quote: (request) =>
             this.#options.spend.quote(
               { ...request, actor: caller.actor, ...turnOf(caller), ...startedBy(caller), signal: caller.signal },
-              allowance,
+              scope.allowance,
             ),
-          allowed: allowance !== undefined,
+          allowed: scope.allowance !== undefined,
         })
       },
       finishTask: (summary) => {
@@ -417,7 +415,7 @@ export class Dispatcher {
     record.given = targets
     record.tell()
     const doing = await (def.acts?.(args, ctx) ?? actsOf(def))
-    const acts = doing.map((act) => judge(act, mode, outside.length > 0))
+    const acts = doing.map((act) => judge(act, mode))
     // Stopped or given up while that was found out: it has done nothing yet, and does nothing now.
     caller.signal.throwIfAborted()
     // What a run needs besides its price is asked with that, in one question: two would each wait for the other's yes.
@@ -448,10 +446,10 @@ export class Dispatcher {
         irreversible: asked.some((act) => act.irreversible),
         call: record.id,
         digest: digest(),
-        ...(def.about ? { about: `${name}\n${def.about(args)}` } : {}),
+        about: aboutOf(def, args, targets),
         cards,
         terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
-        modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other, outside.length > 0).verdict !== 'do')),
+        modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other).verdict !== 'do')),
       },
     }
     /** The line of a question that this call is, once the person said yes to it. */
@@ -484,7 +482,7 @@ export class Dispatcher {
       digest,
       gives: () => givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx)),
       targets,
-      acts: (now) => doing.flatMap((act) => (act.spends ? [judge(act, now, outside.length > 0)] : [])),
+      acts: (now) => doing.flatMap((act) => (act.spends ? [judge(act, now)] : [])),
       handle: (node) => handles.of('p', node),
       audience: scope.audience,
       turnCap: () => this.#options.turnCap(caller.account ?? OWNER),

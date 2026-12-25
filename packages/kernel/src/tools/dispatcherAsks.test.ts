@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { keepAnswers } from '../questions'
 import { replying } from '../fixtures/decided'
+import type { Scope } from './dispatcher'
 import type { Session } from '../session'
 import type { AgentMode } from '../shared/agentMode'
 import type { AgentQuestion } from '../shared/question'
@@ -156,7 +157,7 @@ describe('what the dispatcher asks the person of a call', () => {
   }
   const WAITS = (q: string) => `Not done yet: it waits for the person to say yes (${q}: 烧掉).`
 
-  it('asks about another call of a tool that spends on no card once the person said no to one, and not about that one', async () => {
+  it('asks about another call of a tool that spends on no card beside the no to the one before, whatever its agent may spend', async () => {
     const { registry, dispatcher } = await setup()
     registry.register({
       ...{ name: 'enlarge', title: '放大', description: '', effect: 'run', source: 'builtin', does: [] },
@@ -167,14 +168,17 @@ describe('what the dispatcher asks the person of a call', () => {
       },
     })
     const codex = { actor: 'external:codex' as Actor, turn: 't1', signal: new AbortController().signal, progress: () => undefined }
-    const enlarge = (size: number) => dispatcher.call('enlarge', { size }, codex, { audience: 'mcp', tier: 'run' })
+    const enlarge = (size: number, more: Partial<Scope> = {}) =>
+      dispatcher.call('enlarge', { size }, codex, { audience: 'mcp', tier: 'run', ...more })
     await enlarge(9)
     const [{ id, account, lines }] = session.questions!.pending() as [AgentQuestion]
     await session.questions!.answer(id, replying(lines, false), { account, admin: true })
     expect((await enlarge(9)).text).toContain('The person said no to q1')
     expect(session.questions!.pending()).toEqual([])
-    expect((await enlarge(1)).text).toContain('it waits for the person to say yes')
-    expect(session.questions!.pending()).toHaveLength(1)
+    const allowance = { cap: usd(9), used: () => [] }
+    expect((await enlarge(1, { allowance })).text).toContain('it waits for the person to say yes')
+    const said = (size: string) => [expect.objectContaining({ value: size })]
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ gives: said('1'), refused: { gives: said('9') } }] }])
   })
 
   it('takes back what a stopped agent asked, which 继续 does not bring back, and asks anew when it calls again', async () => {

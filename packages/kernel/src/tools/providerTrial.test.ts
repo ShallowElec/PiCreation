@@ -157,6 +157,7 @@ async function setup(
   const drafted = await docs.draftProvider.run(docs.draftProvider.input.parse(draftArgs), { handles })
   expect(drafted.isError).toBeUndefined()
   const project = await Project.open(join(dir, 'project'), 'p', '0.1.0')
+  let heardAt = 0
   const actor = 'agent:builtin' as const
   const ctx = {
     actor,
@@ -165,7 +166,7 @@ async function setup(
     handles,
     mode,
     progress: () => undefined,
-    session: { project },
+    session: { project, questions: { heardAt: () => heardAt } },
   }
   const id = handles.id('d', 'd1', 'draft')
   const trial = (cap?: unknown, { draft = id, turn = 't1' } = {}) =>
@@ -183,7 +184,9 @@ async function setup(
   /** What the person is asked before the install, and what of that `mode` leaves to them. */
   const asks = async (update?: boolean, name?: string, mode: AgentMode = 'auto') =>
     (await proposeProviderInstall.acts(proposed(update, name))).map((act) => judge(act, mode))
-  return { sent, questions, installed, replaced, saved, tools, trial, redraft, install, asks, project }
+  /** The person writes to the agent. */
+  const write = () => (heardAt = Date.now())
+  return { sent, questions, installed, replaced, saved, tools, write, trial, redraft, install, asks, project }
 }
 
 const submitted = (sent: Sent[]) => sent.filter((s) => s.url === SUBMIT).map((s) => s.json)
@@ -297,14 +300,24 @@ describe('trial_provider', () => {
     })
   })
 
-  it('is not asked again in its task once the person said no, also for a draft of another name for the same host', async () => {
+  it('is not asked again about the very same draft once the person said no, and beside that no about another for its host', async () => {
     const { trial, redraft, questions, sent } = await setup(undefined, answers(), 'decline')
     await trial()
-    const other = await redraft('pox')
-    expect((await trial(undefined, { draft: other })).text).toContain('said no to trying pix')
+    expect((await trial()).text).toContain('said no to trying this very draft')
     expect(questions).toHaveLength(1)
+    const other = await redraft('pox')
+    await trial(undefined, { draft: other })
     await trial(undefined, { draft: other, turn: 't2' })
-    expect([questions.length, sent]).toEqual([2, []])
+    const told = questions.map(({ details }) => JSON.stringify(details).match(/你之前拒绝过：(\w+)/)?.[1])
+    expect([told, sent]).toEqual([[undefined, 'pix', undefined], []])
+  })
+
+  it('is asked again about the very same draft once the person has written again', async () => {
+    const { trial, write, questions } = await setup(undefined, answers(), 'decline')
+    await trial()
+    write()
+    await trial()
+    expect(questions).toHaveLength(2)
   })
 
   it('tries an unpriced model only when the person accepts it without a price', async () => {

@@ -8,9 +8,9 @@ import { OWNER } from '../auth'
 import type { AgentMode } from '../shared/agentMode'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { askerOf, cardState, modesThat, PLACE, runsOf, spendsOf, taskOf, type Question, type Questions } from '../questions'
+import { askerOf, cardState, modesThat, PLACE, runsOf, taskOf, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
-import { actsOf, judge, type Act, type Quoted } from './acts'
+import { aboutOf, actsOf, judge, type Act, type Quoted } from './acts'
 import { callDigest, toldOf } from './asked'
 import { PAST_BUDGET } from './consent'
 import type { Handles } from './handles'
@@ -56,7 +56,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
   }
   if (!read.some(({ asked }) => asked)) return { text: 'Nothing in this plan needs the person to say yes: go ahead with it.' }
   const nodes = read.flatMap(({ line }) => Object.keys(line.cards)).filter((id) => !PLACE.test(id))
-  const { no, known } = await questions.propose(
+  const { no, known, refused } = await questions.propose(
     {
       who: askerOf(ctx),
       ...taskOf(ctx),
@@ -71,6 +71,11 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
   )
   const total = sumCosts(read.flatMap(({ line }) => line.cost ?? []))
   const about = total.length ? `, about ${total.map(money).join(' + ')}` : ''
+  if (refused)
+    return {
+      text: `The person said no to all of this plan (q${no}): find another way that serves what they asked for, or ask them about it.`,
+      isError: true,
+    }
   if (known && !questions.waiting(askerOf(ctx)).some((q) => q.no === no))
     return { text: `The person answered this plan already (q${no}): make the calls they said yes to, each as the plan has it.` }
   return {
@@ -86,7 +91,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
 }
 
 async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: number, parts: Parts): Promise<Read | null> {
-  const { ctx, mode, outside, check, marked, quote, allowed, cut } = parts
+  const { ctx, mode, check, marked, quote, allowed, cut } = parts
   if (tool === 'propose_plan') throw new KernelError('invalid', 'a plan has no plan in it.')
   const needs = new Set<number>()
   const { def, args } = check(tool, given, {
@@ -101,7 +106,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   const targets = def.targets?.(args, ctx) ?? []
   const later = targets.some((id) => PLACE.test(id))
   const doing = await actsIn(def, args, ctx, later)
-  const acts = doing.map((act) => judge(act, mode, outside.length > 0))
+  const acts = doing.map((act) => judge(act, mode))
   // It is only looked at, which nobody needs to agree to.
   if (def.effect === 'read' && acts.every(({ verdict }) => verdict === 'do')) return null
   const spends = doing.flatMap((act) => act.spends ?? [])
@@ -126,13 +131,14 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   const document = ctx.session.bus.document
   const loose = resultsAside(def)
   const cards = Object.fromEntries(
-    Object.entries(cardsAsked(document, targets)).map(([id, { name }]) =>
-      PLACE.test(id) ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }] : [id, { name, was: cardState(document, id, loose) }],
+    Object.entries(cardsAsked(document, targets, spends.length > 0)).map(([id, { name, ...card }]) =>
+      PLACE.test(id)
+        ? [id, { name: `第 ${id.slice(1)} 步新建的卡片`, was: '' }]
+        : [id, { ...card, name, was: cardState(document, id, loose) }],
     ),
   )
   const asked = acts.some(({ verdict }) => verdict !== 'do') || quotes.some((need) => need.always) || (unknown && !allowed)
-  const asksIn = (other: AgentMode) => doing.some((act) => judge(act, other, outside.length > 0).verdict !== 'do') || spends.length > 0
-  const digest = callDigest(def, marked(def), args, doing)
+  const asksIn = (other: AgentMode) => doing.some((act) => judge(act, other).verdict !== 'do') || spends.length > 0
   return {
     asked: mode !== 'bypass' && (mode === 'review' || asked),
     admin: def.admin === true,
@@ -148,11 +154,11 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       ...(cost.length ? { cost } : {}),
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
       call: '',
-      digest,
+      digest: callDigest(def, marked(def), args, doing),
       ...(spends.length
-        ? { runs: spends.flatMap((spend) => (spend === true ? spendsOf(tool, digest, targets) : runsOf(spend.kind, spend.nodes))) }
+        ? { runs: spends.flatMap((spend) => (spend === true ? runsOf(tool, targets) : runsOf(spend.kind, spend.nodes))) }
         : {}),
-      ...(def.about ? { about: `${tool}\n${def.about(args)}` } : {}),
+      about: aboutOf(def, args, targets),
       cards,
       planned: loose ? 'loose' : 'asIs',
       terms: [...new Set([...acts.flatMap((act) => [...act.risks, ...act.facts]), ...platforms, ...(past ? [PAST_BUDGET] : [])])],

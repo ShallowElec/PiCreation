@@ -27,8 +27,6 @@ export interface EditPictureOptions {
   newId(): string
 }
 
-const MAX_STEPS = 20
-
 /** How the description names a kind: its agent text, the settings a call may give, and those only the person can. */
 function kindLine(c: Contribution<'editSteps'>): string {
   const painted = assetFields(c.data)
@@ -153,13 +151,10 @@ function inputOf(offered: Contribution<'editSteps'>[]) {
           settings: z.record(z.string(), z.json()).optional().describe('Only the settings that differ from the step’s defaults.'),
         }),
       )
-      .max(MAX_STEPS)
       .optional(),
-    remove: asked(
-      '移除步骤',
-      z.array(handle('s')).max(MAX_STEPS).optional().describe('Steps to take out, by the handles this tool lists.'),
-      { count: '个' },
-    ),
+    remove: asked('移除步骤', z.array(handle('s')).optional().describe('Steps to take out, by the handles this tool lists.'), {
+      count: '个',
+    }),
     run: asked('运行步骤', z.boolean().default(false)),
   })
 }

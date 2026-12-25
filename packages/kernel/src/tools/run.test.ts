@@ -519,74 +519,74 @@ describe('generate', () => {
 })
 
 describe('an agent that read words from outside', () => {
-  it('is asked about its next spend whatever its task was given before, also after a restart, and goes by the new yes then', async () => {
-    const { call, answer, restart } = await setup(['penny', 'penny', 'penny', 'penny'])
-    const make = async (item: string) => {
-      await call('generate', { items: [item] })
-      await session.runs.settled()
-      return session.questions!.pending().length
-    }
-    await make('p1')
-    await answer(true)
-    expect([await make('p1'), await make('p2')]).toEqual([0, 0])
-    await call('read_page')
-    await restart()
-    expect(await make('p3')).toBe(1)
-    const [asked] = await answer(true)
-    expect(asked!.lines[0]!.facts).toEqual(
-      expect.arrayContaining(['Agent 读过外部内容：docs.example', expect.stringContaining('这个任务里最多花')]),
-    )
-    expect([await make('p3'), await make('p4')]).toEqual([0, 0])
-  })
-
-  it.each<[string, Actor | undefined, number]>([
-    ['also in the next turn of the same conversation', undefined, 1],
-    ['also in another task, which it named itself', 'external:a' as Actor, 1],
-  ])('no longer goes by an allowance: %s', async (_, actor, asks) => {
-    const { call, answer } = await setup(['cloud', 'cloud', 'cloud'], { allowance: yuan(10), ...(actor ? { actor } : {}) })
+  it('goes on by the yes its task had, and tells of them in what it asks next', async () => {
+    const { call, answer, queued } = await setup(['penny', 'penny', 'cloud'])
+    hold = new Promise(() => undefined)
     await call('generate', { items: ['p1'] })
-    expect(await answer(false)).toEqual([])
+    await answer(true)
+    await call('generate', { items: ['p1'] })
     await call('read_page')
     await call('generate', { items: ['p2'] })
-    expect(await answer(false)).toHaveLength(1)
+    expect(queued()).toHaveLength(2)
     await call('generate', { items: ['p3'] }, 't2')
-    expect(session.questions!.pending()).toHaveLength(asks)
+    expect(session.questions!.pending()[0]!.lines[0]!.facts).toContain('Agent 读过外部内容：docs.example')
   })
 
-  it('is asked in the next turn however long after, and no more once that conversation is over', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const { call, queued } = await setup(['cloud', 'cloud'], { allowance: yuan(10) })
+  it('goes on by its allowance', async () => {
+    const { call, queued } = await setup(['cloud'], { allowance: yuan(10) })
     hold = new Promise(() => undefined)
     await call('read_page')
-    vi.setSystemTime(Date.now() + 25 * 60 * 60_000)
-    await call('generate', { items: ['p1'] }, 't2')
-    expect(session.questions!.pending()).toHaveLength(1)
-    await session.questions!.forget(askerOf({ actor: 'agent:a', client: 'tab' }))
-    await call('generate', { items: ['p2'] }, 't2')
+    await call('generate', { items: ['p1'] })
     expect(queued()).toHaveLength(1)
   })
 })
 
 describe('a run the person said no to', () => {
-  /** The person said no to a run of p1 in t1. */
-  async function refused(models = ['cloud', 'cloud', 'cloud']) {
-    const all = await setup(models)
+  /** The person said no to a run of p1 in t1, in 全部审核, which asks whatever the agent may spend. */
+  async function refused(models = ['cloud', 'cloud', 'cloud'], more: Parameters<typeof setup>[1] = {}) {
+    const all = await setup(models, more)
     hold = new Promise(() => undefined)
-    await all.call('generate', { items: ['p1'] })
-    await all.answer(false)
+    await all.call('generate', { items: ['p1'] }, 't1', 'review')
+    const [{ id, account, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { yes: {}, no: lines.map((line) => line.id), word: '太贵' }, { account, admin: true })
     return all
   }
 
-  it.each<[string, string[], boolean]>([
-    ['by itself', ['p1'], false],
-    ['before another', ['p1', 'p2'], false],
-    ['after another, past a restart', ['p2', 'p1'], true],
-  ])('does not start with another order of cards: %s', async (_, items, again) => {
+  it('gets the same no at once when it is the very same, past a restart and in 全部放行 too', async () => {
     const { call, restart, queued } = await refused()
-    if (again) await restart()
-    const { text, isError } = await call('generate', { items })
+    await restart()
+    const { text, isError } = await call('generate', { items: ['p1'] }, 't1', 'bypass')
     expect([isError, queued(), session.questions!.pending()]).toEqual([true, [], []])
-    expect(text).toContain(items.length > 1 ? 'Nothing was started, as p1 is' : 'The person said no to q1')
+    expect(text).toContain('The person said no to q1')
+  })
+
+  it.each([
+    ['before another', ['p1', 'p2']],
+    ['after another', ['p2', 'p1']],
+  ])('is asked about with others, beside what they said no to, whatever the agent may spend: %s', async (_, items) => {
+    const { call, queued } = await refused(['cloud', 'cloud'], { allowance: yuan(10) })
+    expect((await call('generate', { items })).text).toContain('Not done yet')
+    expect(queued()).toEqual([])
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ refused: { cost: [yuan(0.25)], word: '太贵' } }] }])
+  })
+
+  it('is asked about once it is changed, with what changed since, and goes on a yes', async () => {
+    const { nodes, call, answer, queued } = await refused(['cloud'], { allowance: yuan(10) })
+    const { recipe } = session.bus.document.nodes[nodes[0]!]!.params as { recipe: object }
+    session.execute({ command: 'node.setParams', args: { id: nodes[0], params: { recipe: { ...recipe, width: 512 } } } }, undefined)
+    await call('generate', { items: ['p1'] })
+    const [asked] = await answer(true)
+    const since = [{ node: nodes[0], field: 'recipe.width', before: { value: 64 }, after: { value: 512 } }]
+    expect(asked!.lines[0]!.refused).toMatchObject({ since })
+    await call('generate', { items: ['p1'] })
+    expect(queued()).toEqual([nodes[0]])
+  })
+
+  it('starts once the person has written again', async () => {
+    const { nodes, call, queued } = await refused(['cloud'], { allowance: yuan(10) })
+    await session.questions!.heard(askerOf({ actor: 'agent:a', client: 'tab' }))
+    await call('generate', { items: ['p1'] })
+    expect(queued()).toEqual([nodes[0]])
   })
 
   it('does not start on the money or the yes the task has for others, and those do', async () => {
@@ -599,18 +599,10 @@ describe('a run the person said no to', () => {
     expect(queued()).toEqual([nodes[1], nodes[2]])
   })
 
-  it('is not put to the person again in a plan, in whatever company', async () => {
+  it('is marked in the plan it is part of, whose other lines are not', async () => {
     const { plan } = await refused()
-    const { text, isError } = await plan([{ tool: 'generate', args: { items: ['p2', 'p1'] } }])
-    expect([isError, text]).toEqual([true, expect.stringContaining('said no to line 1')])
-    expect(session.questions!.pending()).toEqual([])
-  })
-
-  it('does not start alone where the no was to it in a line of a plan with others', async () => {
-    const { call, plan, answer } = await setup(['cloud', 'cloud'])
-    await plan([{ tool: 'generate', args: { items: ['p1', 'p2'] } }])
-    await answer(false)
-    expect((await call('generate', { items: ['p2'] })).isError).toBe(true)
+    await plan([generate('p2'), generate('p1')])
+    expect(session.questions!.pending()[0]!.lines.map(({ refused: no }) => no?.word)).toEqual([undefined, '太贵'])
   })
 
   it('is asked about in another task, though that has money left', async () => {
@@ -623,6 +615,24 @@ describe('a run the person said no to', () => {
     await answer(true)
     await call('generate', { items: ['p1'] }, 't2')
     expect(queued()).toEqual([nodes[1], nodes[0]])
+  })
+
+  it('does not start on the yes to a plan when a no to it with others came as that was taken', async () => {
+    const { nodes, call, plan, decide, queued } = await setup(['cloud', 'cloud'])
+    hold = new Promise(() => undefined)
+    await plan([generate('p1')])
+    await call('generate', { items: ['p1', 'p2'] })
+    await decide((line) => (line.objects.length === 1 ? true : undefined))
+    const questions = session.questions!
+    const rule = questions.rule.bind(questions)
+    vi.spyOn(questions, 'rule').mockImplementationOnce(async (wanted) => {
+      const ruling = await rule(wanted)
+      await decide(false)
+      return ruling
+    })
+    await call('generate', { items: ['p1'] })
+    expect(queued()).toEqual([])
+    expect(questions.pending()).toMatchObject([{ lines: [{ objects: [{ id: nodes[0] }], refused: {} }] }])
   })
 
   it('does not start when the no came while it waited for its price', async () => {
@@ -706,8 +716,8 @@ describe('propose_plan', () => {
     expect(queued()).toHaveLength(1)
   })
 
-  it('turns away every call of a line the person took out, also one nothing else asks about, and asks when another task makes it', async () => {
-    const { call, plan, decide, answer } = await setup(['cloud'])
+  it('turns away the very call the person took out, also one nothing else asks about, and in no other task', async () => {
+    const { call, plan, decide } = await setup(['cloud'])
     hold = new Promise(() => undefined)
     const add = () => call('add', { name: '夜景' })
     await plan([{ tool: 'add', args: { name: '夜景' } }, generate('p1')])
@@ -715,9 +725,6 @@ describe('propose_plan', () => {
     // The answer is told with the first call, whichever that is.
     expect((await call('look')).text).toContain('The person said no to q1 line 1 (添加)')
     expect([did(await add()), did(await call('generate', { items: ['p1'] })), did(await add())]).toEqual(['refused', 'done', 'refused'])
-    expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('waits')
-    expect(session.questions!.pending()).toMatchObject([{ lines: [{ title: '添加' }] }])
-    await answer(true)
     expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('done')
   })
 
@@ -829,14 +836,14 @@ describe('propose_plan', () => {
 })
 
 describe('wait_for_run', () => {
-  it('returns once the runs end, with at most 4 small images and a link to every new result', async () => {
-    const { call } = await setup(['local×3', 'local×2'])
-    await call('generate', { items: ['p1', 'p2'] })
-    const result = await call('wait_for_run', { runs: ['r1', 'r2'] })
-    expect(result.text).toMatch(/^r1 for p1: done, 3 new results\.\n(.*\n){3}r2 for p2: done, 2 new results\./)
-    expect(result.text.match(/picreation:\/\/asset\/[0-9a-f]{64}\.png/g)).toHaveLength(5)
+  it('returns once the runs end, with at most 8 small images and a link to every new result', async () => {
+    const { call } = await setup(['local×3', 'local×4', 'local×2'])
+    await call('generate', { items: ['p1', 'p2', 'p3'] })
+    const result = await call('wait_for_run', { runs: ['r1', 'r2', 'r3'] })
+    expect(result.text).toMatch(/^r1 for p1: done, 3 new results\.\n(.*\n){3}r2 for p2: done, 4 new results\./)
+    expect(result.text.match(/picreation:\/\/asset\/[0-9a-f]{64}\.png/g)).toHaveLength(9)
     expect(result.text).toContain('1 more are only linked')
-    expect(result.images?.map((i) => i.mime)).toEqual(Array(4).fill('image/webp'))
+    expect(result.images?.map((i) => i.mime)).toEqual(Array(8).fill('image/webp'))
   })
 
   it('links every picture a run of edit steps made, with what the run cost once', async () => {

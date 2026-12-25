@@ -327,9 +327,22 @@ export class AgentService {
    * page already running is steered with `text` instead. Refused while another principal runs a turn under the same
    * client id, whose questions go to that page.
    */
-  async prompt(text: string, caller: CallContext = {}, title = text): Promise<{ turn: string }> {
+  async prompt(text: string, caller: CallContext = {}): Promise<{ turn: string }> {
+    const { questions } = this.#open()
+    const begun = await this.#prompt(text, caller, text)
+    // They may want by now what they said no to.
+    await questions?.heard(askerOf({ ...agentOf(caller.principal), client: caller.client }))
+    return begun
+  }
+
+  #open(): Session {
     const session = this.#o.open()
     if (!session) throw new KernelError('unavailable', '没有打开的项目')
+    return session
+  }
+
+  async #prompt(text: string, caller: CallContext, title: string): Promise<{ turn: string }> {
+    const session = this.#open()
     const conversation = this.#conversation(session, caller)
     if (conversation.running) return this.#steer(conversation.running, text)
     const account = accountOf(caller.principal)
@@ -377,7 +390,7 @@ export class AgentService {
     const tell = async () => {
       const news = await session.questions!.news(who)
       if (news.length && this.#o.open() === session)
-        await this.prompt(inNews(news), conversation.caller, `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`)
+        await this.#prompt(inNews(news), conversation.caller, `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`)
     }
     tell().catch((error: unknown) => this.#o.warn(`could not tell the agent what the person answered: ${messageOf(error)}`))
   }

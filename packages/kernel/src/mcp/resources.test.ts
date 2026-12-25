@@ -58,13 +58,13 @@ function setup() {
 }
 
 describe('project files over MCP', () => {
-  it('shows a picture as a WebP of at most 1024 pixels, linked to the full file that resources/read gives back', async () => {
+  it('shows a picture as a WebP of at most 1568 pixels, linked to the full file that resources/read gives back', async () => {
     const mcp = setup()
     const reader = agent(['view'])
     const called = await modern(mcp, reader, 'tools/call', { name: 'look', arguments: {} })
     const [, image, link] = called.body.result?.['content'] as [unknown, { data: string }, { uri: string }]
     const shown = await sharp(Buffer.from(image.data, 'base64')).metadata()
-    expect([shown.format, shown.width, shown.height]).toEqual(['webp', 1024, 512])
+    expect([shown.format, shown.width, shown.height]).toEqual(['webp', 1568, 784])
 
     const read = await modern(mcp, reader, 'resources/read', { uri: link.uri })
     const [file] = read.body.result?.['contents'] as [{ uri: string; mimeType: string; blob: string }]

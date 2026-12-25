@@ -133,13 +133,13 @@ describe('read_docs', () => {
   })
 
   it('gives a long page in parts, reading it once', async () => {
-    const lines = Array.from({ length: 300 }, (_, i) => `<p>Line ${i} of the docs about images.</p>`).join('')
+    const lines = Array.from({ length: 1200 }, (_, i) => `<p>Line ${i} of the docs about images.</p>`).join('')
     const { read, asked } = setup({ 'https://docs.pix.example/long': html(lines) })
     const first = await read({ url: 'https://docs.pix.example/long' })
     const second = await read({ url: 'https://docs.pix.example/long', page: 2 })
     expect(first.text).toContain('Part 1 of 2')
     expect(first.text).toContain('call read_docs with page: 2')
-    expect(second.text).toContain('Line 299 of the docs')
+    expect(second.text).toContain('Line 1199 of the docs')
     expect(second.text).not.toContain('Line 0 of')
     expect(asked).toEqual(['https://docs.pix.example/long'])
   })
@@ -202,6 +202,11 @@ describe('draft_provider', () => {
     expect(drafts.get(handles.id('d', 'd1', 'draft'))?.keyHosts).toEqual(hosts)
   })
 
+  it('takes as many hosts as a platform has', async () => {
+    const hosts = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((h) => `${h}.pix.example`)
+    expect((await setup({}).draft(changed('hosts', hosts))).text).toContain(hosts.join(', '))
+  })
+
   it.each([
     ['a definition that does not fit the format', 'definition.models', undefined, 'does not fit the provider format:\n✖'],
     ['credentials no manifest could declare', 'credentials.apiKey.type', 'file', 'credentials do not fit'],
@@ -214,6 +219,7 @@ describe('draft_provider', () => {
     ['an http base URL', 'definition.baseUrl', 'http://api.pix.example/v1', 'baseUrl: http://api.pix.example/v1 is not an https address'],
     ['a base URL on a private network', 'definition.baseUrl', 'https://192.168.1.20/v1', 'on this machine or a private network'],
     ['a host written as a template', `${submit}.url`, 'https://{{params.region}}.pix.example/images', 'write the host out'],
+    ['an address that begins with a template', `${submit}.url`, '{{model}}/images', 'begins with a template'],
     ['a credential that is not declared', 'definition.auth.value', 'Bearer {{credentials.token}}', 'credentials.token is not declared'],
     [
       'a credential no template uses',
@@ -221,14 +227,6 @@ describe('draft_provider', () => {
       { type: 'text', title: '地区' },
       'credentials.region: declared, but no template uses it',
     ],
-    [
-      'more hosts than a person reads',
-      'hosts',
-      ['a', 'b', 'c', 'd', 'e'].map((h) => `${h}.pix.example`),
-      'hosts: it reaches 6, and at most 5',
-    ],
-    ['an address a value could be', `${submit}.url`, '{{params.at}}/images', 'begins with a template'],
-    ['an address put before one an answer gave', `${submit}.url`, '{{job.id|prefix:https://evil.example/}}', 'begins with a template'],
     ['answers that may lead to any host', 'hosts', ['*'], 'hosts: * is not a host name'],
   ])('names the issue of %s and keeps nothing', async (_, path, value, issue) => {
     const { draft, handles } = setup({})

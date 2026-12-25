@@ -71,7 +71,6 @@ const MAX_FRAMES = 20
 const MAX_TEXTS = 10
 const MAX_RESULTS = 16
 const MAX_INPUTS = 3
-const MAX_MODELS = 40
 /** Pictures to a page of `find_items`. */
 const PAGE = 20
 /** The longest line for a picture, so that a page of `find_items` always fits under the dispatcher's cap. */
@@ -489,7 +488,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '查看卡片',
     description:
       'One picture in full: its recipe, the pictures feeding it and those it feeds with their roles, its results, and its ' +
-      'edit steps. With images: true, also the picture it shows now, at most 1024 pixels on its longest side. Or one text ' +
+      'edit steps. With images: true, also the picture it shows now, at most 1568 pixels on its longest side. Or one text ' +
       'or note in full: its name, the pictures a text feeds, and all its words.',
     effect: 'read',
     input: z.object({
@@ -662,7 +661,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               ),
             ]
           : []
-      const models = found.slice(0, MAX_MODELS).map((m) => {
+      const models = found.map((m) => {
         const b = backends.get(m.backend)
         const places = placesOf(info, m.id)
         const place = placeOf(info, m.id)

@@ -522,6 +522,24 @@ describe('AgentService', () => {
     expect(session.bus.document.nodes).toEqual({})
   })
 
+  it('hears what the person writes, which lifts their noes, apart from what an answer of theirs has it told', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([
+        calls(['remove', { id: 'a' }], ['remove', { id: 'b' }]),
+        fauxAssistantMessage('等你决定'),
+        fauxAssistantMessage('好'),
+      ]),
+    })
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const heard = vi.spyOn(session.questions!, 'heard')
+    for (const [i, { id, lines }] of session.questions!.pending().entries())
+      await session.questions!.answer(id, replying(lines, i > 0), { account: OWNER, admin: true })
+    await receipt('turn-2')
+    expect(heard).not.toHaveBeenCalled()
+    await agent.prompt('还是删掉吧', { client: 'tab' })
+    expect(heard).toHaveBeenCalledOnce()
+  })
+
   it('新对话 takes back what the conversation before it asked for, and forgets what that read from outside', async () => {
     const { agent, session, receipt } = await setup({
       models: fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定')]),

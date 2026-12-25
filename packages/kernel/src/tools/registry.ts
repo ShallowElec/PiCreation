@@ -136,7 +136,7 @@ interface ToolBase<A> {
    * what was done. A `KernelError` says that it cannot be told: the call itself says why.
    */
   would?(args: A, ctx: ToolContext): Promise<{ changes: Change[]; rest: unknown }> | { changes: Change[]; rest: unknown }
-  /** What a no to this call covers for the rest of its task, whatever else another call of the tool gives. */
+  /** What this call is about, where its cards do not say it: another about the same is asked beside a no to this. */
   about?(args: A): string
   /** The names of what its arguments name by an id, such as a model, for the question about the call. */
   words?(ctx: ToolContext): Words

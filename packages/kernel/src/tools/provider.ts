@@ -35,7 +35,6 @@ export interface ProviderDraft {
 }
 
 /** More hosts than this are no list a person reads before they say yes to it. */
-const MAX_HOSTS = 5
 /** An address an answer gave, as a call's `url` begins with one: no filter, as one could put a host of the draft's before it. */
 const ANSWERED = /^\{\{\s*job\.[\w.-]+\s*\}\}/
 
@@ -294,11 +293,6 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
       if (answersGet) keyHosts.add(host)
     }
   }
-  if (hosts.size > MAX_HOSTS)
-    issues.push(
-      `hosts: it reaches ${hosts.size}, and at most ${MAX_HOSTS} can be put to the person; leave out what its calls and answers do ` +
-        'without, or name the subdomains of one host together, as *.example.com',
-    )
   const used = new Map(check.credentials)
   if (d.region && !used.has(d.region)) used.set(d.region, 'region')
   for (const [name, at] of used)
@@ -392,7 +386,6 @@ export function providerTools({ net, drafts }: ProviderToolsOptions) {
         { does: { title: '读取网页', undo: 'look', risks: sends ? ['send'] : [] }, known: sends ? [{ facts: [plain(href, SHOWN)] }] : [] },
       ]
     },
-    // The person refuses to have anything sent there, whichever page it is.
     about: ({ url }: { url: string; page: number }) => new URL(url).host,
     audience: ['builtin'],
     input: z.object({

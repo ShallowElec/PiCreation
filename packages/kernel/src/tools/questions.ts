@@ -18,7 +18,7 @@ export const inNews = (news: readonly News[]): string =>
     .map(({ no, nth, title, yes, word, again = AGAIN }) =>
       yes
         ? `The person said yes to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): ${again} now, it will go through once.`
-        : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): do not do it, nor the same thing another way. The no holds for this task, however often the call is made; only if they ask for it after all, do it in a new task.${word === undefined ? '' : ` What they want instead, in their words: ${JSON.stringify(word)}`}`,
+        : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): find another way that serves what they asked for, or ask them about it. That very call gets the same no in this task; a changed one is put to them again.${word === undefined ? '' : ` What they said: ${JSON.stringify(word)}`}`,
     )
     .join('\n')
 
@@ -36,7 +36,7 @@ export function ruledOut(ruling: Extract<Ruling, { is: 'no' | 'wait' }>, title: 
   return {
     text: [
       `Not done yet: it waits for the person to say yes (${q}: ${title}).`,
-      `Go on with what does not need it. Do not make this call again before they answer, and do not try to get the same done another way.`,
+      `Go on with what does not need it; making this call again before they answer changes nothing.`,
       audience === 'mcp'
         ? `When nothing else is left to do, call check_question ${q}. After a yes, ${again}.`
         : `When nothing else is left to do, say what waits and end your turn: you will be told what they decide. After a yes, ${again}.`,
@@ -60,9 +60,14 @@ export function cardName(document: ProjectDocument, id: string): string {
   return (typeof name === 'string' && nameIn(name)) || '未命名图片'
 }
 
-/** The cards `ids` as a question about them keeps them. */
-export const cardsAsked = (document: ProjectDocument, ids: readonly string[]): Question['lines'][number]['cards'] =>
-  Object.fromEntries(ids.map((id) => [id, { name: cardName(document, id), was: cardState(document, id) }]))
+/** The cards `ids` as a question about them keeps them, with their recipes where it is about `runs` of them. */
+export const cardsAsked = (document: ProjectDocument, ids: readonly string[], runs = false): Question['lines'][number]['cards'] =>
+  Object.fromEntries(
+    ids.map((id) => {
+      const recipe = runs && document.nodes[id] ? readImage(document.nodes[id])?.recipe : undefined
+      return [id, { name: cardName(document, id), was: cardState(document, id), ...(recipe ? { recipe } : {}) }]
+    }),
+  )
 
 export const checkQuestion: ToolDef<{ question: string }> = {
   name: 'check_question',
