@@ -654,21 +654,24 @@ function handleShellRequests(): void {
       // Read from the server, as the page could name another device than the one it has let in.
       const join = (await servers.joins(entry)).find((waiting) => waiting.id === id)
       if (!join) throw new Error('这台设备已经不在等待加入')
-      if (!(await confirmJoin(theWindow.window, join, entry.name))) return false
+      if (!(await confirmJoin(theWindow.window, join, entry.name, await servers.marked(entry)))) return false
       await servers.approveJoin(entry, id)
       return true
     },
     invite: async (_event, asked: unknown) => {
       const entry = shownServer()
       const name = inviteName(asked)
-      return (await confirmInvite(theWindow.window, name, entry.name)) ? servers.invite(entry, name) : null
+      return (await confirmInvite(theWindow.window, name, entry.name, { marked: await servers.marked(entry) }))
+        ? servers.invite(entry, name)
+        : null
     },
     reinvite: async (_event, asked: unknown) => {
       const entry = shownServer()
       const id = text(asked)
       const member = (await servers.members(entry)).find((one) => one.id === id)
       if (!member) throw new Error('没有这个成员')
-      return (await confirmInvite(theWindow.window, member.name, entry.name, true)) ? servers.reinvite(entry, id) : null
+      const marked = await servers.marked(entry)
+      return (await confirmInvite(theWindow.window, member.name, entry.name, { marked, again: true })) ? servers.reinvite(entry, id) : null
     },
   })
 }

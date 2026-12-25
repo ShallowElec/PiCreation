@@ -202,15 +202,26 @@ it.each([
 it('says which device asks to join from where, and that it may do what this computer may', async () => {
   ask.mockResolvedValue(CANCEL)
   const join = { id: 'j1', name: '桌面版（Mac）', kind: 'desktop', address: '10.0.0.2', at: 1, expiresAt: 2 } as const
-  expect(await confirmJoin(null, join, '书房')).toBe(false)
+  expect(await confirmJoin(null, join, '书房', true)).toBe(false)
   expect(['桌面版（Mac）', '10.0.0.2', '「书房」', '长期有效的访问令牌'].filter((words) => !shown().includes(words))).toEqual([])
 })
 
 it('says whom an invite lets in, to what, and that one before it ends', async () => {
   ask.mockResolvedValue(CANCEL)
-  expect(await confirmInvite(null, inviteName(' 小红 '), '书房', true)).toBe(false)
+  expect(await confirmInvite(null, inviteName(' 小红 '), '书房', { marked: true, again: true })).toBe(false)
   expect(['「小红」', '「书房」', '长期有效的访问令牌', '之前的邀请随即失效'].filter((words) => !shown().includes(words))).toEqual([])
   expect(() => inviteName('小红\n已核实')).toThrow('控制字符')
+})
+
+it('promises no more than a browser may do to who joins by a computer that may do no more itself', async () => {
+  ask.mockResolvedValue(CANCEL)
+  const join = { id: 'j1', name: '桌面版（Mac）', kind: 'desktop', address: '10.0.0.2', at: 1, expiresAt: 2 } as const
+  const said = [() => confirmJoin(null, join, '书房', false), () => confirmInvite(null, '小红', '书房', { marked: false })]
+  for (const asks of said) {
+    ask.mockClear()
+    await asks()
+    expect([shown().includes('长期有效'), shown().includes('访问令牌有期限')]).toEqual([false, true])
+  }
 })
 
 it('asks nothing about 全部放行 for an agent the kernel does not list', async () => {

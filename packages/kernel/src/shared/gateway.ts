@@ -33,6 +33,8 @@ export interface DeviceInfo {
   lastAddress: string
   /** The device the call came from. */
   current?: true
+  /** A desktop app that may do what only the system's dialog confirms; one without is held to a browser's limits (`UNMARKED`). */
+  shell?: true
 }
 
 /**

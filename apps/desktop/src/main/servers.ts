@@ -28,6 +28,7 @@ import {
   SHELL_HEADER,
   type AgentMcp,
   type AgentTokenInfo,
+  type DeviceInfo,
   type InviteInfo,
   type JoinInfo,
   type MemberInfo,
@@ -481,6 +482,11 @@ export class Servers {
   /** Lets in the device asking as join `id` at server `entry`, as one that may ask the person as this desktop does. */
   async approveJoin(entry: ServerEntry, id: string): Promise<void> {
     await this.#ask(entry, 'devices.approve', id)
+  }
+
+  /** Whether server `entry` lets this desktop do what only the system's dialog confirms, and pass that on (`DeviceInfo.shell`). */
+  async marked(entry: ServerEntry): Promise<boolean> {
+    return (await this.#ask<DeviceInfo[]>(entry, 'devices.list')).some((device) => device.current && device.shell)
   }
 
   /** The people of server `entry`, whose owner this desktop is signed in as. */

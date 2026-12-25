@@ -13,6 +13,7 @@ import type { Busy } from '../kernel'
 import { takeLock } from '../lock'
 import { KeptRuns } from '../keptRuns'
 import { Shares } from '../shares'
+import type { DeviceInfo } from '../shared/gateway'
 import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
@@ -2602,6 +2603,17 @@ describe("a person's agent tokens", () => {
         body: JSON.stringify([{ name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs }]),
       })
     expect([(await ask(DAY)).status, (await ask(31 * DAY)).status]).toEqual([200, 400])
+  })
+
+  it('tells a device whether it has the mark', async () => {
+    const people = await withDesktop()
+    const authorization = `Bearer ${await letIn(people.url, people.cookie, { cookie: people.cookie })}`
+    const shells = [`Bearer ${people.desktop}`, authorization].map(async (bearer) => {
+      const headers = { 'x-picreation-client': 'desktop', authorization: bearer }
+      const answer = await fetch(new URL('/gateway/rpc/devices.list', people.url), { method: 'POST', headers, body: '[]' })
+      return ((await answer.json()) as DeviceInfo[]).find((device) => device.current)?.shell
+    })
+    expect(await Promise.all(shells)).toEqual([true, undefined])
   })
 
   it('has a desktop app without the mark make and raise tokens itself, held to what a browser may', async () => {

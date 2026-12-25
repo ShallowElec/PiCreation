@@ -93,6 +93,9 @@ export function agentTokenRequest(
   return request
 }
 
+/** What a device gets that joins by an app without the mark. */
+const LIMITED = '这台电脑的权限和浏览器一样，经它加入的设备也是：访问令牌有期限，全部放行只能限时'
+
 /** What agent token `request` lets its holder do, which `holder` begins to say, in the dialog's paragraphs. */
 function grants(request: TokenRequest, holder: string): string[] {
   const allowance = request.limits?.allowance
@@ -142,11 +145,14 @@ export function confirmLetLoose(parent: BrowserWindow | null, name: string, { he
   return confirmIn(parent, `让「${name}」全部放行？`, detail, '全部放行')
 }
 
-/** Asks natively in `parent` whether the desktop app asking as `join` is to be let into the person's account on `server`. */
-export function confirmJoin(parent: BrowserWindow | null, { name, address }: JoinInfo, server: string): Promise<boolean> {
+/**
+ * Asks natively in `parent` whether the desktop app asking as `join` is to be let into the person's account on `server`,
+ * by this one, `marked` where that then may do what this one may (`Servers.marked`).
+ */
+export function confirmJoin(parent: BrowserWindow | null, { name, address }: JoinInfo, server: string, marked: boolean): Promise<boolean> {
   const detail = [
     `「${name}」从 ${address} 请求用你的账号登录服务器「${server}」。`,
-    '它能打开你的全部项目，也能和这台电脑一样创建长期有效的访问令牌、让 Agent 一直全部放行。只允许你自己的设备。',
+    `它能打开你的全部项目${marked ? '，也能和这台电脑一样创建长期有效的访问令牌、让 Agent 一直全部放行' : `。${LIMITED}`}。只允许你自己的设备。`,
   ].join('\n\n')
   return confirmIn(parent, '允许这台设备加入？', detail, '允许')
 }
@@ -158,11 +164,16 @@ export function inviteName(name: unknown): string {
   return given
 }
 
-/** Asks natively in `parent` whether to invite `name` to `server`, `again` where that voids the invite before. */
-export function confirmInvite(parent: BrowserWindow | null, name: string, server: string, again = false): Promise<boolean> {
+/** Asks natively in `parent` whether to invite `name` to `server`, `marked` as for `confirmJoin`, `again` where that voids the invite before. */
+export function confirmInvite(
+  parent: BrowserWindow | null,
+  name: string,
+  server: string,
+  { marked, again = false }: { marked: boolean; again?: boolean },
+): Promise<boolean> {
   const detail = [
     `拿到邀请的人能以「${name}」的身份登录服务器「${server}」，用服务器的显卡生成。邀请 24 小时内有效，只能用一次。`,
-    '用邀请加入的桌面应用能为自己的项目创建长期有效的访问令牌、让 Agent 一直全部放行。',
+    marked ? '用邀请加入的桌面应用能为自己的项目创建长期有效的访问令牌、让 Agent 一直全部放行。' : `${LIMITED}。`,
     ...(again ? ['之前的邀请随即失效。'] : []),
   ].join('\n\n')
   return confirmIn(parent, `${again ? '重新邀请' : '邀请'}「${name}」？`, detail, again ? '重新邀请' : '邀请')

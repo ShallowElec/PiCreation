@@ -627,6 +627,16 @@ it.each<[string, string, (servers: Servers, entry: ServerEntry) => Promise<unkno
   expect(net.sent['x-picreation-shell']).toMatch(/^[0-9a-f]{32}$/)
 })
 
+it.each([
+  ['with the mark', { current: true, shell: true }, true],
+  ['without it', { current: true }, false],
+  ['beside another that has it', { shell: true }, false],
+])('tells whether the server lets this desktop pass on what it may: %s', async (_, device, marked) => {
+  const { servers, id } = await oneServer()
+  net.served = { '/gateway/rpc/devices.list': JSON.stringify([device]) }
+  expect(await servers.marked(servers.list.get(id)!)).toBe(marked)
+})
+
 it('says in words why a server cannot be reached, as it is added and in its row, with what the system said beside them', async () => {
   const { servers, id } = await sshServer()
   net.served = {}

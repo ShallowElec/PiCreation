@@ -88,8 +88,8 @@ async function folderBytes(dir: string): Promise<number> {
 }
 
 function deviceInfo(device: Device, current?: string): DeviceInfo {
-  const { id, name, kind, createdAt, lastSeen, lastAddress } = device
-  return { id, name, kind, createdAt, lastSeen, lastAddress, ...(id === current ? { current: true as const } : {}) }
+  const { id, name, kind, createdAt, lastSeen, lastAddress, shell } = device
+  return { id, name, kind, createdAt, lastSeen, lastAddress, ...(id === current && { current: true }), ...(shell && { shell }) }
 }
 
 export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, SharingCall | AgentTokenCall> {
