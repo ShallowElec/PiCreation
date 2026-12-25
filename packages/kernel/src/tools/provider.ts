@@ -296,7 +296,7 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
   return { draft: { definition: d, credentials: declared.data, hosts: [...hosts], docsUrl: args.docsUrl } }
 }
 
-type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'client'>
+type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'client' | 'outside'>
 
 export interface ProviderToolsOptions {
   net: Pick<Net, 'fetch'>
@@ -397,6 +397,7 @@ export function providerTools({ net, drafts, ask }: ProviderToolsOptions) {
       const { pages, cut } = got
       const text = pages[page - 1]
       if (text === undefined) return failed(`The text of ${url} has ${pages.length} parts; there is no part ${page}.`)
+      await ctx.outside(new URL(url).host)
       // A fence the page cannot know, so no text in it can pretend to end it.
       const fence = randomBytes(6).toString('hex')
       return {

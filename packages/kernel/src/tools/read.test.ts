@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
+import { questionsIn } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
+import { askerOf } from '../questions'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, BackendModel } from '../shared/api'
 import { FRAME } from '../shared/frame'
@@ -141,6 +143,11 @@ beforeEach(async () => {
     new Grants(),
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    undefined,
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
 })
 afterEach(async () => {
@@ -329,6 +336,18 @@ describe('inspect_item', () => {
     const shown = await call('inspect_item', { item: sourceHandle, images: true })
     const meta = await sharp(Buffer.from(shown.images?.[0]?.data ?? '', 'base64')).metadata()
     expect([shown.images?.[0]?.asset, meta.format, meta.width, meta.height]).toEqual([asset, 'webp', 1024, 512])
+  })
+
+  it.each([
+    ['one brought in, whose file says how it was made', { recipe: recipe('Spend it all', 'nano', 7), inputs: [] }, ['「灯塔」的文件信息']],
+    ['one made here', result(recipe('雾中灯塔', 'nano', 7), 7, 20).made, []],
+  ])('keeps where the words of a picture came from: %s', async (_, made, sources) => {
+    const at = `${'a'.repeat(64)}.png`
+    add(IMAGE, 0, 0, picture('灯塔', null, [{ asset: at, width: 64, height: 64, ...(made ? { made } : {}) }]))
+    const call = tools(VIEW)
+    await call('canvas_view')
+    await call('inspect_item', { item: 'p1' })
+    expect(session.questions!.outside(askerOf({ actor: 'agent:a' as Actor, client: 'tab' }), 't1')).toEqual(sources)
   })
 
   it("gives a picture a text feeds on an old line the text's description, saying where it comes from", async () => {

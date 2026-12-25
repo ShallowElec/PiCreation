@@ -48,6 +48,9 @@ export function ruledOut(ruling: Extract<Ruling, { is: 'no' | 'wait' }>, title: 
   }
 }
 
+/** What the person is told of the words from `outside` that the agent read before it asks. */
+export const readFacts = (outside: readonly string[]): string[] => (outside.length ? [`Agent 读过外部内容：${outside.join('、')}`] : [])
+
 /** What the person knows card `id` by. */
 function cardName(document: ProjectDocument, id: string): string {
   const node = document.nodes[id]

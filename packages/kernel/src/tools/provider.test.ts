@@ -46,12 +46,15 @@ function setup(pages: Record<string, () => Response>, answer: (host: string) => 
     const action = await answer(/「(.*)」/.exec(request.title)?.[1] ?? '')
     return action === 'accept' ? { action, values: {} } : { action }
   }
+  const sources: string[] = []
+  const outside = async (source: string) => void sources.push(source)
   const tools = providerTools({ net, drafts, ask })
   const handles = new Handles()
   const signal = new AbortController().signal
-  const read = (args: unknown, turn = 't1') => tools.readDocs.run(tools.readDocs.input.parse(args), { signal, turn, client: 'tab-1' })
+  const read = (args: unknown, turn = 't1') =>
+    tools.readDocs.run(tools.readDocs.input.parse(args), { signal, turn, client: 'tab-1', outside })
   const draft = (args: unknown) => tools.draftProvider.run(tools.draftProvider.input.parse(args), { handles })
-  return { asked, questions, read, draft, drafts, handles, tools, health }
+  return { asked, questions, sources, read, draft, drafts, handles, tools, health }
 }
 
 const html = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
@@ -66,6 +69,14 @@ const PAGES = {
   [OUT]: () => new Response(null, { status: 302, headers: { location: ELSEWHERE } }),
   [ELSEWHERE]: html('<p>Elsewhere</p>'),
 }
+
+it('says where the words came from that read_docs gives, and nothing where it gives none', async () => {
+  const { read, sources } = setup(PAGES)
+  await read({ url: 'https://gone.example/' })
+  expect(sources).toEqual([])
+  await read({ url: API })
+  expect(sources).toEqual(['docs.pix.example'])
+})
 
 describe('read_docs asks the person once per host and task', () => {
   it.each([

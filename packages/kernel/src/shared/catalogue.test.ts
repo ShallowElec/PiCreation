@@ -19,6 +19,8 @@ it.each([
   ['looks', { undo: 'look', risks: NONE, own: false }, 'do', 'do', 'do'],
   ['looks by sending something out', { undo: 'look', risks: ['send'], own: false }, 'plan', 'ask', 'do'],
   ['changes something undo takes back', { undo: 'step', risks: NONE, own: false }, 'plan', 'do', 'do'],
+  ['is changed back by hand', { undo: 'again', risks: NONE, own: false }, 'plan', 'do', 'do'],
+  ['is changed back by hand, on words from outside', { undo: 'again', risks: NONE, own: false, outside: true }, 'plan', 'ask', 'do'],
   ['spends', { undo: 'none', risks: ['money'], own: false }, 'plan', 'ask', 'do'],
   ['deletes for good', { undo: 'none', risks: ['purge'], own: false }, 'plan', 'ask', 'do'],
   ['overwrites', { undo: 'none', risks: ['overwrite'], own: false }, 'plan', 'ask', 'do'],

@@ -13,7 +13,7 @@ import type { Need } from '../spend'
 import { actsOf, judge, type Act, type Quoted } from './acts'
 import { PAST_BUDGET } from './consent'
 import type { Handles } from './handles'
-import { cardsAsked } from './questions'
+import { cardsAsked, readFacts } from './questions'
 import type { Audience, PlanLine, ToolContext, ToolDef, ToolResult } from './registry'
 
 /** How a line names what an earlier one makes. */
@@ -23,6 +23,8 @@ interface Parts {
   ctx: ToolContext
   questions: Questions
   mode: AgentMode
+  /** What the agent read from outside, which the person is told of. */
+  outside: readonly string[]
   audience: Audience
   asks: Pick<Question, 'agent' | 'task'>
   check(tool: string, args: unknown, handles: Pick<Handles, 'id'>): { def: ToolDef; args: unknown }
@@ -40,7 +42,7 @@ interface Read {
 }
 
 export async function proposed(summary: string, lines: readonly PlanLine[], parts: Parts): Promise<ToolResult> {
-  const { ctx, questions, asks, audience } = parts
+  const { ctx, questions, asks, audience, outside } = parts
   const read: Read[] = []
   for (const [i, line] of lines.entries()) {
     try {
@@ -63,7 +65,8 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
       ...(nodes[0] === undefined ? {} : { node: nodes[0] }),
       plan: { summary, made: {} },
     },
-    read.map(({ line }) => line),
+    // What the agent read is of the whole plan, so it is told once.
+    read.map(({ line }, i) => (i ? line : { ...line, facts: [...line.facts, ...readFacts(outside)] })),
   )
   const total = sumCosts(read.flatMap(({ line }) => line.cost ?? []))
   const about = total.length ? `, about ${total.map(money).join(' + ')}` : ''
@@ -82,7 +85,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
 }
 
 async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: number, parts: Parts): Promise<Read | null> {
-  const { ctx, mode, check, quote, allowed } = parts
+  const { ctx, mode, outside, check, quote, allowed } = parts
   if (tool === 'propose_plan') throw new KernelError('invalid', 'a plan has no plan in it.')
   const { def, args } = check(tool, given, {
     id: (kind, value, at) => {
@@ -95,7 +98,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   const targets = def.targets?.(args, ctx) ?? []
   const later = targets.some((id) => REF.test(id))
   const doing = await actsIn(def, args, ctx, later)
-  const acts = doing.map((act) => judge(act, mode))
+  const acts = doing.map((act) => judge(act, mode, outside.length > 0))
   // It is only looked at, which nobody needs to agree to.
   if (def.effect === 'read' && acts.every(({ verdict }) => verdict === 'do')) return null
   const spends = doing.flatMap((act) => act.spends ?? [])
@@ -121,7 +124,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
     ),
   )
   const asked = acts.some(({ verdict }) => verdict !== 'do') || quotes.some((need) => need.always) || (unknown && !allowed)
-  const asksIn = (other: AgentMode) => doing.some((act) => judge(act, other).verdict !== 'do') || spends.length > 0
+  const asksIn = (other: AgentMode) => doing.some((act) => judge(act, other, outside.length > 0).verdict !== 'do') || spends.length > 0
   return {
     asked: mode !== 'bypass' && (mode === 'review' || asked),
     admin: def.admin === true,

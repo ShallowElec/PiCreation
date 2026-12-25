@@ -56,15 +56,16 @@ function setup() {
     },
   }
   const tools = siteTools(parts)
-  // The tools read nothing of the dispatcher's context.
-  const ctx = {} as ToolContext
+  const sources: string[] = []
+  // All the tools use of the dispatcher's context.
+  const ctx = { outside: async (source) => void sources.push(source) } as Partial<ToolContext> as ToolContext
   const def = (name: string) => tools.find((t) => t.name === name) as ToolDef
   /** Calls the tool `name` with `args` checked as the dispatcher checks them. */
   const call = (name: string, args: unknown) => def(name).run(def(name).input.parse(args), ctx)
   /** What 自动 has become of the call before it runs. */
   const judged = async (name: string, args: unknown) =>
     (await def(name).acts!(def(name).input.parse(args), ctx)).map((act) => judge(act, 'auto'))
-  return { tools, call, judged, downloads }
+  return { tools, call, judged, downloads, sources }
 }
 
 it('lets only a caller that holds admin use either tool, as their calls need admin', () => {
@@ -76,7 +77,10 @@ it('lets only a caller that holds admin use either tool, as their calls need adm
 
 describe('find_model_on_site', () => {
   it.each([{ url: PAGE }, { sha256: HASH.toUpperCase() }])('returns the offer of a page (%o)', async (args) => {
-    const result = await setup().call('find_model_on_site', args)
+    const { call, sources } = setup()
+    const result = await call('find_model_on_site', args)
+    // Names and words on a site are anybody's.
+    expect(sources).toEqual([new URL(PAGE).host])
     expect(JSON.parse(result.text)).toEqual({
       offer: 'o1',
       name: 'Pixel',

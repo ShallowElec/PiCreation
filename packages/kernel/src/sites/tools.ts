@@ -84,7 +84,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
       source: 'builtin',
       does: ['siteOffer', 'lookupModel'],
       acts: ({ sha256 }) => [{ does: 'siteOffer' }, ...(sha256 === undefined ? [] : [{ does: 'lookupModel' }])],
-      async run({ url, sha256 }) {
+      async run({ url, sha256 }, ctx) {
         const page = url ?? (sha256 === undefined ? null : await parts.pageOf(sha256.toLowerCase()))
         if (page === null) return { text: 'No model site PiCreation has turned on knows a model file with this hash.' }
         const step = await parts.offerAt(page)
@@ -96,6 +96,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
           }
         if (!('offer' in step)) return { text: 'No model site PiCreation has turned on offers a model at this page.' }
         const { id, card, architecture, version, files, groups } = step.offer
+        await ctx.outside(new URL(page).host)
         const found = {
           offer: id,
           name: card.name,

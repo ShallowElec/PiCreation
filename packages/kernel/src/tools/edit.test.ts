@@ -496,6 +496,7 @@ describe('edit tools', () => {
       missing: unused,
       spend: unused,
       plan: unused,
+      outside: unused,
       startTask: unused,
     }
     await expect(editTexts.run({ texts: [{ item: 'broken', text: '雾中灯塔' }] }, context)).rejects.toMatchObject({

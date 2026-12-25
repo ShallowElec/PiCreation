@@ -13,7 +13,7 @@ import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
 import type { Judged } from './acts'
-import { cardsAsked, ruledOut } from './questions'
+import { cardsAsked, readFacts, ruledOut } from './questions'
 import type { Audience, CallerContext, ToolContext, ToolDef, ToolResult } from './registry'
 
 type Request = Parameters<ToolContext['spend']>[0]
@@ -38,6 +38,8 @@ interface Parts {
   args: unknown
   mode: AgentMode
   allowance: Allowance | undefined
+  /** What the agent read from outside (`Questions.outside`), which the person is told of. */
+  outside: readonly string[]
   /** The line of a plan it is made by, which the person said yes to. */
   line?: string | undefined
   /** What its runs do besides what they cost, as `mode` has them, and whether 自动 asks about any of that. */
@@ -87,7 +89,7 @@ export class SpendConsent {
   }
 
   async #ask(request: Request, need: Need): Promise<Allowance | undefined> {
-    const { session, caller, record, def, args, mode, acts, auto, audience, line } = this.#p
+    const { session, caller, record, def, args, mode, acts, auto, audience, line, outside } = this.#p
     const { questions } = session
     if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
     const { turn } = caller
@@ -104,6 +106,7 @@ export class SpendConsent {
       ...new Set([
         ...acts.flatMap((act) => act.facts),
         ...need.facts,
+        ...readFacts(outside),
         ...(cap ? [`同意后，这个任务最多可以再花 ${money(cap)}，不再逐次询问`] : []),
       ]),
     ]

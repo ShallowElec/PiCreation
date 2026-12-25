@@ -28,7 +28,7 @@ import { actsOf, judge, type Judged } from './acts'
 import { Handles, resolveHandles } from './handles'
 import { SpendConsent } from './consent'
 import { proposed, resultsAside } from './plan'
-import { cardsAsked, inNews, inWaiting, ruledOut } from './questions'
+import { cardsAsked, readFacts, inNews, inWaiting, ruledOut } from './questions'
 import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
 /** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
@@ -284,8 +284,13 @@ export class Dispatcher {
     const { def, args } = this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
-    const { allowance } = scope
+    const { questions } = session
     const mode = modeNow(session.modes?.of(agentKey(caller))) ?? scope.mode ?? 'auto'
+    // The built-in agent's turn is one the person began; an external one names its tasks itself, so none clears it.
+    const reader = [askerOf(caller), caller.actor.startsWith('agent:') ? caller.turn : undefined] as const
+    const outside = questions?.outside(...reader) ?? []
+    // What it may spend unasked was given before anybody knew what it would read.
+    const allowance = mode === 'auto' && outside.length ? undefined : scope.allowance
     let approved = false
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
     this.#tasks.set(session, tasks)
@@ -304,13 +309,14 @@ export class Dispatcher {
         this.#options.live?.taskBegan(caller.actor, title)
         return handles.of('t', turn)
       },
+      outside: async (source) => questions?.reads(...reader, source),
       plan: (summary, lines) => {
-        const { questions } = session
         if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
         return proposed(summary, lines, {
           ctx,
           questions,
           mode,
+          outside,
           audience: scope.audience,
           asks: { agent: origin(caller.actor, undefined).label, ...(record.task.task === undefined ? {} : { task: record.task.task }) },
           check: (tool, given, refs) => this.#checked(tool, given, scope, () => refs),
@@ -350,7 +356,7 @@ export class Dispatcher {
     record.given = targets
     record.tell()
     const doing = await (def.acts?.(args, ctx) ?? actsOf(def))
-    const acts = doing.map((act) => judge(act, mode))
+    const acts = doing.map((act) => judge(act, mode, outside.length > 0))
     // Stopped or given up while that was found out: it has done nothing yet, and does nothing now.
     caller.signal.throwIfAborted()
     // What a run needs besides its price is asked with that, in one question: two would each wait for the other's yes.
@@ -376,16 +382,15 @@ export class Dispatcher {
       line: {
         title,
         objects: Object.values(cards).map((card) => card.name),
-        facts,
+        facts: [...facts, ...readFacts(outside)],
         irreversible: asked.some((act) => act.irreversible),
         call: record.id,
         digest: digest(),
         cards,
         terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
-        modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other).verdict !== 'do')),
+        modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other, outside.length > 0).verdict !== 'do')),
       },
     }
-    const { questions } = session
     /** The line of a plan that this call is, once the person said yes to it. */
     let line: string | undefined
     // What a plan says of a call holds also where the mode would not have asked: the person may have taken it out.
@@ -411,6 +416,7 @@ export class Dispatcher {
       args,
       mode,
       allowance,
+      outside,
       line,
       acts: spends,
       auto: doing.some((act) => act.spends && judge(act, 'auto').verdict !== 'do'),

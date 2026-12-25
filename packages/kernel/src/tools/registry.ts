@@ -64,6 +64,11 @@ export interface ToolContext extends CallerContext {
   missing(id: ComponentId): Promise<{ name: string; bytes?: number } | null>
   /** Puts to the person, as one question, the calls the agent means to make; see `propose_plan`. */
   plan(summary: string, lines: readonly PlanLine[]): Promise<ToolResult>
+  /**
+   * Has the person asked again before the agent spends or changes a setting in 自动, whatever they said before, as what
+   * this call answers holds words of `source`, which is neither them nor the app: they may be what it does it for.
+   */
+  outside(source: string): Promise<void>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
 }

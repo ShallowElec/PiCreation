@@ -36,6 +36,7 @@ import {
   textModeOf,
   type CastMember,
   type ImageParams,
+  ran,
 } from '../shared/image'
 import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
@@ -528,6 +529,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (!s) throw new KernelError('not-found', 'It is no longer on the canvas. Find it again with find_items or canvas_view.')
       const own = handles.of('p', item)
       const { p } = s
+      // Its prompt and settings are what its file says, which anyone may have written.
+      if (p.results.some((r) => r.made && !ran(r))) await ctx.outside(`「${excerpt(p.name)}」的文件信息`)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const shot = shotNames(doc).get(p.shotId ?? '')
       const lines = [

@@ -84,7 +84,10 @@ const keptSchema = z.object({
   lines: z.array(lineSchema),
 })
 export type Question = z.infer<typeof keptSchema>
-const fileSchema = z.object({ next: z.number(), questions: z.array(keptSchema) })
+/** An agent read words of `source` when question `no` was the next: those from it on tell the person so. */
+const outsideSchema = z.object({ who: z.string(), turn: z.string().optional(), source: z.string(), no: z.number(), at: z.number() })
+type Outside = z.infer<typeof outsideSchema>
+const fileSchema = z.object({ next: z.number(), questions: z.array(keptSchema), outside: z.array(outsideSchema).default([]) })
 
 /** A call that needs a yes: who asks, and the line it puts to the person. */
 export interface Wanted extends Pick<Question, 'who' | 'turn' | 'agent' | 'task' | 'account' | 'scope' | 'node'> {
@@ -194,16 +197,18 @@ export class Questions {
   readonly #file: string
   #next: number
   #questions: Question[]
+  #outside: Outside[]
   #turn: Promise<unknown> = Promise.resolve()
   readonly #listeners = new Set<(change: Change) => void>()
 
   readonly #warn: (message: string) => void
 
-  private constructor(file: string, warn: (message: string) => void, { next, questions }: z.infer<typeof fileSchema>) {
+  private constructor(file: string, warn: (message: string) => void, { next, questions, outside }: z.infer<typeof fileSchema>) {
     this.#file = file
     this.#warn = warn
     this.#next = next
     this.#questions = questions
+    this.#outside = outside
   }
 
   /**
@@ -215,15 +220,15 @@ export class Questions {
     warn: (message: string) => void,
     wanted: (question: Question) => boolean = () => true,
   ): Promise<Questions> {
-    const none = { next: 1, questions: [] }
+    const none = { next: 1, questions: [], outside: [] }
     const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return undefined
       throw error
     })
     if (text === undefined) return new Questions(file, warn, none)
     try {
-      const { next, questions } = fileSchema.parse(JSON.parse(text))
-      return new Questions(file, warn, { next, questions: questions.filter(wanted) })
+      const kept = fileSchema.parse(JSON.parse(text))
+      return new Questions(file, warn, { ...kept, questions: kept.questions.filter(wanted) })
     } catch (error) {
       warn(`what agents asked in this project is damaged, ${file}: ${error instanceof Error ? error.message : String(error)}`)
       return new Questions(file, warn, none)
@@ -260,15 +265,40 @@ export class Questions {
 
   /**
    * What yeses that task `turn` of `who` used let it do more of: spend up to `cap` in all, in place of the caps before, and
-   * send to `platforms`. Nothing of one taken back (`withdraw`), or older than a yes may be.
+   * send to `platforms`. Nothing of one taken back (`withdraw`), older than a yes may be, or asked before the agent read
+   * what `outside` has.
    */
   given(who: string, turn: string): { cap?: Cost; platforms: string[] } {
     const now = Date.now()
+    const since = Math.max(0, ...this.#read(who, turn).map(({ no }) => no))
     const lines = this.#questions
-      .filter((q) => q.who === who)
+      .filter((q) => q.who === who && q.no >= since)
       .flatMap((q) => q.lines.filter(({ by, answer }) => by === turn && answer && now - answer.at < YES_MS))
     const cap = lines.toSorted((a, b) => a.answer!.at - b.answer!.at).findLast((line) => line.cap)?.cap
     return { ...(cap ? { cap } : {}), platforms: lines.flatMap(({ platforms = [] }) => platforms) }
+  }
+
+  /** Where the words came from that `who` read in `turn` and that are neither the person's nor the app's, each once. */
+  outside(who: string, turn: string | undefined): string[] {
+    return [...new Set(this.#read(who, turn).map(({ source }) => source))]
+  }
+
+  /**
+   * `who` is about to read words of `source`, in `turn`; without one, whatever it does counts as done with them in mind,
+   * for as long as a yes lasts.
+   */
+  reads(who: string, turn: string | undefined, source: string): Promise<void> {
+    return this.#inTurn(async () => {
+      if (this.#read(who, turn).some((read) => read.source === source)) return
+      const outside = [...this.#outside, { who, ...(turn === undefined ? {} : { turn }), source, no: this.#next, at: Date.now() }]
+      await this.#write(this.#questions, this.#next, outside)
+      this.#outside = outside
+    })
+  }
+
+  #read(who: string, turn: string | undefined): Outside[] {
+    const now = Date.now()
+    return this.#outside.filter((o) => o.who === who && (o.turn === undefined || o.turn === turn) && now - o.at < YES_MS)
   }
 
   /** The numbers and titles of what `who` waits for. */
@@ -515,12 +545,16 @@ export class Questions {
     this.#tell(change)
   }
 
-  #write(questions: Question[], next: number): Promise<void> {
+  #write(questions: Question[], next: number, outside = this.#outside): Promise<void> {
     const now = Date.now()
     // What is over is of no more use to anyone: used, too old, or refused and told.
     const over = (line: Line) => !!line.answer && now - line.answer.at >= YES_MS
     const kept = questions.filter((q) => !q.lines.every(over))
-    return writeAtomic(this.#file, JSON.stringify({ next, questions: kept }, null, 2), 0o600)
+    return writeAtomic(
+      this.#file,
+      JSON.stringify({ next, questions: kept, outside: outside.filter(({ at }) => now - at < YES_MS) }, null, 2),
+      0o600,
+    )
   }
 
   #tell(change: Change): void {

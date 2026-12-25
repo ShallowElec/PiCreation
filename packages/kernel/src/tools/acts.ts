@@ -90,13 +90,13 @@ const byEffect = (title: string, effect: Effect): Act => ({
 export const actsOf = ({ title, effect, does = [] }: { title: string; effect: Effect; does?: readonly string[] }): Act[] =>
   does.length ? does.map((id) => ({ does: id })) : [byEffect(title, effect)]
 
-/** What `mode` has become of `act`. */
-export function judge({ does, args, known = [], spends }: Act, mode: AgentMode): Judged {
+/** What `mode` has become of `act`, of an agent that read words from outside or not (`gate`). */
+export function judge({ does, args, known = [], spends }: Act, mode: AgentMode, outside = false): Judged {
   const action = typeof does === 'string' ? entry(does) : does
   const not = new Set([...known.flatMap((k) => k.not ?? []), ...(spends ? (['money', 'send'] as const) : [])])
   const all = typeof does === 'string' && args !== undefined ? risksOf(entry(does), args) : action.risks
   const risks = [...new Set([...all.filter((risk) => !not.has(risk)), ...known.flatMap((k) => k.also ?? [])])]
   // Weighed as it spends, a run with nothing else to it is asked about once, then, with its price.
-  const verdict = spends && !risks.length ? 'do' : gate(mode, { undo: action.undo, risks, own: false })
+  const verdict = spends && !risks.length ? 'do' : gate(mode, { undo: action.undo, risks, own: false, outside })
   return { title: action.title, risks, verdict, facts: known.flatMap((k) => k.facts ?? []), irreversible: risks.includes('purge') }
 }

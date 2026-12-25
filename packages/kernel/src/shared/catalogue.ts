@@ -233,13 +233,14 @@ export const risksOf = (entry: Pick<CatalogueEntry, 'risks' | 'byField' | 'args'
 
 /**
  * What an agent does with an action in `mode`: does it, puts it in the plan the person approves, or asks about it alone.
- * `own` says that what it interrupts is something the same agent started.
+ * `own` says that what it interrupts is something the same agent started, `outside` that the agent read words of somebody
+ * else's, which may be what has it change what the undo history does not cover, such as a setting.
  */
 export function gate(
   mode: AgentMode,
-  { undo, risks, own }: { undo: Action['undo']; risks: readonly Risk[]; own: boolean },
+  { undo, risks, own, outside = false }: { undo: Action['undo']; risks: readonly Risk[]; own: boolean; outside?: boolean },
 ): 'do' | 'plan' | 'ask' {
   if (mode === 'bypass') return 'do'
   if (mode === 'review') return undo === 'look' && risks.length === 0 ? 'do' : 'plan'
-  return risks.some((risk) => risk !== 'interrupt' || !own) ? 'ask' : 'do'
+  return (outside && undo === 'again') || risks.some((risk) => risk !== 'interrupt' || !own) ? 'ask' : 'do'
 }
