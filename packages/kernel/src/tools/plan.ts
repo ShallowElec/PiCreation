@@ -8,7 +8,7 @@ import { OWNER } from '../auth'
 import type { AgentMode } from '../shared/agentMode'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { askerOf, cardState, modesThat, PLACE, runsOf, taskOf, type Question, type Questions } from '../questions'
+import { askerOf, cardState, modesThat, PLACE, runsOf, spendsOf, taskOf, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
 import { actsOf, judge, type Act, type Quoted } from './acts'
 import { callDigest, toldOf } from './asked'
@@ -132,6 +132,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   )
   const asked = acts.some(({ verdict }) => verdict !== 'do') || quotes.some((need) => need.always) || (unknown && !allowed)
   const asksIn = (other: AgentMode) => doing.some((act) => judge(act, other, outside.length > 0).verdict !== 'do') || spends.length > 0
+  const digest = callDigest(def, marked(def), args, doing)
   return {
     asked: mode !== 'bypass' && (mode === 'review' || asked),
     admin: def.admin === true,
@@ -147,9 +148,9 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       ...(cost.length ? { cost } : {}),
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
       call: '',
-      digest: callDigest(def, marked(def), args, doing),
+      digest,
       ...(spends.length
-        ? { runs: spends.flatMap((spend) => (spend === true ? runsOf(tool, targets) : runsOf(spend.kind, spend.nodes))) }
+        ? { runs: spends.flatMap((spend) => (spend === true ? spendsOf(tool, digest, targets) : runsOf(spend.kind, spend.nodes))) }
         : {}),
       ...(def.about ? { about: `${tool}\n${def.about(args)}` } : {}),
       cards,

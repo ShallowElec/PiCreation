@@ -366,6 +366,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         target,
         { method: 'PUT', headers: { 'content-type': await picture.mime() }, body: new Uint8Array(await picture.bytes()) },
         signal,
+        ANSWER_MS,
+        true,
       )
       if (!put.ok) throw new Error(`上传输入图片失败，稍后重试（状态码 ${put.status}）`)
     }

@@ -121,7 +121,7 @@ export function givenBy(schema: JsonSchema, args: unknown, document: ProjectDocu
       }
       // Only one of the forms of a union has the field where they differ in it, whose name it goes by then.
       const label = words(key) ?? key
-      if (hidesFree(branches, key, item)) say(label, HIDDEN)
+      if (hidesNamed(schema, branches, key, item)) say(label, HIDDEN)
       else visit(item, fieldOf(branches, key), label)
     }
     if (more) say('另外', `还有 ${more} 项没有列出`)
@@ -143,14 +143,16 @@ const fieldOf = (branches: readonly JsonSchema[], key: string): Sub[] =>
 const hidden = (branches: readonly JsonSchema[]): boolean => branches.some((s) => s.writeOnly === true || s.format === 'password')
 
 /**
- * Whether `key` of a record whose fields its tool does not name is a secret, by its own name: what another field says
- * hides none, as whoever writes the call could then hide any value from the person. A number or a switch is none.
+ * Whether field `key` is a secret by its own name: what another field says hides none, as whoever writes the call could
+ * then hide any value from the person. A number or a switch is none, nor, of the fields its tool names, one of set values
+ * or one that holds others.
  */
-const hidesFree = (branches: readonly JsonSchema[], key: string, value: unknown): boolean =>
-  !branches.some((s) => s.properties && Object.hasOwn(s.properties, key)) &&
-  typeof value !== 'number' &&
-  typeof value !== 'boolean' &&
-  isSecret(key)
+function hidesNamed(schema: JsonSchema, branches: readonly JsonSchema[], key: string, value: unknown): boolean {
+  if (typeof value === 'number' || typeof value === 'boolean' || !isSecret(key)) return false
+  if (!branches.some((s) => s.properties && Object.hasOwn(s.properties, key))) return true
+  const text = typeof value === 'string' || (Array.isArray(value) && value.every((item) => typeof item === 'string'))
+  return text && !fieldOf(branches, key).some((sub) => [...branchesOf(schema, sub)].some((s) => s.enum || s.const !== undefined))
+}
 
 /** Never written down: a hash of a short secret could be guessed. After a restart what holds one is asked about again. */
 const KEY = randomBytes(32)
@@ -169,7 +171,7 @@ function sealed(schema: JsonSchema, value: unknown, subs: readonly Sub[] = [sche
     Object.entries(value)
       .filter(([, item]) => item !== undefined)
       .map(([key, item]) => {
-        return [key, hidesFree(branches, key, item) ? seal(item) : sealed(schema, item, fieldOf(branches, key))]
+        return [key, hidesNamed(schema, branches, key, item) ? seal(item) : sealed(schema, item, fieldOf(branches, key))]
       }),
   )
 }

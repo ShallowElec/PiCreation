@@ -6,7 +6,7 @@ import { dialog } from 'electron'
 import type { LanShareState, RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../shared/shell'
-import { ownAppImage, security } from './remote'
+import { confirmJoin, ownAppImage, security } from './remote'
 
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
 /** The person's own home folder, as the system has it. */
@@ -197,6 +197,13 @@ it.each([
   const said = `${(ask.mock.calls[0]?.[0] as { message: string }).message}${shown()}`
   expect(words.filter((word) => !said.includes(word))).toEqual([])
   expect(made).toEqual([['agents.letLoose', request]])
+})
+
+it('says which device asks to join from where, and that it may do what this computer may', async () => {
+  ask.mockResolvedValue(CANCEL)
+  const join = { id: 'j1', name: '桌面版（Mac）', kind: 'desktop', address: '10.0.0.2', at: 1, expiresAt: 2 } as const
+  expect(await confirmJoin(null, join, '书房')).toBe(false)
+  expect(['桌面版（Mac）', '10.0.0.2', '「书房」', '长期有效的访问令牌'].filter((words) => !shown().includes(words))).toEqual([])
 })
 
 it('asks nothing about 全部放行 for an agent the kernel does not list', async () => {

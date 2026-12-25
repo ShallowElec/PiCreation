@@ -30,6 +30,15 @@ it.each<[string, unknown, string[][]]>([
   expect(gives({ headers })).toEqual(shown)
 })
 
+it.each<[string, z.ZodType, unknown, string]>([
+  ['hides a declared text that is a secret by its own name', z.object({ passphrase: z.string() }), 'sesame', '••••'],
+  ['hides a list of them', z.object({ apiKeys: z.array(z.string()) }), ['sesame', 'mustard'], '••••'],
+  ['shows one of the values its tool sets', z.object({ token: z.enum(['short', 'long']) }), 'long', 'long'],
+])('%s', (_, schema, value, shown) => {
+  const [key] = Object.keys((schema as z.ZodObject).shape)
+  expect(gives({ [key!]: value }, json(schema))).toEqual([[key, shown]])
+})
+
 it('shows what follows a flag that names a secret', () => {
   expect(gives({ headers: {}, args: ['--api-key', 'rm -rf'] })).toEqual([['args', '--api-key、rm -rf']])
 })

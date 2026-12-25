@@ -1,7 +1,8 @@
-import { expect, it } from 'vitest'
-import { inPlaceOf, modeShown, type ModeSet, type ModeShown } from './agentMode'
+import { afterEach, expect, it, vi } from 'vitest'
+import { inPlaceOf, modeNow, modeShown, type AgentMode, type ModeSet, type ModeShown } from './agentMode'
 
 const NOW = 100
+afterEach(() => vi.useRealTimers())
 const hour: ModeSet = { is: 'bypass', until: 200 }
 
 it.each<[string, ModeSet | undefined, ModeSet | undefined, ModeShown]>([
@@ -19,4 +20,22 @@ it.each<[string, ModeSet | undefined, ModeSet | undefined, ModeShown]>([
 it('goes back from 全部放行 to what was set before the first of several', () => {
   const often = [{ is: 'review' }, hour, { is: 'bypass' }, hour] as ModeSet[]
   expect(often.reduce<ModeSet | undefined>((was, next) => inPlaceOf(next, was), undefined)).toEqual({ ...hour, then: 'review' })
+})
+
+it.each<[string, ModeSet, number[], AgentMode]>([
+  ['全部放行 is over on a clock from before it was set', { is: 'bypass', until: 200, at: 100, then: 'review' }, [50], 'review'],
+  ['全部放行 stays over once its end was seen', { is: 'bypass', until: 200, at: 100, then: 'review' }, [210, 150], 'review'],
+  ['全部放行 lasts until its end', { is: 'bypass', until: 200, at: 100, then: 'review' }, [150], 'bypass'],
+  ['全部审核 lasts on a clock from before it was set', { is: 'review', until: 200, at: 100, then: 'auto' }, [50], 'review'],
+  ['全部审核 lasts again once a clock set too far is set back', { is: 'review', until: 200, at: 100, then: 'auto' }, [900, 150], 'review'],
+])('%s', async (_, set, clock, mode) => {
+  // Each from a start of the kernel, as what the clock has said is kept that long.
+  vi.resetModules()
+  const { modeNow: now } = (await import('./agentMode')) as { modeNow: typeof modeNow }
+  vi.useFakeTimers({ toFake: ['Date'] })
+  expect(clock.map((time) => (vi.setSystemTime(time), now(set))).at(-1)).toBe(mode)
+})
+
+it('goes by the clock of a page alone, which may be behind the kernel’s', () => {
+  expect(modeNow({ is: 'bypass', until: 200, at: 110 }, NOW)).toBe('bypass')
 })

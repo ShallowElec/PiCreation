@@ -612,6 +612,7 @@ it.each([
 
 it.each<[string, string, (servers: Servers, entry: ServerEntry) => Promise<void>]>([
   ['has a token raised', '/gateway/rpc/agentTokens.raise', (servers, entry) => servers.raiseToken(entry, 't1')],
+  ['lets a device in', '/gateway/rpc/devices.approve', (servers, entry) => servers.approveJoin(entry, 'j1')],
   [
     'sets 全部放行',
     '/p/0123456789abcdef/rpc/setAgentMode',

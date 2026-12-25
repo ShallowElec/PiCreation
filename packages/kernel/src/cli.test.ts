@@ -80,7 +80,7 @@ it.each([
       [...args, '--projects', join(dir, 'projects'), '--plugin-catalog', '/nowhere/catalog.json'],
       { silent: true, env: { ...process.env, PICREATION_TOKEN: 'token' } },
     )
-    const exited = once(kernel, 'exit')
+    const exited = once(kernel, 'close')
     onTestFinished(async () => {
       kernel.kill('SIGKILL')
       await exited
@@ -89,9 +89,11 @@ it.each([
     })
     const reports: KernelReport[] = []
     kernel.on('message', (report: KernelReport) => reports.push(report))
+    let said = ''
+    kernel.stderr!.on('data', (text: Buffer) => (said += String(text)))
     // Not before all it said was read, which its exit can come ahead of.
     await once(kernel, 'disconnect')
-    expect((await exited)[0]).toBe(1)
+    expect(await exited, `it said: ${said}`).toEqual([1, null])
     expect(reports.filter((r) => r.type === 'failed' || r.type === 'ready')).toEqual([
       { type: 'failed', message, detail: expect.stringMatching(detail) },
     ])

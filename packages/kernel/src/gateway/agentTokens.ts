@@ -14,7 +14,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { TokenRequest } from '../shared/admin'
 import { inPlaceOf, type AgentMode, type ModeSet } from '../shared/agentMode'
 import { ROLES, type Principal, type Scope } from '../shared/auth'
-import { AGENT_SCOPES, PAGE_TOKEN_DAYS, type AgentTokenInfo, type GatewayCall } from '../shared/gateway'
+import { AGENT_SCOPES, PAGE_TOKEN_DAYS, UNMARKED, type AgentTokenInfo, type GatewayCall } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Accounts } from './accounts'
 import type { Device } from './devices'
@@ -241,9 +241,12 @@ export interface AgentTokenOptions {
  * by someone else would otherwise approve its own spending past the allowance.
  */
 function fromPage(token: PageToken, caller: Caller): void {
-  if (!caller.page) throw new KernelError('forbidden', ELSEWHERE)
+  if (!caller.page) throw new KernelError('forbidden', elsewhere(caller))
   boundedOnPage(token)
 }
+
+/** Why `caller`, neither the desktop app's main process nor a page of the gateway's, makes and raises no token. */
+const elsewhere = ({ device }: Caller) => (device.kind === 'desktop' && !device.shell ? UNMARKED : ELSEWHERE)
 
 type PageToken = { ttlMs: number | null; scopes: readonly Scope[]; limits?: Principal['limits'] | undefined }
 
@@ -276,9 +279,9 @@ export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, 
     },
     'agentTokens.raise': async (id, caller) => {
       const { account, device } = caller
-      if (!caller.shell && !caller.page) throw new KernelError('forbidden', ELSEWHERE)
+      if (!caller.shell && !caller.page) throw new KernelError('forbidden', elsewhere(caller))
       // Its own dialog confirms it there, which code of a plugin in the page would go past.
-      if (!caller.shell && device.kind === 'desktop')
+      if (!caller.shell && device.shell)
         throw new KernelError('forbidden', '把权限改为「全部」要在桌面应用的系统对话框里确认。没有出现对话框时，请更新桌面应用')
       const name = await o.tokens.raise(account.id, id, !caller.shell)
       o.log(`let the agent token ${id} of ${account.id} reach all it may`)

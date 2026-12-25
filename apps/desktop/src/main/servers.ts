@@ -24,7 +24,7 @@ import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import type { LetLoose, TokenRequest } from '@picreation/kernel/shared/admin'
-import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { because, messageOf, worded } from '@picreation/kernel/shared/reason'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
@@ -466,14 +466,24 @@ export class Servers {
     await this.#ask(entry, 'setAgentMode', { ...request, mode: 'bypass' }, `/p/${project}/rpc`)
   }
 
+  /** The devices asking to join this desktop's account at server `entry`. */
+  joins(entry: ServerEntry): Promise<JoinInfo[]> {
+    return this.#ask(entry, 'devices.joins')
+  }
+
+  /** Lets in the device asking as join `id` at server `entry`, as one that may ask the person as this desktop does. */
+  async approveJoin(entry: ServerEntry, id: string): Promise<void> {
+    await this.#ask(entry, 'devices.approve', id)
+  }
+
   /** What server `entry` answers call `name` of main's own, the gateway's or at `path` a project's, marked as only main may (`SHELL_HEADER`). */
-  #ask<T>(entry: ServerEntry, name: string, arg: unknown, path = '/gateway/rpc'): Promise<T> {
+  #ask<T>(entry: ServerEntry, name: string, arg?: unknown, path = '/gateway/rpc'): Promise<T> {
     return this.#reach(entry, async (at) =>
       answer<T>(
         await this.#fetch(at, `${path}/${name}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', [SHELL_HEADER]: this.#mark },
-          body: JSON.stringify([arg]),
+          body: JSON.stringify(arg === undefined ? [] : [arg]),
         }),
       ),
     )

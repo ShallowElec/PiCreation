@@ -146,6 +146,10 @@ export const UPLOAD_PART = 64 * 1024 * 1024
  */
 export const SHELL_HEADER = 'x-picreation-shell'
 
+/** Why a desktop app without `DeviceRef.shell` is refused what only the system's dialog may confirm, and what to do. */
+export const UNMARKED =
+  '这台电脑加入时没有在桌面应用里批准，权限和浏览器一样。先移除这台设备，再重新配对，并在已批准的桌面应用里点「允许」；也可以用新的邀请码加入'
+
 /**
  * The longest an agent token made on a page of the server, with no native confirmation, holds: a token a compromised
  * page carried off stops working by then.
@@ -206,6 +210,8 @@ export const GATEWAY_CALLS = {
     undo: 'none',
     note: '用这个码的设备以你的身份登录，仍要在这里允许',
   }),
+  /** The devices asking to join the caller's account now, as `join` told of each. */
+  'devices.joins': call('own').returns<JoinInfo[]>({ title: '等待加入的设备', at: 'settings', risks: [], undo: 'look' }),
   /** Lets in a device asking to join the caller's account (`join`), which then gets its token. */
   'devices.approve': call('own', z.string()).returns({
     title: '允许设备加入',

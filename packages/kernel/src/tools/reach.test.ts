@@ -193,6 +193,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'revokeDevice',
     'devices.list',
     'devices.pairStart',
+    'devices.joins',
     'devices.approve',
     'devices.reject',
     'devices.remove',

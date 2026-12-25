@@ -54,6 +54,7 @@ import {
   agentName,
   agentTokenRequest,
   confirmAgentToken,
+  confirmJoin,
   confirmLetLoose,
   confirmRaise,
   ownAppImage,
@@ -643,6 +644,16 @@ function handleShellRequests(): void {
       const name = agentName(request.agent, await servers.agentTokens(entry))
       if (!(await confirmLetLoose(theWindow.window, name, request, entry.name))) return false
       await servers.letLoose(entry, project, request)
+      return true
+    },
+    approveJoin: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      // Read from the server, as the page could name another device than the one it has let in.
+      const join = (await servers.joins(entry)).find((waiting) => waiting.id === id)
+      if (!join) throw new Error('这台设备已经不在等待加入')
+      if (!(await confirmJoin(theWindow.window, join, entry.name))) return false
+      await servers.approveJoin(entry, id)
       return true
     },
   })

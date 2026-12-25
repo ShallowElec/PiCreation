@@ -134,7 +134,7 @@ export const REQUEST_HEADER = 'x-picreation-request'
 const folder = z.string().refine((path) => isAbsolute(path), 'not an absolute path')
 const account = z.object({ id: z.string().min(1), name: z.string() })
 const personSchema = z.object({
-  device: z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(DEVICE_KINDS) }),
+  device: z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(DEVICE_KINDS), shell: z.literal(true).optional() }),
   account,
   scopes: z.array(z.enum(SCOPES)),
   // Required: a person the gateway forgot to give a folder would otherwise be let use any path.

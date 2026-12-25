@@ -108,3 +108,11 @@ it('drops a line answered elsewhere, and can still answer one that came while it
   await page.click('允许')
   expect(answered()).toEqual([['l2'], ['l3']])
 })
+
+it('keeps a question whose answer the person cancelled in the system’s dialog', async () => {
+  const { page, answered } = asking(QUESTION)
+  vi.mocked(sendAnswer).mockResolvedValueOnce(false)
+  await page.click('允许')
+  await page.click('允许')
+  expect(answered()).toEqual([['l1'], ['l1']])
+})

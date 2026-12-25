@@ -11,7 +11,7 @@ import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import { ADMIN_CALLS, remoteSettingsSchema, type LetLoose, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
 import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
-import type { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
+import type { GATEWAY_CALLS, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { AGENT_CLIENTS, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
 import { installAgent, type AgentInstallation } from './agentInstall'
@@ -140,6 +140,15 @@ export function confirmLetLoose(parent: BrowserWindow | null, name: string, { he
     `${lengthOf(forMs)}。`,
   ].join('\n\n')
   return confirmIn(parent, `让「${name}」全部放行？`, detail, '全部放行')
+}
+
+/** Asks natively in `parent` whether the desktop app asking as `join` is to be let into the person's account on `server`. */
+export function confirmJoin(parent: BrowserWindow | null, { name, address }: JoinInfo, server: string): Promise<boolean> {
+  const detail = [
+    `「${name}」从 ${address} 请求用你的账号登录服务器「${server}」。`,
+    '它能打开你的全部项目，也能和这台电脑一样创建长期有效的访问令牌、让 Agent 一直全部放行。只允许你自己的设备。',
+  ].join('\n\n')
+  return confirmIn(parent, '允许这台设备加入？', detail, '允许')
 }
 
 /** What agent `agent` of `tokens` is called, the built-in one or that of a token. */

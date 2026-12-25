@@ -10,7 +10,18 @@ import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { nameIn } from '../plain'
 import type { QuestionLine } from '../shared/question'
-import { askerOf, digestOf, runDigest, runsOf, taskOf, type Questions, type RunRefusal, type Ruling, type Wanted } from '../questions'
+import {
+  askerOf,
+  digestOf,
+  runDigest,
+  runsOf,
+  spendsOf,
+  taskOf,
+  type Questions,
+  type RunRefusal,
+  type Ruling,
+  type Wanted,
+} from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
@@ -96,7 +107,7 @@ export class SpendConsent {
   /** The runs `request` starts, as a no to any of them knows them. */
   #runsOf(request: Request): string[] {
     if (request.kind !== 'spend') return runsOf(request.kind, request.nodes)
-    return runsOf(this.#p.def.name, [...this.#p.targets, ...(request.targets ?? [])])
+    return spendsOf(this.#p.def.name, this.#p.digest({}), [...this.#p.targets, ...(request.targets ?? [])])
   }
 
   /** What the person said of what `request` starts (`Questions.refusedRun`); throws the no that holds for it, whatever else would let it go. */

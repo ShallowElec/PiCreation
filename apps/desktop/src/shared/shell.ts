@@ -89,6 +89,9 @@ export type AgentInstallResult =
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
 export const SHELL_VERSION = 6
 
+/** The version from which the shell of a server's page has `raiseToken`, `letLoose` and `approveJoin`. */
+export const SERVER_RAISE_VERSION = 6
+
 /** The largest raster file a device-only canvas background may keep. */
 export const DEVICE_BACKGROUND_IMAGE_LIMIT = 10 * 1024 * 1024
 
@@ -250,6 +253,11 @@ export interface ServerShell {
   raiseToken(id: string): Promise<boolean>
   /** Has an agent of the person's go by 全部放行, confirmed and sent as `createToken` is; false when cancelled. */
   letLoose(request: LetLoose): Promise<boolean>
+  /**
+   * Lets the desktop app asking as join `id` into the person's account, confirmed and sent as `createToken` is, so that it
+   * may do what is confirmed so itself; false when cancelled.
+   */
+  approveJoin(id: string): Promise<boolean>
   onLeave: OnLeave
 }
 
@@ -394,6 +402,7 @@ export const shellChannels = {
   createServerToken: 'server:create-token',
   raiseServerToken: 'server:raise-token',
   letLooseOnServer: 'server:let-loose',
+  approveJoin: 'server:approve-join',
   save: 'page:save',
 } as const
 
@@ -496,5 +505,6 @@ export const SHELL_ACTIONS: Record<keyof typeof shellChannels, Said> = {
   createServerToken: { of: 'agentTokens.create' },
   raiseServerToken: { of: 'agentTokens.raise' },
   letLooseOnServer: { of: 'setAgentMode' },
+  approveJoin: { of: 'devices.approve' },
   save: { plumbing: 'The app asks the page to save before it goes' },
 }

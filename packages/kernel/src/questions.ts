@@ -211,6 +211,10 @@ export const digestOf = (tool: string, args: unknown): string => hash([tool, arg
 export const runsOf = (kind: string, nodes: readonly string[]): string[] =>
   [...new Set(nodes.length ? nodes : [''])].map((node) => `${kind}\n${node}`)
 
+/** `runsOf` a call of `tool` that spends by itself, of cards `nodes`; where it names none it is that very call, by its digest. */
+export const spendsOf = (tool: string, digest: string, nodes: readonly string[]): string[] =>
+  runsOf(nodes.length ? tool : `${tool} ${digest}`, nodes)
+
 /** Run `kind` of `nodes`, the same whichever tool starts it and in whatever order it names them. */
 export const runDigest = (
   { kind, nodes }: { kind: string; nodes: readonly string[] },

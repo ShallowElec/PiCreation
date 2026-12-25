@@ -248,7 +248,7 @@ it('holds a mode set among the preferences to all that setting one does, and one
     expect(await recorded()).toEqual([])
     await kernel.savePreferences({ agentMode: { is: 'review' } })
     await kernel.savePreferences({ agentMode: { is: 'bypass', until: 9 } })
-    expect((await kernel.session()).preferences.agentMode).toEqual({ is: 'bypass', until: 9, then: 'review' })
+    expect((await kernel.session()).preferences.agentMode).toEqual({ is: 'bypass', until: 9, at: expect.any(Number), then: 'review' })
     expect(await recorded()).toEqual(['切换「内置 Agent」的模式'])
   } finally {
     await kernel.close()

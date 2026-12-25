@@ -107,6 +107,8 @@ export interface DeviceRef {
   id: string
   name: string
   kind: DeviceKind
+  /** It asks the person in the system's dialog, whose main process alone then sends `Principal.shell` (`Device.shell`). */
+  shell?: true
 }
 
 /** Someone with a page open on the project, as the `clients` channel lists them: once however many tabs they have open. */

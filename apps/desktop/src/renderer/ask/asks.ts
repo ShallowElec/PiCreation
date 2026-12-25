@@ -9,6 +9,8 @@ import type { DeviceKind, JoinInfo } from '@picreation/kernel/shared/gateway'
 import type { AgentQuestion, QuestionLine } from '@picreation/kernel/shared/question'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
+import { SERVER_RAISE_VERSION } from '../../shared/shell'
+import { serverShell } from '../shell'
 import type { State } from '../store'
 
 const NONE: ReadonlySet<string> = new Set()
@@ -43,7 +45,7 @@ const KIND_GETS: Record<DeviceKind, string> = {
  * A device asking to join the person's account, as a question: letting it in gives it the account, so 拒绝 comes first
  * and is what a key press without reading gives.
  */
-export const joinAsk = (join: JoinInfo): PendingAsk => ({
+export const joinAsk = (join: JoinInfo): PageAsk => ({
   id: `${JOIN}${join.id}`,
   title: `${join.name} 想加入`,
   message: `一个${KIND_NAMES[join.kind]}用配对码请求登录你的账号。允许后，${KIND_GETS[join.kind]}。`,
@@ -52,11 +54,14 @@ export const joinAsk = (join: JoinInfo): PendingAsk => ({
   decline: '拒绝',
   danger: true,
   origin: { kind: 'login', label: '新设备' },
+  joins: join.kind,
   at: join.at,
   expiresAt: join.expiresAt,
 })
 
 export interface PageAsk extends PendingAsk {
+  /** What kind of device asks to join (`joinAsk`). */
+  joins?: DeviceKind
   /** The lines of an agent's question, which an answer names: those shown alone, as one that came since was not read. */
   rows?: QuestionLine[]
   /** What the agent says it does it for, which is its own word and none of the app's. */
@@ -98,7 +103,11 @@ export const pageAsks = (
   ...joins.map(joinAsk),
 ]
 
-/** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
+/**
+ * Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the
+ * kernel. In the desktop app the system's dialog asks before another desktop app is let in, as that may then do what such
+ * a dialog confirms; false when the person cancels there, and the question waits on.
+ */
 export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
   if (ask.rows) {
     const yes = reply.action === 'accept'
@@ -109,6 +118,8 @@ export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
   }
   if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
+  if (reply.action === 'accept' && ask.joins === 'desktop' && serverShell && serverShell.version >= SERVER_RAISE_VERSION)
+    return serverShell.approveJoin(join)
   return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)
 }
 

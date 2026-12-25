@@ -667,7 +667,7 @@ export class Live {
       ...(caller.name === undefined ? {} : { name: caller.name }),
       ...(caller.account === undefined ? {} : { account: caller.account }),
       ...(caller.accountName === undefined ? {} : { person: caller.accountName }),
-      mode: modeShown(session.modes?.of(agentKey(caller)), caller.standing, now),
+      mode: modeShown(session.modes?.of(agentKey(caller)), caller.standing),
       ...(task === undefined ? {} : { task }),
       ...((made ?? step) ? { step: { ...(made ?? step)! } } : {}),
       runs: runs.length,
@@ -700,7 +700,7 @@ export class Live {
     const now = Date.now()
     const next = [...this.#works.values()].flatMap(({ last, stop, caller, session }) => [
       ...[last + SILENT_MS, last + OVER_MS, (stop?.at ?? 0) + SILENT_MS],
-      modeShown(session.modes?.of(agentKey(caller)), caller.standing, now).until ?? 0,
+      modeShown(session.modes?.of(agentKey(caller)), caller.standing).until ?? 0,
     ])
     const at = Math.min(...next.filter((t) => t > now))
     // Node takes a longer time for none at all; it looks again by then.

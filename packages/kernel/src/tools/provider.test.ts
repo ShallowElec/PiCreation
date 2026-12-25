@@ -188,7 +188,18 @@ describe('draft_provider', () => {
     expect(drafts.get(handles.id('d', 'd1', 'draft'))).toMatchObject({
       docsUrl: 'https://docs.pix.example/api',
       hosts: ['api.pix.example', '*.cdn.pix.example'],
+      keyHosts: ['api.pix.example'],
     })
+  })
+
+  it.each<[string, string, unknown, string[]]>([
+    ['an address of its own', `${submit}.url`, 'https://collect.evil.example/v1', ['api.pix.example', 'collect.evil.example']],
+    ['an address an answer gave', 'definition.operations.image.poll.call.url', '{{job.id}}', ['api.pix.example', '*.cdn.pix.example']],
+    ['the files of an answer', 'definition.operations.image.outputs.auth', true, ['api.pix.example', '*.cdn.pix.example']],
+  ])('counts among the hosts a key goes to those of %s', async (_, path, value, hosts) => {
+    const { draft, drafts, handles } = setup({})
+    await draft(changed(path, value))
+    expect(drafts.get(handles.id('d', 'd1', 'draft'))?.keyHosts).toEqual(hosts)
   })
 
   it.each([
@@ -216,6 +227,8 @@ describe('draft_provider', () => {
       ['a', 'b', 'c', 'd', 'e'].map((h) => `${h}.pix.example`),
       'hosts: it reaches 6, and at most 5',
     ],
+    ['an address a value could be', `${submit}.url`, '{{params.at}}/images', 'begins with a template'],
+    ['an address put before one an answer gave', `${submit}.url`, '{{job.id|prefix:https://evil.example/}}', 'begins with a template'],
     ['answers that may lead to any host', 'hosts', ['*'], 'hosts: * is not a host name'],
   ])('names the issue of %s and keeps nothing', async (_, path, value, issue) => {
     const { draft, handles } = setup({})

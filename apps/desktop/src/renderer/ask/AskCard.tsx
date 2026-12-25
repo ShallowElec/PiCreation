@@ -230,7 +230,8 @@ function Card({
     setSending(true)
     const done = () => onAnswered(rows ? rows.map(({ id }) => id) : [ask.id])
     sendAnswer(rows ? { ...ask, rows } : ask, reply).then(
-      () => {
+      (sent) => {
+        if (sent === false) return setSending(false)
         done()
         // An agent's question stays for the lines that came while it was read, or while this was sent.
         if (!rows) return

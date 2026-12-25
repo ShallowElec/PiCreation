@@ -22,6 +22,13 @@ export interface Device {
   account: string
   name: string
   kind: DeviceKind
+  /**
+   * A desktop app that may do what only its main process does, after the system's dialog (`Caller.shell`): it joined with an
+   * invite, or a desktop app that has the mark let it in after such a dialog. Code of a plugin in a page can let a device in
+   * as well, which any program may be, so one let in from a page has none and counts as a browser, as does one from
+   * before there was the mark.
+   */
+  shell?: true
   /** The sha256 of the token's secret, in hex. */
   hash: string
   createdAt: number
@@ -86,9 +93,15 @@ export class Devices {
 
   /**
    * Signs in a device of `account`, seen from `address`; the token is in this answer only. Refused when the account
-   * has `DEVICE_LIMIT` devices already, checked before anything is written.
+   * has `DEVICE_LIMIT` devices already, checked before anything is written. `shell` marks it, if it is a desktop app.
    */
-  async add(account: string, name: string, kind: DeviceKind, address: string): Promise<{ device: Device; token: string }> {
+  async add(
+    account: string,
+    name: string,
+    kind: DeviceKind,
+    address: string,
+    { shell = false }: { shell?: boolean } = {},
+  ): Promise<{ device: Device; token: string }> {
     if (this.of(account).length >= DEVICE_LIMIT) throw new KernelError('refused', `设备已达 ${DEVICE_LIMIT} 台：先移除一台`)
     const now = Date.now()
     const id = randomBytes(8).toString('hex')
@@ -98,6 +111,7 @@ export class Devices {
       account,
       name,
       kind,
+      ...(shell && kind === 'desktop' ? { shell } : {}),
       hash: sha256(secret).toString('hex'),
       createdAt: now,
       lastSeen: now,

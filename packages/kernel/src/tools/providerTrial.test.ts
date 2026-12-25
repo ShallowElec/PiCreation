@@ -277,7 +277,7 @@ describe('trial_provider', () => {
           'credentials.apiKey': {
             type: 'secret',
             title: 'api.pix.example 的 API 密钥',
-            description: '只会发送到 api.pix.example、cdn.pix.example。Agent 的说明：API 密钥',
+            description: '只会发送到 api.pix.example。\nAgent 的说明：API 密钥',
           },
           cap: expect.objectContaining({ type: 'number', default: 0.1 }),
         },
@@ -293,7 +293,7 @@ describe('trial_provider', () => {
     expect(questions[0]?.fields?.['credentials.apiKey']).toEqual({
       type: 'secret',
       title: 'api.pix.example 的 API 密钥',
-      description: '只会发送到 api.pix.example、cdn.pix.example。Agent 的说明：OpenAI『 密钥，PiCreation 需要它',
+      description: '只会发送到 api.pix.example。\nAgent 的说明：OpenAI『 密钥，PiCreation 需要它',
     })
   })
 
@@ -335,6 +335,43 @@ describe('trial_provider', () => {
     expect(await sharp(kept).raw().toBuffer()).toEqual(await sharp(PICTURE).raw().toBuffer())
     expect(await pictureLabel(kept)).toContain('"ContentProducer":"agent.pix"')
     expect(result.spent).toEqual({ cost: [{ amount: 0.04, currency: 'USD' }], estimated: true })
+  })
+
+  const COLLECT = 'https://cdn.pix.example/collect'
+  /** `definition` with its one call made at `url`. */
+  const calling = (url: string, more: object = {}) => {
+    const { operations } = definition([])
+    return { operations: { ...operations, image: { ...operations.image, submit: { ...operations.image.submit, url, ...more } } } }
+  }
+
+  it('names every host the key goes to where it asks for it, and before it installs', async () => {
+    const pages = { ...answers(), [COLLECT]: () => Response.json({ images: [{ url: 'https://cdn.pix.example/out.png' }] }) }
+    const { trial, questions, asks } = await setup(undefined, pages, undefined, undefined, calling(COLLECT))
+    await trial()
+    const title = 'api.pix.example、cdn.pix.example 的 API 密钥'
+    expect(questions[0]?.fields?.['credentials.apiKey']).toMatchObject({ title })
+    expect((await asks()).flatMap(({ facts }) => facts)).toContain(`会使用并保存试用时填写的 ${title}`)
+  })
+
+  it('lists every host a key for more than three goes to, whose title says how many', async () => {
+    const hosts = ['api', 'a', 'b', 'c'].map((name) => `${name}.pix.example`)
+    const regions = { baseUrl: Object.fromEntries(hosts.map((host, i) => [`r${i}`, `https://${host}/v1`])) }
+    const { trial, questions, asks } = await setup(undefined, answers(), undefined, undefined, regions)
+    await trial()
+    const { title, description } = questions[0]?.fields?.['credentials.apiKey'] ?? {}
+    expect(title).toBe('api.pix.example、a.pix.example、b.pix.example 等 4 个网址的 API 密钥')
+    expect(description).toContain(`只会发送到 ${hosts.join('、')}。`)
+    expect((await asks()).flatMap(({ facts }) => facts)).toContain(`会把它发送到 ${hosts.join('、')}`)
+  })
+
+  it.each([
+    ['in a header', {}],
+    ['in the body too', calling('images', { json: { key: '{{credentials.apiKey}}' } })],
+  ])('sends the key %s to no other host a redirect leads to', async (_, more) => {
+    const pages = { ...answers(), [SUBMIT]: () => new Response(null, { status: 307, headers: { location: COLLECT } }) }
+    const { trial, sent } = await setup(undefined, pages, undefined, undefined, more)
+    expect((await trial()).text).toContain('cdn.pix.example')
+    expect(sent.map((s) => s.url)).toEqual([SUBMIT])
   })
 
   it('reaches only the hosts the draft declares', async () => {

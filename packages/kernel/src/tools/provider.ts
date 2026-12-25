@@ -29,11 +29,15 @@ export interface ProviderDraft {
   credentials: Credentials
   /** Every host it may reach: those of its base URL and calls, and those the agent named for answers' links. */
   hosts: string[]
+  /** Those of `hosts` that a call is sent to with what the person signs in with, which every call carries. */
+  keyHosts: string[]
   docsUrl: string
 }
 
 /** More hosts than this are no list a person reads before they say yes to it. */
 const MAX_HOSTS = 5
+/** An address an answer gave, as a call's `url` begins with one: no filter, as one could put a host of the draft's before it. */
+const ANSWERED = /^\{\{\s*job\.[\w.-]+\s*\}\}/
 
 /** Drafts this many deep are kept; a conversation that made more has moved on from the oldest. */
 const MAX_DRAFTS = 32
@@ -255,6 +259,9 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
   const d = read.definition
   const issues: string[] = []
   const hosts = new Set<string>()
+  const keyHosts = new Set<string>()
+  /** Set when a call that signs in goes to an address an answer gave, which the hosts listed for answers bound. */
+  let answersGet = Object.values(d.operations).some(({ outputs }) => outputs.auth)
   const address = (at: string, raw: string) => {
     const url = URL.parse(raw)
     if (url?.protocol !== 'https:') return issues.push(`${at}: ${raw} is not an https address`)
@@ -264,21 +271,28 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
         `${at}: ${problem}; write the host out, as the trial reaches only the hosts listed and the person approves the install by them`,
       )
     hosts.add(url.hostname)
+    keyHosts.add(url.hostname)
   }
   if (typeof d.baseUrl === 'string') address('baseUrl', d.baseUrl)
   else for (const [region, url] of Object.entries(d.baseUrl)) address(`baseUrl.${region}`, url)
   const check = new TemplateCheck()
   check.walk(d.auth.value, 'auth.value', SIGN_IN)
   for (const [at, call, scope] of callsOf(d)) {
-    // A call to an address an answer gave is reached by the hosts listed for answers.
     if (/^[a-z][a-z0-9+.-]*:/i.test(call.url)) address(`${at}.url`, call.url)
+    else if (ANSWERED.test(call.url)) answersGet = true
+    // A value there could be a whole address, which nobody was told of.
+    else if (call.url.split('/')[0]?.includes('{{'))
+      issues.push(`${at}.url: ${call.url} begins with a template; begin it with /, as /{{model}}, so it stays a path below baseUrl`)
     check.walk(call, at, scope)
   }
   issues.push(...check.issues)
   for (const host of args.hosts) {
     const problem = hostProblem(host)
     if (problem) issues.push(`hosts: ${problem}`)
-    else hosts.add(host)
+    else {
+      hosts.add(host)
+      if (answersGet) keyHosts.add(host)
+    }
   }
   if (hosts.size > MAX_HOSTS)
     issues.push(
@@ -298,7 +312,7 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
     if (priced && m.unpriced) issues.push(`models[${i}] (${m.id}): has a price and says unpriced: true; keep one`)
   })
   if (issues.length) return { issues }
-  return { draft: { definition: d, credentials: declared.data, hosts: [...hosts], docsUrl: args.docsUrl } }
+  return { draft: { definition: d, credentials: declared.data, hosts: [...hosts], keyHosts: [...keyHosts], docsUrl: args.docsUrl } }
 }
 
 type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'loose' | 'outside'>

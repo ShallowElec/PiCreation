@@ -23,6 +23,7 @@ const channels = {
   createServerToken: 'server:create-token',
   raiseServerToken: 'server:raise-token',
   letLooseOnServer: 'server:let-loose',
+  approveJoin: 'server:approve-join',
   save: 'page:save',
 } as const satisfies Partial<typeof shellChannels>
 const version = 6 satisfies typeof SHELL_VERSION
@@ -58,6 +59,7 @@ const shell: ServerShell = {
   createToken: (request) => ipcRenderer.invoke(channels.createServerToken, request),
   raiseToken: (id) => ipcRenderer.invoke(channels.raiseServerToken, id),
   letLoose: (request) => ipcRenderer.invoke(channels.letLooseOnServer, request),
+  approveJoin: (id) => ipcRenderer.invoke(channels.approveJoin, id),
   onLeave: (given) => {
     save = given
   },

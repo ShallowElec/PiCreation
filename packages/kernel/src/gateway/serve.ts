@@ -655,7 +655,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         result = await invites.redeem(id, sent.code, async (accountId) => {
           const account = accounts.get(accountId)
           if (!account || account.disabled) throw new KernelError('not-found', NO_INVITE)
-          const { token } = await devices.add(account.id, device, sent.kind, address)
+          // Only a page names its origin, and none is the desktop app.
+          const { token } = await devices.add(account.id, device, sent.kind, address, { shell: req.headers.origin === undefined })
           return { token, account }
         })
       } catch (error) {
@@ -873,23 +874,23 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /**
+     * Whether the desktop app's main process sent `req`: by the bearer token of a device that has its mark, and the header
+     * the desktop app keeps its pages from sending. The header alone is nothing, as any program may send it.
+     */
+    const byShell = (req: IncomingMessage, { device }: Caller): Pick<Caller, 'shell'> =>
+      bearerOf(req) !== undefined && device.shell && req.headers[SHELL_HEADER] !== undefined ? { shell: true } : {}
+
+    /**
      * Who `device` and `account` are to `project`'s kernel: what they may do in it as it is shared with them, and besides
      * their own folder the folders of every project shared with them, whose pictures their library shows; none when
      * the project is no longer theirs nor shared with them.
      */
-    /**
-     * Whether the desktop app's main process sent `req`: by its bearer token, which pages in a browser never send, and the
-     * header the desktop app keeps its pages from sending.
-     */
-    const byShell = (req: IncomingMessage, { device }: Caller): Pick<Caller, 'shell'> =>
-      bearerOf(req) !== undefined && device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined ? { shell: true } : {}
-
     const personIn = (project: ProjectEntry, { device, account, shell }: Caller): Person | undefined => {
       const role = roleIn(project, account.id)
       if (role === undefined) return
       const granted = projects.sharedWith(account.id).map((shared) => join(root, shared.folder))
       return {
-        device: { id: device.id, name: device.name, kind: device.kind },
+        device: { id: device.id, name: device.name, kind: device.kind, ...(device.shell && { shell: true }) },
         account: { id: account.id, name: account.name },
         scopes: scopesIn(project, account),
         root: join(root, 'people', account.id),
@@ -1044,8 +1045,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         if (req.method !== 'POST') return turnAway(req, res, 'not-found', '没有这个页面')
         return sites === undefined ? pairDevice(req, res, 'extension') : sitesCall(req, res, sites)
       }
-      // A desktop device token works as the shell's with `SHELL_HEADER` (agent tokens), so only the desktop app's main
-      // process may pair one: a page always names its origin, and no other site's page may send the client header.
+      // Only a program may pair as a desktop app: a page always names its origin, and no other site's page may send the
+      // client header. Whether it may do what the desktop app's main process does is up to who lets it in (`Device.shell`).
       if (pathname === '/pair') {
         if (req.method !== 'POST' || origin !== undefined || req.headers[CLIENT_HEADER] !== 'desktop')
           return turnAway(req, res, 'forbidden', DESKTOP_PAIR)

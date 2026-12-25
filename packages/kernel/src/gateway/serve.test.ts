@@ -2554,6 +2554,71 @@ describe("a person's agent tokens", () => {
     expect((JSON.parse(heard.headers['x-picreation-principal']!) as { shell?: true }).shell).toBe(shell)
   })
 
+  /** The token of a desktop app that joined with a code of `cookie`'s, let in by a call with `headers`. */
+  async function letIn(url: string, cookie: string, headers: Record<string, string>): Promise<string> {
+    const stream = await gatewayEvents(url, cookie)
+    const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
+    const paired = desktopPairs(url, code)
+    const { id } = await stream.next<{ id: string }>('join')
+    const approved = await fetch(new URL('/gateway/rpc/devices.approve', url), {
+      method: 'POST',
+      headers: { 'x-picreation-client': 'tab', ...headers },
+      body: JSON.stringify([id]),
+    })
+    expect(approved.status).toBe(200)
+    return ((await (await paired).json()) as { token: string }).token
+  }
+
+  it.each<[string, (o: { desktop: string; cookie: string }) => Record<string, string>, 200 | 403]>([
+    ['the desktop app itself, after its dialog', ({ desktop }) => ({ authorization: `Bearer ${desktop}`, ...SHELL }), 200],
+    ['a page in the desktop app', ({ desktop }) => ({ authorization: `Bearer ${desktop}` }), 403],
+    ['a page in a browser that sends the header', ({ cookie }) => ({ cookie, ...SHELL }), 403],
+  ])('has the header of the desktop app count from one let in by %s: %i', async (_, by, status) => {
+    const people = await withDesktop()
+    const { url, cookie } = people
+    const authorization = `Bearer ${await letIn(url, cookie, by(people))}`
+    const made = await create(url, { authorization, ...SHELL })
+    expect([made.status, (await made.text()).includes('重新配对')]).toEqual([status, status === 403])
+  })
+
+  it('has a desktop app let in from a page make on its page what a browser may', async () => {
+    const { url, cookie } = await withDesktop()
+    const authorization = `Bearer ${await letIn(url, cookie, { cookie })}`
+    const ask = (ttlMs: number) =>
+      fetch(new URL('/gateway/rpc/agentTokens.create', url), {
+        method: 'POST',
+        headers: { origin: new URL(url).origin, authorization },
+        body: JSON.stringify([{ name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs }]),
+      })
+    expect([(await ask(DAY)).status, (await ask(31 * DAY)).status]).toEqual([200, 400])
+  })
+
+  it('has the header count for nothing from a device a page redeemed an invite for', async () => {
+    const { url, owner, memberId } = await ownerAndMember()
+    const { path, code } = (await callGateway(url, owner, 'members.reinvite', memberId)).body as { path: string; code: string }
+    const redeemed = await fetch(new URL(path, url), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+      body: JSON.stringify({ code, name: '笔记本', kind: 'desktop' }),
+    })
+    const { token } = (await redeemed.json()) as { token: string }
+    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(403)
+  })
+
+  it('invites nobody again but members, so no page has its own person’s account make a desktop app that counts', async () => {
+    const { url, owner, cookie, memberId } = await ownerAndMember()
+    const { account } = (await callGateway(url, owner, 'me')).body as { account: { id: string } }
+    expect((await callGateway(url, owner, 'members.reinvite', account.id)).status).toBe(404)
+    expect((await callGateway(url, cookie, 'members.reinvite', memberId)).status).toBe(403)
+  })
+
+  it('lists the devices waiting to join to their person alone', async () => {
+    const { url, owner, cookie } = await ownerAndMember()
+    const { join } = await joining(url, cookie)
+    expect((await callGateway(url, cookie, 'devices.joins')).body).toEqual([join])
+    expect((await callGateway(url, owner, 'devices.joins')).body).toEqual([])
+  })
+
   it('raises no token for a page in the desktop app, whose own dialog asks first', async () => {
     const { url, desktop } = await withDesktop()
     const { info } = await agentOf(url, desktop)

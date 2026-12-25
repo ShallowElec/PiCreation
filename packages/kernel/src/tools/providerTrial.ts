@@ -157,7 +157,8 @@ const declares = (hosts: readonly string[], host: string) =>
 /**
  * `fetch` for a trial: every request through the Net service, to public https hosts only, and only to the hosts the
  * draft declares, each redirect hop included. `answered` hears each answer that was ok, after which the provider may
- * have charged. A request the app sends nowhere fails as `NotAllowed`, not as a connection would, since no other try
+ * have charged. No redirect carries what the person signs in with to another host: Net sends the headers to the
+ * request's own origin alone, and one with a body, which may hold it too, is not followed there. A request the app sends nowhere fails as `NotAllowed`, not as a connection would, since no other try
  * changes it.
  */
 function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => void): typeof fetch {
@@ -176,6 +177,8 @@ function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => vo
       beforeRequest: async (at) => {
         if (!declares(hosts, at.hostname))
           throw new KernelError('forbidden', `${at.hostname} is not one of the hosts the draft declares (${hosts.join(', ')})`)
+        if (body && at.origin !== new URL(url).origin)
+          throw new KernelError('forbidden', `${new URL(url).host} led on to ${at.host}, where what it was sent may not go`)
       },
     })
     const response = await fetched.catch((error: unknown) => {
@@ -195,22 +198,19 @@ const failed = (text: string, spent?: Cost): ToolResult => ({
 /** The id of the plugin a draft becomes. */
 const pluginOf = (draft: ProviderDraft) => `agent.${draft.definition.id}`
 
-/** Where the calls of `draft` go, which is where its credentials are sent. */
-const apiHosts = ({ definition: { baseUrl } }: ProviderDraft): string[] => [
-  ...new Set((typeof baseUrl === 'string' ? [baseUrl] : Object.values(baseUrl)).map((url) => new URL(url).hostname)),
-]
-
 /**
- * What the app calls each credential of `draft`, by its name: after the platform's address, as its own title is worded by
- * the agent, which could ask for another platform's key by it.
+ * What the app calls each credential of `draft`, by its name: after the hosts it is sent to, as its own title is worded by
+ * the agent, which could ask for another platform's key by it. Past the third it says how many, and the list stands below.
  */
 function credentialTitles(draft: ProviderDraft): Map<string, string> {
   const all = Object.entries(draft.credentials)
+  const { keyHosts } = draft
+  const to = `${keyHosts.slice(0, 3).join('、')}${keyHosts.length > 3 ? ` 等 ${keyHosts.length} 个网址` : ' '}`
   return new Map(
     all.map(([name, { type }]) => {
       const same = all.filter(([, other]) => other.type === type)
       const nth = same.length > 1 ? ` ${same.findIndex(([other]) => other === name) + 1}` : ''
-      return [name, `${apiHosts(draft).join('、')} 的${type === 'secret' ? ' API 密钥' : '连接信息'}${nth}`]
+      return [name, `${to}的${type === 'secret' ? ' API 密钥' : '连接信息'}${nth}`]
     }),
   )
 }
@@ -222,7 +222,7 @@ function credentialFields(draft: ProviderDraft): Record<string, AskField> {
     Object.entries(draft.credentials).flatMap(([name, field]): [string, AskField][] => {
       const title = titles.get(name)!
       const said = [nameIn(field.title), plain(field.description ?? '', 200)].filter(Boolean).join('，')
-      const about = { description: `只会发送到 ${draft.hosts.join('、')}。Agent 的说明：${said}` }
+      const about = { description: `只会发送到 ${draft.keyHosts.join('、')}。\nAgent 的说明：${said}` }
       if (field.type === 'secret') return field.optional ? [] : [[`credentials.${name}`, { type: 'secret', title, ...about }]]
       return [[`credentials.${name}`, { type: 'text', title, ...about, ...(field.optional ? { default: '' } : {}) }]]
     }),
@@ -242,8 +242,12 @@ function about(draft: ProviderDraft, backend: Backend): { keys: string[]; hosts:
     const [low, high] = [Math.min(...amounts), Math.max(...amounts)].map((amount) => money({ amount, currency: draft.definition.currency }))
     return [`${per[unit]} ${low === high ? low : `${low}–${high}`}`]
   })
+  const { keyHosts } = draft
   return {
-    keys: [...credentialTitles(draft).values()].map((title) => `会使用并保存试用时填写的 ${title}`),
+    keys: [
+      ...[...credentialTitles(draft).values()].map((title) => `会使用并保存试用时填写的 ${title}`),
+      ...(keyHosts.length > 3 ? [`会把它发送到 ${keyHosts.join('、')}`] : []),
+    ],
     hosts: draft.hosts.map((host) => `会访问 ${host}`),
     costs: ranges.length ? `按次付费：${ranges.join('，')}。` : '按次付费，平台没有公布价格。',
   }

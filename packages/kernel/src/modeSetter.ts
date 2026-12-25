@@ -9,6 +9,7 @@ import type { Session } from './session'
 import { BUILTIN, inPlaceOf, MODE_NAMES, modeNow, type AgentMode, type ModeSet } from './shared/agentMode'
 import type { Preferences } from './shared/api'
 import type { Principal } from './shared/auth'
+import { UNMARKED } from './shared/gateway'
 import { KernelError } from './shared/rpc'
 
 /** Has `agent`, an external one by the id of its token or `BUILTIN`, go by `mode` until `until`, for good without one. */
@@ -55,13 +56,14 @@ const LOOSE_IN_BROWSER_MS = 30 * 24 * 60 * 60_000
  * Until when 全部放行 lasts that `principal` asks for until `until`; throws where they may not set it so. Code of a plugin
  * runs in every page and could set it as well as the person, so in the desktop app the system's own dialog asks first,
  * and only the shell sets it then: at its own kernel (`inApp`) through the admin channel, as no one, and at a server as
- * `Principal.shell`. A browser has no such dialog, so there it ends by itself.
+ * `Principal.shell`. A browser has no such dialog, so there it ends by itself, and so it does from a desktop app
+ * that nobody let in by one (`UNMARKED`).
  */
 function looseUntil(principal: Principal | undefined, until: number | undefined, inApp: boolean): number | undefined {
   if (!principal || principal.kind === 'agent' || principal.shell) return until
-  if (inApp || principal.device?.kind === 'desktop')
+  if (inApp || principal.device?.shell)
     throw new KernelError('forbidden', '「全部放行」要在桌面应用的系统对话框里确认。没有出现对话框时，请更新桌面应用')
-  if (until === undefined) throw new KernelError('invalid', '在浏览器里只能限时全部放行')
+  if (until === undefined) throw new KernelError('invalid', principal.device?.kind === 'desktop' ? UNMARKED : '在浏览器里只能限时全部放行')
   return Math.min(until, Date.now() + LOOSE_IN_BROWSER_MS)
 }
 
@@ -92,7 +94,7 @@ export function modeSetter(parts: {
     }
     const until = mode === 'bypass' ? looseUntil(principal, asked, inApp) : asked
     const own = agent === BUILTIN
-    const wanted: ModeSet | null = mode && { is: mode, ...(until === undefined ? {} : { until }) }
+    const wanted: ModeSet | null = mode && { is: mode, ...(until === undefined ? {} : { until, at: Date.now() }) }
     const key = keyOf(agent, account)
     const held = own ? { name: '内置 Agent', mode: wanted } : await standings.setMode(account, agent, wanted, !here)
     const set = wanted && held.mode

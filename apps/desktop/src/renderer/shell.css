@@ -2432,6 +2432,8 @@ input.number {
 
 .ask-field small {
   color: var(--sr-t4);
+  /* What an agent says of a field is a line of its own. */
+  white-space: pre-line;
 }
 
 .ask-costs {
