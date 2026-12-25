@@ -555,5 +555,8 @@ it('says how far an agent goes, as soon as that is set, and again once its time 
   expect(mode()).toEqual({ is: 'review' })
   here['external:codex'] = { is: 'auto' }
   live.modeSet('external:codex')
-  expect(mode()).toEqual({ is: 'auto', here: true })
+  expect(mode()).toEqual({ is: 'auto', here: true, global: { is: 'bypass', until, then: 'review' } })
+  delete here['external:codex']
+  live.modeSet('external:codex')
+  expect(mode()).toEqual({ is: 'review' })
 })

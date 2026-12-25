@@ -60,7 +60,8 @@ export function QuestionSheet({ store }: { store: Store }) {
   /** The questions whose answer may have arrived though the page heard of none. */
   const [unheard, setUnheard] = useState<ReadonlySet<string>>(new Set())
   const waiting = useMemo(() => waitingFor(questions, answered), [questions, answered])
-  const here = waiting.find((question) => question.id === id)
+  const index = waiting.findIndex((question) => question.id === id)
+  const here = waiting[index]
   // The one last shown stays, to say how it ended.
   const [held, setHeld] = useState(here)
   if (here && here !== held) setHeld(here)
@@ -124,15 +125,16 @@ export function QuestionSheet({ store }: { store: Store }) {
       },
     )
   }
-  const others = waiting.filter((other) => other.id !== id)
+  // Several agents can ask in the same millisecond. Follow the displayed order, not a strictly later timestamp.
+  const next = waiting[index + 1] ?? waiting[0]
   return (
     <Sheet
       key={`${id} ${readings[id]?.opened.join()}`}
       store={store}
       question={question}
       over={here || sending ? undefined : overText(question.agent, over)}
-      others={others.length}
-      toNext={() => store.set({ question: (others.find(({ at }) => at > question.at) ?? others[0])?.id ?? null })}
+      others={waiting.length - (here ? 1 : 0)}
+      toNext={() => store.set({ question: next?.id ?? null })}
       reading={readings[id] ?? begun(question.lines)}
       setReading={(reading) => setReadings((all) => ({ ...all, [id]: reading }))}
       sending={sending}

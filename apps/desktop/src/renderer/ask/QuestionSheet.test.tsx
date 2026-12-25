@@ -404,9 +404,11 @@ it('does not grant a changed prerequisite through its dependent’s tick', async
   expect(ticks()).toEqual(['修改「灯塔」 true', '生成 true'])
 })
 
-it('keeps a later question open if an answer sent before switching arrives late', async () => {
+it('keeps the third simultaneous question open if an answer sent before switching arrives late', async () => {
   const { view, ask, line, open, answer, questions, does } = await page()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
   for (const agent of ['Codex', 'Claude', 'Pi']) await ask(line('移动'), agent)
+  clock.mockRestore()
   await open()
   const sent = Promise.withResolvers<void>()
   answer.mockImplementationOnce(async (id, reply) => {
@@ -415,6 +417,7 @@ it('keeps a later question open if an answer sent before switching arrives late'
   })
   await view.fire('click', '允许移动')
   await view.fire('click', '还有 2 个')
+  expect(view.wants()).toBe('Claude 想移动')
   await view.fire('click', '还有 2 个')
   expect(view.wants()).toBe('Pi 想移动')
   await does(() => {
