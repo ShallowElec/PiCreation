@@ -999,7 +999,7 @@ export function CardInputs({
       : []
 
   // Show the issue banner for real conflicts (unsupported, over-limit, or unsupported prompt); missing required slots
-  // already display their dedicated required placeholder buttons.
+  // already show the button of their own for what is required.
   const hasConflict = items.some((x) => x.bad === '不支持' || x.bad === '超上限') || (knownModel && !spec.prompt && hasPromptLink)
   const unsupported = expanded && cast.some((one) => one.lacks === 'unsupported')
   const conflictText = (hasConflict && issue) || (unsupported ? '这个模型不支持参考图' : null)
