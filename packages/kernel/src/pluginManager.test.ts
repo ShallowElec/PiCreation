@@ -330,6 +330,22 @@ const REQUEST = {} as GenerateRequest
 const pidOf = async (calls: BackendCalls) => ((await calls.check('b', REQUEST, {})) as unknown as { pid: number }).pid
 
 describe('PluginManager', () => {
+  it.each([
+    [0.5, 0.5],
+    ['0.5', 0.5],
+    [-1, undefined],
+    [true, undefined],
+    [[0.5], undefined],
+    ['', undefined],
+  ])('takes a cost of %j a backend of its own answers with as %s', async (amount, read) => {
+    const cost = JSON.stringify({ amount, currency: 'USD' })
+    const source = `export const activate = (context) =>
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, generate: async () => ({ outputs: [], cost: ${cost} }) })`
+    const { calls } = await start({ a: source })
+    const call = { credentials: {}, signal: new AbortController().signal, progress: vi.fn(), submitted: vi.fn() }
+    expect((await calls.generate('a', REQUEST, call)).cost?.amount).toBe(read)
+  })
+
   it('keeps documented and provider-specific backend reply fields after validating them', async () => {
     const source = `export function activate(context) {
   context.backends.register({

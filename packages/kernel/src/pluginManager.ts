@@ -21,6 +21,7 @@ import {
   type Progress,
   type RequestDescription,
 } from '@picreation/plugin-api'
+import { statedAmount } from '@picreation/provider-kit'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
@@ -132,7 +133,7 @@ const MADE = z
   .object({
     outputs: z.array(OUTPUT),
     seed: spared(z.int()),
-    cost: spared(COST),
+    cost: spared(COST.extend({ amount: z.unknown().transform(statedAmount).pipe(z.number()) })),
     gpuSeconds: spared(z.number().nonnegative()),
     note: spared(z.string().trim()),
   })
@@ -472,7 +473,7 @@ export class PluginManager {
         const result = checkedMade(made, resuming ? '恢复任务' : '生成结果')
         if (progressError) {
           // A bad progress event must not discard a finished picture the person already paid for.
-          if (!result.outputs.length) throw progressError
+          if (!result.outputs.length && !result.cost) throw progressError
           this.#o.logs.add('kernel', 'warn', `${backend} ${progressError.message}`)
         }
         // It is kept with the result, so it goes wherever the project does. One too long is no reason to lose the picture.

@@ -518,7 +518,7 @@ export class Session {
       kept,
       open(events.openRequests),
       events.error,
-      ({ id, origin, title, node, cost, late }) => this.#charge(origin, title, node, cost ? [cost] : [], late, id),
+      ({ origin, title, node, late }, owed) => this.#charge(origin, title, node, owed.cost, late, owed.entry),
       accountNeeded,
     )
     const report = throttleRuns(open(events.runs))
@@ -1494,6 +1494,7 @@ export class Session {
           ...(r.charged && (status === 'lost' || status === 'stopped') ? { unfetched: true as const } : {}),
           ...(own && this.#reconnects(r) ? { reconnects: true as const } : {}),
           ...(this.#outdated(r) ? { outdated: true as const } : {}),
+          ...(r.empty ? { empty: r.charged ? ('charged' as const) : ('unsure' as const) } : {}),
           ...(status === 'unknown' && state !== undefined ? { missing: true as const } : {}),
           ...(own && state !== undefined && ['lost', 'stopped', 'unknown'].includes(status) ? { checkable: true as const } : {}),
           ...(this.#kept.unsaved ? { unsaved: true as const } : {}),
@@ -1831,7 +1832,8 @@ export class Session {
         // The project closed meanwhile takes nothing more: the job is fetched again once it is open. Nor does a card or a
         // step deleted meanwhile, until an undo brings it back.
         if (!followed || this.#closed) return
-        this.#charge(origin, title, job.node, followed.owed(made), late, followed.id)
+        const owed = followed.owed(made)
+        this.#charge(origin, title, job.node, owed.cost, late, owed.entry)
         if (!this.#placeFor(request)) return
         if (of?.kind === 'step') {
           await this.#buy(followed, made, request, late || signal.aborted)
@@ -2406,7 +2408,8 @@ export class Session {
           made: async (index, made) => {
             const { job, named } = kept
             // Before it is stored, which may fail, and before the run goes on, which a restart may cut off.
-            this.#charge(origin, '生成', job.node, call ? call.owed(made) : made.cost ? [made.cost] : [], false, call?.id)
+            const owed = call?.owed(made) ?? { cost: made.cost ? [made.cost] : [], entry: undefined }
+            this.#charge(origin, '生成', job.node, owed.cost, false, owed.entry)
             const asked = call && this.#paid.find(call.id)
             if (asked && !this.#placeFor(asked)) {
               // Its card was deleted meanwhile. An undo brings that back, so a job stays at its platform to be fetched
@@ -2575,7 +2578,8 @@ export class Session {
    * writes down what it cost: a step whose later request fails pays for this one all the same, and only once.
    */
   async #buy(call: Followed, made: Made, { origin, title, node }: About, late: boolean): Promise<void> {
-    this.#charge(origin, title, node, call.owed(made), late, call.id)
+    const owed = call.owed(made)
+    this.#charge(origin, title, node, owed.cost, late, owed.entry)
     try {
       const outputs = made.outputs.map(async (o): Promise<MadeFile> => {
         const file = await this.project.putFile(o.file)
@@ -3092,7 +3096,7 @@ export class Session {
    * Puts what a run of `node` just spent down to `origin` in the ledger, whoever that is: the budget weighs the ledger,
    * so what a picture's results record and lose when it is deleted, or gain again when it is pasted, does not count. A
    * run nobody named, as the kernel's own on a single-user kernel, is the owner's. What was spent `beside` the queue is
-   * no part of a run `node` may have under way. What paid `request` cost is put down once, however often it is fetched.
+   * no part of a run `node` may have under way. What a paid request owes is put down once, by its `request` (`Owed`).
    */
   #charge(origin: RunOrigin | undefined, verb: string, node: string | undefined, cost: Cost[], beside = false, request?: string): void {
     if (!cost.length) return

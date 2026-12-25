@@ -2,6 +2,8 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
+import type { Outcome } from '@picreation/provider-kit'
+import { z } from 'zod'
 import { nothing, Starting } from './backend'
 import { oomKills } from './oomKills'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
@@ -12,6 +14,7 @@ import { saidBy, shownSaid } from './said'
 import { FAILED_REASON, STRUCK_REASON } from './shared/api'
 import { because, detailOf, isFull, messageOf, worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
+import { costSchema } from './shared/steps'
 
 /** This many crashes within CRASH_WINDOW_MS leave a plugin struck, so a broken plugin cannot restart forever. */
 const STRIKE_CRASHES = 3
@@ -38,6 +41,8 @@ export const ENGINE_GRACE_MS = 60_000
 export const ENGINE_LIMIT_MS = 5 * 60_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
 export const INVOKE_TIMEOUT_MS = 60_000
+/** What a plugin's process says of `Outcome`, of which only what fits counts. */
+const OUTCOME = z.object({ cost: costSchema.optional().catch(undefined), empty: z.enum(['done', 'over']).optional().catch(undefined) })
 /** Told of a call a platform charges for, which nobody answers any more: trying it again could be paid for twice. */
 const MAYBE_SENT = '这次生成可能已经提交，请先查看结果或平台账单'
 /** How long the process may take to say that it is alive, asked once a call was not answered in time. */
@@ -104,7 +109,7 @@ export class NoTarget extends Error {
 /**
  * A plugin's call failed with a `code` that says why (plugin-api's RunError), and the fixes it offers that have the
  * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check. `detail` is what its
- * engine or the system said, as a page may show it (`shownSaid`).
+ * engine or the system said, as a page may show it (`shownSaid`). `outcome` is what a platform's answer says of the money.
  */
 export class PluginError extends Error {
   override name = 'PluginError'
@@ -112,9 +117,11 @@ export class PluginError extends Error {
   readonly code: string
   readonly fixes: PluginFix[]
   readonly detail: string | undefined
+  readonly outcome: Outcome
 
-  constructor(message: string, plugin: string, code: string, fixes: unknown, detail?: string) {
+  constructor(message: string, plugin: string, code: string, fixes: unknown, detail?: string, outcome: Outcome = {}) {
     super(message)
+    this.outcome = outcome
     this.plugin = plugin
     this.code = code
     this.detail = detail
@@ -130,10 +137,12 @@ export class PluginError extends Error {
 
 /**
  * Whether `error`, of a call that may cost money at a platform, says that the platform made what it was asked for, and
- * charges for it, though the plugin has none of it: it writes no file before.
+ * charges for it, though the plugin has none of it: it writes no file before. Or that it ended with nothing made, and a
+ * charge, or perhaps one.
  */
 export const paidFor = (error: unknown): boolean =>
-  error instanceof PluginError && (isFull(error) || error.code === 'unfetched' || error.code === 'expired')
+  error instanceof PluginError &&
+  (isFull(error) || error.code === 'unfetched' || error.code === 'expired' || error.outcome.empty !== undefined)
 
 /** How a caller of `invoke` hears of the call while it runs, and calls it off. */
 export interface InvokeOptions {
@@ -539,13 +548,17 @@ export class PluginHost {
    * The error a failed call of the plugin's ends in. What `engine`, the backend called, said goes to the log too, as a
    * page may show it, unless its process `noted` it: there the plugin's sentence stands for it.
    */
-  #failure({ error, code, fixes, said, noted }: Extract<HostMessage, { type: 'result'; ok: false }>, engine: string | undefined): Error {
+  #failure(
+    { error, code, fixes, said, noted, cost, empty }: Extract<HostMessage, { type: 'result'; ok: false }>,
+    engine: string | undefined,
+  ): Error {
     const { id } = this.#plugin
     const words = saidBy(said)
-    if (typeof code !== 'string' && words === undefined) return new Error(error)
+    const outcome = OUTCOME.parse({ cost, empty })
+    if (typeof code !== 'string' && words === undefined && !outcome.empty) return new Error(error)
     const shown = words === undefined ? undefined : shownSaid(words, this.#events.ownFolders())
     if (shown !== undefined && engine !== undefined && !noted) this.#events.log(id, 'warn', `「${engine}」的原文：${shown}`)
-    return new PluginError(error, id, typeof code === 'string' ? code : 'engine_error', fixes, shown)
+    return new PluginError(error, id, typeof code === 'string' ? code : 'engine_error', fixes, shown, outcome)
   }
 
   /**

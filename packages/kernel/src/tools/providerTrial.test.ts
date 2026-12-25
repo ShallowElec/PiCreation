@@ -298,6 +298,14 @@ describe('trial_provider', () => {
     expect(result.spent?.cost).toEqual([{ amount: 0.04, currency: 'USD' }])
   })
 
+  it('counts what the platform says it charged for an answer with no picture', async () => {
+    const { trial } = await setup([model('pix-1', { cost: [{ path: 'response.charged', rate: 1 }] })], {
+      [SUBMIT]: () => Response.json({ images: [], charged: 0.2 }),
+    })
+    const { isError, spent } = await trial()
+    expect({ isError, cost: spent?.cost }).toEqual({ isError: true, cost: [{ amount: 0.2, currency: 'USD' }] })
+  })
+
   it("gives the platform's error for the agent to fix the definition by", async () => {
     const pages = { [SUBMIT]: () => Response.json({ error: { message: 'size must be one of 1:1, 16:9' } }, { status: 400 }) }
     const { trial } = await setup(undefined, pages)
