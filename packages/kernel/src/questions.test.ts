@@ -390,9 +390,33 @@ it.each<[string, ProjectDocument, boolean]>([
 
 const shown = { asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }
 const step = { id: 's', on: true, kind: 'a.b:c', version: 1, settings: { by: 2 } }
-const drawn = { name: '灯塔', recipe: null, results: [shown], current: 0, size: 200, steps: [step], outputs: {} }
+const recipe = {
+  output: 'image',
+  prompt: '灯塔',
+  negative: '',
+  model: 'm',
+  tier: 'high',
+  loras: [],
+  sampler: 'euler',
+  scheduler: 'normal',
+  vae: 'auto',
+  shift: 5,
+  steps: 28,
+  cfg: 4.5,
+  seed: null,
+  width: 1024,
+  height: 768,
+  count: 1,
+  duration: 5,
+  fps: 24,
+  strength: 0.6,
+  control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+  refs: [],
+}
+const drawn = { name: '灯塔', recipe, results: [shown], current: 0, size: 200, steps: [step], outputs: {} }
 it.each<[string, object, boolean]>([
   ['is renamed and resized', { name: '改过', size: 300 }, true],
+  ['has another prompt, which its steps do not read', { recipe: { ...recipe, prompt: '改过' } }, true],
   ['has a step set otherwise', { steps: [{ ...step, settings: { by: 4 } }] }, false],
   ['has a step turned off', { steps: [{ ...step, on: false }] }, false],
   ['shows another picture', { results: [{ ...shown, asset: `${'b'.repeat(64)}.png` }] }, false],
@@ -400,6 +424,13 @@ it.each<[string, object, boolean]>([
   const of = (params: Record<string, unknown>) => runsOf(doc(params, {}), 'steps', ['p'])
   expect(Object.values(of(drawn))).toHaveLength(1)
   expect(isDeepStrictEqual(of({ ...drawn, ...change }), of(drawn))).toBe(same)
+})
+
+it('knows a run of a card that is no picture by all but its name and size', () => {
+  const of = (params: Record<string, unknown>) => runsOf(doc(params, {}), 'spend', ['p'])
+  const was = of({ name: '一', size: 1, text: '灯塔' })
+  const now = [of({ name: '二', size: 2, text: '灯塔' }), of({ name: '一', size: 1, text: '海' })]
+  expect(now.map((one) => isDeepStrictEqual(one, was))).toEqual([true, false])
 })
 
 it('tells the conversations of one person’s built-in agent apart', () => {
