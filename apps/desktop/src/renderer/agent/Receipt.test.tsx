@@ -1,6 +1,7 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
 import { CANCELLED, type ActivityNews, type ActivityPage, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
+import { askedQuestions } from '@picreation/kernel/testing'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -302,4 +303,35 @@ it('每一步 leads to the task in 活动', async () => {
   const view = await ended(THREE)
   await view.click('每一步')
   expect(view.store.state.place).toEqual({ place: 'activity', entry: 'end', from: CANVAS })
+})
+
+it('lists what its agent still waits for the person to decide, each a press from its sheet, and nothing of another’s', async () => {
+  const asked = await askedQuestions((message) => expect.fail(message))
+  try {
+    for (const [agent, title] of [
+      ['Agent', '删除'],
+      ['Codex', '移动'],
+    ] as const) {
+      const line = {
+        title,
+        effect: 'edit',
+        gives: [],
+        facts: [],
+        irreversible: false,
+        call: '',
+        digest: title,
+        cards: {},
+        terms: [],
+      } as const
+      const wanted = { ...line, gives: [], facts: [], terms: [], modes: ['review' as const], price: { cost: [], unpriced: [], hourly: [] } }
+      const who = agent === 'Agent' ? 'agent:' : 'external:codex'
+      await asked.questions.rule({ who, turn: 't1', agent, account: 'owner', joins: false, line: wanted, as: () => title })
+    }
+    const view = await ended(THREE, {}, { questions: asked.questions.pending() })
+    expect(view.said().filter((said) => said.includes('想'))).toEqual(['Agent 想删除'])
+    await view.click('Agent 想删除')
+    expect([view.store.state.question, view.isOpen()]).toEqual([asked.questions.pending()[0]!.id, false])
+  } finally {
+    await asked.close()
+  }
 })

@@ -878,13 +878,13 @@ it.each<[string, { amount: number; currency: string } | null, { amount: number; 
   ],
   ['nothing left once spending passed the budget', { amount: 10, currency: 'CNY' }, [{ amount: 12, currency: 'CNY' }], '¥0.00'],
   ['nothing at all without a budget', null, [{ amount: 2.5, currency: 'CNY' }], null],
-])('预算剩余 in the foot shows %s', async (_, budget, spent, left) => {
+])('本项目预算还剩 in the foot shows %s', async (_, budget, spent, left) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('a'), picture('b')])
   store.set({ preferences: { ...store.state.preferences, budget }, spent })
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
-  expect(/预算剩余(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)
+  expect(/本项目预算还剩(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)
 })
 
 it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: string | null; selected: string[][] }]>([

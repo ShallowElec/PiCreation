@@ -1,4 +1,4 @@
-import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
+import type { AgentProvider } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { createElement } from 'react'
@@ -144,22 +144,6 @@ it.each<[string, number | null | undefined]>([
   expect(typedAmount(text)).toBe(amount)
 })
 
-it('refuses a per-turn cap of 0 where it was typed, and keeps the cap in force', async () => {
-  vi.spyOn(api, 'agentState').mockResolvedValue({ providers: [], running: [], receipts: [] } satisfies AgentState)
-  vi.spyOn(api, 'on').mockReturnValue(() => undefined)
-  const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
-  const store = new Store({ runs: [], app: { version: '1.0.0' }, preferences: { agent: prefs() } } as unknown as Session, { state: 'idle' })
-  const page = mount(createElement(Agent, { store }))
-  await page.settle()
-  await page.type('每轮花费上限', '0')
-  await page.press('每轮花费上限', 'Enter')
-  expect([page.text(), store.state.preferences.agent.turnCap, saved.mock.calls]).toEqual([
-    expect.stringContaining('需为大于 0 的金额，仍按 1 USD 计。'),
-    { amount: 1, currency: 'USD' },
-    [],
-  ])
-})
-
 /** The Agent page while the person logs in to OpenAI, whose login asks its question. */
 async function loggingIn() {
   const openai = provider('openai', { name: 'OpenAI', login: '等待登录' })
@@ -173,7 +157,15 @@ async function loggingIn() {
     at: 0,
     expiresAt: Number.MAX_SAFE_INTEGER,
   }
-  const session = { runs: [], asks: [login], questions: [], app: { version: '1.0.0' }, preferences: { agent: prefs() } }
+  const session = {
+    runs: [],
+    asks: [login],
+    questions: [],
+    app: { version: '1.0.0' },
+    agents: [],
+    principal: { scopes: [] },
+    preferences: { agent: prefs() },
+  }
   const page = mount(createElement(Agent, { store: new Store(session as unknown as Session, { state: 'idle' }) }))
   await page.settle()
   return page

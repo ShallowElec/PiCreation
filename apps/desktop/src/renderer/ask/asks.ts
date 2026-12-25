@@ -6,7 +6,6 @@
 import type { AskField, AskReply, AskValues, PendingAsk } from '@picreation/kernel/shared/ask'
 import { validateAnswer } from '@picreation/kernel/shared/ask'
 import type { DeviceKind, JoinInfo } from '@picreation/kernel/shared/gateway'
-import type { AgentQuestion, QuestionLine } from '@picreation/kernel/shared/question'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
 import { SERVER_RAISE_VERSION } from '../../shared/shell'
@@ -59,49 +58,17 @@ export const joinAsk = (join: JoinInfo): PageAsk => ({
   expiresAt: join.expiresAt,
 })
 
+/** A question on the card. */
 export interface PageAsk extends PendingAsk {
   /** What kind of device asks to join (`joinAsk`). */
   joins?: DeviceKind
-  /** The lines of an agent's question, which an answer names: those shown alone, as one that came since was not read. */
-  rows?: QuestionLine[]
-  /** What the agent says it does it for, which is its own word and none of the app's. */
-  says?: string
 }
 
-/** What an agent wants, by the lines of its question that are shown. */
-export const wants = (agent: string, lines: readonly QuestionLine[]) =>
-  `${agent}想${[...new Set(lines.map((line) => line.title))].join('、')}`
-
-/** What an agent waits for the person to decide, as a question whose answer is for the lines of it that are shown. */
-export const agentAsk = ({ id, at, agent, task, summary, node, lines }: AgentQuestion): PageAsk => ({
-  id,
-  rows: lines,
-  title: wants(agent, lines),
-  ...((summary ?? task) === undefined ? {} : { says: summary ?? task }),
-  accept: '允许',
-  decline: '不允许',
-  danger: true,
-  origin: { kind: 'external', label: agent, ...(node === undefined ? {} : { node }) },
-  at,
-  // It waits as long as it takes.
-  expiresAt: Number.MAX_SAFE_INTEGER,
-})
-
 /**
- * The questions waiting on the page: the kernel's, its agents' without the lines `answered` here already, and on a server
- * the joins of the person's account.
+ * The questions the card has: the kernel's, and on a server the joins of the person's account. What agents ask has a sheet
+ * of its own (QuestionSheet.tsx).
  */
-export const pageAsks = (
-  { asks, questions, joins }: Pick<State, 'asks' | 'questions' | 'joins'>,
-  answered: ReadonlySet<string> = NONE,
-): PageAsk[] => [
-  ...asks,
-  ...questions.flatMap((question) => {
-    const lines = question.lines.filter((line) => !answered.has(line.id))
-    return lines.length ? [agentAsk({ ...question, lines })] : []
-  }),
-  ...joins.map(joinAsk),
-]
+export const pageAsks = ({ asks, joins }: Pick<State, 'asks' | 'joins'>): PageAsk[] => [...asks, ...joins.map(joinAsk)]
 
 /**
  * Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the
@@ -109,13 +76,6 @@ export const pageAsks = (
  * a dialog confirms; false when the person cancels there, and the question waits on.
  */
 export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
-  if (ask.rows) {
-    const yes = reply.action === 'accept'
-    return api.answerQuestion(ask.id, {
-      yes: Object.fromEntries(yes ? ask.rows.map((line) => [line.id, line.as]) : []),
-      no: yes ? [] : ask.rows.map(({ id }) => id),
-    })
-  }
   if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
   if (reply.action === 'accept' && ask.joins === 'desktop' && serverShell && serverShell.version >= SERVER_RAISE_VERSION)

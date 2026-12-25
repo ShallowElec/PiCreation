@@ -14,7 +14,6 @@ import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { MenuAction, MenuItem } from '../canvas/controls'
 import { AgentsSlot } from '../agent/AtWork'
-import { AgentsButton } from '../chrome/AgentsButton'
 import { BillingPills } from '../chrome/BillingPill'
 import { SERVER_ROLE } from '../chrome/Header'
 import { ServerStatus } from '../chrome/ServerStatus'
@@ -328,7 +327,6 @@ export function ProjectsHome({ store }: { store: Store }) {
       !!s.agent?.running.length ||
       filmUnderWay(s.filmJob),
   )
-  const working = useStore(store, (s) => s.agents.length > 0)
   const held = hosting ? '先结束协作' : atWork ? '先停止进行中的任务' : undefined
 
   const removeCard = (p: ProjectSummary) => {
@@ -405,7 +403,6 @@ export function ProjectsHome({ store }: { store: Store }) {
           <BillingPills store={store} />
           <ServerStatus store={store} />
           <CollaborationButton home />
-          {!working && <AgentsButton store={store} />}
           <AgentsSlot />
         </nav>
       </header>

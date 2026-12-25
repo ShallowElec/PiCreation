@@ -38,12 +38,15 @@ export const hasSheet = ({ place, home }: Pick<State, 'place' | 'home'>): boolea
 /** Shows what the task came to: in its sheet, or in 活动 where there is no room for that. */
 export function openResult(store: Store, id: string): void {
   if (hasSheet(store.state)) {
-    store.set({ result: id })
+    store.set({ result: id, question: null })
     return
   }
   setResult(store, id, { gone: true })
   jump(store, { place: 'activity', entry: id })
 }
+
+/** Shows question `id` in its sheet, in place of what a task came to. */
+export const openQuestion = (store: Store, id: string): void => store.set({ question: id, result: null })
 
 /** The newest result of each agent the bar still has, the newest first. */
 export const resultsOf = (results: readonly TaskResult[]): TaskResult[] =>

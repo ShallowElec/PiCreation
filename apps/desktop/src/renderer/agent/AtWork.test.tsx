@@ -1,3 +1,4 @@
+import { inPlaceOf, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
@@ -262,6 +263,48 @@ it('leads from 等你回答 to the question of that agent, before older ones', a
   await click('Agent：Codex')
   await click('等你回答')
   expect(card.headings()).toEqual(['q2'])
+})
+
+it('opens the question an agent waits with at one press beside its name', async () => {
+  const { store, click } = page([agent('Codex', { waiting: 'question:1' })])
+  act(() => store.set({ questions: [{ id: 'question:1', at: 1, agent: 'Codex', account: 'owner', lines: [] }] }))
+  await click('Codex：等你回答')
+  expect(store.state.question).toBe('question:1')
+})
+
+it.each([
+  ['gone', []],
+  ['at work for something else', [agent('Codex', moving)]],
+])('leads to a question whose agent is %s', async (_, agents) => {
+  const { store, click } = page(agents)
+  act(() => store.set({ questions: [{ id: 'question:1', at: 1, agent: 'Gemini', account: 'owner', lines: [] }] }))
+  await click('Gemini：等你回答')
+  expect(store.state.question).toBe('question:1')
+})
+
+it('has one way to the agents in the bar with none at work and with one, whose open list stays as that begins', async () => {
+  vi.spyOn(api, 'devices').mockResolvedValue([])
+  const { store } = page([])
+  const frame = mount(
+    <AgentsFrame store={store}>
+      <AgentsSlot />
+    </AgentsFrame>,
+  )
+  await frame.settle(() => store.set({ home: false }))
+  await frame.click('外部 Agent')
+  expect(frame.said()).toContain('接入与管理')
+  act(() => store.set({ agents: [agent('Codex', moving)] }))
+  expect(frame.said()).toEqual(expect.arrayContaining(['Agent：Codex', '接入与管理']))
+  expect(frame.said()).not.toContain('外部 Agent')
+})
+
+it.each([
+  ['its person', ['view', 'edit', 'own'], true],
+  ['someone who may only edit', ['view', 'edit'], false],
+])('says beside an agent that it goes by 全部放行, with the way back, to %s', (_, scopes, says) => {
+  const mode = modeShown(undefined, inPlaceOf({ is: 'bypass' }, { is: 'review' }), 0)
+  const { said } = page([agent('Codex', { ...moving, mode })], scopes)
+  expect(said().includes('Codex：全部放行，改回「全部审核」')).toBe(says)
 })
 
 it('tells a screen reader that an agent begins, needs an answer and is stopped, and none of its steps', () => {

@@ -52,6 +52,10 @@
   flex: none;
 }
 
+.at-work-ask {
+  color: var(--sr-warn);
+}
+
 .at-work-doing {
   overflow: hidden;
   max-width: 260px;
@@ -88,6 +92,8 @@
 
 .at-work-list {
   box-sizing: border-box;
+  /* Over the sheet at the right, which may be open as the list is. */
+  z-index: 80;
   width: min(392px, calc(100vw - 16px));
   padding: 8px;
   overflow-y: auto;
@@ -198,8 +204,16 @@
   color: var(--sr-t1);
 }
 
-.at-work-list .at-work-ask {
-  color: var(--sr-warn);
+.at-work-list fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* One line, whatever stands beside the three words. */
+.at-work-list .mode-control-row {
+  flex-wrap: nowrap;
 }
 
 .at-work-list footer {

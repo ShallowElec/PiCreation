@@ -16,6 +16,7 @@ import { Store } from '../store'
 import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
 import { homeOrganizationKey, type HomeOrganization } from './home'
+import { AgentsFrame } from '../agent/AtWork'
 import { ProjectsHome } from './ProjectsHome'
 
 const { storages } = vi.hoisted(() => {
@@ -710,7 +711,11 @@ it.each([
     { id: 'a', kind: 'agent', name: 'Claude Code', scopes: ['view'], createdAt: 0, expiresAt: null, lastUsedAt: Date.now() - ago },
   ])
   const store = homeStore({ principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] } })
-  const page = mount(<ProjectsHome store={store} />)
+  const page = mount(
+    <AgentsFrame store={store}>
+      <ProjectsHome store={store} />
+    </AgentsFrame>,
+  )
   await page.settle()
 
   expect(page.tagged('span').some((span) => span['aria-label'] === '已连接')).toBe(dot)

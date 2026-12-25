@@ -262,11 +262,23 @@ export const SETTINGS = {
     synonyms: ['Agent', '推理'],
     ...agent('effort'),
   },
-  turnCap: {
+  agentMode: {
     section: 'agent',
-    label: '每轮花费上限',
-    note: '一轮对话花费达上限即停止（按美元计）；生成以批准的计划为限。',
-    synonyms: ['Agent', '花费', '预算', '美元'],
+    label: '内置 Agent 的模式',
+    synonyms: ['Agent', '权限', '全部审核', '自动', '全部放行'],
+    change: { action: 'setAgentMode' },
+  },
+  newAgentMode: {
+    section: 'external-agents',
+    label: '新接入的 Agent',
+    synonyms: ['模式', '权限', '全部审核', '自动'],
+    ...preference('newAgentMode'),
+  },
+  turnCap: {
+    section: 'external-agents',
+    label: '每个任务最多',
+    note: '同意一次花费后，这个任务还能花这么多，超出再问；内置 Agent 的模型花费到这么多就停下。「全部放行」不受限制。',
+    synonyms: ['Agent', '花费', '预算', '美元', '每轮花费上限'],
     ...agent('turnCap'),
   },
   // Not settings but what 外部 Agent is for, which a search for its tokens is after.
@@ -280,8 +292,8 @@ export const SETTINGS = {
   agentTokens: {
     section: 'external-agents',
     label: '已发出的令牌',
-    note: '外部 Agent 的访问令牌，可以随时撤销。',
-    synonyms: ['访问令牌', '撤销', 'MCP', 'token'],
+    note: '外部 Agent 的访问令牌和模式，可以随时更改或撤销。',
+    synonyms: ['访问令牌', '撤销', 'MCP', 'token', '模式', '全部放行'],
     change: { action: 'devices' },
   },
   // Not a setting but where the app, its engines and its plugins say what went wrong, which a search for it is after.

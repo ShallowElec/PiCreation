@@ -1,9 +1,12 @@
 /**
  * For plugins' tests: the kernel's services as a plugin's process gets them, run in the test's own process; and for the
- * page's, what the kernel writes of a change.
+ * page's, what the kernel writes of a change and tells of agents' questions.
  * `@picreation/kernel/testing`.
  */
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type {
   ClassifierRule,
   GpuDevice,
@@ -19,10 +22,18 @@ import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
 export { readHeader } from './modelHeader'
 export { atMost, changesOf } from './activityChanges'
+export { cardState } from './questions'
 export { modelOffers } from './plugin-host/offers'
+import { Questions } from './questions'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 
 const OWNER = { id: 'test', env: [] }
+
+/** What agents asked in a project, as its kernel keeps it, in a folder that is gone once `close` is called. */
+export async function askedQuestions(warn: (message: string) => void): Promise<{ questions: Questions; close(): Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-questions-'))
+  return { questions: await Questions.open(join(dir, 'questions.json'), warn), close: () => rm(dir, { recursive: true, force: true }) }
+}
 
 /**
  * `context.process` as the kernel runs it, with the same checks of what it is given, for a plugin that holds every

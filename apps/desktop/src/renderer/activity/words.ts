@@ -1,5 +1,6 @@
 /** How 活动 says what was done: its fields and values by the names the rest of the app has for them. */
 import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
+import { MODE_NAMES } from '@picreation/kernel/shared/agentMode'
 import type { Cost } from '@picreation/plugin-api'
 import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
 import { joinName } from '../canvas/wires'
@@ -88,6 +89,7 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   minimap: { auto: '自动', shown: '展开', hidden: '收起' },
   motion: { system: '跟随系统', slow: '慢', normal: '标准', fast: '快', off: '关闭' },
   updateChannel: { stable: '稳定版', nightly: '预览版' },
+  newAgentMode: MODE_NAMES,
   'agent.effort': { low: '低', medium: '中', high: '高' },
   'net.mirrors': { auto: '自动', off: '关闭' },
   textMode: joinName,

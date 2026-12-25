@@ -60,6 +60,7 @@ const SETTINGS_WITHOUT = [
   'setting.agentProvider',
   'setting.agentModel',
   'setting.effort',
+  'setting.newAgentMode',
   'setting.turnCap',
 ]
 

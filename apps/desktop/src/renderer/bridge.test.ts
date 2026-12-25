@@ -215,6 +215,7 @@ it.each<[string, (page: typeof api) => Promise<unknown>, string]>([
   ['a plugin’s command', (api) => api.runPluginCommand('a.b'), '未连接，未运行'],
   ['words to the agent', (api) => api.agentPrompt('画灯塔'), '未连接，未发送'],
   ['a yes to a price', (api) => api.answerAsk('ask', { action: 'accept', values: {} }), '未连接，未发送'],
+  ['an answer to an agent’s question', (api) => api.answerQuestion('question:1', { yes: {}, no: ['l1'] }), '未连接，未发送'],
   ['a click on an object', (api) => api.selectObject('a.png', []), '未连接，未选择'],
 ])('refuses %s asked for while the kernel is gone, and does not send it once that is back', async (_, spend, message) => {
   const { bridge, opened, asked, up } = await dropped(503, STARTING)

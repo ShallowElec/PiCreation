@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { AgentsFrame } from './agent/AtWork'
+import { QuestionSheet } from './ask/QuestionSheet'
 import { reconnect } from './bridge'
 import { Canvas } from './canvas/Canvas'
 import { Boundary } from './canvas/Mount'
@@ -73,6 +74,7 @@ function Pages({ store }: { store: Store }) {
           </Stage>
         </AgentsFrame>
         <Corners store={store} view={view} navigation={navigation} />
+        <QuestionSheet store={store} />
       </CollaborationProvider>
       {(home || workspace !== 'canvas') && <AwaitedPicture store={store} />}
       <ExportRecord store={store} />

@@ -5,7 +5,6 @@
  * itself only where there is much to see and the person's hands are free (`isFree`). Later 活动 has the same.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
@@ -13,20 +12,20 @@ import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, runWord, type Lin
 import { costOf, isAgent, modelCostOf, tasksOf, undoIdOf } from '../activity/tasks'
 import { useActivity, useWhole } from '../activity/useActivity'
 import { clock, saidText, titleOf } from '../activity/words'
+import { wants } from '../ask/agreeing'
 import { visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
 import { SettingsText } from '../chrome/settings/sections'
-import { SidePanel } from '../chrome/SidePanel'
+import { PageSheet } from '../chrome/PageSheet'
 import * as icon from '../icons'
-import { holdsWords } from '../keys'
-import { escapes, held } from '../modal'
+import { held } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat, Status } from '../ui/labels'
-import { agentHue } from './marks'
+import { agentHue, agentName } from './marks'
 import { costsText } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
-import { endTone, endWord, hasSheet, setResult, type TaskResult } from './results'
+import { endTone, endWord, hasSheet, openQuestion, setResult, type TaskResult } from './results'
 import './receipt.css'
 
 /** How long how a task ended stays in the bar; that of one that failed stays until it was opened. */
@@ -75,7 +74,8 @@ function isFree({ focus, selected, workspace, focusShot, focusClip, filmPlays, e
   // 分镜 and 剪辑 have the shot or clip chosen open at the right, where the sheet is.
   const chosen = workspace === 'canvas' ? selected.size > 0 : workspace !== 'script' && (!!focusShot || focusClip !== undefined)
   const inPicture = focus.depth || focus.edit || focus.review || focus.comparing
-  if (!document.hasFocus() || held() || !hasSheet(state) || chosen || inPicture || filmPlays || exportDialog) return false
+  if (!document.hasFocus() || held() || state.question !== null || !hasSheet(state) || chosen || inPicture || filmPlays || exportDialog)
+    return false
   const field = document.activeElement
   if (!field?.matches('input, textarea, select, [contenteditable="true"]')) return true
   // The agent's own line keeps the keys once it has sent what was typed there.
@@ -173,49 +173,35 @@ function Sheet({
 }) {
   const undoId = task && undoIdOf(task)
   const close = () => store.set({ result: null })
-  // The focus stays where the person was as it opens, so Escape is heard from anywhere but a field with words in it. The
-  // document has it before the window, on which the canvas lets go of what is selected by it.
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (!escapes(e) || held() || holdsWords(e.target)) return
-      e.stopPropagation()
-      store.set({ result: null })
-    }
-    document.addEventListener('keydown', key)
-    return () => document.removeEventListener('keydown', key)
-  }, [store])
-  return createPortal(
-    <div className="task-sheet">
-      <SidePanel
-        label="任务结果"
-        name={
-          <span className="task-sheet-name">
-            <Who name={end.name ?? 'Agent'} hue={agentHue(end)} />
-            <time>
-              {clock(end.at)} {word}
-            </time>
-          </span>
-        }
-        close={close}
-        foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} project={read.project} />}
-        action={
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              close()
-              jump(store, { place: 'activity', entry: end.id })
-            }}
-          >
-            <icon.Activity />
-            每一步
-          </button>
-        }
-      >
-        <Result {...{ store, end, task, lines, read }} />
-      </SidePanel>
-    </div>,
-    document.body,
+  return (
+    <PageSheet
+      label="任务结果"
+      name={
+        <span className="page-sheet-name">
+          <Who name={end.name ?? 'Agent'} hue={agentHue(end)} />
+          <time>
+            {clock(end.at)} {word}
+          </time>
+        </span>
+      }
+      close={close}
+      foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} project={read.project} />}
+      action={
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            close()
+            jump(store, { place: 'activity', entry: end.id })
+          }}
+        >
+          <icon.Activity />
+          每一步
+        </button>
+      }
+    >
+      <Result {...{ store, end, task, lines, read }} />
+    </PageSheet>
   )
 }
 
@@ -286,6 +272,7 @@ function Result(o: {
         </p>
       )}
       {end.detail && <code className="task-detail">{end.detail}</code>}
+      <Waiting store={store} agent={agentName(end)} />
       <WaysOn store={store} end={end} />
       {end.said && <p className="task-said">{saidText(end)}</p>}
       {lines.length ? (
@@ -294,6 +281,23 @@ function Result(o: {
         <p className="task-none">没有改动</p>
       )}
     </>
+  )
+}
+
+/** What `agent` still waits for the person to decide, each with the way to it. */
+function Waiting({ store, agent }: { store: Store; agent: string }) {
+  const questions = useStore(store, (s) => s.questions)
+  const its = questions.filter((question) => question.agent === agent)
+  if (!its.length) return null
+  return (
+    <section className="task-waiting">
+      <h4>等你决定</h4>
+      {its.map(({ id, lines }) => (
+        <button key={id} type="button" className="btn small" onClick={() => openQuestion(store, id)}>
+          {wants(agent, lines)}
+        </button>
+      ))}
+    </section>
   )
 }
 
@@ -317,7 +321,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
   return (
     <>
       {receipt?.outcome === 'capped' && (
-        <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('agent'), setting: 'turnCap' })}>
+        <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>
           调整上限
         </button>
       )}

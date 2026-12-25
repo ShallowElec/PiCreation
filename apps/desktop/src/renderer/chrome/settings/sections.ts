@@ -132,7 +132,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'agent',
     group: '偏好设置',
     name: 'Agent',
-    intro: '内置 Agent 登录的模型提供商、使用的模型、思考强度，以及每轮的花费上限。',
+    intro: '内置 Agent 登录的模型提供商、它的模式、使用的模型和思考强度。',
     Component: Agent,
     needs: 'own',
   },
@@ -217,7 +217,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'external-agents',
     group: '扩展',
     name: '外部 Agent',
-    intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
+    intro: '外部 Agent 以你授予的权限操作 PiCreation；每个 Agent 的模式决定哪些事先问你。',
     Component: ExternalAgents,
     needs: 'admin',
     // A server's agent tokens are each person's, for their own projects there (`agentTokens.*`).

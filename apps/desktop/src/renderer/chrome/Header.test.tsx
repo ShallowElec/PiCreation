@@ -105,6 +105,7 @@ function page({
     },
     project: { name: '海边灯塔', dir: '/projects/lighthouse', ...(owner ? { owner } : {}) },
     llmSpent: [],
+    questions: [],
     spent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
     preferences: { keys: {}, remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
     principal: { scopes },

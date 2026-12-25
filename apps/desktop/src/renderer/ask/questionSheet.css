@@ -1,0 +1,251 @@
+/* An agent's question in its sheet (QuestionSheet.tsx). */
+.page-sheet h4 {
+  margin: 0;
+  color: var(--sr-t3);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.page-sheet .side-body fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.question-says {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-s1);
+}
+
+.question-says > p {
+  max-height: 9em;
+  overflow: auto;
+  color: var(--sr-t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.question-problem,
+.question-moved {
+  color: var(--sr-warn);
+  overflow-wrap: anywhere;
+}
+
+.question-all {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.question-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.question-line {
+  display: grid;
+  grid-template-columns: 24px 60px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 10px 10px 10px 6px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+}
+
+.question-line.off :is(.question-picture, .question-what > :not(.question-moved)) {
+  opacity: 0.55;
+}
+
+/* A target of 24 px around a box of 18. */
+.question-tick {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 38px;
+  border-radius: 6px;
+}
+
+.question-tick > span {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--sr-t3);
+  border-radius: 5px;
+}
+
+.question-tick[aria-checked='true'] > span {
+  border-color: var(--sr-star);
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+}
+
+.question-tick svg {
+  width: 12px;
+  height: 12px;
+}
+
+.question-picture {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 38px;
+  border-radius: 6px;
+  background: var(--sr-s3);
+  color: var(--sr-t3);
+  object-fit: cover;
+}
+
+.question-picture svg {
+  width: 16px;
+  height: 16px;
+}
+
+.question-what {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+  color: var(--sr-t2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.question-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  color: var(--sr-t1);
+  font-size: 13.5px;
+}
+
+.question-head > * {
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.question-head > strong {
+  font-weight: 600;
+}
+
+.question-gives {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--sr-t3);
+}
+
+.question-of {
+  display: grid;
+  gap: 2px;
+}
+
+.question-of > span {
+  color: var(--sr-t3);
+}
+
+.question-refused {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sr-s3);
+}
+
+.question-stats {
+  display: grid;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.question-side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.question-free {
+  color: var(--sr-t3);
+}
+
+.question-more {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--sr-t3);
+}
+
+.question-more:hover {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+}
+
+.question-more[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+
+.question-sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-s1);
+}
+
+.question-word {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font-size: 13px;
+}
+
+/* With nothing ticked it agrees to nothing. */
+.page-sheet > .side-panel > footer .btn.primary[aria-disabled='true'] {
+  background: var(--sr-s2);
+  color: var(--sr-t4);
+}
+
+/* A button that says a sum in several currencies takes a second line rather than push the other out. */
+.page-sheet > .side-panel > footer .btn.primary {
+  min-width: 0;
+  height: auto;
+  min-height: 34px;
+  white-space: normal;
+}
+
+/* What does not fit beside the words goes under them. */
+@media (width < 480px) {
+  .question-line {
+    grid-template-columns: 24px 60px minmax(0, 1fr);
+  }
+
+  .question-side {
+    grid-column: 3;
+  }
+}

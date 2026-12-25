@@ -113,6 +113,7 @@ const SPENDS = new Map([
   ['runPluginCommand', '运行'],
   ['agentPrompt', '发送'],
   ['answerAsk', '发送'],
+  ['answerQuestion', '发送'],
   ['selectObject', '选择'],
 ])
 

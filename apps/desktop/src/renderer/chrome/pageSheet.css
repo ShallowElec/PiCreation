@@ -1,0 +1,90 @@
+/* The sheet at the page's right (PageSheet.tsx). */
+/* Over the page's own right side, under what covers the page. */
+.page-sheet {
+  position: fixed;
+  inset: 48px 0 0 auto;
+  z-index: 12;
+  display: flex;
+  box-shadow: var(--sr-float);
+  animation: page-sheet-in var(--sr-medium) var(--sr-drift) both;
+}
+
+.page-sheet > .side-panel {
+  width: min(420px, 100vw);
+}
+
+/* 导出 is at the right end of 剪辑's own bar. */
+body:has(.film-commandbar) .page-sheet {
+  top: 94px;
+}
+
+/* The canvas's map and zoom step beside it, as for the inspector. */
+body:has(.page-sheet) .canvas :is(.minimap, .zoom-cluster) {
+  right: 436px;
+}
+
+/* No row gives its height up for the ones below: what is too much for the sheet scrolls with all of it. */
+.page-sheet .side-body {
+  grid-auto-rows: max-content;
+}
+
+@keyframes page-sheet-in {
+  from {
+    translate: 24px 0;
+    opacity: 0;
+  }
+}
+
+:root[data-motion='off'] .page-sheet {
+  animation: none;
+}
+
+.page-sheet-name {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.page-sheet-name time {
+  color: var(--sr-t3);
+  font-size: 12.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-sheet h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.page-sheet p {
+  margin: 0;
+}
+
+.page-sheet .side-body > .btn {
+  justify-self: start;
+}
+
+@media (width < 900px) {
+  body:has(.page-sheet) .canvas .zoom-cluster {
+    right: 16px;
+    bottom: calc(55% + 16px);
+  }
+
+  body:has(.page-sheet) .canvas .minimap {
+    display: none;
+  }
+
+  .page-sheet {
+    inset: auto 0 0;
+    height: 55%;
+  }
+
+  .page-sheet > .side-panel {
+    position: static;
+    width: 100vw;
+    height: 100%;
+  }
+}

@@ -1,7 +1,8 @@
 /**
  * Where on the pages an agent is at work: each at one place at a time, which wears its colour and name (AgentMark.tsx).
  * It is kept beside the store, with listeners by place, so an agent that moves ten times a second has the two marks
- * drawn that changed and never a card, a page or the canvas.
+ * drawn that changed and never a card, a page or the canvas. The cards of the question the person has open wear what a yes
+ * would have done to them in place of that.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { filmPlace } from '@picreation/kernel/shared/film'
@@ -50,6 +51,8 @@ class Marks {
   /** Each agent's one mark, and the places that show it; the newest last. */
   readonly #at = new Map<string, { places: readonly string[]; mark: Mark }>()
   readonly #shown = new Map<string, Mark>()
+  /** What would happen to the cards of the question that is open. */
+  #asked = new Map<string, Mark>()
   readonly #listeners = new Map<string, Set<() => void>>()
   /** The step of each agent that is over and was seen, which a later list only repeats. */
   readonly #over = new Map<string, string>()
@@ -87,6 +90,17 @@ class Marks {
       this.#over.set(id, step.id)
       this.#fade(id)
     }
+  }
+
+  /** Has `cards`, by their ids, wear what agent `name` asks to do to them, and no others; `hue` is the agent's. */
+  ask(name: string, hue: string | undefined, cards: ReadonlyMap<string, string>, doc: ProjectDocument): void {
+    const was = this.#asked
+    this.#asked = new Map(
+      [...cards].flatMap(([id, word]) =>
+        placesOf(id, doc).map((place) => [place, { agent: '', name, hue: hue ?? HUES[0], word }] as const),
+      ),
+    )
+    for (const place of new Set([...was.keys(), ...this.#asked.keys()])) this.#show(place)
   }
 
   /** Lets the mark of agent `id` go once it was seen. */
@@ -136,9 +150,9 @@ class Marks {
     for (const place of new Set([...(was?.places ?? []), ...places])) this.#show(place)
   }
 
-  /** Of several agents at one place, the one that came last is shown. */
+  /** What is asked before what is done, and of several agents at one place the one that came last. */
   #show(place: string): void {
-    const mark = [...this.#at.values()].findLast((at) => at.places.includes(place))?.mark
+    const mark = this.#asked.get(place) ?? [...this.#at.values()].findLast((at) => at.places.includes(place))?.mark
     if (same(mark, this.#shown.get(place))) return
     if (mark) this.#shown.set(place, mark)
     else this.#shown.delete(place)

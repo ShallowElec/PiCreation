@@ -1,6 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { ROLES, type Principal, type Scope } from '@picreation/kernel/shared/auth'
 import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentInstallResult, LocalPort, ServerShell } from '../../../shared/shell'
@@ -9,12 +10,14 @@ import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
 import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
-import { agentAccessLabel, ConfigPort, ExternalAgents } from './ExternalAgents'
+import { agentAccessLabel } from './agentTokens'
+import { ExternalAgents, Raise } from './ExternalAgents'
+import { ConfigPort } from './NewAgentToken'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
 // commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it,
 // and the gateway stream's, for a test to tell them news.
-const { createToken, installAgent, saveSkill, focused, tell } = vi.hoisted(() => {
+const { createToken, raiseToken, installAgent, saveSkill, focused, tell } = vi.hoisted(() => {
   const focused = new Set<() => void>()
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
@@ -36,13 +39,14 @@ const { createToken, installAgent, saveSkill, focused, tell } = vi.hoisted(() =>
     },
   )
   const tell = (channel: string, payload: unknown) => listening.get(channel)?.forEach((heard) => heard({ data: JSON.stringify(payload) }))
-  return { createToken: vi.fn(), installAgent: vi.fn(), saveSkill: vi.fn(), focused, tell }
+  return { createToken: vi.fn(), raiseToken: vi.fn(), installAgent: vi.fn(), saveSkill: vi.fn(), focused, tell }
 })
 /** Whether the test puts the page in a browser, and the shell of a desktop window on a server, when it is in one. */
-const desk = vi.hoisted(() => ({ browser: false, server: undefined as Partial<ServerShell> | undefined }))
+const desk = vi.hoisted(() => ({ browser: false, server: undefined as Partial<ServerShell> | undefined, marked: true }))
+vi.mock('../../agent/marked', () => ({ useMarked: () => desk.marked }))
 // The desktop app's window, whose shell makes tokens after its native confirmation.
 vi.mock(import('../../shell'), async (original) => {
-  const local = { security: { createToken, installAgent }, saveSkill, localPort: () => new Promise(() => undefined) }
+  const local = { security: { createToken, raiseToken, installAgent }, saveSkill, localPort: () => new Promise(() => undefined) }
   return {
     ...(await original()),
     get shell() {
@@ -56,6 +60,7 @@ vi.mock(import('../../shell'), async (original) => {
 afterEach(() => {
   desk.browser = false
   desk.server = undefined
+  desk.marked = true
 })
 const toasted = vi.hoisted(() => vi.fn())
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
@@ -73,7 +78,9 @@ async function section(backs: (() => void)[] = [], scopes: Scope[] = []) {
     runs: [],
     plugins: { plugins: [] },
     contributions: { entries: [] },
-    preferences: {},
+    preferences: defaultPreferences('1.0.0'),
+    app: { version: '1.0.0' },
+    agents: [],
     principal: { scopes },
   }
   const shown = mount(
@@ -224,7 +231,9 @@ async function memberSection(tokens: AgentTokenInfo[] = []) {
     document: { nodes: {}, edges: {} },
     runs: [],
     plugins: { plugins: [] },
-    preferences: {},
+    preferences: defaultPreferences('1.0.0'),
+    app: { version: '1.0.0' },
+    agents: [],
     principal: { scopes: [...ROLES.member], account: MINE.account },
     server: { name: '机房', role: 'member' },
   }
@@ -338,10 +347,65 @@ it('a member on a server in the desktop app makes a token through its shell, whi
   expect(shown.text()).toContain('https://gpu.example.com/p/0123456789abcdef/mcp --header "Authorization: Bearer pa_shown_once"')
 })
 
+it('a desktop app the server has not marked says what it may before anything is typed, and asks for no more', async () => {
+  desk.marked = false
+  const made = vi.fn().mockResolvedValue(null)
+  desk.server = { version: 6, createToken: made }
+  const shown = await memberSection()
+  expect(shown.text()).toContain('创建的访问令牌最长 30 天有效')
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  expect(made).not.toHaveBeenCalled()
+  await shown.type('每个项目额度', '5')
+  await shown.click('创建访问令牌')
+  expect(made).toHaveBeenCalledWith(expect.objectContaining({ ttlDays: 30, limits: { allowance: { amount: 5, currency: 'CNY' } } }))
+})
+
 it.each([
   { server: 'on its loopback, reached through SSH', origin: 'http://127.0.0.1:47610', tunnel: true },
   { server: 'at an address of its own', origin: 'https://gpu.example.com:47610', tunnel: false },
 ])('the config of a server $server says whether its client needs its own SSH tunnel', async ({ origin, tunnel }) => {
   const { shown } = await madeOnServer(origin)
   expect(shown.text().includes('ssh -N -L 47610:127.0.0.1:47610 <服务器的 SSH 地址>')).toBe(tunnel)
+})
+
+/** An agent token that reaches less than 「全部」, as every one made before there was one. */
+const OLD: Principal = { id: 't1', name: 'Codex', kind: 'agent', scopes: ['view', 'edit', 'run'], createdAt: 1, expiresAt: null }
+
+it.each([
+  ['raised once the person allowed it natively', true, 2],
+  ['left as it is when they cancel', false, 1],
+])('says that a token reaches less than 「全部」, which at one press is %s', async (_, allowed, reads) => {
+  raiseToken.mockReset().mockResolvedValue(allowed)
+  const shown = await section([], [...ROLES.owner])
+  const list = vi.mocked(api.devices).mockClear().mockResolvedValue([OLD])
+  await shown.settle(() => focused.forEach((read) => read()))
+  await shown.click('改为「全部」')
+  expect([raiseToken.mock.calls, list.mock.calls.length]).toEqual([[['t1']], reads])
+})
+
+it('has a token raised on a server’s page only at a second press, as no native dialog asks there', async () => {
+  desk.browser = true
+  const raise = vi.spyOn(gateway, 'agentTokens.raise').mockResolvedValue(undefined)
+  const shown = mount(<Raise token={OLD} onServer raised={() => undefined} />)
+  await shown.click('改为「全部」')
+  expect(raise).not.toHaveBeenCalled()
+  await shown.click('确认更改')
+  expect(raise).toHaveBeenCalledWith('t1')
+})
+
+it('has the mode new agents begin with set, never to 全部放行', async () => {
+  const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const shown = await section([], [...ROLES.owner])
+  expect(shown.said()).not.toContain('全部放行')
+  await shown.click('全部审核')
+  expect(saved).toHaveBeenCalledWith({ newAgentMode: 'review' })
+})
+
+it('refuses a cap of 0 for a task where it was typed, and keeps the cap in force', async () => {
+  const saved = vi.spyOn(api, 'savePreferences').mockClear().mockResolvedValue(undefined)
+  const shown = await section([], [...ROLES.owner])
+  await shown.type('每个任务最多', '0')
+  await shown.press('每个任务最多', 'Enter')
+  expect([shown.text(), saved.mock.calls]).toEqual([expect.stringContaining('需为大于 0 的金额，仍按 1 USD 计。'), []])
 })

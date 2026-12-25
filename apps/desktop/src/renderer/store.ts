@@ -253,6 +253,8 @@ export interface State {
   keptCards: ReadonlyMap<string, readonly string[]>
   /** The agent at work the camera goes along with (`useFollow`), by its id. */
   following: string | null
+  /** The agent's question whose sheet is open, by its id (ask/QuestionSheet.tsx). */
+  question: string | null
   /** The question the person asked to see, by its id, which the card shows before older ones; new each time they ask. */
   askFirst: { id: string } | null
   /** What this page asked the agent, newest first, with the turn each went to; ↑ and ↓ walk it in the prompt line. */
@@ -631,6 +633,7 @@ export class Store {
       wrote: new Map(),
       results: [],
       result: null,
+      question: null,
       keptCards: new Map(),
       added: [],
       starting: new Map(),
@@ -774,6 +777,7 @@ export class Store {
               wrote: new Map(),
               results: [],
               result: null,
+              question: null,
               keptCards: new Map(),
               arriving: [],
               added: [],

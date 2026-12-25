@@ -32,7 +32,6 @@ import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from 
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
 import { AgentsSlot } from '../agent/AtWork'
-import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
 import { LibraryPanel } from './LibraryPanel'
@@ -471,7 +470,6 @@ function PeopleSide({
 }) {
   const project = useStore(store, (s) => s.project)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
-  const working = useStore(store, (s) => s.agents.length > 0)
   const library = usePanel(store, 'left')
   const lacking = film.entities.filter(lacksPicture).length
   return (
@@ -499,9 +497,7 @@ function PeopleSide({
           </Chip>
         )}
       </PanelButton>
-      {/* Its list leads to all the button does, which so gives it its room. */}
-      {!working && <AgentsButton store={store} tight={tight} />}
-      <AgentsSlot />
+      <AgentsSlot tight={tight} />
     </div>
   )
 }

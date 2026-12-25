@@ -313,7 +313,8 @@ span.header-project > span {
 }
 
 .header-right[data-tight~='8'] .at-work-button:has(> .agent-who) > :not(.agent-who, .ui-chip),
-.header-right[data-tight~='9']:has(.at-work) .queue-pill,
+.header-right[data-tight~='9']:has(.agent-who) .queue-pill,
+.header-right[data-tight~='9'] .mode-badge,
 .header-right[data-tight~='10'] .at-work-button > .ui-chip {
   display: none;
 }
@@ -328,6 +329,11 @@ span.header-project > span {
 
 .header-right[data-tight~='10'] .at-work :is(.home-menu-button, .at-work-button, .agent-who) {
   min-width: 0;
+}
+
+/* Beside a question or a mode there is no room for a name, of which a letter would be left. */
+.header-right[data-tight~='10'] .at-work:has(> :is(.at-work-ask, .mode-badge)) .at-work-button .agent-who > span {
+  display: none;
 }
 
 .header-right[data-tight~='7'] .billing-pills > .past-first {
