@@ -24,6 +24,7 @@ import {
 import { isLoopback } from '../admin'
 import { accountOf, namedAccount } from '../auth'
 import type { ActivityPage } from '../shared/activity'
+import { modeNow } from '../shared/agentMode'
 import type { Principal } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
@@ -122,7 +123,12 @@ export function mcpHandler(options: McpOptions): Mcp {
   async function serverFor(principal: Principal, tier: Tier): Promise<McpServer> {
     const actor: Actor = `external:${principal.id}`
     const cap = principal.limits?.allowance
-    const scope: Scope = { audience: 'mcp', tier, ...(cap ? { allowance: { cap, used: () => options.spent(actor) } } : {}) }
+    const scope: Scope = {
+      audience: 'mcp',
+      tier,
+      admin: principal.scopes.includes('admin'),
+      ...(cap ? { allowance: { cap, used: () => options.spent(actor) } } : {}),
+    }
     // A server answers one request and is gone, so it never tells a client that a list changed: the client lists again.
     const mcp = new McpServer(
       { name: 'picreation', version: options.version },
@@ -158,6 +164,7 @@ export function mcpHandler(options: McpOptions): Mcp {
         actor,
         name: principal.name,
         account: accountOf(principal),
+        ...(principal.stoppedAt === undefined ? {} : { stoppedAt: principal.stoppedAt }),
         ...(principal.account === undefined ? {} : { accountName: namedAccount(principal).name }),
         signal: ctx.mcpReq.signal,
         progress: report,
@@ -184,7 +191,8 @@ export function mcpHandler(options: McpOptions): Mcp {
           ...(turn === undefined ? {} : { turn }),
           ...kept,
         }
-        const result = await dispatcher.call(params.name, own ? given : rest, context, scope)
+        const mode = modeNow(principal.mode)
+        const result = await dispatcher.call(params.name, own ? given : rest, context, { ...scope, ...(mode && { mode }) })
         return { content: content(result), ...(result.isError ? { isError: true } : {}) }
       })
     })

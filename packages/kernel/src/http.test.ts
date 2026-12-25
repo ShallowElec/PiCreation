@@ -43,6 +43,7 @@ import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
+import type { AgentMode } from './shared/agentMode'
 import { patched, type Person } from './workspace'
 
 const TOKEN = 'test-token'
@@ -2129,8 +2130,25 @@ describe('the MCP endpoint', () => {
     })
   })
 
+  it('goes by the mode its person has the agent in, from its next call on, the one for the open project before its own', async () => {
+    const { principal, token } = await agentToken(['view', 'edit'])
+    const mode = (mode: AgentMode | null, here: boolean) => call('setAgentMode', { agent: principal.id, mode, here })
+    const deletes = async () => {
+      const item = await pictureFor(token, `模式 ${Math.random()}`)
+      return !(await tool(token, 'delete_items', { items: [item] }, '2026-07-28')).isError
+    }
+    expect(await deletes()).toBe(true)
+    await mode('review', false)
+    expect(await deletes()).toBe(false)
+    await mode('bypass', true)
+    expect(await deletes()).toBe(true)
+    await mode(null, true)
+    expect(await deletes()).toBe(false)
+  })
+
   it('does not delete for an agent while no page is open to ask the person', { timeout: 20_000 }, async () => {
-    const { token } = await agentToken(['view', 'edit', 'run'])
+    const { principal, token } = await agentToken(['view', 'edit', 'run'])
+    await call('setAgentMode', { agent: principal.id, mode: 'review', here: false })
     const item = await pictureFor(token, '无人可问')
     const result = await tool(token, 'delete_items', { items: [item] }, '2026-07-28')
     expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('No page is open') as string }] })
@@ -2142,6 +2160,7 @@ describe('the MCP endpoint', () => {
     { timeout: 20_000 },
     async () => {
       const { principal, token } = await agentToken(['view', 'edit'])
+      await call('setAgentMode', { agent: principal.id, mode: 'review', here: false })
       const item = await pictureFor(token, '吊销')
       const page = await openStream('tab-mcp')
       try {

@@ -74,7 +74,7 @@ import { DISK_FULL } from '../shared/reason'
 import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { Accounts, type Account } from './accounts'
-import { agentTokenHandlers, AgentTokens } from './agentTokens'
+import { agentScopes, agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
 import { Disk, diskSpace, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
@@ -373,7 +373,20 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           log(`could not keep the share links of ${project.id}: ${String(error)}`),
         ),
     })
-    const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
+    const lifecycle = new Lifecycle({
+      root,
+      version,
+      accounts,
+      projects,
+      people,
+      kernels,
+      agentTokens,
+      letLoose: (account, device, name) =>
+        streams.emit('agentLetLoose', (c) =>
+          c.account.id === account && c.device.id !== device.id ? { name, device: device.name } : undefined,
+        ),
+      log,
+    })
     /** The requests being answered, and what is written for a page or a kernel that may be gone before it is done. */
     const writing = new Set<Promise<unknown>>()
     /** `work`, which `close` waits for. */
@@ -823,13 +836,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
-      const { scopes, limits, expiresAt } = agent
+      const { scopes, limits, mode, stoppedAt, expiresAt } = agent
       const person: AgentPerson = {
         agent: { id: agent.id, name: agent.name },
         account: { id: account.id, name: account.name },
-        scopes,
+        scopes: agentScopes(scopes, account.role),
         root: join(root, 'people', account.id),
         ...(limits ? { limits } : {}),
+        ...(mode ? { mode } : {}),
+        ...(stoppedAt === undefined ? {} : { stoppedAt }),
         expiresAt,
       }
       passOn(req, res, `${url.pathname}${url.search}`, id, state, person)

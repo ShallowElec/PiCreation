@@ -18,6 +18,7 @@ import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
 import { messageOf, worded } from './shared/reason'
+import { modeNow, type ModeSet } from './shared/agentMode'
 import { KernelError, type CallContext } from './shared/rpc'
 import type { Live } from './live'
 import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
@@ -85,6 +86,8 @@ export interface AgentServiceOptions {
   asks: Pick<Ask, 'ask' | 'cancel'>
   /** `account`'s choices of provider, model and effort, and their cap on a turn. */
   preferences(account: string): AgentPreferences
+  /** How far `account`'s agent goes by itself, as they have it now. */
+  mode(account: string): ModeSet
   systemPrompt: string
   emit(state: AgentState): void
   newId(): string
@@ -643,10 +646,16 @@ export class AgentService {
    * the agent's and the pictures in it count as seen.
    */
   async #viewNote(running: Running): Promise<string> {
-    const result = await this.#o.dispatcher.call('canvas_view', {}, this.#caller(running, running.stop.signal), running.scope)
+    const result = await this.#o.dispatcher.call('canvas_view', {}, this.#caller(running, running.stop.signal), this.#scope(running))
     if (!result.isError) return result.text
     this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
     return ''
+  }
+
+  /** What `running` may do, by the mode its person has the agent in now, which they may change as it works. */
+  #scope({ scope, account }: Running): Scope {
+    const mode = modeNow(this.#o.mode(account))
+    return { ...scope, ...(mode && { mode }) }
   }
 
   async #call(name: string, args: unknown, turn: string, signal: AbortSignal): ReturnType<ToolHost['call']> {
@@ -657,7 +666,7 @@ export class AgentService {
       this.#stop(running)
       return { content: [{ type: 'text', text: 'The project was closed, so the turn stops.' }], isError: true }
     }
-    const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), running.scope)
+    const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), this.#scope(running))
     return {
       content: [
         { type: 'text', text: result.text },

@@ -5,7 +5,8 @@
  */
 import { builtinCommands, type Effect, type Risk, type Undo } from '@picreation/core'
 import { appCommands } from '../commands'
-import { catalogue, gate, risksOf, type AgentMode, type CatalogueEntry } from '../shared/catalogue'
+import type { AgentMode } from '../shared/agentMode'
+import { catalogue, gate, risksOf, type CatalogueEntry } from '../shared/catalogue'
 import { sizeText } from '../shared/size'
 
 /** What an action no person has does, as a plugin's tool. */

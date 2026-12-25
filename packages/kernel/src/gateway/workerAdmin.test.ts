@@ -52,6 +52,10 @@ it.each<[string, () => { project: string; ask: WorkerAsk }]>([
     'a member’s request to restart an engine',
     () => ({ project: 'a', ask: worker(admin.open('a', MEMBER, false).id, 'jobsRestartEngine') }),
   ],
+  [
+    'a request of an agent of the owner’s, which is no page of theirs',
+    () => ({ project: 'a', ask: worker(admin.open('a', { ...OWNER, agent: {} }, false).id, 'setGpuRate', [null]) }),
+  ],
   ['a request never forwarded', () => ({ project: 'a', ask: worker('made-up', 'setGpuRate', [null]) })],
   [
     'an owner’s request already answered',

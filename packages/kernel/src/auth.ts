@@ -18,6 +18,7 @@ import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
 import { tokenRequestSchema, type TokenRequest } from './shared/admin'
+import { modeSetSchema, type ModeSet } from './shared/agentMode'
 import { actorOf, ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
 import { AGENT_SCOPES, DEVICE_KINDS } from './shared/gateway'
@@ -119,8 +120,8 @@ export const originOf = (principal: Principal | undefined): RunOrigin => ({
  * The header a gateway in front of the kernel names the person a request is for in, as JSON
  * `{ device: { id, name, kind }, account: { id, name }, scopes, root, granted?, projectOwner?, serverOwner? }` in ASCII, any other character written as a `\u` escape: a
  * header carries bytes, which Node reads as Latin-1, so a name sent as UTF-8 would arrive garbled. An external agent
- * acting for a person with a token of theirs is `{ agent: { id, name }, account, scopes, root, limits?, expiresAt }`
- * instead. `serve` heeds it only when told to, and only from the launch token's holder, which the gateway calls as.
+ * acting for a person with a token of theirs is `{ agent: { id, name }, account, scopes, root, limits?, mode?, stoppedAt?,
+ * expiresAt }` instead. `serve` heeds it only when told to, and only from the launch token's holder, which the gateway calls as.
  */
 export const PRINCIPAL_HEADER = 'x-picreation-principal'
 /**
@@ -144,10 +145,11 @@ const personSchema = z.object({
 const agentSchema = z.object({
   agent: z.object({ id: z.string().min(1), name: z.string() }),
   account,
-  // An agent's token reads, changes and runs in its person's own project, and is never handed their things or the machine's.
   scopes: z.array(z.enum(AGENT_SCOPES)),
   root: folder,
   limits: tokenRequestSchema.shape.limits,
+  mode: modeSetSchema.optional(),
+  stoppedAt: z.number().optional(),
   expiresAt: z.number().nullable(),
 })
 const gatewaySchema = z.union([personSchema, agentSchema])
@@ -188,6 +190,8 @@ export function principalFor(header: string, caller: Principal, people: string):
       kind: 'agent',
       scopes: held(named.scopes),
       ...(named.limits ? { limits: named.limits } : {}),
+      ...(named.mode ? { mode: named.mode } : {}),
+      ...(named.stoppedAt === undefined ? {} : { stoppedAt: named.stoppedAt }),
       account: account.id,
       accountName: account.name,
       root,
@@ -362,6 +366,34 @@ export class Principals {
     for (const listener of this.#revoked) listener(id)
     await this.#save().catch((error: unknown) => {
       this.#stored.set(id, { ...token, expiresAt: Date.now() })
+      throw error
+    })
+  }
+
+  /** `AgentStandings.setMode`: everyone at a single-user kernel is its one person, whose agents all are. */
+  async setMode(_account: string, id: string, mode: ModeSet | null, keep: boolean): Promise<{ name: string; mode: ModeSet | null }> {
+    const token = this.#agent(id)
+    if (keep && mode) await this.#change(token, { mode })
+    return { name: token.name, mode }
+  }
+
+  /** `AgentStandings.setStopped`. */
+  async setStopped(_account: string, id: string, at: number | null): Promise<void> {
+    await this.#change(this.#agent(id), { stoppedAt: at ?? undefined })
+  }
+
+  #agent(id: string): Stored {
+    const token = this.#stored.get(id)
+    if (token?.kind !== 'agent') throw new KernelError('not-found', '没有这个 Agent')
+    return token
+  }
+
+  /** Has `token` hold `change`, and as before again when that cannot be saved. */
+  async #change(token: Stored, change: { mode?: ModeSet; stoppedAt?: number | undefined }): Promise<void> {
+    const { mode, stoppedAt } = token
+    Object.assign(token, change)
+    await this.#save().catch((error: unknown) => {
+      Object.assign(token, { mode, stoppedAt })
       throw error
     })
   }

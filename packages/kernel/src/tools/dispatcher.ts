@@ -19,7 +19,8 @@ import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
-import type { AgentMode } from '../shared/catalogue'
+import { agentKey } from '../agentModes'
+import { modeNow, type AgentMode } from '../shared/agentMode'
 import { readImage } from '../shared/image'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type ErrorCode } from '../shared/rpc'
@@ -49,7 +50,7 @@ export interface Scope {
   allowance?: Allowance
   /** Whether the caller's token holds `admin`, which a tool that reaches the owner's machine or app needs. */
   admin?: boolean
-  /** How far it goes without asking; 自动 when left out. */
+  /** How far it goes without asking where the project has no mode of its own for it; 自动 when left out. */
   mode?: AgentMode
 }
 
@@ -361,7 +362,8 @@ export class Dispatcher {
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
     record.tell()
-    const acts = (await (def.acts?.(args, ctx) ?? actsOf(def))).map((act) => judge(act, scope.mode ?? 'auto'))
+    const mode = modeNow(session.modes?.of(agentKey(caller))) ?? scope.mode ?? 'auto'
+    const acts = (await (def.acts?.(args, ctx) ?? actsOf(def))).map((act) => judge(act, mode))
     // Stopped or given up while that was found out: it has done nothing yet, and does nothing now.
     caller.signal.throwIfAborted()
     const asked = acts.filter(({ verdict }) => verdict !== 'do')

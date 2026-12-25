@@ -6,6 +6,7 @@
 import type { Json } from '@picreation/plugin-api'
 import type { KernelReport, ShellMessage } from './cli'
 import type { ProjectRole } from './shared/gateway'
+import type { ModeSet } from './shared/agentMode'
 import { KernelError, type ErrorCode } from './shared/rpc'
 import { told } from './told'
 import type { Person, PersonPatch } from './workspace'
@@ -19,6 +20,14 @@ export interface GatewayAsks {
   person: { ask: { account: string }; answer: Person }
   /** Sets the fields `patch` names on the person's latest state; answers the state after. */
   patch: { ask: { account: string; patch: PersonPatch }; answer: Person }
+  /** `AgentStandings`, of the person's agent tokens, which the gateway keeps. */
+  agentMode: {
+    ask: { account: string; agent: string; mode: ModeSet | null; keep: boolean }
+    answer: { name: string; mode: ModeSet | null }
+  }
+  agentStopped: { ask: { account: string; agent: string; at: number | null }; answer: null }
+  /** Tells the person's devices other than `device` that their agent `name` was set to 全部放行 on it. */
+  agentLetLoose: { ask: { account: string; device: { id: string; name: string }; name: string }; answer: null }
   /** Makes a new project of the person's; answers its address. */
   create: { ask: { account: string }; answer: { navigate: string } }
   /**

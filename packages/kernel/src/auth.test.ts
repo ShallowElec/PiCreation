@@ -242,3 +242,16 @@ it("names an agent a gateway names by its token, and what it does by its person'
   const agent = principalFor(header, caller, dir)
   expect([agent.name, namedAccount(agent), originOf(agent).accountName]).toEqual(['Claude Code', { id: 'a', name: 'Ann' }, 'Ann'])
 })
+
+it('keeps the mode an agent goes by and that it was stopped past a restart, and neither where it could not be saved', async () => {
+  const store = await principals()
+  const { principal } = await store.create({ ...request(null), kind: 'agent' })
+  await store.setMode('owner', principal.id, { is: 'review' }, true)
+  await store.setStopped('owner', principal.id, 5)
+  expect((await principals()).list()[0]).toMatchObject({ mode: { is: 'review' }, stoppedAt: 5 })
+  await rm(dir, { recursive: true })
+  await expect(store.setMode('owner', principal.id, { is: 'bypass' }, true)).rejects.toThrow()
+  await expect(store.setStopped('owner', principal.id, null)).rejects.toThrow()
+  expect(store.list()[0]).toMatchObject({ mode: { is: 'review' }, stoppedAt: 5 })
+  await mkdir(dir)
+})

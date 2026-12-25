@@ -110,11 +110,14 @@ it('stops asking about a join that lapsed while the computer slept once the stre
   expect(asked()).toEqual([])
 })
 
-it('says an agent token made on another device of the person’s, with 查看 leading to 外部 Agent', async () => {
+it.each([
+  ['a token made', 'agentTokenMade', '新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销'],
+  ['an agent set to 全部放行', 'agentLetLoose', '「Claude Code」已设为全部放行，来自「书房的电脑」；不是本人设置的请改回'],
+])('says %s on another device of the person’s, with 查看 leading to 外部 Agent', async (_, news, said) => {
   const { store } = await page()
-  stream.send('agentTokenMade', { name: 'Claude Code', device: '书房的电脑' })
+  stream.send(news, { name: 'Claude Code', device: '书房的电脑' })
   const [text, , action] = toasted.mock.lastCall ?? []
-  expect(text).toBe('新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销')
+  expect(text).toBe(said)
   action?.run()
   expect(store.state.place).toEqual({ ...placeAt('external-agents'), from: CANVAS })
 })

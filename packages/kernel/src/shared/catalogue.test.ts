@@ -6,7 +6,8 @@ import { fieldRisks, risks, risksBy } from './actions'
 import { ADMIN_CALLS } from './admin'
 import { CALLS } from './api'
 import { workerCalls } from './calls/worker'
-import { type AgentMode, catalogue, gate, risksOf } from './catalogue'
+import type { AgentMode } from './agentMode'
+import { catalogue, gate, risksOf } from './catalogue'
 
 const actions = catalogue({})
 const action = (id: string) => actions.find((a) => a.id === id)!

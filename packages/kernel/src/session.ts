@@ -21,6 +21,7 @@ import {
   type StepNews,
 } from '@picreation/core'
 import { callUnderWay, type Activity } from './activity'
+import type { AgentModes } from './agentModes'
 import { atMost, changesOf, joined, nameOf as nameIn } from './activityChanges'
 import type { ActivityChange, ActivityEntry, ActivityPage, ActivityView } from './shared/activity'
 import { aiLabel, APP } from './shared/aiLabel'
@@ -374,6 +375,8 @@ export class Session {
   readonly ledger: Ledger
   /** What agents and people did here; none in a session nobody looks back on, as a test's. */
   readonly activity: Activity | undefined
+  /** The modes agents go by in this project alone; their own everywhere else. */
+  readonly modes: AgentModes | undefined
   /** What the project does with FFmpeg for its film. */
   readonly films = new FilmJobs()
   /** How often the plugins changed (`pluginsChanged`). */
@@ -506,9 +509,11 @@ export class Session {
     accountNeeded = false,
     activity?: Activity,
     nameOf: (actor: Actor) => string | undefined = () => undefined,
+    modes?: AgentModes,
   ) {
     this.project = project
     this.activity = activity
+    this.modes = modes
     this.#nameOf = nameOf
     this.#depth = new DepthMaps(project)
     this.ledger = ledger

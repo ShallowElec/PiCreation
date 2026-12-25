@@ -82,6 +82,16 @@ export function followGateway(store: Store): void {
   onGateway('join', asked)
   onGateway('joinEnded', without)
   // Kept until closed: someone away from the screen for its ten seconds would never learn of a token they did not make.
+  onGateway('agentLetLoose', ({ name, device }) =>
+    keep(
+      toast(`「${name}」已设为全部放行，来自「${device}」；不是本人设置的请改回`, 10_000, {
+        label: '查看',
+        run: () => {
+          if (!stayed()) jump(store, placeAt('external-agents'))
+        },
+      }),
+    ),
+  )
   onGateway('agentTokenMade', ({ name, device }) =>
     keep(
       toast(`新令牌已创建：「${name}」，来自「${device}」；不是本人创建的请撤销`, 10_000, {

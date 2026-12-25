@@ -1,6 +1,7 @@
 /** Who may do what: the scopes a call or channel needs, the roles that bundle them, and who holds a token. */
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import type { ModeSet } from './agentMode'
 import type { DeviceKind } from './gateway'
 
 /**
@@ -45,6 +46,10 @@ export interface Principal {
   scopes: Scope[]
   /** For kind `agent` only: what it may spend, and whether it may ask the person questions. */
   limits?: { allowance?: Cost; elicit?: boolean }
+  /** For kind `agent` only: how far it goes by itself; 自动 while none is set. A project may have one of its own (`AgentModes`). */
+  mode?: ModeSet
+  /** For kind `agent` only: a person stopped it then, and has not let it go on. */
+  stoppedAt?: number
   /**
    * The folder a person on a server keeps their things in, the only one whose paths they may use (`jailed`); without
    * it, as for everyone on a single-user kernel, any path is theirs to use.

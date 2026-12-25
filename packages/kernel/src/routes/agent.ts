@@ -2,6 +2,8 @@ import type { AgentService } from '../agentService'
 import { accountOf, originOf, OWNER } from '../auth'
 import { ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
+import { agentKey, type AgentStandings } from '../agentModes'
+import { BUILTIN, MODE_NAMES, type ModeSet } from '../shared/agentMode'
 import type { Principal } from '../shared/auth'
 import type { agentCalls } from '../shared/calls/agent'
 import { KernelError, type Handlers } from '../shared/rpc'
@@ -15,16 +17,36 @@ function mayStop(account: string | undefined, principal: Principal | undefined):
 /** Each caller's logins are their own account's, as is the agent's state they are shown. */
 export function agentRoutes(
   agent: AgentService,
-  { ownActivity, live }: Pick<KernelParts, 'ownActivity' | 'live'>,
+  { ownActivity, live, current, persons }: Pick<KernelParts, 'ownActivity' | 'live' | 'current' | 'persons'>,
+  standings: AgentStandings,
+  /** Tells the person's other devices that their agent `name` was set to 全部放行. */
+  letLoose: (principal: Principal | undefined, name: string) => Promise<unknown> | undefined,
 ): Handlers<typeof agentCalls> {
   return {
     stopAgent(id, ctx) {
       mayStop(live.ownerOf(id), ctx.principal)
-      live.stop(id, originOf(ctx.principal))
+      return live.stop(id, originOf(ctx.principal))
     },
     resumeAgent(id, ctx) {
       mayStop(live.ownerOf(id), ctx.principal)
-      live.resume(id, originOf(ctx.principal))
+      return live.resume(id, originOf(ctx.principal))
+    },
+    async setAgentMode({ agent, mode, here, forMs }, { principal }) {
+      const account = accountOf(principal)
+      const own = agent === BUILTIN
+      const wanted: ModeSet | null = mode && { is: mode, ...(forMs === undefined ? {} : { until: Date.now() + forMs }) }
+      const held = own ? { name: '内置 Agent', mode: wanted } : await standings.setMode(account, agent, wanted, !here)
+      if (here) {
+        const { modes } = current()
+        if (!modes) throw new KernelError('unavailable', '没有打开的项目')
+        await modes.set(agentKey({ actor: own ? 'agent:' : `external:${agent}`, account }), held.mode)
+      } else if (own && wanted) await persons.patch(account, { preferences: { agentMode: wanted } })
+      await ownActivity.record(
+        principal,
+        [{ field: `agentMode.${agent}`, title: held.name, after: { value: held.mode ? MODE_NAMES[held.mode.is] : '跟随 Agent' } }],
+        `切换「${held.name}」的模式`,
+      )
+      if (held.mode?.is === 'bypass') await letLoose(principal, held.name)
     },
     async agentLogin(provider, type, ctx) {
       const title = await agent.login(provider, type, ctx)

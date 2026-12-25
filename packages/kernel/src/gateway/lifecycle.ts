@@ -13,7 +13,9 @@ import { mkdir, realpath, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { GatewayAnswer, GatewayAsk, GatewayAsks, TurnAsk, WorkerAsk } from '../gatewayLink'
 import { jailedTo } from '../jail'
+import type { AgentTokens } from './agentTokens'
 import { KeptRuns } from '../keptRuns'
+import { moveProjectFiles } from '../projectFiles'
 import { lockProject } from '../lock'
 import { folderThere, Project, refuseFolderGone, refuseMissing } from '../project'
 import { Offers } from '../sites/registry'
@@ -37,6 +39,9 @@ export interface LifecycleOptions {
   projects: ProjectIndex
   people: People
   kernels: Kernels
+  agentTokens: Pick<AgentTokens, 'setMode' | 'setStopped'>
+  /** Tells the devices of `account` other than `device` that their agent `name` was set to 全部放行 on it. */
+  letLoose(account: string, device: { id: string; name: string }, name: string): void
   log(line: string): void
 }
 
@@ -88,6 +93,25 @@ export class Lifecycle {
         return this.#o.people.get(account)
       case 'patch':
         return this.#patch(account, ask.patch)
+      case 'agentMode':
+        return this.#o.agentTokens.setMode(account, ask.agent, ask.mode, ask.keep)
+      case 'agentStopped': {
+        const { agent, at } = ask
+        const name = await this.#o.agentTokens.setStopped(account, agent, at)
+        // It may be at work in another project of theirs too.
+        this.#o.kernels.tell({
+          type: 'agentStopped',
+          account,
+          accountName: this.#o.accounts.get(account)?.name ?? account,
+          agent,
+          name,
+          at,
+        })
+        return null
+      }
+      case 'agentLetLoose':
+        this.#o.letLoose(account, ask.device, ask.name)
+        return null
       case 'create':
         return this.#navigation(await this.create(account))
       case 'open':
@@ -321,6 +345,7 @@ export class Lifecycle {
     await shares.load()
     await shares.move(from, to)
     await KeptRuns.move(data, from, to)
+    await moveProjectFiles(data, from, to)
   }
 
   /** Has `account`'s recent projects, and the one they opened last, lead to `to`, where the project in `from` went. */

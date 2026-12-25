@@ -43,6 +43,8 @@ export interface AgentPerson {
   scopes: Scope[]
   root: string
   limits?: Principal['limits']
+  mode?: Principal['mode']
+  stoppedAt?: Principal['stoppedAt']
   /** When the token stops working, which ends its streams at the kernel too. */
   expiresAt: number | null
 }

@@ -13,6 +13,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { AgentStandings } from './agentModes'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, Principals, refusal } from './auth'
@@ -35,6 +36,7 @@ import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { KeptRuns } from './keptRuns'
+import { dropProjectFiles, moveProjectFiles } from './projectFiles'
 import { KeptSources } from './keptSources'
 import { OwnActivity } from './ownActivity'
 import { Live } from './live'
@@ -1252,6 +1254,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const plans = new Plans()
   const live = new Live({
     open: () => session,
+    keepStopped: (account, id, at) => standings.setStopped(account, id, at),
     emit: () => emit('agents', live.list()),
     downloads: {
       underWay: (id) => queue.list().some((d) => d.id === id && ['queued', 'running', 'paused'].includes(d.state)),
@@ -1289,6 +1292,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plans,
     asks,
     preferences: (account) => preferences(account).agent,
+    mode: (account) => preferences(account).agentMode,
     systemPrompt: SYSTEM_PROMPT,
     emit: (state) => emit('agent', state),
     newId: randomUUID,
@@ -1323,6 +1327,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
+  const standings: AgentStandings = gateway
+    ? {
+        setMode: (account, agent, mode, keep) => gateway.ask('agentMode', { account, agent, mode, keep }),
+        setStopped: async (account, agent, at) => void (await gateway.ask('agentStopped', { account, agent, at })),
+      }
+    : principals
   principals.onRevoke((id) => {
     mcp.revoke(id)
     live.gone(`external:${id}`)
@@ -1376,10 +1386,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async moved(from, to) {
       if (to === null) {
         await KeptRuns.drop(dataDir, from)
+        await dropProjectFiles(dataDir, from)
         return shares.drop(from)
       }
       // The runs first, as they are only renamed, which a full disk still takes.
       await KeptRuns.move(dataDir, from, to)
+      await moveProjectFiles(dataDir, from, to)
       await shares.move(from, to)
       if (hasMaterials) await materials.results.move(from, to)
     },
@@ -1649,7 +1661,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway && !options.worker)
   const handlers = {
-    ...agentRoutes(agent, parts),
+    ...agentRoutes(agent, parts, standings, (principal, name) => {
+      const { account, device } = principal ?? {}
+      // Whoever has the server's other devices at hand is told; a computer of one person has none.
+      if (gateway && account !== undefined && device)
+        return gateway.ask('agentLetLoose', { account, device: { id: device.id, name: device.name }, name })
+    }),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
@@ -1977,6 +1994,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       asks.cancel((ask) => ask.account === account)
       session?.cancelAccount(account)
     }
+    if (message.type === 'agentStopped') {
+      const { account, accountName, agent, name, at } = message
+      live.heardStopped({ actor: `external:${agent}`, name, account, accountName }, at)
+    }
     if (message.type !== 'rename') return
     const renamed = (async () => {
       const s = current()
@@ -2023,6 +2044,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       logs.add('kernel', 'warn', `could not remove ${path}: ${String(error)}`),
     )
   await principals.load()
+  for (const { id, name, stoppedAt } of principals.list())
+    if (stoppedAt !== undefined) live.heardStopped({ actor: `external:${id}`, name }, stoppedAt)
   await prefs.load()
   await shares.load()
   if (!gateway && !options.worker) await projects.recoverRelocations()

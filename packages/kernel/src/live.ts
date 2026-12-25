@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Actor, Place } from '@picreation/core'
 import { nameOf } from './activityChanges'
 import { callUnderWay, type CallRecord } from './activity'
+import { OWNER } from './auth'
 import type { PaidRequest } from './keptRuns'
 import type { RunOrigin } from './runs'
 import type { Session } from './session'
@@ -35,6 +36,8 @@ export interface LiveCaller {
   turn?: string
   account?: string
   accountName?: string
+  /** Its token says it is stopped, since then. */
+  stoppedAt?: number
 }
 
 /** A run a stop called off, by its number in the queue (`RunQueue.latest`), as it goes on ending after the stop. */
@@ -131,6 +134,11 @@ function rank({ waiting, stopped, step, runs, silent }: AgentAtWork): number {
   return silent === undefined ? 2 : 3
 }
 
+/** What a stop comes to that found nothing under way. */
+const NOTHING: AgentStopped = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }
+
+/** The id of the token an external agent acts with. */
+const tokenOf = (actor: Actor) => actor.replace(/^external:/, '')
 const isBuiltin = (actor: Actor) => actor.startsWith('agent:')
 
 /** What tells the agent at work from others (`AgentAtWork.id`): a turn of the built-in one is an agent of its own. */
@@ -152,6 +160,9 @@ export class Live {
   readonly #works = new Map<string, Work>()
   /** The external agents a person stopped, by who each is: in whatever project is open, until they let it go on. */
   readonly #stops = new Map<string, Stop>()
+  /** When the last stop of each agent began that was taken back: a call sent before that may still say it is stopped. */
+  readonly #lifted = new Map<Actor, number>()
+  readonly #keep: (account: string, id: string, at: number | null) => Promise<void>
   /** The stops in the project open now, those let go on too: what a platform says late still changes what they came to. */
   readonly #counted = new Map<Stop, Session>()
   /** The files each agent alone had downloaded, by their ids: in whatever project is open, as they are the machine's. */
@@ -161,7 +172,14 @@ export class Live {
   #again = false
   #waking: NodeJS.Timeout | undefined
 
-  constructor(options: { open(): Session | null; emit(): void; downloads: LiveDownloads }) {
+  constructor(options: {
+    open(): Session | null
+    emit(): void
+    downloads: LiveDownloads
+    /** Keeps that the external agent of token `id` was stopped at `at`, or let go on with null, past a restart. */
+    keepStopped(account: string, id: string, at: number | null): Promise<void>
+  }) {
+    this.#keep = options.keepStopped
     this.#downloads = options.downloads
     this.#open = options.open
     this.#emit = options.emit
@@ -183,6 +201,8 @@ export class Live {
 
   /** What aborts when a person stops `caller`; heard from before its call is recorded. */
   signal(caller: LiveCaller, session: Session): AbortSignal {
+    const { actor, stoppedAt } = caller
+    if (stoppedAt !== undefined && stoppedAt > (this.#lifted.get(actor) ?? 0)) this.heardStopped(caller, stoppedAt)
     return this.#workOf(caller, session).halt.signal
   }
 
@@ -242,21 +262,46 @@ export class Live {
 
   /**
    * Stops agent `id` for the person `by`: what it does is aborted, its runs that are not over are called off, and what it
-   * calls next is refused.
+   * calls next is refused, after a restart too once this is over: it stays stopped here should that not be saved.
    */
-  stop(id: string, by: RunOrigin): void {
+  async stop(id: string, by: RunOrigin): Promise<void> {
     const work = this.#mine(id)
     // From another page, or by a second press: what the first came to stays told.
     if (work.stop) return
-    const { session, caller } = work
+    const { actor, account = OWNER } = work.caller
+    const at = Date.now()
+    this.#halt(work, by, at)
+    if (!isBuiltin(actor)) await this.#keep(account, tokenOf(actor), at)
+  }
+
+  /**
+   * The external agent `caller` was stopped at `at`, or let go on with null, elsewhere or before a restart: so it is here,
+   * and what it is still doing here ends.
+   */
+  heardStopped(caller: LiveCaller, at: number | null): void {
+    const { actor, account = OWNER } = caller
+    const stop = this.#stops.get(actor)
+    if (at === null) {
+      if (stop) this.#lift(actor, stop)
+      return
+    }
+    if (stop) return
+    const work = this.#works.get(actor)
+    if (work && work.session === this.#open()) return this.#halt(work, { actor: `user:${account}`, account }, at)
+    this.#stops.set(actor, { at, caller, runs: [], downloads: 0, files: new Set(), made: 0, counts: { ...NOTHING }, entry: '' })
+    this.#tell()
+  }
+
+  #halt(work: Work, by: RunOrigin, at: number): void {
+    const { id, session, caller } = work
     const stop: Stop = {
-      at: Date.now(),
+      at,
       caller,
       runs: [],
       downloads: 0,
       files: new Set(),
       made: session.generated(id) - work.before,
-      counts: { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 },
+      counts: { ...NOTHING },
       entry: '',
     }
     work.stop = stop
@@ -306,13 +351,30 @@ export class Live {
   }
 
   /** Lets agent `id` go on that was stopped, whichever project it was stopped in, as the person `by` says. */
-  resume(id: string, by: RunOrigin): void {
-    const stop = this.#stops.get(id as Actor)
+  async resume(id: string, by: RunOrigin): Promise<void> {
+    const actor = id as Actor
+    const stop = this.#stops.get(actor)
     if (!stop) throw new KernelError('not-found', '这个 Agent 没有被停止')
-    this.#stops.delete(id as Actor)
+    this.#lift(actor, stop)
+    try {
+      await this.#keep(stop.caller.account ?? OWNER, tokenOf(actor), null)
+    } catch (error) {
+      // It would be stopped again after a restart, so it is still.
+      this.#lifted.delete(actor)
+      this.#stops.set(actor, stop)
+      const work = this.#works.get(actor)
+      if (work) work.stop = stop
+      this.#tell()
+      throw error
+    }
     const session = this.#open()
     if (session) this.#record(by, session, '继续', stop.caller)
-    const work = this.#works.get(id)
+  }
+
+  #lift(actor: Actor, stop: Stop): void {
+    this.#stops.delete(actor)
+    this.#lifted.set(actor, stop.at)
+    const work = this.#works.get(actor)
     if (work) {
       delete work.stop
       work.last = Date.now()

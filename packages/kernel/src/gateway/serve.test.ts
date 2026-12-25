@@ -2511,6 +2511,35 @@ describe("a person's agent tokens", () => {
     expect(answer.status).toBe(status)
   })
 
+  it('gives an agent what its person may do and no more, and refuses a member a token of the server’s', async () => {
+    const { url, cookie } = await withDesktop()
+    const answers = [
+      ['view', 'edit', 'run', 'own'],
+      ['view', 'admin'],
+    ].map((scopes) =>
+      fetch(new URL('/gateway/rpc/agentTokens.create', url), {
+        method: 'POST',
+        headers: { cookie, origin: new URL(url).origin },
+        body: JSON.stringify([{ name: 'Codex', kind: 'agent', scopes, ttlMs: DAY, limits: ALLOWANCE }]),
+      }),
+    )
+    expect((await Promise.all(answers)).map((answer) => answer.status)).toEqual([200, 403])
+  })
+
+  it('passes on the mode and the stop a kernel had an agent given, and tells the person’s other devices of 全部放行', async () => {
+    const { url, cookie, desktop, own, memberId } = await withDesktop()
+    const { token, info } = await agentOf(url, desktop)
+    const other = await gatewayEvents(url, '', { authorization: `Bearer ${desktop}` })
+    await opened(url, own, cookie)
+    const ofAgent = { account: memberId, agent: info.id }
+    await ask(url, own, cookie, { op: 'agentMode', ...ofAgent, mode: { is: 'bypass' }, keep: true })
+    await ask(url, own, cookie, { op: 'agentStopped', ...ofAgent, at: 5 })
+    await ask(url, own, cookie, { op: 'agentLetLoose', account: memberId, device: { id: 'd', name: '书房的电脑' }, name: 'Claude Code' })
+    const heard = (await (await mcp(url, own, { authorization: `Bearer ${token}` })).json()) as { headers: Record<string, string> }
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ mode: { is: 'bypass' }, stoppedAt: 5 })
+    expect(await other.next('agentLetLoose')).toEqual({ name: 'Claude Code', device: '书房的电脑' })
+  })
+
   it("tells the person's other devices of a token made on a page, and not the device that made it", async () => {
     const { url, cookie, desktop } = await withDesktop()
     const [made, other] = await Promise.all([gatewayEvents(url, cookie), gatewayEvents(url, '', { authorization: `Bearer ${desktop}` })])

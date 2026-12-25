@@ -19,7 +19,8 @@ import { LOCAL_LANE, type RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import { shownSaid } from '../said'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { catalogue, type AgentMode, type CatalogueEntry } from '../shared/catalogue'
+import type { AgentMode } from '../shared/agentMode'
+import { catalogue, type CatalogueEntry } from '../shared/catalogue'
 import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
@@ -204,6 +205,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const live = new Live({
     open: () => session,
     emit: () => undefined,
+    keepStopped: async () => undefined,
     downloads: { underWay: () => false, filesOf: (id) => [id], cancel: () => undefined },
   })
   const dispatcher = new Dispatcher({
@@ -327,13 +329,13 @@ describe('Dispatcher', () => {
     const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
     const call = (name: string) => dispatcher.call(name, {}, codex, { audience: 'mcp', tier: 'run' })
     const waiting = call('wait')
-    live.stop('external:codex', { actor: 'user' })
+    void live.stop('external:codex', { actor: 'user' })
     expect(await waiting).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
     ran.length = 0
     expect(await call('look')).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
     expect(ran).toEqual([])
     expect(session.activity!.list(1).entries[0]).toMatchObject({ outcome: 'refused', reason: '用户停止了这个 Agent' })
-    live.resume('external:codex', { actor: 'user' })
+    void live.resume('external:codex', { actor: 'user' })
     expect(await call('look')).not.toHaveProperty('isError')
   })
 

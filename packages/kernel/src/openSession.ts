@@ -6,6 +6,8 @@ import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
 import { onceAMinute } from './faults'
 import { gpuRunner } from './gpu/fixes'
+import { projectFile } from './projectFiles'
+import { AgentModes } from './agentModes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
@@ -42,6 +44,8 @@ export async function openSession(
   await readFile(keptFile).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error
   })
+  const modesFile = projectFile(dataDir, 'agents', dir)
+  await mkdir(dirname(modesFile), { recursive: true })
   // Opened, as one whose last line is cut has to be written to. What it warns of is said at the start.
   await Ledger.open(join(dir, LEDGER), () => undefined)
   return {
@@ -51,7 +55,8 @@ export async function openSession(
       const warn = (message: string) => logs.add('kernel', 'warn', message)
       // Unlike the ledger it opens whatever its file is like, so it is not tried before.
       const activity = await Activity.open(join(dir, ACTIVITY), { cut: logs.shown, warn })
-      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity)
+      const modes = await AgentModes.open(modesFile, warn)
+      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity, modes)
     },
   }
 }
@@ -86,7 +91,7 @@ async function keptRuns(
   return kept
 }
 
-function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger, activity: Activity): Session {
+function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger, activity: Activity, modes: AgentModes): Session {
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
@@ -209,6 +214,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     parts.accountNeeded,
     activity,
     (actor) => parts.personAt(actor)?.name,
+    modes,
   )
   activity.listen((entry) => emit('activity', entry ? { entry: session.viewOf(entry, OWNER) } : { unsaved: activity.unsaved }))
   session.films.listen((job) => emit('filmJob', job))

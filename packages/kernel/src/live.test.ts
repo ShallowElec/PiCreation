@@ -43,6 +43,7 @@ function project() {
     paidRequests: () => paid,
   } as unknown as Session
   let told = 0
+  const kept = vi.fn<(account: string, id: string, at: number | null) => Promise<void>>(async () => undefined)
   const downloads = new Set<string>()
   /** The files of one download, for a model of several. */
   const folder: string[] = []
@@ -50,6 +51,7 @@ function project() {
   const live = new Live({
     open: () => open,
     emit: () => (told += 1),
+    keepStopped: (account, id, at) => kept(account, id, at),
     downloads: {
       underWay: (id) => downloads.has(id),
       filesOf: (id) => (folder.includes(id) ? folder : [id]),
@@ -70,7 +72,24 @@ function project() {
     callUnderWay.run(record, () => live.downloadAsked(id, queued))
     over()
   }
-  return { made, ledger, activity, elsewhere, downloads, folder, fetch, slow, live, session, runs, paid, cancelled, call, told: () => told }
+  return {
+    kept,
+    made,
+    ledger,
+    activity,
+    elsewhere,
+    downloads,
+    folder,
+    fetch,
+    slow,
+    live,
+    session,
+    runs,
+    paid,
+    cancelled,
+    call,
+    told: () => told,
+  }
 }
 
 beforeEach(() => void vi.useFakeTimers())
@@ -167,21 +186,21 @@ it('calls off only the runs of the agent stopped, and refuses its calls until a 
   runs.push({ node: 'a', state: 'running', origin: codex }, { node: 'b', state: 'queued', origin: { actor: 'user' } })
   const signal = live.signal(codex, session)
   call('1', '开始生成')
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   expect(cancelled).toEqual(['a'])
   expect(signal.aborted).toBe(true)
   expect(live.refuses(codex, 'move')).toBe(true)
   vi.advanceTimersByTime(2 * OVER_MS)
   expect(live.refuses(codex, 'move')).toBe(true)
   live.signal(codex, session)
-  live.resume('external:codex', person)
+  void live.resume('external:codex', person)
   expect(live.refuses(codex, 'move')).toBe(false)
 })
 
 it('refuses a stopped agent a new task as well, and says that it wants one', () => {
   const { live, call } = project()
   call('1', '移动').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   expect(live.list()[0]?.stopped).not.toHaveProperty('wants')
   expect(live.refuses(codex, 'start_task')).toBe(true)
   expect(live.list()[0]?.stopped).toMatchObject({ wants: true })
@@ -191,7 +210,7 @@ it('keeps a stopped agent listed however long, and in the next project with what
   const { live, call, runs, elsewhere, session } = project()
   runs.push({ node: 'a', state: 'running', origin: codex })
   call('1', '开始生成').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   const counts = live.list()[0]?.stopped
   expect(counts).toMatchObject({ cancelled: 1 })
   vi.advanceTimersByTime(2 * OVER_MS)
@@ -199,14 +218,14 @@ it('keeps a stopped agent listed however long, and in the next project with what
   const next = elsewhere()
   expect(next).not.toBe(session)
   expect(live.list()).toMatchObject([{ name: 'Codex', stopped: counts }])
-  live.resume('external:codex', person)
+  void live.resume('external:codex', person)
   expect(live.refuses(codex, 'move')).toBe(false)
 })
 
 it('tells the pages when a stopped agent calls', () => {
   const { live, call, told } = project()
   call('1', '移动').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   vi.advanceTimersByTime(2 * TELL_MS)
   const before = told()
   live.refuses(codex, 'move')
@@ -216,7 +235,7 @@ it('tells the pages when a stopped agent calls', () => {
 it('forgets a stopped agent whose token is revoked', () => {
   const { live, call } = project()
   call('1', '移动').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   live.gone('external:codex')
   expect(live.list()).toEqual([])
 })
@@ -226,7 +245,7 @@ it('counts a run by its own request, not one a run before it left open, and as s
   runs.push({ node: 'a', state: 'running', origin: codex }, { node: 'b', state: 'running', origin: codex })
   paid.push({ id: 'old', node: 'a', status: 'lost' }, { id: 'r', node: 'b', status: 'sent' })
   call('1', '开始生成').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   paid[1]!.status = 'stopped'
   expect(live.list()[0]?.stopped).toMatchObject({ cancelled: 1, submitted: 1 })
   paid.length = 0
@@ -240,7 +259,7 @@ it('calls off the downloads the agent stopped had started, no one else’s, and 
   fetch('mine')
   vi.advanceTimersByTime(OVER_MS)
   expect(live.list()[0]).toMatchObject({ step: { title: '正在下载模型', at: 'models' } })
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   expect([...downloads]).toEqual(['theirs'])
   expect(live.list()[0]?.stopped).toMatchObject({ downloads: 1 })
 })
@@ -253,7 +272,7 @@ it.each<[string, (p: ReturnType<typeof project>) => void]>([
   const p = project()
   p.fetch('mine')
   since(p)
-  p.live.stop('external:codex', person)
+  void p.live.stop('external:codex', person)
   expect([...p.downloads]).toEqual(['mine'])
   expect(p.live.list().find((a) => a.actor === 'external:codex')?.stopped).toMatchObject({ downloads: 0 })
 })
@@ -263,7 +282,7 @@ it('calls off the files of one model as one download, asked for twice by the age
   folder.push('one', 'two')
   for (const id of folder) fetch(id)
   fetch('one', codex, false)
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   expect(live.list()[0]?.stopped).toMatchObject({ downloads: 1 })
 })
 
@@ -272,7 +291,7 @@ it('goes on listing an agent whose download lasts once another project is open, 
   fetch('mine')
   elsewhere()
   expect(live.list()).toMatchObject([{ name: 'Codex', step: { title: '正在下载模型' } }])
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   expect(downloads.size).toBe(0)
   expect(live.list()[0]?.stopped).toMatchObject({ downloads: 1 })
 })
@@ -283,7 +302,7 @@ it('counts a run once that is still ending as the call that waited for it ends',
   runs.push({ node: 'a', state: 'running', origin: codex })
   paid.push({ id: 'r', node: 'a', status: 'cancelling' })
   const { over } = call('1', '等待生成')
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   over()
   expect(live.list()[0]?.stopped).toMatchObject({ cancelled: 0, submitted: 0, charged: 0, unsure: 1 })
 })
@@ -293,7 +312,7 @@ it('no longer counts a run as submitted once its platform says that it failed, w
   runs.push({ node: 'a', state: 'running', origin: codex })
   paid.push({ id: 'r', node: 'a', status: 'cancelling' })
   call('1', '开始生成').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   paid[0]!.status = 'stopped'
   expect(live.list()[0]?.stopped).toMatchObject({ cancelled: 0, submitted: 1 })
   paid[0]!.status = 'failed'
@@ -303,7 +322,7 @@ it('no longer counts a run as submitted once its platform says that it failed, w
 it('calls off what a call still started while it was being stopped', () => {
   const { live, call, runs, cancelled } = project()
   const { over } = call('1', '开始生成')
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   runs.push({ node: 'a', state: 'queued', origin: codex })
   over()
   expect(cancelled).toEqual(['a'])
@@ -315,7 +334,7 @@ it('tells what was stopped anew as its platform answers', () => {
   runs.push({ node: 'a', state: 'running', origin: codex })
   paid.push({ id: 'r', node: 'a', status: 'cancelling' })
   call('1', '开始生成').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   expect(live.list()[0]?.stopped).toEqual({ cancelled: 0, submitted: 0, charged: 0, unsure: 1, downloads: 0, kept: 0 })
   paid.length = 0
   expect(live.list()[0]?.stopped).toEqual({ cancelled: 1, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 })
@@ -327,7 +346,7 @@ it('counts a picture that came in after the stop as kept, and of the charged run
   runs.push({ node: 'a', state: 'running', origin }, { node: 'b', state: 'running', origin })
   paid.push({ id: 'r', node: 'a', status: 'cancelling' }, { id: 's', node: 'b', status: 'cancelling' })
   call('1', '开始生成').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   for (const request of paid) request.status = 'stopped'
   expect(live.list()[0]?.stopped).toMatchObject({ submitted: 2, kept: 0 })
   for (const request of paid) Object.assign(request, { status: 'completed', charged: true })
@@ -340,26 +359,26 @@ it('counts nothing that is made or charged on the same card for someone else, or
   const { live, call, runs, ledger, made, activity } = project()
   runs.push({ node: 'a', state: 'queued', origin: { ...codex, call: '1' } })
   call('1', '开始生成').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   const charge = (actor: string, by: string) =>
     ledger.push({ at: Date.now(), actor, call: by, targets: ['a'], cost: [{ amount: 0.2, currency: 'USD' }] })
   charge('user:lin', 'press')
-  live.resume('external:codex', person)
+  void live.resume('external:codex', person)
   charge('external:codex', '2')
   made.set('2 a', 1).set('external:codex', 1)
   live.list()
   expect([...activity.values()][0]).toMatchObject({ stopped: { cancelled: 1, charged: 0, kept: 0 } })
 })
 
-it('has the activity say who stopped an agent and let it go on, with what the stop came to as that changes', () => {
+it('has the activity say who stopped an agent and let it go on, with what the stop came to as that changes', async () => {
   const { live, call, runs, paid, activity } = project()
   runs.push({ node: 'a', state: 'running', origin: codex })
   paid.push({ id: 'r', node: 'a', status: 'cancelling' })
   call('1', '开始生成').over()
-  live.stop('external:codex', person)
+  void live.stop('external:codex', person)
   const by = { kind: 'agent', actor: 'user:lin', account: 'lin', name: '小林', outcome: 'done' }
   expect([...activity.values()]).toMatchObject([{ ...by, title: '停止「Codex」', stopped: { cancelled: 0, unsure: 1 } }])
-  live.resume('external:codex', person)
+  await live.resume('external:codex', person)
   paid.length = 0
   live.list()
   expect([...activity.values()]).toMatchObject([
@@ -389,4 +408,49 @@ it.each([
     ...none,
     [kind]: 1,
   })
+})
+
+it('has a stop saved, and an agent that was stopped before a restart refused until it is let go on', async () => {
+  const { live, call, kept } = project()
+  call('1', '移动').over()
+  await live.stop('external:codex', person)
+  expect(kept.mock.lastCall).toEqual(['owner', 'codex', expect.any(Number)])
+  const next = project()
+  next.live.heardStopped(codex, kept.mock.lastCall![2])
+  expect(next.live.list()).toMatchObject([{ name: 'Codex', stopped: { cancelled: 0 } }])
+  expect(next.live.refuses(codex, 'move')).toBe(true)
+  await next.live.resume('external:codex', person)
+  expect(next.kept.mock.lastCall).toEqual(['owner', 'codex', null])
+  expect(next.live.refuses(codex, 'move')).toBe(false)
+})
+
+it('keeps an agent stopped that cannot be saved as let go on, and says why', async () => {
+  const { live, call, kept } = project()
+  call('1', '移动').over()
+  await live.stop('external:codex', person)
+  kept.mockRejectedValueOnce(new Error('磁盘已满'))
+  await expect(live.resume('external:codex', person)).rejects.toThrow('磁盘已满')
+  expect(live.refuses(codex, 'move')).toBe(true)
+  expect(live.list()[0]).toHaveProperty('stopped')
+})
+
+it('refuses the first call of an agent whose token says it is stopped, and not one sent before it was let go on', async () => {
+  const { live, session } = project()
+  const late = { ...codex, stoppedAt: 5 }
+  live.signal(late, session)
+  expect(live.refuses(late, 'move')).toBe(true)
+  await live.resume('external:codex', person)
+  live.signal(late, session)
+  expect(live.refuses(late, 'move')).toBe(false)
+})
+
+it('ends what an agent does here when it is stopped in another project of its person', () => {
+  const { live, call, runs, cancelled, session } = project()
+  runs.push({ node: 'a', state: 'running', origin: codex })
+  const signal = live.signal(codex, session)
+  call('1', '开始生成')
+  live.heardStopped(codex, 5)
+  expect([signal.aborted, cancelled]).toEqual([true, ['a']])
+  live.heardStopped(codex, null)
+  expect(live.refuses(codex, 'move')).toBe(false)
 })

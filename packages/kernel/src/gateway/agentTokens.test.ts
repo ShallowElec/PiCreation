@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TokenRequest } from '../shared/admin'
+import type { ModeSet } from '../shared/agentMode'
 import { AGENT_TOKEN_LIMIT, AgentTokens } from './agentTokens'
 
 let dir = ''
@@ -20,7 +21,7 @@ const request = (ttlMs: number | null = null): TokenRequest => ({ name: 'Claude 
 
 describe('agent tokens', () => {
   it('keeps only the hash of a token, which a token loaded again still opens', async () => {
-    const { info, token } = await tokens.add('a', request())
+    const { info, token } = await tokens.add('a', request(), false)
     const kept = await readFile(join(dir, 'agent-tokens.json'), 'utf8')
     expect(kept).not.toContain(/^pa_[0-9a-f]{16}_(.+)$/.exec(token)![1])
     const loaded = new AgentTokens(join(dir, 'agent-tokens.json'), () => undefined)
@@ -35,21 +36,60 @@ describe('agent tokens', () => {
     ['expired', () => vi.setSystemTime(Date.now() + 60_000)],
   ])('refuses a token once it is %s', async (_, end) => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    const { info, token } = await tokens.add('a', request(60_000))
+    const { info, token } = await tokens.add('a', request(60_000), false)
     await end(info.id)
     expect(tokens.verify(token)).toBeNull()
   })
 
   it('has written down when a token was last used once it is closed', async () => {
-    const { token } = await tokens.add('a', request())
+    const { token } = await tokens.add('a', request(), false)
     tokens.verify(token)
     await tokens.close()
     expect(await readFile(join(dir, 'agent-tokens.json'), 'utf8')).toContain('lastSeen')
   })
 
   it('refuses a token beyond the limit of an account, and not of another', async () => {
-    for (let i = 0; i < AGENT_TOKEN_LIMIT; i++) await tokens.add('a', request())
-    await expect(tokens.add('a', request())).rejects.toThrow('访问令牌已达 10 个：先撤销一个')
-    await expect(tokens.add('b', request())).resolves.toBeDefined()
+    for (let i = 0; i < AGENT_TOKEN_LIMIT; i++) await tokens.add('a', request(), false)
+    await expect(tokens.add('a', request(), false)).rejects.toThrow('访问令牌已达 10 个：先撤销一个')
+    await expect(tokens.add('b', request(), false)).resolves.toBeDefined()
+  })
+
+  const DAY = 24 * 60 * 60 * 1000
+  it.each<[string, { ttlMs: number | null; onPage: boolean }, ModeSet, ModeSet | null]>([
+    ['made on a page, for no set time', { ttlMs: 30 * DAY, onPage: true }, { is: 'bypass' }, null],
+    [
+      'made on a page, for longer than it lasts',
+      { ttlMs: DAY, onPage: true },
+      { is: 'bypass', until: 2 * DAY },
+      { is: 'bypass', until: DAY },
+    ],
+    ['made on a page, for less', { ttlMs: DAY, onPage: true }, { is: 'bypass', until: 9 }, { is: 'bypass', until: 9 }],
+    ['made by the desktop app', { ttlMs: DAY, onPage: false }, { is: 'bypass' }, { is: 'bypass' }],
+  ])('lets a token go by 全部放行, %s, only as it may', async (_, { ttlMs, onPage }, asked, given) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+    const { info } = await tokens.add('a', request(ttlMs), onPage)
+    const said = await tokens.setMode('a', info.id, asked, true).then(
+      ({ mode }) => mode,
+      () => null,
+    )
+    expect(said).toEqual(given)
+    const loaded = new AgentTokens(join(dir, 'agent-tokens.json'), () => undefined)
+    await loaded.load()
+    expect(loaded.get(info.id)?.mode).toEqual(given ?? undefined)
+  })
+
+  it('counts a token kept from before pages were noted as made on one when it lasts as those do', async () => {
+    const { info } = await tokens.add('a', request(DAY), false)
+    const file = join(dir, 'agent-tokens.json')
+    await writeFile(file, (await readFile(file, 'utf8')).replace(/"onPage": false,?/, ''))
+    const old = new AgentTokens(file, () => undefined)
+    await old.load()
+    await expect(old.setMode('a', info.id, { is: 'bypass' }, true)).rejects.toThrow('只能限时全部放行')
+  })
+
+  it("changes no mode and stops no agent of another's", async () => {
+    const { info } = await tokens.add('a', request(), false)
+    await expect(tokens.setMode('b', info.id, { is: 'bypass' }, true)).rejects.toThrow('没有这个令牌')
+    await expect(tokens.setStopped('b', info.id, 1)).rejects.toThrow('没有这个令牌')
   })
 })

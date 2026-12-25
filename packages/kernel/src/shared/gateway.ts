@@ -152,8 +152,8 @@ export const SHELL_HEADER = 'x-picreation-shell'
  */
 export const PAGE_TOKEN_DAYS = 30
 
-/** What an agent token on a server may hold: it reads, changes and runs in its person's own projects, and no more. */
-export const AGENT_SCOPES = ['view', 'edit', 'run'] as const satisfies readonly Scope[]
+/** What an agent token on a server may hold: all its person may (`agentScopes`), in their own projects. */
+export const AGENT_SCOPES = ['view', 'edit', 'run', 'own', 'admin'] as const satisfies readonly Scope[]
 
 /** An agent token as its person and the owner see it; never the token itself, which `agentTokens.create` shows once. */
 export interface AgentTokenInfo {
@@ -163,6 +163,10 @@ export interface AgentTokenInfo {
   name: string
   scopes: Scope[]
   limits?: Principal['limits']
+  mode?: Principal['mode']
+  stoppedAt?: Principal['stoppedAt']
+  /** It was made on a page of the server, where page code could have pressed the button; absent of one made before that was noted. */
+  onPage?: boolean
   /** In ms since the epoch; `expiresAt` null never expires. */
   createdAt: number
   expiresAt: number | null
@@ -182,7 +186,7 @@ export interface AgentMcp {
 const agentTokenRequest = tokenRequestSchema
   .refine((request) => request.kind === 'agent', { message: '这里只能创建 Agent 令牌', path: ['kind'] })
   .refine((request) => request.scopes.every((scope) => (AGENT_SCOPES as readonly Scope[]).includes(scope)), {
-    message: 'Agent 令牌只能查看、修改和生成',
+    message: 'Agent 令牌没有这项权限',
     path: ['scopes'],
   })
 
@@ -364,6 +368,8 @@ export const GATEWAY_EVENTS = {
   agentTokens: { scope: 'own' },
   /** An agent token of the person's was made, heard by their devices other than the one that made it. */
   agentTokenMade: { scope: 'own' },
+  /** An agent of the person's was set to 全部放行, heard as `agentTokenMade` is. */
+  agentLetLoose: { scope: 'own' },
   /** A project was shared with the hearer, who had no part in it before: heard by that person's streams alone. */
   projectShared: { scope: 'own' },
 } as const satisfies Record<string, { scope: Scope }>
@@ -377,6 +383,8 @@ export interface GatewayEvents {
   agentTokens: { account: string; tokens: AgentTokenInfo[] }
   /** The token's name, and the name of the device it was made on. */
   agentTokenMade: { name: string; device: string }
+  /** The agent's name, and the name of the device it was done on. */
+  agentLetLoose: { name: string; device: string }
   projectShared: ProjectShared
 }
 

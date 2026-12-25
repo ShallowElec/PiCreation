@@ -97,6 +97,8 @@ export type ShellMessage =
   | { type: 'answer'; id: number; value?: GatewayAnswer; error?: Refused }
   /** A server's gateway says that the person `account`'s own state is now `person`. */
   | { type: 'person'; account: string; person: Person }
+  /** An agent token of the person `account`, called `name`, was stopped at `at`, or let go on with null, on any kernel of theirs. */
+  | { type: 'agentStopped'; account: string; accountName: string; agent: string; name: string; at: number | null }
   /** A server's gateway has the open project renamed `name`, and hears an answer with the same `id`. */
   | { type: 'rename'; id: number; name: string }
   /** A server's gateway shuts its machine down at `at`, as it reached the cost cap its owner set; pages are told. */
