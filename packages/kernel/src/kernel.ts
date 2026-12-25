@@ -156,6 +156,7 @@ import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
 import { Dispatcher, Plans, startTask } from './tools/dispatcher'
+import { checkQuestion } from './tools/questions'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
 import { PluginTools } from './tools/pluginTools'
@@ -1270,7 +1271,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     grants,
     plans,
     spend,
-    ask: (request, signal, via) => asks.ask(request, signal, via),
     served: options.principalHeader !== undefined,
     missing: async (id) => {
       if (await components.present(id)) return null
@@ -1300,6 +1300,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     error: (message) => logs.add('kernel', 'error', message),
   })
   tools.register(startTask)
+  tools.register(checkQuestion)
   for (const tool of editTools({
     views,
     catalog: (account) => backends.info(account),
@@ -1336,6 +1337,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   principals.onRevoke((id) => {
     mcp.revoke(id)
     live.gone(`external:${id}`)
+    void session?.questions?.withdraw(({ who }) => who === `external:${id}`)
   })
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
@@ -1506,6 +1508,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A switch that finished meanwhile has its session closed rather than left running, and its lock let go.
     const other = session
     session = opened
+    const { questions } = opened
+    questions?.listen(({ answered }) => {
+      if (session !== opened) return
+      emit('questions', questions.pending())
+      live.changed()
+      if (answered) agent.answered(opened, answered)
+    })
     const before = locked
     if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
@@ -1661,12 +1670,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway && !options.worker)
   const handlers = {
-    ...agentRoutes(agent, parts, standings, (principal, name) => {
-      const { account, device } = principal ?? {}
-      // Whoever has the server's other devices at hand is told; a computer of one person has none.
-      if (gateway && account !== undefined && device)
-        return gateway.ask('agentLetLoose', { account, device: { id: device.id, name: device.name }, name })
-    }),
+    ...agentRoutes(
+      agent,
+      parts,
+      standings,
+      () => session,
+      (principal, name) => {
+        const { account, device } = principal ?? {}
+        // Whoever has the server's other devices at hand is told; a computer of one person has none.
+        if (gateway && account !== undefined && device)
+          return gateway.ask('agentLetLoose', { account, device: { id: device.id, name: device.name }, name })
+      },
+    ),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
@@ -1983,7 +1998,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (message.type === 'revokeAccount') {
       askPeople()
       // Questions put to their pages end as those pages leave; those for them in particular end only with their access.
-      if (message.closed !== undefined) asks.cancel((ask) => ask.account === message.account)
+      if (message.closed !== undefined) {
+        asks.cancel((ask) => ask.account === message.account)
+        void session?.questions?.withdraw((q) => q.account === message.account)
+      }
       for (const listener of revokedAccounts) listener(message.account, message.closed)
     }
     if (message.type === 'server-closing') machines.closing({ at: message.at, reason: message.reason })
@@ -1992,6 +2010,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The turns first, so none puts a new question once the person's are cancelled.
       agent.stopAccount(account)
       asks.cancel((ask) => ask.account === account)
+      void session?.questions?.withdraw((q) => q.account === account)
       session?.cancelAccount(account)
     }
     if (message.type === 'agentStopped') {

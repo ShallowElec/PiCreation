@@ -19,6 +19,8 @@ import { SpendGate } from '../spend'
 import { undoAsking } from '../undo'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import type { AgentQuestion } from '../shared/question'
+import { decided, questionsIn } from '../fixtures/decided'
 import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
@@ -115,6 +117,9 @@ async function setup(o: {
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
     o.account !== undefined,
     await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
   const add = () => {
     const outcome = session.execute(
@@ -148,6 +153,7 @@ async function setup(o: {
   })
   tools.sync()
   const asked: AskRequest[] = []
+  const waited: AgentQuestion[] = []
   const plans = new Plans()
   const ask = async (request: AskRequest): Promise<AskAnswer> => {
     asked.push(request)
@@ -161,7 +167,6 @@ async function setup(o: {
     grants,
     plans,
     spend: new SpendGate({ session: () => session, budget: () => null, ask, warn: (message) => expect.fail(message) }),
-    ask,
     error: () => undefined,
     newId: unused,
   })
@@ -175,10 +180,11 @@ async function setup(o: {
   }
   const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) => {
     if (plan) plans.approve(session, caller.actor, plan)
-    return dispatcher.call(name, args, caller, { audience: 'builtin', tier })
+    const once = () => dispatcher.call(name, args, caller, { audience: 'builtin', tier })
+    return decided(session, once, (o.answer ?? 'accept') === 'accept', waited)
   }
   await call('look', {})
-  return { pictures, registry, warnings, asked, call }
+  return { pictures, registry, warnings, asked, waited, call }
 }
 
 /** A plugin process that runs `handler` for every call. */
@@ -232,7 +238,7 @@ describe('PluginTools', () => {
     ['an edit with a connection that may edit', 'edit', 'edit', 'accept', 'runs'],
   ])('holds a plugin tool to its effect as an app tool: %s', async (_, effect, tier, answer, expected) => {
     let ran = false
-    const { call, asked } = await setup({
+    const { call, waited } = await setup({
       tools: [declared('act', effect)],
       answer,
       invoke: answering(async () => {
@@ -241,7 +247,7 @@ describe('PluginTools', () => {
       }),
     })
     const result = await call('paint_act', { items: ['p1'] }, tier)
-    expect({ ran, asked: asked.length > 0, isError: result.isError === true }).toEqual({
+    expect({ ran, asked: waited.length > 0, isError: result.isError === true }).toEqual({
       ran: expected !== 'refused',
       asked: expected !== 'runs' && effect === 'destructive',
       isError: expected === 'refused',
@@ -417,13 +423,13 @@ describe('PluginTools', () => {
   it('asks about a destructive plugin tool by the pictures it names, which the turn’s plan can approve', async () => {
     const set = await setup({ tools: [declared('drop', 'destructive')], invoke: answering(async () => ({ text: 'done' })) })
     await set.call('paint_drop', { items: ['p1'] }, 'edit')
-    expect(set.asked.map((a) => a.details)).toEqual([[{ type: 'text', text: '「灯塔」' }]])
+    expect(set.waited.map((q) => q.lines.map((line) => line.objects))).toEqual([[['灯塔']]])
     await set.call('paint_drop', { items: ['p1'] }, 'edit', {
       turn: 't1',
       cap: { amount: 0, currency: 'USD' },
       destructive: [set.pictures[0]!],
     })
-    expect(set.asked).toHaveLength(1)
+    expect(set.waited).toHaveLength(1)
   })
 
   it('keeps a call’s tool while another plugin changes, so the call ends with its own result', async () => {

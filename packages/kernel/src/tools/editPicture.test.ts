@@ -200,7 +200,6 @@ async function setup(answers: AskAnswer['action'][] = []) {
     grants: new Grants(),
     plans: new Plans(),
     spend,
-    ask,
     error: (message) => expect.fail(message),
     newId: unused,
   })

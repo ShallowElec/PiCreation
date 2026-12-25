@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
 import {
+  agentAsk,
   buttons,
   initialDrafts,
   joinAsk,
@@ -25,6 +26,26 @@ const ask = (id: string, at: number, more: Partial<PendingAsk> = {}): PendingAsk
   accept: '好',
   origin: { kind: 'agent', label: 'Agent' },
   ...more,
+})
+
+it.each([
+  ['yes', { action: 'accept', values: {} }, true],
+  ['no', { action: 'decline' }, false],
+] as const)('says %s to each line of an agent’s question that is shown', async (_, reply, yes) => {
+  const line = { objects: ['灯塔'], facts: ['「灯塔」是 小红 做的'], irreversible: true }
+  const lines = [
+    { ...line, id: 'l1', title: '删除图片' },
+    { ...line, id: 'l2', title: '移动', facts: [] },
+  ]
+  const shown = agentAsk({ id: 'question:1', at: 1, agent: 'Codex', task: '换成夜景', account: 'local', lines })
+  expect([shown.title, shown.message, shown.details]).toEqual([
+    'Codex想删除图片、移动',
+    '换成夜景',
+    ['「灯塔」', '「灯塔」是 小红 做的', '「灯塔」'].map((text) => ({ type: 'text', text })),
+  ])
+  const sent = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined)
+  await sendAnswer(shown, reply)
+  expect(sent).toHaveBeenCalledExactlyOnceWith('question:1', { l1: yes, l2: yes })
 })
 
 describe('visibleAsks', () => {

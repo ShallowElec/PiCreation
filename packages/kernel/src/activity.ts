@@ -10,6 +10,7 @@ import { readFile, truncate } from 'node:fs/promises'
 import { z } from 'zod'
 import { joined } from './activityChanges'
 import { Lines } from './append'
+import type { Ruling } from './questions'
 import { originSchema } from './runs'
 import type { AskAnswer } from './shared/ask'
 import { activityKinds, activityOutcomes, type ActivityChange, type ActivityEntry, type ActivityView } from './shared/activity'
@@ -391,6 +392,8 @@ export class CallRecord {
   answer: AskAnswer['action'] | undefined
   /** Whether the person said yes to any, and how long they took over all. */
   agreed = false
+  /** What became of the question it needed a yes to, where it had none. */
+  ruled: Exclude<Ruling, { is: 'yes' }> | undefined
   waited = 0
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false

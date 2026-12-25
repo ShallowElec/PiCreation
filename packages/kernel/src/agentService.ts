@@ -12,6 +12,8 @@ import { MESSAGES } from '@picreation/provider-kit'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import { accountOf, OWNER, refusal } from './auth'
+import { askerOf, titleOf, type Question } from './questions'
+import { inNews } from './tools/questions'
 import type { Session } from './session'
 import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type ReceiptCounts } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
@@ -99,6 +101,9 @@ export interface AgentServiceOptions {
 
 interface Conversation {
   agent: BuiltInAgent
+  /** Whose page it is, and who it is to the questions it asks (`askerOf`). */
+  caller: CallContext
+  asker: string
   running?: Running
 }
 
@@ -318,7 +323,7 @@ export class AgentService {
    * page already running is steered with `text` instead. Refused while another principal runs a turn under the same
    * client id, whose questions go to that page.
    */
-  async prompt(text: string, caller: CallContext = {}): Promise<{ turn: string }> {
+  async prompt(text: string, caller: CallContext = {}, title = text): Promise<{ turn: string }> {
     const session = this.#o.open()
     if (!session) throw new KernelError('unavailable', '没有打开的项目')
     const conversation = this.#conversation(session, caller)
@@ -336,7 +341,7 @@ export class AgentService {
       conversation,
       ...(caller.client === undefined ? {} : { client: caller.client }),
       ...(owner === undefined ? {} : { owner }),
-      label: `Agent：${[...text].slice(0, LABEL_LENGTH).join('')}`,
+      label: `Agent：${[...title].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
       scope: scopeOf(caller.principal),
       modelCap: this.#o.preferences(account).turnCap,
@@ -358,6 +363,23 @@ export class AgentService {
   }
 
   /**
+   * The person answered `question` of the agent in `session`: the turn that still runs hears it, else a yes starts the
+   * conversation's next one. A no starts none, which would cost money to say nothing; the agent hears it when next asked.
+   */
+  answered(session: Session, { who, lines }: Question): void {
+    const conversation = [...(this.#conversations.get(session)?.values() ?? [])].find(({ asker }) => asker === who)
+    if (!conversation || !session.questions) return
+    const yes = lines.filter(({ answer }) => answer?.yes)
+    if (!conversation.running && !yes.length) return
+    const tell = async () => {
+      const news = await session.questions!.news(who)
+      if (news.length && this.#o.open() === session)
+        await this.prompt(inNews(news), conversation.caller, `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`)
+    }
+    tell().catch((error: unknown) => this.#o.warn(`could not tell the agent what the person answered: ${messageOf(error)}`))
+  }
+
+  /**
    * Stops the turns of the calling page with the questions they put to that page: after 新对话 the turn before it may
    * still be ending while a new one runs.
    */
@@ -374,7 +396,10 @@ export class AgentService {
   reset(caller: CallContext = {}): void {
     this.abort(caller)
     const session = this.#o.open()
-    if (session) this.#conversations.get(session)?.delete(keyOf(caller))
+    if (!session) return
+    this.#conversations.get(session)?.delete(keyOf(caller))
+    const asker = askerOf({ ...agentOf(caller.principal), client: caller.client })
+    void session.questions?.withdraw(({ who }) => who === asker)
   }
 
   /**
@@ -529,6 +554,8 @@ export class AgentService {
       stream: (model, context, options) => person().stream(model, context, options),
     }
     const conversation: Conversation = {
+      caller,
+      asker: askerOf({ ...agentOf(caller.principal), client: caller.client }),
       agent: new BuiltInAgent({
         models,
         host: this.#host,
@@ -700,6 +727,7 @@ export class AgentService {
     running.stop.abort()
     running.conversation.agent.abort()
     this.#o.asks.cancel((ask) => TURN_ASKS.has(ask.origin.kind) && ask.client === running.client)
+    void running.session.questions?.withdraw(({ turn }) => turn === running.turn)
   }
 
   /** Has each entry of a running turn weighed against its caps, and the pages told what the turns spent. */

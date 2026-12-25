@@ -15,6 +15,7 @@ import { siteTools } from '../sites/tools'
 import { Plans, startTask } from './dispatcher'
 import { editTools } from './edit'
 import { editPicture } from './editPicture'
+import { checkQuestion } from './questions'
 import { Drafts, providerTools } from './provider'
 import { providerTrialTools } from './providerTrial'
 import { registerReadTools } from './read'
@@ -85,7 +86,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
   queue: ['cancel', 'restartEngine', 'continueRuns', 'dismissRequest', 'saveRequests'],
   export: ['exportPictures', 'saveSheet', 'saveRecipes', 'createShare', 'listShares', 'revokeShare', 'lanShare.set'],
   // An agent neither stops nor lets go on another, nor itself.
-  agent: ['stopAgent', 'resumeAgent', 'setAgentMode', 'agentNew', 'agentPrompt', 'undoTurn', 'answerAsk'],
+  agent: ['stopAgent', 'resumeAgent', 'setAgentMode', 'agentNew', 'agentPrompt', 'undoTurn', 'answerAsk', 'answerQuestion'],
   projects: [
     'cleanUnused',
     'restoreUnused',
@@ -299,6 +300,7 @@ function builtinTools() {
   registry.register(trialProvider)
   registry.register(proposeProviderInstall)
   registry.register(startTask)
+  registry.register(checkQuestion)
   for (const tool of edits) registry.register(tool)
   editPicture({ registry, steps: () => [step], newId: unused }).sync()
   for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, has: unused, download: unused })) registry.register(tool)

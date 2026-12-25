@@ -1,7 +1,7 @@
 /** How far an agent goes by itself, as a person set it: for everything it does, or for one project. */
 import { z } from 'zod'
 
-const AGENT_MODES = ['review', 'auto', 'bypass'] as const
+export const AGENT_MODES = ['review', 'auto', 'bypass'] as const
 export type AgentMode = (typeof AGENT_MODES)[number]
 export const MODE_NAMES: Record<AgentMode, string> = { review: '全部审核', auto: '自动', bypass: '全部放行' }
 

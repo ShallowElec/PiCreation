@@ -28,6 +28,7 @@ import type {
 } from '@picreation/kernel/shared/api'
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
+import type { AgentQuestion } from '@picreation/kernel/shared/question'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { actorOf, type Presence, type PrincipalInfo, type Scope } from '@picreation/kernel/shared/auth'
 import { OWNER } from '@picreation/kernel/shared/calls/worker'
@@ -141,6 +142,8 @@ export interface State {
   serverState?: ServerInfo
   /** The kernel's questions still waiting for an answer, to every page; each tab shows those for it (ask/asks.ts). */
   asks: PendingAsk[]
+  /** What agents wait for the person to decide in the open project. */
+  questions: AgentQuestion[]
   /** Warnings and errors in the log the user has not seen. */
   unseenLogs: number
   /** Whose token the page holds, and what it may do. */
@@ -453,6 +456,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   machines: (machines) => ({ machines }),
   server: (serverState) => ({ serverState }),
   asks: (asks) => ({ asks }),
+  questions: (questions) => ({ questions }),
   log: ({ unseen }) => ({ unseenLogs: unseen }),
   agent: (agent) => ({ agent }),
   agents: (agents) => ({ agents }),

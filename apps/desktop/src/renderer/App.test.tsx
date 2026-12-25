@@ -68,6 +68,7 @@ function app(workspace: 'canvas' | 'script' | 'board' | 'edit') {
     runs: [],
     downloads: { downloads: [] },
     asks: [],
+    questions: [],
     plugins: { plugins: [], problems: [] },
     contributions: { entries: [] },
     backend: { models: [], backends: [], runsOn: {} },

@@ -1,9 +1,17 @@
+import { accountOf, refusal } from '../auth'
 import type { KernelParts } from '../parts'
 import type { askCalls } from '../shared/calls/ask'
-import type { Handlers } from '../shared/rpc'
+import { KernelError, type Handlers } from '../shared/rpc'
 
-export function askRoutes({ asks }: KernelParts): Handlers<typeof askCalls> {
+export function askRoutes({ asks, current }: KernelParts): Handlers<typeof askCalls> {
   return {
     answerAsk: (id, reply, ctx) => asks.answer(id, reply, ctx.client, ctx.principal),
+    async answerQuestion(id, reply, { principal }) {
+      // An agent would be saying yes to itself.
+      if (principal?.kind === 'agent') throw new KernelError('forbidden', '只有人能回答 Agent 的询问')
+      const { questions } = current()
+      if (!questions) throw new KernelError('not-found', '这个询问已经结束')
+      await questions.answer(id, reply, { account: accountOf(principal), admin: refusal(principal, 'admin') === null })
+    },
   }
 }

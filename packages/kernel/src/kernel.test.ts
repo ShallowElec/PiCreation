@@ -14,9 +14,12 @@ import { lies, photo, UPRIGHT } from './fakePhoto'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
+import { OWNER } from './auth'
 import { Ledger } from './ledger'
 import { LOCK } from './lock'
 import { agent, modern } from './mcp/testing'
+import { projectFile } from './projectFiles'
+import { Questions } from './questions'
 import { Project } from './project'
 import { Projects } from './projects'
 import { Session } from './session'
@@ -97,6 +100,28 @@ it.each([
   try {
     const made = (await kernel.admin('tokens.create', [{ name: 'Claude', kind, scopes: ['view'], ttlMs: null }])) as { mcp?: unknown }
     expect(made.mcp).toEqual(withLaunch ? launch : undefined)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('has a question wait past a restart, but not of an agent whose token went meanwhile, nor of the built-in one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' }
+  let kernel = await createKernel(options)
+  try {
+    const { principal } = (await kernel.admin('tokens.create', [{ name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs: null }])) as {
+      principal: Principal
+    }
+    const { project } = await kernel.session()
+    await kernel.close()
+    const line = { title: '删除图片', objects: [], facts: [], irreversible: false, digest: 'd', cards: {}, terms: [], modes: [] }
+    const kept = await Questions.open(projectFile(options.dataDir, 'questions', project.dir), (message) => expect.fail(message))
+    for (const who of [`external:${principal.id}`, 'external:gone', 'agent:local\ntab'])
+      await kept.rule({ who, agent: who, account: OWNER, joins: false, line: { ...line, call: who } })
+    kernel = await createKernel(options)
+    expect((await kernel.session()).questions.map((q) => q.agent)).toEqual([`external:${principal.id}`])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

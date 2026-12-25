@@ -54,6 +54,7 @@ import type { Input, Provenance, Recipe } from './image'
 import type { AgentAtWork } from './live'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
+import type { AgentQuestion } from './question'
 import type { CallTable, ClientCalls } from './rpc'
 import type { EngineWait, Offer, ShownRun } from './places'
 import type { FailedStep, Kept, Step } from './steps'
@@ -898,6 +899,8 @@ export interface Session {
   downloads: DownloadsState
   /** The questions waiting for an answer, as on `asks`. */
   asks: PendingAsk[]
+  /** What agents wait for the person to decide, as on `questions`. */
+  questions: AgentQuestion[]
   /** How many errors in the log the user has not seen. */
   unseenLogs: number
   /** Whose token the page holds, and what it may do. */
@@ -1161,6 +1164,8 @@ export const EVENTS = {
   pluginsChanged: machine<null>('view'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: person<PendingAsk[]>('edit'),
+  /** What the hearer's agents wait for them to decide in the open project, after any of it changed. */
+  questions: person<AgentQuestion[]>('edit'),
   /** A person's own preferences and defaults, after a page of theirs elsewhere changed them, as on a server's other kernels. */
   person: person<PersonNews>('own'),
   /**

@@ -37,6 +37,7 @@ import {
   visibleAsks,
   type Answer,
   type Drafts,
+  type PageAsk,
 } from './asks'
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
@@ -87,15 +88,16 @@ export function AskCard({
   only?: (ask: PendingAsk) => boolean
 }) {
   const asks = useStore(store, (s) => s.asks)
+  const questions = useStore(store, (s) => s.questions)
   const joins = useStore(store, (s) => s.joins)
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   useSyncExternalStore(hear, () => claimed)
   const mine = only ?? ((a: PendingAsk) => ![...claims].some((claim) => claim(a)))
-  const shown = visibleAsks(pageAsks(asks, joins), client, answered).filter(mine)
+  const shown = visibleAsks(pageAsks({ asks, questions, joins }), client, answered).filter(mine)
   const first = useStore(store, (s) => s.askFirst)
   const ask = shown.find((a) => a.id === first?.id) ?? shown[0]
   // The question last shown stays while the card folds away, after it left the list.
-  const [held, setHeld] = useState<PendingAsk | null>(null)
+  const [held, setHeld] = useState<PageAsk | null>(null)
   if (ask && ask.id !== held?.id) setHeld(ask)
   const gone = useCallback(() => setHeld(null), [])
   // One a page claimed meanwhile is asked there, so it does not fold away here.
@@ -141,7 +143,7 @@ function Card({
   onAnswered,
   onGone,
 }: {
-  ask: PendingAsk
+  ask: PageAsk
   /** The questions waiting for this tab, this one included. */
   waiting: number
   /** Asked in a page, which it neither unfolds from the star into nor folds back. */

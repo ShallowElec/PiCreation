@@ -14,7 +14,9 @@ import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
-import type { AskAnswer, AskRequest } from '../shared/ask'
+import type { AskAnswer } from '../shared/ask'
+import type { AgentQuestion } from '../shared/question'
+import { decided, questionsIn } from '../fixtures/decided'
 import type { AgentMode } from '../shared/agentMode'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
 import { FRAME } from '../shared/frame'
@@ -143,10 +145,14 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     new NodeTypes(APP_NODE_TYPES),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
     server,
+    undefined,
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
   const shown: ViewCommand[] = []
   const views = new Views({ present: () => true, emit: (command) => shown.push(command) })
-  const asked: AskRequest[] = []
+  const asked: AgentQuestion[] = []
   const registry = new ToolRegistry()
   let made = 0
   const newId = () => `id-${++made}`
@@ -194,10 +200,6 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     grants,
     plans,
     spend: { run: unused },
-    ask: async (request) => {
-      asked.push(request)
-      return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
-    },
     error: (message) => expect.fail(message),
     newId,
   })
@@ -211,12 +213,14 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
   }
   const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, plan?: ApprovedPlan, mode: AgentMode = 'auto') => {
     if (plan) plans.approve(session, caller.actor ?? agent.actor, plan)
-    return dispatcher.call(
-      name,
-      args,
-      { ...agent, ...caller },
-      { audience: caller.actor?.startsWith('external:') ? 'mcp' : 'builtin', tier: 'edit', mode },
-    )
+    const once = () =>
+      dispatcher.call(
+        name,
+        args,
+        { ...agent, ...caller },
+        { audience: caller.actor?.startsWith('external:') ? 'mcp' : 'builtin', tier: 'edit', mode },
+      )
+    return decided(session, once, answer === 'accept', asked)
   }
   const user = (command: string, args: unknown) => {
     const outcome = session.execute({ command, args }, undefined)
@@ -298,9 +302,7 @@ describe('edit tools', () => {
     expect(refused.isError).toBe(true)
     expect(asked).toEqual([
       expect.objectContaining({
-        title: 'Agent想更改运行于',
-        details: expect.arrayContaining([{ type: 'text', text: '「演示后端（机房）」按时计费' }]),
-        danger: true,
+        lines: [expect.objectContaining({ title: '更改运行于', facts: ['「演示后端（机房）」按时计费'] })],
       }),
     ])
     expect(placed).toEqual([])
@@ -650,7 +652,7 @@ describe('edit tools', () => {
     expect(await call('delete_items', { items: ['p2'] }, { account: 'ann' })).not.toHaveProperty('isError')
     expect(asked).toEqual([])
     expect(await call('delete_items', { items: ['p1'] }, { account: 'ann' })).toMatchObject({ isError: true })
-    expect(asked[0]?.details).toContainEqual({ type: 'text', text: expect.stringMatching(/是 小红 做的，删除后对方不能撤销$/) })
+    expect(asked[0]?.lines[0]?.facts).toEqual([expect.stringMatching(/是 小红 做的，删除后对方不能撤销$/)])
     expect(pictureIds()).toEqual([theirs])
   })
 

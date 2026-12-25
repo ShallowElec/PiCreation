@@ -6,8 +6,10 @@
 import type { AskField, AskReply, AskValues, PendingAsk } from '@picreation/kernel/shared/ask'
 import { validateAnswer } from '@picreation/kernel/shared/ask'
 import type { DeviceKind, JoinInfo } from '@picreation/kernel/shared/gateway'
+import type { AgentQuestion } from '@picreation/kernel/shared/question'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
+import type { State } from '../store'
 
 const NONE: ReadonlySet<string> = new Set()
 
@@ -15,7 +17,7 @@ const NONE: ReadonlySet<string> = new Set()
  * The questions tab `client` shows, oldest first: those put to it or to any page, less those it has `answered` already,
  * which the kernel takes off the list a moment after the answer arrives.
  */
-export function visibleAsks(asks: readonly PendingAsk[], client: string, answered: ReadonlySet<string> = NONE): PendingAsk[] {
+export function visibleAsks<A extends PendingAsk>(asks: readonly A[], client: string, answered: ReadonlySet<string> = NONE): A[] {
   return asks.filter((a) => (a.client === undefined || a.client === client) && !answered.has(a.id)).sort((a, b) => a.at - b.at)
 }
 
@@ -54,11 +56,39 @@ export const joinAsk = (join: JoinInfo): PendingAsk => ({
   expiresAt: join.expiresAt,
 })
 
-/** The questions waiting on the page: the kernel's, and on a server the joins of the person's account. */
-export const pageAsks = (asks: readonly PendingAsk[], joins: readonly JoinInfo[]): PendingAsk[] => [...asks, ...joins.map(joinAsk)]
+export interface PageAsk extends PendingAsk {
+  /** The lines of an agent's question an answer is for, by their ids: those shown, as one that came since was not read. */
+  lines?: string[]
+}
+
+/** What an agent waits for the person to decide, as a question whose answer is for all of its lines. */
+export const agentAsk = ({ id, at, agent, task, node, lines }: AgentQuestion): PageAsk => ({
+  id,
+  lines: lines.map((line) => line.id),
+  title: `${agent}想${[...new Set(lines.map((line) => line.title))].join('、')}`,
+  ...(task === undefined ? {} : { message: task }),
+  details: lines
+    .flatMap(({ objects, facts }) => [...objects.map((name) => `「${name}」`), ...facts])
+    .map((text) => ({ type: 'text' as const, text })),
+  accept: '允许',
+  decline: '不允许',
+  danger: true,
+  origin: { kind: 'external', label: agent, ...(node === undefined ? {} : { node }) },
+  at,
+  // It waits as long as it takes.
+  expiresAt: Number.MAX_SAFE_INTEGER,
+})
+
+/** The questions waiting on the page: the kernel's, its agents', and on a server the joins of the person's account. */
+export const pageAsks = ({ asks, questions, joins }: Pick<State, 'asks' | 'questions' | 'joins'>): PageAsk[] => [
+  ...asks,
+  ...questions.map(agentAsk),
+  ...joins.map(joinAsk),
+]
 
 /** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
-export function sendAnswer(ask: PendingAsk, reply: AskReply): Promise<unknown> {
+export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
+  if (ask.lines) return api.answerQuestion(ask.id, Object.fromEntries(ask.lines.map((line) => [line, reply.action === 'accept'])))
   if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
   return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)

@@ -3,6 +3,7 @@
  * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
+import type { Questions } from './questions'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdtemp, rm } from 'node:fs/promises'
@@ -377,6 +378,8 @@ export class Session {
   readonly activity: Activity | undefined
   /** The modes agents go by in this project alone; their own everywhere else. */
   readonly modes: AgentModes | undefined
+  /** What agents asked the person here, and the answers they have not used yet. */
+  readonly questions: Questions | undefined
   /** What the project does with FFmpeg for its film. */
   readonly films = new FilmJobs()
   /** How often the plugins changed (`pluginsChanged`). */
@@ -510,10 +513,12 @@ export class Session {
     activity?: Activity,
     nameOf: (actor: Actor) => string | undefined = () => undefined,
     modes?: AgentModes,
+    questions?: Questions,
   ) {
     this.project = project
     this.activity = activity
     this.modes = modes
+    this.questions = questions
     this.#nameOf = nameOf
     this.#depth = new DepthMaps(project)
     this.ledger = ledger

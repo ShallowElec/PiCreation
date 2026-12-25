@@ -112,6 +112,7 @@ const agentsFor = (list: AgentAtWork[], account: string, principal: Principal | 
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
     asks: (list, { principal, client }) => shownTo(list, principal, client),
+    questions: (list, { principal }, account) => list.filter((q) => q.account === account && (!q.scope || runsMachine(principal))),
     // Someone who may not run the machine keys only the plugins whose keys are each person's (`routes/plugins.ts`),
     // such as a cloud platform's; an engine or an edit step on the machine is the owner's alone.
     plugins: (state, { principal }, account) =>
@@ -138,7 +139,8 @@ export function personalViews(of: PersonViews) {
   return <C extends PersonChannel>(channel: C, payload: Events[C], hearer: Hearer): Events[C] => {
     const account = accountOf(hearer.principal)
     // A token paired with the owner's own kernel is of the owner's account, and may still not run the machine.
-    if (account === OWNER && channel !== 'asks' && (channel !== 'plugins' || runsMachine(hearer.principal))) return payload
+    if (account === OWNER && channel !== 'asks' && channel !== 'questions' && (channel !== 'plugins' || runsMachine(hearer.principal)))
+      return payload
     return (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
   }
 }

@@ -484,7 +484,6 @@ it.each(['trial_provider', 'propose_provider_install'])(
       grants: new Grants(),
       plans: new Plans(),
       spend: { run: () => expect.fail('a refused call spends nothing') },
-      ask: () => expect.fail('a refused call asks nothing'),
       error: (message) => expect.fail(message),
       newId: () => 'turn',
     })

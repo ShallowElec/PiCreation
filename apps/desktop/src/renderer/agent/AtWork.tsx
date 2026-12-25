@@ -8,7 +8,7 @@ import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/sh
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import * as act from '../actions'
-import { visibleAsks } from '../ask/asks'
+import { pageAsks, visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
@@ -294,8 +294,9 @@ function AgentList({
   const [folded] = useState(() => new Set(agents.filter((a) => a.silent !== undefined).map((a) => a.id)))
   const going = agents.filter((a) => !a.stopped && !a.locked && a.silent === undefined)
   const allAsks = useStore(store, (s) => s.asks)
+  const questions = useStore(store, (s) => s.questions)
   // One for another page of the person's is answered there.
-  const asks = visibleAsks(allAsks, client)
+  const asks = visibleAsks(pageAsks({ asks: allAsks, questions, joins: [] }), client)
   const now = useNow(agents.some((a) => a.silent !== undefined))
   const manages = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
   const go = (to: Where) => {

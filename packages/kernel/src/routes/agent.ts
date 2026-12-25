@@ -2,8 +2,10 @@ import type { AgentService } from '../agentService'
 import { accountOf, originOf, OWNER } from '../auth'
 import { ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
+import { isAgent } from '../questions'
 import { agentKey, type AgentStandings } from '../agentModes'
-import { BUILTIN, MODE_NAMES, type ModeSet } from '../shared/agentMode'
+import { BUILTIN, MODE_NAMES, modeNow, type ModeSet } from '../shared/agentMode'
+import type { Session } from '../session'
 import type { Principal } from '../shared/auth'
 import type { agentCalls } from '../shared/calls/agent'
 import { KernelError, type Handlers } from '../shared/rpc'
@@ -19,6 +21,8 @@ export function agentRoutes(
   agent: AgentService,
   { ownActivity, live, current, persons }: Pick<KernelParts, 'ownActivity' | 'live' | 'current' | 'persons'>,
   standings: AgentStandings,
+  /** The open project, if any is. */
+  open: () => Session | null,
   /** Tells the person's other devices that their agent `name` was set to 全部放行. */
   letLoose: (principal: Principal | undefined, name: string) => Promise<unknown> | undefined,
 ): Handlers<typeof agentCalls> {
@@ -35,12 +39,17 @@ export function agentRoutes(
       const account = accountOf(principal)
       const own = agent === BUILTIN
       const wanted: ModeSet | null = mode && { is: mode, ...(forMs === undefined ? {} : { until: Date.now() + forMs }) }
+      const key = agentKey({ actor: own ? 'agent:' : `external:${agent}`, account })
       const held = own ? { name: '内置 Agent', mode: wanted } : await standings.setMode(account, agent, wanted, !here)
       if (here) {
         const { modes } = current()
         if (!modes) throw new KernelError('unavailable', '没有打开的项目')
-        await modes.set(agentKey({ actor: own ? 'agent:' : `external:${agent}`, account }), held.mode)
+        await modes.set(key, held.mode)
       } else if (own && wanted) await persons.patch(account, { preferences: { agentMode: wanted } })
+      const project = open()
+      const now = modeNow(project?.modes?.of(key)) ?? modeNow(held.mode ?? undefined)
+      // What it need not ask any more it does when it calls again.
+      if (now) await project?.questions?.withdraw(({ who }, line) => isAgent(who, key) && !line.modes.includes(now))
       await ownActivity.record(
         principal,
         [{ field: `agentMode.${agent}`, title: held.name, after: { value: held.mode ? MODE_NAMES[held.mode.is] : '跟随 Agent' } }],

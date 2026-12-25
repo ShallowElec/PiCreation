@@ -22,7 +22,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { client } from '../bridge'
 import * as act from '../actions'
 import { PromptLine } from '../agent/PromptLine'
-import { visibleAsks } from '../ask/asks'
+import { pageAsks, visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
@@ -112,7 +112,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const covered = useStore(store, (s) => s.focus.comparing || s.focus.review)
   // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
   const { running, queued, failed } = countRuns([...runs.values()].filter((r) => doc.nodes[r.node]))
-  const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
+  const asking = useStore(store, (s) => visibleAsks(pageAsks({ ...s, joins: [] }), client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
   const starName = '页面'
   const serverTrouble = useServerTrouble(store)

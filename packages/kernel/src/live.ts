@@ -10,6 +10,7 @@ import { nameOf } from './activityChanges'
 import { callUnderWay, type CallRecord } from './activity'
 import { OWNER } from './auth'
 import type { PaidRequest } from './keptRuns'
+import { askerOf } from './questions'
 import type { RunOrigin } from './runs'
 import type { Session } from './session'
 import { CALLS } from './shared/api'
@@ -34,6 +35,7 @@ export interface LiveCaller {
   actor: Actor
   name?: string
   turn?: string
+  client?: string
   account?: string
   accountName?: string
   /** Its token says it is stopped, since then. */
@@ -206,6 +208,11 @@ export class Live {
     return this.#workOf(caller, session).halt.signal
   }
 
+  /** Whether agent `actor` was stopped after `at`, let go on since or not. */
+  stoppedSince(actor: string, at: number): boolean {
+    return at <= Math.max(this.#stops.get(actor)?.at ?? 0, this.#lifted.get(actor as Actor) ?? 0)
+  }
+
   /** Whether a person stopped `caller`, so its call `name` is refused; the pages then have its 继续 to press. */
   refuses({ actor }: LiveCaller, name: string): boolean {
     const stop = this.#stops.get(actor)
@@ -272,6 +279,8 @@ export class Live {
     const at = Date.now()
     this.#halt(work, by, at)
     if (!isBuiltin(actor)) await this.#keep(account, tokenOf(actor), at)
+    // It is over once what it asked is off the file too.
+    await work.session.questions?.withdraw(() => false)
   }
 
   /**
@@ -288,6 +297,7 @@ export class Live {
     if (stop) return
     const work = this.#works.get(actor)
     if (work && work.session === this.#open()) return this.#halt(work, { actor: `user:${account}`, account }, at)
+    void this.#open()?.questions?.withdraw(({ who }) => who === actor)
     this.#stops.set(actor, { at, caller, runs: [], downloads: 0, files: new Set(), made: 0, counts: { ...NOTHING }, entry: '' })
     this.#tell()
   }
@@ -311,6 +321,8 @@ export class Live {
     work.halt.abort(new Error('stopped'))
     work.halt = new AbortController()
     work.end?.()
+    // Whatever it asks for once it goes on is asked anew.
+    void session.questions?.withdraw(({ who, turn }) => (isBuiltin(caller.actor) ? turn === id : who === caller.actor))
     this.#callOff(work, stop)
     this.#count(stop, session)
     stop.entry = this.#record(by, session, '停止', caller, stop.counts)
@@ -512,8 +524,17 @@ export class Live {
 
   #isOver(work: Work, now: number): boolean {
     if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
+    if (this.#asked(work) !== undefined) return false
     if (!isBuiltin(work.caller.actor)) return !work.stop && now - work.last >= OVER_MS
     return !work.stop || now - work.stop.at >= SILENT_MS
+  }
+
+  /** The question of `work` the person has to answer first, by its id: one a call is held by, or one it goes on without. */
+  #asked({ id, caller, session, calls }: Work): string | undefined {
+    const [held] = [...calls.values()].flatMap(({ record }) => [...record.asking])
+    if (held !== undefined) return held
+    const waiting = session.questions?.waiting(askerOf(caller)) ?? []
+    return waiting.find(({ turn }) => !isBuiltin(caller.actor) || turn === id)?.id
   }
 
   /** Counts what `stop` came to by now, and has its entry say so. */
@@ -534,11 +555,11 @@ export class Live {
 
   #viewOf(work: Work, now: number): AgentAtWork {
     const { id, caller, session, step, task, stop, calls } = work
+    const waiting = this.#asked(work)
     const runs = this.#runsOf(work)
     // Those being made come first, so none is where the first only waits.
     const making = session.runs.states().some((r) => r.node === runs[0] && r.state === 'running')
     const downloads = this.#downloadsOf(work)
-    const [waiting] = [...calls.values()].flatMap(({ record }) => [...record.asking])
     const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || work.end !== undefined
     const builtin = isBuiltin(caller.actor)
     // With no call under way, what it does is what it had made.
@@ -565,7 +586,7 @@ export class Live {
       ...((made ?? step) ? { step: { ...(made ?? step)! } } : {}),
       runs: runs.length,
       ...(waiting === undefined ? {} : { waiting }),
-      ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: work.last } : {}),
+      ...(!busy && !stop && waiting === undefined && now - work.last >= SILENT_MS ? { silent: work.last } : {}),
       spent: builtin ? session.ledger.turn(id).total : session.ledger.spent(caller.actor, work.since),
       ...(stop ? { stopped: { ...stop.counts, ...(stop.wants ? { wants: true } : {}) } } : {}),
     }

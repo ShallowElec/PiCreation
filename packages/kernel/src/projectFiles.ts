@@ -4,7 +4,7 @@ import { rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** What is one file a project and nothing more; its runs (`KeptRuns`) have more beside theirs. */
-const KINDS = ['agents'] as const
+const KINDS = ['agents', 'questions'] as const
 
 /** The file of `kind` in the data folder `dataDir` for the project in `project`. */
 export const projectFile = (dataDir: string, kind: (typeof KINDS)[number] | 'runs', project: string): string =>

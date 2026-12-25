@@ -369,6 +369,7 @@ function tab(load = connect) {
     models: { models: [], folders: [] },
     downloads: { downloads: [] },
     asks: [],
+    questions: [],
     unseenLogs: 0,
     principal: { name: '本机', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
     saved: { state: 'saved' },

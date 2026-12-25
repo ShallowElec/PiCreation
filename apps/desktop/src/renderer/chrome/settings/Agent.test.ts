@@ -173,7 +173,7 @@ async function loggingIn() {
     at: 0,
     expiresAt: Number.MAX_SAFE_INTEGER,
   }
-  const session = { runs: [], asks: [login], app: { version: '1.0.0' }, preferences: { agent: prefs() } }
+  const session = { runs: [], asks: [login], questions: [], app: { version: '1.0.0' }, preferences: { agent: prefs() } }
   const page = mount(createElement(Agent, { store: new Store(session as unknown as Session, { state: 'idle' }) }))
   await page.settle()
   return page

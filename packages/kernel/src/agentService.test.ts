@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
+import { questionsIn } from './fixtures/decided'
 import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
 import { Ledger } from './ledger'
@@ -19,7 +20,9 @@ import type { Receipt } from './shared/agent'
 import { defaultRecipe, IMAGE } from './shared/image'
 import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
+import type { AgentMode } from './shared/agentMode'
 import type { AskReply, PendingAsk } from './shared/ask'
+import type { AgentQuestion } from './shared/question'
 import { Dispatcher, Plans } from './tools/dispatcher'
 import { ToolRegistry } from './tools/registry'
 import { LOCAL_LANE } from './runs'
@@ -102,6 +105,11 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
     grants,
     new NodeTypes([]),
     await Ledger.open(join(at, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    await questionsIn(at),
   )
   sessions.push(opened)
   return opened
@@ -127,6 +135,7 @@ async function setup(
     make?: (secrets: AgentSecrets) => AgentModels
     reply?: (ask: PendingAsk) => AskReply
     error?: (message: string) => void
+    mode?: AgentMode
   } = {},
 ) {
   const grants = new Grants()
@@ -286,7 +295,6 @@ async function setup(
     grants,
     plans,
     spend: { run: unused },
-    ask: (request, signal) => asks.ask(request, signal),
     error: (message) => expect.fail(message),
     newId: unused,
   })
@@ -306,13 +314,14 @@ async function setup(
     plans,
     asks,
     preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
-    mode: () => ({ is: 'auto' }),
+    mode: () => ({ is: o.mode ?? 'auto' }),
     systemPrompt: 'You keep notes on a canvas.',
     emit: () => undefined,
     newId: () => `turn-${++turns}`,
     warn: (message) => expect.fail(message),
     error: o.error ?? ((message) => expect.fail(message)),
   })
+  opened.questions!.listen(({ answered }) => answered && agent.answered(opened, answered))
   /** The receipt of `turn`, once it ended, as `account`, whose turn it was, is shown it. */
   const receipt = async (turn: string, account = OWNER): Promise<Receipt> => {
     const find = async () => (await agent.state(account)).receipts.find((r) => r.turn === turn)
@@ -423,7 +432,7 @@ describe('AgentService', () => {
     ['one that only looked wrote nothing', [calls(['canvas_view', {}])], false],
   ])('says on the receipt whether the turn has anything to undo: %s', async (_, steps, wrote) => {
     const models = fauxAgentModels([...steps, fauxAssistantMessage('好')])
-    const { agent, session, receipt } = await setup({ models, reply: () => ({ action: 'accept', values: {} }) })
+    const { agent, session, receipt } = await setup({ models, mode: 'bypass' })
     session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     expect(await receipt(turn)).toMatchObject({ counts: { created: 0, changed: 0 }, wrote })
@@ -502,6 +511,29 @@ describe('AgentService', () => {
     use(session)
     expect((await receipt(turn)).outcome).toBe('aborted')
     expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('a yes to what an ended turn asked for starts the next, which does it', async () => {
+    const remove = calls(['remove', { id: 'node-1' }])
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([remove, fauxAssistantMessage('等你决定'), remove, fauxAssistantMessage('删了')]),
+    })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { [lines[0]!.id]: true }, { account: OWNER, admin: true })
+    expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: 'Agent：已允许：删除' })
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('新对话 takes back what the conversation before it asked for', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定')]),
+    })
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    expect(session.questions!.pending()).toHaveLength(1)
+    agent.reset({ client: 'tab' })
+    await expect.poll(() => session.questions!.pending()).toEqual([])
   })
 
   it('stopping a turn ends the questions it put to its page', async () => {

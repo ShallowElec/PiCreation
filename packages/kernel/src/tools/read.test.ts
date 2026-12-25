@@ -176,7 +176,6 @@ function tools(view?: ClientView, models: BackendInfo | ((account: string) => Ba
     grants: new Grants(),
     plans: new Plans(),
     spend: { run: unused },
-    ask: unused,
     error: unused,
     newId: unused,
   })

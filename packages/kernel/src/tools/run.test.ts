@@ -197,7 +197,6 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     grants: new Grants(),
     plans,
     spend,
-    ask,
     error: unused,
     newId: unused,
   })

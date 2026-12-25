@@ -134,7 +134,6 @@ beforeEach(async () => {
     grants: new Grants(),
     plans: new Plans(),
     spend: { run: unused },
-    ask: unused,
     error: unused,
     newId: unused,
   })

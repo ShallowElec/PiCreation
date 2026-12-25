@@ -81,6 +81,7 @@ export function documentRoutes(
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads') ? parts.downloads() : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? personal('asks', asks.pending(), hearer) : [],
+        questions: hears('questions') ? personal('questions', s.questions?.pending() ?? [], hearer) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? workspace.projectsOf(persons.get(account), root) : '' },
         ...takeNotice(),

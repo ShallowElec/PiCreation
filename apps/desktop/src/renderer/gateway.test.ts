@@ -60,12 +60,18 @@ const DISK: DiskInfo = { free: 50e9, total: 500e9, floor: 25e9, low: false }
 async function page(disk: Promise<DiskInfo> = Promise.resolve(DISK)) {
   vi.useFakeTimers({ now: NOW })
   const read = vi.spyOn(gateway, 'server.disk').mockReturnValue(disk)
-  const session = { runs: [], asks: [], principal: { scopes: ['view', 'edit', 'run', 'own'] }, server: { name: '机房', role: 'member' } }
+  const session = {
+    runs: [],
+    asks: [],
+    questions: [],
+    principal: { scopes: ['view', 'edit', 'run', 'own'] },
+    server: { name: '机房', role: 'member' },
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   followGateway(store)
   stream.open()
   await vi.advanceTimersByTimeAsync(0)
-  const asked = () => visibleAsks(pageAsks(store.state.asks, store.state.joins), client).map((a) => a.title)
+  const asked = () => visibleAsks(pageAsks(store.state), client).map((a) => a.title)
   return { store, asked, read }
 }
 

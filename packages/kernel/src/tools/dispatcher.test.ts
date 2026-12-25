@@ -13,6 +13,8 @@ import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { Live } from '../live'
 import { NodeTypes } from '../nodeTypes'
+import { keepAnswers } from '../questions'
+import { decided, questionsIn } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { LOCAL_LANE, type RunOrigin } from '../runs'
@@ -22,12 +24,14 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentMode } from '../shared/agentMode'
 import { catalogue, type CatalogueEntry } from '../shared/catalogue'
 import { because } from '../shared/reason'
+import type { AgentQuestion } from '../shared/question'
 import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
 import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
 import type { Act } from './acts'
 import { write } from './edit'
 import { handle } from './handles'
+import { checkQuestion } from './questions'
 import { ToolRegistry } from './registry'
 
 const usd = (amount: number): Cost => ({ amount, currency: 'USD' })
@@ -162,6 +166,9 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
     false,
     await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => shownSaid(text, []), warn: (e) => expect.fail(e) }),
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
   const add = () => {
     const outcome = session.execute(
@@ -190,6 +197,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     continueRuns: unused,
   }
   const asked: AskRequest[] = []
+  const waited: AgentQuestion[] = []
   const asks = new Ask({ present: () => false, emit: () => undefined })
   const ask = async (request: AskRequest, ...rest: [AbortSignal?, AskVia?]): Promise<AskAnswer> => {
     asked.push(request)
@@ -216,7 +224,6 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     grants,
     plans,
     spend: new SpendGate({ session: () => spending, budget: () => null, ask, warn: unused }),
-    ask,
     served,
     error: (message) => errors.push(message),
     newId: unused,
@@ -232,12 +239,14 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   }
   const call = (name: string, args: unknown, scope: Partial<Scope> = {}, plan?: ApprovedPlan) => {
     if (plan) plans.approve(session, caller.actor, plan)
-    return dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run', allowance: { cap: usd(1), used: () => [] }, ...scope })
+    const once = () =>
+      dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run', allowance: { cap: usd(1), used: () => [] }, ...scope })
+    return decided(session, once, answer === 'accept', waited)
   }
   // The model knows the pictures by the handles a read tool gave it.
   await call('look', {})
   ran.length = 0
-  return { a, b, call, ran, asked, started, errors, registry, stop, asks, live, dispatcher }
+  return { a, b, call, ran, asked, waited, started, errors, registry, stop, asks, live, dispatcher }
 }
 
 describe('Dispatcher', () => {
@@ -262,10 +271,10 @@ describe('Dispatcher', () => {
     ['run within the allowance', 'runs', 'run', 'run', undefined, 0.5],
     ['run past the allowance', 'asks', 'run', 'run', undefined, 2],
   ])('%s: %s', async (_, expected, effect, tier, planOf, price) => {
-    const { a, b, call, ran, asked } = await setup('accept', price)
+    const { a, b, call, ran, asked, waited } = await setup('accept', price)
     const name = { read: 'look', edit: 'rename', destructive: 'remove', run: 'make' }[effect]
     const result = await call(name, effect === 'read' ? {} : { items: ['p1', 'p2'] }, { tier }, planOf?.([a, b]))
-    expect({ ran: ran.length > 0, asked: asked.length > 0, isError: result.isError === true }).toEqual({
+    expect({ ran: ran.length > 0, asked: asked.length + waited.length > 0, isError: result.isError === true }).toEqual({
       ran: expected !== 'refused',
       asked: expected === 'asks',
       isError: expected === 'refused',
@@ -280,7 +289,7 @@ describe('Dispatcher', () => {
     ['auto', ({ risks }) => risks.some((risk) => ASKED.includes(risk))],
     ['bypass', () => false],
   ])('in %s, asks about every action the table has it ask about, and no other', async (mode, asks) => {
-    const { registry, call, asked } = await setup('decline')
+    const { registry, call, waited } = await setup('decline')
     const wrong: string[] = []
     for (const [i, action] of actions.entries()) {
       const name = `act_${i}`
@@ -289,16 +298,16 @@ describe('Dispatcher', () => {
         effect: 'edit',
         run: () => Promise.resolve({ text: 'done' }),
       })
-      asked.length = 0
+      waited.length = 0
       const ran = !(await call(name, {}, { mode })).isError
-      if (asked.length !== Number(asks(action)) || ran === asks(action)) wrong.push(action.id)
+      if (waited.length !== Number(asks(action)) || ran === asks(action)) wrong.push(action.id)
     }
     expect(wrong).toEqual([])
     expect(actions.length).toBeGreaterThan(200)
   })
 
   it('asks in the name of the external agent, so of several the person knows which', async () => {
-    const { registry, dispatcher, asked } = await setup()
+    const { registry, dispatcher } = await setup()
     registry.register({
       name: 'burn',
       title: '烧掉',
@@ -311,7 +320,7 @@ describe('Dispatcher', () => {
     })
     const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
     await dispatcher.call('burn', {}, codex, { audience: 'mcp', tier: 'run' })
-    expect(asked.map(({ title }) => title)).toEqual(['Codex想烧掉'])
+    expect(session.questions!.pending()).toMatchObject([{ agent: 'Codex', lines: [{ title: '烧掉', irreversible: true }] }])
   })
 
   it('ends the call of an agent a person stops, and refuses its next with a sentence it can pass on', async () => {
@@ -339,6 +348,64 @@ describe('Dispatcher', () => {
     expect(await call('look')).not.toHaveProperty('isError')
   })
 
+  /** An external agent with a tool that needs a yes, and the tools that tell it what became of that. */
+  async function codexAsking() {
+    const { registry, dispatcher, live, ran } = await setup()
+    registry.register({
+      name: 'burn',
+      title: '烧掉',
+      description: 'Burns.',
+      effect: 'destructive',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: async () => (ran.push('burn'), { text: 'gone' }),
+    })
+    registry.register(checkQuestion)
+    const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
+    const call = async (name: string, args: object = {}) =>
+      (await dispatcher.call(name, args, codex, { audience: 'mcp', tier: 'run' })).text.split('\n')[0]
+    const answer = async (yes: boolean) => {
+      const [{ id, account, lines }] = session.questions!.pending() as [AgentQuestion]
+      await session.questions!.answer(id, { [lines[0]!.id]: yes }, { account, admin: true })
+    }
+    return { call, answer, live, ran }
+  }
+  const WAITS = (q: string) => `Not done yet: it waits for the person to say yes (${q}: 烧掉).`
+
+  it('takes back what a stopped agent asked, which 继续 does not bring back, and asks anew when it calls again', async () => {
+    const { call, answer, live, ran } = await codexAsking()
+    expect(await call('burn')).toBe(WAITS('q1'))
+    await answer(true)
+    await live.stop('external:codex', { actor: 'user' })
+    await live.resume('external:codex', { actor: 'user' })
+    expect(session.questions!.pending()).toEqual([])
+    expect(await call('check_question', { question: 'q1' })).toContain('q1 is over')
+    expect(await call('burn')).toBe(WAITS('q2'))
+    expect(ran).toEqual([])
+  })
+
+  it('tells an agent that does not look what the person answered with its next call, once', async () => {
+    const { call, answer } = await codexAsking()
+    await call('burn')
+    await answer(true)
+    expect(await call('look')).toBe('The person said yes to q1 (烧掉): make that same call again now, it will go through once.')
+    expect(await call('look')).toBe('p1 p2')
+  })
+
+  it.each([
+    [true, 'unanswered', '已允许'],
+    [false, 'declined', '不允许'],
+  ])('has the activity of a call that waited say what the person answered (%s)', async (yes, outcome, reason) => {
+    const { call, answer } = await codexAsking()
+    await call('burn')
+    const waiting = session.activity!.list(1).entries[0]!
+    expect(waiting).toMatchObject({ outcome: 'unanswered', reason: '等待决定' })
+    keepAnswers(session.questions!, session.activity!)
+    await answer(yes)
+    expect(session.activity!.list(1).entries[0]).toMatchObject({ id: waiting.id, outcome, reason })
+  })
+
   it.each<[string, string, unknown, AskAnswer['action'], object]>([
     [
       'one that worked',
@@ -348,7 +415,6 @@ describe('Dispatcher', () => {
       { title: '删除图片', outcome: 'done', agreed: true, targets: [{ name: '灯塔' }] },
     ],
     ['one the person declined', 'remove', { items: ['p1'] }, 'decline', { outcome: 'declined' }],
-    ['one nobody answered', 'remove', { items: ['p1'] }, 'timeout', { outcome: 'unanswered', reason: '超时没有回答' }],
     ['one with wrong arguments', 'rename', { items: [] }, 'accept', { outcome: 'failed', reason: '参数不正确' }],
     ['one of a tool there is none of', 'paint', {}, 'accept', { title: '未知工具', tool: 'paint', outcome: 'failed' }],
     ['one the connection may not make', 'make', { items: ['p1'] }, 'accept', { outcome: 'refused', reason: '没有权限' }],
@@ -480,7 +546,6 @@ describe('Dispatcher', () => {
       grants: new Grants(),
       plans: new Plans(),
       spend: { run: unused },
-      ask: unused,
       error: () => undefined,
       newId: unused,
     })
@@ -503,16 +568,16 @@ describe('Dispatcher', () => {
   it('runs no delete the person declined, and the pictures stay', async () => {
     const { a, call, ran } = await setup('decline')
     const result = await call('remove', { items: ['p1'] }, { tier: 'edit' })
-    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('declined') })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('The person said no to q1 (删除图片)') })
     expect(ran).toEqual([])
     expect(session.bus.document.nodes[a]).toBeDefined()
   })
 
-  it('deletes with a grant the bus accepts once the person agrees, asking the calling page about the named pictures', async () => {
-    const { a, call, asked } = await setup('accept')
+  it('deletes with a grant the bus accepts once the person agrees, asking about the named pictures', async () => {
+    const { a, call, waited } = await setup('accept')
     expect(await call('remove', { items: ['p1'] }, { tier: 'edit' })).toEqual({ text: 'deleted' })
     expect(session.bus.document.nodes[a]).toBeUndefined()
-    expect(asked[0]).toMatchObject({ danger: true, client: 'tab', origin: { kind: 'agent', node: a }, details: [{ text: '「灯塔」' }] })
+    expect(waited).toMatchObject([{ agent: 'Agent', node: a, lines: [{ title: '删除图片', objects: ['灯塔'], irreversible: true }] }])
   })
 
   it.each<[string, AskAnswer | null, boolean, string]>([
@@ -549,12 +614,6 @@ describe('Dispatcher', () => {
     expect(asks.pending()).toEqual([])
     expect(await result).toMatchObject({ isError: true })
     expect({ ran, started }).toEqual({ ran: [], started: [] })
-  })
-
-  it('with no page, deletes once the person agrees the caller’s way', async () => {
-    const { a, call } = await setup('accept', 0.5, () => Promise.resolve({ action: 'accept', values: {} }))
-    expect(await call('remove', { items: ['p1'] }, { tier: 'edit' })).toEqual({ text: 'deleted' })
-    expect(session.bus.document.nodes[a]).toBeUndefined()
   })
 
   it('gives no grant to a call nobody approved', async () => {
@@ -764,26 +823,24 @@ describe('Dispatcher', () => {
     },
   })
 
-  it.each(['accept', 'decline', 'cancel', 'timeout', 'unavailable'] as const)(
-    'runs what is asked about only on a yes, asking the calling page as the agent (%s)',
+  it.each(['accept', 'decline'] as const)(
+    'runs what is asked about only on a yes, asking as the agent, with what it is told of it (%s)',
     async (answer) => {
-      const { call, ran, asked, registry } = await setup(answer)
+      const { call, ran, waited, registry } = await setup(answer)
       registry.register(fetchTool(ran))
       const result = await call('fetch_model', {}, { admin: true })
-      expect(asked).toMatchObject([
-        { title: 'Agent想下载', details: [{ text: 'Pixel' }], client: 'tab', origin: { kind: 'agent', label: 'Agent' } },
-      ])
+      expect(waited).toMatchObject([{ agent: 'Agent', lines: [{ title: '下载', facts: ['Pixel'] }] }])
       expect({ ran, isError: result.isError === true }).toEqual({ ran: answer === 'accept' ? ['fetch'] : [], isError: answer !== 'accept' })
     },
   )
 
   it('lets only a caller that holds admin call an admin tool, and asks only a page that holds admin', async () => {
-    const { call, ran, asked, registry } = await setup('accept')
+    const { call, ran, waited, registry } = await setup('accept')
     registry.register(fetchTool(ran))
     expect(await call('fetch_model', {})).toMatchObject({ isError: true, text: expect.stringContaining('may not do') })
-    expect({ ran, asked }).toEqual({ ran: [], asked: [] })
+    expect({ ran, waited }).toEqual({ ran: [], waited: [] })
     await call('fetch_model', {}, { admin: true })
-    expect(asked).toEqual([expect.objectContaining({ scope: 'admin' })])
+    expect(waited).toEqual([expect.objectContaining({ scope: 'admin' })])
   })
 
   it('words wrong arguments in English for the model, though the kernel words zod in Chinese for people', async () => {
