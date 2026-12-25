@@ -18,10 +18,10 @@ import {
   placeOf,
   placesOf,
   readImage,
-  stillOf,
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import { stillOf } from '@picreation/kernel/shared/media'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import { isFile } from '@picreation/kernel/shared/readiness'

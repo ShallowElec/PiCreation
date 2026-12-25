@@ -24,11 +24,12 @@ import {
 import { isLoopback } from '../admin'
 import { accountOf, namedAccount } from '../auth'
 import type { Principal } from '../shared/auth'
+import { assetType } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
 import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
 import type { JsonSchema, ToolDef, ToolRegistry, ToolResult } from '../tools/registry'
 import { HeldCalls, takesForms } from './elicit'
-import { assetType, assetUri, serveAssets } from './resources'
+import { assetUri, serveAssets } from './resources'
 import type { Skills } from './skills'
 
 export interface McpOptions {

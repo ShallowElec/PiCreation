@@ -18,7 +18,7 @@ import { followCut, storedCut } from '../shared/followCut'
 import { peerCut } from '../shared/peerFilm'
 import { IMAGE, NOTHING_OFFERED, readImage, shownResult } from '../shared/image'
 import { filmChange } from '../shared/reviews'
-import { mediaOf } from '../shared/shots'
+import { mediaOf } from '../shared/media'
 import type { Cut, FilmSource, StoredCut } from '../shared/timeline'
 import { readWords } from '../shared/text'
 

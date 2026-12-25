@@ -26,13 +26,8 @@ import type { IdleShutdown } from './idleShutdown'
 import { createWhole, Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
-import type { BackendInfo, BackendSummary, EnvInfo, PluginInfo } from './shared/api'
+import { CALLS, type BackendInfo, type BackendSummary, type EnvInfo, type PluginInfo } from './shared/api'
 import type { Principal } from './shared/auth'
-import { backendsCalls } from './shared/calls/backends'
-import { componentsCalls } from './shared/calls/components'
-import { downloadsCalls } from './shared/calls/downloads'
-import { modelsCalls } from './shared/calls/models'
-import { runtimesCalls } from './shared/calls/runtimes'
 import {
   mapInputs,
   OWNER,
@@ -48,7 +43,7 @@ import {
 } from './shared/calls/worker'
 import { entryOf, pathIn } from './shared/models'
 import { because, DISK_FULL, inWords, worded } from './shared/reason'
-import { KernelError, type CallContext, type Handlers } from './shared/rpc'
+import { KernelError, type CallContext, type Handlers, type WorkerCalls } from './shared/rpc'
 import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
 import { callerOf, type WorkerJobs } from './workerJobs'
@@ -82,38 +77,11 @@ export type WorkerFile = z.infer<typeof workerFileSchema>
  * The calls of `CALLS` a worker answers: those on what its machine has. Projects, documents, views, delivery, the
  * agent, sites, shares and questions to a page are the client's, and a worker answers them as no call at all.
  */
-const SERVED: ReadonlySet<string> = new Set([
-  ...Object.keys(backendsCalls),
-  ...Object.keys(modelsCalls),
-  ...Object.keys(downloadsCalls),
-  ...Object.keys(componentsCalls),
-  // A fix restarts a picture of a project.
-  ...Object.keys(runtimesCalls).filter((name) => name !== 'applyFix'),
-  // Of the plugins' calls, those that only read, and those that set a plugin up for this machine, as its settings and
-  // credentials are its own: offloading fit for 8 GB is wrong for 48, and a ComfyUI's address is that machine's.
-  'pluginCatalog',
-  'credentialHint',
-  'savePluginSetting',
-  'saveCredential',
-  'enablePlugin',
-  // Its owner installs the plugins every kernel on its server loads, from the catalog or an archive sent to its store
-  // (`STORED`), never from a path, and browses its folders for the fields that name its paths, which only the owner,
-  // holding `own`, may.
-  'installPlugin',
-  'installFromCatalog',
-  'updatePlugin',
-  'removePlugin',
-  'listFolder',
-  'folderRoots',
-  // What the server offers its owner to start with: the plans that fit its GPU, the other tools' folders on it, and the
-  // disk its models go to; and starting one there.
-  'firstRun',
-  'starterSize',
-  'startStarter',
-])
+export const workerMachineCalls = Object.fromEntries(Object.entries(CALLS).filter(([, def]) => def.worker !== undefined)) as WorkerCalls<
+  typeof CALLS
+>
 
-/** Whether a worker answers call `name` of the kernel's calls (`CALLS`). */
-export const servedByWorker = (name: string): boolean => SERVED.has(name)
+export const servedByWorker = (name: string): name is keyof typeof workerMachineCalls => Object.hasOwn(workerMachineCalls, name)
 
 /** How long `filmTools` waits for a download in one request: `fetch`, which its client asks by, gives up after 5 minutes. */
 const FETCHED_MS = 60_000
@@ -124,24 +92,8 @@ const STORED = /^store:([0-9a-f]{64})$/
 /** What a plugin declares that only its machine runs; a kernel on the server never runs a plugin that declares any. */
 export const MACHINE_KINDS = ['components', 'pythonEnvs', 'starterPlans', 'mirrors', 'toolFolders'] as const
 
-/**
- * Served calls only the admin may make, though a kernel client holds their scope: the server's first run is its owner's,
- * and tells the paths of its folders and reads model sites for it.
- */
-const OWNER_ONLY: ReadonlySet<string> = new Set(['firstRun', 'starterSize'])
-
 /** The kinds of a backend's library a kernel client may download: model files, never code such as an engine or a node pack. */
 const MODEL_ITEMS: ReadonlySet<LibraryKind> = new Set(['model', 'text-encoder', 'vae', 'lora', 'control'])
-
-/** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
-const REQUESTER_CALLS: ReadonlySet<string> = new Set([
-  'pauseDownload',
-  'resumeDownload',
-  'cancelDownload',
-  'cancelSoonDownload',
-  'undoCancelSoonDownload',
-  'downloadFirst',
-])
 
 /** What the client asks the worker to download: a request as a plugin's is checked, into the model library only. */
 const downloadSchema = requestSchema.refine((r) => r.into === 'models', {
@@ -223,7 +175,7 @@ export function checkAccount(clients: Pick<WorkerClients, 'accountsOf'>, ctx: Ca
 /**
  * A worker's dispatch: its own calls (`workerCalls`) by `own`, the kernel's it serves by `kernel`, and no others. A
  * download's calls need `admin`, which only the admin holds; the account that asked for it may make them as well
- * (`REQUESTER_CALLS`), and cancelling one that waits for the admin, or that the admin declined, drops it. The admin
+ * (`worker: 'requester'`), and cancelling one that waits for the admin, or that the admin declined, drops it. The admin
  * cancelling another account's download is told to `views`, as that person's page says so.
  */
 export function workerDispatch(
@@ -249,8 +201,9 @@ export function workerDispatch(
   const cancelledByAdmin = new Set<string>()
   return async (name, args, ctx) => {
     if (Object.hasOwn(workerCalls, name)) return own(name, args, ctx)
-    if (!SERVED.has(name)) throw new KernelError('not-found', `a worker has no call ${name}`)
-    if (OWNER_ONLY.has(name)) requireScope(ctx.principal, 'admin')
+    if (!servedByWorker(name)) throw new KernelError('not-found', `a worker has no call ${name}`)
+    const access = workerMachineCalls[name].worker
+    if (access === 'owner') requireScope(ctx.principal, 'admin')
     if (name === 'installPlugin') {
       // Before the store is looked in, so a client that may not install learns nothing of what it holds.
       requireScope(ctx.principal, 'admin')
@@ -266,7 +219,7 @@ export function workerDispatch(
       }
       return answer
     }
-    const id: unknown = REQUESTER_CALLS.has(name) && Array.isArray(args) ? args[0] : undefined
+    const id: unknown = access === 'requester' && Array.isArray(args) ? args[0] : undefined
     if (typeof id !== 'string') return kernel(name, args, ctx)
     const requested = requests.whose(id)
     if (requested !== undefined) {

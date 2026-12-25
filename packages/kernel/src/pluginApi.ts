@@ -109,9 +109,9 @@ export interface PluginApiServices {
   agentTools: { execute(plugin: string, call: string, command: string, args: unknown): Outcome | undefined }
   backends: Backends
   components: Components
-  gpu: Pick<Gpu, 'devices'>
+  gpu?: Pick<Gpu, 'devices'> | undefined
   /** Turns on the GPU (`context.gpu.acquire`), and what each plugin says it holds there. */
-  arbiter: Pick<GpuArbiter, 'acquire' | 'holding' | 'exited'>
+  arbiter?: Pick<GpuArbiter, 'acquire' | 'holding' | 'exited'> | undefined
   library: ModelLibrary
   queue: Downloads
   /** The edit-step runs under way; a plugin's redraws and engine calls go to the run they name. */
@@ -127,7 +127,7 @@ export interface PluginApiServices {
   /** The programs run for plugins (`context.process`). */
   processes: ProcessSupervisor
   /** The plugins' Python environments (`context.python`); a plugin reaches only its own, by their ids. */
-  envs: Pick<PythonEnvs, 'settled' | 'info' | 'python' | 'install' | 'derive'>
+  envs?: Pick<PythonEnvs, 'settled' | 'info' | 'python' | 'install' | 'derive'> | undefined
   /** Where plugins' downloads and requests (`context.net`) go, with the kernel's own. */
   net: Pick<Net, 'download' | 'fetch' | 'env' | 'resolve'>
   /** Puts a question to the person at a page (`ask.ts`). */
@@ -138,6 +138,12 @@ export interface PluginApiServices {
   invoke(plugin: string, target: string, method: string, args: unknown[], options?: InvokeOptions): Promise<unknown>
   /** Tells `plugin`'s process what one of its programs did, or how far one of its downloads got. */
   tell<T extends 'process.line' | 'process.state' | 'net.progress' | 'python.changed'>(plugin: string, topic: T, payload: Topics[T]): void
+}
+
+export type ProjectPluginApi = Pick<PluginApiServices, 'steps' | 'execute' | 'read' | 'agentTools' | 'ask' | 'spend'>
+
+export type PluginApiOptions = Omit<PluginApiServices, keyof ProjectPluginApi> & {
+  projectApi?: ProjectPluginApi | undefined
 }
 
 /** What a plugin's `register` says of a model file or folder, which it names by its full path. */
@@ -233,8 +239,14 @@ function inside(dir: string, path: string): boolean {
   return rest !== '' && rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest)
 }
 
+/** Server projects leave GPU access and Python environments to the worker. */
+function localCompute<T>(service: T | undefined): T {
+  if (service === undefined) throw new PluginApiError('refused', '服务器的运行环境由所有者管理')
+  return service
+}
+
 /** The methods every plugin process can call, over the kernel's services. */
-export function pluginApi(s: PluginApiServices): PluginApi & {
+export function pluginApi(s: PluginApiOptions): PluginApi & {
   /**
    * The plugin's process is gone: its downloads and requests under way are called off, as nobody waits for them, and
    * its GPU turn and leases end.
@@ -246,13 +258,20 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
   const declared = (plugin: string, backend: string) => {
     if (!s.declares(plugin, backend)) throw new PluginApiError('refused', `插件没有声明后端 ${backend}`)
   }
+  const project = () => {
+    const api = s.projectApi
+    if (!api) throw new PluginApiError('refused', '这项操作只能在项目中使用，不能在工作机上调用')
+    return api
+  }
   // A plugin draws only for a run of its own steps that is under way, so it cannot spend on engines outside one.
   const running = (plugin: string, run: string) => {
-    if (!s.steps.running(plugin, run)) throw new PluginApiError('refused', '这次编辑已经结束，或者不属于这个插件')
+    const { steps } = project()
+    if (!steps.running(plugin, run)) throw new PluginApiError('refused', '这次编辑已经结束，或者不属于这个插件')
+    return steps
   }
-  const ownEnv = async (plugin: string, env: string) => {
-    await s.envs.settled()
-    const info = s.envs.info(plugin, env)
+  const ownEnv = async (envs: NonNullable<PluginApiServices['envs']>, plugin: string, env: string) => {
+    await envs.settled()
+    const info = envs.info(plugin, env)
     if (!info) throw new PluginApiError('not-found', `插件没有声明运行环境 ${env}`)
     return info
   }
@@ -314,7 +333,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     'agentTools.execute': {
       args: z.tuple([z.string(), z.string().min(1), z.unknown()]),
       run: ({ id }, [call, command, args]) => {
-        const outcome = s.agentTools.execute(id, call, command, args)
+        const outcome = project().agentTools.execute(id, call, command, args)
         if (!outcome) throw new PluginApiError('refused', '这次工具调用已经结束，或者不属于这个插件')
         return result(outcome)
       },
@@ -332,6 +351,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         }),
       ]),
       run: async ({ id, account, aside, signal }, [question]) => {
+        const api = s.projectApi
+        if (!api) return false
         const own = asking.get(id) ?? new Set<AbortController>()
         const abort = new AbortController()
         asking.set(id, own.add(abort))
@@ -339,7 +360,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
           const origin = { kind: 'plugin' as const, label: s.name(id) }
           const by = account === undefined ? {} : { account }
           const over = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal
-          const ask = () => s.ask({ ...question, origin, scope: 'admin', ...by }, over)
+          const ask = () => api.ask({ ...question, origin, scope: 'admin', ...by }, over)
           const answer = await (aside ? aside(ask) : ask())
           return answer.action === 'accept'
         } finally {
@@ -383,7 +404,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       // for what it changes, and a plugin's process cannot put its edits into a turn, or the undo, of another's.
       run: ({ actor, turn, account }, [command, args, options]) =>
         result(
-          s.execute({
+          project().execute({
             command,
             args,
             actor,
@@ -395,7 +416,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     },
     'document.read': {
       args: z.tuple([]),
-      run: () => s.read(),
+      run: () => project().read(),
     },
     'downloads.cancel': {
       args: z.tuple([z.string()]),
@@ -413,51 +434,40 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     },
     'edit.engine': {
       args: z.tuple([z.string(), z.string().min(1), taskSchema]),
-      run: ({ id }, [run, task, request]) => {
-        running(id, run)
-        return s.steps.engine(id, run, task, request)
-      },
+      run: ({ id }, [run, task, request]) => running(id, run).engine(id, run, task, request),
     },
     'edit.image.read': {
       args: z.tuple([z.string(), z.string().min(1)]),
-      run: ({ id }, [run, path]) => {
-        running(id, run)
-        return s.steps.read(id, run, path)
-      },
+      run: ({ id }, [run, path]) => running(id, run).read(id, run, path),
     },
     'edit.image.resize': {
       args: z.tuple([z.string(), bitmapSchema, z.int().positive(), z.int().positive()]),
       run: ({ id }, [run, bitmap, width, height]) => {
-        running(id, run)
+        const steps = running(id, run)
         const blocker = sizeBlocker({ width, height })
         if (blocker) throw new PluginApiError('invalid', blocker)
-        return s.steps.resize(id, run, bitmap, width, height)
+        return steps.resize(id, run, bitmap, width, height)
       },
     },
     'edit.image.write': {
       args: z.tuple([z.string(), bitmapSchema, z.string().min(1)]),
-      run: ({ id }, [run, bitmap, path]) => {
-        running(id, run)
-        return s.steps.write(id, run, bitmap, path)
-      },
+      run: ({ id }, [run, bitmap, path]) => running(id, run).write(id, run, bitmap, path),
     },
     'edit.redraw': {
       args: z.tuple([z.string(), redrawSchema]),
-      run: ({ id }, [run, request]) => {
-        running(id, run)
-        return s.steps.redraw(id, run, request)
-      },
+      run: ({ id }, [run, request]) => running(id, run).redraw(id, run, request),
     },
     // Called off, it answers nothing rather than fail: the plugin has rejected its own wait, and no failure goes to its log.
     'gpu.acquire': {
       args: z.tuple([handleSchema, z.strictObject({ bytes: z.number().min(0).optional(), label: z.string().trim().min(1).max(200) })]),
       run: async ({ id }, [handle, { bytes, label }]) => {
+        const arbiter = localCompute(s.arbiter)
         const own = leases.get(id) ?? new Map<string, { abort: AbortController; lease?: Lease }>()
         if (own.has(handle)) throw new PluginApiError('invalid', `显卡租约 ${handle} 已经存在`)
         const entry: { abort: AbortController; lease?: Lease } = { abort: new AbortController() }
         leases.set(id, own.set(handle, entry))
         try {
-          entry.lease = await s.arbiter.acquire(id, { ...(bytes !== undefined ? { bytes } : {}), label, signal: entry.abort.signal })
+          entry.lease = await arbiter.acquire(id, { ...(bytes !== undefined ? { bytes } : {}), label, signal: entry.abort.signal })
         } catch (error) {
           own.delete(handle)
           if (entry.abort.signal.aborted) return
@@ -465,14 +475,15 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         }
       },
     },
-    'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
+    'gpu.devices': { args: z.tuple([]), run: () => localCompute(s.gpu).devices() },
     'gpu.holding': {
       args: z.tuple([z.number().min(0)]),
-      run: ({ id }, [bytes]) => s.arbiter.holding(id, bytes),
+      run: ({ id }, [bytes]) => localCompute(s.arbiter).holding(id, bytes),
     },
     'gpu.release': {
       args: z.tuple([handleSchema]),
       run: ({ id }, [handle]) => {
+        localCompute(s.arbiter)
         const own = leases.get(id)
         const entry = own?.get(handle)
         own?.delete(handle)
@@ -558,28 +569,31 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         }),
       ]),
       run: async ({ id }, [env, extra]) => {
-        await ownEnv(id, env)
-        return s.envs.derive(id, env, extra)
+        const envs = localCompute(s.envs)
+        await ownEnv(envs, id, env)
+        return envs.derive(id, env, extra)
       },
     },
     'python.install': {
       args: z.tuple([z.string()]),
       run: async ({ id }, [env]) => {
-        await ownEnv(id, env)
+        const envs = localCompute(s.envs)
+        await ownEnv(envs, id, env)
         // A failed build says why in the environment's state too, which the plugin hears in the words the page shows,
         // with where to fix it.
-        await s.envs.install(id, env).catch(async (error: unknown) => {
-          if (error instanceof KernelError) throw unreadyError(await ownEnv(id, env))
+        await envs.install(id, env).catch(async (error: unknown) => {
+          if (error instanceof KernelError) throw unreadyError(await ownEnv(envs, id, env))
           throw error
         })
-        if (s.envs.python(id, env) === null) throw unreadyError(await ownEnv(id, env))
+        if (envs.python(id, env) === null) throw unreadyError(await ownEnv(envs, id, env))
       },
     },
     'python.ready': {
       args: z.tuple([z.string()]),
       run: async ({ id }, [env]) => {
-        const info = await ownEnv(id, env)
-        const python = s.envs.python(id, env)
+        const envs = localCompute(s.envs)
+        const info = await ownEnv(envs, id, env)
+        const python = envs.python(id, env)
         if (python === null) throw unreadyError(info)
         served.set(`${id}/${env}`, python)
         return python
@@ -590,6 +604,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     'spend.begin': {
       args: z.tuple([z.strictObject({ title: oneLine(40), estimate: costSchema })]),
       run: async (caller, [{ title, estimate }]) => {
+        const api = project()
         const own = spending.get(caller.id) ?? new Map<string, { begun: boolean; end(cost: Cost | null): void }>()
         spending.set(caller.id, own)
         const handle = randomUUID()
@@ -601,7 +616,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         own.set(handle, entry)
         const turn = caller.turn === undefined ? {} : { turn: caller.turn }
         const account = caller.account === undefined ? {} : { account: caller.account }
-        const pay: Payer = caller.payer ?? ((spend) => s.spend.run({ ...spend, actor: caller.actor, ...turn, ...account }))
+        const pay: Payer = caller.payer ?? ((spend) => api.spend.run({ ...spend, actor: caller.actor, ...turn, ...account }))
         const spend: Spend = {
           kind: 'spend',
           title,
@@ -636,6 +651,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     'spend.end': {
       args: z.tuple([z.string(), costSchema.nullable()]),
       run: ({ id }, [handle, cost]) => {
+        project()
         const entry = spending.get(id)?.get(handle)
         if (!entry?.begun) throw new PluginApiError('not-found', `没有进行中的花费 ${handle}`)
         entry.end(cost)
@@ -661,10 +677,11 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       spends?.clear()
       spending.delete(plugin)
       leases.delete(plugin)
-      s.arbiter.exited(plugin)
+      s.arbiter?.exited(plugin)
       s.components.unregister(plugin)
     },
     envs: (list) => {
+      if (!s.envs) return
       for (const { plugin, id } of list) {
         const key = `${plugin}/${id}`
         const python = s.envs.python(plugin, id)

@@ -137,30 +137,40 @@ export async function mp4(file: FileHandle, size: number): Promise<Carrier> {
       return (own || value !== text ? labelAt(value) : undefined) ?? []
     })
   })
+  // A fragmented movie can name its tracks even when the tables cannot tell their duration.
+  const bytes = (x: Box) => moov.subarray(x.data, x.end)
+  const tracks = top.flatMap((track) => {
+    if (track.type !== 'trak') return []
+    const parts = held(moov, track)
+    const media = parts.find((x) => x.type === 'mdia')
+    const handler = media && held(moov, media).find((x) => x.type === 'hdlr')
+    if (!handler) return []
+    return [{ kind: bytes(handler).toString('latin1', 8, 12), header: parts.find((x) => x.type === 'tkhd') }]
+  })
+  const video = tracks.some((track) => track.kind === 'vide')
+  const audio = tracks.some((track) => track.kind === 'soun')
   return {
     ...(labels[0] === undefined ? {} : { label: labels[0] }),
     credentials,
     generated,
+    ...(video || audio ? { trackKind: video ? 'video' : 'audio' } : {}),
     seconds() {
       const about = top.find((x) => x.type === 'mvhd')
       // Written in fragments, only what came first is in its tables.
       if (!about || top.some((x) => x.type === 'mvex')) return undefined
-      const first = (within: Box, type: string) => held(moov, within).find((x) => x.type === type)
-      const bytes = (x: Box) => moov.subarray(x.data, x.end)
-      const tracks = top.flatMap((track) => {
-        if (track.type !== 'trak') return []
-        const [header, media] = [first(track, 'tkhd'), first(track, 'mdia')]
-        const handler = media && first(media, 'hdlr')
-        if (!header || !handler) return []
+      let picture = 0
+      let sound = 0
+      for (const { kind, header } of tracks) {
+        if (!header) continue
         const b = bytes(header)
         // Version 1 of a header has 64-bit times; one of a file written as it streams has none, or all bits set.
         const units = b[0] ? Number(b.readBigUInt64BE(28)) : b.readUInt32BE(20)
-        return [{ kind: bytes(handler).toString('latin1', 8, 12), units: units < 0xffffffff ? units : 0 }]
-      })
-      // As long as the longest of its video tracks, or of its sound where it has no picture.
-      const longest = (kind: string) => Math.max(0, ...tracks.flatMap((track) => (track.kind === kind ? [track.units] : [])))
+        if (units >= 0xffffffff) continue
+        if (kind === 'vide') picture = Math.max(picture, units)
+        if (kind === 'soun') sound = Math.max(sound, units)
+      }
       const b = bytes(about)
-      return (longest('vide') || longest('soun')) / b.readUInt32BE(b[0] ? 20 : 12)
+      return (picture || sound) / b.readUInt32BE(b[0] ? 20 : 12)
     },
     media() {
       if (unknown) throw new Error(`an MP4 with ${unknown} beside its moov`)

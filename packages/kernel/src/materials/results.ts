@@ -8,11 +8,13 @@ import { lstat, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { NodeRecord } from '@picreation/core'
+import type { MediaKind } from '@picreation/plugin-api'
 import { migrate, type RawProject } from '../formats'
 import { ASSETS, readProjectFile, writeAtomic } from '../project'
 import { projectKey } from '../projects'
 import type { ProjectSummary } from '../shared/api'
-import { kindOf, ran, readImage, type Recipe, type Result } from '../shared/image'
+import { ran, readImage, type GenerationRecord, type Recipe } from '../shared/image'
+import { kindOf, type MediaAsset } from '../shared/media'
 import type { ProjectCard } from '../shared/materials'
 import { messageOf } from '../shared/reason'
 import { dropUnused, enterFile, type FileBytes } from './entries'
@@ -27,8 +29,10 @@ const BATCH = 100
 export type ListedProject = Pick<ProjectSummary, 'key' | 'dir' | 'name' | 'modified' | 'owner' | 'missing' | 'problem'>
 
 /** A result that a run made, with the card it is on. */
-interface Made extends Result {
-  made: NonNullable<Result['made']>
+interface Made {
+  media: MediaAsset
+  made: GenerationRecord
+  liked: boolean
   /** As the library knows it: its project, card and asset. */
   id: string
   node: string
@@ -39,7 +43,7 @@ interface Made extends Result {
 /** One about to be entered: its file, and when it was made. */
 interface Found {
   result: Made
-  file: FileBytes
+  file: FileBytes & { kind: MediaKind }
   added: number
 }
 
@@ -70,7 +74,8 @@ async function resultsOf({ key, dir }: ListedProject): Promise<Made[]> {
     if (n % BATCH === 0) await nextTurn()
     const { name = '', results = [] } = readImage(card) ?? {}
     for (const result of results)
-      if (ran(result) && assets.has(result.asset)) found.push({ ...result, id: `${key}/${node}/${result.asset}`, node, name })
+      if (ran(result) && assets.has(result.asset))
+        found.push({ media: result, made: result.made, liked: result.liked ?? false, id: `${key}/${node}/${result.asset}`, node, name })
   }
   return found
 }
@@ -280,10 +285,10 @@ export class ProjectResults {
 
   /** Tells of the file of `result`, opened only when the library does not know it. */
   async #lookAt(result: Made, dir: string): Promise<Found> {
-    const { asset, width, height, duration, made } = result
+    const { asset, width, height, duration } = result.media
     const path = join(dir, ASSETS, asset)
     const hash = asset.slice(0, 64)
-    const kind = kindOf(result)
+    const kind = kindOf(result.media)
     const { format, bytes } = this.#o.index().get<FileBytes>('SELECT format, bytes FROM file WHERE hash = ?', hash) ?? {
       format: (await formatAt(path)) ?? extname(asset).slice(1),
       bytes: (await stat(path)).size,
@@ -293,13 +298,20 @@ export class ProjectResults {
     return {
       result,
       file: { hash, format, bytes, kind, ...shape, ...(duration === undefined ? {} : { duration }) },
-      added: made.at ?? Math.round((await stat(path)).mtimeMs),
+      added: result.made.at ?? Math.round((await stat(path)).mtimeMs),
     }
   }
 
   #enter(project: number, { result, file, added }: Found): void {
     const index = this.#o.index()
-    const { id, node, asset, name, made, liked = false } = result
+    const {
+      id,
+      node,
+      media: { asset },
+      name,
+      made,
+      liked,
+    } = result
     const { recipe, seed = null, provenance } = made
     const changed = index.get<{ key: number }>(
       `INSERT INTO result (id, project, node, asset, kind, file, name, by_name, recipe, model, seed, liked, added)
@@ -314,7 +326,7 @@ export class ProjectResults {
         project,
         node,
         asset,
-        kind: kindOf(result),
+        kind: file.kind,
         file: enterFile(index, file, added).key,
         name,
         recipe: JSON.stringify(recipe),

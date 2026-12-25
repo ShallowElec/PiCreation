@@ -18,7 +18,6 @@ import {
   fitChange,
   IMAGE,
   inputEdges,
-  mediaKinds,
   nameFromPrompt,
   nodeRect,
   OUT,
@@ -42,6 +41,7 @@ import {
   type Socket,
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
+import { mediaKinds } from '../shared/media'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
 import { cardSettings, withoutSetting } from '../shared/shotPlaces'

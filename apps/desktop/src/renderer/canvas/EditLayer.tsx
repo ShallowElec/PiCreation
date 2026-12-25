@@ -4,9 +4,10 @@
  * the edges to drag out, the part to keep. The steps are those plugins contribute. editPage.ts has the page's rules.
  */
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
-import { stepKind, type MediaKind } from '@picreation/plugin-api'
+import { stepKind } from '@picreation/plugin-api'
 import { capabilityVerb, type BackendInfo, type BackendSummary, type Contribution } from '@picreation/kernel/shared/api'
-import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import { currentResult, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import { kindOf, type MediaAsset } from '@picreation/kernel/shared/media'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { backendsFor, engineForTask, engineProblem, goesByItself, keyReason, platformsFor } from '@picreation/kernel/shared/standing'
 import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool as HeldTool } from '@picreation/kernel/shared/steps'
@@ -108,15 +109,7 @@ export function availability(steps: readonly Contribution<'editSteps'>[], backen
 }
 
 /** A picture or a video as one of its states: its file and its size in pixels. */
-export interface Frame {
-  asset: string
-  width: number
-  height: number
-  /** Absent for a picture. A video has its length in seconds, its frames per second and its still. */
-  kind?: MediaKind | undefined
-  duration?: number | undefined
-  fps?: number | undefined
-  poster?: string | undefined
+export interface Frame extends MediaAsset {
   /** How it is shown turned, and has its size, while the tool in hand turns it; its file is as it was. */
   turn?: Turned
   /** The selected area of the edit step that is running, when it has one. */

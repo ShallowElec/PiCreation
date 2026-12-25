@@ -13,14 +13,12 @@ import { readFilm } from '../shared/film'
 import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe, readImage, type Recipe } from '../shared/image'
+import { mediaOf } from '../shared/media'
+import { assetType } from '../shared/mediaId'
 import { isFull, messageOf } from '../shared/reason'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
-import { mediaOf } from '../shared/shots'
 import { asBroughtIn } from '../upright'
-
-/** The file type of a stored picture, by its extension. */
-const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }
 
 const total = (files: AssetFile[]) => ({ count: files.length, bytes: files.reduce((sum, f) => sum + f.bytes, 0) })
 
@@ -35,7 +33,10 @@ export function assetsRoutes({
   library,
   projects,
   logs,
-}: KernelParts): Handlers<typeof assetsCalls> {
+}: Pick<
+  KernelParts,
+  'current' | 'backends' | 'settings' | 'shares' | 'formats' | 'carried' | 'keptSources' | 'library' | 'projects' | 'logs'
+>): Handlers<typeof assetsCalls> {
   /**
    * What the backends list to the person of `ctx`, read when asked: an importer on a server's worker has the server's
    * backend list the model it read by the time it answers.
@@ -77,10 +78,10 @@ export function assetsRoutes({
       const backend = backends.info(accountOf(ctx.principal))
       const fit = (v: number) => Math.min(4096, Math.max(64, v))
       const base = { ...defaultRecipe(settings(accountOf(ctx.principal)), backend), width: fit(width), height: fit(height) }
-      const type = PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? ''
+      const type = assetType(asset)
       // An importer on a server's worker keeps what it reads there, which a person who may only view must not cause.
       const account = refusal(ctx.principal, 'edit') === null ? namedAccount(ctx.principal) : undefined
-      const found = await embeddedRecipe(formats, path, type, asset, base, listed(ctx), account)
+      const found = await embeddedRecipe(formats, path, type.startsWith('image/') ? type : '', asset, base, listed(ctx), account)
       if (!found) return { width, height, recipe: null }
       if (found.recipe.source) await brought(found.recipe.source, path, ctx)
       return { width, height, ...found, recipe: applyRefs(found.recipe, backends.info(accountOf(ctx.principal)), library.list()) }
@@ -178,7 +179,7 @@ export function assetsRoutes({
 }
 
 /** Stores a picture's bytes in the open project. Not a call: the bytes arrive as the body of `POST /assets`. */
-export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Promise<string> {
+export function importImage({ current }: Pick<KernelParts, 'current'>): (bytes: Uint8Array) => Promise<string> {
   return async (bytes) => {
     if (!(bytes instanceof Uint8Array)) throw new KernelError('invalid', 'expected the picture as bytes')
     return current().project.putAsset(await asBroughtIn(bytes))
@@ -186,7 +187,7 @@ export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Pr
 }
 
 /** Large uploads belong to the session that accepted their first byte, even if another project opens. */
-export function importMedia({ current, temp }: KernelParts) {
+export function importMedia({ current, temp }: Pick<KernelParts, 'current' | 'temp'>) {
   return async (body: AsyncIterable<Uint8Array>): Promise<string> => {
     const session = current()
     const dir = await mkdtemp(join(temp, 'picreation-media-'))

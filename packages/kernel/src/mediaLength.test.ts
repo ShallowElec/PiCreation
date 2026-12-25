@@ -2,7 +2,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { mediaSeconds } from './mediaLength'
+import { storeFiles, storeMedia } from './mediaFiles'
+import { mediaTiming } from './mediaLength'
+import { Project } from './project'
 
 let dir: string
 beforeEach(async () => {
@@ -68,6 +70,49 @@ const mp3 = (count: number) => {
 const counted = Buffer.concat([hex('fffb90c0'), zeros(32), Buffer.from('VBRI'), zeros(377)])
 const FRAME = 1152 / 44_100
 
+it('uses the same video file for a generation and an edit, but trusts only the engine about the last frame', async () => {
+  const project = await Project.open(dir, 'p', '0.1.0')
+  const path = join(dir, 'movie')
+  await writeFile(path, webm(element('4489', float(5000))))
+  const video = { kind: 'video' as const, width: 640, height: 480, fps: 16, duration: 81 / 16 }
+  const made = await storeMedia(project, { ...video, file: path, mime: 'video/webm' })
+  const edited = await storeMedia(project, { ...video, path, seed: 7 })
+  expect(made).toEqual({ ...video, asset: expect.stringMatching(/\.webm$/) })
+  expect(edited).toEqual({ ...made, duration: 5 })
+})
+
+it.each([
+  ['M4A', Buffer.concat([box('ftyp', Buffer.from('M4A ')), movie(track('soun', lasts(2500)))]), 2.5],
+  ['audio-only MP4', mp4(track('soun', lasts(2500))), 2.5],
+  ['fragmented audio-only MP4', mp4(track('soun', lasts(0)), box('mvex')), undefined],
+] as const)('keeps %s as sound both on the card and for a paid edit', async (_, bytes, duration) => {
+  const project = await Project.open(dir, 'p', '0.1.0')
+  const file = join(dir, 'output')
+  await writeFile(file, bytes)
+  const output = { kind: 'audio' as const, file, mime: 'audio/mp4', duration: 3 }
+  const sound = await storeMedia(project, output)
+  expect(sound.kind).toBe('audio')
+  expect(sound.asset).toMatch(/\.mp4$/)
+  expect(sound.duration).toBe(duration)
+  expect(await storeFiles(project, output)).toEqual({ asset: sound.asset })
+})
+
+it.each([
+  ['an engine returning a video as sound', mp4(track('vide', lasts(1000))), 'audio'],
+  ['an engine returning a film with a soundtrack as sound', mp4(track('soun', lasts(1500)), track('vide', lasts(1000))), 'audio'],
+  ['an engine returning an audio-only MP4 as a video', mp4(track('soun', lasts(1000))), 'video'],
+  ['an engine returning sound as a video', wav(2500), 'video'],
+] as const)('rejects %s', async (_, bytes, kind) => {
+  const project = await Project.open(dir, 'p', '0.1.0')
+  const file = join(dir, 'output')
+  await writeFile(file, bytes)
+  const output =
+    kind === 'audio'
+      ? { kind, file, mime: 'audio/wav', duration: 1 }
+      : { kind, file, mime: 'video/mp4', duration: 1, width: 640, height: 480, fps: 24 }
+  await expect(storeMedia(project, output)).rejects.toThrow('引擎返回的文件类型不对')
+})
+
 it.each<[string, Buffer, number | undefined]>([
   ['an MP4 as its picture, not its longer sound', mp4(track('soun', lasts(5100)), track('vide', lasts(5063))), 5.063],
   ['an MP4 of sound alone', mp4(track('soun', lasts(2500))), 2.5],
@@ -105,7 +150,7 @@ it.each<[string, Buffer, number | undefined]>([
 ])('times %s', async (_, bytes, seconds) => {
   const file = join(dir, 'media')
   await writeFile(file, bytes)
-  const found = await mediaSeconds(file)
+  const { duration: found } = await mediaTiming(file)
   expect(found === undefined ? found : Number(found.toFixed(6))).toBe(seconds === undefined ? seconds : Number(seconds.toFixed(6)))
 })
 
@@ -117,5 +162,5 @@ it.each<[string, { duration: number; fps?: number }, number]>([
 ])('times a video of 5 s whose engine tells %s', async (_, told, seconds) => {
   const file = join(dir, 'media')
   await writeFile(file, webm(element('4489', float(5000))))
-  expect(await mediaSeconds(file, told)).toBe(seconds)
+  expect((await mediaTiming(file, told)).duration).toBe(seconds)
 })

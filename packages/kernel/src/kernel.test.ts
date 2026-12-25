@@ -1849,6 +1849,21 @@ describe('unused files', () => {
     expect(await readdir(join(dirname(assets), 'trash'))).toEqual([])
   })
 
+  it('keeps one reusable file while any card references it, without carrying the card into another project', async () => {
+    const asset = await kernel.importImage(png(7))
+    const first = await pictureOf(asset)
+    await pictureOf(asset)
+    const { key } = (await kernel.listProjects()).find((p) => p.open)!
+    const sources = [{ asset, kind: 'image', name: '灯塔', width: 1, height: 1 }]
+    expect(await kernel.projectMedia(key)).toEqual(sources)
+    await remove(first)
+    expect(await kernel.cleanUnused()).toMatchObject({ count: 0 })
+    await kernel.newProject()
+    expect(await kernel.projectMedia(key)).toEqual(sources)
+    expect(await kernel.adoptAssets([asset])).toEqual([])
+    expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(png(7)))
+  })
+
   it('brings a trashed file back when an undone deletion needs it', async () => {
     const asset = await kernel.importImage(png(1))
     const assets = dirname(kernel.assetPath(asset)!)

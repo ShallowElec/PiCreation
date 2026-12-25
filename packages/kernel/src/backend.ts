@@ -43,7 +43,6 @@ import {
   fitBlocker,
   hintsAt,
   inputIssue,
-  isPictureAsset,
   levelOf,
   resolvePlace,
   runnableModels,
@@ -54,6 +53,7 @@ import {
   type Provenance,
   type Recipe,
 } from './shared/image'
+import { isPictureAsset } from './shared/mediaId'
 import {
   autoV2,
   entryOf,

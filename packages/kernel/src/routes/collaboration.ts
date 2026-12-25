@@ -18,7 +18,11 @@ import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 const CLOSE_MS = 5_000
 
 /** A single local controller. Only the desktop holding the device identity may start or sign for its link. */
-export function collaborationRoutes({ current, dataDir, proxy, views }: KernelParts, clients: Clients, keychain?: Keychain) {
+export function collaborationRoutes(
+  { current, dataDir, proxy, views }: Pick<KernelParts, 'current' | 'dataDir' | 'proxy' | 'views'>,
+  clients: Clients,
+  keychain?: Keychain,
+) {
   let opened: Promise<Vault> | undefined
   const active = new Map<string, { room: Room; owner?: Session }>()
   let review: Review | undefined

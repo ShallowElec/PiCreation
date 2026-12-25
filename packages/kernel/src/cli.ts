@@ -53,7 +53,7 @@ import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from '
 import { serveCommand } from './gateway/serve'
 import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
-import { createKernel, type Busy, type Kernel } from './kernel'
+import { createKernel, type Busy, type Kernel, type WorkerKernel } from './kernel'
 import type { Keychain } from './secrets'
 import { Held, lockDataFolder, ProjectInUse } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
@@ -359,7 +359,7 @@ try {
   process.exit(1)
 }
 
-let kernel: Kernel
+let kernel: Kernel | WorkerKernel
 let server: Server
 /** Removes what the kernel wrote for others to find it by. */
 let unpublish: () => Promise<void>
@@ -432,7 +432,7 @@ try {
   faults.last = () => {
     // Nobody is told any more that a change is made, as this save may be past it.
     for (const opened of servers) void opened.close().catch(() => undefined)
-    return kernel.saved().then(() => kernel.logged())
+    return 'saved' in kernel ? kernel.saved().then(() => kernel.logged()) : kernel.logged()
   }
   server = await listen(kernel, {
     host: values.host,

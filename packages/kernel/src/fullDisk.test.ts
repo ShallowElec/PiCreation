@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
-import { createKernel, type Kernel } from './kernel'
+import { createKernel, type Kernel, type WorkerKernel } from './kernel'
 import { Ledger, type LedgerEntry } from './ledger'
 import { ModelLibrary } from './modelLibrary'
 import type { JobRequest, WorkerState } from './shared/calls/worker'
@@ -49,7 +49,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 
 let dir: string
-let kernel: Kernel | undefined
+let kernel: Kernel | WorkerKernel | undefined
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-full-'))
   for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {})
@@ -67,14 +67,18 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const start = async (as: { worker: true } | { projectsDir: string } = { projectsDir: join(dir, 'projects') }) =>
-  (kernel = await createKernel({
+function start(): Promise<Kernel>
+function start(as: { worker: true }): Promise<WorkerKernel>
+async function start(as: { worker: true } | { projectsDir: string } = { projectsDir: join(dir, 'projects') }) {
+  kernel = await createKernel({
     dataDir: join(dir, 'data'),
     ...as,
     builtInPlugins: fileURLToPath(new URL('../../../plugins', import.meta.url)),
     version: '1.2.3',
     fakeBackend: true,
-  }))
+  })
+  return kernel
+}
 /** What the fake backend is asked to draw, but for the model. */
 const REQUEST: Omit<JobRequest, 'model'> = {
   kind: 'image',
@@ -162,9 +166,9 @@ it('writes down as a worker stops how long a job held the GPU that ended while t
     return found.id
   }, 10_000)
   const { job } = (await kernel.dispatch('jobsSubmit', ['fake', { ...REQUEST, model }, 'k'], {})) as { job: string }
-  await vi.waitFor(() => expect(kernel.jobs!.list({ client: 'owner', admin: true }).queue?.[0]?.state).toBe('running'))
+  await vi.waitFor(() => expect(kernel.jobs.list({ client: 'owner', admin: true }).queue?.[0]?.state).toBe('running'))
   disk.refuses = 'ENOSPC'
-  await vi.waitFor(() => expect(kernel.jobs!.busy()).toBe(false), 10_000)
+  await vi.waitFor(() => expect(kernel.jobs.busy()).toBe(false), 10_000)
   disk.refuses = ''
   await kernel.close()
   expect(JSON.parse(await readFile(join(dir, 'data', 'usage.jsonl'), 'utf8'))).toMatchObject({ job, status: 'done' })

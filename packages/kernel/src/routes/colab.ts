@@ -25,7 +25,19 @@ interface PendingPreview {
  */
 const CLOSE_MS = 10_000
 
-export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePreferences, spend, version }: KernelParts, desktop: boolean) {
+export function colabRoutes(
+  {
+    current,
+    emit,
+    prefs,
+    dataDir,
+    logs,
+    machinePreferences,
+    spend,
+    version,
+  }: Pick<KernelParts, 'current' | 'emit' | 'prefs' | 'dataDir' | 'logs' | 'machinePreferences' | 'spend' | 'version'>,
+  desktop: boolean,
+) {
   const changed = () => emit('colab', null)
   const cli = new ColabCli({ dataDir: join(dataDir, 'colab'), log: (message) => logs.add('kernel', 'warn', message), changed })
   const previews = new Map<string, PendingPreview>()

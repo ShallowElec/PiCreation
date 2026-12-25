@@ -218,7 +218,7 @@ async function setup(
     input: z.object({ id: z.string() }),
     source: 'builtin',
     async run({ id }, ctx) {
-      ctx.session.runs.start([id], 'generate', { actor: ctx.actor, ...(ctx.turn === undefined ? {} : { turn: ctx.turn }) })
+      ctx.session.generate([id], { actor: ctx.actor, ...(ctx.turn === undefined ? {} : { turn: ctx.turn }) })
       return { text: 'started' }
     },
   })

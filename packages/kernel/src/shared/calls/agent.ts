@@ -15,6 +15,6 @@ export const agentCalls = {
    * Starts a turn on the calling page's conversation and answers at once with its id; while the page's turn runs, the
    * text steers it instead. Refused with no provider logged in.
    */
-  agentPrompt: call('edit', z.string().trim().min(1).max(4000)).returns<{ turn: string }>(),
+  agentPrompt: call({ scope: 'edit', spending: '发送' }, z.string().trim().min(1).max(4000)).returns<{ turn: string }>(),
   agentState: call('edit').returns<AgentState>(),
 } satisfies CallTable

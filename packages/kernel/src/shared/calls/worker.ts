@@ -11,7 +11,7 @@ import type {
 } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendModel, RunFailureCode, Session } from '../api'
-import { mediaKinds } from '../image'
+import { mediaKinds } from '../media'
 import type { DownloadStage } from '../models'
 import type { EngineState } from '../standing'
 import { call, type CallTable } from '../rpc'

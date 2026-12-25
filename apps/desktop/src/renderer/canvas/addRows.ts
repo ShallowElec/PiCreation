@@ -12,17 +12,16 @@ import {
   canMake,
   connectBlocker,
   currentResult,
-  kindOf,
   pictureTargets,
   placeOf,
   promptOf,
   readImage,
   runnableModels,
-  stillOf,
   videoModel,
   type ImageParams,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
 import { videoBlocker } from '@picreation/kernel/shared/standing'
 import { capabilityTags, pricesText, runSeconds } from '../labels'

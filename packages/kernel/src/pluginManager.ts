@@ -5,7 +5,6 @@
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { AgentSecrets } from '@picreation/agent'
-import type { Invocation, Outcome } from '@picreation/core'
 import {
   settingValueSchema,
   type CheckResult,
@@ -26,14 +25,12 @@ import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
 import type { Components } from './components'
-import type { Gpu } from './gpu/probe'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
-import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { plain } from './plain'
-import { pluginApi, type Payer, type PluginApiServices, type PluginCaller } from './pluginApi'
+import { pluginApi, type Payer, type PluginApiServices, type PluginCaller, type ProjectPluginApi } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
@@ -293,33 +290,23 @@ export interface PluginManagerOptions {
   prefs: PrefsStore
   logs: Logs
   components: Components
-  gpu: Pick<Gpu, 'devices'>
+  gpu?: PluginApiServices['gpu']
   /** Turns on the GPU, which the plugins' processes take and free memory for. */
-  arbiter: PluginApiServices['arbiter']
+  arbiter?: PluginApiServices['arbiter']
   backends: Backends
   library: ModelLibrary
   queue: Downloads
   /** Rebuilt at every (re)load; what the plugins declare is read from it. */
   contributions: Contributions
-  /** The edit-step runs under way, whose redraws and engine calls the plugins running them ask for. */
-  steps: StepRuns
+  /** Only kernels that host projects can handle these calls. */
+  projectApi?: ProjectPluginApi
   /** The programs run for plugins, which stop with their plugin's process. */
   processes: ProcessSupervisor
   /** The Python environments the plugins declare, which their processes use through `context.python`. */
-  envs: PluginApiServices['envs'] & Pick<PythonEnvs, 'uninstalled'>
+  envs?: PluginApiServices['envs'] & Pick<PythonEnvs, 'uninstalled'>
   /** Where the plugins' `context.net` downloads and requests go. */
   network: PluginApiServices['net']
   net(): NetSettings
-  /** Runs a command a plugin sends on the open project's document. */
-  execute(invocation: Invocation): Outcome
-  /** The open project's document as a plugin reads it. */
-  read: PluginApiServices['read']
-  /** The agent tool calls under way, whose commands a plugin sends as part of the call. */
-  agentTools: PluginApiServices['agentTools']
-  /** Puts a plugin's question to the person (`context.ask`). */
-  ask: PluginApiServices['ask']
-  /** The budget gate that what a plugin spends goes through (`context.spend`). */
-  spend: PluginApiServices['spend']
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
@@ -368,26 +355,22 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, agentTools, logs, components, gpu, arbiter, backends, library, queue, steps, execute, processes, network, envs } =
-      options
+    const { dataDir, logs, components, gpu, arbiter, backends, library, queue, processes, network, envs } = options
     const api = pluginApi({
       dataDir,
-      agentTools,
+      get projectApi() {
+        return options.projectApi
+      },
       backends,
       components,
       gpu,
       arbiter,
       library,
       queue,
-      steps,
-      execute,
-      read: options.read,
-      spend: options.spend,
       processes,
       envs,
       net: network,
       tell: (plugin, topic, payload) => this.#hosts.get(plugin)?.event(topic, payload),
-      ask: options.ask,
       name: (plugin) => this.name(plugin),
       invoke: (plugin, target, method, args, invokeOptions) => this.invoke(plugin, target, method, args, invokeOptions),
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
@@ -1448,7 +1431,7 @@ export class PluginManager {
       await this.#stopHost(id, host)
       this.#o.health?.forget(id)
       // The built-in plugin it replaced comes back, and uses the same environments.
-      if (!this.#bundled.has(id)) await this.#o.envs.uninstalled(id)
+      if (!this.#bundled.has(id)) await this.#o.envs?.uninstalled(id)
       await rm(plugin.dir, { recursive: true, force: true })
       await this.#discover()
       await this.#start()

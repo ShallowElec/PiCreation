@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { OWNER } from '../auth'
 import { Backends } from '../backend'
 import { serve, type Server } from '../http'
-import { createKernel, type Kernel } from '../kernel'
+import { createKernel, type WorkerKernel } from '../kernel'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { TransportConfig } from '../shared/calls/machines'
@@ -44,7 +44,7 @@ afterEach(async () => {
 
 /** A worker kernel of version `version` on the machine's data folder, which can be told to speak an older protocol. */
 interface Worker {
-  kernel: Kernel
+  kernel: WorkerKernel
   server: Server
   /** The jobs submitted to it, by the run's prompt. */
   submitted: string[]
@@ -198,7 +198,7 @@ function generate(backends: Backends, prompt: string, steps: number) {
 const journal = (w: Worker, state: JobState) =>
   new Promise<string[]>((resolve) => {
     const got: JobEvent[] = []
-    w.kernel.jobs?.events(
+    w.kernel.jobs.events(
       (state as { job: string }).job,
       0,
       { client: 'owner', admin: true },

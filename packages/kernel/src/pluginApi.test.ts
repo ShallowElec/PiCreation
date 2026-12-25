@@ -6,7 +6,7 @@ import type { Components } from './components'
 import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
-import { pluginApi, type Payer, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
+import { pluginApi, type Payer, type PluginApiError, type PluginApiOptions, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { ProcessSupervisor } from './processes'
@@ -39,34 +39,33 @@ const untouched = new Proxy(
   },
 )
 
-function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices {
+function services(overrides: Partial<PluginApiServices> = {}): PluginApiOptions {
+  const { agentTools, steps, ask, spend, execute, read, ...common } = overrides
+  const refused = (): never => {
+    throw new Error('a refused call ran')
+  }
   return {
     dataDir: '/data',
-    agentTools: untouched as PluginApiServices['agentTools'],
+    projectApi: {
+      agentTools: agentTools ?? { execute: refused },
+      steps: steps ?? STEP_RUNS,
+      ask: ask ?? refused,
+      spend: spend ?? { run: refused },
+      execute: execute ?? refused,
+      read: read ?? refused,
+    },
     backends: untouched as Backends,
-    // Its plugin's exit reaches the components and the arbiter whatever the plugin did.
+    // Its plugin's exit reaches the components whatever the plugin did.
     components: { ...(untouched as Components), unregister: () => {} } as unknown as Components,
-    gpu: untouched as PluginApiServices['gpu'],
-    arbiter: { ...(untouched as PluginApiServices['arbiter']), exited: () => {} },
     library: untouched as ModelLibrary,
     queue: untouched as Downloads,
-    steps: untouched as StepRuns,
     processes: untouched as ProcessSupervisor,
-    envs: untouched as PluginApiServices['envs'],
     net: untouched as PluginApiServices['net'],
     tell: () => {},
-    ask: untouched as PluginApiServices['ask'],
-    spend: untouched as PluginApiServices['spend'],
     name: (plugin) => plugin,
     invoke: untouched as PluginApiServices['invoke'],
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
-    execute: () => {
-      throw new Error('a refused call ran')
-    },
-    read: () => {
-      throw new Error('a refused call ran')
-    },
-    ...overrides,
+    ...common,
   }
 }
 
@@ -85,6 +84,50 @@ describe('pluginApi', () => {
     ['gpu.devices', ['all']],
   ])('refuses %s with arguments %j that do not fit its schema, before it runs', async (method, args) => {
     await expect(pluginApi(services()).call(caller, method, args)).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it('answers no on a worker without stepping aside to ask', async () => {
+    const api = pluginApi({ ...services(), projectApi: undefined })
+    const fromWorker = { ...caller, aside: async () => expect.fail('asked') }
+    await expect(api.call(fromWorker, 'ask', [{ title: '继续？', accept: '继续' }])).resolves.toBe(false)
+  })
+
+  it('still validates questions on a worker', async () => {
+    const api = pluginApi({ ...services(), projectApi: undefined })
+    await expect(api.call(caller, 'ask', [{ title: '继续？' }])).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it.each<[string, unknown[]]>([
+    ['document.read', []],
+    ['document.execute', ['picture.run', {}]],
+    ['agentTools.execute', ['call', 'picture.run', {}]],
+    ['edit.engine', ['r1', 'task', {}]],
+    ['spend.begin', [{ title: '生成配音', estimate: { amount: 0.5, currency: 'CNY' } }]],
+    ['spend.end', ['handle', null]],
+  ])('refuses %s on a worker even when the caller can pay or ask', async (method, args) => {
+    const api = pluginApi({ ...services(), projectApi: undefined })
+    const fromWorker = { ...caller, payer: async () => expect.fail('paid'), aside: async () => expect.fail('asked') }
+    await expect(api.call(fromWorker, method, args)).rejects.toMatchObject({
+      name: 'PluginApiError',
+      code: 'refused',
+      message: expect.stringContaining('工作机'),
+    })
+  })
+
+  it.each<[string, unknown[]]>([
+    ['gpu.devices', []],
+    ['gpu.acquire', ['lease', { label: '生成' }]],
+    ['gpu.holding', [0]],
+    ['gpu.release', ['lease']],
+    ['python.ready', ['torch']],
+    ['python.install', ['torch']],
+    ['python.derive', ['torch', { name: 'extra', requirements: [] }]],
+  ])('refuses %s in a server project without local compute', async (method, args) => {
+    await expect(pluginApi(services()).call(caller, method, args)).rejects.toMatchObject({
+      name: 'PluginApiError',
+      code: 'refused',
+      message: '服务器的运行环境由所有者管理',
+    })
   })
 
   it.each(['models.forget', 'constructor'])('refuses the method %s it does not have, naming it', async (method) => {

@@ -17,7 +17,6 @@ import {
   currentInputs,
   inputEdges,
   inputName,
-  isPictureAsset,
   isStale,
   money,
   offersFor,
@@ -31,12 +30,14 @@ import {
   readImage,
   roleName,
   takes,
+  type GenerationRecord,
   type ImageParams,
   type Recipe,
   type Result,
   type Socket,
   type Taken,
 } from '@picreation/kernel/shared/image'
+import { isPictureAsset } from '@picreation/kernel/shared/mediaId'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
@@ -896,7 +897,7 @@ function CompareSection({
  * How a result was made, each a label over its value: its seed when it has one, how long it took and
  * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported.
  */
-function MadeStats({ store, made }: { store: Store; made: Result['made'] }) {
+function MadeStats({ store, made }: { store: Store; made: GenerationRecord | undefined }) {
   const backend = useStore(store, (s) => s.backend)
   return (
     <>
@@ -925,7 +926,7 @@ function MadeStats({ store, made }: { store: Store; made: Result['made'] }) {
  * backend its provenance names or, one that names none or one gone since, where its model runs. A platform that names
  * no price may still have charged for it.
  */
-function madeFree(info: BackendInfo, made: NonNullable<Result['made']>): boolean {
+function madeFree(info: BackendInfo, made: GenerationRecord): boolean {
   const at = made.provenance && info.backends.find((b) => b.id === made.provenance?.backend.id)
   return at ? !at.cloud && !at.billed : runsFree(info, [made.recipe.model])
 }
@@ -1057,7 +1058,7 @@ export function OlderSettings({
  * differs (`settingsPatch`), and greyed once nothing it would set differs, as when only an input or a text's words do,
  * which its tip names.
  */
-function UseSettings({ store, id, made, used }: { store: Store; id: string; made: NonNullable<Result['made']>; used(): void }) {
+function UseSettings({ store, id, made, used }: { store: Store; id: string; made: GenerationRecord; used(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const patch = settingsPatch(doc, id, made)
   const cast = castPatch(doc, id, made)

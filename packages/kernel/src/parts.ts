@@ -1,4 +1,4 @@
-/** What the kernel's route modules share: its parts, built once by `createKernel`. */
+/** The services available to project routes. Each route takes only the ones its calls use. */
 import type { Actor } from '@picreation/core'
 import type { DownloadRequest } from '@picreation/plugin-api'
 import type { Ask } from './ask'
@@ -58,7 +58,17 @@ export interface Leaving {
   now: boolean
 }
 
-export interface KernelParts {
+/** Only the machine doing the work manages its Python environments and GPU. */
+export interface LocalCompute {
+  /** The Python environments the plugins declare. */
+  envs: PythonEnvs
+  /** Turns on the GPU the local runtimes share. */
+  gpuArbiter: GpuArbiter
+  /** Who holds the GPU's memory. */
+  gpuMonitor: GpuMonitor
+}
+
+export interface KernelParts extends Partial<LocalCompute> {
   version: string
   /** The path the kernel is served under, which the addresses it hands out start with. */
   base: string
@@ -93,12 +103,7 @@ export interface KernelParts {
   components: Components
   /** Finds the FFmpeg the project's film is worked with. */
   ffmpeg: FindFfmpeg
-  /** The Python environments the plugins declare. */
-  envs: PythonEnvs
-  /** Turns on the GPU the local runtimes share. */
-  gpuArbiter: GpuArbiter
-  /** Who holds the GPU's memory. */
-  gpuMonitor: GpuMonitor
+
   backends: Backends
   /** The remote machines pictures run on too, while the preference `remoteMachines` is on. */
   machines: Machines

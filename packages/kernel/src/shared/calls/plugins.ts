@@ -6,29 +6,32 @@ import type { PluginCatalogInfo } from '../api'
 import { absolutePath, call, type CallTable } from '../rpc'
 import { request } from './document'
 
+const machineAdmin = { scope: 'admin', worker: 'machine' } as const
+const credential = { scope: 'own', worker: 'machine', forward: 'credential' } as const
+
 export const pluginsCalls = {
-  savePluginSetting: call('admin', z.string(), z.string(), z.unknown()).returns(),
+  savePluginSetting: call(machineAdmin, z.string(), z.string(), z.unknown()).returns(),
   /** Saves one of a plugin's credentials outside the project and the preferences; '' removes it. */
-  saveCredential: call('own', z.string(), z.string(), z.string()).returns(),
+  saveCredential: call(credential, z.string(), z.string(), z.string()).returns(),
   /** The last four characters of a saved secret, to tell which one it is; null when none is saved or it is too short. */
-  credentialHint: call('own', z.string(), z.string()).returns<string | null>(),
+  credentialHint: call(credential, z.string(), z.string()).returns<string | null>(),
   /** Turns a plugin on or off; the plugins load again. */
-  enablePlugin: call('admin', z.string(), z.boolean()).returns(),
+  enablePlugin: call(machineAdmin, z.string(), z.boolean()).returns(),
   /** Installs the plugin folder or archive at `source`; returns its name. */
-  installPlugin: call('admin', absolutePath('插件位置')).returns<string>(),
-  removePlugin: call('admin', z.string()).returns(),
+  installPlugin: call(machineAdmin, absolutePath('插件位置')).returns<string>(),
+  removePlugin: call(machineAdmin, z.string()).returns(),
   /** What the plugin catalog offers, each plugin against the copy on this machine. */
-  pluginCatalog: call('admin').returns<PluginCatalogInfo>(),
+  pluginCatalog: call(machineAdmin).returns<PluginCatalogInfo>(),
   /** Installs plugin `id` from the plugin catalog, its archive checked against the catalog; returns its name. */
-  installFromCatalog: call('admin', z.string()).returns<string>(),
+  installFromCatalog: call(machineAdmin, z.string()).returns<string>(),
   /** Updates plugin `id` to the catalog's newer version; returns its name. */
-  updatePlugin: call('admin', z.string()).returns<string>(),
+  updatePlugin: call(machineAdmin, z.string()).returns<string>(),
   /**
    * Runs a plugin's command by its global id, `<plugin id>.<id>`, and answers what its handler did. It needs `edit`
    * whatever the command's declared effect, since nothing holds the plugin's code to it; a `run` command needs `run`
    * too.
    */
-  runPluginCommand: call('edit', z.string().min(1), z.json().optional()).returns<unknown>(),
+  runPluginCommand: call({ scope: 'edit', spending: '运行' }, z.string().min(1), z.json().optional()).returns<unknown>(),
   /**
    * Calls what plugin `plugin` handles as `method` (`context.handle`) with `args`, and answers what it returns. It needs
    * `edit`, since nothing holds the plugin's code to what it does.

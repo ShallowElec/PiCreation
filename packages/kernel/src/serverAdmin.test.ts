@@ -11,6 +11,35 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it.each<[string, unknown[], unknown[] | null]>([
+  ['setEngineUpdate', ['engine@server', 'notify'], ['engine', 'notify']],
+  ['setEngineUpdate', ['cloud', 'notify'], null],
+  ['libraryCall', ['download', ['model:a'], 'engine@server'], ['download', ['model:a'], 'engine']],
+  ['libraryCall', ['refresh', [], 'cloud'], null],
+  ['credentialHint', ['local', 'key'], ['local', 'key']],
+  ['credentialHint', ['personal', 'key'], null],
+  ['folderRoots', ['machine'], ['machine']],
+  ['folderRoots', [], null],
+  ['runOn', ['model', 'engine@server'], null],
+  ['checkKey', ['cloud'], null],
+])('forwards only the machine part of the owner’s %s request %j', (name, args, expected) => {
+  const admin = new ServerAdmin({
+    link: { on: () => () => {}, ask: () => expect.fail('routing must not send the call') },
+    staging: '',
+    machineCredentials: (plugin) => plugin === 'local',
+    workerBackends: () => new Set(),
+    ask: () => expect.fail('no prompt needed'),
+    log: () => undefined,
+  })
+  try {
+    expect(admin.forwarded(name, args, { principal: OWNER_PAGE })).toEqual(expected && { name, args: expected })
+    const member = { ...OWNER_PAGE, scopes: [...ROLES.member] }
+    expect(admin.forwarded(name, args, { principal: member })).toBeNull()
+  } finally {
+    admin.stop()
+  }
+})
+
 it('reads the worker’s channels once more a moment later when no owner’s stream could read them as it started again', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const listeners = new Set<(message: ShellMessage) => void>()

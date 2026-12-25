@@ -10,7 +10,6 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
   inputEdges,
   inputSlot,
-  kindOf,
   modelInputs,
   offersFor,
   outputName,
@@ -20,15 +19,13 @@ import {
   readImage,
   readsDepth,
   shownResult,
-  stillOf,
   takes,
   withLayout,
   type Recipe,
-  type Result,
 } from '@picreation/kernel/shared/image'
+import { kindOf, stillOf, type MediaAsset } from '@picreation/kernel/shared/media'
 import { shotAt } from '@picreation/kernel/shared/shotPlaces'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import type { Output } from '@picreation/kernel/shared/steps'
 import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -429,7 +426,7 @@ const DEPTH = ['depth']
  * seconds, once for each picture; what that lacks the first time stands in its place (`FirstUse`). Where no engine here
  * can and none is to be fetched, all that is left is a map made elsewhere: `onMap` takes the input for one.
  */
-function DepthMap({ store, photo, onMap }: { store: Store; photo: Result | Output; onMap(): void }) {
+function DepthMap({ store, photo, onMap }: { store: Store; photo: MediaAsset; onMap(): void }) {
   const may = useStore(store, (s) => holds(s, 'edit'))
   const need = useTaskNeed(store, DEPTH)
   const lacking = need !== undefined
@@ -494,7 +491,7 @@ function ControlFields({
 }: {
   store: Store
   recipe: Recipe
-  input: Result | Output | null | undefined
+  input: MediaAsset | null | undefined
   controls: ControlChoice[]
   family: string | undefined
   all: boolean

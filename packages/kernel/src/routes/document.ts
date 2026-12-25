@@ -16,7 +16,33 @@ import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(
-  parts: KernelParts,
+  parts: Pick<
+    KernelParts,
+    | 'current'
+    | 'backends'
+    | 'plugins'
+    | 'contributions'
+    | 'components'
+    | 'envs'
+    | 'library'
+    | 'asks'
+    | 'logs'
+    | 'workspace'
+    | 'version'
+    | 'principals'
+    | 'spend'
+    | 'persons'
+    | 'personal'
+    | 'accountNeeded'
+    | 'machines'
+    | 'settings'
+    | 'preferences'
+    | 'gpuMonitor'
+    | 'updates'
+    | 'downloads'
+    | 'serverName'
+    | 'keptSource'
+  >,
   takeNotice: () => Pick<Session, 'notice' | 'lostTasks'>,
 ): Handlers<typeof documentCalls> {
   const {
@@ -76,8 +102,8 @@ export function documentRoutes(
         plugins: hears('plugins') ? personal('plugins', plugins.info(), hearer) : { plugins: [], problems: [], allowsUnlisted: false },
         contributions: contributions.state(),
         components: hears('components') ? components.list() : [],
-        envs: envs.list(),
-        gpu: hears('gpu') ? parts.gpuMonitor.state() : { devices: [], holders: [], others: [], pressure: 'ok' },
+        envs: envs?.list() ?? [],
+        gpu: (hears('gpu') ? parts.gpuMonitor?.state() : undefined) ?? { devices: [], holders: [], others: [], pressure: 'ok' },
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads') ? parts.downloads() : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? personal('asks', asks.pending(), hearer) : [],

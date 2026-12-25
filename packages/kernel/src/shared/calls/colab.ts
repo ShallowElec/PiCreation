@@ -1,7 +1,7 @@
 /** A personal Colab runtime is allocated only after confirming one immutable task. */
 import { z } from 'zod'
 import type { RunLane } from '../api'
-import { ASSET_ID } from '../image'
+import { ASSET_ID } from '../mediaId'
 import type { Worded } from '../reason'
 import { call, nodeId, type CallTable } from '../rpc'
 
@@ -65,7 +65,7 @@ export const colabCalls = {
   colabStatus: call('admin', z.boolean()).returns<ColabStatus>(),
   colabConfigure: call('admin', z.string().trim().min(1).max(80).nullable()).returns<ColabStatus>(),
   colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID)).returns<ColabPreview>(),
-  colabGenerate: call('admin', z.uuid()).returns(),
+  colabGenerate: call({ scope: 'admin', spending: '生成' }, z.uuid()).returns(),
   colabRelease: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),
   /** Takes the person's word that they ended the GPU of a `pending` task in Colab, and tells of it no more. */
   colabEnded: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),

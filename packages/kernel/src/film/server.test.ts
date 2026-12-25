@@ -9,7 +9,7 @@ import { Components } from '../components'
 import { serve, type Server } from '../http'
 import type { ShellMessage } from '../cli'
 import { GatewayLink, type GatewayAnswer } from '../gatewayLink'
-import { createKernel, type Kernel } from '../kernel'
+import { createKernel, type Kernel, type WorkerKernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import { ProcessSupervisor } from '../processes'
 import { ROLES, type Principal } from '../shared/auth'
@@ -41,7 +41,7 @@ const ALICE: Principal = {
 }
 
 let dir: string
-let worker: Kernel
+let worker: WorkerKernel
 let server: Server
 /** What a project's kernel asks the worker as. */
 let clientOf: { url: string; token: string }

@@ -4,7 +4,7 @@
  */
 import { useEffect, useState, type CSSProperties } from 'react'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { stillOf } from '@picreation/kernel/shared/image'
+import { stillOf } from '@picreation/kernel/shared/media'
 import { choicesOf, isSame, type Size } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { CountBadge } from '../ui/labels'

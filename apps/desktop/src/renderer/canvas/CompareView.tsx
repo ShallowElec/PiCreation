@@ -8,7 +8,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { currentResult, kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { currentResult, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { kindOf } from '@picreation/kernel/shared/media'
 import * as act from '../actions'
 import { FocusBack } from '../chrome/Header'
 import { Check, Globe, Heart, IconButton, Machine, Models, Monitor, Play } from '../icons'

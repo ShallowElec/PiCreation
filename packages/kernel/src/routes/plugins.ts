@@ -4,15 +4,11 @@ import type { KernelParts } from '../parts'
 import type { Payer } from '../pluginApi'
 import { personalCredentials } from '../pluginManager'
 import type { pluginsCalls } from '../shared/calls/plugins'
-import type { CallContext, Handlers } from '../shared/rpc'
+import type { CallContext, Handlers, WorkerCalls } from '../shared/rpc'
 
-export function pluginsRoutes({
-  plugins,
-  backends,
-  contributions,
-  current,
-  spend,
-}: Pick<KernelParts, 'plugins' | 'backends' | 'contributions' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+type MachineParts = Pick<KernelParts, 'plugins' | 'backends' | 'contributions'>
+
+export function machinePluginsRoutes({ plugins, backends, contributions }: MachineParts): Handlers<WorkerCalls<typeof pluginsCalls>> {
   // The calls on credentials need `own`; a plugin's that are not shown to be the person's are the machine's and need `admin` too.
   const mayTouchCredentials = (plugin: string, ctx: CallContext) => {
     if (!personalCredentials(plugin, contributions, backends)) requireScope(ctx.principal, 'admin')
@@ -40,6 +36,13 @@ export function pluginsRoutes({
     pluginCatalog: () => plugins.catalog(),
     installFromCatalog: (id) => plugins.installFromCatalog(id),
     updatePlugin: (id) => plugins.updatePlugin(id),
+  }
+}
+
+export function pluginsRoutes(parts: MachineParts & Pick<KernelParts, 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+  const { plugins, current, spend } = parts
+  return {
+    ...machinePluginsRoutes(parts),
     runPluginCommand: async (id, args, ctx) => {
       const command = plugins.command(id)
       requireScope(ctx.principal, EFFECT_SCOPE[command.data.effect])

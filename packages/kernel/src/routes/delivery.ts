@@ -11,7 +11,6 @@ import {
   freeName,
   resolvePictures,
   settingsMetas,
-  type MadeRecord,
   type Making,
   type Picture,
 } from '../delivery'
@@ -20,7 +19,7 @@ import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
 import { cleanName, day, extensionOf, type PicturePick } from '../shared/delivery'
 import { readFilm } from '../shared/film'
-import type { Recipe } from '../shared/image'
+import type { GenerationRecord, Recipe } from '../shared/image'
 import { RECIPE_EXTENSION, recipeFile } from '../shared/recipe'
 import { modelTitle } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
@@ -61,7 +60,10 @@ export class PreparedDownloads {
   }
 }
 
-export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
+export function deliveryRoutes(
+  parts: Pick<KernelParts, 'current' | 'backends' | 'library' | 'shares' | 'emit' | 'formats' | 'steps' | 'logs' | 'temp'>,
+  prepared: PreparedDownloads,
+): Handlers<typeof deliveryCalls> {
   const { current, backends, library, shares, emit, formats, steps, logs, temp } = parts
   const making: Making = {
     embed: formats.embed.bind(formats),
@@ -80,7 +82,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
     const s = current()
     const assetPath = (a: string) => s.project.assetPath(a)
     // A picture whose backend fails to describe what it ran still exports, with its recipe as before; the log says why.
-    const describe = async (made: MadeRecord, node: string) => {
+    const describe = async (made: GenerationRecord, node: string) => {
       if (!made.provenance) return null
       const job = { node, recipe: made.recipe, inputs: made.inputs, ...(describedFor ? { account: describedFor } : {}) }
       return backends.described(job, made.seed, made.provenance.backend.id, assetPath).catch((error: unknown) => {

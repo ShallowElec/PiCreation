@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
-import { stillOf } from '@picreation/kernel/shared/image'
+import { stillOf } from '@picreation/kernel/shared/media'
 import { offerWords } from '@picreation/kernel/shared/places'
 import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
@@ -417,7 +417,7 @@ function Area({
   const crop = tool.type === 'crop' ? (settings[tool.key] as Crop | null) : null
   const pad = tool.type === 'pad' ? (settings[tool.key] as Sides) : { left: 0, top: 0, right: 0, bottom: 0 }
   const frame = link?.in
-  const still = frame && stillOf(frame as Parameters<typeof stillOf>[0])
+  const still = frame && stillOf(frame)
   // A whole picture kept, or none marked, is no part to show.
   const any = tool.type === 'mask' ? mask !== null : tool.type === 'crop' ? crop !== null : tool.type === 'pad'
   const [w, h] = frame ? [frame.width + pad.left + pad.right, frame.height + pad.top + pad.bottom] : [1, 1]

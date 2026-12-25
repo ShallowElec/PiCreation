@@ -231,6 +231,21 @@ describe('a clip of a shot', () => {
     expect(film.episode().cuts[0]!.clips[0]).not.toHaveProperty('source')
   })
 
+  it('keeps trims and locked versions local to each use of a shared video, even after its card is deleted', () => {
+    const asset = file('2', 'mp4')
+    const film = setup([card('a', [asset], 's1'), card('b', [asset], 's2')])
+    const before = film.cut().clips[1]!
+    film.editCut(act({ type: 'rippleTrim', clip: 's1', frames: 48 }))
+    film.editCut(act({ type: 'slip', clip: 's1', frames: 12 }))
+    film.editCut(act({ type: 'lockVersion', clip: 's1' }))
+    expect(film.run('node.delete', { ids: ['a'] })).toMatchObject({ ok: true })
+    const [locked, following] = film.cut().clips
+    expect(locked).toMatchObject({ inFrame: 12, frames: 48, source: { asset, duration: 5, poster: file('f') } })
+    expect(following).toEqual(before)
+    expect(following?.source).toMatchObject({ asset, nodeId: 'b' })
+    expect(film.episode().cuts[0]!.clips[1]).not.toHaveProperty('source')
+  })
+
   it('that keeps a version goes on playing it', () => {
     const film = edited()
     film.editCut(act({ type: 'lockVersion', clip: 's1' }))

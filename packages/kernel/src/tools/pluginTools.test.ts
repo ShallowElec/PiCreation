@@ -10,7 +10,7 @@ import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
-import { pluginApi, type PluginApiServices } from '../pluginApi'
+import { pluginApi, type PluginApiOptions } from '../pluginApi'
 import { PluginError, PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
@@ -447,7 +447,7 @@ describe('a plugin tool through the plugin host', () => {
     }
     const [tool] = manifest.contributes.agentTools.map(({ name, ...data }) => ({ ...declared(name, data.effect, manifest.id), data }))
     // The facade as the kernel runs it, for the one method a tool's writes take.
-    const api = pluginApi({ agentTools: { execute: (...args) => tools.execute(...args) } } as PluginApiServices)
+    const api = pluginApi({ projectApi: { agentTools: { execute: (...args) => tools.execute(...args) } } } as PluginApiOptions)
     const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const }
     const events: HostEvents = {
       catalog: () => {},

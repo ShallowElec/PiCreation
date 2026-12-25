@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { OWNER } from '../auth'
 import { Backends } from '../backend'
 import { serve, type Server } from '../http'
-import { createKernel, type Kernel } from '../kernel'
+import { createKernel, type WorkerKernel } from '../kernel'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import { AWAY, type MachineInstallStep } from '../shared/calls/machines'
@@ -72,7 +72,7 @@ describe.skipIf(process.platform !== 'linux' || !sshd)('machines over SSH agains
   let sshdProcess: ChildProcess | undefined
   let sshdLog = ''
   let port: number
-  let worker: Kernel
+  let worker: WorkerKernel
   let workerServer: Server
   let requests: RequestFolders
   let backends: Backends

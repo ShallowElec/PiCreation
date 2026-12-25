@@ -29,10 +29,6 @@ import { pickleFormat, RELAYED, relayed, type Relayed, type RequestedDownload, t
 import { KernelError, parseArgs, type CallContext } from './shared/rpc'
 import { servedByWorker } from './worker'
 
-/** Calls the worker serves that are each person's own here: which key works for them, and where they run a model. */
-const PERSONS: ReadonlySet<string> = new Set(['checkKey', 'runOn'])
-/** Calls that act on a backend by its id here, `<backend>@server` for one on the worker, and where that id is. */
-const BACKEND_ARG: Partial<Record<keyof typeof CALLS, number>> = { libraryCall: 2, setEngineUpdate: 0 }
 const ON_SERVER = `@${SERVER_MACHINE}`
 
 const NO_REQUEST = '只有服务器所有者打开的页面能管理服务器'
@@ -81,25 +77,24 @@ export class ServerAdmin {
 
   /**
    * The call the worker answers in place of the kernel for `ctx`, as the name and arguments it takes there; null for
-   * one the kernel answers itself. Only a principal holding `admin` has any, and only those on the machine: the calls the
-   * worker serves (`servedByWorker`) but each person's own (`PERSONS`), the credentials of a plugin that are the
-   * machine's, a folder browsed for a field of the machine's, and the worker's own calls `serverWorker` names.
+   * one the kernel answers itself. Only a principal holding `admin` can act on the machine. Even for them, personal
+   * keys, folders and backends stay here.
    */
   forwarded(name: string, args: unknown, ctx: CallContext): { name: string; args: unknown[] } | null {
     if (!ctx.principal?.scopes.includes('admin') || !Array.isArray(args) || !Object.hasOwn(CALLS, name)) return null
-    const call = name as keyof typeof CALLS
-    if (call === 'serverWorker') {
+    if (name === 'serverWorker') {
       // Checked here, as a forwarded call is not checked on its way to the kernel's own handler.
       const [worker, given] = parseArgs(CALLS.serverWorker, args)
       return { name: worker, args: given }
     }
-    if (call === 'listFolder' || call === 'folderRoots') return args.at(-1) === 'machine' ? { name, args } : null
-    if (call === 'saveCredential' || call === 'credentialHint')
-      return typeof args[0] === 'string' && this.#d.machineCredentials(args[0]) ? { name, args } : null
-    if (PERSONS.has(call) || !servedByWorker(call)) return null
-    if (call === 'queryModels') return { name, args: [this.#queryThere(args[0]), ...args.slice(1)] }
-    const at = BACKEND_ARG[call]
-    if (at === undefined) return { name, args }
+    if (!servedByWorker(name)) return null
+    const { forward } = CALLS[name]
+    if (forward === 'personal') return null
+    if (forward === 'folder') return args.at(-1) === 'machine' ? { name, args } : null
+    if (forward === 'credential') return typeof args[0] === 'string' && this.#d.machineCredentials(args[0]) ? { name, args } : null
+    if (name === 'queryModels') return { name, args: [this.#queryThere(args[0]), ...args.slice(1)] }
+    if (forward === undefined) return { name, args }
+    const at = forward.backend
     // A backend of this kernel's own, such as a cloud provider's, is not the worker's to act on.
     const backend: unknown = args[at]
     if (typeof backend !== 'string' || !backend.endsWith(ON_SERVER)) return null

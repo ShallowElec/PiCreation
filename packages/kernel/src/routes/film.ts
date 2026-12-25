@@ -107,7 +107,21 @@ function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRunti
 const CHECK_MEDIA = '请检查媒体文件和 FFmpeg'
 
 export function filmRoutes(
-  { current, backends, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway }: KernelParts,
+  {
+    current,
+    backends,
+    ffmpeg,
+    library,
+    logs,
+    dataDir,
+    temp,
+    diskFloor,
+    accountNeeded,
+    gateway,
+  }: Pick<
+    KernelParts,
+    'current' | 'backends' | 'ffmpeg' | 'library' | 'logs' | 'dataDir' | 'temp' | 'diskFloor' | 'accountNeeded' | 'gateway'
+  >,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
   // On a server a film gives way to its project's kernel, and names no one's folders in the log the server's owner reads.

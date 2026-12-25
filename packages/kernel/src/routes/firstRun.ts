@@ -3,49 +3,34 @@ import type { Contribution, ImportReport } from '../shared/api'
 import { accountOf } from '../auth'
 import { countModels, cudaDevice, diskOf, fits } from '../firstRun'
 import type { Clients } from '../clients'
-import type { KernelParts } from '../parts'
+import type { KernelParts, LocalCompute } from '../parts'
 import type { firstRunCalls } from '../shared/calls/firstRun'
 import { UNTITLED } from '../shared/calls/project'
-import type { sitesCalls } from '../shared/calls/sites'
+import type { StarterSites } from './sites'
 import type { StarterPlan } from '../shared/firstRun'
 import type { SiteFileGroup } from '../shared/sites'
-import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { KernelError, type CallContext, type Handlers, type WorkerCalls } from '../shared/rpc'
 
-type SiteHandlers = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
 /** Unpacks and opens the bundle at a path the kernel was given, which is not the caller's to be jailed to (`unpackProject`). */
 type Unpack = { unpack: (archive: string, by: CallContext) => Promise<ImportReport> }
 type Plan = Contribution<'starterPlans'>
 
 const planId = (plan: Plan) => `${plan.plugin}/${plan.id}`
 
-export function firstRunRoutes(
-  {
-    library,
-    gpuMonitor,
-    contributions,
-    envs,
-    network,
-    queue,
-    logs,
-    projects,
-    current,
-    gateway,
-    clients,
-    sampleBoard,
-  }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current' | 'gateway'> & {
-    projects: Pick<KernelParts['projects'], 'isOpen' | 'removeEmpty'>
-    gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
-    envs: Pick<KernelParts['envs'], 'info' | 'install'>
-    network: Pick<KernelParts['network'], 'upstreamOf'>
-    queue: Pick<KernelParts['queue'], 'forStarter'>
-    /** The pages open on the project. */
-    clients: Pick<Clients, 'present' | 'whenLeft'>
-    /** The project bundle of the sample board the app came with; see KernelOptions. */
-    sampleBoard?: string | undefined
-  },
-  calls: SiteHandlers & Unpack,
+type MachineParts = Pick<KernelParts, 'library' | 'contributions' | 'logs'> & {
+  gpuMonitor?: Pick<LocalCompute['gpuMonitor'], 'devices'>
+  envs?: Pick<LocalCompute['envs'], 'info' | 'install'>
+  network: Pick<KernelParts['network'], 'upstreamOf'>
+  queue: Pick<KernelParts['queue'], 'forStarter'>
+  /** The project bundle of the sample board the app came with; see KernelOptions. */
+  sampleBoard?: string | undefined
+}
+
+export function machineFirstRunRoutes(
+  { library, gpuMonitor, contributions, envs, network, queue, logs, sampleBoard }: MachineParts,
+  calls: StarterSites,
   ramBytes: () => number = totalmem,
-): Handlers<typeof firstRunCalls> {
+): Handlers<WorkerCalls<typeof firstRunCalls>> {
   /**
    * The files of `plan` that `startStarter` queues: the group the site kit names after the model, which is the
    * repository's own diffusers folder; the others are folders inside it, each a model of its own.
@@ -93,7 +78,7 @@ export function firstRunRoutes(
 
   return {
     async firstRun() {
-      const gpu = cudaDevice(gpuMonitor.devices())
+      const gpu = cudaDevice(gpuMonitor?.devices() ?? [])
       const fitting = gpu
         ? contributions.list('starterPlans', { enabled: true }).filter((p) => fits(p.data, gpu.totalBytes, ramBytes()))
         : []
@@ -120,8 +105,8 @@ export function firstRunRoutes(
       const plan = planOf(id)
       const { plugin } = plan
       const { env } = plan.data
-      const engine = envs.info(plugin, env)
-      if (!engine) throw new KernelError('unavailable', `「${plan.data.name}」的运行环境没有声明`)
+      const engine = envs?.info(plugin, env)
+      if (!envs || !engine) throw new KernelError('unavailable', `「${plan.data.name}」的运行环境没有声明`)
       // Read before anything starts, so a site that cannot be read leaves nothing half begun.
       const { offer, group } = await queued(plan, ctx)
       // The build takes minutes and says how it went in the environments' state, which the new picture's card shows.
@@ -132,7 +117,21 @@ export function firstRunRoutes(
       const files = await calls.downloadModel({ offer, group: group.id }, ctx)
       queue.forStarter(files.queued, id)
     },
+  }
+}
 
+export function firstRunRoutes(
+  parts: MachineParts &
+    Pick<KernelParts, 'current' | 'gateway'> & {
+      projects: Pick<KernelParts['projects'], 'isOpen' | 'removeEmpty'>
+      clients: Pick<Clients, 'present' | 'whenLeft'>
+    },
+  calls: StarterSites & Unpack,
+  ramBytes?: () => number,
+): Handlers<typeof firstRunCalls> {
+  const { sampleBoard, projects, current, gateway, clients, logs } = parts
+  return {
+    ...machineFirstRunRoutes(parts, calls, ramBytes),
     async openSampleBoard(keep, ctx) {
       if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例项目')
       // A project made only to start in, still empty and never named, would stay in the library as one more to tell

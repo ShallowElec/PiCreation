@@ -15,7 +15,8 @@ import { importedModel } from './embedded'
 import type { ImageFormats, ImporterVia } from './imageFormats'
 import { writeAtomic } from './project'
 import type { Account } from './shared/calls/worker'
-import { ASSET_TYPES, readImage, type Recipe } from './shared/image'
+import { readImage, type Recipe } from './shared/image'
+import { assetType } from './shared/mediaId'
 import { messageOf } from './shared/reason'
 
 type Source = NonNullable<Recipe['source']>
@@ -200,7 +201,7 @@ export class Carried {
    * name the model after it. A machine's importers read it `via` the machine, and name the model as offered here.
    */
   async #read(source: Source, file: string, card: string, via: ImporterVia | undefined): Promise<string | null> {
-    const mime = ASSET_TYPES[source.asset.slice(source.asset.lastIndexOf('.')) as keyof typeof ASSET_TYPES]
+    const mime = assetType(source.asset)
     const named = (answer: unknown) => importedModel(answer) ?? null
     // An importer that fails is told apart from one that read the file as no model, so the read is tried again (`#failed`).
     const options = { plugin: source.plugin, rejects: true, ...(via ? { via } : {}) }

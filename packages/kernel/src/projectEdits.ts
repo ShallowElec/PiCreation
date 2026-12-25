@@ -1,0 +1,334 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
+import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome } from '@picreation/core'
+import type { ModelEntry } from '@picreation/plugin-api'
+import { accountOf, actorOf } from './auth'
+import { appCommands } from './commands'
+import { stepsProblem } from './editSteps'
+import type { NodeTypes } from './nodeTypes'
+import { authorizer, type Grants } from './permissions'
+import { folderThere, type Project } from './project'
+import type { RunOrigin } from './runs'
+import type { SessionBackends } from './session'
+import type { History, Request, SaveState } from './shared/api'
+import type { Principal } from './shared/auth'
+import { choicesNamed } from './shared/exported'
+import { readImage, type GridAxis, type Offering, type Provenance, type Recipe } from './shared/image'
+import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
+import { readiness } from './shared/readiness'
+import { inWords, UNKNOWN } from './shared/reason'
+import { resolveRefs } from './shared/refs'
+import { mapCalls, type StepCallRecord } from './shared/steps'
+import { keepWordsOnUndo } from './shotCommands'
+import { undoTarget, visitTurn } from './undo'
+
+/** How long after the project could not be saved it is saved again. */
+const SAVE_AGAIN_MS = 10_000
+
+/** What each command does to the project, by id; the field types only name undo steps, so none are needed here. */
+const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() => null)].map((c) => [c.id, c.effect]))
+
+interface ProjectEditsOptions {
+  project: Pick<Project, 'document' | 'dir' | 'save' | 'saved'>
+  backends: Pick<SessionBackends, 'current' | 'starting' | 'steps'>
+  newId: () => string
+  grants: Grants
+  nodeTypes: NodeTypes
+  accountNeeded: boolean
+  save: (state: SaveState) => void
+  error: (error: unknown) => void
+}
+
+export class ProjectEdits {
+  readonly bus: CommandBus
+  readonly documentId = randomUUID()
+  readonly accountNeeded: boolean
+  readonly #project: ProjectEditsOptions['project']
+  readonly #backends: ProjectEditsOptions['backends']
+  #closed = false
+  readonly save: (retrying?: boolean) => void
+  #lastWrite = Promise.resolve()
+  /** What waits for the document as it is now to be on disk, once a write of it failed; the next that succeeds has it too. */
+  readonly #unwritten = new Set<() => void>()
+  /** How the project's file stands, as last told the pages, for a page that opens after. */
+  #saved: SaveState = { state: 'saved' }
+
+  constructor({ project, backends, newId, grants, nodeTypes, accountNeeded, save: tell, error: report }: ProjectEditsOptions) {
+    this.#project = project
+    this.#backends = backends
+    this.accountNeeded = accountNeeded
+    const { nodes, edges } = project.document
+    this.bus = new CommandBus([...builtinCommands, ...appCommands((kind) => backends.steps.contribution(kind))], {
+      newId,
+      idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
+      document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
+      onListenerError: report,
+      authorize: authorizer(grants),
+      check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
+      basis: (node) => nodeTypes.basis(node),
+      restate: (node) => nodeTypes.restate(node),
+      prose: (node) => nodeTypes.prose(node),
+      shown: (node, doc) => nodeTypes.shown(node, doc),
+    })
+    keepWordsOnUndo(this.bus)
+
+    const saveState = (state: SaveState) => {
+      this.#saved = state
+      tell(state)
+    }
+    // Saves run one after another, each writing the whole document, so the last to finish says how the file stands.
+    let saving = 0
+    let again: NodeJS.Timeout | undefined
+    const settled = (state: SaveState) => {
+      if (--saving > 0) return
+      saveState(state)
+      // Whoever made room on the disk need not change the project as well.
+      if (state.state === 'failed' && !this.#closed) again = setTimeout(() => this.save(true), SAVE_AGAIN_MS).unref()
+    }
+    this.save = (retrying = false) => {
+      clearTimeout(again)
+      const write = project.save(this.bus.document)
+      // It took the place of one that waits, which tells how the write went.
+      if (write === this.#lastWrite) return
+      this.#lastWrite = write
+      if (saving++ === 0 && !retrying) saveState({ state: 'saving' })
+      void write.then(
+        () => {
+          for (const then of this.#unwritten) then()
+          this.#unwritten.clear()
+          settled({ state: 'saved' })
+        },
+        (error: unknown) => {
+          settled({ state: 'failed', reason: inWords(error, accountNeeded) ?? UNKNOWN })
+          report(error)
+        },
+      )
+    }
+  }
+
+  get closed(): boolean {
+    return this.#closed
+  }
+
+  close(): void {
+    this.#closed = true
+  }
+
+  /** Whether the project's file has the changes, as the pages were last told on `save`. */
+  get saved(): SaveState {
+    return this.#saved
+  }
+
+  /**
+   * Why the project's file lacks the last changes, in words, once one more try to write them failed as well; undefined
+   * when it has them. A project closed without them loses them.
+   */
+  async unsaved(): Promise<string | undefined> {
+    await this.#project.saved()
+    if (this.#saved.state === 'failed') {
+      this.save(true)
+      await this.#project.saved()
+    }
+    if (this.#saved.state !== 'failed') return undefined
+    const { reason } = this.#saved
+    const { dir } = this.#project
+    // One that cannot be told of, as on a disk that does not answer, may be there.
+    if (!(await folderThere(dir).catch(() => true))) return `找不到文件夹「${basename(dir)}」，可能已删除或磁盘已断开`
+    return reason === UNKNOWN ? '检查项目文件夹是否可以写入' : reason
+  }
+
+  /** Capture the write at dispatch time. A later successful save must not turn this write's failure into an acknowledgement. */
+  written(rev: number): Promise<void> {
+    if (rev !== this.bus.rev) throw new Error('项目版本已更改')
+    return this.#lastWrite
+  }
+
+  /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */
+  history(actor: Actor = 'user', account?: string): History {
+    const target = undoTarget(actor, this.stepAccount(account).account)
+    return { undo: this.bus.undoLabelOf(target), undoRev: this.bus.undoRevOf(target), redo: this.bus.redoLabelOf(target) }
+  }
+
+  /**
+   * What a command for the person `account` adds to its invocation, so its step is kept under them: their account on
+   * a server's kernel, which undoes by person (`undoTarget`); nothing elsewhere, where undo is as it always was.
+   */
+  stepAccount(account: string | undefined): Pick<Invocation, 'account'> {
+    return this.accountNeeded && account !== undefined ? { account } : {}
+  }
+
+  /** Does `then` once the project's file has the document as it is now. */
+  onDisk(then: () => void): void {
+    void this.#lastWrite.then(then, () => this.#unwritten.add(then))
+  }
+
+  /** What the command `id` does to the project, which decides the scope a page needs to send it; undefined for none such. */
+  effectOf(id: string): Effect | undefined {
+    return EFFECTS.get(id)
+  }
+
+  /**
+   * Runs a request from a page of `principal`'s, as them (`actorOf`) and for their person (`accountOf`); undefined is
+   * an in-process caller, which is the owner. It has no default: a step left without its person on a server's kernel
+   * is one nobody's undo takes.
+   */
+  execute({ command, args, baseRev, documentId, id, visit }: Request, principal: Principal | undefined): Outcome {
+    // This project's revision would tell the sender of another nothing, or that what it sent earlier was not done there.
+    if (documentId !== undefined && documentId !== this.documentId) return { ok: false, code: 'stale', message: '项目已切换', rev: -1 }
+    const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
+    const outcome = this.bus.execute({
+      command,
+      args,
+      ...by,
+      ...(baseRev === undefined ? {} : { baseRev }),
+      ...(id === undefined ? {} : { id }),
+      ...(visit === undefined ? {} : { turn: visitTurn(visit) }),
+    })
+    // A save sent again after a failed write changes nothing, so no broadcast has it written.
+    if (command === 'film.save' && outcome.ok && this.#saved.state === 'failed') this.save()
+    return outcome
+  }
+
+  /** Redoes as `actor`, for the person `account`, what `history(actor, account)` names. */
+  redo(actor: Actor, baseRev?: number, account?: string): Outcome {
+    const travel = { actor, ...(baseRev === undefined ? {} : { baseRev }) }
+    const target = undoTarget(actor, this.stepAccount(account).account)
+    if (target === undefined) return this.bus.redo(travel)
+    return 'account' in target ? this.bus.redoByAccount(target.account, travel) : this.bus.redoByActor(actor, travel)
+  }
+
+  /**
+   * Puts in place, in each picture's recipe, the refs a choice of the backends `info` now answers to, as once the file
+   * a reproduced or imported picture was waiting on has downloaded. It is the app's doing, not a step to undo. A picture
+   * with no refs is left as it is, and so is a model picked since. A grid cell's LoRA axis that names a LoRA ref, as a
+   * server's kernel leaves one whose path it dropped (`pathFreeRecipe`), follows it to the choice it is put in place as.
+   * A step's model and a ControlNet that an export named by its file's name alone, which no ref stands for, are named
+   * as the choice of that name (`choicesNamed`), once every backend has reported: the name may be the id of a choice a
+   * backend still starting offers, and it cannot be undone.
+   */
+  fillRefs(info: Offering, models: ModelEntry[]): void {
+    for (const [id, node] of this.#backends.starting() ? [] : Object.entries(this.bus.document.nodes)) {
+      const p = readImage(node)
+      const changed = p && choicesNamed(p, info, (kind) => this.#backends.steps.contribution(kind))
+      if (changed && Object.keys(changed).length) this.system(id, changed)
+    }
+    for (const [id, node] of Object.entries(this.bus.document.nodes)) {
+      const p = readImage(node)
+      if (!p?.recipe?.refs.length) continue
+      const { recipe } = p
+      // The model ref stands for the recipe's model only while the recipe keeps the name the import gave it, or the id
+      // of the ref's hash, as a shared recipe names the file. A model picked since stays even once no backend offers it,
+      // so the ref goes, with the fill that writes the recipe.
+      const ref = recipe.refs.find((r) => r.kind === 'model')
+      const picked =
+        ref !== undefined && recipe.model !== ref.name.trim() && (ref.sha256 === undefined || refHash(recipe.model) !== ref.sha256)
+      const ready = readiness(picked ? { ...recipe, refs: recipe.refs.filter((r) => r !== ref) } : recipe, info, models, [])
+      if (!ready || !('needs' in ready) || !ready.fill) continue
+      const outcome = this.bus.execute({ command: 'image.setRecipe', args: { id, recipe: ready.fill }, actor: 'system' })
+      if (!outcome.ok) throw new Error(outcome.message)
+      const { model } = ready.fill
+      const axis = (a: GridAxis): GridAxis => {
+        if (a.kind !== 'lora') return a
+        const ref = recipe.refs.find((r) => r.kind === 'lora' && r.name === a.id)
+        const now = ref && resolveRefs([ref], info, models, model).loras[0]?.id
+        return now ? { ...a, id: now } : a
+      }
+      const gridAxes = p.gridAxes?.map(axis)
+      if (gridAxes?.some((a, i) => a !== p.gridAxes?.[i])) this.system(id, { gridAxes })
+    }
+  }
+
+  /**
+   * Names the models each picture uses by the ids `SessionBackends.current` gives for the ids they had: those of a
+   * project made while each backend named a file its own way, or before the library hashed the file. That is the model,
+   * LoRAs, VAE and ControlNet of its recipe and of the recipes and provenance its results were made with, and the models its edit steps
+   * and their outputs name. An id no backend knows stays, so the recipe shows the model it needs. It is the app's doing,
+   * not a step to undo, and changes nothing once every id is current. What was made changes with what it was made
+   * from, so a picture or a step that was current stays current.
+   *
+   * A server's session keeps no path in the project, which every member who opens it is sent: an id no backend knows
+   * that holds one, from before the server's ids were path-free or from a project made on someone's own machine, is
+   * named as the picture knows its file instead (`pathFree`), its grid axes too. One that comes to a name alone then
+   * reads as an import names a file it cannot find (`pathFreeRecipe`), so the picture says what it lacks. That waits
+   * until every backend has reported: the id may be one a backend still starting offers, and it cannot be undone.
+   */
+  renameModels(): void {
+    const known: CurrentIds = (kind, id) => this.#backends.current(kind, id)
+    const named = (models: Provenance['models'], current: CurrentIds): Provenance['models'] => {
+      const renamed = models.map((m) => {
+        const now = current(m.kind, m.id)
+        return now && now !== m.id ? { ...m, id: now } : m
+      })
+      return renamed.every((m, i) => m === models[i]) ? models : renamed
+    }
+    const server = this.accountNeeded && !this.#backends.starting()
+    for (const [id, node] of Object.entries(this.bus.document.nodes)) {
+      const p = readImage(node)
+      if (!p) continue
+      const current: CurrentIds = server ? (kind, model) => known(kind, model) ?? pathFree(kind, model, p) : known
+      const kept = (kind: ChoiceKind, model: string) => known(kind, model) !== undefined
+      const renamed = (r: Recipe) => (server ? pathFreeRecipe(renamedRecipe(r, known), p, kept) : renamedRecipe(r, known))
+      const recipe = p.recipe && renamed(p.recipe)
+      const results = p.results.map((r) => {
+        if (!r.made) return r
+        const made = renamed(r.made.recipe)
+        const models = r.made.provenance && named(r.made.provenance.models, current)
+        if (made === r.made.recipe && models === r.made.provenance?.models) return r
+        const provenance = r.made.provenance && models ? { ...r.made.provenance, models } : undefined
+        return { ...r, made: { ...r.made, recipe: made, ...(provenance ? { provenance } : {}) } }
+      })
+      const steps = p.steps.map((step) => {
+        const settings = this.renamedSettings(step.kind, step.settings, current)
+        return settings === step.settings ? step : { ...step, settings }
+      })
+      const renamedCall = (call: StepCallRecord) => {
+        const settings = this.renamedSettings(call.kind, call.settings, current)
+        return settings === call.settings ? call : { ...call, settings }
+      }
+      const outputs = Object.fromEntries(Object.entries(p.outputs).map(([step, o]) => [step, mapCalls(o, renamedCall)]))
+      const axis = (a: GridAxis): GridAxis => {
+        if (a.kind !== 'lora') return a
+        const now = current('lora', a.id)
+        return now && now !== a.id ? { ...a, id: now } : a
+      }
+      const gridAxes = server ? p.gridAxes?.map(axis) : p.gridAxes
+      const changed = {
+        ...(recipe !== p.recipe ? { recipe } : {}),
+        ...(results.some((r, i) => r !== p.results[i]) ? { results } : {}),
+        ...(steps.some((s, i) => s !== p.steps[i]) ? { steps } : {}),
+        ...(Object.entries(outputs).some(([step, o]) => o !== p.outputs[step]) ? { outputs } : {}),
+        ...(gridAxes?.some((a, i) => a !== p.gridAxes?.[i]) ? { gridAxes } : {}),
+      }
+      if (Object.keys(changed).length) this.system(id, changed)
+    }
+  }
+
+  /** A step's `settings`, each model a model field names by an id it had before named by its id now (`current`); `settings` itself when none is. */
+  renamedSettings(kind: string, settings: StepCallRecord['settings'], current: CurrentIds): StepCallRecord['settings'] {
+    const fields = this.#backends.steps.contribution(kind)?.settings ?? {}
+    let renamed = settings
+    for (const [key, field] of Object.entries(fields)) {
+      const id = settings[key]
+      // '' leaves the model to the app.
+      if (field.type !== 'model' || typeof id !== 'string' || !id) continue
+      const now = current('model', id)
+      if (now && now !== id) renamed = { ...renamed, [key]: now }
+    }
+    return renamed
+  }
+
+  /**
+   * Has picture `node` say who started the run it is getting, on a server, where the person who made a picture is not
+   * always the one looking at it.
+   */
+  startedBy(node: string, origin: RunOrigin | undefined): void {
+    if (!this.accountNeeded || origin?.account === undefined) return
+    this.system(node, { startedBy: { account: origin.account, name: origin.accountName ?? origin.account } })
+  }
+
+  /** Stores what a run made. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */
+  system(node: string, params: object): void {
+    const outcome = this.bus.execute({ command: 'node.setParams', args: { id: node, params }, actor: 'system' })
+    if (!outcome.ok) throw new Error(outcome.message)
+  }
+}

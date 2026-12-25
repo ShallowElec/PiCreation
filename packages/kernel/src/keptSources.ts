@@ -17,7 +17,8 @@ import { writeAtomic, type Project } from './project'
 import { messageOf } from './shared/reason'
 import type { Request } from './shared/api'
 import { SOURCE_BYTES } from './shared/calls/assets'
-import { ASSET_ID, readImage, type Recipe } from './shared/image'
+import { readImage, type Recipe } from './shared/image'
+import { ASSET_ID } from './shared/mediaId'
 
 type Source = NonNullable<Recipe['source']>
 

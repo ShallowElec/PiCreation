@@ -13,9 +13,9 @@ import {
   fileName,
   likedPicks,
   NAMING,
+  resolvePick,
   selectionPicks,
   shareUrl,
-  stateIn,
   type ExportOptions,
   type ExportResult,
   type Format,
@@ -24,13 +24,12 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { isVideo, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
-import { stepsOf } from '@picreation/kernel/shared/steps'
+import { isVideo, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { kindOf } from '@picreation/kernel/shared/media'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { Choice, NumberField, Slider } from '../canvas/controls'
-import { inUse } from '../canvas/editPage'
 import { clearOfPanel } from '../canvas/geometry'
 import { stepName } from '../canvas/stepState'
 import { CancelButton, Copy, Heart, IconButton, Revoke } from '../icons'
@@ -463,12 +462,12 @@ export function Written({ store, result }: { store: Store; result: ExportResult 
 const ORIGINAL: Record<MediaKind, string> = { image: '原图', video: '原视频', audio: '原音频' }
 
 /** Which state of the one picture exported goes out: the one `pick` names, else the one in use. */
-function Exported({ store, picture, pick: { result, state } }: { store: Store; picture: ImageParams; pick: PicturePick }) {
+function Exported({ store, picture, pick }: { store: Store; picture: ImageParams; pick: PicturePick }) {
   const kinds = useEditSteps(store)
-  const made = state ? stateIn(picture, state)?.file : result === undefined ? shownResult(picture) : picture.results[result]
-  if (!made) return null
-  const id = state ? state.step : result === undefined ? inUse(picture) : null
-  const step = stepsOf(picture).find((s) => s.id === id)
+  const resolved = resolvePick(picture, pick)
+  if (!resolved) return null
+  const made = resolved.file
+  const step = resolved.through.at(-1)?.step
   return (
     <Option label="内容">
       <Chip>{step ? stepName(kinds, step.kind) : ORIGINAL[kindOf(made)]}</Chip>

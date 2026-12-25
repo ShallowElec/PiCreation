@@ -1,4 +1,5 @@
-import { kindOf, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { mediaOf } from '@picreation/kernel/shared/media'
 import { readFilm, type Entity, type EntityRevision, type Film, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { makePicture, once } from '../actions'
@@ -15,19 +16,9 @@ type Nodes = State['doc']['nodes']
 export function canvasMedia(store: Store): FilmSource[] {
   return Object.entries(store.state.doc.nodes).flatMap(([nodeId, node]) => {
     const image = readImage(node)
-    const shown = image && shownResult(image)
-    if (!image || !shown) return []
-    const kind = kindOf(shown)
-    return [
-      {
-        asset: shown.asset,
-        kind,
-        name: image.name,
-        nodeId,
-        ...('poster' in shown && shown.poster ? { poster: shown.poster } : {}),
-        ...('duration' in shown && shown.duration ? { duration: shown.duration } : {}),
-      },
-    ]
+    if (!image) return []
+    const shown = shownResult(image)
+    return shown ? mediaOf(image.name, shown, nodeId) : []
   })
 }
 

@@ -3,7 +3,13 @@ import type { KernelParts } from '../parts'
 import type { machinesCalls } from '../shared/calls/machines'
 import { KernelError, type Handlers } from '../shared/rpc'
 
-export function machinesRoutes({ machines, adding, machineModels, serving, tunnels }: KernelParts): Handlers<typeof machinesCalls> {
+export function machinesRoutes({
+  machines,
+  adding,
+  machineModels,
+  serving,
+  tunnels,
+}: Pick<KernelParts, 'machines' | 'adding' | 'machineModels' | 'serving' | 'tunnels'>): Handlers<typeof machinesCalls> {
   return {
     machinesList: () => ({ keyProtection: machines.keyProtection, machines: machines.list() }),
     machinesAdd: (machine) => machines.add(machine),

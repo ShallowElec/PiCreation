@@ -11,7 +11,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
 import {
-  ASSET_ID,
   PROMPT,
   promptOf,
   promptSource,
@@ -22,6 +21,7 @@ import {
   type Offering,
   type Recipe,
 } from '@picreation/kernel/shared/image'
+import { ASSET_ID } from '@picreation/kernel/shared/mediaId'
 import { settingsNamed, shotAt, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
 import { stepsOf } from '@picreation/kernel/shared/steps'

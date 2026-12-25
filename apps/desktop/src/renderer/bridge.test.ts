@@ -191,6 +191,51 @@ it.each<[string, ('undo' | 'redo' | 'newProject')[]]>([
   expect(calls.map((call) => /^rpc\/(\w+)/.exec(call)?.[1])).toEqual(names)
 })
 
+it('keeps each download undo and sends a fresh cancellation after it', async () => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const { cancelSoonDownload, undoCancelSoonDownload } = bridge.api
+  const before = asked.length
+  const sent = [cancelSoonDownload('a'), undoCancelSoonDownload('a'), undoCancelSoonDownload('a'), cancelSoonDownload('a')]
+  await vi.advanceTimersByTimeAsync(500)
+  up()
+  opened.at(-1)?.['open']?.()
+  await Promise.all(sent)
+  expect(asked.slice(before)).toEqual([
+    'rpc/cancelSoonDownload ["a"]',
+    'rpc/undoCancelSoonDownload ["a"]',
+    'rpc/undoCancelSoonDownload ["a"]',
+    'rpc/cancelSoonDownload ["a"]',
+  ])
+})
+
+it('refuses a new order but lets a lost job wait for the session refresh at no cost', async () => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  bridge.onConnection((state) => state === 'online' && bridge.api.session())
+  const job = '54de9e79-8fb9-4a69-b410-cfb93be43e62'
+  const before = asked.length
+  const first = bridge.api.reconnect(job)
+  await vi.advanceTimersByTimeAsync(500)
+  up()
+  opened.at(-1)?.['open']?.()
+  const again = bridge.api.reconnect(job)
+  const refused = expect(bridge.api.run(['p'], { anew: true })).rejects.toMatchObject({ code: 'unavailable', message: '未连接，未生成' })
+  expect(asked.slice(before)).toEqual(['rpc/session []'])
+  await Promise.all([first, again, refused])
+  expect(asked.slice(before)).toEqual(['rpc/session []', `rpc/reconnect ["${job}"]`])
+})
+
+it('still refuses spending when the kernel answers but the event stream is offline', async () => {
+  const { bridge, opened, asked } = await dropped(200, {})
+  await vi.advanceTimersByTimeAsync(500)
+  const before = asked.length
+  await expect(bridge.api.run(['p'])).rejects.toMatchObject({ code: 'unavailable', message: '未连接，未生成' })
+  const sent = bridge.api.newProject()
+  expect(asked.slice(before)).toEqual(['rpc/newProject []'])
+  opened.at(-1)?.['open']?.()
+  await sent
+  expect(asked.slice(before)).toEqual(['rpc/newProject []'])
+})
+
 it.each([
   ['at once when the kernel answers all the same', 200, {}, 0],
   ['at once when a server paused the project', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, 0],

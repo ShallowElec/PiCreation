@@ -210,21 +210,24 @@ export async function orEnded<T>(work: () => Promise<T>, signal: AbortSignal): P
 /** Whether a paid call ended for `reason` leaves its job to run on at its platform: nobody called that off. */
 export const jobRunsOn = (reason: unknown): boolean => reason instanceof Unwatched || reason instanceof PluginGone
 
+/** The work and the scheduling decisions for the same job. The queue never has to look up its recipe or price. */
+export interface ExecutionPlan {
+  run: Run
+  lane: Lane
+  /** Pictures the run reads when it starts, so it waits for their runs ahead of it in any lane. */
+  reads: string[]
+  /** What the person agreed to, null if nobody was asked, undefined if the run is not weighed again. */
+  agreed?: Cost[] | null | undefined
+}
+
+interface StartOptions {
+  kind?: RunKind
+  origin?: RunOrigin
+  shown?: ShownPlaces
+  until?: string
+}
+
 export interface RunHooks {
-  /** The run for a node now, started by `origin`, or why it cannot run. */
-  job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
-  /** Where a run `start` queues for `node` goes; without it, every run waits for the kernel's machine's GPU. */
-  lane?(node: string, kind: RunKind, origin?: RunOrigin): Lane
-  /**
-   * The nodes whose pictures a generation of `node` reads as it starts, as it is queued: it waits for their runs ahead
-   * of it in any lane, so it reads what they make.
-   */
-  reads?(node: string): string[]
-  /**
-   * What the person said yes to for the run `start` queues for `node`, or null when nobody was asked about it; undefined
-   * for a run that is not weighed again.
-   */
-  agreed?(node: string): Cost[] | null | undefined
   /** A restored job may already be running at its provider while waiting here. */
   cancelWaiting?(node: string): void
   changed(runs: RunState[]): void
@@ -252,25 +255,19 @@ export interface RunHooks {
   accountNeeded?: boolean
 }
 
-interface Job {
+interface Job extends ExecutionPlan {
   node: string
-  run: Run
   kind: RunKind
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
-  lane: Lane
   /** For a run of edit steps, the step it was asked to go up to, if one was. */
   until?: string
-  /** The nodes it reads the pictures of (`RunHooks.reads`). */
-  reads: string[]
   origin?: RunOrigin
   /**
    * For a generation, what its node was made from when it was queued (`RunHooks.madeFrom`), what `add` was told, or what
    * the run said as it started (`madeFrom`).
    */
   from?: unknown
-  /** What the person said yes to for it (`RunHooks.agreed`). */
-  agreed?: Cost[] | null | undefined
   /** What it costs, as `estimated` last said, and what it has `spent`, which then stands for all but what comes `after`. */
   cost?: { cost?: Cost | undefined; spent?: Cost } & MoreCost
   /**
@@ -515,11 +512,15 @@ export class RunQueue {
   }
 
   /**
-   * Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. A run that gives
+   * Calls `plan` only for nodes not already queued or running, before clearing their previous failures. A run that gives
    * way to one going where `shown` says (`givesWay`) is called off for it. A run of edit steps goes `until` one of them,
    * which its job takes from who starts it and its failure keeps.
    */
-  start(nodes: string[], kind: RunKind = 'generate', origin?: RunOrigin, shown?: ShownPlaces, until?: string): void {
+  start(
+    nodes: string[],
+    plan: (node: string) => ExecutionPlan | string,
+    { kind = 'generate', origin, shown, until }: StartOptions = {},
+  ): void {
     // Every caller that starts a run knows who for, so one that does not is the kernel's bug, not the person's mistake.
     if (this.#hooks.accountNeeded && origin?.account === undefined)
       throw new KernelError('invalid', 'a run must name the account it is for')
@@ -532,17 +533,13 @@ export class RunQueue {
       if (this.has(node)) continue
       const seq = this.#next(node)
       const from = kind === 'generate' ? this.#hooks.madeFrom?.(node) : undefined
-      const run = this.#hooks.job(node, kind, origin)
+      const planned = plan(node)
       // Only now, as what the failed run had made (`partial`) is left out of the one that follows it.
       this.#failed.delete(node)
       this.#leave(node)
       const made = { ...(from === undefined ? {} : { from }), ...(until === undefined ? {} : { until }) }
-      if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
-      else {
-        const reads = kind === 'generate' ? (this.#hooks.reads?.(node) ?? []) : []
-        const [lane, agreed] = [this.#laneOf(node, kind, origin), this.#hooks.agreed?.(node)]
-        this.#waiting.push({ node, run, kind, seq, lane, reads, agreed, ...(origin ? { origin } : {}), ...made })
-      }
+      if (typeof planned === 'string') this.#failed.set(node, { kind, message: planned, seq, fixes: [], ...made })
+      else this.#waiting.push({ ...planned, node, kind, seq, ...(origin ? { origin } : {}), ...made })
     }
     this.#changed()
     this.#pump()
@@ -687,7 +684,7 @@ export class RunQueue {
     return (this.#runningOf(node)?.job ?? this.#waiting.find((j) => j.node === node))?.origin
   }
 
-  /** What the person said yes to for the run waiting for `node` (`RunHooks.agreed`); undefined also when none waits. */
+  /** What the person said yes to for the run waiting for `node` (`ExecutionPlan.agreed`); undefined also when none waits. */
   agreed(node: string): Cost[] | null | undefined {
     return this.#waiting.find((j) => j.node === node)?.agreed
   }
@@ -716,10 +713,6 @@ export class RunQueue {
     const seq = ++this.#seq
     this.#latest.set(node, seq)
     return seq
-  }
-
-  #laneOf(node: string, kind: RunKind, origin: RunOrigin | undefined): Lane {
-    return this.#hooks.lane?.(node, kind, origin) ?? LOCAL_LANE
   }
 
   #runningOf(node: string): Running | undefined {

@@ -20,7 +20,6 @@ import {
   readImage,
   shownResult,
   stepChain,
-  stillOf,
   storedTextMode,
   takes,
   type Freshness,
@@ -29,6 +28,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
+import { stillOf } from '@picreation/kernel/shared/media'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
