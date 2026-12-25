@@ -22,6 +22,7 @@ import { Dispatcher } from './dispatcher'
 import { editTools } from './edit'
 import { editPicture } from './editPicture'
 import { ToolRegistry } from './registry'
+import { registerRunTools } from './run'
 import { LOCAL_LANE } from '../runs'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
@@ -201,6 +202,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
   }))
     registry.register(tool)
   const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: unused })
+  registerRunTools(registry, { spend })
   const dispatcher = new Dispatcher({
     missing: async () => null,
     turnCap: () => ({ amount: 1, currency: 'USD' }),
@@ -319,6 +321,17 @@ describe('edit_picture', () => {
     session.runs.cancel(node)
     expect(picture()?.steps).toHaveLength(1)
     expect((await call({ picture: 'p1', run: true })).text).toMatch(/\nr2 for p1: running/)
+  })
+
+  it.each([
+    { does: 'only runs a picture’s steps', add: [], cost: [yuan(0.25)] },
+    { does: 'adds one first, which nobody can price yet', add: [{ step: 'acme.steps:upscale' }], cost: undefined },
+  ])('has a plan name the price of what it $does', async ({ add, cost }) => {
+    const { call, callTool } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    await callTool('propose_plan', { summary: '放大', lines: [{ tool: 'edit_picture', args: { picture: 'p1', add, run: true } }] })
+    const [line] = session.questions!.pending()[0]!.lines
+    expect([line?.cost, line?.facts.some((fact) => fact.includes('还不知道花费'))]).toEqual([cost, cost === undefined])
   })
 
   it('reports a step that cannot run with its reason, and runs nothing', async () => {
