@@ -24,7 +24,7 @@ import { Chip, CountBadge, Stat, Status } from '../ui/labels'
 import { agentHue, agentName } from './marks'
 import { Results, Who as Named } from './Receipt'
 import { costsText } from './receiptText'
-import { endedOf, hasSheet, openResult, resultsOf, type TaskResult } from './results'
+import { atWorkOf, endedOf, hasSheet, openResult, resultsOf, type TaskResult } from './results'
 import './atWork.css'
 
 /** What came of a stop: 「取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
@@ -132,10 +132,11 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
 const HOLD_MS = 1000
 
 function AtWork({ store, named }: { store: Store; named: string | undefined }) {
-  const agents = useStore(store, (s) => s.agents)
+  const all = useStore(store, (s) => s.agents)
   const following = useStore(store, (s) => s.following)
   const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
   const results = useStore(store, (s) => s.results)
+  const agents = useMemo(() => atWorkOf(all, results), [all, results])
   const ended = useMemo(() => endedOf(results, agents), [results, agents])
   // Under the pointer and the keyboard's focus it stays the same agent, though it left meanwhile, so that no other's
   // 停止 comes to where one was about to be pressed.
@@ -144,6 +145,8 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   const letGo = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(letGo.current), [])
   const stoppedAt = useRef(0)
+  /** Whom a press here stopped, until the pointer comes anew. */
+  const pressed = useRef<string>(undefined)
   // The one followed is the one the page shows.
   const there = agents.find((a) => a.id === (held?.id ?? following))
   const first = there ?? held ?? agents.find((a) => a.id === named) ?? agents[0]
@@ -161,6 +164,13 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
     holding.current.focus = false
     letGoSoon()
   }, [stops])
+  const alone = agents.every((a) => a.id === held?.id)
+  useEffect(() => {
+    // Under a pointer that rests where it pressed 停止, how that ended may show, but never the 停止 of another.
+    if (stops || !alone || pressed.current === undefined) return
+    holding.current.pointer = false
+    letGoSoon()
+  }, [stops, alone])
   const list = (close: () => void) => <AgentList store={store} agents={agents} ended={ended} stoppedAt={stoppedAt} close={close} />
   // How a task ended is news, which one that only sat there since is not.
   if (ended[0] && !held && (!first || first.silent !== undefined || (first.stopped && !first.stopped.wants)))
@@ -169,6 +179,7 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   const hold = (by: 'pointer' | 'focus') => {
     clearTimeout(letGo.current)
     holding.current[by] = true
+    pressed.current = undefined
     setHeld(first)
   }
   return (
@@ -210,7 +221,7 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
         {agents.length + ended.length > 1 && <CountBadge count={agents.length + ended.length} />}
         <icon.ChevronDown />
       </MenuButton>
-      {stops && <Stop store={store} agent={first} stoppedAt={stoppedAt} />}
+      {stops && <Stop store={store} agent={first} stoppedAt={stoppedAt} onPress={(stopped) => (pressed.current = stopped)} />}
     </span>
   )
 }
@@ -272,11 +283,14 @@ function Stop({
   store,
   agent,
   stoppedAt,
+  onPress,
 }: {
   store: Store
   agent: AgentAtWork
   /** When 停止 or 继续 was last pressed, of any agent. */
   stoppedAt: RefObject<number>
+  /** Hears whom a press stopped, or of one that let the agent go on. */
+  onPress?(stopped: string | undefined): void
 }) {
   const { id, stopped, locked, actor } = agent
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -290,6 +304,7 @@ function Stop({
         onClick={() => {
           if (Date.now() - stoppedAt.current < DOUBLE_MS) return
           stoppedAt.current = Date.now()
+          onPress?.(id)
           void api.stopAgent(id).catch(act.failed)
         }}
       >
@@ -307,6 +322,7 @@ function Stop({
         // It takes the place of 停止, and 停止 its, where the second press falls.
         if (Date.now() - stoppedAt.current < DOUBLE_MS) return
         stoppedAt.current = Date.now()
+        onPress?.(undefined)
         void api.resumeAgent(id).catch(act.failed)
       }}
     >

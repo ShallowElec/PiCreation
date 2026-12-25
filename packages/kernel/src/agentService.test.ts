@@ -24,6 +24,7 @@ import type { AskReply, PendingAsk } from './shared/ask'
 import { Dispatcher, Plans } from './tools/dispatcher'
 import { ToolRegistry } from './tools/registry'
 import { LOCAL_LANE } from './runs'
+import { undoTask } from './undo'
 
 const unused = () => {
   throw new Error('not used by these tests')
@@ -336,8 +337,9 @@ describe('AgentService', () => {
       reply: '加好了。',
       label: 'Agent：在画布上加两张便签，一张灯塔一张海，然后',
     })
-    expect(session.bus.undoLabel).toBe('Agent：在画布上加两张便签，一张灯塔一张海，然后')
-    session.bus.undo({ actor: 'user' })
+    const steps = session.bus.stepsOf(turn)
+    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, 'Agent：在画布上加两张便签，一张灯塔一张海，然后'])
+    undoTask(session, { actor: 'user' }, { task: turn })
     expect(session.bus.document.nodes).toEqual({})
   })
 
@@ -458,7 +460,7 @@ describe('AgentService', () => {
       turn,
       turnLabel: 'Agent：后来的',
     })
-    expect(session.bus.undoLabel).toBe('Agent：后来的')
+    expect([session.bus.stepsOf(turn).length, session.bus.undoPreview({ turn })?.label]).toEqual([2, 'Agent：后来的'])
   })
 
   it.each<[string, { cost: number; first: FauxResponseStep; plan?: Cost }]>([

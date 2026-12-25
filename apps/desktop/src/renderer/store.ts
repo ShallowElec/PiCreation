@@ -491,6 +491,12 @@ export function writerName({ clients, agents }: Pick<State, 'clients' | 'agents'
   return clients.find((c) => (actor === 'user' ? c.kind === 'owner' : actor === `user:${c.principalId}`))?.name
 }
 
+/** The name of whoever else last wrote record `id` (`State.wrote`); an agent that is gone by now has left its own with what its task came to. */
+export function wroteLast(state: State, id: string): string | undefined {
+  const by = state.wrote.get(id)
+  return by && (by.name ?? writerName(state, by.actor) ?? state.results.findLast(({ end }) => end.actor === by.actor)?.end.name)
+}
+
 /** `State.wrote` once `broadcast` came. The first that an agent writes can come before the page hears that it is at work. */
 function wroteOf(state: State, { actor, changes }: Broadcast): State['wrote'] {
   if (actor === 'system') return state.wrote

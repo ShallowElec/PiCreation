@@ -189,6 +189,27 @@ it('has one place in the bar for an agent that ended one task and is at the next
   expect(view.said().filter((name) => name.includes('Codex'))).toEqual(['Agent：Codex', '停止「Codex」'])
 })
 
+const NONE = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }
+const own = (more: Partial<AgentAtWork> = {}) => codex({ id: 't1', actor: 'agent:a', name: 'Agent', ...more })
+
+// The kernel names a stopped turn for two minutes more.
+it.each([
+  ['gives its place to its result', [own({ stopped: NONE })], ['任务结果：Agent 已停止']],
+  ['stays while something of it may still be charged', [own({ stopped: { ...NONE, submitted: 1 } })], []],
+  ['does not give it to the 停止 of another', [own({ stopped: NONE }), codex()], []],
+])('the built-in agent stopped under a pointer that stays %s', async (_, agents, shown) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
+  const view = await ended([], { outcome: 'declined', reason: '已停止' })
+  await view.settle(() => view.store.set({ agents: [own()] }))
+  await view.fire('pointerover', 'at-work')
+  await view.click('停止「Agent」')
+  await view.settle(() => view.store.set({ agents }))
+  await view.settle(() => void vi.advanceTimersByTime(1000))
+  expect(marks(view)).toEqual(shown)
+  expect(view.said().filter((name) => name.startsWith('停止'))).toEqual([])
+})
+
 it('does not open again once it was closed, whatever came and went in the bar since', async () => {
   const view = await ended(THREE)
   await view.click('关闭任务结果')

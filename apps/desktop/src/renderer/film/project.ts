@@ -25,7 +25,7 @@ import { cardOf, commandFor, commandOf, partsOf, stepsIn, withParts } from '../a
 import { explain, isOutdated } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
-import { drafterOf, holds, noteSending, personOf, projectKey, type State, type Store } from '../store'
+import { drafterOf, holds, noteSending, personOf, projectKey, wroteLast, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { changed, dropFiles, letGo, lostSoFar, register } from '../unsaved'
 import { keepCaret } from './caret'
@@ -688,7 +688,7 @@ class Writer {
     const given = before.map(([id, mine]) => ({ id, on: this.now(id), mine })).filter(({ on, mine }) => !equal(on, mine))
     const parted = joined.filter((one) => !this.edits.some((edit) => edit.joined?.includes(one)))
     if (whose === 'theirs' && given.length)
-      toast(`已改${takeTheirs(this.store.state, still)}`, GIVEN_UP_MS, {
+      toast(`已改${takeTheirs((id) => wroteLast(this.store.state, id), still)}`, GIVEN_UP_MS, {
         label: '撤销',
         run: () => void this.take(given, { joined: parted }),
       })

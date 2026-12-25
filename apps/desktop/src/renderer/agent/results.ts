@@ -52,6 +52,13 @@ export const resultsOf = (results: readonly TaskResult[]): TaskResult[] =>
     .reverse()
     .filter(({ end }, i, all) => all.findIndex((other) => other.end.actor === end.actor) === i)
 
+/**
+ * Those at work, without a stopped turn of the built-in agent whose result is there: the kernel names it for a while yet,
+ * which matters only while something of it may still be charged.
+ */
+export const atWorkOf = (agents: readonly AgentAtWork[], results: readonly TaskResult[]): readonly AgentAtWork[] =>
+  agents.filter(({ id, stopped }) => !stopped || !!stopped.submitted || !!stopped.unsure || !results.some(({ end }) => end.turn === id))
+
 /** Those of agents not at work, whose own rows have the way to theirs. */
 export const endedOf = (results: readonly TaskResult[], agents: readonly AgentAtWork[]): TaskResult[] =>
   resultsOf(results).filter(({ end }) => !agents.some(({ actor }) => actor === end.actor))
