@@ -10,7 +10,7 @@ import type { Principal } from '../shared/auth'
 import { because } from '../shared/reason'
 import { KernelError, type Handlers } from '../shared/rpc'
 import { told } from '../told'
-import { undoAsking, type UndoParts } from '../undo'
+import { undoAsking, undoTask, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
@@ -148,6 +148,11 @@ export function documentRoutes(
       undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),
     undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
+    // As for 停止: on a server a person takes back what their own agents did, and the project's owner what anyone's did.
+    undoTask: (what, ctx) => {
+      const theirs = current().stepAccount(accountOf(ctx.principal))
+      return undoTask(current(), { actor: actorOf(ctx.principal), ...theirs, only: ctx.principal?.projectOwner !== undefined }, what)
+    },
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person, who spends of their own budget.
     run: (nodes, options, ctx) =>

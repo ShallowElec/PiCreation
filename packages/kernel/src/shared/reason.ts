@@ -228,3 +228,6 @@ export const because = (
   error: unknown,
   code: ErrorCode = error instanceof KernelError ? error.code : 'unavailable',
 ): KernelError => new KernelError(code, saying(what, error), { cause: error })
+
+/** `name` as Chinese words follow it: set apart from them where it ends in Latin letters or a digit. */
+export const spaced = (name: string): string => (/[\w)]$/.test(name) ? `${name} ` : name)

@@ -121,7 +121,7 @@ export function stillUrl({ kind, asset, poster }: FilmSource): string | null {
 }
 
 /**
- * Resolves the real thumbnail and canvas link state for a shot without inventing placeholder media.
+ * Resolves the real thumbnail and canvas link state for a shot without making up media it does not have.
  * Priority: what the shot shows > valid reference picture preview > ungenerated linked card > empty.
  */
 export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNodeId: string | undefined): ShotMedia {

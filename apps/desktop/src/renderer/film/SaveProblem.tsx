@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { CancelButton } from '../icons'
 import { Said } from '../said'
-import { useStore, type Store } from '../store'
-import { clashName, clashValue } from './names'
+import { useStore, wroteLast, type State, type Store } from '../store'
+import { clashName, clashValue, theirsOf, takeTheirs } from './names'
 import { useFilm } from './project'
 import './project.css'
 
@@ -34,7 +34,8 @@ export function SaveProblem({ store }: { store: Store }) {
               全部用我的
             </button>
             <button type="button" onClick={() => answer('theirs', asked)}>
-              全部用对方的
+              全部
+              <Whose store={store} say={(s) => takeTheirs((id) => wroteLast(s, id), asked)} />
             </button>
           </>
         )}
@@ -47,7 +48,7 @@ export function SaveProblem({ store }: { store: Store }) {
             {asked.length > 1 && <span>{place}</span>}
             {(['mine', 'theirs'] as const).map((whose) => (
               <button type="button" key={whose} onClick={() => answer(whose, [one])}>
-                <small>{whose === 'mine' ? '我的' : '对方的'}</small>
+                <small>{whose === 'mine' ? '我的' : <Whose store={store} say={(s) => theirsOf((id) => wroteLast(s, id), [one])} />}</small>
                 <span>{clashValue(nodes, one, whose, backend)}</span>
               </button>
             ))}
@@ -57,3 +58,6 @@ export function SaveProblem({ store }: { store: Store }) {
     </div>
   )
 }
+
+/** Whose the other side is, which may be known only once the page hears of the agent that wrote it. */
+const Whose = ({ store, say }: { store: Store; say(state: State): string }) => useStore(store, say)

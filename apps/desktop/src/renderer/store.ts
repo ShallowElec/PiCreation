@@ -2,7 +2,7 @@
  * The page's copy of the session. The kernel owns the document; this mirror only applies the changes the kernel
  * broadcasts, so the page never shows an edit the kernel did not make.
  */
-import type { Broadcast, NodeRecord, ProjectDocument } from '@picreation/core'
+import type { Actor, Broadcast, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Cost, Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type {
@@ -44,6 +44,7 @@ import type { UpdateState } from '../shared/shell'
 import type { Added } from './actions/added'
 import type { Draft, RunsWith } from './actions/image'
 import type { Arriving } from './actions/incoming'
+import type { TaskResult } from './agent/results'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
@@ -210,6 +211,8 @@ export interface State {
    * that closes a panel takes it away. This device keeps it for when the project is opened again (`keepUnsent`).
    */
   unsent: Readonly<Record<string, unknown>>
+  /** The film plays in 剪辑. */
+  filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport } | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
@@ -241,6 +244,13 @@ export interface State {
   agent: AgentState | null
   /** The agents at work in the project, those that wait for an answer first. */
   agents: AgentAtWork[]
+  /** Who last wrote each record someone else changed while the page was open, by the record's id, with their name where it was known then. */
+  wrote: ReadonlyMap<string, { actor: Actor; name: string | undefined }>
+  /** The tasks of agents that ended since the project was opened here, the newest last, and the one whose sheet is open. */
+  results: readonly TaskResult[]
+  result: string | null
+  /** The cards of each agent's task, by its turn, whose later changes the person chose to keep. */
+  keptCards: ReadonlyMap<string, readonly string[]>
   /** The agent at work the camera goes along with (`useFollow`), by its id. */
   following: string | null
   /** The question the person asked to see, by its id, which the card shows before older ones; new each time they ask. */
@@ -259,7 +269,7 @@ export interface State {
   leavePicture: boolean
   /**
    * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
-   * such as the receipt's; null once done.
+   * such as the agent's line; null once done.
    */
   bringIntoSight: { ids: readonly string[]; clear: { x: number; y: number; w: number; h: number } | null } | null
   /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
@@ -331,7 +341,8 @@ export interface State {
   added: readonly Added[]
   /**
    * The pictures whose start waits on this page for words that feed them (`awaitedBy`), each with what it waits for: a card
-   * says 排队中 by it, and starting the picture again does nothing.
+   * says 排队中 by it, and starting the picture again does nothing. A setting whose
+   * picture is being ordered is here too, as is a picture's comparison and grid (`comparisonOf`, `gridOf`).
    */
   starting: ReadonlyMap<string, string>
   /**
@@ -385,6 +396,8 @@ export interface PictureAsked {
 export interface SentPrompt {
   turn: string
   text: string
+  /** The cards there were as it was sent, until those its turn made have been brought into sight. */
+  before?: ReadonlySet<string>
 }
 
 export interface Focus {
@@ -475,6 +488,30 @@ function keepSlices(apply: (patch: Partial<State>) => void): void {
   for (const channel of Object.keys(SLICES) as Channel[]) keep(channel)
 }
 
+/** Who wrote as `actor`, by the name the people at pages know them by; undefined for one who is not here. */
+export function writerName({ clients, agents }: Pick<State, 'clients' | 'agents'>, actor: Actor): string | undefined {
+  if (actor.startsWith('agent:')) return 'Agent'
+  if (actor.startsWith('external:')) return agents.find((agent) => agent.actor === actor)?.name
+  return clients.find((c) => (actor === 'user' ? c.kind === 'owner' : actor === `user:${c.principalId}`))?.name
+}
+
+/** The name of whoever else last wrote record `id` (`State.wrote`); an agent that is gone by now has left its own with what its task came to. */
+export function wroteLast(state: State, id: string): string | undefined {
+  const by = state.wrote.get(id)
+  return by && (by.name ?? writerName(state, by.actor) ?? state.results.findLast(({ end }) => end.actor === by.actor)?.end.name)
+}
+
+/** `State.wrote` once `broadcast` came. The first that an agent writes can come before the page hears that it is at work. */
+function wroteOf(state: State, { actor, changes }: Broadcast): State['wrote'] {
+  if (actor === 'system') return state.wrote
+  const by = actor === actorOf(state.principal) ? undefined : { actor, name: writerName(state, actor) }
+  const wrote = new Map(state.wrote)
+  for (const { id } of changes)
+    if (by) wrote.set(id, by)
+    else wrote.delete(id)
+  return wrote
+}
+
 /** The document after one broadcast: each changed record takes its new value or goes. */
 function applyBroadcast(doc: ProjectDocument, broadcast: Broadcast): ProjectDocument {
   const tables = { nodes: { ...doc.nodes }, edges: { ...doc.edges } } as { nodes: Record<string, unknown>; edges: Record<string, unknown> }
@@ -552,6 +589,7 @@ export class Store {
       workspace: 'canvas',
       panels: {},
       unsent: {},
+      filmPlays: false,
       exportDialog: null,
       storyAt: null,
       firstShot: false,
@@ -590,6 +628,10 @@ export class Store {
       drafts: [],
       making: [],
       arriving: [],
+      wrote: new Map(),
+      results: [],
+      result: null,
+      keptCards: new Map(),
       added: [],
       starting: new Map(),
       quietSample: false,
@@ -642,6 +684,7 @@ export class Store {
       doc,
       rev: broadcast.rev,
       history,
+      wrote: wroteOf(this.#state, broadcast),
     })
   }
 
@@ -728,6 +771,10 @@ export class Store {
               awaitingStart: null,
               drafts: [],
               making: [],
+              wrote: new Map(),
+              results: [],
+              result: null,
+              keptCards: new Map(),
               arriving: [],
               added: [],
               unsent: {},
@@ -853,7 +900,7 @@ type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
 export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
 
-/** Whose drafts of edit steps (`Step.draft`) are the person's: their account's, the owner's where there are none. */
+/** Whose entries of 活动 and drafts of edit steps (`Step.draft`) are the person's: their account's, the owner's where there are none. */
 export const drafterOf = ({ principal }: Pick<State, 'principal'>): string => principal.account ?? OWNER.id
 
 /**

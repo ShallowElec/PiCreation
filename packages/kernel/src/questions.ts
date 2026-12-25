@@ -146,6 +146,13 @@ export interface Change {
 export const askerOf = (caller: { actor: Actor; account?: string | undefined; client?: string | undefined }): string =>
   caller.actor.startsWith('agent:') ? `${agentKey(caller)}\n${caller.client ?? ''}` : caller.actor
 
+/**
+ * The task `caller` is in, which what the person says holds for: what an outside agent calls in none is asked about each
+ * time, as nobody can tell where one thing it was told to do ends and the next begins.
+ */
+export const taskOf = ({ turn, loose }: { turn?: string | undefined; loose?: true | undefined }): { turn?: string } =>
+  turn === undefined || loose ? {} : { turn }
+
 /** Whether `who` is the agent that goes by the mode of `key` (`agentKey`). */
 export const isAgent = (who: string, key: string): boolean => who.split('\n')[0] === key
 

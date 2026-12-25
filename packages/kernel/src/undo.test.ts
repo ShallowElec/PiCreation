@@ -83,7 +83,7 @@ describe('undoAsking', () => {
     const tower = edited()
     answering({ answer })
     const before = bus().document
-    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject(outcome)
+    expect(await undoAsking(parts, 'user', 'tab-1', 't1')).toMatchObject(outcome)
     expect(bus().document.nodes[tower] !== undefined).toBe(stays)
     expect(bus().document === before).toBe(stays)
   })
@@ -98,6 +98,18 @@ describe('undoAsking', () => {
     s.answer({ answer: { action: 'accept', values: {} }, meanwhile: () => meanwhile(s) })
     expect(await undoAsking(s.parts, 'user', 'tab-1', 't1')).toMatchObject({ ok: false, code })
     expect(bus.document.nodes[tower]).toBeDefined()
+  })
+
+  it('asks before one’s own undo deletes again what an agent had deleted and someone edited since it was put back', async () => {
+    const { bus, parts, asked, run, create, answer: answering } = setup()
+    const tower = create('灯塔')
+    run('node.delete', { ids: [tower] }, agent)
+    await undoAsking(parts, 'user', 'tab-1', 't1')
+    run('node.setParams', { id: tower, params: { prompt: 'theirs' } }, { actor: 'user:p1' })
+    answering({ answer: { action: 'decline' } })
+    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject({ ok: false, code: 'declined' })
+    expect(asked.map((a) => a.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
+    expect(bus().document.nodes[tower]).toBeDefined()
   })
 
   it('asks nothing and undoes nothing when the page names another step than the one undo would take back', async () => {

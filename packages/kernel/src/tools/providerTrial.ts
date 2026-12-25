@@ -21,7 +21,7 @@ import {
   type Manifest,
   type MediaKind,
 } from '@picreation/plugin-api'
-import { createProvider, NotAllowed } from '@picreation/provider-kit'
+import { createProvider, NotAllowed, type Outcome } from '@picreation/provider-kit'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { masked } from '../masked'
@@ -422,7 +422,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           // Once the platform took a request it may have charged for it, so what the trial was estimated at counts.
           return failed(
             `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft.`,
-            answered ? cost : undefined,
+            (error as Outcome | undefined)?.cost ?? (answered ? cost : undefined),
           )
         }
         const [output] = made.outputs

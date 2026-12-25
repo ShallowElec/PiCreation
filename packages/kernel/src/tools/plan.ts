@@ -8,7 +8,7 @@ import { OWNER } from '../auth'
 import type { AgentMode } from '../shared/agentMode'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { askerOf, cardState, digestOf, modesThat, type Question, type Questions } from '../questions'
+import { askerOf, cardState, digestOf, modesThat, taskOf, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
 import { withoutSecrets } from '../activityChanges'
 import { actsOf, judge, type Act, type Quoted } from './acts'
@@ -61,7 +61,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
   const { no, known } = await questions.propose(
     {
       who: askerOf(ctx),
-      ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+      ...taskOf(ctx),
       ...asks,
       account: ctx.account ?? OWNER,
       ...(read.some(({ admin }) => admin) ? { scope: 'admin' as const } : {}),

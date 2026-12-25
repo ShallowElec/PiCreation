@@ -25,13 +25,13 @@ import { cardOf, commandFor, commandOf, partsOf, stepsIn, withParts } from '../a
 import { explain, isOutdated } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
-import { drafterOf, holds, noteSending, personOf, projectKey, type State, type Store } from '../store'
+import { drafterOf, holds, noteSending, personOf, projectKey, wroteLast, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { changed, dropFiles, letGo, lostSoFar, register } from '../unsaved'
 import { keepCaret } from './caret'
 import { bringUpToDate, canGo, isTyping, join, lay, madeOn, olderIn, paramsOf, settle, shownIn, withRecords } from './edits'
 import type { Asked, Edit, Held, Nodes, Write } from './edits'
-import { clashName, recordName, writtenIn } from './names'
+import { clashName, recordName, takeTheirs, writtenIn } from './names'
 
 /** How long typing waits for the next key, and at most, before it is saved, in ms. */
 const [PAUSE, LONGEST_PAUSE] = [350, 2000]
@@ -688,7 +688,10 @@ class Writer {
     const given = before.map(([id, mine]) => ({ id, on: this.now(id), mine })).filter(({ on, mine }) => !equal(on, mine))
     const parted = joined.filter((one) => !this.edits.some((edit) => edit.joined?.includes(one)))
     if (whose === 'theirs' && given.length)
-      toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given, { joined: parted }) })
+      toast(`已改${takeTheirs((id) => wroteLast(this.store.state, id), still)}`, GIVEN_UP_MS, {
+        label: '撤销',
+        run: () => void this.take(given, { joined: parted }),
+      })
   }
 
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */
@@ -724,7 +727,8 @@ export const resumeEdits = (store: Store): void => writerOf(store).resume()
 export const changeCards = (store: Store, changes: readonly CardChange[]): boolean => writerOf(store).changeCards(changes)
 
 /** Edits the film from outside its pages, as `useFilm`'s `change` does; whether it may. */
-export const changeFilm = (store: Store, next: (film: OpenFilm) => OpenFilm): Promise<boolean> => writerOf(store).change(next)
+export const changeFilm = (store: Store, next: (film: OpenFilm) => OpenFilm, how?: Pick<How, 'visit'>): Promise<boolean> =>
+  writerOf(store).change(next, undefined, how)
 
 /**
  * A tool in the person's hand that is no step of its picture yet, as it was taken, to work on step `after`. `over` is the

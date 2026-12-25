@@ -6,13 +6,13 @@ import type { AgentStopped } from './live'
 
 /**
  * `tool`, a call of an agent's; `edit`, a step of the undo history made otherwise, by a person or a plugin; `undo` and
- * `redo` of a step; `run`, what one picture's run made; `setting`, a change of a setting or a key;
- * `agent`, a person stopped an agent or let it go on.
+ * `redo` of a step; `run`, what one picture's run made; `setting`, a change of a setting or a key; `end`, an agent's
+ * turn or task that is over; `agent`, a person stopped an agent or let it go on.
  */
-export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting', 'agent'] as const
+export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting', 'end', 'agent'] as const
 export type ActivityKind = (typeof activityKinds)[number]
 
-/** `refused`, not allowed; `declined`, a person said no; `unanswered`, nobody said anything. */
+/** `refused`, not allowed; `declined`, a person said no; `unanswered`, nobody said anything: of an `end`, its agent left without a word. */
 export const activityOutcomes = ['done', 'failed', 'refused', 'declined', 'unanswered'] as const
 export type ActivityOutcome = (typeof activityOutcomes)[number]
 
@@ -23,10 +23,12 @@ export interface ActivityChange {
   /** The card, line's card or film record it is of; none for a setting. */
   node?: string
   /**
-   * What changed: `card` for one that came or went, `picture` for what it shows, `recipe.<field>`, `input.<role>`, a param
+   * What changed: `card` for one that came (with only an `after`) or went (with only a `before`), `picture` for what it shows, `recipe.<field>`, `input.<role>`, a param
    * of its own; for a setting, its path, as `agent.effort`, `new.width` or `plugin.<plugin>.<key>`.
    */
   field: string
+  /** For `input.<role>`, the line's id: a role may take several. */
+  line?: string
   /** Its name, where only the kernel knows it, as a plugin's setting. */
   title?: string
   before?: ActivityValue
@@ -34,6 +36,23 @@ export interface ActivityChange {
   /** For a key or a token, of which nothing else is kept. */
   secret?: 'replaced' | 'removed'
 }
+
+/** `changes` with `later` ones of the same task or entry: a field keeps the value it had first and gets the one it has now. */
+export function joined(changes: readonly ActivityChange[], later: readonly ActivityChange[]): ActivityChange[] {
+  const all = [...changes]
+  for (const change of later) {
+    const at = all.findIndex((c) => c.node === change.node && c.field === change.field && c.line === change.line)
+    if (at < 0) all.push(change)
+    else {
+      const { after: _was, ...first } = all[at]!
+      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }) }
+    }
+  }
+  return all
+}
+
+/** The `reason` of a run that failed because someone called it off. */
+export const CANCELLED = '已取消'
 
 export interface ActivityEntry {
   id: string
@@ -63,14 +82,22 @@ export interface ActivityEntry {
   /** Why it did not come to `done`, in a sentence, and what the system said. */
   reason?: string
   detail?: string
+  /** For an `end`, what the agent said it did, in its own words: nothing here vouches for them. */
+  said?: string
   /** A person said yes to it, and how long it waited for their answer in all, in ms. */
   agreed?: boolean
   waited?: number
+  /** Nobody was asked about it, as what it spends is in what the agent may. */
+  within?: 'allowance'
+  /** What a call did is outside the project, as a plugin it installed, so no undo of the project takes it back. */
+  outside?: boolean
+  /** For an undo, the cards that kept something, as someone changed it since. */
+  kept?: string[]
   /** For an undo or redo, the entries whose step it was; for a run, the call that started it. */
   of?: string[]
   /** For a stop of an agent, what became of its work. */
   stopped?: AgentStopped
-  /** What it did was undone since. */
+  /** What it did was undone since, all of it. */
   undone?: boolean
 }
 
@@ -83,6 +110,8 @@ export interface ActivityView extends Omit<ActivityEntry, 'outcome'> {
    * written at by then (`History.undoRev`), which a later entry of the same step may know better.
    */
   steps?: { id: number; rev: number }[]
+  /** An agent's, as where it is at work (`AgentAtWork.colour`). */
+  colour?: number
   cost?: Cost[]
 }
 

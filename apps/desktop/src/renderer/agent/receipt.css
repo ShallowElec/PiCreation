@@ -1,0 +1,122 @@
+/* The sheet of what a task came to, at the right (Receipt.tsx). */
+/* Over the page's own right side, under what covers the page. */
+.task-sheet {
+  position: fixed;
+  inset: 48px 0 0 auto;
+  z-index: 12;
+  display: flex;
+  box-shadow: var(--sr-float);
+  animation: task-sheet-in var(--sr-medium) var(--sr-drift) both;
+}
+
+.task-sheet > .side-panel {
+  width: min(420px, 100vw);
+}
+
+/* 导出 is at the right end of 剪辑's own bar. */
+body:has(.film-commandbar) .task-sheet {
+  top: 94px;
+}
+
+/* The canvas's map and zoom step beside it, as for the inspector. */
+body:has(.task-sheet) .canvas :is(.minimap, .zoom-cluster) {
+  right: 436px;
+}
+
+/* No row gives its height up for the ones below: what is too much for the sheet scrolls with all of it. */
+.task-sheet .side-body {
+  grid-auto-rows: max-content;
+}
+
+@keyframes task-sheet-in {
+  from {
+    translate: 24px 0;
+    opacity: 0;
+  }
+}
+
+:root[data-motion='off'] .task-sheet {
+  animation: none;
+}
+
+.task-sheet-name {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.task-sheet-name time {
+  color: var(--sr-t3);
+  font-size: 12.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-sheet h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.task-sheet p {
+  margin: 0;
+}
+
+.task-sheet .side-body > .btn {
+  justify-self: start;
+}
+
+.task-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.task-reason {
+  color: var(--sr-err);
+  overflow-wrap: anywhere;
+}
+
+.task-said {
+  max-height: 9em;
+  overflow: auto;
+  color: var(--sr-t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-none {
+  color: var(--sr-t3);
+}
+
+/* What a provider answered a failed request, often a line of JSON: a few lines, broken anywhere, readable. */
+.task-detail {
+  max-height: 7.5em;
+  overflow: auto;
+  color: var(--sr-t3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 900px) {
+  body:has(.task-sheet) .canvas .zoom-cluster {
+    right: 16px;
+    bottom: calc(55% + 16px);
+  }
+
+  body:has(.task-sheet) .canvas .minimap {
+    display: none;
+  }
+
+  .task-sheet {
+    inset: auto 0 0;
+    height: 55%;
+  }
+
+  .task-sheet > .side-panel {
+    position: static;
+    width: 100vw;
+    height: 100%;
+  }
+}

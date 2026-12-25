@@ -22,6 +22,8 @@ export interface Where {
   search?: string
   /** A model page's address the 模型库's 获取模型 tab reads as it opens, as a missing model's source leads to it. */
   page?: string
+  /** An entry of the task 活动 shows, as 每一步 leads to it. */
+  entry?: string
   /** The one source the log shows as it opens, as an error leads to the lines of what it came from (the log's `source`). */
   log?: string
   /**

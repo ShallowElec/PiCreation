@@ -2043,7 +2043,13 @@ it.each<[string, ReturnType<typeof storyOf>, string]>([
   await page.settle()
   await page.click('对比与网格')
   await page.type('横轴的值', '3, 5')
+  const answer = Promise.withResolvers<{ grant?: string }>()
+  run.mockReturnValueOnce(answer.promise)
   await page.click('生成网格')
+  expect(gridButton(page)).toMatchObject({ disabled: '' })
+  expect(page.text()).toContain('生成中')
+  await page.settle(() => answer.resolve({}))
+  expect(page.text()).toContain('生成网格')
   const { nodes } = execute.mock.calls[0]?.[0].args as { nodes: ReturnType<typeof picture>[] }
   expect({
     weighed: run.mock.calls[0]?.[1]?.planned?.map(({ recipe }) => recipe.prompt),
@@ -2560,3 +2566,39 @@ it.each([
     })
   },
 )
+
+it('a grid whose answer was lost is the same grid when its form is opened and pressed again', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })
+  vi.spyOn(api, 'run').mockReset().mockResolvedValue({}).mockResolvedValueOnce({}).mockRejectedValueOnce(new TypeError('fetch failed'))
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockReset()
+    .mockResolvedValue({ ok: true, rev: 1, result: { ids: ['f', 'a', 'b'] } })
+  const recipe = made({ seed: null })
+  const store = storeWith([picture('n1', recipe)], [], three)
+  store.set({ rev: 1 })
+  const orders: Promise<unknown>[] = []
+  for (const _press of [1, 2]) {
+    const form = mount(
+      <SweepFields
+        store={store}
+        id="n1"
+        recipe={recipe}
+        backend={store.state.backend}
+        roles={[]}
+        create={(cells, title) => void orders.push(createSweep(store, 'n1', cells, title, () => true))}
+      />,
+    )
+    await form.settle()
+    await form.type('横轴的值', '3, 5')
+    await form.click('生成网格')
+    await orders.at(-1)
+    const { nodes } = store.state.doc
+    store.set({
+      doc: { nodes: { ...nodes, ...Object.fromEntries(['f', 'a', 'b'].map((id) => [id, { ...nodes['n1']!, id }])) }, edges: {} },
+    })
+  }
+  const asked = execute.mock.calls.map(([ask]) => ask.id)
+  expect([asked.length, new Set(asked).size]).toEqual([2, 1])
+})

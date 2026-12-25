@@ -98,6 +98,10 @@ const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
   return { props, page: mount(<Versions {...props} />) }
 }
 
+it('tells captions that stand at another height', () => {
+  expect(compareCuts(base, { ...base, captionHeight: 40 })).toEqual([expect.objectContaining({ kind: '字幕', text: '字幕样式不同' })])
+})
+
 it('compares real trim, picture, sound and caption changes at their timeline locations', () => {
   const alternate: Cut = {
     ...seen(episode.cuts[1]!),

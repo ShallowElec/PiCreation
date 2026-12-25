@@ -16,7 +16,7 @@ import { PluginError, PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import { SpendGate } from '../spend'
-import { undoAsking } from '../undo'
+import { undoTask } from '../undo'
 import type { Contribution } from '../shared/api'
 import type { AgentMode } from '../shared/agentMode'
 import type { AskAnswer, AskRequest } from '../shared/ask'
@@ -141,7 +141,10 @@ async function setup(o: {
     input: z.object({}),
     source: 'builtin',
     does: [],
-    run: async (_, ctx) => ({ text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }),
+    run: async (_, ctx) => {
+      ctx.handles.saw(pictures, ctx.session.bus)
+      return { text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }
+    },
   })
   running.clear()
   for (const t of o.tools) running.add(t.plugin)
@@ -341,6 +344,37 @@ describe('PluginTools', () => {
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
   })
 
+  it('has a plugin tool write nothing over what the person changed since the agent read it, and other fields as asked', async () => {
+    const said: unknown[] = []
+    const { pictures, registry, call } = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items: [id] }, by) => {
+        for (const params of [{ name: '夜景' }, { text: '新' }])
+          said.push(tools.execute('test.paint', by, 'node.setParams', { id, params }))
+        return { text: 'done' }
+      }),
+    })
+    registry.register({
+      name: 'read',
+      title: '查看',
+      description: 'Reads the pictures.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: async (_, ctx) => (ctx.handles.saw(pictures, ctx.session.bus), { text: '' }),
+    })
+    await call('read', {})
+    const [a] = pictures as [string]
+    session.execute({ command: 'node.setParams', args: { id: a, params: { name: '人改的' } } }, undefined)
+    await call('paint_rename', { items: ['p1'] })
+    expect(said).toEqual([
+      expect.objectContaining({ ok: false, code: 'stale', message: expect.stringContaining('name is now "人改的"') }),
+      expect.objectContaining({ ok: true }),
+    ])
+    expect(session.bus.document.nodes[a]?.params).toMatchObject({ name: '人改的', text: '新' })
+  })
+
   it('has the activity tell what the plugin’s process wrote and asked for with the call it did it in', async () => {
     let during: string | undefined
     const { call } = await setup({
@@ -363,7 +397,7 @@ describe('PluginTools', () => {
     expect(during).toBe(dubbed?.id)
   })
 
-  it("takes back on a server what a plugin wrote in a person's agent turn with that person's undo, and not with another's", async () => {
+  it("leaves on a server what a plugin wrote in a person's agent turn to that person to take back, and not to another", async () => {
     const set = await setup({
       tools: [declared('rename', 'edit')],
       account: 'ann',
@@ -374,11 +408,10 @@ describe('PluginTools', () => {
     })
     const [a] = set.pictures as [string]
     await set.call('paint_rename', { items: ['p1'] })
-    const undo = (account: string) =>
-      undoAsking({ bus: () => session.bus, ask: unused, ...session.stepAccount(account) }, `user:${account}`, undefined)
-    expect(await undo('bob')).toMatchObject({ ok: false })
+    const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account, only: true }, { task: 't1' })
+    expect(undo('bob')).toMatchObject({ ok: false })
     expect(nameOf(a)).toBe('夜景')
-    expect(await undo('ann')).toMatchObject({ ok: true })
+    expect(undo('ann')).toMatchObject({ ok: true })
     expect(nameOf(a)).toBe('灯塔')
   })
 
@@ -405,7 +438,7 @@ describe('PluginTools', () => {
       }),
     })
     await set.call('paint_rename', { items: ['p1'] })
-    expect(session.bus.undoLabel).toBe('Agent：换成夜景')
+    expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ result: { label: 'Agent：换成夜景' } })
   })
 
   it.each<[string, Effect, 0 | 1, boolean]>([
@@ -439,6 +472,24 @@ describe('PluginTools', () => {
     })
     await set.call('paint_rename', { items: ['p1'] }, tier)
     expect(nameOf(set.pictures[0]!)).toBe(written ? '夜景' : '灯塔')
+  })
+
+  it('refuses a plugin that tries again to write over what the person changed, and has the agent hear of it', async () => {
+    let tries: unknown[] = []
+    const set = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        const write = () => tools.execute('test.paint', call, 'node.setParams', { id: items[0], params: { name: '夜景' } })
+        tries = [write(), write()]
+        return { text: 'done' }
+      }),
+    })
+    session.execute({ command: 'node.setParams', args: { id: set.pictures[0], params: { name: '人改的' } } }, undefined)
+    const said = await set.call('paint_rename', { items: ['p1'] }, 'edit')
+    expect(tries).toEqual([expect.objectContaining({ code: 'stale' }), expect.objectContaining({ code: 'stale' })])
+    expect(said.text).toContain('name is now "人改的"')
+    await set.call('paint_rename', { items: ['p1'] }, 'edit')
+    expect(nameOf(set.pictures[0]!)).toBe('夜景')
   })
 
   it('asks about a destructive plugin tool by the pictures it names', async () => {

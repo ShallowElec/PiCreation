@@ -54,7 +54,8 @@ export function compareCuts(left: Cut, right: Cut): Difference[] {
   const differences: Difference[] = []
   if (left.width !== right.width || left.height !== right.height) differences.push({ kind: '画面', frame: 0, text: '画幅不同' })
   if (left.fps !== right.fps) differences.push({ kind: '剪辑', frame: 0, text: '帧率不同' })
-  if (left.captionSize !== right.captionSize) differences.push({ kind: '字幕', frame: 0, text: '字幕样式不同' })
+  if (left.captionSize !== right.captionSize || left.captionHeight !== right.captionHeight)
+    differences.push({ kind: '字幕', frame: 0, text: '字幕样式不同' })
   if (!sameItems(left.muted, right.muted)) differences.push({ kind: '声音', frame: 0, text: '静音不同' })
   const [mine, theirs] = [laidOut(left), laidOut(right)]
   const starts = [...mine.clips.values()].map((clip) => clip.start)

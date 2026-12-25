@@ -2,6 +2,7 @@ import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kerne
 import type { Session } from '@picreation/kernel/shared/api'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import { beforeEach, expect, it, vi } from 'vitest'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -81,6 +82,11 @@ it('says who did what, what changed, and why a step came to nothing', async () =
   for (const words of ['Codex', '修改参数「灯塔」', '步数：4 → 8', '删除图片', '被拒', '没有权限']) expect(view.text()).toContain(words)
 })
 
+it('calls the owner of this computer 你, whom the kernel names and the page has no account of', async () => {
+  const view = await shown(page([entry('a', { actor: 'agent:a', name: undefined, account: 'owner', agreed: true })]))
+  expect(view.text()).toContain('谁同意的你')
+})
+
 it('says what became of the work of an agent the person stopped', async () => {
   const stopped = { cancelled: 2, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 3 }
   const { text } = await shown(page([entry('s', { kind: 'agent', actor: 'user', name: undefined, title: '停止「Codex」', stopped })]))
@@ -110,7 +116,8 @@ it('says what a setting is now and asks before it puts back one changed again si
   await view.click('撤销')
   expect(save).not.toHaveBeenCalled()
   expect(view.text()).toContain('现在是「9」')
-  await view.click('仍然撤销')
+  expect(view.focused()).toContain('保留我的')
+  await view.click('改回原来的')
   expect(save).toHaveBeenCalledWith({ count: 1 })
 })
 
@@ -129,9 +136,9 @@ it('shows what could be read when a record could not, says so, and reads it agai
   expect(view.text()).toContain('修改参数')
 })
 
-it('undoes the step it shows by its revision, and offers that only while undo would take back that step', async () => {
+it('undoes a person’s step by its revision, and offers that only while undo would take back that step', async () => {
   const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', rev: 7, message: '' })
-  const change = { changes: [{ node: 'p1', field: 'position' }], steps: [{ id: 1, rev: 7 }] }
+  const change = { actor: 'user' as const, changes: [{ node: 'p1', field: 'position' }], steps: [{ id: 1, rev: 7 }] }
   const view = await shown(page([entry('a', change)]))
   await view.settle(() => view.store.set({ rev: 7, history: { undo: '移动', undoRev: 5 } }))
   expect(view.said()).not.toContain('撤销')
@@ -151,7 +158,7 @@ it('shows a step as it is made and as it ends', async () => {
 })
 
 it('reads older steps when asked', async () => {
-  const view = await shown(page([entry('a')], { more: true }))
+  const view = await shown(page([entry('a', { actor: 'user' })], { more: true }))
   expect(view.text()).not.toContain('更早的一步')
   await view.click('更早的活动')
   expect(view.text()).toContain('更早的一步')
@@ -164,4 +171,194 @@ it('goes from task to task with the arrow keys, showing each', async () => {
   await view.fire('keydown', 'activity-task', { key: 'ArrowDown', preventDefault: () => undefined })
   expect(view.headings()).toContain('修改参数')
   expect(view.focused()).toContain('修改参数')
+})
+
+/** What Codex did to the lighthouse, in a task with its step in the undo history. */
+const work = (more: Partial<ActivityView> = {}) =>
+  entry('a', {
+    task: '换成夜景',
+    turn: 't',
+    targets: [{ id: 'p1', name: '灯塔' }],
+    changes: [{ node: 'p1', field: 'recipe.prompt', before: { text: '白天' }, after: { text: '夜景' } }],
+    steps: [{ id: 1, rev: 7 }],
+    ...more,
+  })
+const edits = [{ node: 'p1', field: 'recipe.prompt', before: { text: '夜景' }, after: { text: '黄昏' } }]
+const since = { ok: false as const, code: 'edited' as const, message: '', rev: 8, edits }
+const gone = { ok: true as const, rev: 9, result: { label: '换成夜景', kept: 0, nodes: [] } }
+
+it.each([
+  ['保留我的', 'keep'],
+  ['改回原来的', 'replace'],
+] as const)('asks in a card’s line about what was changed since, and takes %s for an answer', async (button, choice) => {
+  const undo = vi.spyOn(api, 'undoTask').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
+  const view = await shown(page([work()]))
+  await view.click('撤销')
+  expect(view.text()).toContain('「灯塔」的提示词之后又改过')
+  expect(view.focused()).toContain('保留我的')
+  await view.click(button)
+  const what = { task: 't', cards: ['p1'] }
+  expect(undo.mock.calls).toEqual([[what], [{ ...what, edited: { choice, rev: 8 } }]])
+})
+
+it('全部撤销 takes back the cards as one step and the settings, asking once about what was changed since', async () => {
+  const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(undefined as never)
+  const undo = vi.spyOn(api, 'undoTask').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
+  const changed = { ...setting('b'), task: '换成夜景', turn: 't' }
+  const view = await shown(page([work()]), page([changed]), 9)
+  await view.click('全部撤销')
+  expect(view.text()).toContain('「灯塔」数量之后又改过')
+  await view.click('改回原来的')
+  expect(undo.mock.lastCall).toEqual([{ task: 't', edited: { choice: 'replace', rev: 8 } }])
+  expect(save).toHaveBeenCalledExactlyOnceWith({ count: 1 })
+})
+
+it('greys 撤销 for what was done before the project was closed', async () => {
+  const undo = vi.spyOn(api, 'undoTask')
+  const { steps: _, ...closed } = work()
+  const view = await shown(page([closed]))
+  await view.click('撤销')
+  expect([undo.mock.calls, view.tagged('button').filter((b) => b['data-tip'] === '项目关闭过，不能再撤销').length]).toEqual([[], 2])
+})
+
+it('says a task the person stopped was stopped, and what the agent said of it as its words', async () => {
+  const end = entry('z', {
+    kind: 'end',
+    task: '换成夜景',
+    turn: 't',
+    title: '任务结束',
+    outcome: 'declined',
+    reason: '已停止',
+    said: '做了一半',
+  })
+  const view = await shown(page([end, work({ at: 1000 })]))
+  expect(view.text()).toContain('已停止')
+  expect(view.text()).toContain('Codex 说：做了一半')
+  expect(view.text()).not.toContain('未同意')
+})
+
+it('全部撤销 leaves out the card whose later changes the person kept, and asks no more about it', async () => {
+  const undo = vi.spyOn(api, 'undoTask').mockResolvedValueOnce(since).mockResolvedValue(gone)
+  const ferry = { ...work(), id: 'b', targets: [{ id: 'p2', name: '渡轮' }], changes: [{ node: 'p2', field: 'position' }] }
+  const view = await shown(page([ferry, work({ at: 1000 })]))
+  await view.settle(() => {
+    const { doc } = view.store.state
+    view.store.set({ doc: { ...doc, nodes: { ...doc.nodes, p2: { ...doc.nodes['p1']!, id: 'p2' } } } })
+  })
+  await view.click('撤销')
+  await view.click('保留我的')
+  expect(view.text()).toContain('保留了之后的修改')
+  await view.click('全部撤销')
+  expect(undo.mock.lastCall).toEqual([{ task: 't', cards: ['p2'] }])
+})
+
+it.each([['an allowance let through', { within: 'allowance' as const }, '额度内，未询问']])(
+  'says in 详情 of a call that %s that nobody was asked, and has what it was given behind 原始数据',
+  async (_, more, words) => {
+    const view = await shown(page([work({ tool: 'generate', args: { ids: ['p4'] }, ...more })]))
+    await view.click('详情')
+    expect(view.text()).toContain(`对象「灯塔」谁同意的${words}`)
+    expect(view.text()).not.toContain('p4')
+    await view.click('原始数据')
+    expect(view.text()).toContain('p4')
+  },
+)
+
+it.each([
+  ['a card failed', entry('r', { kind: 'run', turn: 't', of: ['a'], outcome: 'failed', targets: [{ id: 'p1', name: '灯塔' }] }), '失败 1'],
+  ['its only call failed', entry('r', { turn: 't', outcome: 'failed' }), '失败 1'],
+])('marks a task that ended well though %s', async (_, failed, words) => {
+  const end = entry('z', { kind: 'end', task: '换成夜景', turn: 't', title: '任务结束' })
+  const view = await shown(page([end, { ...failed, at: 1000 }]))
+  expect(view.said().find((name) => name.startsWith('换成夜景'))).toContain(words)
+})
+
+it('has 删除 in place of 撤销 for a card the task made that has a picture by now', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const made = work({ changes: [{ node: 'p1', field: 'card', after: { value: true } }] })
+  const picture = { node: 'p1', field: 'picture', after: { asset: `${'a'.repeat(64)}.png` } }
+  const run = entry('r', { kind: 'run', turn: 't', of: ['a'], targets: [{ id: 'p1', name: '灯塔' }], changes: [picture] })
+  const view = await shown(page([run, made]))
+  expect(view.said().filter((name) => name.endsWith('撤销'))).toEqual([])
+  await view.click('删除')
+  expect(execute.mock.lastCall?.[0]).toMatchObject({ args: { ids: ['p1'] } })
+})
+
+it('has the first way on from a failed run on its line, and what is wrong in words', async () => {
+  const fix = vi.spyOn(act, 'applyFix').mockResolvedValue(undefined as never)
+  const run = entry('r', { kind: 'run', turn: 't', outcome: 'failed', reason: '显存不足', targets: [{ id: 'p1', name: '灯塔' }] })
+  const view = await shown(page([run]))
+  const fixes = ['降低尺寸', '换模型'].map((label) => ({ label, runs: 'all' }))
+  await view.settle(() =>
+    view.store.set({
+      principal: { ...view.store.state.principal, scopes: ['view', 'edit', 'run'] },
+      runs: new Map([['p1', { node: 'p1', state: 'failed', fixes } as never]]),
+    }),
+  )
+  expect(view.text()).toContain('显存不足')
+  expect(view.said().filter((name) => ['降低尺寸', '换模型'].includes(name))).toEqual(['降低尺寸'])
+  await view.click('降低尺寸')
+  expect(fix.mock.lastCall?.slice(1, 3)).toEqual(['p1', 0])
+})
+
+/** A task that made cards `p1`, with a picture, and `p2`, without one, before the project was closed; `also` it did. */
+async function madeTwo(also: ActivityView[] = []) {
+  const by = { turn: 't', task: '画两张' }
+  const made = ['p1', 'p2'].map((id) =>
+    entry(id, { ...by, targets: [{ id, name: id }], changes: [{ node: id, field: 'card', after: { value: true } }] }),
+  )
+  const picture = { node: 'p1', field: 'picture', after: { asset: `${'a'.repeat(64)}.png` } }
+  const run = entry('r', { ...by, kind: 'run', of: ['p1'], targets: [{ id: 'p1', name: 'p1' }], changes: [picture] })
+  const view = await shown(page([run, ...made, ...also]))
+  const { doc } = view.store.state
+  const nodes = Object.fromEntries(['p1', 'p2', 'p3'].map((id) => [id, { ...doc.nodes['p1']!, id }]))
+  await view.settle(() => view.store.set({ doc: { ...doc, nodes } }))
+  return view
+}
+
+it('全部删除 deletes at once all the cards of a task that only made some, also after a restart, and once for two presses', async () => {
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
+  const execute = vi.spyOn(api, 'execute').mockReturnValue(answer.promise)
+  execute.mockClear()
+  const view = await madeTwo()
+  expect(view.said()).not.toContain('全部撤销')
+  await view.click('全部删除')
+  await view.click('全部删除')
+  answer.resolve({ ok: true, result: null, rev: 1 })
+  await view.settle()
+  expect(execute.mock.calls.map(([request]) => request)).toMatchObject([{ command: 'node.delete', args: { ids: ['p1', 'p2'] } }])
+})
+
+it('全部删除 waits while a picture is being made', async () => {
+  const execute = vi.spyOn(api, 'execute')
+  execute.mockClear()
+  const view = await madeTwo()
+  await view.settle(() => view.store.set({ runs: new Map([['p2', { node: 'p2', state: 'running' } as never]]) }))
+  await view.click('全部删除')
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('has 全部撤销 for a task that changed another card too', async () => {
+  const changes = [{ node: 'p3', field: 'recipe.steps', before: { value: 4 }, after: { value: 8 } }]
+  const view = await madeTwo([entry('x', { turn: 't', targets: [{ id: 'p3', name: 'p3' }], steps: [{ id: 1, rev: 1 }], changes })])
+  expect(view.said().filter((name) => name.startsWith('全部') && name !== '全部')).toEqual(['全部撤销'])
+})
+
+it('shows the task a link leads to while the page is open, again after another was chosen', async () => {
+  const view = await shown(page([entry('b', { turn: 'b', task: '乙' }), entry('a', { turn: 'a', task: '甲', at: 1000 })]))
+  for (const _ of [1, 2]) {
+    await view.settle(() => view.store.set({ place: { place: 'activity', entry: 'a' } }))
+    expect(view.headings()).toContain('甲')
+    await view.fire('click', 'activity-task')
+    expect(view.headings()).toContain('乙')
+  }
+})
+
+it('全部删除 can be pressed again where the first had no answer', async () => {
+  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('offline'))
+  execute.mockClear()
+  const view = await madeTwo()
+  await view.click('全部删除')
+  await view.click('全部删除')
+  expect(execute).toHaveBeenCalledTimes(2)
 })

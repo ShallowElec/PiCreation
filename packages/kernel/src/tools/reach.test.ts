@@ -75,7 +75,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
   queue: ['cancel', 'restartEngine', 'continueRuns', 'dismissRequest', 'saveRequests'],
   export: ['exportPictures', 'saveSheet', 'saveRecipes', 'createShare', 'listShares', 'revokeShare', 'lanShare.set'],
   // An agent neither stops nor lets go on another, nor itself.
-  agent: ['stopAgent', 'resumeAgent', 'setAgentMode', 'agentNew', 'agentPrompt', 'undoTurn', 'answerAsk', 'answerQuestion'],
+  agent: ['stopAgent', 'resumeAgent', 'setAgentMode', 'agentNew', 'agentPrompt', 'undoTurn', 'undoTask', 'answerAsk', 'answerQuestion'],
   projects: [
     'cleanUnused',
     'restoreUnused',

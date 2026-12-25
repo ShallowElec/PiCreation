@@ -23,8 +23,18 @@ import { Said } from '../said'
 import { useStore, type Store } from '../store'
 import { OlderElsewhere } from './OlderElsewhere'
 import { ScriptPeople } from './ScriptPeople'
-import { SettingPicture } from './SettingPicture'
-import { canvasMedia, givePicture, isFrozen, lacksPicture, olderShots, takesPictures, withLatest, withPicture } from './settingPictures'
+import { isUnsaved, SettingNotes, SettingPicture } from './SettingPicture'
+import {
+  canvasMedia,
+  givePicture,
+  isFrozen,
+  lacksPicture,
+  olderShots,
+  takesPictures,
+  withLatest,
+  withPicture,
+  withNotes,
+} from './settingPictures'
 import { kindName } from './shotSettings'
 import './library.css'
 
@@ -202,6 +212,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     const target = materialRefs.current.get(focusMaterial)
     target?.scrollIntoView({ block: 'nearest' })
   }, [focusMaterial, visible])
+  /** The 说明 written of versions that stay as they are, by setting, until each is saved as a new one. */
+  const [typed, setTyped] = useState<Readonly<Record<string, string | undefined>>>({})
   const commit = async (next: Parameters<LibraryProps['onChange']>[0]) => {
     setSending(true)
     try {
@@ -667,18 +679,25 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
               const current = entity.revisions.find((revision) => revision.id === entity.current)!
               const used = film.episodes.flatMap((item) => {
                 const { shots } = item.story
-                return item.shots.flatMap((usedShot) => {
-                  if (!usedShot.references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id)) return []
-                  const index = shots.findIndex((s) => s.id === usedShot.id)
-                  const number = shots[index]?.number || (index >= 0 ? index + 1 : '已存档')
-                  return [(film.episodes.length > 1 ? item.name + ' · ' : '') + '镜头 ' + number]
-                })
+                return item.shots
+                  .filter(({ references }) => references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id))
+                  .map(({ id }) => shots.findIndex((s) => s.id === id))
+                  .toSorted((a, b) => (a < 0 ? shots.length : a) - (b < 0 ? shots.length : b))
+                  .map((index) => {
+                    const number = shots[index]?.number || (index >= 0 ? index + 1 : '已存档')
+                    return (film.episodes.length > 1 ? item.name + ' · ' : '') + '镜头 ' + number
+                  })
               })
               const frozen = isFrozen(film, store.state.doc.nodes, entity)
               const older = olderShots(film, entity.id)
               const assigned = shot?.references.find((reference) => reference.entityId === entity.id)
               const usableMaterials = film.materials.filter(
                 ({ source }) => compatibleReference(entity, source) && !current.references.some((ref) => ref.asset === source.asset),
+              )
+              const usage = (
+                <small data-tip={used.join('、')}>
+                  {used.join('、')} · 版本 {entity.revisions.indexOf(current) + 1}
+                </small>
               )
               return (
                 <article key={entity.id} className="film-library-entity">
@@ -730,40 +749,34 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       )}
                     </div>
                   ))}
-                  <textarea
-                    value={current.notes}
-                    placeholder="说明"
-                    aria-label={`${entity.name} 说明`}
-                    disabled={readOnly || frozen}
-                    onChange={(event) =>
-                      save({
-                        ...film,
-                        entities: film.entities.map((item) =>
-                          item.id === entity.id
-                            ? {
-                                ...item,
-                                revisions: item.revisions.map((revision) =>
-                                  revision.id === current.id ? { ...revision, notes: event.target.value } : revision,
-                                ),
-                              }
-                            : item,
-                        ),
-                      })
-                    }
-                  />
-                  {frozen && (
-                    <div className="film-library-frozen">
-                      <small data-tip={used.join('、')}>
-                        {used.join('、')} · 版本 {entity.revisions.indexOf(current) + 1}
-                      </small>
-                      {!readOnly && (
-                        <button type="button" onClick={() => revise(entity)}>
-                          保存新版本
-                        </button>
-                      )}
-                    </div>
+                  {readOnly ? (
+                    <textarea value={current.notes} placeholder="说明" aria-label={`${entity.name} 说明`} disabled />
+                  ) : (
+                    <SettingNotes
+                      entity={entity}
+                      as="textarea"
+                      frozen={frozen}
+                      typed={typed[entity.id]}
+                      type={(notes) => setTyped((now) => ({ ...now, [entity.id]: notes }))}
+                      write={(notes) => save(withNotes(film, entity.id, notes))}
+                      save={(notes) =>
+                        void commit(withNotes(film, entity.id, notes, newId('rev'))).then(
+                          (kept) =>
+                            kept &&
+                            setTyped(({ [entity.id]: was, ...others }) =>
+                              was === undefined || was === notes ? others : { ...others, [entity.id]: was },
+                            ),
+                        )
+                      }
+                    >
+                      <div>
+                        {usage}
+                        {frozen && <small>已有镜头使用，保存新版本后才能更换{takesPictures(entity) ? '图片' : '参考'}</small>}
+                      </div>
+                    </SettingNotes>
                   )}
-                  {!readOnly && !frozen && takesPictures(entity) && (
+                  {frozen && readOnly && <div className="film-library-frozen">{usage}</div>}
+                  {!readOnly && !frozen && !isUnsaved(entity, typed[entity.id]) && takesPictures(entity) && (
                     <SettingPicture
                       store={store}
                       film={film}

@@ -9,11 +9,13 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import type { Effect, Outcome } from '@picreation/core'
+import type { Change, Effect, Outcome } from '@picreation/core'
 import { z } from 'zod'
 import { INVOKE_TIMEOUT_MS, NoTarget, type InvokeOptions } from '../pluginHost'
 import type { Contribution } from '../shared/api'
 import { KernelError } from '../shared/rpc'
+import { handleOf } from './edit'
+import { overwrites, type Overwrites } from './fresh'
 import { markedIds } from './handles'
 import type { JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
@@ -36,6 +38,8 @@ interface Call {
   targets: string[]
   /** Runs something as part of the call, which a message from the plugin's process is not by itself (`callUnderWay`). */
   within: ReturnType<typeof AsyncLocalStorage.snapshot>
+  /** Its writes that would have gone over what someone changed, of which its agent hears as the call ends. */
+  refused: Overwrites[]
 }
 
 /** A tool in the registry, with the declaration it was built from. */
@@ -143,9 +147,17 @@ export class PluginTools {
         return denied(`${command} may delete only pictures the tool's arguments name`)
       grant = { grant: ctx.grant(command) }
     }
+    let own: readonly Change[] = []
+    let over: Overwrites | undefined
     const invocation = {
       command,
       args,
+      // The caller's word on a card it has read stands for what it read, whatever the plugin has seen since.
+      unseen: (changes: readonly Change[]) => {
+        own = changes
+        over = overwrites(session.bus, ctx.actor, ctx.handles, changes, (id) => handleOf(ctx, id))
+        return over ? `${over.error.message}: ${over.error.detail}` : null
+      },
       actor: ctx.actor,
       ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
       // The turn's step keeps the first write's label, which may be the plugin's.
@@ -153,7 +165,11 @@ export class PluginTools {
       ...session.stepAccount(ctx.account),
       ...grant,
     }
-    return within(() => session.bus.execute(invocation))
+    const outcome = within(() => session.bus.execute(invocation))
+    if (outcome.ok) ctx.handles.wrote(own, outcome.rev)
+    // The plugin heard it and the agent did not, so it is refused as often as the plugin tries, until the call is over.
+    else if (over) running.refused.push(over)
+    return outcome
   }
 
   /** Whether `entry` is in the registry as it is declared now. */
@@ -182,7 +198,8 @@ export class PluginTools {
     const { name } = def
     const call = randomUUID()
     const within = AsyncLocalStorage.snapshot()
-    this.#calls.set(call, { within, plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [] })
+    const refused: Overwrites[] = []
+    this.#calls.set(call, { within, plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [], refused })
     let answer: unknown
     try {
       answer = await this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
@@ -213,6 +230,8 @@ export class PluginTools {
     const result = RESULT.safeParse(answer)
     if (!result.success) throw new Error(`plugin ${plugin} answered ${name} with no { text } result`)
     const { text, isError } = result.data
-    return { text, ...(isError ? { isError } : {}) }
+    for (const { tell } of refused) tell()
+    const told = [...new Set(refused.map(({ error }) => error.detail))]
+    return { text: [text, ...told].join('\n'), ...(isError ? { isError } : {}) }
   }
 }

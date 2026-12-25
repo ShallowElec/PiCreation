@@ -12,17 +12,18 @@ import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without, withoutSecrets } from '../activityChanges'
 import type { Grants } from '../permissions'
-import { STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
+import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
-import { askerOf, cardState, digestOf, modesThat, renamed, type Wanted } from '../questions'
+import { askerOf, cardState, digestOf, modesThat, renamed, taskOf, type Wanted } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { Scope as TokenScope } from '../shared/auth'
 import { agentKey } from '../agentModes'
 import { OWNER } from '../auth'
 import { modeNow, type AgentMode } from '../shared/agentMode'
+import { CALLS } from '../shared/api'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
-import { KernelError, type ErrorCode } from '../shared/rpc'
+import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { actsOf, judge, type Judged } from './acts'
 import { givenBy } from './asked'
@@ -89,12 +90,24 @@ const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
 /** The tier a call of `effect` needs; a delete is an edit that the person may have to approve too. */
 const NEEDS: Record<Effect, Tier> = { read: 'read', edit: 'edit', destructive: 'edit', run: 'run' }
 
+const TASK_OVER = 'This task is finished already, and the person was told so. Start another for what comes next.'
+
+/** Whether the action by this id changes something that is not of the project, as the plugins installed. */
+function actsOutside(id: string): boolean {
+  const said = Object.hasOwn(CALLS, id) ? (CALLS as CallTable)[id]!.said : undefined
+  return !!said && 'at' in said && said.undo !== 'look' && !['canvas', 'film', 'queue'].includes(said.at)
+}
+
 export class Dispatcher {
   readonly #options: DispatcherOptions
   /** Handles per actor, per open project: a handle of one project means nothing in the next. */
   readonly #handles = new WeakMap<Session, Map<Actor, Handles>>()
   /** The label of each task started in an open project, by its turn id; it goes when the project does. */
   readonly #tasks = new WeakMap<Session, Map<string, string>>()
+  /** The tasks their agents said are done, by their turn ids. */
+  readonly #finished = new Set<string>()
+  /** The turn that what an outside agent calls in no task is of, and when it last called: one goes on until it pauses. */
+  readonly #loose = new WeakMap<Session, Map<Actor, { turn: string; last: number }>>()
 
   constructor(options: DispatcherOptions) {
     this.#options = options
@@ -104,8 +117,9 @@ export class Dispatcher {
    * Calls tool `name` with `rawArgs` as the model gave them. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it, and where
    * that cannot be the call goes on all the same.
    */
-  async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
+  async call(name: string, rawArgs: unknown, calling: CallerContext, scope: Scope): Promise<ToolResult> {
     const session = this.#openSession()
+    const caller = session ? this.#inTurn(session, calling) : calling
     const activity = session ? session.activity : await this.#own(caller)
     const live = session && this.#options.live
     // A person who stops the agent ends the call as its own client's going away does.
@@ -122,6 +136,9 @@ export class Dispatcher {
     )
     ended(result, failure)
     over?.()
+    // What it does next goes on from the end of a call, which may have taken longer than a pause.
+    const loose = session && this.#loose.get(session)?.get(caller.actor)
+    if (loose && loose.turn === caller.turn) loose.last = Date.now()
     const halted = result.isError && heard.signal.aborted && !caller.signal.aborted
     if (stopped || halted) return { text: STOPPED, isError: true }
     // An agent that never looks at its questions hears of the answers all the same.
@@ -131,6 +148,18 @@ export class Dispatcher {
 
   #unsaid(error: unknown): undefined {
     this.#options.error(`could not tell an agent what the person answered: ${messageOf(error)}`)
+  }
+
+  /** `caller` with a turn, which an undo names what it does by; an outside agent need not have started a task. */
+  #inTurn(session: Session, caller: CallerContext): CallerContext {
+    if (caller.turn !== undefined || !caller.actor.startsWith('external:')) return caller
+    const loose = this.#loose.get(session) ?? new Map<Actor, { turn: string; last: number }>()
+    this.#loose.set(session, loose)
+    const now = Date.now()
+    const had = loose.get(caller.actor)
+    const turn = had && now - had.last < OVER_MS ? had.turn : randomUUID()
+    loose.set(caller.actor, { turn, last: now })
+    return { ...caller, turn, loose: true }
   }
 
   /** Records a call that was turned away before it could be made, for `error`, as one of a task there is none of. */
@@ -176,8 +205,8 @@ export class Dispatcher {
     const def = registry.get(name)
     const at = Date.now()
     if (caller.turn !== undefined) {
-      const label = caller.turnLabel ?? (session && this.#tasks.get(session)?.get(caller.turn))
-      record.task = { turn: caller.turn, ...(label === undefined ? {} : { task: label.replace(AGENT_LABEL, '') }) }
+      const task = caller.turnLabel?.replace(/^Agent：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
+      record.task = { turn: caller.turn, ...(task === undefined ? {} : { task }) }
     }
     // What it was given that nobody is to read, which the words of an error may hold too.
     const hidden = new Set<string>()
@@ -196,6 +225,7 @@ export class Dispatcher {
       title: def?.title ?? '未知工具',
       tool: name.slice(0, 64),
       ...(def ? { effect: def.effect } : {}),
+      ...(def?.does?.some(actsOutside) ? { outside: true } : {}),
       ...(args === undefined ? {} : { args }),
     }
     // A look that never ended is nobody's loss, so it is written once, as it ends.
@@ -205,7 +235,9 @@ export class Dispatcher {
       record.over = true
       const ms = Date.now() - at
       const say = (more: Omit<Partial<ActivityEntry>, 'id'>) =>
-        looks ? activity.add({ ...entry, ...more }) : activity.end(record.id, more)
+        looks
+          ? activity.add({ ...entry, ...(record.said === undefined ? {} : { kind: 'end', said: record.said }), ...more })
+          : activity.end(record.id, more)
       const said = this.#tried(name, () => {
         const names = record.targets.length
           ? record.targets
@@ -217,6 +249,7 @@ export class Dispatcher {
           ...atMost(record.changes),
           ...(record.agreed ? { agreed: true } : {}),
           ...(record.waited ? { waited: record.waited } : {}),
+          ...(record.within ? { within: record.within } : {}),
           ...outcomeOf(record, result, failure, caller.signal.aborted, (text) => activity.cut(without(text, hidden))),
         })
         return true
@@ -283,6 +316,8 @@ export class Dispatcher {
   async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
     const { grants, registry } = this.#options
     const { def, args } = this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
+    const finished = caller.turn !== undefined && this.#finished.has(caller.turn)
+    if (finished && (def.effect !== 'read' || def.does?.some(actsOutside))) throw new KernelError('refused', TASK_OVER)
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
     const { questions } = session
@@ -296,7 +331,8 @@ export class Dispatcher {
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
     this.#tasks.set(session, tasks)
     // Every tool of a task writes under its label, whichever writes first, since the turn's step keeps the first label.
-    const turnLabel = caller.turnLabel ?? (caller.turn === undefined ? undefined : tasks.get(caller.turn))
+    const task = caller.turn === undefined ? undefined : tasks.get(caller.turn)
+    const turnLabel = caller.turnLabel ?? (task === undefined ? undefined : `${caller.name ?? '外部 Agent'}：${task}`)
     const ctx: ToolContext = {
       ...caller,
       ...(turnLabel === undefined ? {} : { turnLabel }),
@@ -306,14 +342,15 @@ export class Dispatcher {
       missing: this.#options.missing,
       startTask: (title) => {
         const turn = this.#options.newId()
-        tasks.set(turn, `${agentLabel(caller.actor)}：${title}`)
+        tasks.set(turn, title)
         record.task = { turn, task: title }
-        this.#options.live?.taskBegan(caller.actor, title)
+        this.#options.live?.taskBegan(caller.actor, title, turn)
         return handles.of('t', turn)
       },
       outside: async (source) => questions?.reads(...reader, source),
       plan: (summary, lines) => {
         if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
+        if (finished) throw new KernelError('refused', TASK_OVER)
         return proposed(summary, lines, {
           ctx,
           questions,
@@ -330,6 +367,16 @@ export class Dispatcher {
             ),
           allowed: allowance !== undefined,
         })
+      },
+      finishTask: (summary) => {
+        if (caller.turn === undefined) throw new Error('no task to finish')
+        if (finished) throw new KernelError('refused', TASK_OVER)
+        this.#finished.add(caller.turn)
+        // What comes after is a step of its own, so undoing the task takes back what the person was shown of it.
+        session.bus.endTurn(caller.turn)
+        // One sentence is one line: of several, one could pass for something the app says.
+        record.said = summary.replace(/\s+/g, ' ')
+        this.#options.live?.taskEnded(caller.actor, caller.turn)
       },
       grant(command) {
         // Only what the agent's mode or the person let through, and only once it has.
@@ -372,7 +419,7 @@ export class Dispatcher {
     const gives = givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx))
     const wanted: Wanted = {
       who: askerOf(caller),
-      ...turnOf(caller),
+      ...taskOf(caller),
       agent: origin(caller.actor, undefined).label,
       ...(record.task.task === undefined ? {} : { task: record.task.task }),
       account: caller.account ?? OWNER,
@@ -531,9 +578,26 @@ export const startTask: ToolDef<{ title: string }> = {
   },
 }
 
-/** What `agentLabel` puts before a task's title, and the built-in agent before its turn's. */
-const AGENT_LABEL = /^(?:外部 )?Agent：/
-const agentLabel = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
+/** How an external agent says that a task is done, which nobody could tell from its silence. */
+export const finishTask: ToolDef<{ summary: string }> = {
+  name: 'finish_task',
+  title: '完成任务',
+  description:
+    'Says that a task is done, once all it started has ended: pass its handle as task, and one sentence for the person on what came of it. They then see what the task changed, made and spent, and your sentence as yours.',
+  effect: 'read',
+  input: z.object({
+    summary: z.string().trim().min(1).max(200).describe('What came of the task, in one sentence in the person’s language.'),
+  }),
+  source: 'builtin',
+  does: [],
+  audience: ['mcp'],
+  async run({ summary }, ctx) {
+    if (ctx.turn === undefined || ctx.loose)
+      throw new KernelError('invalid', 'Say which task is done: pass the handle start_task gave as task.')
+    ctx.finishTask(summary)
+    return { text: 'The task is finished. Start another for the next request.' }
+  },
+}
 
 /** The most records an entry of 活动 names that a call was pointed at. */
 const MAX_TARGETS = 40

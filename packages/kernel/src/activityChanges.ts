@@ -4,13 +4,16 @@ import type { z } from 'zod'
 import type { ActivityChange, ActivityEntry, ActivityValue } from './shared/activity'
 import { filmName, filmPlace } from './shared/film'
 import { readImage, RECIPE_TITLES, shownResult, stillOf } from './shared/image'
+import { cardSettings } from './shared/shotPlaces'
 import { deref } from './tools/handles'
 
 /** The longest text kept whole, and what is kept of a longer one at each end. */
 const LONG = 160
 const HEAD = 100
 const TAIL = 40
-/** The most changes one entry holds, and items of a list in a call's arguments. */
+/** The same for a text of the project that was changed, which people compare word by word: most prompts are kept whole. */
+const COMPARED = 2000
+/** The most changes one entry holds, but for the cards that came and went, and items of a list in a call's arguments. */
 const MOST = 40
 
 /** Takes the paths, keys and tokens out of a text (`ActivityOptions.cut`): before it is cut short, as half a key is not known for one. */
@@ -19,6 +22,37 @@ type Cut = (text: string) => string
 function short(given: string, cut: Cut): { text: string; length?: number } {
   const text = cut(given)
   return text.length <= LONG ? { text } : { text: `${text.slice(0, HEAD)}…${text.slice(-TAIL)}`, length: text.length }
+}
+
+/** Both sides of a changed text as they are kept: of long ones what is from just before the first difference. */
+function compared(texts: [string, string?], most = COMPARED): { text: string; length?: number }[] {
+  const [was, is = ''] = texts
+  let same = 0
+  while (same < was.length && was[same] === is[same]) same++
+  const from = texts.some((text = '') => text.length > most) ? Math.max(0, same - HEAD) : 0
+  return texts.map((text = '') => {
+    const kept = `${from ? '…' : ''}${text.slice(from, from + most)}${text.length > from + most ? '…' : ''}`
+    return kept === text ? { text } : { text: kept, length: text.length }
+  })
+}
+
+/** `entry` with its changed texts no longer than any other, for where many are given at once: each with the length it had. */
+export function briefly<E extends Pick<ActivityEntry, 'changes'>>(entry: E): E {
+  const changes = entry.changes?.map((change) => {
+    const { before, after } = change
+    const texts = [before, after].flatMap((value) => (value && 'text' in value ? value : []))
+    if (!texts.some(({ text }) => text.length > LONG)) return change
+    const [first, second] = texts.map(({ text }) => text)
+    const short = compared([first!, second], LONG)
+    const brief = (value: ActivityValue | undefined): ActivityValue | undefined => {
+      const at = texts.findIndex((text) => text === value)
+      const { length = short[at]?.length } = texts[at] ?? {}
+      return at < 0 ? value : { text: short[at]!.text, ...(length === undefined ? {} : { length }) }
+    }
+    const [was, is] = [brief(before), brief(after)]
+    return { ...change, ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }
+  })
+  return changes ? { ...entry, changes } : entry
 }
 
 /** A value of a param as it is kept: words and numbers, and of anything larger only that it changed. */
@@ -45,23 +79,52 @@ export function nameOf(document: ProjectDocument, id: string, was?: NodeRecord):
 /** `field` of `before` and `after` where they differ. */
 function differs(node: string, field: string, before: unknown, after: unknown, cut: Cut): ActivityChange[] {
   if (equal(before, after)) return []
-  const [was, is] = [valueOf(before, cut), valueOf(after, cut)]
+  const [was, is] =
+    typeof before === 'string' && typeof after === 'string'
+      ? compared([cut(before), cut(after)])
+      : [before, after].map((value) => (typeof value === 'string' ? compared([cut(value)])[0] : valueOf(value, cut)))
   return [{ node, field, ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
 }
 
-function nodeChanges(id: string, before: NodeRecord | undefined, after: NodeRecord | undefined, cut: Cut): ActivityChange[] {
+/**
+ * Which settings of the film picture `id` goes by where it was given its own or had one taken off, by the names they have
+ * in `document`; where these are the same, as when one went on to its newer version, only that it changed.
+ */
+function castChanges(id: string, before: NodeRecord, after: NodeRecord, document: ProjectDocument, cut: Cut): ActivityChange[] {
+  if (['cast', 'castOut'].every((key) => equal(before.params[key], after.params[key]))) return []
+  const [was, is] = [before, after].map(({ params }) =>
+    cardSettings(document.nodes, params)
+      .map(({ name }) => name)
+      .join('、'),
+  )
+  const changed = differs(id, 'cast', was || undefined, is || undefined, cut)
+  return changed.length ? changed : [{ node: id, field: 'cast' }]
+}
+
+/** What a picture's card holds that is said otherwise, by the picture it shows, or nobody chose. */
+const UNSAID = ['recipe', 'results', 'current', 'outputs', 'cast', 'castOut', 'lastWords', 'shotSince']
+
+function nodeChanges(
+  id: string,
+  before: NodeRecord | undefined,
+  after: NodeRecord | undefined,
+  document: ProjectDocument,
+  cut: Cut,
+): ActivityChange[] {
   const [was, is] = [pictureOf(before), pictureOf(after)]
-  if (!before || !after) return [{ node: id, field: 'card', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
+  // With no picture there is still a side the card was on, which says whether it came or went.
+  if (!before || !after)
+    return [{ node: id, field: 'card', ...(before && { before: was ?? { value: true } }), ...(after && { after: is ?? { value: true } }) }]
   const [old, now] = [readImage(before), readImage(after)]
   const picture = equal(was, is) ? [] : [{ node: id, field: 'picture', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
   const recipe = Object.keys(old && now ? RECIPE_TITLES : {}).flatMap((key) =>
     differs(id, `recipe.${key}`, old!.recipe?.[key as keyof typeof RECIPE_TITLES], now!.recipe?.[key as keyof typeof RECIPE_TITLES], cut),
   )
   const own = [...new Set([...Object.keys(before.params), ...Object.keys(after.params)])]
-    // Said above, or by the picture it shows.
-    .filter((key) => !(old && ['recipe', 'results', 'current', 'outputs'].includes(key)))
+    .filter((key) => !(old && UNSAID.includes(key)))
     .flatMap((key) => differs(id, key, before.params[key], after.params[key], cut))
-  return [...picture, ...recipe, ...own, ...(equal(before.position, after.position) ? [] : [{ node: id, field: 'position' }])]
+  const cast = old && now ? castChanges(id, before, after, document, cut) : []
+  return [...picture, ...recipe, ...cast, ...own, ...(equal(before.position, after.position) ? [] : [{ node: id, field: 'position' }])]
 }
 
 /** What `changes` of a document that is `document` now changed, field by field, and the records they are of by name. */
@@ -71,38 +134,34 @@ export function changesOf(changes: readonly Change[], document: ProjectDocument,
     if (table === 'nodes') {
       const [was, is] = [before as NodeRecord | undefined, after as NodeRecord | undefined]
       names.set(id, nameOf(document, id, is ?? was))
-      return nodeChanges(id, was, is, cut)
+      return nodeChanges(id, was, is, document, cut)
     }
     const [was, is] = [before as EdgeRecord | undefined, after as EdgeRecord | undefined]
     const edge = (is ?? was)!
     if (!names.has(edge.to.node)) names.set(edge.to.node, nameOf(document, edge.to.node))
     const from = (e: EdgeRecord) => ({ text: nameOf(document, e.from.node) })
     return [
-      { node: edge.to.node, field: `input.${edge.to.port}`, ...(was ? { before: from(was) } : {}), ...(is ? { after: from(is) } : {}) },
+      {
+        node: edge.to.node,
+        field: `input.${edge.to.port}`,
+        line: id,
+        ...(was ? { before: from(was) } : {}),
+        ...(is ? { after: from(is) } : {}),
+      },
     ]
   })
   return { targets: [...names].map(([id, name]) => ({ id, name })), changes: found }
 }
 
-/** `changes` with `later` ones of the same entry: a field keeps the value it had first and gets the one it has now. */
-export function joined(changes: readonly ActivityChange[], later: readonly ActivityChange[]): ActivityChange[] {
-  const all = [...changes]
-  for (const change of later) {
-    const at = all.findIndex((c) => c.node === change.node && c.field === change.field)
-    if (at < 0) all.push(change)
-    else {
-      const { after: _was, ...first } = all[at]!
-      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }) }
-    }
-  }
-  return all
+/**
+ * `changes` as an entry holds them, which says how many it leaves out: never that a card came or went, which nothing else
+ * of the entry says.
+ */
+export function atMost(changes: ActivityChange[]): Pick<ActivityEntry, 'changes' | 'more'> {
+  let room = MOST
+  const kept = changes.filter(({ field }) => field === 'card' || room-- > 0)
+  return { ...(kept.length && { changes: kept }), ...(changes.length > kept.length && { more: changes.length - kept.length }) }
 }
-
-/** `changes` as an entry holds them, which says how many it leaves out. */
-export const atMost = (changes: ActivityChange[]): Pick<ActivityEntry, 'changes' | 'more'> => ({
-  ...(changes.length ? { changes: changes.slice(0, MOST) } : {}),
-  ...(changes.length > MOST ? { more: changes.length - MOST } : {}),
-})
 
 /** The words in the name of a field that holds a secret, whatever tool declares it, and such words written as part of one. */
 const SECRET = new Set(['auth', 'bearer', 'jwt', 'otp', 'pass', 'passcode', 'pin', 'pwd', 'sig', 'signature'])

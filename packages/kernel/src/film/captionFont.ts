@@ -104,6 +104,32 @@ export interface CaptionFont {
   line: number
 }
 
+/** The letters of `text`, those it has most of first, and what FFmpeg reports as it draws them in the folder `dir` once. */
+async function drawn(text: string, dir: string, ffmpeg: (args: string[]) => Promise<string[]>) {
+  const counts = new Map<string, number>()
+  for (const letter of text.match(/[\p{L}\p{N}]/gu) ?? []) counts.set(letter, (counts.get(letter) ?? 0) + 1)
+  // The font is that of the first letter the first one lacks, so not one that stands there once.
+  const letters = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!)
+  await writeFile(join(dir, 'letters.srt'), `1\n00:00:00,000 --> 00:00:01,000\n${letters.join('')}\n`, 'utf8')
+  const report = await ffmpeg([
+    ...['-loglevel', 'verbose', '-f', 'lavfi', '-i', 'color=s=64x36:d=1'],
+    ...['-vf', `subtitles=filename=letters.srt:force_style='Bold=1'`, '-frames:v', '1', '-f', 'null', '-'],
+  ])
+  return { letters, report }
+}
+
+/** The letters of `text` no font here has, which come out as boxes or not at all, and whether those are most of them. */
+export async function lettersLacking(...of: Parameters<typeof drawn>): Promise<{ lacking: string[]; most: boolean }> {
+  const { letters, report } = await drawn(...of)
+  const codes = report.flatMap((line) => {
+    const [, code] = /failed to find any fallback with glyph 0x([\da-f]+)/i.exec(line) ?? []
+    return code === undefined ? [] : parseInt(code, 16)
+  })
+  // Where there is no font at all, it names no letter.
+  const lacking = codes.includes(0) ? letters : letters.filter((letter) => codes.includes(letter.codePointAt(0)!))
+  return { lacking, most: lacking.length * 2 > letters.length }
+}
+
 /**
  * The font libass draws `text` in, found by having FFmpeg draw its letters in the folder `dir` once (`ffmpeg`, which
  * answers what that reported). It takes one font for the letters its first one lacks, as Arial does Chinese, and each has
@@ -114,15 +140,7 @@ export async function captionFont(
   dir: string,
   ffmpeg: (args: string[]) => Promise<string[]>,
 ): Promise<CaptionFont | undefined> {
-  const counts = new Map<string, number>()
-  for (const letter of text.match(/[\p{L}\p{N}]/gu) ?? []) counts.set(letter, (counts.get(letter) ?? 0) + 1)
-  // The font is that of the first letter the first one lacks, so not one that stands there once.
-  const letters = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!).join('')
-  await writeFile(join(dir, 'letters.srt'), `1\n00:00:00,000 --> 00:00:01,000\n${letters}\n`, 'utf8')
-  const report = await ffmpeg([
-    ...['-loglevel', 'verbose', '-f', 'lavfi', '-i', 'color=s=64x36:d=1'],
-    ...['-vf', `subtitles=filename=letters.srt:force_style='Bold=1'`, '-frames:v', '1', '-f', 'null', '-'],
-  ])
+  const { report } = await drawn(text, dir, ffmpeg)
   const chosen = report.flatMap((line) => {
     const [, path, index, postscript] = /fontselect: \(.*\) -> (.+), (-?\d+), (.+)$/.exec(line) ?? []
     return path && postscript ? [{ path, index: Number(index), postscript: postscript.trim() }] : []

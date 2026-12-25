@@ -1,5 +1,6 @@
 /**
- * For plugins' tests: the kernel's services as a plugin's process gets them, run in the test's own process.
+ * For plugins' tests: the kernel's services as a plugin's process gets them, run in the test's own process; and for the
+ * page's, what the kernel writes of a change.
  * `@picreation/kernel/testing`.
  */
 import { randomUUID } from 'node:crypto'
@@ -17,6 +18,7 @@ import { type Classified, classifyFile, familyOrder } from './classify'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
 export { readHeader } from './modelHeader'
+export { changesOf } from './activityChanges'
 export { modelOffers } from './plugin-host/offers'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 

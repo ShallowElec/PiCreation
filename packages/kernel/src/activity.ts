@@ -1,19 +1,19 @@
 /**
  * What agents and people did in a project, and to their own settings: each call of an agent's, however it ended, each
- * step of the undo history and what became of it, each picture's run and each setting changed. A project's lives beside
- * it in `agent/activity.jsonl`; a person's settings' among their own things. It holds no amounts, which are the ledger's,
- * and names no path, key or token. It is appended to: a later line of an entry adds to the ones before, so a call that
- * began and never ended reads as unfinished.
+ * step of the undo history and what became of it, each picture's run, each setting changed and each end of an agent's
+ * turn or task. A project's lives beside it in `agent/activity.jsonl`; a person's settings' among their own things. It
+ * holds no amounts, which are the ledger's, and names no path, key or token. It is appended to: a later line of an entry
+ * adds to the ones before, so a call that began and never ended reads as unfinished.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFile, truncate } from 'node:fs/promises'
 import { z } from 'zod'
-import { joined } from './activityChanges'
+import { briefly } from './activityChanges'
 import { Lines } from './append'
 import type { Ruling } from './questions'
 import { originSchema } from './runs'
 import type { AskAnswer } from './shared/ask'
-import { activityKinds, activityOutcomes, type ActivityChange, type ActivityEntry, type ActivityView } from './shared/activity'
+import { activityKinds, activityOutcomes, joined, type ActivityChange, type ActivityEntry, type ActivityView } from './shared/activity'
 import { ASSET_ID } from './shared/image'
 
 /** Where in a project its activity is, and in a person's folder that of their settings. */
@@ -21,7 +21,8 @@ export const ACTIVITY = 'agent/activity.jsonl'
 
 /** How large a file grows before its oldest entries are cut down, then left out. */
 const ACTIVITY_LIMIT = 5 * 1024 * 1024
-/** How much of the limit the entries kept whole take once it was reached, and all that are kept. */
+/** How much of the limit the entries with their long texts take once it was reached, those with any details, and all that are kept. */
+const LONG_TEXTS = 0.25
 const WHOLE = 0.5
 const KEPT = 0.7
 /** How long further changes of an entry are gathered, as while a person types or drags. */
@@ -35,6 +36,7 @@ const valueSchema = z.union([
 const changeSchema = z.object({
   node: z.string().optional(),
   field: z.string(),
+  line: z.string().optional(),
   title: z.string().optional(),
   before: valueSchema.optional(),
   after: valueSchema.optional(),
@@ -57,8 +59,12 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   outcome: z.enum(activityOutcomes).optional(),
   reason: z.string().optional(),
   detail: z.string().optional(),
+  said: z.string().optional(),
   agreed: z.boolean().optional(),
   waited: z.number().optional(),
+  within: z.literal('allowance').optional(),
+  outside: z.boolean().optional(),
+  kept: z.array(z.string()).optional(),
   of: z.array(z.string()).optional(),
   stopped: z
     .object({
@@ -80,8 +86,15 @@ type Line = z.infer<typeof lineSchema>
 export const isUnmade = ({ kind, changes }: Pick<ActivityEntry, 'kind' | 'changes'>): boolean => kind === 'setting' && changes?.length === 0
 
 /** What an old entry keeps once the file is too large: who, when, what it was called and how it ended. */
-const bare = ({ args: _args, targets: _targets, changes: _changes, more: _more, detail: _detail, ...kept }: ActivityEntry): ActivityEntry =>
-  kept
+const bare = ({
+  args: _args,
+  targets: _targets,
+  changes: _changes,
+  more: _more,
+  kept: _kept,
+  detail: _detail,
+  ...kept
+}: ActivityEntry): ActivityEntry => kept
 
 function json(line: string): unknown {
   try {
@@ -107,18 +120,18 @@ function entriesOf(text: string, settings: boolean, skipped: (line: number) => v
   return entries
 }
 
-/** `entries` made to fit: the newest whole, older ones `bare`, and the oldest left out. */
+/** `entries` made to fit: the newest whole, older ones with their texts cut short and then `bare`, and the oldest left out. */
 function shrunk(entries: ReadonlyMap<string, ActivityEntry>, limit: number): ActivityEntry[] {
   const kept: ActivityEntry[] = []
   let size = 0
   for (const entry of [...entries.values()].reverse()) {
     if (isUnmade(entry)) continue
-    const whole = Buffer.byteLength(JSON.stringify(entry)) + 1
-    const small = bare(entry)
-    const fits = size + whole <= limit * WHOLE
-    size += fits ? whole : Buffer.byteLength(JSON.stringify(small)) + 1
+    const sizeOf = (one: ActivityEntry) => Buffer.byteLength(JSON.stringify(one)) + 1
+    const [most, less] = [size <= limit * LONG_TEXTS ? entry : briefly(entry), bare(entry)]
+    const fit = size + sizeOf(most) <= limit * WHOLE ? most : less
+    size += sizeOf(fit)
     if (size > limit * KEPT) break
-    kept.push(fits ? entry : small)
+    kept.push(fit)
   }
   return kept.reverse()
 }
@@ -395,8 +408,12 @@ export class CallRecord {
   /** What became of the question it needed a yes to, where it had none. */
   ruled: Extract<Ruling, { is: 'no' | 'wait' }> | undefined
   waited = 0
+  /** What let it through without asking (`ActivityEntry.within`). */
+  within: ActivityEntry['within']
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false
+  /** The task it is of is over, as its agent said in these words. */
+  said: string | undefined
   /** What its agent is called, where it has a name of its own: which of several asks, or did it. */
   agent: string | undefined
   /** The questions it waits for the answer of now, by id. */

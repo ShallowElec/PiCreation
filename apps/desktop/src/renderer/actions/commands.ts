@@ -1,5 +1,5 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import { equal, type Actor, type Outcome, type Undone } from '@picreation/core'
+import { equal, type Outcome, type Undone } from '@picreation/core'
 import {
   connectBlocker,
   isVideo,
@@ -21,20 +21,20 @@ import { withPreferences, type PreferencesPatch } from '@picreation/kernel/share
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import type { Presence } from '@picreation/kernel/shared/auth'
-import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import type { Declined, EditedSince, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { wordsOf } from '../../shared/failure'
+import { isAwaited } from '../activity/outcome'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
 import { cardsSaved, changeCards, leftOfCards } from '../film/project'
-import { gridNames, howMany } from '../labels'
+import { gridNames, howMany, howManyNew } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import { holds, noteSaving, noteSending, type State, type Store } from '../store'
+import { holds, noteSaving, noteSending, writerName, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { inTime, leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
@@ -213,22 +213,10 @@ async function sendSeen(store: Store, command: string, args: unknown): Promise<v
     }
     await store.reached(outcome.rev)
     if (outcome.by !== undefined) {
-      toast(`${writerName(store.state.clients, outcome.by)} 刚改过这里，已更新`)
+      toast(`${writerName(store.state, outcome.by) ?? '别人'} 刚改过这里，已更新`)
       return
     }
   }
-}
-
-/** Who wrote as `actor`, by the name the people at pages know them by; an agent is Agent, anyone not at a page 别人. */
-function writerName(clients: readonly Presence[], actor: Actor): string {
-  if (actor.startsWith('agent:')) return 'Agent'
-  const person =
-    actor === 'user'
-      ? clients.find((c) => c.kind === 'owner')
-      : actor.startsWith('user:')
-        ? clients.find((c) => c.principalId === actor.slice('user:'.length))
-        : undefined
-  return person?.name ?? '别人'
 }
 
 export const createdId = (outcome: Outcome | Declined | Unsaved): string | null => {
@@ -612,15 +600,34 @@ async function showChanged(store: Store, { nodes }: Undone, rev: number): Promis
 }
 
 /**
- * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen.
+ * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen. `what` is
+ * what was undone where that is not all of the step. An undo of 撤销 of an agent's task says that it brought that back.
  * Saying no to the kernel's question first is the person's own choice, so that needs no word. Resolves with whether it
  * undid a step.
  */
-async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolean> {
+async function undone(store: Store, outcome: UndoOutcome | void, what?: string): Promise<boolean> {
   if (!outcome) return false
   if (outcome.ok) {
     const result = outcome.result as Undone
-    if (result.kept > 0) toast(`已撤销「${result.label}」，之后改过的 ${result.kept} 处保留`)
+    const { state } = store
+    const { making = [], made = [] } = Object.groupBy(result.held ?? [], (id) => (isAwaited(state, id) ? 'making' : 'made'))
+    const pictures = made.flatMap((id) => state.doc.nodes[id] ?? [])
+    const kept = [
+      ...(result.kept > 0 ? [`之后改过的 ${result.kept} 处保留`] : []),
+      ...(making.length ? [`${making.length} 张卡片正在生成，已保留`] : []),
+      ...(pictures.length ? [`保留了 ${howManyNew(pictures)}`] : []),
+    ]
+    if (result.restored) {
+      // What was kept is there no more to be kept: the task is as its agent left it.
+      store.set({ keptCards: new Map() })
+      toast(`已恢复「${result.label}」`)
+    } else if (kept.length) {
+      const said = [`已撤销${what ?? `「${result.label}」`}`, ...kept].join('，')
+      const { documentId } = state
+      const drop = () => void (store.state.documentId === documentId && removeCards(store, made))
+      if (pictures.length) toast(said, UNDO_MS, { label: '删除', run: drop })
+      else toast(said)
+    }
     await showChanged(store, result, outcome.rev)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
@@ -661,7 +668,7 @@ export async function written(store: Store, ids: readonly string[], then?: Then,
  * Sends `what` once everything typed is saved, where it is. It counts as on its way (`noteSending`) from now on: a run
  * waiting for the same is not to go by what this is about to take back.
  */
-const onceSaved = (then: Then, what: () => Promise<UndoOutcome | void>): Promise<UndoOutcome | void> =>
+const onceSaved = <T extends { rev: number }>(then: Then, what: () => Promise<T | void>): Promise<T | void> =>
   noteSending(allSaved(then).then((isSaved) => (isSaved ? what().catch(failed) : undefined)))
 
 /**
@@ -700,12 +707,33 @@ async function landed(store: Store): Promise<boolean> {
 
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
-  await undone(store, await onceSaved('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
+  await undone(store, await onceSaved<UndoOutcome>('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
 }
 
-/** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
-export async function undoTurn(store: Store, turn: string): Promise<boolean> {
-  return undone(store, await onceSaved('撤销', () => api.undoTurn(turn)))
+/** What someone has changed since in what an undo would take back, as it was at revision `rev`. */
+export type Since = Pick<EditedSince, 'edits' | 'rev'>
+
+/**
+ * Takes back what an agent's `task` did, or what it did to `cards` of it, wherever it is in history. It answers with what
+ * someone has changed since in the same places, of which it then took back nothing, for the caller to ask about; an
+ * answer comes back with the revision it was asked at, and is asked for again where that is no longer what there is. A card
+ * whose later changes the person keeps is remembered (`State.keptCards`). `all` is for 全部撤销, though it leaves some out.
+ */
+export async function undoTask(
+  store: Store,
+  { all, ...what }: { task: string; cards?: string[]; edited?: { choice: 'keep' | 'replace'; rev: number }; all?: boolean },
+): Promise<Since | undefined> {
+  const { task, cards = [], edited } = what
+  const [card] = cards
+  const named = all || card === undefined ? undefined : store.state.doc.nodes[card]?.params.name
+  const outcome = await onceSaved('撤销', () => api.undoTask(what))
+  if (outcome && !outcome.ok && outcome.code === 'edited') return outcome
+  // All there was to take back is what they chose to keep.
+  const keptAll = edited?.choice === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
+  if (edited?.choice === 'keep' && !all && (outcome?.ok || keptAll))
+    store.set({ keptCards: new Map(store.state.keptCards).set(task, [...(store.state.keptCards.get(task) ?? []), ...cards]) })
+  if (!keptAll) await undone(store, outcome, typeof named === 'string' && named ? `对「${named}」的修改` : undefined)
+  return undefined
 }
 
 export async function redo(store: Store): Promise<void> {

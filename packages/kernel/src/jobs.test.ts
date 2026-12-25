@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,8 +11,9 @@ let dir = ''
 const open: Kernel[] = []
 
 beforeAll(() => {
-  // The fake's video jobs take 30 steps: long enough to stop the app in the middle of one.
-  process.env['PICREATION_MOCK_STEP_MS'] = '40'
+  // The fake's video jobs take 30 steps, and none is to be done before a test stops the app: a list of runs that only
+  // tells of a phase is held back, so a short one could come and go unseen on a slow computer.
+  process.env['PICREATION_MOCK_STEP_MS'] = '2000'
 })
 
 beforeEach(async () => {
@@ -74,6 +75,16 @@ function keptJob(): Promise<string> {
   })
 }
 
+/** Has the job the kernel keeps be done at the provider by now, as after hours with the app closed. */
+async function doneMeanwhile(): Promise<void> {
+  const folder = join(dir, 'data', 'runs')
+  const file = join(
+    folder,
+    (await readdir(folder)).find((name) => name.endsWith('.json'))!,
+  )
+  await writeFile(file, (await readFile(file, 'utf8')).replaceAll(/"ready":\d+/g, `"ready":${Date.now()}`))
+}
+
 /** What the fake asks for a video, as the button that makes one says. */
 const PRICE = { cost: { amount: 0.5, currency: 'CNY' } }
 
@@ -86,6 +97,7 @@ describe('long jobs', () => {
     await queued
     const job = await keptJob()
     await stop(first.kernel)
+    await doneMeanwhile()
 
     const { kernel } = await start()
     const made = await new Promise<NonNullable<ReturnType<typeof readImage>>>((resolve) =>

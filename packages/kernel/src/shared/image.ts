@@ -1489,6 +1489,10 @@ export const money = ({ amount, currency }: Cost): string =>
     ? new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: amount < 1 ? 3 : 2 }).format(amount)
     : `${Number(amount.toFixed(3))} ${currency}`
 
+/** What is said of a request whose platform ended it with nothing made, and `charged` for it, `cost`, or may have. */
+export const emptyWords = (platform: string | undefined, charged: boolean, cost: Cost | undefined): string =>
+  `${platform ? `「${platform}」` : '平台'}${charged ? `已计费${cost ? ` ${money(cost)}` : ''}，但没有给出结果` : '没有给出结果，可能已经计费'}`
+
 /** The most characters a name taken from a description keeps: a file named after it stays well within a file system's limit. */
 const NAME_LENGTH = 24
 

@@ -10,7 +10,7 @@ import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { nameIn } from '../plain'
 import type { QuestionLine } from '../shared/question'
-import { askerOf, digestOf, renamed, type Ruling, type Wanted } from '../questions'
+import { askerOf, digestOf, renamed, taskOf, type Ruling, type Wanted } from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
@@ -73,14 +73,14 @@ export class SpendConsent {
   /** What a yes of the task lets it spend. */
   #ofTask(): Allowance | undefined {
     const { session, caller } = this.#p
-    const { turn } = caller
+    const { turn } = taskOf(caller)
     const cap = turn === undefined ? undefined : session.questions?.given(askerOf(caller), turn).cap
     return cap && turn !== undefined ? { cap, used: () => session.ledger.turn(turn).total } : undefined
   }
 
   of(request: Request): Consent {
     const { session, caller, mode, acts, record } = this.#p
-    const { turn } = caller
+    const { turn } = taskOf(caller)
     const sent = turn === undefined ? [] : (session.questions?.given(askerOf(caller), turn).platforms ?? [])
     // Made again after a yes, the call would do over what it did before this spend, and pay again for one before it. A
     // run can be started by itself then; anything else is held until the person answers, as a run is at a step.
@@ -99,7 +99,7 @@ export class SpendConsent {
     const { session, caller, record, def, told, gives, mode, acts, auto, audience, line, outside } = this.#p
     const { questions } = session
     if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
-    const { turn } = caller
+    const { turn } = taskOf(caller)
     const terms = [...acts.flatMap((act) => [...act.risks, ...act.facts]), ...(need.past ? [PAST_BUDGET] : [])]
     const { platforms } = need
     const price = { cost: need.price.cost, unpriced: need.price.unpriced, hourly: need.price.hourly ?? [] }
@@ -185,7 +185,7 @@ export class SpendConsent {
   #offered(cost: Cost[]): Cost | undefined {
     const { mode, allowance, caller, turnCap } = this.#p
     const [only, other] = cost
-    if (mode !== 'auto' || allowance || caller.turn === undefined || !only || other) return undefined
+    if (mode !== 'auto' || allowance || taskOf(caller).turn === undefined || !only || other) return undefined
     const most = turnCap()
     const { currency } = only
     return { currency, amount: Math.max(upToCent(only.amount * HEADROOM), most.currency === currency ? most.amount : 0) }

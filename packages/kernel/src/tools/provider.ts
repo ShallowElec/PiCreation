@@ -293,7 +293,7 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
   return { draft: { definition: d, credentials: declared.data, hosts: [...hosts], docsUrl: args.docsUrl } }
 }
 
-type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'outside'>
+type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'loose' | 'outside'>
 
 export interface ProviderToolsOptions {
   net: Pick<Net, 'fetch'>
@@ -309,7 +309,9 @@ export function providerTools({ net, drafts }: ProviderToolsOptions) {
    * host the text could go to.
    */
   const tasks = new Map<string, Set<string>>()
-  const hostsOf = (turn: string | undefined): Set<string> => {
+  const hostsOf = ({ turn: called, loose }: Pick<ToolContext, 'turn' | 'loose'>): Set<string> => {
+    // What an outside agent calls in no task is asked about each time.
+    const turn = loose ? undefined : called
     const hosts = (turn === undefined ? undefined : tasks.get(turn)) ?? new Set<string>()
     if (turn === undefined) return hosts
     tasks.delete(turn)
@@ -323,7 +325,7 @@ export function providerTools({ net, drafts }: ProviderToolsOptions) {
     let response: Response
     let refused: string | undefined
     // The dispatcher has let this call through, which is for its own host only.
-    const hosts = hostsOf(ctx.turn).add(new URL(url).host)
+    const hosts = hostsOf(ctx).add(new URL(url).host)
     const beforeRequest = async (at: URL) => {
       if (hosts.has(at.host)) return
       refused = `Nothing was read: ${url} leads on to another host, ${at.href}. Call read_docs with that address if it is what you need.`
@@ -361,9 +363,9 @@ export function providerTools({ net, drafts }: ProviderToolsOptions) {
     effect: 'read',
     source: 'builtin',
     does: [],
-    acts: ({ url, page }: { url: string; page: number }, { turn }: Pick<ToolContext, 'turn'>): Act[] => {
+    acts: ({ url, page }: { url: string; page: number }, ctx: Pick<ToolContext, 'turn' | 'loose'>): Act[] => {
       const { host, href } = new URL(url)
-      const sends = !(page > 1 && kept.has(url)) && !hostsOf(turn).has(host)
+      const sends = !(page > 1 && kept.has(url)) && !hostsOf(ctx).has(host)
       return [
         { does: { title: '读取网页', undo: 'look', risks: sends ? ['send'] : [] }, known: sends ? [{ facts: [plain(href, SHOWN)] }] : [] },
       ]

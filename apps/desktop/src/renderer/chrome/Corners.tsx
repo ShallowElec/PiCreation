@@ -389,15 +389,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       )}
     </>
   )
-  const prompt = (
-    <PromptLine
-      store={store}
-      open={agentOpen}
-      close={closeAgent}
-      field={agentField}
-      covered={carded || panel !== null || away || home || inStory}
-    />
-  )
+  const prompt = <PromptLine store={store} open={agentOpen} close={closeAgent} field={agentField} />
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
   const railGroups = [
     // A picture's page takes no new node.
@@ -498,10 +490,10 @@ const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines
 
 /**
  * What a toast must not hide, along the bottom's middle where toasts show: the card selected, which a toast about it,
- * such as how to drag it out, is read beside; the Agent's receipt; the row of states on a picture's page; and the bars
+ * such as how to drag it out, is read beside; the row of states on a picture's page; and the bars
  * of comparing and reviewing.
  */
-const UNDER_TOASTS = '.node.selected, .draft-card, .flyout.receipt, .states, .compare-foot, .review-foot'
+const UNDER_TOASTS = '.node.selected, .draft-card, .states, .compare-foot, .review-foot'
 
 function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()

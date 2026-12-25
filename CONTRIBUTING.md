@@ -8,7 +8,7 @@ Work however you like: by hand, with AI, or both. We ask for a few basics, and f
 
 - **Know what your change does.** You don't have to read every line, but you should know what the AI wrote and changed, and be able to answer questions about it.
 - **Be honest.** Don't say you tested what you didn't. The declarations at the end of the PR template are voluntary; leaving them all empty is fine. Ticking one that isn't true, on a change that turns out to be slop, gets the PR closed and you blocked.
-- **One change per PR, and keep it small.** CI warns above 800 source lines and fails above 1,500. For bigger work, open an issue first and land it in slices.
+- **One change per PR, and keep it small.** The [size check](.github/scripts/pr-size.sh) warns above 800 changed source lines and fails above 1,500 source lines or 3,000 total lines. For bigger work, open an issue first and land it in slices. A maintainer can apply `large-change` for an agreed size exception.
 - **Agree on design first.** A new dependency, abstraction, default or file format is discussed in an issue before the code.
 - **Write in your own words, and briefly.** Think about how to say it in the fewest words. Thanks takes a word or two; no padding, no long AI-style lists.
 
@@ -28,8 +28,8 @@ You need Node (the version in `.nvmrc`; the kernel needs at least that), pnpm, a
 
 1. Branch from `main`: `feat/`, `fix/`, `docs/`, `refactor/`, `chore/`, `build/`, `ci/`, `test/`, `perf/`.
 2. Open a PR. The title is an English [Conventional Commit](https://www.conventionalcommits.org/) (`fix(canvas): keep the selection after undo`); the description can be English or Chinese.
-3. CI checks the title, the size and a few common slop patterns. People and AI tools review the PR.
-4. It is squash-merged, so the title becomes the commit on `main`.
+3. CI checks the title, size, code and tests. Codex assists reviewers with automatic reviews set to `All PRs` and `On PR open`.
+4. We normally squash-merge the PR, so the title becomes the commit on `main`.
 
 A plugin comes in the same way. Plugins run with the app's rights and the app asks nothing when one is installed, so this review, the signed catalog and its block list are what keep users safe; [plugins/README.md](plugins/README.md) says what a plugin needs.
 
@@ -42,4 +42,8 @@ A plugin comes in the same way. Plugins run with the app's rights and the app as
 
 ## What reviewers look for
 
-[AGENTS.md](AGENTS.md) holds the detailed rules for code, tests and docs. Agents follow them; if you write code by hand, they are worth a skim.
+Start with what could go wrong for the user. Can a request access another account's data without permission? Can the selected engine run the offered settings? Will a project reopen with its work intact?
+
+In the [PR template](.github/pull_request_template.md), give the riskiest case you checked, the result and anything still untested. For a queue fix, quit while a job is waiting to start. Restart twice. Does the job stay paused, then run exactly once when you resume it?
+
+The [Code Review Rules](AGENTS.md#code-review-rules) define P0–P3 and what evidence to include in a finding. After a push, comment `@codex review` on the PR to request another pass.

@@ -566,6 +566,20 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
     ['取回结果', '移出列表'],
   ],
   [
+    'charged for with nothing made',
+    { status: 'lost', reconnects: true, checkable: true, empty: 'charged', cost: { amount: 0.2, currency: 'USD' }, page: PAGE },
+    '待确认 1',
+    '「云平台」已计费 US$0.20，但没有给出结果',
+    ['取回结果', '移出列表'],
+  ],
+  [
+    'with nothing made, which may be charged for',
+    { status: 'unknown', empty: 'unsure', page: PAGE },
+    '待确认 1',
+    '「云平台」没有给出结果，可能已经计费',
+    ['打开平台', '移出列表'],
+  ],
+  [
     'of someone who may not open the project any more',
     { status: 'lost', by: '小红', page: PAGE },
     '待确认 1',
@@ -612,6 +626,16 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
   const offered = [...page.said(), ...page.links().map((link) => link.name)]
   const known = ['重新保存', '重新连接', '取回结果', '查询平台', '打开平台', '重新生成', '查看', '移出列表']
   expect(known.filter((way) => offered.includes(way))).toEqual(ways)
+})
+
+it.each<[string, OpenRequest['status'], string]>([
+  ['待确认', 'unknown', '待确认 1'],
+  ['未花费', 'failed', '失败 1'],
+])('the queue says of what was spent %s beside a request that is %s', async (text, status, pill) => {
+  const openRequests: OpenRequest[] = [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status }]
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '余额不足' }, (store) => store.set({ openRequests }))
+  await page.click(pill)
+  expect(page.text()).toContain(`本项目已花费${text}`)
 })
 
 it.each<[string, Partial<OpenRequest>]>([

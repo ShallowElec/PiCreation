@@ -96,7 +96,9 @@ const waiting = new Map<string, { resolve(): void; reject(error: Error): void }[
  * words here, where what lies behind it is known, and its own are `noted` in the log by this process (`invoke`).
  */
 function failureOf(error: unknown, secrets: string[]): Omit<Extract<HostMessage, { type: 'result'; ok: false }>, 'type' | 'call' | 'ok'> {
-  const { code, fixes, said } = (error instanceof Error ? error : {}) as { code?: unknown; fixes?: unknown; said?: unknown }
+  const { code, fixes, said, cost, empty } = (error instanceof Error ? error : {}) as Partial<
+    Record<'code' | 'fixes' | 'said' | 'cost' | 'empty', unknown>
+  >
   const isRunError = typeof said === 'string' || (typeof code === 'string' && !/^[A-Z]/.test(code))
   const { message, detail } = isRunError ? { message: (error as Error).message, detail: said } : worded(error)
   return {
@@ -105,6 +107,8 @@ function failureOf(error: unknown, secrets: string[]): Omit<Extract<HostMessage,
     ...(Array.isArray(fixes) ? { fixes } : {}),
     ...(typeof detail === 'string' ? { said: masked(detail, secrets) } : {}),
     ...(!isRunError && detail !== undefined ? { noted: true } : {}),
+    ...(cost === undefined ? {} : { cost }),
+    ...(empty === undefined ? {} : { empty }),
   }
 }
 /**

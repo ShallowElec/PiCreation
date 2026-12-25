@@ -139,6 +139,8 @@ const paidSchema = z.object({
   cost: costSchema.optional(),
   /** Its platform made it, so what it cost is in the ledger; see `Followed.owed`. */
   charged: z.literal(true).optional(),
+  /** Its platform answered that it is over, with nothing made: `charged` for all the same, or perhaps so. */
+  empty: z.literal(true).optional(),
   /** What finds it again at the platform (`JobContext.submitted`). */
   state: z.json().optional(),
   /** What it made, each file an asset of the project. */

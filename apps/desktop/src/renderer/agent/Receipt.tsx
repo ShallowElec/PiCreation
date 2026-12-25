@@ -1,33 +1,342 @@
 /**
- * A turn's receipt, above the prompt line: how the turn ended and what it spent, how many pictures it made and
- * changed, the model's last reply, 撤销这一轮 when it changed anything, the way on from how it ended (调整上限 for one
- * that reached its cap, 重试 for one that failed but for a login refused, which fails again until the login is changed
- * where its message leads), and 明细, which unfolds upward what the turn changed, each change with the cards it changed,
- * which a click shows on the canvas, then what was spent, and what the model's provider said of a failed request. Below
- * the turn's line, each provider plugin an agent wrote that needs repair, with 让 Agent 修复.
+ * What an agent's task came to, once it is over. The bar says how it ended in the agent's own place there (AtWork.tsx),
+ * and opens the sheet at the right: what the agent said it did, what the record says it did, line by line with the way there
+ * and back (activity/Lines.tsx), and where a turn of the built-in agent stopped or failed, the way on. The sheet opens by
+ * itself only where there is much to see and the person's hands are free (`isFree`). Later 活动 has the same.
  */
-import { useState } from 'react'
-import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
-import { readImage } from '@picreation/kernel/shared/image'
-import { readWords } from '@picreation/kernel/shared/text'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import * as act from '../actions'
-import { client } from '../bridge'
-import * as icon from '../icons'
+import { Lines, UndoAll, useNames } from '../activity/Lines'
+import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, runWord, type Line } from '../activity/outcome'
+import { costOf, isAgent, modelCostOf, tasksOf, undoIdOf } from '../activity/tasks'
+import { useActivity, useWhole } from '../activity/useActivity'
+import { clock, saidText, titleOf } from '../activity/words'
+import { visibleAsks } from '../ask/asks'
+import { api, client } from '../bridge'
 import { SettingsText } from '../chrome/settings/sections'
+import { SidePanel } from '../chrome/SidePanel'
+import * as icon from '../icons'
+import { holdsWords } from '../keys'
+import { escapes, held } from '../modal'
 import { jump, placeAt } from '../places/places'
-import { holds, useStore, type Store } from '../store'
-import { Chip, CountBadge, Status, type Tone } from '../ui/labels'
-import { costsText, detailLines, receiptCounts, receiptLine } from './receiptText'
+import { drafterOf, holds, useStore, type State, type Store } from '../store'
+import { Stat } from '../ui/labels'
+import { agentHue } from './marks'
+import { costsText } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
+import { endTone, endWord, hasSheet, setResult, type TaskResult } from './results'
+import './receipt.css'
 
-/** The colour of the dot that says how a turn ended. */
-const TONE: Record<Receipt['outcome'], Tone> = { done: 'ok', aborted: 'neutral', capped: 'warn', error: 'danger' }
+/** How long how a task ended stays in the bar; that of one that failed stays until it was opened. */
+export const MARK_MS = 60_000
+/** How many lines are worth opening the sheet for, when there is neither a new picture nor a failure. */
+const MANY = 3
+/** How often, and how many times, the sheet that is to open looks whether the question the person just answered is gone. */
+const LOOK_MS = 200
+const LOOKS = 50
 
-/** What one action cost, in words; nothing for one that cost nothing. */
-function entryCost({ cost, estimated, billing }: ReceiptEntry): string {
-  if (billing === 'plan') return '套餐内'
-  const paid = cost.filter((c) => c.amount > 0)
-  return paid.length ? costsText(paid, estimated) : ''
+/** Hears of each task that ends here, and draws the sheet of the one that is open. */
+export function Results({ store }: { store: Store }) {
+  const account = useStore(store, drafterOf)
+  const results = useStore(store, (s) => s.results)
+  const open = useStore(store, (s) => s.result)
+  useEffect(
+    () =>
+      api.on('activity', ({ own, entry }: ActivityNews) => {
+        if (own || entry?.kind !== 'end' || !isAgent(entry) || (entry.account !== undefined && entry.account !== account)) return
+        // An undo has its entry told again.
+        if (store.state.results.some(({ end }) => end.id === entry.id)) return
+        store.set({ results: [...store.state.results, { end: entry, word: endWord(entry), tone: endTone(entry) }] })
+      }),
+    [store, account],
+  )
+  // A press under way, such as a drag, is not to end over the sheet.
+  const pressed = useRef(false)
+  useEffect(() => {
+    const down = () => void (pressed.current = true)
+    const up = () => void (pressed.current = false)
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+    }
+  }, [])
+  const shown = results.filter(({ end, gone }) => !gone || end.id === open)
+  return shown.length > 0 && <Read store={store} results={shown} open={open} pressed={pressed} />
+}
+
+/** Whether the sheet may open by itself: in the window the person is at, over the project, while they do nothing there. */
+function isFree({ focus, selected, workspace, focusShot, focusClip, filmPlays, exportDialog, ...state }: State): boolean {
+  // 分镜 and 剪辑 have the shot or clip chosen open at the right, where the sheet is.
+  const chosen = workspace === 'canvas' ? selected.size > 0 : workspace !== 'script' && (!!focusShot || focusClip !== undefined)
+  const inPicture = focus.depth || focus.edit || focus.review || focus.comparing
+  if (!document.hasFocus() || held() || !hasSheet(state) || chosen || inPicture || filmPlays || exportDialog) return false
+  const field = document.activeElement
+  if (!field?.matches('input, textarea, select, [contenteditable="true"]')) return true
+  // The agent's own line keeps the keys once it has sent what was typed there.
+  return field.matches('.agent-field') && (field as HTMLInputElement).value === ''
+}
+
+/** Whether what a task came to is worth showing unasked. One the person stopped is no news to them. */
+const isWorthwhile = ({ outcome }: ActivityView, lines: readonly Line[]): boolean =>
+  outcome !== 'declined' && (outcome === 'failed' || lines.length >= MANY || lines.some((line) => line.made || hasFailed(line)))
+
+/** Reads 活动 for `results`, while there are any. */
+function Read(o: { store: Store; results: readonly TaskResult[]; open: string | null; pressed: RefObject<boolean> }) {
+  const read = useActivity(o.store)
+  return o.results.map((result) => (
+    <Ended key={result.end.id} store={o.store} result={result} read={read} open={result.end.id === o.open} pressed={o.pressed} />
+  ))
+}
+
+/** Has the bar say how the task of `result` stands, opens its sheet when it may by itself, and draws it while it is open. */
+function Ended({
+  store,
+  result,
+  read,
+  open,
+  pressed,
+}: {
+  store: Store
+  result: TaskResult
+  read: ReturnType<typeof useActivity>
+  open: boolean
+  pressed: RefObject<boolean>
+}) {
+  const { end, offered, seen, until } = result
+  const { id } = end
+  const task = useMemo(() => tasksOf(read.entries ?? []).find(({ entries }) => entries.some((e) => e.id === id)), [read.entries, id])
+  const isWhole = useWhole(read, task)
+  const lines = useMemo(() => (task ? linesOf(task, read.project) : []), [task, read.project])
+  // Its agent may be done before the pictures it asked for: what came of it is known once they are.
+  const settled = !task || hasSettled(task.entries)
+  const came = end.outcome === 'done' || end.outcome === 'unanswered'
+  const failures = came && settled && task ? failuresOf(task, lines) : 0
+  const making = came && !settled ? lines.filter(({ run }) => run?.outcome === 'running').length : 0
+  const cancelled = came && settled ? lines.filter((line) => runWord(line) === '已取消').length : 0
+  const word = failures ? `失败 ${failures}` : making ? `正在生成 ${making}` : cancelled ? `已取消 ${cancelled}` : endWord(end)
+  const tone = failures ? 'danger' : making ? 'info' : cancelled ? 'neutral' : endTone(end)
+  useEffect(() => setResult(store, id, { word, tone }), [store, id, word, tone])
+
+  const ready = !offered && !!task && isWhole && settled
+  const worthwhile = isWorthwhile(end, lines)
+  useEffect(() => {
+    if (!ready) return
+    let looks = 0
+    const offer = () => {
+      const asked = held() || visibleAsks(store.state.asks, client).length > 0
+      if (worthwhile && asked && ++looks < LOOKS) return
+      clearInterval(looking)
+      const opens = worthwhile && store.state.result === null && !pressed.current && isFree(store.state)
+      setResult(store, id, { offered: true })
+      if (opens) store.set({ result: id })
+    }
+    const looking = setInterval(offer, LOOK_MS)
+    offer()
+    return () => clearInterval(looking)
+  }, [store, id, ready, worthwhile, pressed])
+
+  const onPage = useStore(store, hasSheet)
+  const isRead = open && onPage && settled
+  useEffect(() => {
+    if (isRead) setResult(store, id, { seen: true, until: undefined })
+  }, [store, id, isRead])
+  // One that failed stays until it was opened.
+  const stays = isRead || !settled || (tone === 'danger' && !seen)
+  useEffect(() => {
+    if (stays) return
+    if (until === undefined) return setResult(store, id, { until: Date.now() + MARK_MS })
+    const timer = setTimeout(() => setResult(store, id, { gone: true }), Math.max(0, until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [store, id, stays, until])
+  if (!open || !onPage) return null
+  return <Sheet {...{ store, result: { ...result, word }, task, lines, read }} />
+}
+
+function Sheet({
+  store,
+  result: { end, word },
+  task,
+  lines,
+  read,
+}: {
+  store: Store
+  result: TaskResult
+  task: ReturnType<typeof tasksOf>[number] | undefined
+  lines: readonly Line[]
+  read: ReturnType<typeof useActivity>
+}) {
+  const undoId = task && undoIdOf(task)
+  const close = () => store.set({ result: null })
+  // The focus stays where the person was as it opens, so Escape is heard from anywhere but a field with words in it. The
+  // document has it before the window, on which the canvas lets go of what is selected by it.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!escapes(e) || held() || holdsWords(e.target)) return
+      e.stopPropagation()
+      store.set({ result: null })
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [store])
+  return createPortal(
+    <div className="task-sheet">
+      <SidePanel
+        label="任务结果"
+        name={
+          <span className="task-sheet-name">
+            <Who name={end.name ?? 'Agent'} hue={agentHue(end)} />
+            <time>
+              {clock(end.at)} {word}
+            </time>
+          </span>
+        }
+        close={close}
+        foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} />}
+        action={
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              close()
+              jump(store, { place: 'activity', entry: end.id })
+            }}
+          >
+            <icon.Activity />
+            每一步
+          </button>
+        }
+      >
+        <Result {...{ store, end, task, lines, read }} />
+      </SidePanel>
+    </div>,
+    document.body,
+  )
+}
+
+export const Who = ({ name, hue }: { name: string; hue: string | undefined }) => (
+  <span className="agent-who" style={{ '--agent': hue } as CSSProperties}>
+    <i />
+    <span>{name}</span>
+  </span>
+)
+
+function Result(o: {
+  store: Store
+  end: ActivityView
+  task: ReturnType<typeof tasksOf>[number] | undefined
+  lines: readonly Line[]
+  read: ReturnType<typeof useActivity>
+}) {
+  const { store, end, task, lines, read } = o
+  const names = useNames(store)
+  if (!task)
+    return read.again ? (
+      <p>
+        有些活动没有读到
+        <button type="button" className="btn small" onClick={read.again}>
+          重试
+        </button>
+      </p>
+    ) : (
+      <p role="status">正在读取…</p>
+    )
+  const counts = countsOf(task, lines)
+  const cost = costOf(task.entries, read.turns).filter(({ amount }) => amount > 0)
+  const model = modelCostOf(task.entries, read.turns)
+  return (
+    <>
+      <h3>{titleOf(task, names)}</h3>
+      {(counts.length > 0 || cost.length > 0) && (
+        <div className="task-facts">
+          {counts.map(([label, count]) => (
+            <Stat key={label} label={label}>
+              {count} 项
+            </Stat>
+          ))}
+          {cost.length > 0 && (
+            <Stat label="花费" mono>
+              {costsText(cost, false)}
+            </Stat>
+          )}
+          {model.length > 0 && (
+            <Stat label="其中模型费用" mono>
+              {costsText(model, false)}
+            </Stat>
+          )}
+        </div>
+      )}
+      {end.outcome === 'failed' && end.reason && (
+        <p className="task-reason">
+          {/* It names where it is mended, such as 「设置 › Agent」 for a key refused, which leads there. */}
+          <SettingsText store={store} text={end.reason} />
+        </p>
+      )}
+      {end.detail && <code className="task-detail">{end.detail}</code>}
+      <WaysOn store={store} end={end} />
+      {end.said && <p className="task-said">{saidText(end)}</p>}
+      {lines.length ? (
+        <Lines store={store} task={undoIdOf(task)} lines={lines} names={names} own={read.own} />
+      ) : (
+        <p className="task-none">没有改动</p>
+      )}
+    </>
+  )
+}
+
+/** The way on from how a turn of the built-in agent ended, and to each provider plugin an agent wrote that needs repair. */
+function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
+  const receipt = useStore(store, (s) => s.agent?.receipts.find(({ turn }) => turn === end.turn))
+  const asked = useStore(store, (s) => s.agentPrompts.find(({ turn }) => turn === end.turn)?.text)
+  const busy = useStore(store, (s) => s.agent?.running.some((turn) => turn.client === client) ?? false)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const [resumed, setResumed] = useState(false)
+  // One a person stopped may go on, also once the bar has it no more.
+  const mayResume = useStore(store, (s) => {
+    const agent = s.agents.find(({ actor }) => actor === end.actor)
+    return (
+      end.outcome === 'declined' && end.actor.startsWith('external:') && holds(s, 'edit') && (!agent || (!!agent.stopped && !agent.locked))
+    )
+  })
+  const failing = receipt ? plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : [])) : []
+  // A login refused fails again until it is changed where the message leads.
+  const again = receipt?.outcome === 'error' && receipt.failure !== 'key' ? asked : undefined
+  return (
+    <>
+      {receipt?.outcome === 'capped' && (
+        <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('agent'), setting: 'turnCap' })}>
+          调整上限
+        </button>
+      )}
+      {again !== undefined && (
+        <button type="button" className="btn small" disabled={busy} onClick={() => void act.askAgent(store, again)}>
+          重试
+        </button>
+      )}
+      {mayResume && !resumed && (
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            setResumed(true)
+            void api.resumeAgent(end.actor).catch(act.failed)
+          }}
+        >
+          继续
+        </button>
+      )}
+      {failing.map((p) => (
+        <p key={p.id} className="task-reason">
+          「{p.name}」需要修复：{p.repair.errors.at(-1)} <RepairLink store={store} plugin={p} />
+        </p>
+      ))}
+    </>
+  )
 }
 
 /**
@@ -56,111 +365,5 @@ export function RepairLink({ store, plugin }: { store: Store; plugin: Failing })
     >
       让 Agent 修复（{estimate}）
     </button>
-  )
-}
-
-export function ReceiptCard({
-  store,
-  receipt,
-  undone,
-  onUndo,
-  onRetry,
-  onDismiss,
-}: {
-  store: Store
-  receipt: Receipt
-  /** The turn was taken back from here already. */
-  undone: boolean
-  onUndo(): void
-  /** Asks again what the turn was asked; absent where the words are not this page's to send again. */
-  onRetry?: (() => void) | undefined
-  onDismiss(): void
-}) {
-  const [details, setDetails] = useState(false)
-  const doc = useStore(store, (s) => s.doc)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
-  const failing = plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : []))
-  // A card the turn changed is named as the canvas names it, picture, text or note; one deleted since is named as gone.
-  const name = (id: string) => {
-    const node = doc.nodes[id]
-    return node && (readImage(node)?.name ?? readWords(node)?.name ?? '卡片')
-  }
-  const lines = detailLines(receipt.entries)
-  const line = receiptLine(receipt)
-  const counts = receiptCounts(receipt.counts)
-  return (
-    <div className="flyout receipt" role="status" aria-label="Agent 这一轮的结果">
-      {details && receipt.detail && <p className="receipt-detail">{receipt.detail}</p>}
-      {details && lines.length > 0 && (
-        <ul className="receipt-entries">
-          {lines.map((e, i) => (
-            <li key={i}>
-              <span className="receipt-entry">
-                {e.title}
-                {e.calls !== undefined && e.calls > 1 && <CountBadge count={e.calls} />}
-                {e.targets?.map((target, j) => {
-                  const shown = name(target)
-                  return shown ? (
-                    <Chip key={j} tip="在画布上查看" onClick={() => store.set({ showNode: target })}>
-                      {shown}
-                    </Chip>
-                  ) : (
-                    <Chip key={j}>已删除</Chip>
-                  )
-                })}
-              </span>
-              <span className="quiet">{entryCost(e)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className={`receipt-line receipt-summary${receipt.outcome === 'done' ? '' : ' bad'}`}>
-        <Status tone={TONE[receipt.outcome]}>{line.outcome}</Status>
-        {line.cost && <Chip tone="warn">{line.cost}</Chip>}
-        {counts.map(([label, count]) => (
-          <Chip key={label}>
-            {label}
-            <CountBadge count={count} />
-          </Chip>
-        ))}
-      </p>
-      {/* A failure names where it is fixed, such as 「设置 › Agent」 for a key refused, which leads there. */}
-      {receipt.message && (
-        <p className="quiet">
-          <SettingsText store={store} text={receipt.message} />
-        </p>
-      )}
-      {receipt.reply && <p className="receipt-reply">{receipt.reply}</p>}
-      {failing.map((p) => (
-        <p key={p.id} className="receipt-line bad">
-          「{p.name}」需要修复：{p.repair.errors.at(-1)} <RepairLink store={store} plugin={p} />
-        </p>
-      ))}
-      <footer className="receipt-foot">
-        {receipt.wrote && (
-          <button className="link" disabled={undone} onClick={onUndo}>
-            {undone ? '已撤销这一轮' : '撤销这一轮'}
-          </button>
-        )}
-        {receipt.outcome === 'capped' && (
-          <button className="link" onClick={() => jump(store, { ...placeAt('agent'), setting: 'turnCap' })}>
-            调整上限
-          </button>
-        )}
-        {receipt.outcome === 'error' && receipt.failure !== 'key' && onRetry && (
-          <button className="link" onClick={onRetry}>
-            重试
-          </button>
-        )}
-        {(lines.length > 0 || receipt.detail) && (
-          <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>
-            明细
-          </button>
-        )}
-        <button className="icon-button" aria-label="关闭" data-tip="关闭" onClick={onDismiss}>
-          <icon.Close size={14} />
-        </button>
-      </footer>
-    </div>
   )
 }

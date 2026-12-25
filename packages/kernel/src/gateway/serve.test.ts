@@ -2215,10 +2215,12 @@ describe('sharing a project', () => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
     await opened(url, project, owner)
-    await get(url, `/p/${project}/events`, cookie)
+    const stream = await get(url, `/p/${project}/events`, cookie)
     await callGateway(url, owner, 'projects.unshare', project, memberId)
     const members = (await callGateway(url, owner, 'members.list')).body as { id: string; online: boolean }[]
     expect(members.find((m) => m.id === memberId)?.online).toBe(true)
+    // Held until here: Node closes the connection of an answer nobody holds any more, once it collects it.
+    await stream.body!.cancel()
   })
 
   it('lets a call that runs go on to its end, though the project is no longer shared with who made it', async () => {

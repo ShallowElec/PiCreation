@@ -81,6 +81,17 @@ describe('project files over MCP', () => {
     expect(JSON.parse(file.text)).toEqual([entry])
   })
 
+  it('gives an agent long texts cut short there', async () => {
+    const changes = [{ field: 'recipe.prompt', after: { text: '海'.repeat(1990) } }]
+    const entry = { id: 'a', at: 1, kind: 'edit', actor: 'user', title: '修改', outcome: 'done', changes } as const
+    const mcp = testServer({ activity: () => ({ entries: [entry], more: false, turns: {}, unsaved: false }) })
+    const read = await modern(mcp, agent(['view']), 'resources/read', { uri: 'picreation://activity' })
+    const [file] = read.body.result?.['contents'] as [{ text: string }]
+    expect(JSON.parse(file.text)).toEqual([
+      { ...entry, changes: [{ field: 'recipe.prompt', after: { text: `${'海'.repeat(160)}…`, length: 1990 } }] },
+    ])
+  })
+
   it.each<[string, () => string]>([
     ['an asset of another project', () => other],
     ['an id that is no asset', () => '..%2Ftokens.json'],

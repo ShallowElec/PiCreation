@@ -68,8 +68,9 @@ For a connection that reaches the app itself. Write a provider definition from t
 | Tool             | Use it to                                                                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------------- |
 | `start_task`     | Name the request first; pass its handle as `task` in every later call, so all of it undoes as one step. |
+| `finish_task`    | Say in one sentence what came of the task, once all it started has ended; pass its handle as `task`.    |
 | `check_question` | Wait up to 45 seconds for the person to answer a question a call of yours ended with, such as q3.       |
 
 ## When a call fails
 
-Errors say what to do next. `denied` and a declined question mean the person or their settings said no: tell them, do not try another way round. `stale` means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.
+Errors say what to do next. `denied` and a declined question mean the person or their settings said no: tell them, do not try another way round. A refusal that says someone changed a field names it with its value now: keep theirs unless the person asked for your change, then write again. One that says to look again means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.

@@ -2,6 +2,7 @@
 import type { Outcome } from '@picreation/core'
 import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { ActivityChange } from '../activity'
 import type { PipelineInfo, Session } from '../api'
 import { imageParamsSchema, inputSchema, recipeSchema } from '../image'
 import { shownPriceSchema, shownSchema, type JobCheck } from '../places'
@@ -22,6 +23,12 @@ export type Unsaved = { ok: false; code: 'unsaved'; message: string; detail?: st
 
 /** What an undo by the person at a page comes to. */
 export type UndoOutcome = Outcome | Declined
+
+/**
+ * An undo of parts of 活动 that did not happen as someone has changed the same since: which fields, from what the undone
+ * steps left there to what is there now, and as `card` each card it would delete that someone has edited.
+ */
+export type EditedSince = { ok: false; code: 'edited'; message: string; edits: ActivityChange[]; rev: number }
 
 /** The revision the page last saw; a write based on an older one is refused. */
 const baseRev = z.int().nonnegative().optional()
@@ -61,8 +68,8 @@ export const documentCalls = {
     }),
   ).returns<Outcome | Declined | Unsaved>({ plumbing: 'Carries a document command, each an action of its own' }),
   /**
-   * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
-   * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last
+   * Takes back the person's newest step (`undoTarget`), or brings back what they last took back of an agent's; where that
+   * deletes what someone else edited since, it asks them first. With `step`, the revision the step the page means last
    * wrote at (`History.undoRev`), it is refused as `other_step` when it would take back another.
    */
   undo: call('edit', baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>({
@@ -71,10 +78,27 @@ export const documentCalls = {
     risks: [],
     undo: { by: 'redo' },
   }),
-  /** Brings back the newest undone step, of anyone for the owner and only one's own for anyone else, as `undo` takes them. */
+  /** Does again what the person's `undo` took back last. */
   redo: call('edit', baseRev).returns<Outcome>({ title: '重做', at: 'canvas', risks: [], undo: { by: 'undo' } }),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
-  undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>({ title: '撤销这一轮', at: 'agent', risks: [], undo: { by: 'redo' } }),
+  undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>({ title: '撤销这一轮', at: 'agent', risks: [], undo: { by: 'undo' } }),
+  /**
+   * Takes back all that `task`, an agent's turn or task, did to the document, wherever it is in history, as one step of
+   * the person's who asks, which their undo brings back; with `cards`, all it did to those. A card that still shows a
+   * picture the task made in the place of another shows that one again. There is no undo of one call of a
+   * task: its calls are one step. It answers `edited` where someone has changed the same since, which `edited` then answers
+   * with the revision it was told at: `keep` that, or `replace` it by what was there before; it is `edited` again when any
+   * of it was changed after that revision. A task from before the project was opened has no step any more
+   * (`ActivityView.steps`): there is `nothing_to_undo`.
+   */
+  undoTask: call(
+    'edit',
+    z.strictObject({
+      task: z.string().min(1),
+      cards: z.array(z.string().min(1)).min(1).max(5_000).optional(),
+      edited: z.strictObject({ choice: z.enum(['keep', 'replace']), rev: z.int().nonnegative() }).optional(),
+    }),
+  ).returns<UndoOutcome | EditedSince>({ title: '撤销 Agent 的修改', at: 'agent', risks: [], undo: { by: 'undo' } }),
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,

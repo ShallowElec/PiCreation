@@ -41,7 +41,7 @@ import { Ring } from '../ui/meters'
 import { changeRate, makePicture, timecode } from './assemble'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
-import { Inspector } from './Inspector'
+import { AllCaptions, Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
@@ -154,6 +154,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
+  const plays = playing || reverse
+  useEffect(() => {
+    store.set({ filmPlays: plays })
+    return () => store.set({ filmPlays: false })
+  }, [store, plays])
   const [height, setHeight] = useState(38)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
@@ -639,7 +644,17 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               </div>
             )}
             {length ? (
-              <Monitor cut={played} frame={Math.min(frame, length - 1)} playing={playing} onSeek={setFrame} onPause={pause} />
+              <Monitor
+                cut={played}
+                frame={Math.min(frame, length - 1)}
+                playing={playing}
+                onSeek={setFrame}
+                onPause={pause}
+                {...(!readOnly &&
+                  !cut.locked.includes('captions') && {
+                    onCaptionHeight: (captionHeight: number) => update({ ...cut, captionHeight }),
+                  })}
+              />
             ) : (
               <div className="film-start">
                 <icon.Film />
@@ -773,18 +788,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                       ))}
                     </select>
                   </label>
-                  <label>
-                    字幕大小
-                    <input
-                      disabled={readOnly}
-                      type="range"
-                      min={1}
-                      max={12}
-                      step=".1"
-                      value={cut.captionSize ?? 4.4}
-                      onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
-                    />
-                  </label>
                   {!readOnly && <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />}
                   {cut.clips
                     .filter((c) => c.excluded)
@@ -800,6 +803,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                       </button>
                     ))}
                 </div>
+                {cut.captions.length > 0 && (
+                  <div className="film-inspector">
+                    <AllCaptions cut={cut} disabled={readOnly || cut.locked.includes('captions')} change={update} fail={toast} />
+                  </div>
+                )}
               </SidePanel>
             )}
           </SidePart>

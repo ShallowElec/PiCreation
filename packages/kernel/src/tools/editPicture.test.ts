@@ -180,7 +180,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
     source: 'builtin',
     does: [],
     async run(_args, ctx) {
-      ctx.handles.saw(nodes, ctx.session.bus.rev)
+      ctx.handles.saw(nodes, ctx.session.bus)
       return { text: nodes.map((id) => ctx.handles.of('p', id)).join(', ') }
     },
   })
