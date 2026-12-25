@@ -14,6 +14,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AgentStandings } from './agentModes'
+import { modeSetter } from './modeSetter'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, Principals, refusal } from './auth'
@@ -1662,22 +1663,21 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway && !options.worker)
+  const setAgentMode = modeSetter({
+    ...{ standings, persons, ownActivity, preferences },
+    open: () => session,
+    letLoose: (principal, name) => {
+      const { account, device } = principal ?? {}
+      // Whoever has the server's other devices at hand is told; a computer of one person has none.
+      if (gateway && account !== undefined && device)
+        return gateway.ask('agentLetLoose', { account, device: { id: device.id, name: device.name }, name })
+    },
+  })
   const handlers = {
-    ...agentRoutes(
-      agent,
-      parts,
-      standings,
-      () => session,
-      (principal, name) => {
-        const { account, device } = principal ?? {}
-        // Whoever has the server's other devices at hand is told; a computer of one person has none.
-        if (gateway && account !== undefined && device)
-          return gateway.ask('agentLetLoose', { account, device: { id: device.id, name: device.name }, name })
-      },
-    ),
+    ...agentRoutes(agent, parts, setAgentMode),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
-    ...projectRoutes(parts),
+    ...projectRoutes(parts, setAgentMode),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
     ...colab.handlers,
@@ -2056,8 +2056,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       logs.add('kernel', 'warn', `could not remove ${path}: ${String(error)}`),
     )
   await principals.load()
-  for (const { id, name, stoppedAt } of principals.list())
+  for (const { id, name, stoppedAt, lastStop } of principals.list()) {
     if (stoppedAt !== undefined) live.heardStopped({ actor: `external:${id}`, name }, stoppedAt)
+    else live.wasStopped(`external:${id}`, lastStop)
+  }
   await prefs.load()
   await shares.load()
   if (!gateway && !options.worker) await projects.recoverRelocations()

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { AgentModes } from './agentModes'
+import { modeNow } from './shared/agentMode'
 
 let dir = ''
 let file = ''
@@ -32,6 +33,15 @@ it('holds every agent to 全部审核 while what was kept of them cannot be read
   expect(warned).toHaveLength(1)
   await modes.set('external:a', { is: 'auto' })
   expect(modes.of('external:a')).toEqual({ is: 'auto' })
+})
+
+it('has 限时 go back to the mode set for good before, also where one 限时 follows another', async () => {
+  const modes = await open()
+  await modes.set('external:a', { is: 'review' })
+  await modes.set('external:a', { is: 'bypass', until: 9 })
+  await modes.set('external:a', { is: 'auto', until: 99 })
+  const { of } = { of: (await open()).of('external:a') }
+  expect([modeNow(of, 98), modeNow(of, 99)]).toEqual(['auto', 'review'])
 })
 
 it('goes by the mode from before when a new one cannot be saved', async () => {

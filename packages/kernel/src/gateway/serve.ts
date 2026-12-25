@@ -836,7 +836,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
-      const { scopes, limits, mode, stoppedAt, expiresAt } = agent
+      const { scopes, limits, mode, stoppedAt, lastStop, expiresAt } = agent
       const person: AgentPerson = {
         agent: { id: agent.id, name: agent.name },
         account: { id: account.id, name: account.name },
@@ -845,6 +845,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ...(limits ? { limits } : {}),
         ...(mode ? { mode } : {}),
         ...(stoppedAt === undefined ? {} : { stoppedAt }),
+        ...(lastStop === undefined ? {} : { lastStop }),
         expiresAt,
       }
       passOn(req, res, `${url.pathname}${url.search}`, id, state, person)

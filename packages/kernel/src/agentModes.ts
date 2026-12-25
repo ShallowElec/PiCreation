@@ -7,7 +7,7 @@ import type { Actor } from '@picreation/core'
 import { z } from 'zod'
 import { OWNER } from './auth'
 import { writeAtomic } from './project'
-import { modeSetSchema, type ModeSet } from './shared/agentMode'
+import { inPlaceOf, modeSetSchema, type ModeSet } from './shared/agentMode'
 
 /** Whom a mode or a question is of: an external agent by its token, the built-in one by the person it works for. */
 export const agentKey = ({ actor, account = OWNER }: { actor: Actor; account?: string | undefined }): string =>
@@ -62,7 +62,7 @@ export class AgentModes {
   set(agent: string, mode: ModeSet | null): Promise<void> {
     const save = async () => {
       const { [agent]: _was, ...others } = this.#modes
-      const modes = mode ? { ...others, [agent]: mode } : others
+      const modes = mode ? { ...others, [agent]: inPlaceOf(mode, this.of(agent)) } : others
       await writeAtomic(this.#file, JSON.stringify({ modes }, null, 2), 0o600)
       this.#modes = modes
     }

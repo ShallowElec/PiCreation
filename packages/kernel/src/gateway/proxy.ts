@@ -45,6 +45,7 @@ export interface AgentPerson {
   limits?: Principal['limits']
   mode?: Principal['mode']
   stoppedAt?: Principal['stoppedAt']
+  lastStop?: Principal['lastStop']
   /** When the token stops working, which ends its streams at the kernel too. */
   expiresAt: number | null
 }

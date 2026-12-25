@@ -2535,7 +2535,7 @@ describe("a person's agent tokens", () => {
     await ask(url, own, cookie, { op: 'agentStopped', ...ofAgent, at: 5 })
     await ask(url, own, cookie, { op: 'agentLetLoose', account: memberId, device: { id: 'd', name: '书房的电脑' }, name: 'Claude Code' })
     const heard = (await (await mcp(url, own, { authorization: `Bearer ${token}` })).json()) as { headers: Record<string, string> }
-    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ mode: { is: 'bypass' }, stoppedAt: 5 })
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ mode: { is: 'bypass' }, stoppedAt: 5, lastStop: 5 })
     expect(await other.next('agentLetLoose')).toEqual({ name: 'Claude Code', device: '书房的电脑' })
   })
 

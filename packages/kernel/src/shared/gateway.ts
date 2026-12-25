@@ -165,6 +165,7 @@ export interface AgentTokenInfo {
   limits?: Principal['limits']
   mode?: Principal['mode']
   stoppedAt?: Principal['stoppedAt']
+  lastStop?: Principal['lastStop']
   /** It was made on a page of the server, where page code could have pressed the button; absent of one made before that was noted. */
   onPage?: boolean
   /** In ms since the epoch; `expiresAt` null never expires. */

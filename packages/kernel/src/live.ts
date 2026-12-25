@@ -40,6 +40,8 @@ export interface LiveCaller {
   accountName?: string
   /** Its token says it is stopped, since then. */
   stoppedAt?: number
+  /** Its token says it was last stopped then, let go on since or not. */
+  lastStop?: number
 }
 
 /** A run a stop called off, by its number in the queue (`RunQueue.latest`), as it goes on ending after the stop. */
@@ -203,9 +205,20 @@ export class Live {
 
   /** What aborts when a person stops `caller`; heard from before its call is recorded. */
   signal(caller: LiveCaller, session: Session): AbortSignal {
-    const { actor, stoppedAt } = caller
-    if (stoppedAt !== undefined && stoppedAt > (this.#lifted.get(actor) ?? 0)) this.heardStopped(caller, stoppedAt)
+    const { actor, stoppedAt, lastStop } = caller
+    if (stoppedAt === undefined) this.wasStopped(actor, lastStop)
+    else if (stoppedAt > (this.#lifted.get(actor) ?? 0)) this.heardStopped(caller, stoppedAt)
     return this.#workOf(caller, session).halt.signal
+  }
+
+  /**
+   * Agent `actor`, which may go on, was last stopped at `at`, as its token says, which may have been in another project or before a restart:
+   * what it had asked here by then is over.
+   */
+  wasStopped(actor: Actor, at = 0): void {
+    if (at <= (this.#lifted.get(actor) ?? 0)) return
+    this.#lifted.set(actor, at)
+    void this.#open()?.questions?.withdraw((q) => q.who === actor && q.at <= at)
   }
 
   /** Whether agent `actor` was stopped after `at`, let go on since or not. */

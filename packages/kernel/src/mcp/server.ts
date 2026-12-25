@@ -146,6 +146,7 @@ export function mcpHandler(options: McpOptions): Mcp {
         name: principal.name,
         account: accountOf(principal),
         ...(principal.stoppedAt === undefined ? {} : { stoppedAt: principal.stoppedAt }),
+        ...(principal.lastStop === undefined ? {} : { lastStop: principal.lastStop }),
         ...(principal.account === undefined ? {} : { accountName: namedAccount(principal).name }),
         signal: ctx.mcpReq.signal,
         progress: report,

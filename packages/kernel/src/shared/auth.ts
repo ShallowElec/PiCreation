@@ -50,6 +50,8 @@ export interface Principal {
   mode?: ModeSet
   /** For kind `agent` only: a person stopped it then, and has not let it go on. */
   stoppedAt?: number
+  /** For kind `agent` only: when a person last stopped it, let go on since or not; what it had asked by then is over. */
+  lastStop?: number
   /**
    * The folder a person on a server keeps their things in, the only one whose paths they may use (`jailed`); without
    * it, as for everyone on a single-user kernel, any path is theirs to use.

@@ -78,6 +78,18 @@ describe('agent tokens', () => {
     expect(loaded.get(info.id)?.mode).toEqual(given ?? undefined)
   })
 
+  it('keeps what a token went by before 限时, and when it was last stopped, past 继续 and a restart', async () => {
+    const { info } = await tokens.add('a', request(), false)
+    await tokens.setMode('a', info.id, { is: 'review' }, true)
+    await tokens.setMode('a', info.id, { is: 'bypass', until: 9 }, true)
+    await tokens.setStopped('a', info.id, 5)
+    await tokens.setStopped('a', info.id, null)
+    const loaded = new AgentTokens(join(dir, 'agent-tokens.json'), () => undefined)
+    await loaded.load()
+    expect(loaded.get(info.id)).toMatchObject({ mode: { is: 'bypass', until: 9, then: 'review' }, lastStop: 5 })
+    expect(loaded.get(info.id)?.stoppedAt).toBeUndefined()
+  })
+
   it('counts a token kept from before pages were noted as made on one when it lasts as those do', async () => {
     const { info } = await tokens.add('a', request(DAY), false)
     const file = join(dir, 'agent-tokens.json')

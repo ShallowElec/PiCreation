@@ -12,7 +12,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { TokenRequest } from '../shared/admin'
-import type { ModeSet } from '../shared/agentMode'
+import { inPlaceOf, type ModeSet } from '../shared/agentMode'
 import { ROLES, type Scope } from '../shared/auth'
 import { PAGE_TOKEN_DAYS, type AgentTokenInfo, type GatewayCall } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
@@ -125,14 +125,14 @@ export class AgentTokens {
   async setMode(account: string, id: string, mode: ModeSet | null, keep: boolean): Promise<{ name: string; mode: ModeSet | null }> {
     const token = this.#own(account, id)
     const allowed = mode && bounded(mode, token)
-    if (keep && allowed) await this.#change(token, { mode: allowed })
+    if (keep && allowed) await this.#change(token, { mode: inPlaceOf(allowed, token.mode) })
     return { name: token.name, mode: allowed }
   }
 
   /** Has token `id` of `account` stay stopped since `at`, until null lets it go on; answers its name. */
   async setStopped(account: string, id: string, at: number | null): Promise<string> {
     const token = this.#own(account, id)
-    await this.#change(token, { stoppedAt: at ?? undefined })
+    await this.#change(token, { stoppedAt: at ?? undefined, ...(at === null ? {} : { lastStop: at }) })
     return token.name
   }
 
@@ -143,11 +143,11 @@ export class AgentTokens {
   }
 
   /** Has `token` hold `change`, and as before again when that cannot be saved. */
-  async #change(token: AgentToken, change: { mode?: ModeSet; stoppedAt?: number | undefined }): Promise<void> {
-    const { mode, stoppedAt } = token
+  async #change(token: AgentToken, change: { mode?: ModeSet; stoppedAt?: number | undefined; lastStop?: number }): Promise<void> {
+    const { mode, stoppedAt, lastStop } = token
     Object.assign(token, change)
     await this.#save().catch((error: unknown) => {
-      Object.assign(token, { mode, stoppedAt })
+      Object.assign(token, { mode, stoppedAt, lastStop })
       throw error
     })
     this.#told(token.account)

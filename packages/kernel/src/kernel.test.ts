@@ -24,9 +24,10 @@ import { Project } from './project'
 import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
+import type { ActivityPage } from './shared/activity'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import type { Kept } from './shared/steps'
-import type { Principal } from './shared/auth'
+import type { Principal, Scope } from './shared/auth'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
@@ -122,6 +123,71 @@ it('has a question wait past a restart, but not of an agent whose token went mea
       await kept.rule({ who, agent: who, account: OWNER, joins: false, as: () => 'd', line: { ...line, call: who } })
     kernel = await createKernel(options)
     expect((await kernel.session()).questions.map((q) => q.agent)).toEqual([`external:${principal.id}`])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('has 停止 in one project end what the agent asked in another, though it goes on and the kernel starts anew', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' }
+  const page = {
+    principal: {
+      id: 'owner',
+      name: '我',
+      kind: 'owner' as const,
+      scopes: ['view', 'edit', 'own'] as Scope[],
+      createdAt: 0,
+      expiresAt: null,
+    },
+  }
+  let kernel = await createKernel(options)
+  try {
+    const made = async (name: string) => {
+      const token = { name, kind: 'agent', scopes: ['view'], ttlMs: null }
+      return `external:${((await kernel.admin('tokens.create', [token])) as { principal: Principal }).principal.id}`
+    }
+    const [stopped, other] = [await made('Codex'), await made('Claude')]
+    const { project } = await kernel.session()
+    await kernel.dispatch(
+      'execute',
+      [{ command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '片段', text: '森林' } } }],
+      page,
+    )
+    await kernel.newProject()
+    const line = { title: '删除图片', objects: [], gives: [], facts: [], irreversible: false, digest: 'd', cards: {}, terms: [], modes: [] }
+    const kept = await Questions.open(projectFile(options.dataDir, 'questions', project.dir), (message) => expect.fail(message))
+    for (const who of [stopped, other])
+      await kept.rule({ who, agent: who, account: OWNER, joins: false, as: () => 'd', line: { ...line, call: who } })
+    // It is at work in the project that is open now, where its card has 停止.
+    const mcp = { fetch: (request: Request, principal: never) => kernel.mcp(request, principal) } as never
+    await modern(mcp, { ...agent(['view']), id: stopped.slice('external:'.length) }, 'tools/call', { name: 'canvas_view', arguments: {} })
+    await kernel.dispatch('stopAgent', [stopped], page)
+    await kernel.dispatch('resumeAgent', [stopped], page)
+    await kernel.close()
+    kernel = await createKernel(options)
+    await kernel.openProject(project.dir)
+    expect((await kernel.session()).questions.map((q) => q.agent)).toEqual([other])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('holds a mode set among the preferences to all that setting one does, and one sent as it is to nothing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  const owner: Principal = { id: 'owner', name: '我', kind: 'owner', scopes: ['view', 'edit', 'own'], createdAt: 0, expiresAt: null }
+  const recorded = async () =>
+    ((await kernel.dispatch('ownActivity', [{}], { principal: owner })) as ActivityPage).entries.map((e) => e.title)
+  try {
+    await kernel.savePreferences((await kernel.session()).preferences)
+    expect(await recorded()).toEqual([])
+    await kernel.savePreferences({ agentMode: { is: 'review' } })
+    await kernel.savePreferences({ agentMode: { is: 'bypass', until: 9 } })
+    expect((await kernel.session()).preferences.agentMode).toEqual({ is: 'bypass', until: 9, then: 'review' })
+    expect(await recorded()).toEqual(['切换「内置 Agent」的模式'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
