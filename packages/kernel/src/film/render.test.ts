@@ -690,8 +690,11 @@ describe('real FFmpeg export', () => {
     ['webm', 'none'],
     ['mp4', 'burn'],
   ] as const)('decodes the exported %s with the %s subtitle option', async (format, captions) => {
+    const timeline = cut(a, b, voice)
+    // Not every computer has a font for the Chinese, without which it is not burnt in.
+    if (captions === 'burn') timeline.captions[0]!.text = 'Letters by tide\nHis recordings'
     const exported = await renderCut({
-      cut: cut(a, b, voice),
+      cut: timeline,
       runtime: runtime(),
       resolve: (asset) => paths.get(asset),
       dir: join(directory, captions),
