@@ -27,6 +27,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
+import { hearKernel } from '@picreation/kernel/faults'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
 import { ADMIN_CALLS, type Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
@@ -305,7 +306,7 @@ async function startKernel(token: string, asked: number, over?: number): Promise
   })
   kernel = child
   return new Promise((resolve, reject) => {
-    child.on('message', (report: KernelReport) => {
+    const hear = (report: KernelReport) => {
       if (report.type === 'ready') {
         listened.add(child)
         resolve(report.port)
@@ -314,7 +315,9 @@ async function startKernel(token: string, asked: number, over?: number): Promise
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
-    })
+    }
+    const exited = (status: string) => `后台服务已退出（${status}）`
+    hearKernel(child, hear, (status) => reject(new Error(exited(status))))
     child.on('error', (error: NodeJS.ErrnoException) => {
       console.error('[kernel]', error)
       // One that never began gives no `exit`; one that a message did not reach is followed by it.
@@ -324,8 +327,7 @@ async function startKernel(token: string, asked: number, over?: number): Promise
     })
     child.once('exit', (code, signal) => {
       if (kernel === child) kernel = null
-      const problem = `后台服务已退出（${code ?? signal}）`
-      reject(new Error(problem))
+      const problem = exited(String(code ?? signal))
       if (listened.has(child) && !quitting && child !== stopping)
         localKernel.ended(problem).catch((error: unknown) => console.error('[kernel] could not start the kernel again:', error))
     })

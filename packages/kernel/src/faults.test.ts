@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process'
+import { ChildProcess, spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { catchFaults, type FaultSink } from './faults'
+import { catchFaults, hearKernel, type FaultSink } from './faults'
 
 /** What `catchFaults` has the process do for each kind of fault, called here as Node would: Vitest hears the real ones. */
 let caught: Record<string, (error: unknown) => void>
@@ -17,6 +17,24 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+it.each([
+  { order: ['exit', 'failed', 'disconnect'], result: ['项目被占用'] },
+  { order: ['exit', 'ready', 'disconnect'], result: ['SIGKILL'] },
+  { order: ['ready', 'disconnect', 'exit'], result: ['ready'] },
+  { order: ['disconnect', 'exit'], result: ['SIGKILL'] },
+  { order: ['proxy', 'exit', 'disconnect'], result: ['proxy', 'SIGKILL'] },
+])('reports the startup failure or a live port when the shell hears $order', ({ order, result }) => {
+  const child = new ChildProcess()
+  const hear = (report: { type: string; message?: string }) => said.push(report.message ?? report.type)
+  hearKernel(child, hear, (status) => said.push(status))
+  for (const event of order) {
+    if (event === 'exit') child.emit('exit', null, 'SIGKILL')
+    else if (event === 'disconnect') child.emit('disconnect')
+    else child.emit('message', event === 'failed' ? { type: event, message: '项目被占用' } : { type: event })
+  }
+  expect(said).toEqual(result)
 })
 
 function start(sink: Partial<FaultSink> = {}, exit = vi.fn()) {

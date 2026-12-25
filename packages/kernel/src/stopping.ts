@@ -16,7 +16,7 @@ const LOG_MS = 1_000
  * that waits for the main thread itself (nodejs/node#64274). A parent wants the exit, not its code, so there the process
  * kills itself, after the listeners that kill the programs still running.
  */
-export function exitNow(code: number): void {
+export function exitNow(code: number): never {
   if (process.send) process.once('exit', () => process.kill(process.pid, 'SIGKILL'))
   process.exit(code)
 }

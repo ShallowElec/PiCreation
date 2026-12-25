@@ -1,10 +1,11 @@
-import { fork } from 'node:child_process'
+import { execFile, execFileSync, fork } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { expect, expectTypeOf, it, onTestFinished } from 'vitest'
 import type { KernelReport, ShellMessage } from './cli'
 
@@ -62,6 +63,24 @@ it.each([...Object.values(REPORTS), ...Object.values(ANSWERS).flat()])('a $type 
   expect(JSON.parse(JSON.stringify(message))).toEqual(message)
 })
 
+const cli = fileURLToPath(new URL('../test/cli.mjs', import.meta.url))
+
+async function startup() {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-start-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  await writeFile(join(dir, 'notes.txt'), '')
+  const args = ['--projects', join(dir, 'projects'), '--plugin-catalog', '/nowhere/catalog.json', '--fake-backend']
+  return { dir, args }
+}
+
+it('exits with code 1 when it cannot start from a terminal', { timeout: 30_000 }, async () => {
+  const { dir, args } = await startup()
+  await expect(promisify(execFile)(process.execPath, [cli, '--data', join(dir, 'notes.txt', 'kernel'), ...args])).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining('ENOTDIR'),
+  })
+})
+
 it.each([
   ['its data folder is inside a file', 0, 'notes.txt', '需要文件夹，不是文件', /^ENOTDIR: .*notes\.txt/],
   ['its port is taken', 1, 'data', '端口已被其他程序占用', /^listen EADDRINUSE/],
@@ -70,22 +89,28 @@ it.each([
   { timeout: 30_000 },
   async (_, ...given) => {
     const [taken, data, message, detail] = given
-    const dir = await mkdtemp(join(tmpdir(), 'picreation-start-'))
+    const { dir, args } = await startup()
+    const execArgv: string[] = []
+    if (process.platform !== 'win32') {
+      // One thread waiting for a file must not keep the failed kernel alive after it tells the shell.
+      const pipe = join(dir, 'pipe')
+      execFileSync('mkfifo', [pipe])
+      const preload = `import { open } from 'node:fs/promises'; void open(${JSON.stringify(pipe)})`
+      execArgv.push('--import', `data:text/javascript,${encodeURIComponent(preload)}`)
+    }
     const other = createServer().listen(0, '127.0.0.1')
     await once(other, 'listening')
-    await writeFile(join(dir, 'notes.txt'), '')
-    const args = ['--port', String(taken && (other.address() as AddressInfo).port), '--data', join(dir, data, 'kernel')]
-    const kernel = fork(
-      fileURLToPath(new URL('../test/cli.mjs', import.meta.url)),
-      [...args, '--projects', join(dir, 'projects'), '--plugin-catalog', '/nowhere/catalog.json'],
-      { silent: true, env: { ...process.env, PICREATION_TOKEN: 'token' } },
-    )
+    const port = String(taken && (other.address() as AddressInfo).port)
+    const kernel = fork(cli, ['--port', port, '--data', join(dir, data, 'kernel'), ...args], {
+      execArgv,
+      silent: true,
+      env: { ...process.env, PICREATION_TOKEN: 'token' },
+    })
     const exited = once(kernel, 'close')
     onTestFinished(async () => {
       kernel.kill('SIGKILL')
       await exited
       other.close()
-      await rm(dir, { recursive: true, force: true })
     })
     const reports: KernelReport[] = []
     kernel.on('message', (report: KernelReport) => reports.push(report))
@@ -93,7 +118,7 @@ it.each([
     kernel.stderr!.on('data', (text: Buffer) => (said += String(text)))
     // Not before all it said was read, which its exit can come ahead of.
     await once(kernel, 'disconnect')
-    expect(await exited, `it said: ${said}`).toEqual([1, null])
+    expect(await exited, `it said: ${said}`).toEqual(process.platform === 'win32' ? [1, null] : [null, 'SIGKILL'])
     expect(reports.filter((r) => r.type === 'failed' || r.type === 'ready')).toEqual([
       { type: 'failed', message, detail: expect.stringMatching(detail) },
     ])

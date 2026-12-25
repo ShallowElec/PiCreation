@@ -62,7 +62,7 @@ import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
 import { messageOf, worded } from './shared/reason'
-import { outliveReaders, stopAndExit } from './stopping'
+import { exitNow, outliveReaders, stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
@@ -363,7 +363,7 @@ try {
     console.error(messageOf(error))
     await report({ type: 'failed', ...why })
   }
-  process.exit(1)
+  exitNow(1)
 }
 
 let kernel: Kernel
@@ -464,7 +464,7 @@ try {
   console.error('[kernel] could not start:', error)
   const remedy = error instanceof ProjectInUse ? error.remedy : undefined
   await report({ type: 'failed', ...worded(error), ...(remedy ? { remedy } : {}) })
-  process.exit(1)
+  exitNow(1)
 }
 
 // A shell keeps the token to itself, and a worker's client reads it from worker.json; their logs need not have it.

@@ -3,8 +3,34 @@
  * so it is told and the process goes on, where Node would end it. After an exception nobody caught nobody knows how things
  * stand: it is told, what is being saved gets a moment, and the process ends.
  */
+import type { ChildProcess } from 'node:child_process'
 import { inspect } from 'node:util'
 import { exitNow } from './stopping.ts'
+
+/** Hears the kernel's reports, telling `unreported` how it ended if it never said how its start went. */
+export function hearKernel<Report extends { type: string }>(
+  child: ChildProcess,
+  receive: (report: Report) => void,
+  unreported: (status: string) => void,
+): void {
+  // Exit can overtake a last message. Its failure is still useful; a port of a kernel already gone is not.
+  let status: string | undefined
+  let disconnected = false
+  let reported = false
+  child.on('message', (report: Report) => {
+    if (report.type === 'ready' && status !== undefined) return
+    if (report.type === 'ready' || report.type === 'failed') reported = true
+    receive(report)
+  })
+  child.once('exit', (code, signal) => {
+    status = String(code ?? signal)
+    if (disconnected && !reported) unreported(status)
+  })
+  child.once('disconnect', () => {
+    disconnected = true
+    if (status !== undefined && !reported) unreported(status)
+  })
+}
 
 const MINUTE_MS = 60_000
 /** How long the process stays after an exception nobody caught, for what it is saving. */
