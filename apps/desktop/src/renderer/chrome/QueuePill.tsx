@@ -7,7 +7,7 @@ import { SETTLED, type OpenRequest, type RunState } from '@picreation/kernel/sha
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { followCut } from '@picreation/kernel/shared/followCut'
-import { money, readImage } from '@picreation/kernel/shared/image'
+import { emptyWords, money, readImage } from '@picreation/kernel/shared/image'
 import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
@@ -117,6 +117,7 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
   const doc = useStore(store, (s) => s.doc)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const spent = useProjectSpent(store)
+  const unsure = requests.some((r) => !SETTLED.has(r.status) && !r.unfetched && r.empty !== 'charged')
   const backend = useStore(store, (s) => s.backend)
   const going = list.filter((r) => r.state !== 'failed')
   const server = useStore(store, (s) => s.server)
@@ -182,7 +183,7 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
             {comingText(list, doc.nodes, backend)}
           </Stat>
           <Stat label="本项目已花费" mono>
-            {spent.length > 0 ? spent.map(money).join(' + ') : '未花费'}
+            {spent.length > 0 ? spent.map(money).join(' + ') : unsure ? '待确认' : '未花费'}
           </Stat>
         </p>
       )}
@@ -194,10 +195,11 @@ const requestTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'n
 
 /** What is known of `request`: its state, and what that means for its money; `picture` is the name of its card, if there. */
 function requestText(
-  { status, platform, title, unfetched, missing }: OpenRequest,
+  { status, platform, title, unfetched, missing, empty, cost }: OpenRequest,
   picture: string | undefined,
 ): { state: string; tone: Tone; text: string } {
   const at = platform ? `「${platform}」` : '平台'
+  if (empty) return { state: '没有结果', tone: 'warn', text: emptyWords(platform, empty === 'charged', cost) }
   if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
   switch (status) {
     case 'unknown':
@@ -264,7 +266,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
         {r.platform && <Chip tip={`平台：${r.platform}`}>{r.platform}</Chip>}
         {r.by !== undefined && <Chip tip={`${r.by} 已不在这个项目中`}>由 {r.by} 提交</Chip>}
         <Chip tip={`时间：${requestTime.format(r.at)}`}>{requestTime.format(r.at)}</Chip>
-        {open && !r.unfetched && <Chip tone="warn">{r.cost ? `约 ${money(r.cost)}` : '价格未知'}</Chip>}
+        {open && !r.unfetched && r.empty !== 'charged' && <Chip tone="warn">{r.cost ? `约 ${money(r.cost)}` : '价格未知'}</Chip>}
       </span>
       {mayRun && (
         <span className="run-actions">

@@ -122,6 +122,9 @@ export type HostMessage =
       fixes?: unknown[]
       said?: string
       noted?: true
+      /** See provider-kit's `Outcome`, which its errors carry. */
+      cost?: unknown
+      empty?: unknown
     }
   /**
    * Calls `method` of the kernel's facade; answered by a `reply` with the same `request`. Without a `request` it is a

@@ -33,7 +33,7 @@ const platform = {
   orders: 0,
   cancels: 0,
   /** Where every job stands. */
-  says: 'running' as 'running' | 'completed' | 'garbled',
+  says: 'running' as 'running' | 'completed' | 'cancelled' | 'garbled',
   /** How often it was asked where a job stands. */
   looks: 0,
   /** Hears of each look at a job, before it is answered. */
@@ -54,6 +54,10 @@ const platform = {
   made: 200,
   /** The status it answers with at the address of what a job made; 0 while its answer holds the file itself. */
   file: 0,
+  /** What its answer that a job is done, or that it failed, says was charged. */
+  charged: undefined as number | undefined,
+  /** Its answers hold no picture. */
+  empty: false,
   /** It says the number of the job it took. */
   numbers: true,
   /** It knows the jobs it took. */
@@ -87,13 +91,14 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 'm', name: 'M', tiers: ['standard'], price: [{ amount: 0.04, per: 'megapixel' }], uses: { 'instruct-edit': make('picture') } },
     { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once'), 'instruct-edit': make('once') } },
   ],
-  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data', url: 'url' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
+  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data', url: 'url' }, cost: [{ path: 'response.charged', rate: 1 }] }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
     job: { id: 'id' },
     poll: { call: { url: 'jobs/{{job.id}}' }, max: 10, status: 'status', done: ['completed'], failed: ['cancelled'] },
     result: { url: 'made/' + kind },
     cancel: { method: 'PUT', url: 'jobs/{{job.id}}/cancel' },
     outputs: { list: 'outputs[]', base64: 'data', url: 'url' },
+    cost: [{ path: 'response.charged', rate: 1 }],
   }])) },
 }, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer?.status === 'garbled' ? JSON.parse('<html>') : answer })))
 `
@@ -129,7 +134,10 @@ beforeEach(async () => {
     const differing = () => encodePng(new Uint8Array(side * side * 4).fill(200 - ++pictures), side, side)
     const bytes = (video: boolean) => Buffer.from(video ? mp4() : platform.differs ? differing() : png(side, side))
     const made = (video = false) => ({
-      outputs: [platform.file ? { url: `http://${req.headers.host}/file/${id}` } : { data: bytes(video).toString('base64') }],
+      ...(platform.charged === undefined ? {} : { charged: platform.charged }),
+      outputs: platform.empty
+        ? []
+        : [platform.file ? { url: `http://${req.headers.host}/file/${id}` } : { data: bytes(video).toString('base64') }],
     })
     if (req.method === 'POST') platform.orders++
     const order = platform.orders
@@ -158,7 +166,10 @@ beforeEach(async () => {
       platform.looked()
       const crashes = platform.crashes > 0
       if (crashes) platform.crashes--
-      answer({ status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : id === `j${platform.stuck}` ? 'running' : platform.says })
+      answer({
+        ...(platform.charged === undefined ? {} : { charged: platform.charged }),
+        status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : id === `j${platform.stuck}` ? 'running' : platform.says,
+      })
     }
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -494,6 +505,143 @@ it.each(things)(
   },
   60_000,
 )
+
+describe('a platform that is done and gives nothing', () => {
+  const seen = async () => {
+    const { runs, spent, openRequests } = await kernel.session()
+    return { said: runs.find((r) => r.state === 'failed')?.message, spent, open: openRequests }
+  }
+  /** What the ledger of the open project has of the requests, on disk. */
+  const booked = async () =>
+    (await readFile(join((await kernel.session()).project.dir, 'agent', 'ledger.jsonl'), 'utf8').catch(() => ''))
+      .split('\n')
+      .flatMap((line) => (line ? (JSON.parse(line) as { cost: { amount: number }[] }).cost.map((c) => c.amount) : []))
+  const CHARGED = '「云平台」已计费 US$0.20，但没有给出结果'
+  const UNSURE = '「云平台」没有给出结果，可能已经计费'
+
+  it.each(things)(
+    'has a %s it charged for booked once at its price, over a restart too, and looks at the job again without another order',
+    async (thing) => {
+      Object.assign(platform, { empty: true, charged: 0.2 })
+      const id = await ordered(thing)
+      platform.says = 'completed'
+      const { id: request, empty } = await lost(id)
+      expect({ empty, ...(await seen()) }).toMatchObject({ empty: 'charged', said: CHARGED, spent: [usd(0.2)] })
+      await kernel.close()
+      await start()
+      await ready()
+      await kernel.reconnect(request)
+      await soon(async () => expect((await failure())?.message).toBe(CHARGED))
+      expect((await open())[0]).toMatchObject({ id: request, status: 'lost', empty: 'charged', cost: usd(0.2) })
+      platform.empty = false
+      await kernel.reconnect(request)
+      await soon(async () => expect(await seen()).toEqual({ said: undefined, spent: [usd(0.2)], open: [] }))
+      await soon(async () => expect({ booked: await booked(), orders: platform.orders }).toEqual({ booked: [0.2], orders: 1 }))
+    },
+    60_000,
+  )
+
+  it('has what it says later that it charged above that put down as a line of its own, once', async () => {
+    Object.assign(platform, { empty: true, charged: 0.2 })
+    const id = await ordered('picture')
+    platform.says = 'completed'
+    const { id: request } = await lost(id)
+    platform.charged = 0.35
+    await kernel.reconnect(request)
+    await soon(async () => expect((await seen()).said).toBe('「云平台」已计费 US$0.35，但没有给出结果'))
+    await kernel.close()
+    await start()
+    await ready()
+    platform.empty = false
+    await kernel.reconnect(request)
+    await soon(async () => expect(await seen()).toEqual({ said: undefined, spent: [usd(0.35)], open: [] }))
+    await soon(async () => expect(await booked()).toEqual([0.2, 0.15]))
+  }, 60_000)
+
+  it('has the rest put down as a picture comes that costs more than was said before', async () => {
+    Object.assign(platform, { empty: true, charged: 0.2 })
+    const id = await ordered('picture')
+    platform.says = 'completed'
+    const { id: request } = await lost(id)
+    Object.assign(platform, { empty: false, charged: 0.35 })
+    await kernel.reconnect(request)
+    await soon(async () => expect(await seen()).toEqual({ said: undefined, spent: [usd(0.35)], open: [] }))
+    await soon(async () => expect(await booked()).toEqual([0.2, 0.15]))
+  }, 60_000)
+
+  it('says nothing of money for a free model, and lets go of its request', async () => {
+    await kernel.close()
+    await writePlugin(0)
+    await start()
+    platform.empty = true
+    await ordered('picture')
+    platform.says = 'completed'
+    await soon(async () => expect(await seen()).toEqual({ said: '平台没有返回结果', spent: [], open: [] }))
+  }, 60_000)
+
+  it('has what it was doing as the app closed booked once, at the next start', async () => {
+    Object.assign(platform, { empty: true, charged: 0.2 })
+    const id = await ordered('picture')
+    await orderKept()
+    await kernel.close()
+    platform.says = 'completed'
+    await start()
+    expect(await lost(id)).toMatchObject({ empty: 'charged' })
+    await soon(async () => expect({ booked: await booked(), orders: platform.orders }).toEqual({ booked: [0.2], orders: 1 }))
+  }, 60_000)
+
+  it.each(things)(
+    'leaves a %s it names no charge for open as one that may be charged for',
+    async (thing) => {
+      platform.empty = true
+      const id = await ordered(thing)
+      platform.says = 'completed'
+      expect(await lost(id)).toMatchObject({ empty: 'unsure', cost: usd(0.6) })
+      expect(await seen()).toMatchObject({ said: UNSURE, spent: [] })
+    },
+    60_000,
+  )
+
+  it.each<[string, number | undefined, object, number[]]>([
+    ['charged for', 0.2, { said: CHARGED, open: [] }, [0.2]],
+    ['naming no charge', undefined, { said: UNSURE, open: [{ status: 'unknown', empty: 'unsure' }] }, []],
+    ['charged nothing for', 0, { said: '平台没有返回结果', open: [] }, []],
+  ])(
+    'tells of a request %s, which it answers with no job to look at',
+    async (_, charged, told, cost) => {
+      Object.assign(platform, { empty: true, charged })
+      await make(await add('picture', 1, 'Q'))
+      await soon(async () => expect(await seen()).toMatchObject(told))
+      await soon(async () => expect(await booked()).toEqual(cost))
+    },
+    60_000,
+  )
+
+  it.each<[string, number | undefined, string, number[]]>([
+    ['charges for', 0.2, `${CHARGED}。平台任务失败：cancelled`, [0.2]],
+    ['names no charge for', undefined, '平台任务失败：cancelled', []],
+    ['charges nothing for', 0, '平台任务失败：cancelled', []],
+  ])(
+    'and fails a job it %s leaves none open',
+    async (_, charged, said, cost) => {
+      platform.charged = charged
+      await ordered('picture')
+      platform.says = 'cancelled'
+      await soon(async () => expect(await seen()).toMatchObject({ said, open: [] }))
+      await soon(async () => expect(await booked()).toEqual(cost))
+    },
+    60_000,
+  )
+
+  it('is told of on the list, with what it charged, when the person had called the job off', async () => {
+    platform.charged = 0.2
+    const id = await ordered('picture')
+    await kernel.cancel(id)
+    await soon(async () =>
+      expect(await seen()).toMatchObject({ spent: [usd(0.2)], open: [{ status: 'expired', empty: 'charged', cost: usd(0.2) }] }),
+    )
+  }, 60_000)
+})
 
 it.each(things)(
   'a %s whose job its platform does not know any more stays listed as one that may be charged for, and arrives if it does again',

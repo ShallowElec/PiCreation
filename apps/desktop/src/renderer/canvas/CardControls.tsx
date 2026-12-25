@@ -127,6 +127,7 @@ import {
   usualSeconds,
   WaitAgain,
   waiting,
+  isDone,
   waitLabel,
   waitTip,
   type Estimated,
@@ -2048,7 +2049,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   const lost = runs.flatMap((id) => lostJob({ openRequests: requests }, id) ?? [])
   const waits = runs.length > 0 && lost.length === runs.length
   const waited = {
-    ...(lost.every((r) => r.unfetched) && { unfetched: true as const }),
+    ...(lost.every(isDone) && { unfetched: true as const }),
     ...(lost.some((r) => r.outdated) && { outdated: true as const }),
   }
   const verb = waits ? waitLabel(waited) : again ? '全部重新生成' : undefined

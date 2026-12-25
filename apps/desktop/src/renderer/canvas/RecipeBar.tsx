@@ -1185,10 +1185,12 @@ const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run
 export const againWords = (run: Extract<RunState, { state: 'failed' }>, sum?: StepsSum, word = againLabel(run)): string =>
   run.retry ? offerWords(run.retry) : [word, sum && amounts(sum.costs, sum.unpriced)].filter(Boolean).join(' · ')
 
-/** The word for having `lost`, a job its platform still has: waited for again, or fetched once it is done and paid for. */
-export const waitLabel = (lost: Pick<OpenRequest, 'unfetched'>): string => (lost.unfetched ? '取回结果' : '重新连接')
-export const waitTip = (lost: Pick<OpenRequest, 'unfetched' | 'outdated'>): string =>
-  `${lost.unfetched ? FETCHES_AGAIN : WAITS_AGAIN}${lost.outdated ? '，结果按提交时的提示词生成' : ''}`
+/** Whether `lost`, a job its platform still has, is done there: it is fetched then, and else waited for again. */
+export const isDone = (lost: Pick<OpenRequest, 'unfetched' | 'empty'>): boolean => !!lost.unfetched || !!lost.empty
+/** The word for having it. */
+export const waitLabel = (lost: Pick<OpenRequest, 'unfetched' | 'empty'>): string => (isDone(lost) ? '取回结果' : '重新连接')
+export const waitTip = (lost: Pick<OpenRequest, 'unfetched' | 'empty' | 'outdated'>): string =>
+  `${isDone(lost) ? FETCHES_AGAIN : WAITS_AGAIN}${lost.outdated ? '，结果按提交时的提示词生成' : ''}`
 /** Why neither can be done while its platform's plugin is off. */
 export const awayTip = ({ platform }: OpenRequest): string => `「${platform ?? '平台'}」插件没有在运行`
 
