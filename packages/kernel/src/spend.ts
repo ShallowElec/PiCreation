@@ -74,10 +74,10 @@ export interface Consent {
   /** Whether what it does at `platform` was agreed to in this task, for one that costs nothing there. */
   sends(platform: string): boolean
   /**
-   * Gets the yes, and what the actor may spend from then on when that gives it more; rejects while there is none. The
-   * spend holds nothing meanwhile. Left out, the person is asked as about any other, and it is held.
+   * Gets the yes, and what the actor may spend from then on when that gives it more; rejects without one, at once or
+   * once the person has answered, while which the spend holds its cost.
    */
-  ask?(need: Need): Promise<Allowance | undefined>
+  ask(need: Need): Promise<Allowance | undefined>
 }
 
 /** Who spends, and how to ask them. */
@@ -505,7 +505,7 @@ export class SpendGate {
     await this.#priceable(session, request, waits)
     let need: Need | null = null
     // Every spend needs one in 全部审核.
-    const consent: Consent = { mode: 'review', sends: () => false, ask: async (n) => void (need = n) }
+    const consent: Consent = { mode: 'review', sends: () => allowance !== undefined, ask: async (n) => void (need = n) }
     const weighed = await this.#inTurn(() => this.#weigh(session, { ...request, consent }, allowance, waits))
     if (weighed.each.size) await weighed.ask?.()
     return need
@@ -749,7 +749,7 @@ export class SpendGate {
     // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh; an
     // agent in 全部审核 needs a yes to it all the same.
     const review = consent?.mode === 'review'
-    if (request.kind === 'steps' && request.free && !(review && !consent.ask)) {
+    if (request.kind === 'steps' && request.free) {
       const none = notWeighed(request.nodes)
       const ask = review ? consent.ask : undefined
       if (!ask) return { ask: null, adds: [], ...none }
@@ -779,7 +779,7 @@ export class SpendGate {
     const must = always || consent?.mode === 'review'
     const needs = (facts: string[], also: boolean, over: boolean) => async (): Promise<Allowance | undefined> => {
       const sent = platforms.length ? [`图片和提示词会发送到 ${platforms.join('、')}`] : []
-      return consent?.ask?.({
+      return consent?.ask({
         title: verbOf(request),
         facts: [...facts.filter(Boolean), ...sent],
         price: { cost: adds, unpriced: unweighed, hourly },
@@ -790,8 +790,7 @@ export class SpendGate {
     }
     const holding = { actor: request.actor, account, unpriced }
     // A free run needs no grant either: weighed again once added, its pictures are still free.
-    if (free && must && consent?.ask)
-      return { ask: needs([], false, false), hold: { ...holding, cost: [] }, each, more: NOTHING, jobs, waiting }
+    if (free && must) return { ask: needs([], false, false), hold: { ...holding, cost: [] }, each, more: NOTHING, jobs, waiting }
     if (free && !must) return { ask: null, adds, each, more: NOTHING, jobs, waiting }
     const grant =
       request.kind !== 'spend' && request.grant !== undefined
@@ -930,7 +929,7 @@ export class SpendGate {
       return undefined
     }
     return {
-      ask: consent?.ask ? needs([ask.message ?? ''], !may || others.length > 0, !!past || !!doubt) : inAsk,
+      ask: consent ? needs([ask.message ?? ''], !may || others.length > 0, !!past || !!doubt) : inAsk,
       hold,
       each,
       more,

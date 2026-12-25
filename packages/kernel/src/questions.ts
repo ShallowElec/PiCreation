@@ -41,6 +41,8 @@ const lineSchema = questionLineSchema.extend({
   planned: z.enum(['loose', 'asIs']).optional(),
   /** Its price is what the agent expects, as nothing can say it yet; nor where it goes. */
   guessed: z.literal(true).optional(),
+  /** What a no to it covers for its task, whatever else of a call differs (`ToolDef.about`). */
+  about: z.string().optional(),
   /** The call that asked, by its entry in 活动. */
   call: z.string(),
   /** What each card it is about was, by id (`cardState`). */
@@ -59,6 +61,8 @@ const lineSchema = questionLineSchema.extend({
     .optional(),
   /** The platforms it goes to. */
   platforms: z.array(z.string()).optional(),
+  /** The call goes on once it is answered, so it is of no use when that is over. */
+  held: z.literal(true).optional(),
   /** What the agent does after a yes, in place of the same call again, where that would do over what the call had done. */
   again: z.string().optional(),
   answer: z.object({ yes: z.boolean(), at: z.number() }).optional(),
@@ -101,8 +105,6 @@ const fileSchema = z.object({ next: z.number(), questions: z.array(keptSchema), 
 export interface Wanted extends Pick<Question, 'who' | 'turn' | 'agent' | 'task' | 'account' | 'scope' | 'node'> {
   /** It may stand with others in one question. */
   joins: boolean
-  /** What its task has spent so far in `currency`. */
-  spent?: (currency: string) => number
   line: Omit<Line, 'id' | 'answer' | 'told' | 'used' | 'by' | 'ran' | 'planned' | 'guessed' | 'nth' | 'why'>
   /** Its digest with the cards of `made` named as a plan's lines name them. */
   as(made: Readonly<Record<string, string>>): string
@@ -138,7 +140,7 @@ export interface News {
 export interface Change {
   /** How calls that waited stand now, by their entries in 活动. */
   over: { call: string; how: 'yes' | 'no' | 'withdrawn' }[]
-  /** The question the person has just answered the last of. */
+  /** The question the person has just answered the last of, which no call that is held hears itself. */
   answered?: Question
 }
 
@@ -243,7 +245,11 @@ export class Questions {
     if (text === undefined) return new Questions(file, warn, none)
     try {
       const kept = fileSchema.parse(JSON.parse(text))
-      return new Questions(file, warn, { ...kept, questions: kept.questions.filter(wanted) })
+      const questions = kept.questions.flatMap((q) => {
+        const lines = q.lines.filter((line) => !line.held || line.answer)
+        return lines.length && wanted(q) ? [{ ...q, lines }] : []
+      })
+      return new Questions(file, warn, { ...kept, questions })
     } catch (error) {
       warn(`what agents asked in this project is damaged, ${file}: ${error instanceof Error ? error.message : String(error)}`)
       return new Questions(file, warn, none)
@@ -337,16 +343,15 @@ export class Questions {
       const yeses = had.filter((l) => usable(l.line, now))
       const nos = had.filter((l) => refuses(l.line, now))
       // It holds for the task it was said in, unless the person said yes to the same since.
-      const no = nos.findLast((l) => l.q.turn === wanted.turn && !yeses.some((y) => y.line.answer!.at > l.line.answer!.at))
+      const no = [...nos, ...this.#aboutSame(wanted)].findLast(
+        (l) => l.q.turn === wanted.turn && refuses(l.line, now) && !yeses.some((y) => y.line.answer!.at > l.line.answer!.at),
+      )
       if (no) {
         if (!no.line.told) await this.#save(this.#with(no.line, { told: true }))
         return { is: 'no', no: no.q.no }
       }
       const yes = yeses.find((l) => same(l, wanted))
       if (yes) {
-        // The cap was offered on top of what the task had spent; the one that uses it may be another, or have spent more.
-        const { cap } = yes.line
-        const raised = cap && { ...cap, amount: cap.amount + (wanted.spent?.(cap.currency) ?? 0) }
         const { turn } = wanted
         await this.#save(
           this.#with(yes.line, {
@@ -354,7 +359,6 @@ export class Questions {
             told: true,
             ran: line.call,
             ...(turn === undefined ? {} : { by: turn }),
-            ...(raised ? { cap: raised } : {}),
           }),
         )
         return { is: 'yes', no: yes.q.no, line: yes.line.id, waited: yes.line.answer!.at - yes.q.at }
@@ -378,7 +382,7 @@ export class Questions {
         ? rest.find((q) => q.open && q.who === who && q.turn === wanted.turn && q.scope === wanted.scope && waits(q))
         : undefined
       this.#holds(who, joined ? 0 : 1, 1)
-      const { joins, line: _line, spent: _spent, as: _as, planned: _planned, free: _free, ...asks } = wanted
+      const { joins, line: _line, as: _as, planned: _planned, free: _free, ...asks } = wanted
       const question: Question = joined
         ? { ...joined, lines: [...joined.lines, asked] }
         : {
@@ -407,9 +411,12 @@ export class Questions {
         (q) => q.plan && q.who === asks.who && digests(q) === digests({ lines }) && (waits(q) || q.lines.some((l) => usable(l, now))),
       )
       if (same) return { no: same.no, known: true }
-      const refused = lines.find(({ digest }) =>
+      const refused = lines.find(({ digest, about }) =>
         this.#questions.some(
-          (q) => q.who === asks.who && q.turn === asks.turn && q.lines.some((l) => l.digest === digest && refuses(l, now)),
+          (q) =>
+            q.who === asks.who &&
+            q.turn === asks.turn &&
+            q.lines.some((l) => (l.digest === digest || (about !== undefined && l.about === about)) && refuses(l, now)),
         ),
       )
       if (refused)
@@ -506,6 +513,14 @@ export class Questions {
     })
   }
 
+  /** The lines a no to which is one to `wanted` too, whatever call each is. */
+  #aboutSame({ who, line: { about } }: Wanted): Had[] {
+    if (about === undefined) return []
+    return this.#questions
+      .filter((q) => q.who === who)
+      .flatMap((q) => q.lines.flatMap((line) => (line.about === about ? [{ q, line }] : [])))
+  }
+
   /** The lines there are of the call `wanted` is. */
   #had(wanted: Wanted): Had[] {
     return this.#questions
@@ -533,8 +548,10 @@ export class Questions {
         this.#questions.map((q) => (q === question ? answered : q)),
         this.#next,
         {
-          over: question.lines.flatMap(({ id, call }) => (Object.hasOwn(reply, id) ? [{ call, how: reply[id] ? 'yes' : 'no' }] : [])),
-          ...(waits(answered) ? {} : { answered }),
+          over: question.lines.flatMap(({ id, call, held }) =>
+            Object.hasOwn(reply, id) && !held ? [{ call, how: reply[id] ? 'yes' : 'no' }] : [],
+          ),
+          ...(waits(answered) || question.lines.some(({ held }) => held) ? {} : { answered }),
         },
       )
     })
@@ -551,7 +568,9 @@ export class Questions {
       this.#questions = this.#questions
         .map((q) => ({ ...q, lines: q.lines.filter((line) => !gone.includes(line)) }))
         .filter((q) => q.lines.length)
-      this.#tell({ over: gone.flatMap(({ call, answer, used }) => (answer?.yes === false || used ? [] : [{ call, how: 'withdrawn' }])) })
+      this.#tell({
+        over: gone.flatMap(({ call, answer, used, held }) => (answer?.yes === false || used || held ? [] : [{ call, how: 'withdrawn' }])),
+      })
       await this.#write(this.#questions, this.#next).catch((error: unknown) =>
         this.#warn(`could not save that agents' questions were withdrawn, ${this.#file}: ${String(error)}`),
       )
@@ -571,7 +590,7 @@ export class Questions {
     })
   }
 
-  /** How question `no` of `who` stands once nothing of it waits, or `ms` have gone by or `signal` aborts. */
+  /** How question `no` of `who` stands once nothing of it waits, or `ms`, 24 days at most, have gone by or `signal` aborts. */
   async settled(who: string, no: number, ms: number, signal: AbortSignal): Promise<'waiting' | 'gone' | News[]> {
     const stands = () => {
       const question = this.#questions.find((q) => q.who === who && q.no === no)

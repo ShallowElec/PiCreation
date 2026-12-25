@@ -143,6 +143,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
       call: '',
       digest: digestOf(tool, withoutSecrets(marked(def), args)),
+      ...(def.about ? { about: `${tool}\n${def.about(args)}` } : {}),
       cards,
       planned: loose ? 'loose' : 'asIs',
       terms: [...new Set([...acts.flatMap((act) => [...act.risks, ...act.facts]), ...platforms, ...(past ? [PAST_BUDGET] : [])])],

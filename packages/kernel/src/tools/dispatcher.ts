@@ -438,6 +438,7 @@ export class Dispatcher {
         irreversible: asked.some((act) => act.irreversible),
         call: record.id,
         digest: digest(),
+        ...(def.about ? { about: `${name}\n${def.about(args)}` } : {}),
         cards,
         terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
         modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other, outside.length > 0).verdict !== 'do')),

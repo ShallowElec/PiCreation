@@ -10,7 +10,7 @@ import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { nameIn } from '../plain'
 import type { QuestionLine } from '../shared/question'
-import { askerOf, digestOf, renamed, taskOf, type Ruling, type Wanted } from '../questions'
+import { askerOf, digestOf, renamed, taskOf, type Questions, type Ruling, type Wanted } from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
@@ -19,6 +19,9 @@ import { cardsAsked, readFacts, ruledOut } from './questions'
 import type { Audience, CallerContext, ToolContext, ToolDef, ToolResult } from './registry'
 
 type Request = Parameters<ToolContext['spend']>[0]
+
+/** The longest a timer goes, after which a call that is held looks again. */
+const AGES_MS = 2 ** 31 - 1
 
 /** Among what a yes was told of (`terms`): that it goes past the budget. */
 export const PAST_BUDGET = '超出预算'
@@ -83,19 +86,20 @@ export class SpendConsent {
     const { turn } = taskOf(caller)
     const sent = turn === undefined ? [] : (session.questions?.given(askerOf(caller), turn).platforms ?? [])
     // Made again after a yes, the call would do over what it did before this spend, and pay again for one before it. A
-    // run can be started by itself then; anything else is held until the person answers, as a run is at a step.
-    const over = this.#spent || (request.kind === 'spend' && record.changes.length > 0)
+    // run can be started by itself then; anything else is held until the person answers, however long.
+    const held = this.#spent || (request.kind === 'spend' && record.changes.length > 0)
     this.#spent = true
-    this.over = over || record.changes.length > 0
+    this.over = held || record.changes.length > 0
     return {
       mode,
       asks: acts.some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0),
-      sends: (platform) => sent.includes(platform),
-      ...(over ? {} : { ask: (need) => this.#ask(request, need) }),
+      // Whoever let it spend by itself let it send, too.
+      sends: (platform) => this.#p.allowance !== undefined || sent.includes(platform),
+      ask: (need) => this.#ask(request, need, held),
     }
   }
 
-  async #ask(request: Request, need: Need): Promise<Allowance | undefined> {
+  async #ask(request: Request, need: Need, held: boolean): Promise<Allowance | undefined> {
     const { session, caller, record, def, told, gives, mode, acts, auto, audience, line, outside } = this.#p
     const { questions } = session
     if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
@@ -106,7 +110,8 @@ export class SpendConsent {
     if (line !== undefined && questions.covers(line, { price, platforms, terms })) return undefined
     const { signal: _signal, ...what } = request
     const run = what.kind === 'spend' ? undefined : { ...what, nodes: [...new Set(what.nodes)].toSorted() }
-    const cards = cardsAsked(session.bus.document, run?.nodes ?? (what.kind === 'spend' ? (what.targets ?? []) : []))
+    const about = run?.nodes ?? (what.kind === 'spend' ? (what.targets ?? []) : [])
+    const cards = cardsAsked(session.bus.document, about)
     const cost = sumCosts(need.price.cost)
     const cap = this.#offered(cost)
     const facts = [
@@ -114,7 +119,7 @@ export class SpendConsent {
         ...acts.flatMap((act) => act.facts),
         ...need.facts,
         ...readFacts(outside),
-        ...(cap ? [`同意后，这个任务最多可以再花 ${money(cap)}，不再逐次询问`] : []),
+        ...(cap ? [`这个任务里最多花 ${money(cap)}，不再问`] : []),
       ]),
     ]
     const again =
@@ -124,7 +129,7 @@ export class SpendConsent {
     const digest = (made: Readonly<Record<string, string>> = {}) =>
       run
         ? digestOf('run', { ...run, nodes: run.nodes.map((id) => made[id] ?? id) })
-        : digestOf(def.name, [renamed(told, made), need.title])
+        : digestOf(def.name, [renamed(told, made), need.title, ...(held ? [record.id] : [])])
     const wanted: Wanted = {
       who: askerOf(caller),
       ...(turn === undefined ? {} : { turn }),
@@ -135,13 +140,13 @@ export class SpendConsent {
       ...(Object.keys(cards)[0] === undefined ? {} : { node: Object.keys(cards)[0] }),
       // A run that costs nothing and stays here is asked about with the rest of the task.
       joins:
+        !held &&
         mode === 'review' &&
         !need.past &&
         !price.cost.length &&
         !price.unpriced.length &&
         !platforms.length &&
         !acts.some((act) => act.risks.length),
-      ...(turn === undefined ? {} : { spent: (currency: string) => amountIn(session.ledger.turn(turn).total, currency) }),
       as: digest,
       line: {
         title: run ? need.title : nameIn(need.title),
@@ -160,9 +165,12 @@ export class SpendConsent {
         ...(cost.length ? { cost } : {}),
         ...(cap ? { cap } : {}),
         ...(again ? { again } : {}),
+        ...(held ? { held } : {}),
       },
     }
-    const ruling = await questions.rule(wanted)
+    const ruling = held
+      ? await this.#held(questions, () => ({ ...wanted, line: { ...wanted.line, cards: cardsAsked(session.bus.document, about) } }))
+      : await questions.rule(wanted)
     caller.signal.throwIfAborted()
     if (ruling.is === 'free') return undefined
     if (ruling.is === 'yes') {
@@ -171,8 +179,29 @@ export class SpendConsent {
       return mode === 'auto' ? (this.#p.allowance ?? this.#ofTask()) : undefined
     }
     const unknown = [...new Set(need.price.unpriced.map(({ platform }) => platform))]
-    const about = [...cost.map(money), ...unknown.map((platform) => `a price nobody knows on ${platform}`)].join(' + ')
-    throw this.#waiting(ruling, about && ruling.is === 'wait' ? `${need.title}, about ${about}` : need.title, audience, again)
+    const dear = [...cost.map(money), ...unknown.map((platform) => `a price nobody knows on ${platform}`)].join(' + ')
+    throw this.#waiting(ruling, dear && ruling.is === 'wait' ? `${need.title}, about ${dear}` : need.title, audience, again)
+  }
+
+  /** Holds the call until the person answers, and takes the question back when the call ends first. */
+  async #held(questions: Questions, asks: () => Wanted): Promise<Ruling> {
+    const { caller, record } = this.#p
+    const { who, line } = asks()
+    let answered: (() => void) | undefined
+    try {
+      for (;;) {
+        const ruling = await questions.rule(asks())
+        if (ruling.is !== 'wait') return ruling
+        const id = questions.waiting(who).find(({ no }) => no === ruling.no)?.id
+        if (id !== undefined) answered ??= record.asked(id)
+        const stands = await questions.settled(who, ruling.no, AGES_MS, caller.signal)
+        caller.signal.throwIfAborted()
+        if (stands === 'gone') throw new KernelError('refused', '询问已取消')
+      }
+    } finally {
+      answered?.()
+      await questions.withdraw((_, { digest, answer }) => digest === line.digest && !answer)
+    }
   }
 
   #waiting(ruling: Extract<Ruling, { is: 'no' | 'wait' }>, title: string, audience: Audience, again: string | undefined): Waits {
@@ -181,14 +210,19 @@ export class SpendConsent {
     return new Waits(this.waits)
   }
 
-  /** What a yes lets the task spend from then on, where nothing says it yet: this and about as much more as a turn may. */
+  /**
+   * What a yes lets the task spend in all, where nothing says it yet: what it has spent, and then this and about as much
+   * more as a turn may.
+   */
   #offered(cost: Cost[]): Cost | undefined {
-    const { mode, allowance, caller, turnCap } = this.#p
+    const { mode, allowance, caller, turnCap, session } = this.#p
+    const { turn } = taskOf(caller)
     const [only, other] = cost
-    if (mode !== 'auto' || allowance || taskOf(caller).turn === undefined || !only || other) return undefined
+    if (mode !== 'auto' || allowance || turn === undefined || !only || other) return undefined
     const most = turnCap()
     const { currency } = only
-    return { currency, amount: Math.max(upToCent(only.amount * HEADROOM), most.currency === currency ? most.amount : 0) }
+    const more = Math.max(upToCent(only.amount * HEADROOM), most.currency === currency ? most.amount : 0)
+    return { currency, amount: upToCent(amountIn(session.ledger.turn(turn).total, currency) + more) }
   }
 }
 

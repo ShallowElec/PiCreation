@@ -688,15 +688,19 @@ describe('Dispatcher', () => {
     expect(waited).toMatchObject([{ agent: 'Agent', node: a, lines: [{ title: '删除图片', objects: ['灯塔'], irreversible: true }] }])
   })
 
-  it('refuses the next spend past the allowance of a call that has spent already, when no page is open to ask at', async () => {
-    const { call, ran, asked } = await setup('accept', 2, { open: false })
-    const result = await call('make_twice', { items: ['p1'] })
-    expect({ asked: asked.map(({ title }) => title), ran, text: result.text }).toEqual({
-      asked: ['Agent 想生成'],
-      ran: [],
-      text: expect.stringContaining('需要确认花费'),
-    })
-  })
+  it.each([
+    [true, { ran: ['make id1'], text: 'started' }],
+    [false, { ran: [], text: expect.stringContaining('The person said no to q1') }],
+  ])(
+    'holds a call that has spent already at its next spend, whether a page is open or not, until the person says %s',
+    async (yes, came) => {
+      const { call, ran, asked, waited } = await setup(yes ? 'accept' : 'decline', 2, { open: false })
+      const { text } = await call('make_twice', { items: ['p1'] })
+      expect({ ran, text }).toEqual(came)
+      expect([asked, waited.map((q) => q.lines.map((line) => line.title))]).toEqual([[], [['生成']]])
+      expect(session.activity!.list(9).entries.find((e) => e.tool === 'make_twice')).toMatchObject({ outcome: yes ? 'done' : 'declined' })
+    },
+  )
 
   it('holds a call at a spend of its own once it has changed a card, which it would change again if made again', async () => {
     const { call, registry, asked, waited, a } = await setup('accept', 2)
@@ -715,7 +719,7 @@ describe('Dispatcher', () => {
       },
     })
     expect(await call('dub', { item: 'p1' })).toEqual({ text: 'dubbed' })
-    expect([asked.map(({ title }) => title), waited]).toEqual([['Agent 想生成配音'], []])
+    expect([asked, waited.map((q) => q.lines.map((line) => line.title))]).toEqual([[], [['生成配音']]])
     expect(session.bus.document.nodes[a]?.position.x).toBe(90)
   })
 
@@ -726,16 +730,17 @@ describe('Dispatcher', () => {
     expect(session.activity!.list(20).entries.find((e) => e.tool === 'make')).toMatchObject({ within: 'allowance' })
   })
 
-  it('withdraws the question about a run past the allowance once its caller gives up, and starts nothing', async () => {
-    let reached!: () => void
-    const asking = new Promise<void>((resolve) => (reached = resolve))
-    const { call, ran, started, stop, asks } = await setup('accept', 2, { open: true, reached: () => reached() })
-    const result = call('make_twice', { items: ['p1'] })
-    await asking
+  it('takes back the question of a call that is held once its caller gives up, and starts nothing', async () => {
+    const { ran, started, dispatcher, stop, a } = await setup('accept', 2)
+    const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: stop.signal, progress: () => undefined }
+    const result = dispatcher.call('make_twice', { items: ['p1'] }, caller, { audience: 'builtin', tier: 'run' })
+    await vi.waitUntil(() => session.questions!.pending().length)
+    expect(session.questions!.pending()[0]?.node).toBe(a)
+    // Nothing of it is left to answer after a restart, as the call is over then.
+    expect((await questionsIn(dir)).pending()).toEqual([])
     stop.abort()
-    expect(asks.pending()).toEqual([])
     expect(await result).toMatchObject({ isError: true })
-    expect({ ran, started }).toEqual({ ran: [], started: [] })
+    expect({ ran, started, waits: session.questions!.pending() }).toEqual({ ran: [], started: [], waits: [] })
   })
 
   it('gives no grant to a call nobody approved', async () => {

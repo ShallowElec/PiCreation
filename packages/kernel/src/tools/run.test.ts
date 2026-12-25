@@ -346,7 +346,7 @@ describe('generate', () => {
     const first = await call('generate', { items: ['p1'] })
     expect(first.text).toMatch(/^Not done yet: it waits for the person to say yes \(q1: 生成, about ¥1\.00\)/)
     expect([queued(), first.isError]).toEqual([[], undefined])
-    const facts = ['预计花费 ¥1.00。', '同意后，这个任务最多可以再花 ¥1.20，不再逐次询问']
+    const facts = ['预计花费 ¥1.00。', '这个任务里最多花 ¥1.20，不再问']
     expect(await answer(true)).toMatchObject([
       { lines: [{ title: '生成', objects: ['灯塔'], irreversible: true, cost: [yuan(1)], facts }] },
     ])
@@ -436,6 +436,30 @@ describe('generate', () => {
     expect(session.questions!.pending()).toHaveLength(1)
   })
 
+  it('names as the most of a task what it has spent and what a yes adds, which is where it asks again', async () => {
+    const { call, answer, queued } = await setup(['cloud', 'cloud'])
+    const spent = (amount: number) =>
+      session.ledger.add({ at: 1, actor: 'agent:a', turn: 't1', kind: 'tool', title: '生成', cost: [yuan(amount)], estimated: false })
+    await spent(5)
+    await call('generate', { items: ['p1'] })
+    expect(await answer(true)).toMatchObject([
+      { lines: [{ cap: yuan(5.3), facts: expect.arrayContaining(['这个任务里最多花 ¥5.30，不再问']) }] },
+    ])
+    await call('generate', { items: ['p1'] })
+    await vi.waitUntil(() => !queued().length)
+    await spent(0.2)
+    await call('generate', { items: ['p2'] })
+    expect(session.questions!.pending()).toHaveLength(1)
+  })
+
+  it('asks nothing about a free run on a platform where the agent has an allowance, in a plan neither', async () => {
+    const { call, plan, queued } = await setup(['local'], { platform: 'fal', allowance: yuan(1) })
+    hold = new Promise(() => undefined)
+    expect((await plan([generate('p1')])).text).toContain('Nothing in this plan needs')
+    await call('generate', { items: ['p1'] })
+    expect([queued().length, session.questions!.pending()]).toEqual([1, []])
+  })
+
   it.each([
     ['cloud', { cost: [yuan(0.25)] }],
     ['local', {}],
@@ -469,7 +493,7 @@ describe('an agent that read words from outside', () => {
     expect(await make('p3')).toBe(1)
     const [asked] = await answer(true)
     expect(asked!.lines[0]!.facts).toEqual(
-      expect.arrayContaining(['Agent 读过外部内容：docs.example', expect.stringContaining('最多可以再花')]),
+      expect.arrayContaining(['Agent 读过外部内容：docs.example', expect.stringContaining('这个任务里最多花')]),
     )
     expect([await make('p3'), await make('p4')]).toEqual([0, 0])
   })

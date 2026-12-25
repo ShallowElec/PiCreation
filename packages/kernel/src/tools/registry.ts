@@ -129,6 +129,8 @@ interface ToolBase<A> {
    * or asked about first. Left out, it does all the tool is for (`does`), whatever its arguments.
    */
   acts?(args: A, ctx: ToolContext): Act[] | Promise<Act[]>
+  /** What a no to this call covers for the rest of its task, whatever else another call of the tool gives. */
+  about?(args: A): string
   /** The names of what its arguments name by an id, such as a model, for the question about the call. */
   words?(ctx: ToolContext): Words
   run(args: A, ctx: ToolContext): Promise<ToolResult>

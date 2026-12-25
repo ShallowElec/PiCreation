@@ -370,6 +370,8 @@ export function providerTools({ net, drafts }: ProviderToolsOptions) {
         { does: { title: '读取网页', undo: 'look', risks: sends ? ['send'] : [] }, known: sends ? [{ facts: [plain(href, SHOWN)] }] : [] },
       ]
     },
+    // The person refuses to have anything sent there, whichever page it is.
+    about: ({ url }: { url: string; page: number }) => new URL(url).host,
     audience: ['builtin'],
     input: z.object({
       url: asked('网址', z.url().describe('The address of the page')),

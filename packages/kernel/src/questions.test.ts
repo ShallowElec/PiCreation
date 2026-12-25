@@ -93,20 +93,17 @@ it.each<[string, Partial<Wanted['line']>, string[] | undefined, string[]]>([
 })
 
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
-it('lets a task spend up to the cap of the yes it used, on top of what it had spent, past a restart and for a day', async () => {
+it('lets a task spend up to the cap of the yes it used, past a restart and for a day', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   const priced = (turn: string) =>
-    wanted(
-      { price: { cost: [yuan(1)], unpriced: [], hourly: [] }, cap: yuan(1.2), platforms: ['fal'] },
-      { turn, spent: (currency) => (currency === 'CNY' ? 0.5 : 0) },
-    )
+    wanted({ price: { cost: [yuan(1)], unpriced: [], hourly: [] }, cap: yuan(1.2), platforms: ['fal'] }, { turn })
   const questions = await open()
   await questions.rule(priced('t1'))
   await answer(questions, true)
   // The conversation goes on in another turn once it is answered.
   await questions.rule(priced('t2'))
   const again = await open()
-  expect(again.given('external:codex', 't2')).toEqual({ cap: yuan(1.7), platforms: ['fal'] })
+  expect(again.given('external:codex', 't2')).toEqual({ cap: yuan(1.2), platforms: ['fal'] })
   const nothing = { platforms: [] }
   expect([again.given('external:codex', 't1'), again.given('external:other', 't2')]).toEqual([nothing, nothing])
   vi.setSystemTime(Date.now() + 24 * 60 * 60_000)
@@ -141,6 +138,17 @@ it('holds a no for the rest of its task, past a restart and in a plan too, and a
   await expect(again.propose(plan, [{ ...of('t1').line, nth: 1 }])).rejects.toThrow('said no to line 1')
   expect(again.pending()).toEqual([])
   expect(await again.rule(of('t2'))).toMatchObject({ is: 'wait', no: 2 })
+})
+
+it('holds a no for whatever else is about the same in its task, also in a plan, and for nothing after it', async () => {
+  const questions = await open()
+  const page = (digest: string, turn = 't1') => wanted({ digest, about: 'read_docs\nfal.example', cards: {} }, { turn })
+  await questions.rule(page('a'))
+  await answer(questions, false)
+  expect(await questions.rule(page('b'))).toEqual({ is: 'no', no: 1 })
+  const plan = { who: 'external:codex', turn: 't1', agent: 'Codex', account: 'ann', plan: { summary: '读文档', made: {} } }
+  await expect(questions.propose(plan, [{ ...page('c').line, nth: 1 }])).rejects.toThrow('said no to line 1')
+  expect(await questions.rule(page('b', 't2'))).toMatchObject({ is: 'wait', no: 2 })
 })
 
 it.each([
