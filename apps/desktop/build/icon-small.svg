@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- The app's icon where it is 48 pixels or smaller: her companion alone, as a face that small cannot be read. -->
+  <defs>
+    <clipPath id="body"><rect x="6" y="13" width="52" height="38" rx="10" /></clipPath>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#186c78" />
+  <rect x="6" y="13" width="52" height="38" rx="10" fill="#f9f2ef" />
+  <path d="M0 40C9 31 19 31 28 36C36 40 47 30 64 39V64H0Z" fill="#85ba74" clip-path="url(#body)" />
+  <circle cx="47" cy="23" r="6" fill="#ffcc3e" />
+  <circle cx="22" cy="27" r="2.6" fill="#293a5b" />
+  <circle cx="35" cy="27" r="2.6" fill="#293a5b" />
+  <rect x="6" y="13" width="52" height="38" rx="10" fill="none" stroke="#293a5b" stroke-width="3" />
+</svg>
