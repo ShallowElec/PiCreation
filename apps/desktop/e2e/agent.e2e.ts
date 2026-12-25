@@ -1,11 +1,52 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, openSample, stillCamera, test } from './app'
+import { answered, answerWith, launch, makePicture, openSample, stillCamera, test } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
 
 /** The agent's place in the bar once its turn is over, which opens what it came to. */
 const markOf = (window: Page, how = '完成') => window.getByRole('button', { name: `任务结果：Agent ${how}` })
+
+/** Starts the app with the agent's line open, and gives the ways to speak to it and to see what it asks. */
+async function beside() {
+  const app = await launch(undefined, FAKE_AGENT)
+  const window = await app.firstWindow()
+  await window.locator('.canvas').waitFor()
+  await window.keyboard.press('/')
+  const line = window.getByRole('textbox', { name: '让 Agent 做' })
+  const atWork = window.locator('.at-work')
+  const say = async (text: string) => {
+    await line.fill(text)
+    await line.press('Enter')
+  }
+  /** Has it make `calls`, one after another. */
+  const call = (...calls: [string, object][]) => say(`调用 ${JSON.stringify(calls)}`)
+  const modes = window.getByRole('radiogroup', { name: '「Agent」的模式' })
+  /** Opens its list as it works, does `set` with the control of its mode there, and stops it. */
+  const inList = async (set: () => Promise<void>) => {
+    await say('等到停止')
+    await atWork.getByRole('button', { name: 'Agent：Agent' }).click()
+    await set()
+    await window.keyboard.press('Escape')
+    await atWork.getByRole('button', { name: '停止「Agent」' }).click()
+    await expect(markOf(window, '已停止')).toBeVisible()
+  }
+  return {
+    app,
+    window,
+    call,
+    modes,
+    inList,
+    asks: atWork.getByRole('button', { name: 'Agent：等你回答' }),
+    sheet: window.getByRole('complementary', { name: 'Agent 的询问' }),
+  }
+}
+
+/** Adds a video, which costs ¥1.00 to make, and makes it. */
+const PAID: [string, object][] = [
+  ['create_pictures', { pictures: [{ prompt: '海浪', output: 'video' }] }],
+  ['generate', { items: ['p1'] }],
+]
 
 test('a prompt to the agent leaves a mark that opens what it came to, and undoing that takes back the picture it added', async () => {
   const app = await launch(undefined, FAKE_AGENT)
@@ -113,7 +154,7 @@ test('an agent at work is named at the top right, whichever line is open, and st
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     const atWork = window.locator('.at-work')
-    await expect(atWork).toHaveCount(0)
+    await expect(atWork.getByRole('button', { name: /^Agent：/ })).toHaveCount(0)
     await window.keyboard.press('/')
     const line = window.getByRole('textbox', { name: '让 Agent 做' })
     // The fake agent holds a turn asked this until it is stopped.
@@ -127,6 +168,76 @@ test('an agent at work is named at the top right, whichever line is open, and st
 
     await atWork.getByRole('button', { name: '停止「Agent」' }).click()
     await expect(markOf(window, '已停止')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('in 全部审核 the agent asks with a plan, and does the line the person leaves in and not the one struck off', async () => {
+  const { app, window, call, modes, inList, asks, sheet } = await beside()
+  try {
+    await inList(() => modes.getByRole('radio', { name: '全部审核' }).click())
+    const add = (prompt: string): [string, object] => ['create_pictures', { pictures: [{ prompt }] }]
+    const lines = [add('灯塔'), add('海鸥')].map(([tool, args]) => ({ tool, args }))
+    await call(['propose_plan', { summary: '先加两张图', lines }], add('灯塔'))
+
+    await asks.click()
+    await expect(sheet).toContainText('先加两张图')
+    await expect(window.locator('.node')).toHaveCount(0)
+    await sheet.getByRole('checkbox').nth(1).click()
+    await sheet.getByRole('button', { name: '允许添加图片' }).click()
+
+    await expect(sheet).toHaveCount(0)
+    await expect(window.locator('.node')).toHaveCount(1)
+    await expect(window.locator('.node')).toContainText('灯塔')
+  } finally {
+    await app.close()
+  }
+})
+
+test('in 自动 the agent asks before it spends, saying how much, and goes on by itself after the yes', async () => {
+  const { app, window, call, asks, sheet } = await beside()
+  try {
+    await call(...PAID)
+    await asks.click()
+    await expect(sheet).toContainText('¥1.00')
+    const clip = window.locator('.node video')
+    await expect(clip).toHaveCount(0)
+    await sheet.getByRole('button', { name: /^允许生成，最多 ¥/ }).click()
+    await expect(clip).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('全部放行 for an hour is let through by the system’s dialog, asks nothing, and at one press the agent asks again', async () => {
+  const { app, window, call, modes, inList, asks } = await beside()
+  try {
+    await answerWith(app, '全部放行')
+    const loosen = window.getByRole('button', { name: '让「Agent」全部放行' })
+    const below = async () => (await window.getByRole('button', { name: '全部活动' }).boundingBox())?.y
+    await inList(async () => {
+      await modes.getByRole('radio', { name: '全部放行' }).click()
+      await expect(loosen).toBeVisible()
+      const y = await below()
+      await window.getByRole('button', { name: '取消', exact: true }).click()
+      await expect(loosen).toHaveCount(0)
+      // Nothing comes up under a pointer that was about to press it.
+      expect(await below()).toBe(y)
+      await modes.getByRole('radio', { name: '全部放行' }).click()
+      await window.getByRole('radio', { name: '1 小时' }).click()
+      await loosen.click()
+      await expect(modes.getByRole('radio', { name: '全部放行' })).toBeChecked()
+    })
+    expect(await answered(app)).toEqual([expect.stringContaining('让「内置 Agent」全部放行？')])
+
+    await call(...PAID)
+    await expect(window.locator('.node video')).toBeVisible()
+    await expect(asks).toHaveCount(0)
+
+    await inList(() => window.getByRole('button', { name: /^Agent：全部放行，还剩 .*，改回「自动」$/ }).click())
+    await call(['generate', { items: ['p1'] }])
+    await expect(asks).toBeVisible()
   } finally {
     await app.close()
   }
