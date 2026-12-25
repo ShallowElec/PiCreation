@@ -2581,10 +2581,10 @@ describe("a person's agent tokens", () => {
   }
 
   it.each<[string, (o: { desktop: string; cookie: string }) => Record<string, string>, 200 | 400]>([
-    ['the desktop app itself, after its dialog', ({ desktop }) => ({ authorization: `Bearer ${desktop}`, ...SHELL }), 200],
+    ['the desktop app itself', ({ desktop }) => ({ authorization: `Bearer ${desktop}`, ...SHELL }), 200],
     ['a page in the desktop app', ({ desktop }) => ({ authorization: `Bearer ${desktop}` }), 400],
     ['a page in a browser that sends the header', ({ cookie }) => ({ cookie, ...SHELL }), 400],
-  ])('has the header of the desktop app count from one let in by %s: %i', async (_, by, status) => {
+  ])('has the header of the desktop app count only from one the app itself let in after its dialog, here by %s', async (_, by, status) => {
     const people = await withDesktop()
     const { url, cookie } = people
     const authorization = `Bearer ${await letIn(url, cookie, by(people))}`

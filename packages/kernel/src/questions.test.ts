@@ -173,6 +173,17 @@ it('takes no yes to a run the person said no to since, in another call', async (
   expect(await questions.rule(run('a'))).toMatchObject({ is: 'no', no: 2 })
 })
 
+it('asks about a generation of a card whose edit steps the person said no to, though they said yes to it before', async () => {
+  const questions = await open()
+  const run = (kind: string) => wanted({ digest: kind, runs: { [`${kind}\np`]: 's' } }, { turn: 't1' })
+  await questions.rule(run('generate'))
+  await answer(questions, true)
+  await questions.rule(run('steps'))
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 1000 })
+  await answer(questions, false)
+  expect(await questions.rule(run('generate'))).toMatchObject({ is: 'wait' })
+})
+
 it('gives the very same plan the same no in its task, once all of it was refused, and asks about a changed one', async () => {
   const questions = await open()
   const propose = (digest: string, turn = 't1') =>
