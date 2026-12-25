@@ -67,6 +67,8 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   raiseServerToken: 'server',
   letLooseOnServer: 'server',
   approveJoin: 'server',
+  invite: 'server',
+  reinvite: 'server',
 }
 
 /** What the window shows: this machine's kernel or a server, at `origin`. */

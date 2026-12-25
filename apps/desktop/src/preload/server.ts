@@ -24,6 +24,8 @@ const channels = {
   raiseServerToken: 'server:raise-token',
   letLooseOnServer: 'server:let-loose',
   approveJoin: 'server:approve-join',
+  invite: 'server:invite',
+  reinvite: 'server:reinvite',
   save: 'page:save',
 } as const satisfies Partial<typeof shellChannels>
 const version = 6 satisfies typeof SHELL_VERSION
@@ -60,6 +62,8 @@ const shell: ServerShell = {
   raiseToken: (id) => ipcRenderer.invoke(channels.raiseServerToken, id),
   letLoose: (request) => ipcRenderer.invoke(channels.letLooseOnServer, request),
   approveJoin: (id) => ipcRenderer.invoke(channels.approveJoin, id),
+  invite: (name) => ipcRenderer.invoke(channels.invite, name),
+  reinvite: (id) => ipcRenderer.invoke(channels.reinvite, id),
   onLeave: (given) => {
     save = given
   },

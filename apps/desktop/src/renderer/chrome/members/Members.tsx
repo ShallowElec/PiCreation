@@ -12,10 +12,12 @@ import { OWNER, type QueuedJob, type UsageTotal } from '@picreation/kernel/share
 import type { InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { SERVER_RAISE_VERSION } from '../../../shared/shell'
 import * as act from '../../actions'
 import { gateway, onGateway, onGatewayOpen, selfSigned } from '../../gateway'
 import { Again, IconButton, Off, Play, Trash, Undo } from '../../icons'
 import { isEnter } from '../../keys'
+import { serverShell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip, Stat, StatusDot } from '../../ui/labels'
@@ -31,6 +33,12 @@ interface WorkerUse {
   queue: QueuedJob[]
   rate: Cost | null
 }
+
+/**
+ * The desktop app's shell where it invites, after a dialog of the system's: only an invite made so lets the member's own
+ * desktop app do more than a browser (`UNMARKED`).
+ */
+const asksItself = () => (serverShell && serverShell.version >= SERVER_RAISE_VERSION ? serverShell : undefined)
 
 /** A person's colour, the same on every page, from their account. */
 const hueOf = (id: string) => Number.parseInt(id.slice(0, 4), 16) % 360 || 0
@@ -88,7 +96,9 @@ export function Members({ store }: { store: Store }) {
       </Foot>
     )
   const reinvite = (m: MemberInfo) =>
-    void gateway['members.reinvite'](m.id).then((made) => setInvite({ id: m.id, name: m.name, made }), act.failed)
+    void (asksItself() ?? { reinvite: gateway['members.reinvite'] })
+      .reinvite(m.id)
+      .then((made) => made && setInvite({ id: m.id, name: m.name, made }), act.failed)
   const archived = members.filter((m) => m.archived)
   return (
     <>
@@ -175,11 +185,13 @@ function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void })
         label="重新邀请"
         small
         onClick={() =>
-          setAsking({
-            text: `${m.name} 之前的邀请随即失效。`,
-            action: '重新邀请',
-            yes: async () => onReinvite(),
-          })
+          asksItself()
+            ? onReinvite()
+            : setAsking({
+                text: `${m.name} 之前的邀请随即失效。`,
+                action: '重新邀请',
+                yes: async () => onReinvite(),
+              })
         }
       >
         <Again />
@@ -332,9 +344,10 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
   const make = () => {
     const given = name.trim()
     if (!given) return
-    void gateway['members.invite'](given).then(({ member, invite }) => {
+    void (asksItself() ?? { invite: gateway['members.invite'] }).invite(given).then((invited) => {
+      if (!invited) return
       setName('')
-      onMade({ id: member.id, name: given, made: invite })
+      onMade({ id: invited.member.id, name: given, made: invited.invite })
     }, act.failed)
   }
   const link = shown && new URL(shown.made.path, shown.made.origin ?? location.origin).href

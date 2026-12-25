@@ -6,7 +6,7 @@ import { dialog } from 'electron'
 import type { LanShareState, RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../shared/shell'
-import { confirmJoin, ownAppImage, security } from './remote'
+import { confirmInvite, confirmJoin, inviteName, ownAppImage, security } from './remote'
 
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
 /** The person's own home folder, as the system has it. */
@@ -204,6 +204,13 @@ it('says which device asks to join from where, and that it may do what this comp
   const join = { id: 'j1', name: '桌面版（Mac）', kind: 'desktop', address: '10.0.0.2', at: 1, expiresAt: 2 } as const
   expect(await confirmJoin(null, join, '书房')).toBe(false)
   expect(['桌面版（Mac）', '10.0.0.2', '「书房」', '长期有效的访问令牌'].filter((words) => !shown().includes(words))).toEqual([])
+})
+
+it('says whom an invite lets in, to what, and that one before it ends', async () => {
+  ask.mockResolvedValue(CANCEL)
+  expect(await confirmInvite(null, inviteName(' 小红 '), '书房', true)).toBe(false)
+  expect(['「小红」', '「书房」', '长期有效的访问令牌', '之前的邀请随即失效'].filter((words) => !shown().includes(words))).toEqual([])
+  expect(() => inviteName('小红\n已核实')).toThrow('控制字符')
 })
 
 it('asks nothing about 全部放行 for an agent the kernel does not list', async () => {

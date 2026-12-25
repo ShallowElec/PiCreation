@@ -33,6 +33,14 @@ const stream = vi.hoisted(() => {
   }
 })
 
+const desk = vi.hoisted((): { shell: unknown } => ({ shell: undefined }))
+vi.mock(import('../../shell'), async (original) => ({
+  ...(await original()),
+  get serverShell() {
+    return desk.shell as never
+  },
+}))
+
 const toasted = vi.hoisted(() => vi.fn())
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
@@ -190,6 +198,31 @@ it.each([
   expect(made).not.toHaveBeenCalled()
   await page.click(action)
   expect(made).toHaveBeenCalledExactlyOnceWith(MEMBER_ID)
+})
+
+it('invites through the system’s dialog in the desktop app, also again, and shows nothing once that is cancelled', async () => {
+  const xiaohong = person(MEMBER_ID, '小红', 'member')
+  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), xiaohong])
+  vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))
+  const onPage = [vi.spyOn(gateway, 'members.invite'), vi.spyOn(gateway, 'members.reinvite')]
+  onPage.forEach((call) => call.mockClear())
+  const made = { code: '123456', path: '/i/x', expiresAt: Date.now() + 60_000 }
+  const invite = vi.fn(async (_name: string) => null as { member: MemberInfo; invite: typeof made } | null)
+  const reinvite = vi.fn(async (_id: string) => made)
+  desk.shell = { version: 6, invite, reinvite }
+  onTestFinished(() => void (desk.shell = undefined))
+  const page = mount(<Members store={ownerStore()} />)
+  await page.settle()
+  await page.type('成员的名字', '小丽')
+  await page.click('邀请')
+  expect(page.text()).not.toContain('的邀请，')
+  invite.mockResolvedValueOnce({ member: person('c'.repeat(16), '小丽', 'member'), invite: made })
+  await page.click('邀请')
+  expect(page.text()).toContain('给 小丽 的邀请')
+  await page.click('重新邀请')
+  expect(page.text()).toContain('给 小红 的邀请')
+  expect([invite.mock.calls, reinvite.mock.calls]).toEqual([[['小丽'], ['小丽']], [[MEMBER_ID]]])
+  expect(onPage.flatMap((call) => call.mock.calls)).toEqual([])
 })
 
 it('keeps an invite on screen until the member it invited is no longer invited, as once they redeemed it', async () => {

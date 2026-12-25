@@ -24,7 +24,14 @@ import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import type { LetLoose, TokenRequest } from '@picreation/kernel/shared/admin'
-import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo, type JoinInfo } from '@picreation/kernel/shared/gateway'
+import {
+  SHELL_HEADER,
+  type AgentMcp,
+  type AgentTokenInfo,
+  type InviteInfo,
+  type JoinInfo,
+  type MemberInfo,
+} from '@picreation/kernel/shared/gateway'
 import { because, messageOf, worded } from '@picreation/kernel/shared/reason'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
@@ -474,6 +481,21 @@ export class Servers {
   /** Lets in the device asking as join `id` at server `entry`, as one that may ask the person as this desktop does. */
   async approveJoin(entry: ServerEntry, id: string): Promise<void> {
     await this.#ask(entry, 'devices.approve', id)
+  }
+
+  /** The people of server `entry`, whose owner this desktop is signed in as. */
+  members(entry: ServerEntry): Promise<MemberInfo[]> {
+    return this.#ask(entry, 'members.list')
+  }
+
+  /** Makes a member called `name` at server `entry`, whose invite lets their desktop app ask them as this one does. */
+  invite(entry: ServerEntry, name: string): Promise<{ member: MemberInfo; invite: InviteInfo }> {
+    return this.#ask(entry, 'members.invite', name)
+  }
+
+  /** Makes such an invite for member `id` of server `entry`. */
+  reinvite(entry: ServerEntry, id: string): Promise<InviteInfo> {
+    return this.#ask(entry, 'members.reinvite', id)
   }
 
   /** What server `entry` answers call `name` of main's own, the gateway's or at `path` a project's, marked as only main may (`SHELL_HEADER`). */

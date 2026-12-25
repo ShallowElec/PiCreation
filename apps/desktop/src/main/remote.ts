@@ -11,7 +11,7 @@ import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import { ADMIN_CALLS, remoteSettingsSchema, type LetLoose, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
 import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
-import type { GATEWAY_CALLS, JoinInfo } from '@picreation/kernel/shared/gateway'
+import { GATEWAY_CALLS, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { AGENT_CLIENTS, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
 import { installAgent, type AgentInstallation } from './agentInstall'
@@ -149,6 +149,23 @@ export function confirmJoin(parent: BrowserWindow | null, { name, address }: Joi
     '它能打开你的全部项目，也能和这台电脑一样创建长期有效的访问令牌、让 Agent 一直全部放行。只允许你自己的设备。',
   ].join('\n\n')
   return confirmIn(parent, '允许这台设备加入？', detail, '允许')
+}
+
+/** The name of a member to invite, checked as `members.invite` checks it before anything is asked. */
+export function inviteName(name: unknown): string {
+  const [given] = parseArgs(GATEWAY_CALLS['members.invite'], [name])
+  if (UNPRINTABLE.test(given)) throw new Error('成员的名字不能含换行或控制字符')
+  return given
+}
+
+/** Asks natively in `parent` whether to invite `name` to `server`, `again` where that voids the invite before. */
+export function confirmInvite(parent: BrowserWindow | null, name: string, server: string, again = false): Promise<boolean> {
+  const detail = [
+    `拿到邀请的人能以「${name}」的身份登录服务器「${server}」，用服务器的显卡生成。邀请 24 小时内有效，只能用一次。`,
+    '用邀请加入的桌面应用能为自己的项目创建长期有效的访问令牌、让 Agent 一直全部放行。',
+    ...(again ? ['之前的邀请随即失效。'] : []),
+  ].join('\n\n')
+  return confirmIn(parent, `${again ? '重新邀请' : '邀请'}「${name}」？`, detail, again ? '重新邀请' : '邀请')
 }
 
 /** What agent `agent` of `tokens` is called, the built-in one or that of a token. */

@@ -2580,16 +2580,16 @@ describe("a person's agent tokens", () => {
     return ((await (await paired).json()) as { token: string }).token
   }
 
-  it.each<[string, (o: { desktop: string; cookie: string }) => Record<string, string>, 200 | 403]>([
+  it.each<[string, (o: { desktop: string; cookie: string }) => Record<string, string>, 200 | 400]>([
     ['the desktop app itself, after its dialog', ({ desktop }) => ({ authorization: `Bearer ${desktop}`, ...SHELL }), 200],
-    ['a page in the desktop app', ({ desktop }) => ({ authorization: `Bearer ${desktop}` }), 403],
-    ['a page in a browser that sends the header', ({ cookie }) => ({ cookie, ...SHELL }), 403],
+    ['a page in the desktop app', ({ desktop }) => ({ authorization: `Bearer ${desktop}` }), 400],
+    ['a page in a browser that sends the header', ({ cookie }) => ({ cookie, ...SHELL }), 400],
   ])('has the header of the desktop app count from one let in by %s: %i', async (_, by, status) => {
     const people = await withDesktop()
     const { url, cookie } = people
     const authorization = `Bearer ${await letIn(url, cookie, by(people))}`
     const made = await create(url, { authorization, ...SHELL })
-    expect([made.status, (await made.text()).includes('重新配对')]).toEqual([status, status === 403])
+    expect([made.status, (await made.text()).includes('重新配对')]).toEqual([status, status === 400])
   })
 
   it('has a desktop app let in from a page make on its page what a browser may', async () => {
@@ -2604,6 +2604,25 @@ describe("a person's agent tokens", () => {
     expect([(await ask(DAY)).status, (await ask(31 * DAY)).status]).toEqual([200, 400])
   })
 
+  it('has a desktop app without the mark make and raise tokens itself, held to what a browser may', async () => {
+    const { url, cookie } = await withDesktop()
+    const authorization = `Bearer ${await letIn(url, cookie, { cookie })}`
+    const ask = (call: string, arg: unknown, headers: Record<string, string> = SHELL) =>
+      fetch(new URL(`/gateway/rpc/agentTokens.${call}`, url), {
+        method: 'POST',
+        headers: { 'x-picreation-client': 'desktop', authorization, ...headers },
+        body: JSON.stringify([arg]),
+      })
+    const token = { name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs: DAY, limits: ALLOWANCE }
+    const made = await ask('create', token)
+    const { info } = (await made.json()) as { info: { id: string; onPage: boolean } }
+    expect([made.status, info.onPage, (await ask('raise', info.id)).status]).toEqual([200, true, 200])
+    const refused = await ask('create', { ...token, scopes: ['run'], limits: undefined })
+    expect([refused.status, await refused.text()]).toEqual([400, expect.stringContaining('要设额度')])
+    // Without the header it is neither the app itself nor a page, such as a frame of another site in it.
+    expect((await ask('create', token, {})).status).toBe(403)
+  })
+
   it('has the header count for nothing from a device a page redeemed an invite for', async () => {
     const { url, owner, memberId } = await ownerAndMember()
     const { path, code } = (await callGateway(url, owner, 'members.reinvite', memberId)).body as { path: string; code: string }
@@ -2613,14 +2632,14 @@ describe("a person's agent tokens", () => {
       body: JSON.stringify({ code, name: '笔记本', kind: 'desktop' }),
     })
     const { token } = (await redeemed.json()) as { token: string }
-    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(403)
+    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(400)
   })
 
   it('has the header count for nothing from a program that redeemed an invite a page made', async () => {
     const { url, owner, memberId } = await ownerAndMember(true)
     const { path, code } = (await callGateway(url, owner, 'members.reinvite', memberId)).body as { path: string; code: string }
     const token = await redeemedByApp(new URL(path, url).href, code)
-    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(403)
+    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(400)
   })
 
   it('invites nobody again but members, so no page has its own person’s account make a desktop app that counts', async () => {

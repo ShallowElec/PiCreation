@@ -54,9 +54,11 @@ import {
   agentName,
   agentTokenRequest,
   confirmAgentToken,
+  confirmInvite,
   confirmJoin,
   confirmLetLoose,
   confirmRaise,
+  inviteName,
   ownAppImage,
   security,
   type AdminCalls,
@@ -655,6 +657,18 @@ function handleShellRequests(): void {
       if (!(await confirmJoin(theWindow.window, join, entry.name))) return false
       await servers.approveJoin(entry, id)
       return true
+    },
+    invite: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const name = inviteName(asked)
+      return (await confirmInvite(theWindow.window, name, entry.name)) ? servers.invite(entry, name) : null
+    },
+    reinvite: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      const member = (await servers.members(entry)).find((one) => one.id === id)
+      if (!member) throw new Error('没有这个成员')
+      return (await confirmInvite(theWindow.window, member.name, entry.name, true)) ? servers.reinvite(entry, id) : null
     },
   })
 }

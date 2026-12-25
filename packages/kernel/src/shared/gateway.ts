@@ -146,15 +146,14 @@ export const UPLOAD_PART = 64 * 1024 * 1024
  */
 export const SHELL_HEADER = 'x-picreation-shell'
 
-/** Why a desktop app without `DeviceRef.shell` is refused what only the system's dialog may confirm, and what to do. */
-export const UNMARKED =
-  '这台电脑加入时没有在桌面应用里批准，权限和浏览器一样。先移除这台设备，再重新配对，并在已批准的桌面应用里点「允许」；也可以用新的邀请码加入'
-
 /**
  * The longest an agent token made on a page of the server, with no native confirmation, holds: a token a compromised
  * page carried off stops working by then.
  */
 export const PAGE_TOKEN_DAYS = 30
+
+/** Why a desktop app without `DeviceRef.shell` is held to what a browser may do, and how it gets rid of that. */
+export const UNMARKED = `这台电脑加入时没有经桌面应用允许，和浏览器一样：访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效，可生成的要设额度，全部放行只能限时。要解除限制，先移除这台设备，再用桌面应用里新生成的邀请加入，或重新配对并在已允许的桌面应用里点「允许」`
 
 /** What an agent token on a server may hold: all its person may (`agentScopes`), in their own projects. */
 export const AGENT_SCOPES = ['view', 'edit', 'run', 'own', 'admin'] as const satisfies readonly Scope[]

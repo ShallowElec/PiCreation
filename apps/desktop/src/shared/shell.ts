@@ -9,7 +9,7 @@ import type { Said } from '@picreation/core'
 import type { Preferences } from '@picreation/kernel/shared/api'
 import type { LanShareState, LetLoose, McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
 import type { Scope } from '@picreation/kernel/shared/auth'
-import type { AgentMcp, AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import type { AgentMcp, AgentTokenInfo, InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 
 /** Where updating stands. A build run from source (development) does not update. */
 export type UpdateState =
@@ -89,7 +89,7 @@ export type AgentInstallResult =
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
 export const SHELL_VERSION = 6
 
-/** The version from which the shell of a server's page has `raiseToken`, `letLoose` and `approveJoin`. */
+/** The version from which the shell of a server's page has `raiseToken`, `letLoose`, `approveJoin`, `invite` and `reinvite`. */
 export const SERVER_RAISE_VERSION = 6
 
 /** The largest raster file a device-only canvas background may keep. */
@@ -258,6 +258,13 @@ export interface ServerShell {
    * may do what is confirmed so itself; false when cancelled.
    */
   approveJoin(id: string): Promise<boolean>
+  /**
+   * Makes a member called `name` and an invite for them, confirmed and sent as `createToken` is, so that a desktop app
+   * that joins with it may do what is confirmed so itself; null when cancelled.
+   */
+  invite(name: string): Promise<{ member: MemberInfo; invite: InviteInfo } | null>
+  /** Makes a new invite for member `id`, voiding the one before, as `invite` does; null when cancelled. */
+  reinvite(id: string): Promise<InviteInfo | null>
   onLeave: OnLeave
 }
 
@@ -403,6 +410,8 @@ export const shellChannels = {
   raiseServerToken: 'server:raise-token',
   letLooseOnServer: 'server:let-loose',
   approveJoin: 'server:approve-join',
+  invite: 'server:invite',
+  reinvite: 'server:reinvite',
   save: 'page:save',
 } as const
 
@@ -506,5 +515,7 @@ export const SHELL_ACTIONS: Record<keyof typeof shellChannels, Said> = {
   raiseServerToken: { of: 'agentTokens.raise' },
   letLooseOnServer: { of: 'setAgentMode' },
   approveJoin: { of: 'devices.approve' },
+  invite: { of: 'members.invite' },
+  reinvite: { of: 'members.reinvite' },
   save: { plumbing: 'The app asks the page to save before it goes' },
 }

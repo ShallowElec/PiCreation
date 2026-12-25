@@ -117,7 +117,7 @@ describe('agent tokens', () => {
     ['refuses on a page one that has no allowance', request(DAY), true, '在浏览器里创建可生成的访问令牌要设额度'],
   ])('%s', async (_, asked, onPage, said) => {
     const { info } = await tokens.add('a', asked, false, 'review')
-    const outcome = await tokens.raise('a', info.id, onPage).then(
+    const outcome = await tokens.raise('a', info.id, onPage ? { kind: 'browser' } : undefined).then(
       () => 'raised',
       (error: Error) => error.message,
     )
@@ -126,6 +126,6 @@ describe('agent tokens', () => {
     await loaded.load()
     const scopes = said === 'raised' ? ['view', 'edit', 'run', 'own', 'admin'] : info.scopes
     expect(loaded.get(info.id)).toEqual({ ...info, mode: { is: 'review' }, scopes, onPage: onPage && said === 'raised' })
-    await expect(tokens.raise('b', info.id, false)).rejects.toThrow('没有这个令牌')
+    await expect(tokens.raise('b', info.id)).rejects.toThrow('没有这个令牌')
   })
 })

@@ -133,13 +133,14 @@ export class AgentTokens {
 
   /**
    * Has token `id` of `account` reach all there is for one, as far as its person does, keeping its limits, its end and
-   * its mode; `onPage` holds it to what a token made on a page may be.
+   * its mode; `onPage`, the device whose page asks, holds it to what a token made there may be.
    */
-  async raise(account: string, id: string, onPage: boolean): Promise<string> {
+  async raise(account: string, id: string, onPage?: Pick<Device, 'kind' | 'shell'>): Promise<string> {
     const token = this.#own(account, id)
-    if (onPage) boundedOnPage({ ...token, scopes: AGENT_SCOPES, ttlMs: token.expiresAt === null ? null : token.expiresAt - Date.now() })
+    const ttlMs = token.expiresAt === null ? null : token.expiresAt - Date.now()
+    if (onPage) boundedOnPage({ ...token, scopes: AGENT_SCOPES, ttlMs }, onPage)
     // Whoever saw it on a page may hold it by now, however it was made.
-    await this.#change(token, { scopes: [...AGENT_SCOPES], ...(onPage ? { onPage } : {}) })
+    await this.#change(token, { scopes: [...AGENT_SCOPES], ...(onPage ? { onPage: true } : {}) })
     return token.name
   }
 
@@ -241,18 +242,16 @@ export interface AgentTokenOptions {
  * by someone else would otherwise approve its own spending past the allowance.
  */
 function fromPage(token: PageToken, caller: Caller): void {
-  if (!caller.page) throw new KernelError('forbidden', elsewhere(caller))
-  boundedOnPage(token)
+  if (!caller.page) throw new KernelError('forbidden', ELSEWHERE)
+  boundedOnPage(token, caller.device)
 }
-
-/** Why `caller`, neither the desktop app's main process nor a page of the gateway's, makes and raises no token. */
-const elsewhere = ({ device }: Caller) => (device.kind === 'desktop' && !device.shell ? UNMARKED : ELSEWHERE)
 
 type PageToken = { ttlMs: number | null; scopes: readonly Scope[]; limits?: Principal['limits'] | undefined }
 
-function boundedOnPage({ ttlMs, scopes, limits }: PageToken): void {
-  if (ttlMs === null || ttlMs > PAGE_TTL_MS) throw new KernelError('invalid', `在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效`)
-  if (scopes.includes('run') && !limits?.allowance) throw new KernelError('invalid', '在浏览器里创建可生成的访问令牌要设额度')
+function boundedOnPage({ ttlMs, scopes, limits }: PageToken, { kind, shell }: Pick<Device, 'kind' | 'shell'>): void {
+  const why = (words: string) => new KernelError('invalid', kind === 'desktop' && !shell ? UNMARKED : words)
+  if (ttlMs === null || ttlMs > PAGE_TTL_MS) throw why(`在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效`)
+  if (scopes.includes('run') && !limits?.allowance) throw why('在浏览器里创建可生成的访问令牌要设额度')
 }
 
 export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, AgentTokenCall> {
@@ -279,11 +278,11 @@ export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, 
     },
     'agentTokens.raise': async (id, caller) => {
       const { account, device } = caller
-      if (!caller.shell && !caller.page) throw new KernelError('forbidden', elsewhere(caller))
+      if (!caller.shell && !caller.page) throw new KernelError('forbidden', ELSEWHERE)
       // Its own dialog confirms it there, which code of a plugin in the page would go past.
       if (!caller.shell && device.shell)
         throw new KernelError('forbidden', '把权限改为「全部」要在桌面应用的系统对话框里确认。没有出现对话框时，请更新桌面应用')
-      const name = await o.tokens.raise(account.id, id, !caller.shell)
+      const name = await o.tokens.raise(account.id, id, caller.shell ? undefined : device)
       o.log(`let the agent token ${id} of ${account.id} reach all it may`)
       o.made(account.id, device, name, true)
     },

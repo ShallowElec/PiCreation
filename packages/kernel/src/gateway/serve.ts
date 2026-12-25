@@ -875,10 +875,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
     /**
      * Whether the desktop app's main process sent `req`: by the bearer token of a device that has its mark, and the header
-     * the desktop app keeps its pages from sending. The header alone is nothing, as any program may send it.
+     * the desktop app keeps its pages from sending. The header alone is nothing, as any program may send it: from an app
+     * without the mark it may do what a page may.
      */
-    const byShell = (req: IncomingMessage, { device }: Caller): Pick<Caller, 'shell'> =>
-      bearerOf(req) !== undefined && device.shell && req.headers[SHELL_HEADER] !== undefined ? { shell: true } : {}
+    const byShell = (req: IncomingMessage, { device }: Caller): Pick<Caller, 'shell' | 'page'> => {
+      if (bearerOf(req) === undefined || req.headers[SHELL_HEADER] === undefined) return {}
+      return device.shell ? { shell: true } : device.kind === 'desktop' ? { page: true } : {}
+    }
 
     /**
      * Who `device` and `account` are to `project`'s kernel: what they may do in it as it is shared with them, and besides

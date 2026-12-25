@@ -610,9 +610,11 @@ it.each([
   expect(sent.Authorization).toBe(`Bearer ${TOKEN}`)
 })
 
-it.each<[string, string, (servers: Servers, entry: ServerEntry) => Promise<void>]>([
+it.each<[string, string, (servers: Servers, entry: ServerEntry) => Promise<unknown>]>([
   ['has a token raised', '/gateway/rpc/agentTokens.raise', (servers, entry) => servers.raiseToken(entry, 't1')],
   ['lets a device in', '/gateway/rpc/devices.approve', (servers, entry) => servers.approveJoin(entry, 'j1')],
+  ['invites a member', '/gateway/rpc/members.invite', (servers, entry) => servers.invite(entry, '小红')],
+  ['invites a member again', '/gateway/rpc/members.reinvite', (servers, entry) => servers.reinvite(entry, 'm1')],
   [
     'sets 全部放行',
     '/p/0123456789abcdef/rpc/setAgentMode',
