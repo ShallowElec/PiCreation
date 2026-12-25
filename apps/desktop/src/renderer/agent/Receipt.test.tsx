@@ -4,6 +4,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { askedQuestions } from '@picreation/kernel/testing'
 import { inPlaceOf, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
+import { backgroundEntry } from '@picreation/kernel/testing'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -152,6 +153,19 @@ it.each<[string, Partial<ActivityView>, boolean]>([
   if (opens) return
   await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
   expect(view.said()).toContain('任务结果：Agent 失败 1')
+})
+
+it('replaces a queued download with its failure on the sheet and the bar, without counting it as a completed action', async () => {
+  const start = entry('start', { title: '下载模型', outside: true })
+  const download = backgroundEntry('download', start.at, start.title, start)
+  const view = await ended([{ ...download, outcome: 'running' }, start])
+  expect(view.said()).toContain('任务结果：Agent 进行中 1')
+  await view.settle(() => hear({ entry: { ...download, outcome: 'failed', reason: '磁盘已满' } }))
+  expect(view.said()).toContain('任务结果：Agent 失败 1')
+  expect(view.text()).toContain('失败1 项')
+  expect(view.text()).toContain('磁盘已满')
+  expect(view.text()).not.toContain('完成1 项')
+  expect(view.text()).not.toContain('不能在这里撤销')
 })
 
 it.each<[string, Partial<Receipt>, string[]]>([

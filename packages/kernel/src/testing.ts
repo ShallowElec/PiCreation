@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { emptyDocument } from '@picreation/core'
 import type {
   ClassifierRule,
   GpuDevice,
@@ -21,12 +22,26 @@ import { type Classified, classifyFile, familyOrder } from './classify'
 import { AgentTokens } from './gateway/agentTokens'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
+import { Handles } from './tools/handles'
 export { readHeader } from './modelHeader'
 export { atMost, changesOf } from './activityChanges'
 export { cardState } from './questions'
+export { Views } from './views'
+export { pageAction } from './tools/pageActions'
+export { backgroundEntry } from './tools/longWork'
 export { modelOffers } from './plugin-host/offers'
 import { Questions } from './questions'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
+
+/** An external caller in an empty project, for page tests that take real hints from the kernel. */
+export const pageCaller = (account?: string) => ({
+  actor: 'external:one' as const,
+  name: 'Codex',
+  ...(account !== undefined && { account }),
+  signal: new AbortController().signal,
+  session: { bus: { document: emptyDocument() } },
+  handles: new Handles(),
+})
 
 const OWNER = { id: 'test', env: [] }
 

@@ -2,6 +2,7 @@
 import type { Outcome } from '@picreation/core'
 import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { risks, risksBy } from '../actions'
 import type { ActivityChange } from '../activity'
 import type { PipelineInfo, Session } from '../api'
 import { imageParamsSchema, inputSchema, recipeSchema } from '../image'
@@ -94,11 +95,16 @@ export const documentCalls = {
   undoTask: call(
     'edit',
     z.strictObject({
-      task: z.string().min(1),
-      cards: z.array(z.string().min(1)).min(1).max(5_000).optional(),
-      edited: z.strictObject({ choice: z.enum(['keep', 'replace']), rev: z.int().nonnegative() }).optional(),
+      task: z.string().min(1).meta(risks()),
+      cards: z.array(z.string().min(1)).min(1).max(5_000).optional().meta(risks()),
+      edited: z
+        .strictObject({
+          choice: z.enum(['keep', 'replace']).meta(risksBy({ keep: [], replace: ['overwrite'] })),
+          rev: z.int().nonnegative().meta(risks()),
+        })
+        .optional(),
     }),
-  ).returns<UndoOutcome | EditedSince>({ title: '撤销 Agent 的修改', at: 'agent', risks: [], undo: { by: 'undo' } }),
+  ).returns<UndoOutcome | EditedSince>({ title: '撤销 Agent 的修改', at: 'agent', risks: 'fields', undo: { by: 'undo' } }),
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,

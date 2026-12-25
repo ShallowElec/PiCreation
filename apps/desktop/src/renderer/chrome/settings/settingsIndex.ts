@@ -5,6 +5,7 @@
  * place, by more words than their names, and each plugin's settings and credentials, which open the plugin.
  */
 import type { AgentPreferences, AnimationId, Contribution, Preferences } from '@picreation/kernel/shared/api'
+import { ANIMATION_IDS, SETTING_ROWS } from '@picreation/kernel/shared/settingsIndex'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { SettingRow } from '@picreation/kernel/shared/catalogue'
 import type { NetSettings } from '@picreation/kernel/shared/models'
@@ -15,14 +16,11 @@ import { CANVAS, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { holds, type State, type Store } from '../../store'
 import { loopback } from '../LanShare'
 
-export interface SettingDef {
+export { ANIMATION_IDS }
+export type SettingId = keyof typeof SETTING_ROWS
+
+export interface SettingDef extends SettingRow {
   section: string
-  label: string
-  note?: string
-  /** Other words it is looked for by. */
-  synonyms?: readonly string[]
-  /** The action that changes it, and the fields it changes, which tell the catalogue of actions what it risks. */
-  change: SettingRow['change']
   /** What a page must hold to have it, beyond its section, as only one that may manage the machine reads the log. */
   scope?: Scope
   /** The names of what the plugins bring to it, such as the mirrors, which it is looked for by too. */
@@ -35,9 +33,10 @@ export interface SettingDef {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const preferred = (s: State) => defaultPreferences(s.app.version)
 
-function preference<K extends keyof Preferences>(key: K): Pick<SettingDef, 'change' | 'modified' | 'reset'> {
+type Control = Pick<SettingDef, 'modified' | 'reset' | 'names'>
+
+function preference<K extends keyof Preferences>(key: K): Control {
   return {
-    change: { action: 'savePreferences', fields: [key] },
     modified: (s) => !same(s.preferences[key], preferred(s)[key]),
     reset: (store) => {
       const patch: Partial<Preferences> = {}
@@ -47,9 +46,8 @@ function preference<K extends keyof Preferences>(key: K): Pick<SettingDef, 'chan
   }
 }
 
-function agent(...keys: (keyof AgentPreferences)[]): Pick<SettingDef, 'change' | 'modified' | 'reset'> {
+function agent(...keys: (keyof AgentPreferences)[]): Control {
   return {
-    change: { action: 'savePreferences', fields: keys.map((k) => `agent.${k}`) },
     modified: (s) => keys.some((k) => !same(s.preferences.agent[k], preferred(s).agent[k])),
     reset: (store) => {
       const start = preferred(store.state).agent
@@ -59,9 +57,8 @@ function agent(...keys: (keyof AgentPreferences)[]): Pick<SettingDef, 'change' |
   }
 }
 
-function net(...keys: (keyof NetSettings)[]): Pick<SettingDef, 'change' | 'modified' | 'reset'> {
+function net(...keys: (keyof NetSettings)[]): Control {
   return {
-    change: { action: 'saveNetSettings', fields: keys },
     modified: (s) => keys.some((k) => !same(s.downloads.net[k], DEFAULT_NET[k])),
     reset: (store) =>
       void act.downloads.save({ ...store.state.downloads.net, ...Object.fromEntries(keys.map((k) => [k, DEFAULT_NET[k]])) }),
@@ -76,267 +73,47 @@ const bringing = (s: State, kind: Contribution['kind']): string[] =>
 
 const agentProviders = (s: State) => s.agent?.providers ?? []
 
-const ANIMATIONS: [AnimationId, string, string][] = [
-  ['glide', '镜头移动', '缩放、定位以及打开或收起图片时，镜头平滑过渡。'],
-  ['coast', '平移惯性', '拖动画布并松开后，画布沿原速度继续滑行一段距离。'],
-  ['flight', '细节层抽出', '在 3D 视图中，细节层从堆叠中抽出与放回。'],
-  ['develop', '画面显影', '新图片从星点噪声中逐渐显现。'],
-  ['unfold', '面板展开', '导出与询问面板、Agent 输入框和小地图从原位展开与收起。'],
-  ['place', '页面切换', '打开页面时画布滑开、页面从右侧滑入；切换分区时上下滑动。'],
-  ['sparkle', '星光粒子', '界面元素移动时留下的细微光点。'],
-]
-
-/** The animations that can be turned off one by one, in the order their rows show. */
-export const ANIMATION_IDS = ANIMATIONS.map(([id]) => id)
-
-const animations = Object.fromEntries(
-  ANIMATIONS.map(([id, label, note]): [string, SettingDef] => [
-    `still.${id}`,
-    {
-      section: 'motion',
-      label,
-      note,
-      synonyms: ['动画', '动效'],
-      change: { action: 'savePreferences', fields: ['still'] },
-      modified: (s) => s.preferences.still.includes(id),
-      reset: (store) => act.savePreferences(store, { still: store.state.preferences.still.filter((x) => x !== id) }),
-    },
-  ]),
-) as Record<`still.${AnimationId}`, SettingDef>
-
-export const SETTINGS = {
-  updateChannel: {
-    section: 'general',
-    label: '更新通道',
-    note: '预览版每晚由最新代码生成，可提前获得新功能，但可能不稳定。',
-    synonyms: ['版本', '预览版', '稳定版', 'nightly'],
-    ...preference('updateChannel'),
-  },
-  autoUpdate: {
-    section: 'general',
-    label: '自动检查更新',
-    note: '启动时及每隔数小时检查一次。',
-    synonyms: ['更新', '升级'],
-    ...preference('autoUpdate'),
-  },
-  remoteMachines: {
-    section: 'general',
-    label: '远程机器',
-    note: '用自有或租用的 Linux 机器的显卡生成，在「引擎与平台」中添加。',
-    synonyms: ['远程', 'SSH', '服务器', '租用', 'GPU'],
-    ...preference('remoteMachines'),
-  },
-  projects: {
-    section: 'general',
-    label: '项目位置',
-    note: '新项目放在这里，更改后可以把已有项目移过来。',
-    synonyms: ['数据', '数据位置', '文件夹', '存储', '路径', '保存位置', '磁盘'],
-    change: { action: 'moveProjects' },
-  },
-  modelsFolder: {
-    section: 'general',
-    label: '模型位置',
-    note: '应用下载的模型放在这里，已下载的留在原处。',
-    synonyms: ['数据', '数据位置', '文件夹', '存储', '下载', '路径', '磁盘'],
-    change: { action: 'setDownloadFolder' },
-  },
-  wheel: {
-    section: 'canvas',
-    label: '鼠标滚轮行为',
-    note: '触控板始终以双指滑动平移、双指捏合缩放；按住右键拖动始终平移画布。',
-    synonyms: ['滚轮', '缩放', '平移', '鼠标', '触控板'],
-    ...preference('wheel'),
-  },
-  minimap: {
-    section: 'canvas',
-    label: '小地图',
-    note: '右下角的画布缩略图，可拖动平移、点击定位。选「自动」时，内容超出窗口才展开。',
-    synonyms: ['缩略图', '导航'],
-    ...preference('minimap'),
-  },
-  depthView: {
-    section: 'canvas',
-    label: '3D 视图',
-    note: '历史结果在图片后方层叠排开；关闭后在图片上方排成一行。',
-    synonyms: ['三维', '细节层', '聚焦', '卡片'],
-    ...preference('depthView'),
-  },
+const controls: Partial<Record<SettingId, Control>> = {
   sky: {
-    section: 'motion',
-    label: '画布背景',
-    note: '选择纯色、图片或星空。图片只保存在当前设备，不随项目分享。',
-    synonyms: ['背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度'],
-    change: { action: 'shell.saveDeviceBackground' },
     modified: (s) => !same(s.background, DEFAULT_BACKGROUND),
     reset: (store) => saveBackground(store, DEFAULT_BACKGROUND),
   },
-  motion: {
-    section: 'motion',
-    label: '动画速度',
-    note: '选「跟随系统」时，若系统要求减少动态效果，则关闭全部动画。',
-    synonyms: ['动画', '减少动态效果', '速度'],
-    ...preference('motion'),
-  },
-  ...animations,
-  model: {
-    section: 'new',
-    label: '模型',
-    note: '新图片使用的生成模型。',
-    synonyms: ['默认模型'],
-    change: { action: 'saveSettings', fields: ['model'] },
-  },
-  runsOn: {
-    section: 'new',
-    label: '运行于',
-    note: '默认模型在哪里运行，和画布上「运行于」的选择相同。',
-    synonyms: ['运行位置', '平台', '引擎'],
-    change: { action: 'runOn' },
-  },
-  tier: {
-    section: 'new',
-    label: '质量',
-    note: '质量越高，画面越精细，耗时也越长。',
-    synonyms: ['画质', '档位'],
-    change: { action: 'saveSettings', fields: ['tier'] },
-  },
   size: {
-    section: 'new',
-    label: '图片尺寸',
-    note: '宽 × 高，单位为像素。',
-    synonyms: ['分辨率', '宽', '高', '比例'],
-    change: { action: 'saveSettings', fields: ['width', 'height'] },
     modified: (s) => s.settings.width !== NEW.width || s.settings.height !== NEW.height,
     reset: (store) => act.saveSettings(store, { width: NEW.width, height: NEW.height }),
   },
   count: {
-    section: 'new',
-    label: '数量',
-    note: '每次生成的图片数量。',
-    synonyms: ['张数', '数量', '批量'],
-    change: { action: 'saveSettings', fields: ['count'] },
     modified: (s) => s.settings.count !== NEW.count,
     reset: (store) => act.saveSettings(store, { count: NEW.count }),
   },
-  proxy: {
-    section: 'network',
-    label: '代理服务器',
-    note: '所有下载与联网请求经此代理，支持 HTTP 与 HTTPS 代理；留空则直接连接。',
-    synonyms: ['代理', 'proxy', 'HTTP'],
-    ...net('proxy'),
-  },
-  bandwidth: {
-    section: 'network',
-    label: '带宽限制',
-    note: '所有下载共用的最高速度。',
-    synonyms: ['限速', '速度', '下载'],
-    ...net('bandwidth'),
-  },
-  parallel: { section: 'network', label: '同时下载', note: '同时进行的下载任务数。', synonyms: ['并发', '下载'], ...net('parallel') },
   mirrors: {
-    section: 'network',
-    label: '下载源',
-    synonyms: ['镜像', '镜像站', '来源'],
     names: (s) => [...bringing(s, 'mirrors'), ...s.downloads.upstreams.flatMap((u) => [u.name, ...u.sources.map((x) => x.name)])],
-    ...net('mirrors', 'picks'),
   },
-  // A model belongs to its provider, so the provider goes back with its model.
-  agentProvider: {
-    section: 'agent',
-    label: '提供商',
-    note: '选自动时，使用第一个已登录的提供商。',
-    synonyms: ['Agent', '登录'],
-    names: (s) => agentProviders(s).map((p) => p.name),
-    ...agent('provider', 'model'),
-  },
-  agentModel: {
-    section: 'agent',
-    label: '模型',
-    synonyms: ['Agent', '对话模型'],
-    names: (s) => agentProviders(s).flatMap((p) => [p.name, ...p.models]),
-    ...agent('model'),
-  },
-  effort: {
-    section: 'agent',
-    label: '思考强度',
-    note: '强度越高，回答越周全，耗时和花费也越多。',
-    synonyms: ['Agent', '推理'],
-    ...agent('effort'),
-  },
-  agentMode: {
-    section: 'agent',
-    label: '内置 Agent 的模式',
-    synonyms: ['Agent', '权限', '全部审核', '自动', '全部放行'],
-    change: { action: 'setAgentMode' },
-  },
-  newAgentMode: {
-    section: 'external-agents',
-    label: '新接入的 Agent',
-    synonyms: ['模式', '权限', '全部审核', '自动'],
-    ...preference('newAgentMode'),
-  },
-  turnCap: {
-    section: 'external-agents',
-    label: '每个任务最多',
-    note: '同意一次花费后，这个任务还能花这么多，超出再问；内置 Agent 的模型花费到这么多就停下。「全部放行」不受限制。',
-    synonyms: ['Agent', '花费', '预算', '美元', '每轮花费上限'],
-    ...agent('turnCap'),
-  },
-  // Not settings but what 外部 Agent is for, which a search for its tokens is after.
-  agentTokenNew: {
-    section: 'external-agents',
-    label: '新建访问令牌',
-    note: '每个 Agent 客户端用一个访问令牌，便于分别撤销。',
-    synonyms: ['MCP', 'Claude Code', 'Cursor', 'Codex', 'token'],
-    change: { action: 'tokens.create' },
-  },
-  agentTokens: {
-    section: 'external-agents',
-    label: '已发出的令牌',
-    note: '外部 Agent 的访问令牌和模式，可以随时更改或撤销。',
-    synonyms: ['访问令牌', '撤销', 'MCP', 'token', '模式', '全部放行'],
-    change: { action: 'devices' },
-  },
-  // Not a setting but where the app, its engines and its plugins say what went wrong, which a search for it is after.
-  logs: {
-    section: 'engine',
-    label: '日志',
-    note: 'PiCreation、各引擎和插件的运行记录与错误，可按来源筛选。',
-    synonyms: ['错误', '报错', '出错', '排查', 'log', '引擎日志'],
-    change: { action: 'logs' },
-    scope: 'admin',
-  },
-  // The server's, whose defaults are the server's own, so none is marked 已修改.
-  gpuRate: {
-    section: 'server',
-    label: '显卡费率',
-    note: '成员每使用 1 小时显卡的费用，计入其预算；留空则免费。',
-    synonyms: ['费用', '价格', 'GPU', '计费', '收费'],
-    change: { action: 'setGpuRate' },
-  },
-  downloadsAnyone: {
-    section: 'server',
-    label: '免批准下载',
-    note: '关闭时，成员下载模型要等你批准。',
-    synonyms: ['下载', '批准', '审批', '模型'],
-    change: { action: 'downloadsAnyone' },
-  },
-  carriedAnyone: {
-    section: 'server',
-    label: '免批准工作流',
-    note: '关闭时，成员拖入的工作流要等你批准才能生成。',
-    synonyms: ['工作流', 'ComfyUI', '拖入', '批准', '审批'],
-    change: { action: 'carriedAnyone' },
-  },
-  idleProjects: {
-    section: 'server',
-    label: '空闲停止项目',
-    note: '项目空闲超过此时长即停止，下次打开时重新启动。',
-    synonyms: ['空闲', '无人使用', '分钟', '内存'],
-    change: { action: 'server.saveSettings' },
-  },
-} satisfies Record<string, SettingDef>
+  agentProvider: { names: (s) => agentProviders(s).map((p) => p.name) },
+  // Choosing a model pins its provider; resetting just the model keeps that provider and takes its newest model.
+  agentModel: { ...agent('model'), names: (s) => agentProviders(s).flatMap((p) => [p.name, ...p.models]) },
+}
 
-export type SettingId = keyof typeof SETTINGS
+function defaults({ action, fields }: SettingRow['change']): Control | undefined {
+  if (action === 'saveNetSettings') return net(...(fields as (keyof NetSettings)[]))
+  if (action !== 'savePreferences' || !fields) return
+  const key = fields[0]!
+  // The built-in mode has its own control: a global preference reset would not clear a project override.
+  if (key === 'agentMode') return
+  if (key.startsWith('agent.')) return agent(...fields.map((field) => field.slice(6) as keyof AgentPreferences))
+  if (key.startsWith('still.')) {
+    const id = key.slice(6) as AnimationId
+    return {
+      modified: (s) => s.preferences.still.includes(id),
+      reset: (store) => act.savePreferences(store, { still: { [id]: false } }),
+    }
+  }
+  return preference(key as keyof Preferences)
+}
+
+export const SETTINGS = Object.fromEntries(
+  Object.entries(SETTING_ROWS).map(([id, row]) => [id, { ...row, ...defaults(row.change), ...controls[id as SettingId] }]),
+) as Record<SettingId, SettingDef>
 
 /** Words beyond its name and intro that find a section, most of them for what moved out of settings to other places. */
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {

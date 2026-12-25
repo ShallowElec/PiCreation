@@ -5,7 +5,7 @@ import { SETTLED } from '@picreation/kernel/shared/api'
 import { readImage, stillOf, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 import type { State } from '../store'
-import { isAgent, type Task } from './tasks'
+import { isAgent, startedRuns, type Task } from './tasks'
 
 export interface Line {
   /** The card's or record's id; for a setting, its path. */
@@ -82,9 +82,15 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
     return line
   }
   const names = new Map(task.entries.flatMap(({ targets = [] }) => targets.map(({ id, name }) => [id, name] as const)))
+  // Getting a handle isn't completing the job. Each job has its own row, even when the same call started several.
+  const started = startedRuns(task.entries)
   for (const entry of task.entries) {
     const { kind, changes = [], targets = [], cost = [] } = entry
-    if (entry.outside && entry.outcome === 'done') {
+    if (kind === 'run' && entry.outside && !targets.length) {
+      Object.assign(lineOf(entry.id, entry.title), { outside: true, run: entry, cost })
+      continue
+    }
+    if (entry.outside && entry.outcome === 'done' && !started.has(entry.id)) {
       const { args } = entry
       const named = typeof args === 'object' && args !== null && 'name' in args && typeof args.name === 'string' ? `「${args.name}」` : ''
       lineOf(entry.id, `${entry.title}${named}`).outside = true
@@ -210,9 +216,10 @@ export const hasSettled = (entries: readonly ActivityView[]): boolean =>
   !entries.some(({ kind, outcome }) => kind === 'run' && outcome === 'running')
 
 /** How the run of a line stands, for one that did not simply come to be done. */
-export const runWord = (line: Line): '正在生成' | '已暂停' | '已取消' | '失败' | '没有做完' | undefined => {
+export const runWord = (line: Line): '正在生成' | '进行中' | '待你操作' | '已暂停' | '已取消' | '失败' | '没有做完' | undefined => {
   if (hasFailed(line)) return '失败'
-  if (line.run?.outcome === 'running') return '正在生成'
+  if (line.run?.outcome === 'running') return line.outside ? '进行中' : '正在生成'
+  if (line.run?.outcome === 'unanswered') return '待你操作'
   if (line.run?.outcome === 'paused') return '已暂停'
   if (line.run?.outcome === 'failed') return '已取消'
   return line.run?.outcome === 'unfinished' ? '没有做完' : undefined
@@ -222,7 +229,7 @@ export const runWord = (line: Line): '正在生成' | '已暂停' | '已取消' 
 export function countsOf({ entries }: Task, lines: readonly Line[]): [label: string, count: number][] {
   const calls = (...outcomes: ActivityView['outcome'][]) => entries.filter((e) => e.kind === 'tool' && outcomes.includes(e.outcome)).length
   const words = lines.map((line) => runWord(line) ?? '完成')
-  const counts = ['完成', '正在生成', '已暂停', '已取消', '失败', '没有做完'].map((word): [string, number] => [
+  const counts = ['完成', '正在生成', '进行中', '待你操作', '已暂停', '已取消', '失败', '没有做完'].map((word): [string, number] => [
     word,
     words.filter((each) => each === word).length,
   ])

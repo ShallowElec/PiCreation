@@ -5,6 +5,7 @@
  */
 import type { CancelSignal } from '@picreation/plugin-api'
 import { accountOf } from '../auth'
+import { workUnderWay } from '../downloadWork'
 import { behindSentence } from '../installFailure'
 import type { Principal } from '../shared/auth'
 import { filmUnderWay, type FilmJob } from '../shared/filmExport'
@@ -81,7 +82,10 @@ export class FilmJobs {
   ): { job: FilmJob; done: Promise<T> } {
     if (this.#closed) throw new KernelError('unavailable', '没有打开的项目')
     if (filmUnderWay(this.#job)) throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
-    const { signal } = (this.#controller = new AbortController())
+    const tracking = workUnderWay.getStore()
+    tracking?.signal.throwIfAborted()
+    const controller = (this.#controller = new AbortController())
+    const { signal } = controller
     let job: FilmJob = { ...about, state: turn ? 'queued' : 'running', progress: 0 }
     const tell = (change: Partial<FilmJob>) => {
       this.#job = job = { ...job, ...change }
@@ -115,6 +119,12 @@ export class FilmJobs {
       },
     )
     this.#ended = done.catch(() => undefined)
+    if (tracking) {
+      const cancel = () => controller.abort()
+      tracking.signal.addEventListener('abort', cancel, { once: true })
+      void this.#ended.then(() => tracking.signal.removeEventListener('abort', cancel))
+      tracking.follow?.(done, () => `${job.state} ${job.progress}%`)
+    }
     return { job, done }
   }
 

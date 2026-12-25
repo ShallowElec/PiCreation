@@ -1,5 +1,5 @@
 /** How 活动 says what was done: its fields and values by the names the rest of the app has for them. */
-import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
+import { CANCELLED, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
 import { MODE_NAMES } from '@picreation/kernel/shared/agentMode'
 import type { Cost } from '@picreation/plugin-api'
 import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
@@ -162,8 +162,13 @@ const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: To
 const ENDS: typeof OUTCOMES = { declined: { word: '已停止', tone: 'neutral' }, unanswered: { word: '已离开', tone: 'neutral' } }
 
 /** How `entry` ended in a word, for what did not simply come to be done. */
-export const outcomeOf = ({ kind, outcome }: Pick<ActivityView, 'kind' | 'outcome'>): { word: string; tone: Tone } | undefined =>
-  (kind === 'end' ? ENDS[outcome] : undefined) ?? OUTCOMES[outcome]
+export function outcomeOf({ kind, outcome, reason, outside }: ActivityView): { word: string; tone: Tone } | undefined {
+  if (kind === 'run' && outside) {
+    if (outcome === 'unanswered') return { word: '待你操作', tone: 'warn' }
+    if (outcome === 'failed' && reason === CANCELLED) return { word: '已取消', tone: 'neutral' }
+  }
+  return (kind === 'end' ? ENDS[outcome] : undefined) ?? OUTCOMES[outcome]
+}
 
 /** The page the setting `field` is on; undefined for one kept where it is used, as the export card's. */
 export function settingPlace(field: string): Where | undefined {

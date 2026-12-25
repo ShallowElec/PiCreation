@@ -213,7 +213,7 @@ function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const nodes = useStore(store, (s) => s.doc.nodes)
-  const busy = useStore(store, (s) => s.runs.get(id)?.state === 'running')
+  const busy = useStore(store, (s) => !outside && s.runs.get(id)?.state === 'running')
   const isBack = useStore(store, (s) => !!setting && mine && !!changes[0] && isSettingBack(s, changes[0]))
   const isKept = useStore(store, (s) => task !== undefined && !!s.keptCards.get(task)?.includes(id))
   const hasOldPicture = useStore(store, (s) => !!pictureBefore(line, s.doc)?.back)
@@ -223,7 +223,7 @@ function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 
     came === 'new' ? '新建' : came === 'deleted' ? '删除' : '',
     line.unlisted ? '已修改' : '',
     line.made ? (picture?.before ? '换了画面' : '新画面') : '',
-    outside ? '不能在这里撤销' : '',
+    outside && (!run || run.outcome === 'done') ? '不能在这里撤销' : '',
     line.kept || isKept ? '保留了之后的修改' : '',
   ].filter(Boolean)
   const word = busy ? '正在生成' : runWord(line)
@@ -243,12 +243,12 @@ function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 
         )}
       </div>
       <span className="activity-side">
-        {word && <Status tone={word === '正在生成' ? 'info' : word === '已取消' ? 'neutral' : 'warn'}>{word}</Status>}
+        {word && <Status tone={word === '正在生成' || word === '进行中' ? 'info' : word === '已取消' ? 'neutral' : 'warn'}>{word}</Status>}
         {(line.undone || isBack) && <Chip>已撤销</Chip>}
         {hasOldPicture && <Chip>已换回原图</Chip>}
         {target === 'gone' && came !== 'deleted' && !line.undone && <Chip>已删除</Chip>}
         {line.cost.some(({ amount }) => amount > 0) && <span className="activity-cost">{costsText(line.cost, false)}</span>}
-        {failed && mayRun && target !== 'gone' && <WayOn store={store} line={line} />}
+        {failed && !outside && mayRun && target !== 'gone' && <WayOn store={store} line={line} />}
         {typeof target === 'function' && (
           <button type="button" className="btn small" onClick={() => target(store)}>
             <icon.Eye />
@@ -313,7 +313,7 @@ export function UndoAll({
   /** What was changed since: of the cards, and which of the settings. */
   const [asked, setAsked] = useState<{ cards: act.Since | undefined; settings: ActivityChange[] }>()
   const kept = state.keptCards.get(task) ?? []
-  const left = holds(state, 'edit') ? lines.filter(({ id }) => !kept.includes(id)) : []
+  const left = holds(state, 'edit') ? lines.filter(({ id, outside }) => !outside && !kept.includes(id)) : []
   const undos = left.flatMap((line) => undoOf(line, state) ?? [])
   const some = undos.includes(true) || left.some((line) => pictureBefore(line, state.doc)?.back === false)
   const settings = lines.flatMap(({ setting, changes, entries: of }) =>

@@ -5,7 +5,10 @@ import { KernelError, type Handlers } from '../shared/rpc'
 
 export function askRoutes({ asks, current }: KernelParts): Handlers<typeof askCalls> {
   return {
-    answerAsk: (id, reply, ctx) => asks.answer(id, reply, ctx.client, ctx.principal),
+    answerAsk(id, reply, ctx) {
+      if (ctx.principal?.kind === 'agent') throw new KernelError('forbidden', '只有人能回答 Agent 的询问')
+      return asks.answer(id, reply, ctx.client, ctx.principal)
+    },
     async answerQuestion(id, reply, { principal }) {
       // An agent would be saying yes to itself.
       if (principal?.kind === 'agent') throw new KernelError('forbidden', '只有人能回答 Agent 的询问')

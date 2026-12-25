@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
@@ -13,6 +13,7 @@ import type { CheckResult, Choice, ModelChoice, ModelEntry } from '@picreation/p
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
 import { useProxy } from './download'
+import { workUnderWay } from './downloadWork'
 import { GatewayLink, type WorkerAsk, type WorkerLink } from './gatewayLink'
 import { WorkerAdmin } from './gateway/workerAdmin'
 import { serve, type Server } from './http'
@@ -350,6 +351,51 @@ it('starts a download a kernel client asked for only once the admin approves it'
   expect(await queued()).toContain(id)
   expect(await call(a, 'downloadsRequested')).toEqual([])
   await worker.dispatch('cancelDownload', [id], {})
+})
+
+it('withdraws a stopped agent’s download from the approval queue, only in the kernel that asked', async () => {
+  const a = await kernelClient(['alice'])
+  const b = await kernelClient(['alice'])
+  const ref = { agent: randomUUID(), key: randomUUID() }
+  const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE, ref)
+  expect(await call(a, 'downloadTask', ref.key)).toMatchObject({ state: 'waiting' })
+  await expect(call(b, 'downloadTask', ref.key, true)).rejects.toMatchObject({ code: 'not-found' })
+  expect(await call(a, 'downloadTask', ref.key, true)).toMatchObject({ state: 'cancelled' })
+  expect(await call(a, 'downloadsRequested')).toEqual([])
+  await expect(call(TOKEN, 'downloadsApprove', id)).rejects.toMatchObject({ code: 'not-found' })
+})
+
+it.each([true, false])('stops the worker’s queued file as well as the initial request (approval required: %s)', async (approve) => {
+  const a = await kernelClient(['alice'])
+  const ref = { agent: randomUUID(), key: randomUUID() }
+  const source = createServer()
+  await new Promise<void>((resolve) => source.listen(0, '127.0.0.1', resolve))
+  const file = `${ref.key}.safetensors`
+  const urls = [`http://127.0.0.1:${(source.address() as AddressInfo).port}/${file}`]
+  try {
+    if (!approve) await call(TOKEN, 'downloadsAnyone', true)
+    const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, file, urls }, ALICE, ref)
+    if (approve) await call(TOKEN, 'downloadsApprove', id)
+    expect((await call<{ state: string }>(a, 'downloadTask', ref.key)).state).toMatch(/queued|running/)
+    expect(await call(a, 'downloadTask', ref.key, true)).toMatchObject({ state: 'cancelled' })
+    const state = async () => (await call<ServerState>(a, 'serverState')).view.downloads.find((d) => d.id === id)?.state
+    await expect.poll(state).toBe('cancelled')
+  } finally {
+    if (!approve) await call(TOKEN, 'downloadsAnyone', false)
+    source.closeAllConnections()
+    await new Promise((resolve) => source.close(resolve))
+  }
+})
+
+it.each([true, false])('does not withdraw a download also requested by a page (page first: %s)', async (first) => {
+  const a = await kernelClient(['alice'])
+  const ref = { agent: randomUUID(), key: randomUUID() }
+  if (first) await call(a, 'downloadsStart', DOWNLOAD, ALICE)
+  const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE, ref)
+  if (!first) await call(a, 'downloadsStart', DOWNLOAD, ALICE)
+  expect(await call(a, 'downloadTask', ref.key, true)).toMatchObject({ state: 'shared' })
+  expect(await call(a, 'downloadsRequested')).toMatchObject([{ id }])
+  await call(a, 'cancelDownload', id)
 })
 
 it('keeps both of two downloads kernel clients ask for at once', async () => {
@@ -2330,6 +2376,37 @@ async function hubDownload(
     await kernel.dispatch('removePlugin', ['test.hub'], asOwner)
   }
 }
+
+it('stops a download on the server through the initiating project kernel after the page call has ended', async () => {
+  await onServer(
+    async (kernel, { as }) => {
+      const stop = new AbortController()
+      const finished: Promise<unknown>[] = []
+      let cancelled = 0
+      try {
+        const result = await workUnderWay.run(
+          {
+            signal: stop.signal,
+            agent: randomUUID(),
+            file: () => expect.fail('No download belongs on the project kernel.'),
+            follow: (done) => finished.push(done),
+            stopped: () => cancelled++,
+          },
+          () => hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE)),
+        )
+        expect(result.requested).toEqual([expect.any(String)])
+        const outcome = Promise.allSettled(finished)
+        stop.abort()
+        expect(await outcome).toMatchObject([{ status: 'rejected' }])
+        expect(cancelled).toBe(1)
+        expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
+      } finally {
+        await call(TOKEN, 'cancelAccount', 'm')
+      }
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
 
 it('reads a site’s model page for a member’s page, and sends their download of it to the server’s worker as a request, with no download started', async () => {
   await onServer(

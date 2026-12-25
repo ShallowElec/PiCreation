@@ -1773,6 +1773,47 @@ input.number {
     var(--sr-float);
 }
 
+.agent-line:has(.agent-proposal) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.agent-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  flex-basis: 100%;
+  min-width: 0;
+  padding: 8px 6px 10px 0;
+  border-bottom: 1px solid var(--sr-field);
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.agent-proposal label {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.agent-proposal textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 35dvh;
+  margin-top: 6px;
+  padding: 6px 8px;
+  resize: vertical;
+  border: 1px solid var(--sr-field);
+  border-radius: 6px;
+  background: none;
+  color: var(--sr-t1);
+  font: inherit;
+  line-height: 1.5;
+  user-select: text;
+}
+
 .agent-field::placeholder {
   color: var(--sr-t3);
 }
@@ -2554,6 +2595,8 @@ input.number {
   position: fixed;
   left: 50%;
   bottom: 64px;
+  max-height: calc(100dvh - 128px);
+  overflow-y: auto;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -2572,6 +2615,8 @@ input.number {
 .toasts p {
   display: flex;
   flex-wrap: wrap;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   align-items: center;
   max-width: min(640px, calc(100vw - 32px));
   box-sizing: border-box;

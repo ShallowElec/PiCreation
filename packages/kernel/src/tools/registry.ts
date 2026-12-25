@@ -7,6 +7,9 @@ import type { Change, Actor, Effect } from '@picreation/core'
 import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Session } from '../session'
+import type { KernelParts } from '../parts'
+import type { Principal } from '../shared/auth'
+import type { ActionCall, ActionAnswer } from './general'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AgentMode } from '../shared/agentMode'
 import { KernelError } from '../shared/rpc'
@@ -49,6 +52,16 @@ export interface CallerContext {
 
 /** What a tool runs with, once the dispatcher has let the call through. */
 export interface ToolContext extends CallerContext {
+  /** The authenticated caller, including the folders and scopes its account actually holds. */
+  principal?: Principal
+  /** A loopback connection to the owner's desktop, not a request forwarded by a server. */
+  local?: boolean
+  keptSource?: KernelParts['keptSource']
+  pluginEffect?(id: string): Effect
+  billed?(backend: string): string | undefined
+  deferred?(waits?: ToolResult): ToolResult | undefined
+  /** Only the catalogue tool can have a line dispatched, with a fresh decision and record of its own. */
+  action?(call: ActionCall): Promise<ActionAnswer>
   /** The project that was open when the call began. */
   session: Session
   /** How far the agent goes by itself by now, for a tool that asks the person itself. */
@@ -99,6 +112,8 @@ interface ToolImage {
 
 export interface ToolResult {
   text: string
+  /** A separate block so a structured reply is still one complete JSON value. */
+  news?: string
   images?: ToolImage[]
   isError?: boolean
   /** What the call spent outside any run, such as a trial request to a provider, for the ledger; never shown to the model. */
@@ -122,7 +137,7 @@ interface ToolBase<A> {
    * `admin` is asked about it.
    */
   admin?: boolean
-  /** The most images a result of it may hold; 2 when left out, as more crowd a model's context. */
+  /** The most images a result of it may hold; 8 when left out. */
   maxImages?: number
   /** The node ids the call acts on, which its question and its entry in 活动 name. */
   targets?(args: A, ctx: ToolContext): string[]
@@ -150,8 +165,7 @@ export type ToolDef<A = unknown> = ToolBase<A> &
         source: 'builtin'
         /**
          * The actions a person has (`shared/catalogue.ts`) that this tool carries out, by their ids; none for one that
-         * does what no action is, such as starting a task. `reach.test.ts` lists those no tool does, and what is missing
-         * where one does only a part.
+         * does what no action is, such as starting a task. `reach.test.ts` checks those only a person may do.
          */
         does: readonly string[]
       }

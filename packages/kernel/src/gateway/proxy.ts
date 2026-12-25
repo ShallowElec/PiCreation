@@ -19,6 +19,8 @@ import { told } from '../told'
 
 /** Who a request is from, as the kernel reads it from `PRINCIPAL_HEADER` (`principalFor`). */
 export interface Person {
+  /** Present only on a prompt for the built-in agent. Never a worker request. */
+  agentTicket?: string
   device: DeviceRef
   account: { id: string; name: string }
   scopes: Scope[]
@@ -40,6 +42,8 @@ export interface Person {
  * its person's account and folder, as it spends as them and uses their paths alone.
  */
 export interface AgentPerson {
+  /** Allows gateway actions only for this MCP request. */
+  agentTicket?: string
   agent: { id: string; name: string }
   account: { id: string; name: string }
   scopes: Scope[]

@@ -74,6 +74,7 @@ import { DISK_FULL } from '../shared/reason'
 import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { Accounts, type Account } from './accounts'
+import { AgentActions } from './agentActions'
 import { agentScopes, agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
 import { Disk, diskSpace, type DiskSpace } from './disk'
@@ -296,6 +297,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const agentTokens = new AgentTokens(join(root, 'agent-tokens.json'), log)
     const invites = new Invites(join(root, 'invites.json'))
     const projects = new ProjectIndex(join(root, 'projects.json'))
+    const agentActions = new AgentActions({ accounts, devices, tokens: agentTokens, projects })
     const settings = new Settings(join(root, 'server.json'), { idleProjectMinutes: options.idleProjectMinutes })
     await Promise.all([accounts.load(), devices.load(), agentTokens.load(), invites.load(), projects.load(), settings.load()])
     const people = new People(root, log)
@@ -366,7 +368,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
-      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : finished(lifecycle.answer(project, ask))),
+      asked: (project, ask) => {
+        if (isWorkerAsk(ask)) return workerAdmin.answer(project.id, ask)
+        if (ask.op === 'agentAction') return finished(agentActions.answer(project, ask, handlers))
+        return finished(lifecycle.answer(project, ask))
+      },
       cancelled: () => accounts.list().flatMap((account) => (account.disabled ? [account.id] : [])),
       shared: (project, ids) =>
         void finished(projects.share(project, ids)).catch((error: unknown) =>
@@ -570,9 +576,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       track(res, 'agent' in person ? person.agent.id : person.device.id)
       passing.set(res, { account: person.account.id, project, events, upload })
       const request = workerAdmin.open(project, person, events)
+      const agent = 'agent' in person ? agentActions.open(project, person.agent.id) : undefined
+      if (agent) person.agentTicket = agent.ticket
       res.on('close', () => {
         passing.delete(res)
         request.close()
+        agent?.close()
       })
       forward(req, res, path, kernel.port, { token: kernel.token, person, request: request.id }, body)
     }
@@ -974,6 +983,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The project may have been unshared from them while the disk was checked.
       const person = personIn(project, who)
       if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
+      if (req.method === 'POST' && rest === '/rpc/agentPrompt') person.agentTicket = agentActions.prompt(project, who.device)
       passOn(req, res, `${url.pathname}${url.search}`, id, state, person, { events: rest === '/events', upload, body })
     }
 

@@ -2,10 +2,11 @@ import type { TokenRequest } from '@picreation/kernel/shared/admin'
 import { inPlaceOf, type ModeSet } from '@picreation/kernel/shared/agentMode'
 import { CALLS, type Session } from '@picreation/kernel/shared/api'
 import { ROLES, type Principal, type Scope } from '@picreation/kernel/shared/auth'
+import { catalogue } from '@picreation/kernel/shared/catalogue'
 import { PAGE_TOKEN_DAYS, type AgentTokenInfo, type MemberInfo } from '@picreation/kernel/shared/gateway'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import { parseArgs } from '@picreation/kernel/shared/rpc'
-import { keptAgentTokens } from '@picreation/kernel/testing'
+import { keptAgentTokens, pageAction, pageCaller, Views } from '@picreation/kernel/testing'
 import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -13,6 +14,7 @@ import { SERVER_RAISE_VERSION, type AgentInstallResult, type LocalPort, type Ser
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
+import { jump } from '../../places/places'
 import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
 import { agentAccessLabel } from './agentTokens'
@@ -254,11 +256,13 @@ async function memberSection(tokens: AgentTokenInfo[] = [], role: MemberInfo['ro
     principal: { scopes: [...ROLES[role]], account: MINE.account },
     server: { name: '机房', role },
   }
-  const shown = mount(<ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const shown = mount(<ExternalAgents store={store} />)
   await shown.settle()
-  return shown
+  return { ...shown, store }
 }
 
+const DAY = 24 * 60 * 60 * 1000
 const MINE: AgentTokenInfo = {
   id: 't1',
   account: 'b'.repeat(16),
@@ -267,6 +271,60 @@ const MINE: AgentTokenInfo = {
   createdAt: 1,
   expiresAt: null,
 }
+
+async function offerToken(store: Store, request: TokenRequest) {
+  const views = new Views({
+    present: (_, account, scope) => (!account || account === MINE.account) && scope !== 'admin',
+    emit: ({ target }) => {
+      if (target.kind === 'place') jump(store, target)
+    },
+  })
+  views.report('page', { viewport: { x: 0, y: 0, width: 620, height: 480, zoom: 1 }, selection: [], focused: true })
+  await act(async () => {
+    await pageAction(
+      catalogue({}).find((entry) => entry.id === 'agentTokens.create')!,
+      [request],
+      pageCaller(MINE.account),
+      views,
+    )
+  })
+}
+
+it('a member can review a draft, create it on their own page and see the token only until 完成', async () => {
+  const made = vi.spyOn(gateway, 'agentTokens.create').mockResolvedValue({ token: 'shown-once', info: MINE, mcp: { projects: [] } })
+  const shown = await memberSection()
+  const request: TokenRequest = {
+    name: 'Studio',
+    kind: 'agent',
+    scopes: ['view', 'edit', 'run'],
+    ttlMs: 7 * DAY,
+    limits: { allowance: { amount: 2, currency: 'USD' } },
+  }
+  await offerToken(shown.store, request)
+  expect(shown.valueOf('令牌名称')).toBe('Studio')
+  expect(shown.valueOf('每个项目额度')).toBe('2')
+  await shown.click('创建访问令牌')
+  expect(made).not.toHaveBeenCalled()
+  await shown.click('创建')
+  expect(made).toHaveBeenCalledExactlyOnceWith(request)
+  expect(shown.text()).toContain('shown-once')
+  await shown.click('完成')
+  expect(shown.text()).not.toContain('shown-once')
+  expect(JSON.stringify(shown.store.state)).not.toContain('shown-once')
+})
+
+it.each([false, true])('a desktop draft keeps custom scopes and the term the server permits (marked: %s)', async (marked) => {
+  desk.marked = marked
+  const made = vi.fn().mockResolvedValue(null)
+  desk.server = { version: SERVER_RAISE_VERSION, createToken: made }
+  const shown = await memberSection()
+  const grant = { name: 'Studio', kind: 'agent' as const, scopes: ['view', 'own'] satisfies Scope[] }
+  await offerToken(shown.store, { ...grant, ttlMs: 40 * DAY })
+  expect(shown.text()).toContain('查看、个人')
+  expect(made).not.toHaveBeenCalled()
+  await shown.click('创建访问令牌')
+  expect(made).toHaveBeenCalledExactlyOnceWith({ ...grant, ttlDays: marked ? 40 : PAGE_TOKEN_DAYS })
+})
 
 it('a member on a server in a browser sees their own tokens', async () => {
   const shown = await memberSection([MINE])
@@ -402,7 +460,6 @@ it.each([
   expect([raiseToken.mock.calls, list.mock.calls.length]).toEqual([[['t1']], reads])
 })
 
-const DAY = 24 * 60 * 60 * 1000
 const limits = { allowance: { amount: 5, currency: 'CNY' } }
 type Grants = Pick<TokenRequest, 'scopes' | 'ttlMs' | 'limits'>
 

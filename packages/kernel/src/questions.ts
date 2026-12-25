@@ -30,10 +30,10 @@ import {
   type QuestionReply,
   type Withdrawn,
 } from './shared/question'
-import { currentResult, madeNow, money, readImage } from './shared/image'
+import { currentResult, madeNow, money, readImage, stepChain } from './shared/image'
 import { KernelError } from './shared/rpc'
-import { callOf, costSchema, listedSchema, stepsOf } from './shared/steps'
-import { beyond } from './spend'
+import { callOf, costSchema, listedSchema, stepsOf, stepsToRun, type StepsRun } from './shared/steps'
+import { beyond, type SpendRequest } from './spend'
 
 /** How long a yes may wait for its call, after which what was agreed to may be long past what the person has in mind. */
 const YES_MS = 24 * 60 * 60_000
@@ -106,6 +106,8 @@ const keptSchema = z.object({
   plan: z.object({ summary: z.string(), made: z.record(z.string(), z.string()) }).optional(),
   /** Takes further lines while it waits. */
   open: z.boolean().optional(),
+  /** Only other lines of this same call may join it. */
+  batch: z.string().optional(),
   lines: z.array(lineSchema),
 })
 export type Question = z.infer<typeof keptSchema>
@@ -116,15 +118,21 @@ const fileSchema = z.object({ next: z.number(), questions: z.array(keptSchema), 
 
 /** A call that needs a yes: who asks, and the line it puts to the person. */
 export interface Wanted extends Pick<Question, 'who' | 'turn' | 'agent' | 'task' | 'account' | 'scope' | 'node'> {
+  batch?: string
   /** It may stand with others in one question. */
   joins: boolean
-  line: Omit<Line, 'id' | 'answer' | 'lifted' | 'refused' | 'told' | 'used' | 'by' | 'ran' | 'planned' | 'nth' | 'why' | 'needs'>
+  line: Omit<Line, 'id' | 'answer' | 'lifted' | 'refused' | 'told' | 'used' | 'by' | 'ran' | 'planned' | 'why' | 'needs'>
   /** Its digest with the cards of `made` named as a plan's lines name them. */
   as(made: Readonly<Record<string, string>>): string
   /** What each card is to a line of a plan, by id (`Line.planned`). */
   planned?: Readonly<Record<string, string>>
   /** Nothing but what a plan says of it holds it back. */
   free?: boolean
+}
+
+/** All that is needed to compare a call with a yes, without asking or using it. */
+type Comparison = Pick<Wanted, 'who' | 'batch' | 'as' | 'planned'> & {
+  line: Pick<Line, 'digest' | 'nth' | 'cards' | 'terms' | 'price'>
 }
 
 /** What a yes covers of what a call does, as it finds out only once under way. */
@@ -226,25 +234,55 @@ function sorted(value: unknown): unknown {
 /** Call `tool` with `args`, its handles replaced by the ids they stand for. */
 export const digestOf = (tool: string, args: unknown): string => hash([tool, args])
 
+type RunOptions = StepsRun & Pick<SpendRequest, 'anew' | 'shown' | 'prices'>
+
+/** Only the options of this picture: a decision on a run holds whichever tool and other pictures it came with. */
+function choiceOf({ until, again, free, anew, shown, prices }: RunOptions, node: string): string | undefined {
+  const steps = shown?.[node]
+  const price = prices?.[node]
+  return until === undefined && !again && !free && !anew && !steps && !price ? undefined : hash({ until, again, free, anew, steps, price })
+}
+
 /**
  * A run of `kind` of each of `nodes`, or of no card at all, with how that card stands: what the person says is kept of
  * each by itself, whatever call starts it, in whatever order or company. `given` is what a tool's own spend is told besides
  * its cards, as another size is another spend.
  */
-export const runsOf = (document: ProjectDocument, kind: string, nodes: readonly string[], given?: string): Record<string, string> =>
-  Object.fromEntries(
-    (nodes.length ? nodes : ['']).map((node) => [
-      `${kind}\n${node}`,
+export function runsOf(
+  document: ProjectDocument,
+  kind: string,
+  nodes: readonly string[],
+  given?: string | RunOptions,
+): Record<string, string> {
+  const how = typeof given === 'string' ? undefined : given
+  return Object.fromEntries(
+    (nodes.length ? nodes : ['']).map((node) => {
+      const key = `${kind}\n${node}`
       // What a line of a plan makes is no card yet.
-      PLACE.test(node) ? '' : [stoodState(document, node, kind), ...(given === undefined ? [] : [given])].join('\n'),
-    ]),
+      if (PLACE.test(node)) return [key, '']
+      const state = stoodState(document, node, kind, how)
+      const choice = typeof given === 'string' || given === undefined ? given : choiceOf(given, node)
+      return [key, choice === undefined ? state : `${state}\n${choice}`]
+    }),
   )
+}
 
 /** Run `kind` of `nodes`, the same whichever tool starts it and in whatever order it names them. */
-export const runDigest = (
-  { kind, nodes }: { kind: string; nodes: readonly string[] },
+export function runDigest(
+  request: { kind: string; nodes: readonly string[] } & RunOptions,
   made: Readonly<Record<string, string>> = {},
-): string => digestOf('run', { kind, nodes: [...new Set(nodes.map((id) => made[id] ?? id))].toSorted() })
+): string {
+  const { kind, nodes } = request
+  const names = new Set<string>()
+  let choices: Map<string, string> | undefined
+  for (const node of nodes) {
+    const name = made[node] ?? node
+    names.add(name)
+    const choice = choiceOf(request, node)
+    if (choice !== undefined) (choices ??= new Map()).set(name, choice)
+  }
+  return digestOf('run', { kind, nodes: [...names].toSorted(), ...(choices && { choices: Object.fromEntries(choices) }) })
+}
 
 /** Has `renamed` leave `nodes` out. */
 export const without = (nodes: readonly string[]): Record<string, string> => Object.fromEntries(nodes.map((id) => [id, '']))
@@ -273,14 +311,18 @@ export function cardState({ nodes, edges }: ProjectDocument, id: string, loose =
  * What a run of `kind` of card `id` reads, by which it is the same run whatever else is done to the card: what a picture
  * is made from (`madeNow`) and how many, or for edit steps alone the picture they work on, and its steps.
  */
-function stoodState(document: ProjectDocument, id: string, kind: string): string {
+function stoodState(document: ProjectDocument, id: string, kind: string, how?: StepsRun): string {
   const node = document.nodes[id]
   const p = readImage(node)
   if (!p) {
     const { name: _name, size: _size, ...reads } = node?.params ?? {}
     return hash(reads)
   }
-  const from = kind === 'steps' || !p.recipe ? currentResult(p)?.asset : [madeNow(document, id), p.recipe.count]
+  if (kind === 'steps') {
+    const steps = stepsToRun(stepChain(p), how)
+    return hash([steps[0]?.input ?? currentResult(p)?.asset ?? null, steps.map(({ step }) => callOf(step))])
+  }
+  const from = !p.recipe ? currentResult(p)?.asset : [madeNow(document, id), p.recipe.count]
   const steps = stepsOf(p).flatMap((step) => (step.on ? [callOf(step)] : []))
   return hash([from ?? null, steps])
 }
@@ -675,7 +717,17 @@ export class Questions {
       const rest = stale ? this.#with(stale.line, { used: true }) : this.#questions
       const gone = this.#covered(who, wanted.turn, [line])
       const joined = wanted.joins
-        ? rest.find((q) => !gone.includes(q) && q.open && q.who === who && q.turn === wanted.turn && q.scope === wanted.scope && waits(q))
+        ? rest.find(
+            (q) =>
+              !gone.includes(q) &&
+              q.open &&
+              q.batch === wanted.batch &&
+              q.who === who &&
+              q.turn === wanted.turn &&
+              q.scope === wanted.scope &&
+              q.lines[0]?.irreversible === asked.irreversible &&
+              waits(q),
+          )
         : undefined
       this.#holds(who, joined ? 0 : 1, 1, gone)
       const { joins, line: _line, as: _as, planned: _planned, free: _free, ...asker } = wanted
@@ -758,8 +810,12 @@ export class Questions {
       !changes?.length &&
       !gives.length &&
       lines.some((by) => {
-        const [is, of] = runs && by.runs ? [Object.keys(runs), Object.keys(by.runs)] : [about, by.about]
-        return !by.gives.length && !!is?.length && is.every((one) => of?.includes(one))
+        if (by.gives.length) return false
+        if (runs && by.runs) {
+          const keys = Object.keys(runs)
+          return keys.length > 0 && keys.every((key) => by.runs![key] === runs[key])
+        }
+        return !!about?.length && about.every((one) => by.about?.includes(one))
       })
     return this.#questions.filter(
       (q) => q.who === who && q.turn === turn && q.lines.every((line) => !line.answer && !line.held && covers(line)),
@@ -851,13 +907,23 @@ export class Questions {
     })
   }
 
+  /** Whether a run that needs a yes has one waiting for it. Looking must not take the yes or change a pending line. */
+  approved(wanted: Comparison): boolean {
+    const had = this.#had(wanted)
+    const now = Date.now()
+    return !had.some(({ line }) => !line.answer) && had.some((one) => usable(one.line, now) && same(one, wanted))
+  }
+
   /** The lines there are of the call `wanted` is. */
-  #had(wanted: Wanted): Had[] {
+  #had(wanted: Comparison): Had[] {
     return this.#questions
       .filter((q) => q.who === wanted.who)
       .flatMap((q) => {
         const digest = digestIn(q, wanted)
-        return q.lines.filter((line) => line.digest === digest).map((line) => ({ q, line }))
+        const matching = q.lines.filter((line) => line.digest === digest)
+        // Identical actions in one batch can be independent (two copies of the same note). One approval buys one copy.
+        const distinct = wanted.batch && q.batch && (wanted.batch === q.batch || matching.length > 1)
+        return matching.flatMap((line) => (!distinct || line.nth === wanted.line.nth ? [{ q, line }] : []))
       })
   }
 
@@ -1011,11 +1077,11 @@ interface Refused extends Had {
 }
 
 /** Whether a yes to `had` is one to `is`: of the same cards as they were, risking nothing more and costing no more. */
-const same = (had: Had, is: Wanted) =>
+const same = (had: Had, is: Comparison) =>
   !changedIn(had, is).length && is.line.terms.every((term) => had.line.terms.includes(term)) && !dearer(had.line, is.line)
 
 /** The digest of `wanted` as the lines of `q` have theirs. */
-const digestIn = ({ plan }: Question, { as, line }: Wanted): string => (plan ? as(plan.made) : line.digest)
+const digestIn = ({ plan }: Question, { as, line }: Comparison): string => (plan ? as(plan.made) : line.digest)
 
 /** Whether `is` costs more than a yes to `was` covers. */
 function dearer(was: Line, is: Pick<Covered, 'price'>): boolean {
@@ -1055,7 +1121,7 @@ const saidBy = ({ agent, task, plan }: Pick<Question, 'agent' | 'task' | 'plan'>
 })
 
 /** The names of the cards that are not as they were in `had`. */
-const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Wanted): string[] =>
+const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Comparison): string[] =>
   Object.entries(cards).flatMap(([id, { name, was }]) => {
     const had = line.cards[q.plan?.made[id] ?? id]?.was
     return had === (line.planned ? (planned?.[id] ?? was) : was) ? [] : [`「${nameIn(name)}」`]

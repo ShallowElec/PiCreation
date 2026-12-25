@@ -1,7 +1,8 @@
 import { CANCELLED, type ActivityChange, type ActivityView } from '@picreation/kernel/shared/activity'
+import { backgroundEntry } from '@picreation/kernel/testing'
 import { describe, expect, it } from 'vitest'
 import type { State } from '../store'
-import { countsOf, linesOf, pictureBefore, undoOf, type Line } from './outcome'
+import { countsOf, failuresOf, linesOf, pictureBefore, undoOf, type Line } from './outcome'
 
 let made = 0
 const entry = (more: Partial<ActivityView>): ActivityView => ({
@@ -130,6 +131,32 @@ it.each([
   const nodes = { p: { id: 'p', type: 'image', position: { x: 0, y: 0 }, params } }
   const run = ran('p', { changes: [{ node: 'p', field: 'picture', before: { asset: asset('a') }, after: { asset: asset('b') } }] })
   expect(pictureBefore(lines([run])[0] as Line, { nodes, edges: {} })).toEqual(before)
+})
+
+it.each([
+  ['running', undefined, '进行中', 0],
+  ['done', undefined, '完成', 0],
+  ['failed', '磁盘已满', '失败', 1],
+  ['failed', CANCELLED, '已取消', 0],
+  ['unanswered', undefined, '待你操作', 0],
+  ['unfinished', undefined, '没有做完', 0],
+] as const)('counts a background job once by its outcome (%s, %s), never by the successful start', (outcome, reason, word, failed) => {
+  const start = entry({ title: '下载模型', outside: true })
+  const job = { ...backgroundEntry('download', start.at, start.title, start), outcome, reason }
+  const task = { id: start.id, entries: [start, job] }
+  const result = lines(task.entries)
+  expect(countsOf(task, result)).toEqual([[word, 1]])
+  expect(failuresOf(task, result)).toBe(failed)
+})
+
+it('keeps the document edit and each job started by the same tool in the result', () => {
+  const start = { ...wrote('p', prompt('白天', '傍晚')), outside: true }
+  const job = (id: string) => backgroundEntry(id, start.at, '下载模型', start)
+  const entries: ActivityView[] = [start, { ...job('a'), outcome: 'done' }, { ...job('b'), outcome: 'failed' }]
+  expect(countsOf({ id: start.id, entries }, lines(entries))).toEqual([
+    ['完成', 2],
+    ['失败', 1],
+  ])
 })
 
 it('countsOf tells pictures still being made, those called off and calls that failed from what is done', () => {

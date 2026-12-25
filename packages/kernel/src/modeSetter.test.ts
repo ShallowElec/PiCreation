@@ -33,6 +33,7 @@ it.each<[string, Principal, Record<string, ModeSet>, boolean]>([
   ['a person through the desktop app’s dialog', { ...person, shell: true }, {}, true],
   ['an agent of no mode', agent(), {}, false],
   ['an agent in 自动', agent({ is: 'auto' }), {}, false],
+  ['an approved action in 自动', { ...agent({ is: 'auto' }), acting: { actor: 'external:codex', turn: 't' } }, {}, true],
   ['an agent in 全部放行', agent({ is: 'bypass' }), {}, true],
   ['an agent whose 全部放行 is over', agent({ is: 'bypass', until: 1 }), {}, false],
   ['an agent in 全部放行 but not in this project', agent({ is: 'bypass' }), { 'external:codex': { is: 'review' } }, false],

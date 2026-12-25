@@ -41,6 +41,8 @@ export function PromptLine({
 }) {
   const agent = useStore(store, (s) => s.agent)
   const prompts = useStore(store, (s) => s.agentPrompts)
+  const proposals = useStore(store, (s) => s.agentDrafts)
+  const [proposal] = proposals
   // The line stays while it folds back, after it was closed.
   const [shown, setShown] = useState(open)
   if (open && !shown) setShown(true)
@@ -69,14 +71,19 @@ export function PromptLine({
 
   // Words on their way to the kernel: Enter again before it answers would send them twice.
   const [sending, setSending] = useState(false)
-  /** Sends the field's words, which then empties but for what is typed meanwhile. */
-  const send = async () => {
-    const words = text.trim()
+  const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
+  /** Only the explicit draft button can send a proposal. Never clear the person's own field on that path. */
+  const send = async (suggestion?: typeof proposal) => {
+    const words = (suggestion?.text ?? text).trim()
     if (!words || sending) return
     setSending(true)
     const isTaken = await act.askAgent(store, words)
     setSending(false)
     if (!isTaken) return
+    if (suggestion) {
+      if (store.state.agentDrafts[0] === suggestion) dismissDraft()
+      return
+    }
     setDraft((now) => (now.trim() === words ? '' : now))
     setAt(-1)
   }
@@ -92,6 +99,32 @@ export function PromptLine({
   if (!shown) return null
   return (
     <Line closing={!open} onGone={gone} onEscape={close}>
+      {proposal && (
+        <div className="agent-proposal">
+          <label>
+            <bdi>{proposal.name}</bdi> 拟稿
+            <textarea
+              autoFocus
+              aria-label={`${proposal.name} 拟稿`}
+              value={proposal.text}
+              rows={3}
+              onChange={(e) => store.set({ agentDrafts: [{ ...proposal, text: e.target.value }, ...proposals.slice(1)] })}
+            />
+          </label>
+          {proposals.length > 1 && <span>还有 {proposals.length - 1} 份</span>}
+          <button type="button" className="link quiet-link" disabled={sending} onClick={dismissDraft}>
+            不用
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            disabled={signedOut || sending || !proposal.text.trim()}
+            onClick={() => void send(proposal)}
+          >
+            发送草稿
+          </button>
+        </div>
+      )}
       {signedOut ? (
         <p className="agent-note">
           先登录一个模型提供商
@@ -169,7 +202,7 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
       ],
       { ...GROW, duration: duration('unfold', GROW.duration), fill: 'both' },
     )
-    el.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true })
+    el.querySelector<HTMLElement>('textarea, input, button')?.focus({ preventScroll: true })
   }, [])
   useLayoutEffect(() => {
     const animation = growing.current

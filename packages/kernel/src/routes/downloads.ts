@@ -66,8 +66,9 @@ export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCa
       queue.clear()
       await machines.clearDownloads()
     },
-    async saveNetSettings(settings, ctx) {
+    async saveNetSettings(patch, ctx) {
       const before = net()
+      const settings = { ...before, ...patch }
       await prefs.update({ net: settings })
       applyNet(parts, before)
       await ownActivity.record(ctx.principal, ownActivity.changes({ ...before }, settings, 'net.'))

@@ -11,24 +11,27 @@ import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without } from '../activityChanges'
+import { workUnderWay } from '../downloadWork'
 import type { Grants } from '../permissions'
 import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
 import { askerOf, cardState, modesThat, taskOf, type Wanted } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
-import type { Scope as TokenScope } from '../shared/auth'
+import type { Principal, Scope as TokenScope } from '../shared/auth'
+import type { ActionAnswer, ActionCall } from './general'
 import { agentKey } from '../agentModes'
 import { OWNER } from '../auth'
 import { modeNow, type AgentMode } from '../shared/agentMode'
-import { CALLS } from '../shared/api'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
-import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
+import { KernelError, type ErrorCode } from '../shared/rpc'
+import { actions } from './actionIndex'
 import { told } from '../told'
 import { aboutOf, actsOf, judge, type Judged } from './acts'
 import { callDigest, givenBy, toldOf } from './asked'
 import { Handles, resolveHandles } from './handles'
-import { SpendConsent } from './consent'
+import { previewRun, SpendConsent } from './consent'
+import { beforeSpend } from './once'
 import { proposed, resultsAside } from './plan'
 import { cardsAsked, readFacts, inNews, inWaiting, ruledOut } from './questions'
 import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -49,6 +52,8 @@ export const tierOf = (scopes: readonly TokenScope[]): Tier | null =>
 
 export interface Scope {
   audience: Audience
+  principal?: Principal
+  remote?: true
   tier: Tier
   /** What the caller may spend on runs without asking. */
   allowance?: Allowance
@@ -60,6 +65,11 @@ export interface Scope {
 
 export interface DispatcherOptions {
   registry: ToolRegistry
+  desktop?: boolean
+  owner?(): Principal
+  keptSource?: ToolContext['keptSource']
+  pluginEffect?: ToolContext['pluginEffect']
+  billed?: ToolContext['billed']
   /** The open project's session; throws when none is open. */
   session(): Session
   /** The grants the session's bus checks. */
@@ -94,8 +104,13 @@ const TASK_OVER = 'This task is finished already, and the person was told so. St
 
 /** Whether the action by this id changes something that is not of the project, as the plugins installed. */
 function actsOutside(id: string): boolean {
-  const said = Object.hasOwn(CALLS, id) ? (CALLS as CallTable)[id]!.said : undefined
-  return !!said && 'at' in said && said.undo !== 'look' && !['canvas', 'film', 'queue'].includes(said.at)
+  const entry = actions().get(id)
+  return (
+    !!entry &&
+    entry.undo !== 'look' &&
+    !['page', 'shell', 'worker'].includes(entry.source) &&
+    !['canvas', 'film', 'queue'].includes(entry.at)
+  )
 }
 
 export class Dispatcher {
@@ -127,7 +142,9 @@ export class Dispatcher {
     const { record, ended } = this.#recorded(activity, session, name, rawArgs, heard)
     const stopped = live?.refuses(caller, name) ?? false
     const def = this.#options.registry.get(name)
-    const over = stopped ? undefined : live?.began(caller, session!, record, def?.title ?? '未知工具', def?.does)
+    const over = stopped
+      ? undefined
+      : live?.began(caller, session!, record, def?.title ?? '未知工具', name === 'do_actions' ? [] : def?.does)
     let failure: unknown
     const result = await callUnderWay.run(record, () =>
       this.#answered(name, rawArgs, heard, scope, record, stopped, (error) => {
@@ -143,7 +160,9 @@ export class Dispatcher {
     if (stopped || halted) return { text: STOPPED, isError: true }
     // An agent that never looks at its questions hears of the answers all the same.
     const news = (await session?.questions?.news(askerOf(caller)).catch((error: unknown) => this.#unsaid(error))) ?? []
-    return news.length ? { ...result, text: `${inNews(news)}\n\n${result.text}` } : result
+    if (!news.length) return result
+    if (name === 'find_action' || name === 'read_app' || name === 'do_actions') return { ...result, news: inNews(news) }
+    return { ...result, text: `${inNews(news)}\n\n${result.text}` }
   }
 
   #unsaid(error: unknown): undefined {
@@ -157,7 +176,8 @@ export class Dispatcher {
     this.#loose.set(session, loose)
     const now = Date.now()
     const had = loose.get(caller.actor)
-    const turn = had && now - had.last < OVER_MS ? had.turn : randomUUID()
+    const previous = had ?? session.ledger.loose(caller.actor)
+    const turn = previous && now - previous.last < OVER_MS ? previous.turn : randomUUID()
     loose.set(caller.actor, { turn, last: now })
     return { ...caller, turn, loose: true }
   }
@@ -191,7 +211,14 @@ export class Dispatcher {
   }
 
   /** The record of a call that begins now, and what has `activity` say how it ended. */
-  #recorded(activity: Activity | undefined, session: Session | undefined, name: string, rawArgs: unknown, caller: CallerContext) {
+  #recorded(
+    activity: Activity | undefined,
+    session: Session | undefined,
+    name: string,
+    rawArgs: unknown,
+    caller: CallerContext,
+    action?: ToolDef,
+  ) {
     const { registry } = this.#options
     const record = new CallRecord(randomUUID())
     record.agent = caller.name
@@ -202,7 +229,7 @@ export class Dispatcher {
           record.over = true
         },
       }
-    const def = registry.get(name)
+    const def = action ?? registry.get(name)
     const at = Date.now()
     if (caller.turn !== undefined) {
       const task = caller.turnLabel?.replace(/^Agent：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
@@ -211,9 +238,10 @@ export class Dispatcher {
     // What it was given that nobody is to read, which the words of an error may hold too.
     const hidden = new Set<string>()
     const args = this.#tried(name, () => {
-      const kept = def && declared(registry.marked(def), rawArgs, activity.cut, hidden)
+      const kept = action ? undefined : def && declared(registry.marked(def), rawArgs, activity.cut, hidden)
       return kept !== undefined && JSON.stringify(kept).length <= MAX_TEXT ? kept : undefined
     })
+    const preview = name === 'do_actions' && rawArgs !== null && typeof rawArgs === 'object' && 'check' in rawArgs && rawArgs.check === true
     const entry: ActivityEntry = {
       id: record.id,
       at,
@@ -222,16 +250,16 @@ export class Dispatcher {
       ...(caller.name === undefined ? {} : { name: caller.name }),
       ...accountOf(caller),
       ...record.task,
-      title: def?.title ?? '未知工具',
+      title: preview ? '预览操作' : (def?.title ?? '未知工具'),
       tool: name.slice(0, 64),
-      ...(def ? { effect: def.effect } : {}),
-      ...(def?.does?.some(actsOutside) ? { outside: true } : {}),
+      ...(def ? { effect: preview ? 'read' : def.effect } : {}),
+      ...(def?.name !== 'do_actions' && def?.does?.some(actsOutside) ? { outside: true } : {}),
       ...(args === undefined ? {} : { args }),
     }
     // A look that never ended is nobody's loss, so it is written once, as it ends.
-    const looks = def?.effect === 'read'
+    const looks = entry.effect === 'read'
     if (!looks) this.#tried(name, () => activity.begin(entry))
-    const ended = (result: ToolResult, failure: unknown) => {
+    const ended = (result: ToolResult, failure: unknown, hint = false) => {
       record.over = true
       const ms = Date.now() - at
       const say = (more: Omit<Partial<ActivityEntry>, 'id'>) =>
@@ -250,7 +278,9 @@ export class Dispatcher {
           ...(record.agreed ? { agreed: true } : {}),
           ...(record.waited ? { waited: record.waited } : {}),
           ...(record.within ? { within: record.within } : {}),
-          ...outcomeOf(record, result, failure, caller.signal.aborted, (text) => activity.cut(without(text, hidden))),
+          ...(hint
+            ? { outcome: 'unanswered' as const, reason: '已提示，等你操作' }
+            : outcomeOf(record, result, failure, caller.signal.aborted, (text) => activity.cut(without(text, hidden)))),
         })
         return true
       })
@@ -292,6 +322,37 @@ export class Dispatcher {
     }
   }
 
+  /** A catalogue line goes through the very same decision and spend gate as a single-purpose tool. */
+  async #action(call: ActionCall, batch: string, session: Session, caller: CallerContext, scope: Scope): Promise<ActionAnswer> {
+    if (session !== this.#openSession()) throw new KernelError('conflict', '项目已切换')
+    const { def } = call
+    // The envelope already records a preview. Its lines must not appear as completed edits in the receipt.
+    const { record, ended } = this.#recorded(call.check ? undefined : session.activity, session, 'do_actions', undefined, caller, def)
+    const live = this.#options.live
+    // The authenticated request can predate a mode change made while another line was running.
+    const over = call.check ? undefined : live?.began({ ...caller, standing: live.standing(caller) }, session, record, def.title, def.does)
+    try {
+      const result = await callUnderWay.run(record, () => this.#call(def.name, call.args, caller, scope, record, call, batch))
+      const value = call.result()
+      const hint = !!value && typeof value === 'object' && 'status' in value && value.status === 'hint'
+      ended(result, undefined, hint)
+      if (record.ruled?.is === 'wait') return { status: 'waiting', reason: result.text }
+      if (result.isError) return { status: 'failed', reason: result.text }
+      if (hint) return { status: 'waiting', result: value, reason: 'The person must finish this on their page. Do not retry.' }
+      return call.check ? { status: 'check', result: call.preview } : { status: 'done', result: value }
+    } catch (error) {
+      const { message, detail } = told(error, this.#options.served, scope.admin)
+      const reason =
+        call.secret && !(error instanceof KernelError)
+          ? 'The private input could not be applied. Check the destination and try again.'
+          : [message, detail].filter(Boolean).join(': ')
+      ended({ text: reason, isError: true }, call.secret ? undefined : error)
+      return { status: 'failed', reason }
+    } finally {
+      over?.()
+    }
+  }
+
   /** Tool `name` and its arguments, once `scope` may call it and they are right, with the ids its handles stand for in `handles`. */
   #checked(name: string, rawArgs: unknown, scope: Scope, handles: () => Pick<Handles, 'id'>): { def: ToolDef; args: unknown } {
     const { registry } = this.#options
@@ -304,8 +365,14 @@ export class Dispatcher {
       throw new KernelError('not-found', `There is no tool ${name}. The tools are: ${names}.`)
     }
     // Checked before the arguments, so a model is never asked to fix a call it may not make at all.
-    if (RANK[scope.tier] < RANK[NEEDS[def.effect]])
+    if (RANK[scope.tier] < RANK[NEEDS[def.effect]]) {
+      if (name === 'do_actions')
+        throw new KernelError(
+          'forbidden',
+          'do_actions needs 编辑. Use read_app to look or ask the person to raise this connection’s reach.',
+        )
       throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
+    }
     if (def.admin && !scope.admin)
       throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
     const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles()), IN_ENGLISH)
@@ -313,9 +380,18 @@ export class Dispatcher {
     return { def, args: parsed.data }
   }
 
-  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
+  async #call(
+    name: string,
+    rawArgs: unknown,
+    caller: CallerContext,
+    scope: Scope,
+    record: CallRecord,
+    action?: ActionCall,
+    batch?: string,
+  ): Promise<ToolResult> {
     const { grants, registry } = this.#options
-    const { def, args } = this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
+    const { def, args } = action ?? this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
+    const marked = action?.schema ?? registry.marked(def)
     const finished = caller.turn !== undefined && this.#finished.has(caller.turn)
     if (finished && (def.effect !== 'read' || def.does?.some(actsOutside))) throw new KernelError('refused', TASK_OVER)
     const session = this.#options.session()
@@ -338,8 +414,16 @@ export class Dispatcher {
     // Every tool of a task writes under its label, whichever writes first, since the turn's step keeps the first label.
     const task = caller.turn === undefined ? undefined : tasks.get(caller.turn)
     const turnLabel = caller.turnLabel ?? (task === undefined ? undefined : `${caller.name ?? '外部 Agent'}：${task}`)
+    const principal = scope.principal ?? (scope.audience === 'builtin' ? this.#options.owner?.() : undefined)
     const ctx: ToolContext = {
       ...caller,
+      ...(principal && { principal }),
+      local: !!this.#options.desktop && !this.#options.served && !scope.remote && (scope.audience === 'mcp' || principal?.kind === 'owner'),
+      ...(this.#options.keptSource && { keptSource: this.#options.keptSource }),
+      ...(this.#options.pluginEffect && { pluginEffect: this.#options.pluginEffect }),
+      ...(this.#options.billed && { billed: this.#options.billed }),
+      deferred: (waits) => (consent.waits ??= waits),
+      ...(name === 'do_actions' && { action: (call: ActionCall) => this.#action(call, record.id, session, caller, scope) }),
       ...(turnLabel === undefined ? {} : { turnLabel }),
       session,
       get mode() {
@@ -390,12 +474,25 @@ export class Dispatcher {
       },
       grant(command) {
         // Only what the agent's mode or the person let through, and only once it has.
-        if (!approved || def.effect !== 'destructive' || session.effectOf(command) !== 'destructive')
-          throw new Error(`no approval to grant ${command}`)
+        if (action) {
+          caller.signal.throwIfAborted()
+          if (session.closed || !ctx.stands()) throw new KernelError('refused', 'The project or approval changed. Check this action again.')
+          if (action.historyRev !== undefined && session.bus.rev !== action.historyRev)
+            throw new KernelError('conflict', 'The history changed. Read the project again before undoing.')
+        }
+        const history = command === 'undo' || command === 'redo'
+        const allowed =
+          name === 'do_actions'
+            ? command === 'undo'
+            : action && history
+              ? action.historyRev !== undefined
+              : session.effectOf(command) === 'destructive'
+        if (!approved || def.effect !== 'destructive' || !allowed) throw new Error(`no approval to grant ${command}`)
         return grants.issue(caller.actor, command)
       },
       spend: (request) => {
         if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
+        const signal = workUnderWay.getStore()?.signal ?? caller.signal
         return this.#options.spend.run(
           {
             ...request,
@@ -404,12 +501,18 @@ export class Dispatcher {
             ...startedBy(caller),
             call: record.id,
             ...(caller.client ? { client: caller.client } : {}),
-            signal: request.signal ? AbortSignal.any([caller.signal, request.signal]) : caller.signal,
-            consent: consent.of(request),
+            signal: request.signal ? AbortSignal.any([signal, request.signal]) : signal,
+            consent: Object.assign(consent.of(request), { beforeSpend: beforeSpend(ctx) }),
           },
           consent.allowance,
         )
       },
+    }
+    // The envelope has no authority of its own except to roll its writes back. Never digest or display raw lines.
+    if (name === 'do_actions') {
+      approved = true
+      caller.signal.throwIfAborted()
+      return cap(def, registry.schema(def), args, await def.run(args, ctx))
     }
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
@@ -424,7 +527,26 @@ export class Dispatcher {
     const cards = cardsAsked(session.bus.document, targets)
     const title = titleOf(def, acts, asked)
     const facts = [...new Set(asked.flatMap((act) => act.facts))]
-    const digest = (made: Readonly<Record<string, string>> = {}) => callDigest(def, registry.marked(def), args, doing, made)
+    if (action?.check) {
+      const quote = action.run
+        ? await previewRun(
+            this.#options.spend,
+            { ...action.run, actor: caller.actor, ...turnOf(caller), ...startedBy(caller), signal: caller.signal },
+            action.document,
+            { session, caller, mode, allowance: scope.allowance, acts: spends, nth: action.nth, batch, spent: action.spent },
+          )
+        : undefined
+      action.preview = {
+        title,
+        cost: [],
+        ...quote,
+        asks: asked.length > 0 || !!quote?.asks,
+        risks: [...new Set([...acts.flatMap((act) => act.risks), ...(quote?.risks ?? [])])],
+        ...(await toldOf(def, marked, args, ctx, cut)),
+      }
+      return { text: title }
+    }
+    const digest = (made: Readonly<Record<string, string>> = {}) => callDigest(def, marked, args, doing, made)
     const wanted: Wanted = {
       who: askerOf(caller),
       ...taskOf(caller),
@@ -434,7 +556,8 @@ export class Dispatcher {
       ...(def.admin ? { scope: 'admin' as const } : {}),
       ...(targets[0] === undefined ? {} : { node: targets[0] }),
       // In 全部审核 many small changes would each be a question of its own; what risks more stands alone, to be read alone.
-      joins: mode === 'review' && def.effect !== 'destructive' && asked.every((act) => act.ordinary),
+      ...(batch && { batch }),
+      joins: !!batch || (mode === 'review' && def.effect !== 'destructive' && asked.every((act) => act.ordinary)),
       free: !asked.length,
       as: digest,
       planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, resultsAside(def))])),
@@ -446,6 +569,7 @@ export class Dispatcher {
         irreversible: asked.some((act) => act.irreversible),
         call: record.id,
         digest: digest(),
+        ...(action && { nth: action.nth }),
         about: aboutOf(def, args, targets),
         cards,
         terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
@@ -457,7 +581,7 @@ export class Dispatcher {
     // What a plan says of a call holds also where the mode would not have asked: the person may have taken it out.
     if (asked.length || (mode !== 'bypass' && questions?.planned(wanted))) {
       if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
-      const more = await toldOf(def, registry.marked(def), args, ctx, cut)
+      const more = await toldOf(def, marked, args, ctx, cut)
       const ruling = await questions.rule({ ...wanted, line: { ...wanted.line, ...more } })
       caller.signal.throwIfAborted()
       if (ruling.is === 'wait' || ruling.is === 'no') {
@@ -472,6 +596,8 @@ export class Dispatcher {
     }
     const consent = new SpendConsent({
       session,
+      ...(batch && { batch }),
+      ...(action && { nth: action.nth }),
       caller,
       record,
       def,
@@ -480,7 +606,7 @@ export class Dispatcher {
       outside,
       line,
       digest,
-      gives: () => givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx)),
+      gives: () => givenBy(marked, args, session.bus.document, def.words?.(ctx)),
       targets,
       acts: (now) => doing.flatMap((act) => (act.spends ? [judge(act, now)] : [])),
       handle: (node) => handles.of('p', node),
@@ -518,24 +644,32 @@ export class Dispatcher {
       return { ...ran, ...consent.waits, text: `${consent.waits.text}\n\n${ran.text}` }
     // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
     // that changed none, such as one that starts a run, names those it was pointed at, unless it only looked at them.
-    const changed = caller.turn === undefined ? [] : cardsOf(session.bus.turnChanges(caller.turn).slice(written))
+    const changes = caller.turn === undefined ? [] : session.bus.turnChanges(caller.turn).slice(written)
+    if (action && changes.length) action.wroteDocument = true
+    const changed = cardsOf(changes)
     const named = changed.length || def.effect === 'read' ? changed : targets
     // Every call goes in the turn's receipt, with what it spent itself; what its runs spend is in their own entries.
-    session.ledger
-      .add({
-        at: Date.now(),
-        actor: caller.actor,
-        ...turnOf(caller),
-        ...accountOf(caller),
-        call: record.id,
-        kind: 'tool',
-        title: def.title,
-        ...(named.length ? { targets: named } : {}),
-        cost: spent?.cost ?? [],
-        estimated: spent?.estimated ?? false,
-      })
-      .catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
-    return cap(def, this.#options.registry.schema(def), args, result)
+    const started = name === 'start_task' ? record.task.turn : undefined
+    const logged = session.ledger.add({
+      at: Date.now(),
+      actor: caller.actor,
+      ...(started
+        ? { turn: started, task: 'start' as const, taskSlot: Number(handles.of('t', started).slice(1)) }
+        : {
+            ...turnOf(caller),
+            ...(name === 'finish_task' ? { task: 'finish' as const } : caller.loose ? { task: 'loose' as const } : {}),
+          }),
+      ...accountOf(caller),
+      call: record.id,
+      kind: 'tool',
+      title: def.title,
+      ...(named.length ? { targets: named } : {}),
+      cost: spent?.cost ?? [],
+      estimated: spent?.estimated ?? false,
+    })
+    if (started || name === 'finish_task') await logged
+    else void logged.catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
+    return action ? result : cap(def, registry.schema(def), args, result)
   }
 
   /**
@@ -549,7 +683,13 @@ export class Dispatcher {
   #handlesOf(session: Session, actor: Actor): Handles {
     const byActor = this.#handles.get(session) ?? new Map<Actor, Handles>()
     this.#handles.set(session, byActor)
-    const handles = byActor.get(actor) ?? new Handles()
+    const existing = byActor.get(actor)
+    if (existing) return existing
+    const handles = new Handles()
+    for (const [turn, { slot, finished }] of session.ledger.tasks(actor)) {
+      handles.restoreTask(turn, slot)
+      if (finished) this.#finished.add(turn)
+    }
     byActor.set(actor, handles)
     return handles
   }

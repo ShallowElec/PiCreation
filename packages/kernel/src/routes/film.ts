@@ -55,9 +55,9 @@ async function keepRecord(s: Session, episodeId: string, { id, ...params }: Film
   })
 }
 
-function resolveAsset(s: Session) {
+function resolveAsset(s: Session, inspect = false) {
   return async (asset: string) => {
-    const path = s.project.assetPath(asset)
+    const path = inspect ? s.project.peekAsset(asset) : s.project.assetPath(asset)
     if (!path) return
     try {
       if ((await lstat(path)).isFile()) return path
@@ -164,12 +164,13 @@ export function filmRoutes(
       requireScope(ctx.principal, 'edit')
       const session = current()
       const cut = savedCut(session, output, backends.info(accountOf(ctx.principal)))
-      const resolve = resolveAsset(session)
+      const resolve = resolveAsset(session, !!ctx.agent)
       return explained(CHECK_MEDIA, async () => {
         const media = await preflightCut(cut, resolve, { captions: output.captions })
         if (await belowFloor(dataDir, diskFloor)) media.errors.push({ code: 'room', message: DISK_FULL })
         if (media.errors.length) return media
-        const tools = await runtime().catch((error: unknown) => {
+        // An agent's read-only preflight may report a missing FFmpeg, never install it.
+        const tools = await runtime(undefined, !ctx.agent).catch((error: unknown) => {
           if (!(error instanceof NoFfmpeg)) throw error
           media.errors.push({ code: error.state, message: error.message })
           return null
@@ -178,9 +179,9 @@ export function filmRoutes(
         return preflightCut(cut, resolve, { format: output.format, captions: output.captions, runtime: tools })
       })
     },
-    async filmHasSound(asset, fetch = false) {
+    async filmHasSound(asset, fetch = false, ctx) {
       return explained(CHECK_MEDIA, async () => {
-        const path = await resolveAsset(current())(asset)
+        const path = await resolveAsset(current(), !!ctx.agent)(asset)
         if (!path) throw new KernelError('not-found', '找不到视频媒体')
         const tools = await runtime(undefined, fetch).catch((error: unknown) => {
           if (fetch || !(error instanceof NoFfmpeg)) throw error

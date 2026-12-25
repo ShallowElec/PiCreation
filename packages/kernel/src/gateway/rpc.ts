@@ -15,6 +15,7 @@ import type { Device } from './devices'
 
 /** The signed-in device a request came from, and its account. */
 export interface Caller {
+  agent?: never
   device: Device
   account: Account
   /** The desktop app's main process made the request: its device's bearer token, with `SHELL_HEADER`. */
@@ -26,10 +27,12 @@ export interface Caller {
   page?: true
 }
 
+/** Unlike a device, an agent cannot speak for the shell or confirm a pairing. */
+export type GatewayCaller = Caller | { account: Account; agent: Principal; device?: never; shell?: never; page?: never }
 /** What answers each of the gateway's calls: its checked arguments, then who called. */
 export type GatewayHandlers = {
   [K in GatewayCall]: (
-    ...args: [...ArgsOut<(typeof GATEWAY_CALLS)[K]>, caller: Caller]
+    ...args: [...ArgsOut<(typeof GATEWAY_CALLS)[K]>, caller: GatewayCaller]
   ) => Promise<ResultOf<(typeof GATEWAY_CALLS)[K]>> | ResultOf<(typeof GATEWAY_CALLS)[K]>
 }
 
@@ -52,6 +55,15 @@ export const holder = ({ device, account }: Caller): Principal => ({
   expiresAt: null,
 })
 
+/** Both the gateway's HTTP route and an agent action go through these checks and these same handlers. */
+export function dispatchGateway(call: GatewayCall, sent: unknown, caller: GatewayCaller, handlers: GatewayHandlers): unknown {
+  const def = GATEWAY_CALLS[call]
+  const why = refusal(caller.agent ? caller.agent : holder(caller), def.scope)
+  if (why) throw new KernelError('forbidden', why)
+  const args = parseArgs(def, sent) as unknown[]
+  const handler = handlers[call] as (...args: unknown[]) => unknown
+  return handler(...args, caller)
+}
 /**
  * Answers the call `name` of `caller`. Its body may be held back for minutes, so once it came `signedOut` looks again: it
  * turns the request away, and says so, when the caller was disabled or their device signed out by then. Nothing ends the
@@ -78,9 +90,7 @@ export async function gatewayCall(
   }
   if (signedOut()) return
   try {
-    const args = parseArgs(GATEWAY_CALLS[call], sent) as unknown[]
-    const handler = handlers[call] as (...args: unknown[]) => unknown
-    answer(res, 200, await handler(...args, caller))
+    answer(res, 200, await dispatchGateway(call, sent, caller, handlers))
   } catch (error) {
     if (!(error instanceof KernelError)) throw error
     const { code, message, detail } = told(error, true, caller.account.role === 'owner')

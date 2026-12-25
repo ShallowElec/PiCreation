@@ -3,6 +3,7 @@ import type { SiteOffer } from '../shared/sites'
 import type { ToolContext, ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
 import { judge } from '../tools/acts'
+import { Handles } from '../tools/handles'
 import { siteTools, type SiteToolParts } from './tools'
 
 const PAGE = 'https://site.example/models/42'
@@ -58,7 +59,12 @@ function setup() {
   const tools = siteTools(parts)
   const sources: string[] = []
   // All the tools use of the dispatcher's context.
-  const ctx = { outside: async (source) => void sources.push(source) } as Partial<ToolContext> as ToolContext
+  const ctx = {
+    outside: async (source) => void sources.push(source),
+    handles: new Handles(),
+    session: {} as ToolContext['session'],
+    signal: new AbortController().signal,
+  } as Partial<ToolContext> as ToolContext
   const def = (name: string) => tools.find((t) => t.name === name) as ToolDef
   /** Calls the tool `name` with `args` checked as the dispatcher checks them. */
   const call = (name: string, args: unknown) => def(name).run(def(name).input.parse(args), ctx)
@@ -102,7 +108,7 @@ describe('download_model', () => {
       { title: '下载模型', verdict: 'do', facts: ['Pixel（6.4 GB）', 'fp16.safetensors', 'fp32.safetensors'] },
     ])
     expect(downloads).toEqual([])
-    expect(JSON.parse((await call('download_model', args)).text)).toEqual({ queued: ['d1'], already: [] })
+    expect(JSON.parse((await call('download_model', args)).text)).toEqual({ handle: 'r1' })
     expect(downloads).toEqual([args])
   })
 

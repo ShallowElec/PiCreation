@@ -69,8 +69,8 @@ function looseUntil(principal: Principal | undefined, until: number | undefined,
 }
 
 /**
- * The one way a mode is set, whichever page or setting it is set by: only a person does, or an agent that 全部放行 lets do
- * all a person can, as any other could let itself go further. 全部放行 itself they set as `looseUntil` has it.
+ * The one way a mode is set. An agent needs the dispatcher's approval of this very action, or 全部放行. A page is
+ * still subject to `looseUntil`, regardless of which call it uses.
  */
 export function modeSetter(parts: {
   standings: Pick<AgentStandings, 'setMode'>
@@ -89,7 +89,7 @@ export function modeSetter(parts: {
   const { standings, persons, preferences, ownActivity, inApp, open, hold, letLoose } = parts
   return async (principal, { agent, mode, here, until: asked }) => {
     const account = accountOf(principal)
-    if (principal?.kind === 'agent') {
+    if (principal?.kind === 'agent' && !principal.acting) {
       const now = modeNow(open()?.modes?.of(agentKey({ actor: `external:${principal.id}`, account }))) ?? modeNow(principal.mode)
       if (now !== 'bypass') throw new KernelError('forbidden', '只有人能切换 Agent 的模式')
     }

@@ -26,7 +26,7 @@ import { TokenList } from '../settings/ExternalAgents'
 import { bytes, Foot, Group, Row, timeLeft } from '../settings/primitives'
 import { PairCode } from '../settings/Remote'
 import { Requests } from './Requests'
-import { onWorker } from './worker'
+import { onWorker, pointedRow } from './worker'
 
 /** What the worker says of everyone's use of it: this month's GPU time, the jobs waiting, and its rate. */
 interface WorkerUse {
@@ -61,6 +61,9 @@ export const gpuTime = (seconds: number) => (seconds <= 0 ? '0 分' : seconds < 
 
 export function Members({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server?.name ?? '')
+  const requested = useStore(store, (s) => s.place.row)
+  const form = useStore(store, (s) => s.place.form)
+  const member = form?.kind === 'reinvite' ? form.member : undefined
   const [members, setMembers] = useState<MemberInfo[] | { failed: Worded } | null>(null)
   const [use, setUse] = useState<WorkerUse | { failed: Worded } | null>(null)
   const [invite, setInvite] = useState<ShownInvite | null>(null)
@@ -104,11 +107,14 @@ export function Members({ store }: { store: Store }) {
   return (
     <>
       <Group title="成员">
+        {member !== undefined && !members.some((m) => m.id === member && !m.archived) && (
+          <p className="settings-text">要重新邀请的成员已不在列表中。</p>
+        )}
         <ul className="library">
           {members
             .filter((m) => !m.archived)
             .map((m) => (
-              <li key={m.id} className="library-item">
+              <li key={m.id} className="library-item" {...(m.id === member && pointedRow)}>
                 <span className="member-dot" style={{ '--hue': hueOf(m.id) } as CSSProperties} aria-hidden="true">
                   {[...m.name][0]}
                 </span>
@@ -138,13 +144,13 @@ export function Members({ store }: { store: Store }) {
       </Group>
       <Foot text="服务器的所有者能看到服务器上的所有文件。">{null}</Foot>
       {archived.length > 0 && <Archived members={archived} onReinvite={reinvite} />}
-      <Requests />
+      <Requests requested={requested} />
       {use && 'failed' in use && (
         <Foot text={`无法读取显卡时长和排队任务：${use.failed.message}`} detail={use.failed.detail} bad>
           {null}
         </Foot>
       )}
-      <Invite server={server} shown={invite} onMade={setInvite} />
+      <Invite store={store} server={server} shown={invite} onMade={setInvite} />
     </>
   )
 }
@@ -333,8 +339,28 @@ const CERTIFICATE_WARNING = '浏览器会提示连接不安全：核对浏览器
  * 邀请成员: a name makes the member and their invite, whose link, code and the certificate's fingerprints show once,
  * with 复制邀请 for sending them all in one message.
  */
-function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite | null; onMade(invite: ShownInvite): void }) {
+function Invite({
+  store,
+  server,
+  shown,
+  onMade,
+}: {
+  store: Store
+  server: string
+  shown: ShownInvite | null
+  onMade(invite: ShownInvite): void
+}) {
   const [name, setName] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const draft = useStore(store, (s) => s.place.form)
+  useEffect(() => {
+    if (draft?.kind !== 'invite') return
+    const { form, ...place } = store.state.place
+    if (form !== draft) return
+    store.set({ place })
+    setName(draft.name)
+    input.current?.scrollIntoView({ block: 'nearest' })
+  }, [draft, store])
   const [fingerprints, setFingerprints] = useState<{ spki: string; certificate: string } | null>(null)
   // A new invite shows at the page's end, which may be below what the person was looking at, as 重新邀请 is.
   const made = useRef<HTMLSpanElement>(null)
@@ -369,6 +395,7 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
         <span className="links">
           <input
             className="pref-input"
+            ref={input}
             aria-label="成员的名字"
             placeholder="如 小红"
             maxLength={40}

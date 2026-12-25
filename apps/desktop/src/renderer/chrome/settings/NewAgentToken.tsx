@@ -25,7 +25,7 @@ import { isEnter } from '../../keys'
 import { useStay } from '../../modal'
 import { useBackTo } from '../../places/stepIn'
 import { serverShell, shell } from '../../shell'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip } from '../../ui/labels'
 import { loopback } from '../LanShare'
@@ -33,7 +33,10 @@ import { Grant, keptSkills, STOPPED, TIERS, type ListedToken, type Tier } from '
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { httpConfig, mcpConfig, projectServer, type HttpClient, type McpClient } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
+import { SCOPE_LABELS } from './Remote'
 import { SettingsText } from './sections'
+
+type TierChoice = Tier | { value: 'custom'; label: string; scopes: Scope[]; note: string }
 
 /** The terms a token made on a server's page may hold for, the longest the gateway takes first. */
 const PAGE_EXPIRIES = [PAGE_TOKEN_DAYS, 7, 1].map((days) => ({ value: String(days), label: `${days} 天` }))
@@ -138,13 +141,37 @@ function NewToken({
   bounded?: 'browser' | 'desktop' | undefined
 }) {
   const [name, setName] = useState('')
-  const [tier, setTier] = useState<Tier>(TIERS[3])
+  const [tier, setTier] = useState<TierChoice>(TIERS[3])
+  const [custom, setCustom] = useState<TierChoice>()
   const [amount, setAmount] = useState('')
   const [currency, setCurrency] = useState('CNY')
-  const [days, setDays] = useState(String(PAGE_TOKEN_DAYS))
+  const [term, setTerm] = useState('')
   const [asking, setAsking] = useState<AgentTokenRequest | null>(null)
   const [created, setCreated] = useState<(Made & { name: string }) | null>(null)
   const role = store.state.server?.role ?? 'owner'
+  const draft = useStore(store, (s) => s.place.form)
+  useEffect(() => {
+    if (draft?.kind !== 'token') return
+    const { form, ...place } = store.state.place
+    if (form !== draft) return
+    store.set({ place })
+    // A custom grant must never become the form's default 全部, nor a short term become permanent.
+    const own = store.state.principal.scopes
+    const scopes = [...new Set(draft.scopes)]
+    const preset = TIERS.find((t) => {
+      const granted = t.scopes.filter((s) => own.includes(s))
+      return granted.length === scopes.length && granted.every((s) => scopes.includes(s))
+    })
+    const choice: TierChoice = preset ?? { value: 'custom', label: '自定义', scopes, note: scopes.map((s) => SCOPE_LABELS[s]).join('、') }
+    setCustom(preset ? undefined : choice)
+    setTier(choice)
+    setName(draft.name)
+    const cap = draft.limits?.allowance
+    setAmount(cap ? String(cap.amount) : '')
+    setCurrency(cap ? (CURRENCIES.find((c) => c.value === cap.currency)?.value ?? '') : 'CNY')
+    const days = draft.ttlMs === null ? null : draft.ttlMs / DAY_MS
+    setTerm(days === null ? '' : Number.isInteger(days) ? String(days) : 'choose')
+  }, [draft, store])
 
   // Kept in this component only, so the token is gone once the person is done or leaves the section.
   if (created) return <Created store={store} {...created} tokens={tokens} onDone={() => setCreated(null)} />
@@ -178,10 +205,12 @@ function NewToken({
       ...(allowance !== null && { limits: { allowance: { amount: allowance, currency } } }),
     }
   }
+  // The server's mark can arrive after the form opens. Keep the requested term separate from the current limit.
+  const days = bounded && (!term || Number(term) > PAGE_TOKEN_DAYS) ? String(PAGE_TOKEN_DAYS) : term
   const create = async () => {
     const grants = granted()
     if (!grants) return
-    const request: AgentTokenRequest = { name: name.trim(), kind: 'agent', ttlDays: bounded ? Number(days) : null, ...grants }
+    const request: AgentTokenRequest = { name: name.trim(), kind: 'agent', ttlDays: days ? Number(days) : null, ...grants }
     if (bounded === 'browser') return setAsking(request)
     await finish(request)
   }
@@ -189,7 +218,12 @@ function NewToken({
   // a bounded token that may run without an allowance, so there one not above 0 is no more left empty than a blank one.
   // Greyed with a tip rather than `disabled`, which would keep the tip that says why from the pointer and the keyboard.
   const unfunded = bounded && runs && !allowance ? (allowance === null ? '先填写额度' : '额度需大于 0') : undefined
-  const blocked = name.trim() === '' ? '先填写名称' : unfunded
+  const blocked = !name.trim() ? '先填写名称' : days === 'choose' ? '请选择有效期' : allowance && !currency ? '请选择币种' : unfunded
+  const tiers = custom ? [...TIERS, custom] : [...TIERS]
+  const terms =
+    days && days !== 'choose' && !PAGE_EXPIRIES.some((t) => t.value === days)
+      ? [...PAGE_EXPIRIES, { value: days, label: `${days} 天` }]
+      : PAGE_EXPIRIES
   const submit = () => {
     if (!blocked) void create().catch(act.failed)
   }
@@ -197,7 +231,7 @@ function NewToken({
   return (
     <Group title="新建访问令牌" note="每个 Agent 客户端用一个访问令牌，便于分别撤销。创建前会再次确认。">
       <Row label="权限" note={tier.value === 'all' && role === 'member' ? '还可以改个人设置，管理自己的项目和密钥。' : tier.note}>
-        <Choice value={tier.value} options={[...TIERS]} onChange={(v) => setTier(TIERS.find((t) => t.value === v) ?? tier)} />
+        <Choice value={tier.value} options={tiers} onChange={(v) => setTier(tiers.find((t) => t.value === v) ?? tier)} />
       </Row>
       {runs && (
         <Row
@@ -216,16 +250,20 @@ function NewToken({
           <Choice value={currency} options={CURRENCIES} onChange={setCurrency} />
         </Row>
       )}
-      {bounded && (
+      {days && (
         <Row
           label="有效期"
           note={
-            bounded === 'browser'
-              ? `在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效，到期后需新建。`
-              : `这台电脑加入时没有经桌面应用允许，创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效。移除这台设备后重新配对，可解除限制。`
+            days === 'choose'
+              ? '请按天选择有效期。'
+              : bounded === 'browser'
+                ? `在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效，到期后需新建。`
+                : bounded === 'desktop'
+                  ? `这台电脑加入时没有经桌面应用允许，创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效。移除这台设备后重新配对，可解除限制。`
+                  : undefined
           }
         >
-          <Choice value={days} options={PAGE_EXPIRIES} onChange={setDays} />
+          <Choice value={days} options={terms} onChange={setTerm} />
         </Row>
       )}
       {install && <Install install={install} granted={granted} made={made} />}

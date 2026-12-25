@@ -2531,6 +2531,7 @@ describe('a plugin command', () => {
         commands: [
           { id: 'addNote', title: '添加便签', effect: 'edit' },
           { id: 'addPair', title: '添加两张便签', effect: 'edit' },
+          { id: 'download', title: '下载便签样式', effect: 'edit' },
           { id: 'start', title: '先添加一张便签', effect: 'edit' },
           { id: 'release', title: '再添加一张便签', effect: 'edit' },
         ],
@@ -2540,6 +2541,9 @@ describe('a plugin command', () => {
       const note = () => context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签', text: '' } })
       context.commands.register('addNote', note)
       context.commands.register('addPair', async () => { await note(); await note() })
+      context.commands.register('download', () => context.downloads.enqueue({
+        into: 'data', file: 'style.txt', name: '便签样式', urls: ['https://example.invalid/style.txt'], size: 2
+      }))
       let release
       const later = new Promise((resolve) => { release = resolve })
       context.commands.register('start', async () => { await note(); later.then(note) })
@@ -2558,6 +2562,79 @@ describe('a plugin command', () => {
     await notesRunning(kernel)
     return kernel
   }
+
+  async function tool(kernel: Kernel, name: string, args: object) {
+    const principal: Principal = { ...agent(['view', 'edit', 'run']), mode: { is: 'bypass' } }
+    const { body } = await modern({ fetch: kernel.mcp }, principal, 'tools/call', { name, arguments: args })
+    if (!body.result) throw new Error(body.error?.message ?? `No MCP result for ${name}`)
+    return (body.result['content'] as { text: string }[])[0]!.text
+  }
+
+  const command = (id: string) => ({ id: 'runPluginCommand', args: [`test.notes.${id}`], once: id })
+
+  it('keeps a plugin edit in the agent’s task and out of the person’s undo', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      const actors: string[] = []
+      kernel.on('update', ({ broadcast }) => actors.push(broadcast.actor))
+      await kernel.runPluginCommand('test.notes.addNote')
+      const task = /\bt\d+\b/.exec(await tool(kernel, 'start_task', { title: '写便签' }))![0]
+      const answer = await tool(kernel, 'do_actions', { task, lines: [command('addNote')] })
+      const [{ result }] = JSON.parse(answer) as [{ result: { id: string } }]
+      expect(actors).toEqual(['plugin:test.notes', 'external:a1'])
+      const { entries } = await kernel.activity({ limit: 10 })
+      const turn = entries.find((entry) => entry.tool === 'start_task')!.turn!
+      expect(entries.find((entry) => entry.targets?.some(({ id }) => id === result.id))).toMatchObject({
+        actor: 'external:a1',
+        turn,
+        tool: 'do_actions',
+      })
+      await kernel.undo()
+      expect(Object.keys((await kernel.session()).document.nodes)).toEqual([result.id])
+      expect(await kernel.undoTurn(turn)).toMatchObject({ ok: true, result: { label: '外部 Agent：写便签' } })
+      expect((await kernel.session()).document.nodes).toEqual({})
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rolls back only the plugin writes of the failed batch in that task', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      await tool(kernel, 'do_actions', { lines: [command('addNote')] })
+      const before = (await kernel.session()).document.nodes
+      expect(Object.keys(before)).toHaveLength(1)
+      const lines = [command('addPair'), { id: 'execute', args: [] }]
+      const answer = await tool(kernel, 'do_actions', { all: true, lines })
+      expect(JSON.parse(answer)).toMatchObject([{ status: 'partial' }, { status: 'failed' }])
+      expect((await kernel.session()).document.nodes).toEqual(before)
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns both a plugin command’s result and a waitable handle for the file it queued', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      // A complete file exercises the real queue without going out to the network.
+      await writeFile(join(dir, 'data/plugins/test.notes/style.txt'), 'ok')
+      const answer = await tool(kernel, 'do_actions', { lines: [command('download')] })
+      const [{ result }] = JSON.parse(answer) as [{ result: { result: string; downloadHandle: string } }]
+      expect(result.downloadHandle).toMatch(/^r\d+$/)
+      expect(await tool(kernel, 'wait_for_run', { runs: [result.downloadHandle] })).toContain(
+        `${result.downloadHandle} downloadModel: done`,
+      )
+      expect((await kernel.session()).downloads.downloads).toMatchObject([{ id: result.result, state: 'done' }])
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   it('undoes what one run of it edits as one step', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))

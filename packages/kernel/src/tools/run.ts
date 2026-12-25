@@ -16,6 +16,7 @@ import { type SpendGate } from '../spend'
 import { installs } from './acts'
 import { asked } from './asked'
 import { handle } from './handles'
+import { jobOf, runHandle, startedIn } from './longWork'
 import { downscale } from './picture'
 import { costText, excerpt, PAUSED, plural } from './read'
 import type { ToolContext, ToolRegistry, ToolResult } from './registry'
@@ -28,16 +29,6 @@ export interface RunToolsOptions {
 const MAX_WAIT_S = 60
 /** New results a wait shows as images; the rest it links to. */
 const MAX_IMAGES = 8
-
-/** One run that `generate` started or found under way, as its handle stands for it. */
-interface Started {
-  node: string
-  /** Its number in the run queue, which tells it from the picture's runs before and after it. */
-  seq: number
-  kind: RunKind
-  /** When it was asked for: what the picture got since then, it made. */
-  since: number
-}
 
 /** A result or edit-step output a run made. */
 interface Made {
@@ -101,7 +92,7 @@ function placeText(place: RunPlace, made: number, runs: RunQueue, node: string):
 }
 
 /** Waits until `done` holds after a change to `runs`, `ms` have passed, or `signal` aborts, whichever comes first. */
-function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSignal): Promise<void> {
+function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSignal, listeners: Set<() => void>[] = []): Promise<void> {
   return new Promise((resolve) => {
     if (done() || signal.aborted) {
       resolve()
@@ -110,13 +101,16 @@ function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSig
     const end = () => {
       clearTimeout(timer)
       stop()
+      for (const set of listeners) set.delete(check)
       signal.removeEventListener('abort', end)
       resolve()
     }
     const timer = setTimeout(end, ms)
-    const stop = runs.listen(() => {
+    const check = () => {
       if (done()) end()
-    })
+    }
+    const stop = runs.listen(check)
+    for (const set of listeners) set.add(check)
     signal.addEventListener('abort', end, { once: true })
   })
 }
@@ -139,29 +133,34 @@ const STANDS: Record<JobStatus, (at: string) => string> = {
 }
 
 /** What a run of `nodes` would install first: FFmpeg, which everything that makes or edits a video on this machine needs. */
-export async function missingFor({ session, missing }: ToolContext, nodes: string[]) {
+export async function missingFor({ session, missing }: ToolContext, nodes: string[], document = session.bus.document) {
   const video = nodes.some((node) => {
-    const p = readImage(session.bus.document.nodes[node])
+    const p = readImage(document.nodes[node])
     return p?.recipe?.output === 'video' || p?.results.some((r) => kindOf(r) === 'video')
   })
   return video ? missing('ffmpeg') : null
 }
 
-/** The runs agents started in each project, by the id their handles stand for: the runs `wait_for_run` waits on. */
-const started = new WeakMap<Session, Map<string, Started>>()
-const startedIn = (session: Session) => {
-  const runs = started.get(session) ?? new Map<string, Started>()
-  started.set(session, runs)
-  return runs
+/** Runs already under way are returned too. Only a sequence already over before the call can be a stale result. */
+export function beforeRuns({ session: { runs } }: ToolContext, nodes: readonly string[]): Map<string, number | undefined> {
+  return new Map(nodes.map((node) => [node, runs.has(node) ? undefined : runs.latest(node)]))
 }
 
-/** The handle, for the model, of the newest run of picture `node`, a `kind` asked for at `since`, which `wait_for_run` then knows. */
-function runHandle({ session, handles }: ToolContext, node: string, kind: RunKind, since: number): string {
-  const seq = session.runs.latest(node) ?? 0
-  const id = `${node}#${seq}`
-  const runs = startedIn(session)
-  if (!runs.has(id)) runs.set(id, { node, seq, kind, since })
-  return handles.of('r', id)
+/** A call through the catalogue starts the same numbered runs as generate, including held runs resumed in place. */
+export function runHandles(
+  ctx: ToolContext,
+  kind: RunKind | 'held',
+  nodes: string[],
+  since: number,
+  before: ReadonlyMap<string, number | undefined>,
+): string[] {
+  const { runs } = ctx.session
+  const held = kind === 'held' ? new Map(runs.states().map((r) => [r.node, r.kind])) : undefined
+  return [...new Set(nodes)].flatMap((node) => {
+    const seq = runs.latest(node)
+    if (seq === undefined || seq === before.get(node)) return []
+    return [runHandle(ctx, node, kind === 'held' ? (held?.get(node) ?? 'generate') : kind, since)]
+  })
 }
 
 /** The paid requests of the caller's person for picture `node` whose end is not known, the oldest first. */
@@ -201,7 +200,7 @@ export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind
   await stopped(ctx, nodes)
   const blocked = openBlocker(ctx, nodes, what)
   if (blocked !== undefined) throw new KernelError('refused', blocked)
-  const before = new Map(nodes.map((node) => [node, session.runs.latest(node)]))
+  const before = beforeRuns(ctx, nodes)
   const under = new Set(session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
   const since = Date.now()
   const lost = new Set(what === 'generate' ? nodes.filter((node) => session.lostJob(node, ctx.account) !== undefined) : [])
@@ -212,7 +211,7 @@ export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind
     const seq = session.runs.latest(node)
     const picture = handles.of('p', node)
     // Edit steps that are all up to date queue no run, so the newest run is still the one from before.
-    if (seq === undefined || (seq === before.get(node) && !under.has(node))) {
+    if (seq === undefined || seq === before.get(node)) {
       lines.push(`${picture}: nothing to run, its edit steps are up to date.`)
       continue
     }
@@ -312,7 +311,8 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     name: 'wait_for_run',
     title: '等待结果',
     description:
-      `Waits up to ${MAX_WAIT_S} s for runs to end, then says where each is. New results come as small images (the ` +
+      `Waits up to ${MAX_WAIT_S} s for pictures, downloads, installs, exports and checks (r handles), and reports each. ` +
+      'New pictures come as small images (the ' +
       `first ${MAX_IMAGES}) and as picreation://asset links to the full files.`,
     effect: 'read',
     maxImages: MAX_IMAGES,
@@ -326,16 +326,30 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       const { session, handles } = ctx
       const known = startedIn(session)
       const list = runs.map((id) => {
+        const job = jobOf(ctx, id)
+        if (job) return { id, job }
         const run = known.get(id)
-        if (!run) throw new KernelError('not-found', `${handles.of('r', id)} is no run of this project. Start runs with generate.`)
+        if (!run) throw new KernelError('not-found', `${handles.of('r', id)} is no run of this project. Look up the work again.`)
         return { id, ...run }
       })
-      await until(session.runs, () => !list.some((r) => going(session.runs.where(r.node, r.seq))), timeout_s * 1000, ctx.signal)
+      await until(
+        session.runs,
+        () => !list.some((r) => (r.job ? !r.job.over : going(session.runs.where(r.node, r.seq)))),
+        timeout_s * 1000,
+        ctx.signal,
+        list.flatMap((r) => (r.job && !r.job.over ? [r.job.listeners] : [])),
+      )
       const lines: string[] = []
       const shown: Made[] = []
       let more = 0
       const still: string[] = []
       for (const run of list) {
+        if (run.job) {
+          const handle = handles.of('r', run.id)
+          if (!run.job.over) still.push(handle)
+          lines.push(`${handle} ${run.job.action}: ${run.job.status()}`)
+          continue
+        }
         const p = readImage(session.bus.document.nodes[run.node])
         const made = p ? madeSince(p, run.kind, run.since) : []
         const place = session.runs.where(run.node, run.seq)

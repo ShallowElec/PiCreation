@@ -97,6 +97,7 @@ function listed(def: ToolDef, schema: JsonSchema): Tool {
  */
 const content = (result: ToolResult): CallToolResult['content'] => [
   { type: 'text', text: result.text },
+  ...(result.news ? [{ type: 'text' as const, text: result.news }] : []),
   ...(result.images ?? []).flatMap(({ asset, mime, data }) => [
     // For the model: a client that shows results to the person in its chat has the link for that.
     { type: 'image' as const, data, mimeType: mime, annotations: { audience: ['assistant' as const] } },
@@ -115,6 +116,7 @@ export function mcpHandler(options: McpOptions): Mcp {
     const scope: Scope = {
       audience: 'mcp',
       tier,
+      principal,
       admin: principal.scopes.includes('admin'),
       ...(cap ? { allowance: { cap, used: () => options.spent(actor) } } : {}),
     }
@@ -183,7 +185,11 @@ export function mcpHandler(options: McpOptions): Mcp {
       if (!principal || !tier) throw new Error('an MCP request reached the server without its agent')
       return serverFor(principal, tier)
     },
-    { onerror: (error) => options.warn(`MCP: ${error.message}`) },
+    {
+      // A 20 MiB file, base64 in a JSON envelope, takes nearly 27 MiB.
+      maxRequestBodySize: 32 * 1024 * 1024,
+      onerror: (error) => options.warn(`MCP: ${error.message}`),
+    },
   )
   return {
     fetch(request, principal) {

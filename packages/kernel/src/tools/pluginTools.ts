@@ -17,6 +17,7 @@ import { KernelError } from '../shared/rpc'
 import { handleOf } from './edit'
 import { overwrites, type Overwrites } from './fresh'
 import { markedIds } from './handles'
+import { pluginDownloads } from './longWork'
 import type { JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
 export interface PluginToolsOptions {
@@ -212,19 +213,22 @@ export class PluginTools {
     const going: Call = { within, plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [], refused }
     this.#calls.set(call, going)
     let answer: unknown
+    let download: string | undefined
     try {
-      answer = await this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
-        // A tool call holds up the agent's turn, so it gets the usual limit; long work belongs in a run or edit step.
-        timeoutMs: INVOKE_TIMEOUT_MS,
-        signal: ctx.signal,
-        progress: (kind, value) => {
-          if (kind === 'progress' && typeof value === 'string') ctx.progress(value)
-        },
-        // What the plugin spends during the call is the caller's, weighed against what its turn may spend; what it asks
-        // goes to the person the caller acts for.
-        spend: async (spend) => within(() => ctx.spend(spend)),
-        ...(ctx.account === undefined ? {} : { account: ctx.account }),
-      })
+      const { result, handle } = await pluginDownloads(ctx, data.title, () =>
+        this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
+          timeoutMs: INVOKE_TIMEOUT_MS,
+          signal: ctx.signal,
+          progress: (kind, value) => {
+            if (kind === 'progress' && typeof value === 'string') ctx.progress(value)
+          },
+          // What the plugin spends during the call is the caller's, weighed against what its turn may spend.
+          spend: async (spend) => within(() => ctx.spend(spend)),
+          ...(ctx.account === undefined ? {} : { account: ctx.account }),
+        }),
+      )
+      answer = result
+      download = handle
     } catch (error) {
       if (ctx.signal.aborted) throw error
       if (error instanceof NoTarget)
@@ -243,6 +247,7 @@ export class PluginTools {
     const { text, isError } = result.data
     for (const { tell } of refused) tell()
     const told = [...new Set(refused.map(({ error }) => error.detail)), ...(going.barred ? [BARRED] : [])]
+    if (download) told.push(`Download ${download}. Call wait_for_run for its result.`)
     return { text: [text, ...told].join('\n'), ...(isError ? { isError } : {}) }
   }
 }

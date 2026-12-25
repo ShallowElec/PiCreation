@@ -100,16 +100,25 @@ const ALL_RISKS = Object.keys(RISKS) as Risk[]
 /** A schema that JSON Schema has no word for, such as a file's bytes, takes anything. */
 const schemaOf = (args: z.ZodType) => z.toJSONSchema(args, { io: 'input', unrepresentable: 'any' }) as JsonSchema
 
-/**
- * The part of a call's arguments a setting is: only `field`, `agent.turnCap` for one, of the first argument that has it,
- * with what is above it.
- */
-function onlyField(args: JsonSchema, field: string): JsonSchema {
-  const [key, ...rest] = field.split('.') as [string, ...string[]]
-  const holder = (args.prefixItems as JsonSchema[] | undefined)?.find((a) => a.properties && key in a.properties) ?? args
-  const part = holder.properties?.[key] as JsonSchema | undefined
-  if (!part) throw new Error(`no field ${field}`)
-  return { type: 'object', properties: { [key]: rest.length ? onlyField(part, rest.join('.')) : part } }
+/** One patch, restricted to a row's own fields. Keep the original constraints and risk marks at the leaves. */
+function settingFields(schema: JsonSchema, fields: readonly string[]): JsonSchema {
+  // `still` takes either the whole list or a record of the individual switches.
+  const object = (schema.anyOf as JsonSchema[] | undefined)?.find((part) => part.type === 'object') ?? schema
+  const groups = Map.groupBy(fields, (field) => field.split('.')[0]!)
+  const properties: Record<string, JsonSchema> = {}
+  for (const [key, group] of groups) {
+    const field = object.properties?.[key] ?? object.additionalProperties
+    if (!field || typeof field !== 'object') throw new Error(`no setting ${key}`)
+    properties[key] =
+      group[0] === key
+        ? field
+        : settingFields(
+            field,
+            group.map((path) => path.slice(key.length + 1)),
+          )
+  }
+  const keys = Object.keys(properties)
+  return { type: 'object', properties, additionalProperties: false, ...(keys.length === 1 ? { required: keys } : { minProperties: 1 }) }
 }
 
 /**
@@ -187,25 +196,26 @@ export function catalogue({ commands, shell, settings = {} }: CatalogueSources):
     const changed = known(action, `setting ${row}`)
     if (!changed) continue
     if (!fields) {
-      ways.push({ from: `setting ${row}`, of: action, brings: { synonyms: [label, ...synonyms] } })
+      ways.push({ from: `setting ${row}`, of: action, brings: { synonyms: [label, ...synonyms, ...(note ? [note] : [])] } })
       continue
     }
-    const risks = fields.flatMap((field) =>
-      changed.byField
-        ? unsaidAsAll(fieldRisks(onlyField(changed.args ?? {}, field)))
-        : (onlyField(changed.args ?? {}, field), changed.risks),
-    )
+    const patch = changed.args?.prefixItems?.[0]
+    if (!patch || typeof patch !== 'object') throw new Error(`${action} takes no settings patch`)
+    const args = settingFields(patch, fields)
     const id = `setting.${row}`
+    if (entries.has(id)) throw new Error(`two actions are ${id}`)
     entries.set(id, {
       id,
       source: 'setting',
       title: label,
       at: 'settings',
       shows: changed.shows,
-      risks: [...new Set(risks)],
-      undo: 'again',
+      args,
+      risks: changed.byField ? unsaidAsAll(fieldRisks(args)) : changed.risks,
+      ...(changed.byField ? { byField: true } : {}),
+      undo: changed.undo,
       ...(note === undefined ? {} : { note }),
-      ...(changed.scope === undefined ? {} : { scope: changed.scope }),
+      ...(changed.scope === undefined ? {} : { scope: fields.includes('remoteMachines') ? 'admin' : changed.scope }),
       through: { action, fields },
       keys: [],
       menus: [],

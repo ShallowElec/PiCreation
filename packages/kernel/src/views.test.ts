@@ -99,10 +99,18 @@ describe('Views', () => {
     expect(views.active('ann')?.client).toBe('tab-1')
   })
 
-  it('sends a command only to a page that is there', () => {
-    const focus: ViewCommand = { client: 'tab-1', kind: 'focus', nodes: ['a'] }
+  it('only sends a command while the named page is open as the agent’s person', () => {
+    const focus: ViewCommand = {
+      client: 'tab-1',
+      account: 'ann',
+      agent: 'external:one',
+      title: '展示',
+      manual: false,
+      target: { kind: 'focus', nodes: ['a'] },
+    }
     expect(views.command(focus)).toBe(true)
-    expect(views.command({ client: 'tab-9', kind: 'compare', nodes: ['a', 'b'] })).toBe(false)
+    expect(views.command({ ...focus, client: 'tab-9' })).toBe(false)
+    expect(views.command({ ...focus, client: 'tab-4' })).toBe(false)
     expect(sent).toEqual([focus])
   })
 })

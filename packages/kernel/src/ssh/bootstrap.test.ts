@@ -254,6 +254,16 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     expect(await status(remote, data)).toEqual({ gateway: true, worker: { ...started, bundle } })
   })
 
+  it('stops only a worker the cancelled installation itself started', async () => {
+    const started: number[] = []
+    const first = await start(remote, data, worker(data), (pid) => started.push(pid))
+    await start(remote, data, worker(data), (pid) => started.push(pid))
+    expect(started).toEqual([first.pid])
+    await stop(remote, data, 5, first.pid + 1)
+    expect((await status(remote, data)).worker?.pid).toBe(first.pid)
+    await stop(remote, data, 5, first.pid)
+    expect((await status(remote, data)).worker).toBeNull()
+  })
   it('finds the worker already running rather than starting a second', async () => {
     const first = await start(remote, data, worker(data))
 

@@ -253,6 +253,12 @@ it("names an agent a gateway names by its token, and what it does by its person'
   })
   const agent = principalFor(header, caller, dir)
   expect([agent.name, namedAccount(agent), originOf(agent).accountName]).toEqual(['Claude Code', { id: 'a', name: 'Ann' }, 'Ann'])
+  expect(originOf(agent)).toMatchObject({ actor: 'external:t1', account: 'a' })
+  expect(originOf({ ...agent, acting: { actor: 'agent:a', turn: 'turn' } })).toMatchObject({
+    actor: 'agent:a',
+    account: 'a',
+    turn: 'turn',
+  })
 })
 
 it('takes an agent whose token was made while its client could still be asked, with the allowance it has', () => {

@@ -49,7 +49,11 @@ export function pluginsRoutes({
     },
     credentialHint: (plugin, key, ctx) => {
       mayTouchCredentials(plugin, ctx)
-      return plugins.credentialHint(plugin, key, accountOf(ctx.principal))
+      const account = accountOf(ctx.principal)
+      // A short key has no safe suffix but is still present. No part of a key is shown to an agent.
+      if (ctx.agent)
+        return plugins.credentialsInfo(plugin, account).some((c) => c.key === key && c.type === 'secret' && c.saved) ? 'saved' : null
+      return plugins.credentialHint(plugin, key, account)
     },
     enablePlugin: (id, on) => plugins.enable(id, on),
     installPlugin: async (source, ctx) => plugins.install(await jailed(ctx.principal, source)),
@@ -60,11 +64,18 @@ export function pluginsRoutes({
     runPluginCommand: async (id, args, ctx) => {
       const command = plugins.command(id)
       requireScope(ctx.principal, EFFECT_SCOPE[command.data.effect])
-      // A command that may spend spends as the person who ran it, as a run they start does; the money of any other is
-      // the plugin's, which the person is asked about.
-      const payer: Payer | undefined =
-        command.data.effect === 'run' ? (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }) : undefined
-      return plugins.runCommand(command, args, payer, accountOf(ctx.principal))
+      // A run spends as whoever asked for the command, through the same allowance as their other calls.
+      const { agent } = ctx
+      const payer: Payer | undefined = agent
+        ? (s) => {
+            requireScope(ctx.principal, 'run')
+            return agent.spend(s)
+          }
+        : command.data.effect === 'run'
+          ? (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client })
+          : undefined
+      const acting = agent && (ctx.principal?.acting ?? { actor: agent.actor })
+      return plugins.runCommand(command, args, payer, accountOf(ctx.principal), acting)
     },
     pluginCall: (plugin, method, args) => plugins.pluginCall(plugin, method, args),
     pluginExecute: (plugin, { command, args, baseRev }, ctx) => {

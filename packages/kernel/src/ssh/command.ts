@@ -33,6 +33,8 @@ export interface Connection {
    * (OpenSSH's PerSourcePenalties), which would then refuse the logins that follow.
    */
   password?: boolean
+  /** A cancelled installation stops its current command or upload and starts no later one. */
+  signal?: AbortSignal
   /** Hears of each ssh that forwards as it starts, which outlives a kernel that is killed (`leftovers.ts`). */
   started?(child: ChildProcess): void
 }
@@ -153,10 +155,16 @@ export interface Ran {
 export function run(
   program: string,
   args: readonly string[],
-  options: { env?: Record<string, string | undefined>; input?: string | Readable } = {},
+  options: { env?: Record<string, string | undefined>; input?: string | Readable; signal?: AbortSignal } = {},
 ): Promise<Ran> {
   return new Promise((resolve, reject) => {
+    options.signal?.throwIfAborted()
     const child = spawn(program, args, { env: options.env ?? pluginEnvironment(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const abort = () => {
+      if (options.input && typeof options.input !== 'string') options.input.destroy()
+      child.kill()
+    }
+    options.signal?.addEventListener('abort', abort, { once: true })
     const out: Buffer[] = []
     const err: Buffer[] = []
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk))
@@ -166,6 +174,8 @@ export function run(
     let unread: unknown
     child.on('error', reject)
     child.on('close', (code, signal) => {
+      options.signal?.removeEventListener('abort', abort)
+      if (options.signal?.aborted) return reject(options.signal.reason)
       if (unread !== undefined) return reject(unread)
       resolve({
         code: code ?? (signal ? 128 : 1),
@@ -186,7 +196,11 @@ export function run(
 async function runSsh(connection: Connection, args: readonly string[], input?: string | Readable): Promise<string> {
   const grant = connection.askpass.grant(connection.ask)
   try {
-    const ran = await run('ssh', [...options(connection), ...args], { env: environment(connection, grant.env), input })
+    const ran = await run('ssh', [...options(connection), ...args], {
+      env: environment(connection, grant.env),
+      input,
+      ...(connection.signal && { signal: connection.signal }),
+    })
     if (ran.code !== 0) throw new SshError(classify(ran.code, ran.stderr), ran.code, ran.stderr)
     return ran.stdout
   } finally {
@@ -210,6 +224,7 @@ export function ssh(connection: Connection, command: readonly string[], input?: 
  * stripped-down images may lack, and the bytes are counted here, which scp does not tell a program.
  */
 export async function sendFile(connection: Connection, from: string, to: string, sent?: (bytes: number) => void): Promise<void> {
+  connection.signal?.throwIfAborted()
   const file = createReadStream(from)
   let bytes = 0
   file.on('data', (chunk) => {

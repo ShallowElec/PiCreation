@@ -849,6 +849,16 @@ describe('SpendGate', () => {
     expect([queued, asked]).toEqual([['a'], []])
   })
 
+  it('does not use up a grant while quoting the pictures it was for', async () => {
+    const { session, queued } = project()
+    const { spend, asked } = gate(session, 0.5)
+    const { grant } = await spend.run({ ...agent([]), planned: [{ on: 'a', recipe: recipe(1) }] })
+    const run = { ...agent(['a']), grant }
+    await spend.quote(run)
+    await spend.run(run)
+    expect([asked.length, queued]).toEqual([1, ['a']])
+  })
+
   it('asks again for a run with a grant when it would cost more than was approved', async () => {
     const { session } = project()
     const { spend, asked } = gate(session, 0.5)

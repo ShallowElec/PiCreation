@@ -5,7 +5,7 @@
 import { z } from 'zod'
 import { modeSetSchema } from './agentMode'
 import { risks, risksBy } from './actions'
-import type { Preferences, Settings, UpdatePolicy } from './api'
+import type { AgentPreferences, AnimationId, Preferences, Settings, UpdatePolicy } from './api'
 import { modelQuerySchema, pathIn, type CurrentIds } from './models'
 import { keptSchema } from './steps'
 
@@ -37,7 +37,7 @@ export const preferencesSchema = z.object({
     // Models are priced in USD; a cap in another currency could never be reached, and a turn's model calls would have none.
     turnCap: z.object({ amount: z.number().positive(), currency: z.literal('USD', '每轮的模型花费上限以美元计') }).meta(risks('rights')),
   }),
-  // The built-in agent's; apart from `agent`, which a page saves whole, and one from before would put an old mode back.
+  // The built-in agent's; separate so a page saving the whole `agent` group cannot put an old mode back.
   agentMode: modeSetSchema.meta(risks('rights')),
   // Not 全部放行, which is one agent's, given with how long and where.
   newAgentMode: z.enum(['review', 'auto']).meta(risks('rights')),
@@ -61,20 +61,43 @@ export const preferencesSchema = z.object({
   formerProjects: z.string().meta(risks()),
 })
 
-/** A change of the preferences named, and of `taskModels` of the tasks named alone: null takes back the yes to one. */
+/** An array replaces the list as on the page. A single switch must not rewrite other animations. */
+const stillPatch = z.partialRecord(
+  preferencesSchema.shape.still.element,
+  z.boolean().describe('true turns this animation off').meta(risks()),
+)
+
+/** A change to the fields named, including within `agent` and `taskModels` (null takes back the yes to one task). */
 export const preferencesPatchSchema = preferencesSchema.partial().extend({
+  agent: preferencesSchema.shape.agent.partial().optional(),
+  still: z.union([preferencesSchema.shape.still, stillPatch]).meta(risks()).optional(),
   taskModels: z.record(z.string(), keptSchema.nullable()).meta(risks('money', 'rights')).optional(),
 })
 export type PreferencesPatch = z.infer<typeof preferencesPatchSchema>
 
-/**
- * `kept` with what `patch` names. Each task of `taskModels` is changed alone: with all of them in every change, a yes to
- * paying taken back on one page would come back with the next change of another that had not heard of it.
- */
-export function withPreferences<P extends Partial<Preferences>>(kept: P, { taskModels, ...patch }: PreferencesPatch): P {
-  if (!taskModels) return { ...kept, ...patch }
+const defaultAgent = (): AgentPreferences => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } })
+
+/** Merge at write time: a change on one page must never undo a change made on another since it last heard from the kernel. */
+export function withPreferences<P extends Partial<Preferences>>(kept: P, { taskModels, agent, still, ...patch }: PreferencesPatch): P {
+  const next = { ...kept, ...patch }
+  if (agent) {
+    const previous = kept.agent ?? defaultAgent()
+    const changed = { ...previous, ...agent }
+    if (changed.provider !== previous.provider && agent.model === undefined) changed.model = null
+    next.agent = changed
+  }
+  if (Array.isArray(still)) next.still = still
+  else if (still) {
+    const off = new Set(kept.still)
+    for (const id of Object.keys(still) as AnimationId[]) {
+      if (still[id]) off.add(id)
+      else off.delete(id)
+    }
+    next.still = [...off]
+  }
+  if (!taskModels) return next
   const places = Object.entries({ ...kept.taskModels, ...taskModels }).filter(([, place]) => place !== null)
-  return { ...kept, ...patch, taskModels: Object.fromEntries(places) }
+  return { ...next, taskModels: Object.fromEntries(places) }
 }
 
 /**
@@ -114,7 +137,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     updateChannel: version.includes('-nightly') ? 'nightly' : 'stable',
     autoUpdate: true,
     budget: null,
-    agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
+    agent: defaultAgent(),
     agentMode: { is: 'auto' },
     newAgentMode: 'auto',
     keys: {},

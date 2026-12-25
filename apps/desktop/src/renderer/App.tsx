@@ -52,7 +52,9 @@ function Pages({ store }: { store: Store }) {
           <Stage store={store}>
             {home ? (
               <Part id="page projects">
-                <ProjectsHome store={store} />
+                <Beside store={store} view={view}>
+                  <ProjectsHome store={store} />
+                </Beside>
               </Part>
             ) : (
               <>

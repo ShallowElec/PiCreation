@@ -89,11 +89,17 @@ export class OwnActivity {
     const activity = await this.of(account)
     if (!activity) return
     const [at, actor] = [Date.now(), actorOf(principal)]
+    const turn = principal?.acting?.turn
     for (const change of changes) {
       const same = activity
         .newest(LOOKED)
         .find(
-          (e) => e.kind === 'setting' && e.actor === actor && e.changes?.[0]?.field === change.field && at - e.at - (e.ms ?? 0) < SAME_MS,
+          (e) =>
+            e.kind === 'setting' &&
+            e.actor === actor &&
+            e.turn === turn &&
+            e.changes?.[0]?.field === change.field &&
+            at - e.at - (e.ms ?? 0) < SAME_MS,
         )
       const was = same?.changes?.[0]
       if (same && was && !change.secret) {
@@ -110,6 +116,7 @@ export class OwnActivity {
         at,
         kind: 'setting',
         actor,
+        ...(turn === undefined ? {} : { turn }),
         ...(principal?.account === undefined ? {} : { account, name: namedAccount(principal).name }),
         title: title ?? (change.secret ? (change.secret === 'removed' ? '移除密钥' : '更换密钥') : '修改设置'),
         changes: [change],

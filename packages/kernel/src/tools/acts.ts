@@ -3,10 +3,10 @@
  * can risk, and the kernel knows what of that this call does not, such as code where what it needs is installed. The
  * dispatcher holds each to the agent's mode by that, so nothing else says what an agent is asked about.
  */
-import { builtinCommands, type Effect, type Risk, type Undo } from '@picreation/core'
-import { appCommands } from '../commands'
+import type { Effect, Risk, Undo } from '@picreation/core'
+import { actions } from './actionIndex'
 import type { AgentMode } from '../shared/agentMode'
-import { catalogue, gate, risksOf, type CatalogueEntry } from '../shared/catalogue'
+import { gate, risksOf, type CatalogueEntry } from '../shared/catalogue'
 import { sizeText } from '../shared/size'
 import { nameIn } from '../plain'
 import type { SpendRequest } from '../spend'
@@ -51,11 +51,8 @@ export interface Judged {
   ordinary: boolean
 }
 
-let entries: Map<string, CatalogueEntry> | undefined
-/** Made at the first call of a tool: the schemas of every action take a while to write. */
 const entry = (id: string): CatalogueEntry => {
-  entries ??= new Map(catalogue({ commands: [...builtinCommands, ...appCommands(() => null)] }).map((action) => [action.id, action]))
-  const found = entries.get(id)
+  const found = actions().get(id)
   if (!found) throw new Error(`a tool does ${id}, which is no action`)
   return found
 }
