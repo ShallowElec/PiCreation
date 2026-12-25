@@ -418,6 +418,41 @@ it('is closed only once the line it was writing is in the journal', async () => 
   expect(order).toEqual(['written', 'closed'])
 })
 
+it('is closed only once the picture it was keeping is in the store and its job done', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const [keeping, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const keep = store.keep.bind(store)
+  vi.spyOn(store, 'keep').mockImplementationOnce(async (file) => {
+    keeping.resolve()
+    await release.promise
+    return keep(file)
+  })
+  await running.make('picture')
+  await keeping.promise
+  const order: string[] = []
+  const closed = jobs.close().then(() => order.push('closed'))
+  // A close that waits for nothing is over within this turn of the event loop.
+  await new Promise((resolve) => setImmediate(resolve))
+  order.push('kept')
+  release.resolve()
+  await closed
+  expect(order).toEqual(['kept', 'closed'])
+  expect(await store.has([sha('picture')])).toEqual([sha('picture')])
+  expect((await events(await restart(jobs), id)).at(-1)).toMatchObject({ type: 'done', outputs: [{ sha256: sha('picture') }] })
+})
+
+it('keeps nothing an engine hands over after the worker closed, whose job the next start says was interrupted', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  await jobs.close()
+  await running.make('picture')
+  expect((await events(await restart(jobs), id)).at(-1)).toMatchObject({ type: 'interrupted' })
+  expect(await store.has([sha('picture')])).toEqual([])
+})
+
 it('removes a queued job that is cancelled, journal and all', async () => {
   const jobs = await start()
   await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
