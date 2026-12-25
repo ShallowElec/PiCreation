@@ -12,7 +12,7 @@ import type { AgentStopped } from './live'
 export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting', 'end', 'agent'] as const
 export type ActivityKind = (typeof activityKinds)[number]
 
-/** `refused`, not allowed; `declined`, a person said no; `unanswered`, nobody said anything. */
+/** `refused`, not allowed; `declined`, a person said no; `unanswered`, nobody said anything: of an `end`, its agent left without a word. */
 export const activityOutcomes = ['done', 'failed', 'refused', 'declined', 'unanswered'] as const
 export type ActivityOutcome = (typeof activityOutcomes)[number]
 
@@ -87,6 +87,8 @@ export interface ActivityEntry {
   /** A person said yes to it, and how long it waited for their answer in all, in ms. */
   agreed?: boolean
   waited?: number
+  /** Nobody was asked about it, as what it spends is in what the agent may, or it was in the plan the person approved. */
+  within?: 'allowance' | 'plan'
   /** What a call did is outside the project, as a plugin it installed, so no undo of the project takes it back. */
   outside?: boolean
   /** For an undo, the cards that kept something, as someone changed it since. */
@@ -108,6 +110,8 @@ export interface ActivityView extends Omit<ActivityEntry, 'outcome'> {
    * written at by then (`History.undoRev`), which a later entry of the same step may know better.
    */
   steps?: { id: number; rev: number }[]
+  /** An agent's, as where it is at work (`AgentAtWork.colour`). */
+  colour?: number
   cost?: Cost[]
 }
 

@@ -22,7 +22,7 @@ import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/
 import { NOTE, readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
-import { undoAsking } from '../undo'
+import { undoAsking, undoTask } from '../undo'
 import { Views } from '../views'
 import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
 import { editTools, handleOf } from './edit'
@@ -259,22 +259,21 @@ describe('edit tools', () => {
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '灯塔，夜景', count: 2 })
     expect(picture(second!)?.recipe).toMatchObject({ width: 768, strength: 0.4 })
     expect(Object.values(doc().edges)).toEqual([expect.objectContaining({ to: { node: second, port: 'init' } })])
-    expect(session.bus.undoLabel).toBe('Agent：画一座灯塔')
-    expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true, result: { label: 'Agent：画一座灯塔' } })
     expect(doc()).toEqual({ nodes: {}, edges: {} })
   })
 
-  it("takes back on a server a person's agent turn with that person's undo, and not with another's", async () => {
+  it("brings back on a server the agent's turn a person took back with that person's undo, and not with another's", async () => {
     const { call } = await setup('accept', true)
     expect(await call('create_pictures', { pictures: [{ prompt: '灯塔' }] }, { actor: 'agent:ann', account: 'ann' })).not.toMatchObject({
       isError: true,
     })
     const undo = (account: string) =>
       undoAsking({ bus: () => session.bus, ask: unused, ...session.stepAccount(account) }, `user:${account}`, undefined)
-    expect(await undo('bob')).toMatchObject({ ok: false })
+    undoTask(session, { actor: 'user:ann', account: 'ann', only: true }, { task: 'turn1' })
+    expect([await undo('bob'), pictureIds()]).toMatchObject([{ ok: false }, []])
+    expect(await undo('ann')).toMatchObject({ ok: true, result: { label: 'Agent：画一座灯塔', restored: true } })
     expect(pictureIds()).toHaveLength(1)
-    expect(await undo('ann')).toMatchObject({ ok: true, result: { label: 'Agent：画一座灯塔' } })
-    expect(pictureIds()).toEqual([])
   })
 
   it('keeps where the model of a picture runs when told, and refuses a backend that does not offer it', async () => {
@@ -1129,13 +1128,12 @@ describe('edit tools', () => {
 
   it('gives an external agent a task whose changes, by any tool, undo as one step under its title', async () => {
     const { call } = await setup()
-    const external: Partial<CallerContext> = { actor: 'external:token', turnLabel: undefined }
+    const external: Partial<CallerContext> = { actor: 'external:token', name: 'Codex', turnLabel: undefined }
     expect(await call('start_task', { title: '换成夜景' }, external)).toEqual({ text: 'Started task t1.' })
     const task = { ...external, turn: 'id-1' }
     expect(await call('note', {}, task)).toEqual({ text: 'noted' })
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] }, task)
-    expect(session.bus.undoLabel).toBe('外部 Agent：换成夜景')
-    session.bus.undo({ actor: 'user' })
+    expect(session.bus.undoTurn('id-1', { actor: 'user' })).toMatchObject({ result: { label: 'Codex：换成夜景' } })
     expect(doc().nodes).toEqual({})
   })
 

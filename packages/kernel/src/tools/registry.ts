@@ -28,6 +28,8 @@ export interface CallerContext {
   client?: string
   /** The agent turn or MCP task the call belongs to; its writes undo as one step. */
   turn?: string
+  /** That turn is none its agent named: what it calls in no task, until it pauses. */
+  loose?: true
   /**
    * The person (`accountOf`) the caller acts for: what it spends weighs on their budget and is put down to them. The
    * owner's when left out, except on a server, whose spend gate refuses a spend that names nobody.

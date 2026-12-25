@@ -11,6 +11,8 @@ import { deref } from './tools/handles'
 const LONG = 160
 const HEAD = 100
 const TAIL = 40
+/** The same for a text of the project that was changed, which people compare word by word: most prompts are kept whole. */
+const COMPARED = 2000
 /** The most changes one entry holds, but for the cards that came and went, and items of a list in a call's arguments. */
 const MOST = 40
 
@@ -20,6 +22,18 @@ type Cut = (text: string) => string
 function short(given: string, cut: Cut): { text: string; length?: number } {
   const text = cut(given)
   return text.length <= LONG ? { text } : { text: `${text.slice(0, HEAD)}…${text.slice(-TAIL)}`, length: text.length }
+}
+
+/** Both sides of a changed text as they are kept: of long ones what is from just before the first difference. */
+function compared(...texts: [string, string?]): { text: string; length?: number }[] {
+  const [was, is = ''] = texts
+  let same = 0
+  while (same < was.length && was[same] === is[same]) same++
+  const from = texts.some((text = '') => text.length > COMPARED) ? Math.max(0, same - HEAD) : 0
+  return texts.map((text = '') => {
+    const kept = `${from ? '…' : ''}${text.slice(from, from + COMPARED)}${text.length > from + COMPARED ? '…' : ''}`
+    return kept === text ? { text } : { text: kept, length: text.length }
+  })
 }
 
 /** A value of a param as it is kept: words and numbers, and of anything larger only that it changed. */
@@ -46,7 +60,10 @@ export function nameOf(document: ProjectDocument, id: string, was?: NodeRecord):
 /** `field` of `before` and `after` where they differ. */
 function differs(node: string, field: string, before: unknown, after: unknown, cut: Cut): ActivityChange[] {
   if (equal(before, after)) return []
-  const [was, is] = [valueOf(before, cut), valueOf(after, cut)]
+  const [was, is] =
+    typeof before === 'string' && typeof after === 'string'
+      ? compared(cut(before), cut(after))
+      : [before, after].map((value) => (typeof value === 'string' ? compared(cut(value))[0] : valueOf(value, cut)))
   return [{ node, field, ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
 }
 

@@ -6,7 +6,7 @@ const ask = (over: Partial<PendingAsk> = {}): PendingAsk => ({
   id: 'q1',
   at: 0,
   expiresAt: 1000,
-  title: '外部 Agent想生成「灯塔」',
+  title: '外部 Agent 想生成「灯塔」',
   accept: '允许生成',
   danger: true,
   origin: { kind: 'external', label: '外部 Agent' },
@@ -65,7 +65,7 @@ describe('formOf', () => {
       }),
     )
     expect(form?.message.split('\n')).toEqual([
-      '外部 Agent想生成「灯塔」',
+      '外部 Agent 想生成「灯塔」',
       '预计花费 ¥2.00。',
       '待确认：价格未知',
       '这次生成：¥2.00',

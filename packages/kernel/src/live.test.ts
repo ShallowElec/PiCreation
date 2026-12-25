@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { callUnderWay, CallRecord } from './activity'
+import { AgentColours } from './agentColours'
 import { Live, OVER_MS, SILENT_MS, stoppedOf, TELL_MS } from './live'
 import type { Session } from './session'
 import { COLOURS } from './shared/live'
@@ -41,6 +42,7 @@ function project() {
       amend: (id: string, more: object) => activity.set(id, { ...activity.get(id), ...more }),
     },
     paidRequests: () => paid,
+    colours: new AgentColours(),
   } as unknown as Session
   let told = 0
   const downloads = new Set<string>()
@@ -219,17 +221,20 @@ it('refuses a stopped agent a new task as well, and says that it wants one', () 
   expect(live.list()[0]?.stopped).toMatchObject({ wants: true })
 })
 
-it('keeps a stopped agent listed however long, and in the next project with what the stop came to', () => {
+it('lists a stopped agent in the next project too, until it has not called for ten minutes, and again once it does', () => {
   const { live, call, runs, elsewhere, session } = project()
   runs.push({ node: 'a', state: 'running', origin: codex })
   call('1', '开始生成').over()
   live.stop('external:codex', person)
   const counts = live.list()[0]?.stopped
   expect(counts).toMatchObject({ cancelled: 1 })
-  vi.advanceTimersByTime(2 * OVER_MS)
-  expect(live.list()).toMatchObject([{ name: 'Codex', stopped: counts }])
   const next = elsewhere()
   expect(next).not.toBe(session)
+  expect(live.list()).toMatchObject([{ name: 'Codex', stopped: counts }])
+  vi.advanceTimersByTime(OVER_MS)
+  expect(live.list()).toEqual([])
+  live.signal(codex, next)
+  expect(live.refuses(codex, 'move')).toBe(true)
   expect(live.list()).toMatchObject([{ name: 'Codex', stopped: counts }])
   live.resume('external:codex', person)
   expect(live.refuses(codex, 'move')).toBe(false)
@@ -421,4 +426,21 @@ it.each([
     ...none,
     [kind]: 1,
   })
+})
+
+it('gives an agent the colour it had, once it comes back and in every turn of the built-in one', () => {
+  const { live, call } = project()
+  const colours = () => Object.fromEntries(live.list().map((a) => [a.id, a.colour]))
+  call('1', '移动').over()
+  const turn = (id: string) => call(id, '移动', [], { actor: 'agent:a', turn: id })
+  const first = turn('t1')
+  const { 'external:codex': had, t1 } = colours()
+  first.over()
+  vi.advanceTimersByTime(OVER_MS)
+  live.list()
+  turn('t2')
+  call('2', '移动')
+  expect(colours()).toMatchObject({ 'external:codex': had, t2: t1 })
+  turn('t3')
+  expect(colours()['t3']).not.toBe(t1)
 })

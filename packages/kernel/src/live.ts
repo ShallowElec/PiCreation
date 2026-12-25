@@ -13,7 +13,7 @@ import type { RunOrigin } from './runs'
 import type { Session } from './session'
 import { CALLS } from './shared/api'
 import { filmPlace } from './shared/film'
-import { COLOURS, type AgentAtWork, type AgentStep, type AgentStopped } from './shared/live'
+import { type AgentAtWork, type AgentStep, type AgentStopped } from './shared/live'
 import { KernelError, type CallTable } from './shared/rpc'
 
 /** How long an external agent does nothing before it is said, and before its task counts as over. */
@@ -57,6 +57,8 @@ interface Stop {
   caller: LiveCaller
   /** What it came to, as last counted. */
   counts: AgentStopped
+  /** When it last called, which was refused; else when it was stopped. */
+  last: number
   /** Its entry in the activity of that project, which says so too. */
   entry: string
   runs: CalledOff[]
@@ -84,6 +86,8 @@ interface Work {
   step?: AgentStep
   /** The tasks its agent began and has not said are done. */
   tasks: Set<string>
+  /** The turns it called in, those tasks and what is of none. */
+  turns: Set<string>
   /** Its agent said that its last task is done, and has called nothing since. */
   done?: true
   /** Aborts what it does now. */
@@ -194,6 +198,7 @@ export class Live {
   refuses({ actor }: LiveCaller, name: string): boolean {
     const stop = this.#stops.get(actor)
     if (!stop) return false
+    stop.last = Date.now()
     if (name === 'start_task') stop.wants = true
     this.#tell()
     return true
@@ -204,6 +209,7 @@ export class Live {
     const work = this.#workOf(caller, session)
     work.last = Date.now()
     delete work.done
+    if (caller.turn !== undefined) work.turns.add(caller.turn)
     if (record.task.task !== undefined) work.task = record.task.task
     const at = placeOf(does)
     work.calls.set(record.id, { record, title, ...(at === undefined ? {} : { at }) })
@@ -242,6 +248,7 @@ export class Live {
     const work = this.#works.get(actor)
     if (!work) return
     work.tasks.add(turn)
+    work.turns.add(turn)
     Object.assign(work, { task: title, since: Date.now(), before: work.session.generated(actor) })
     this.#tell()
   }
@@ -262,8 +269,10 @@ export class Live {
     // From another page, or by a second press: what the first came to stays told.
     if (work.stop) return
     const { session, caller } = work
+    const now = Date.now()
     const stop: Stop = {
-      at: Date.now(),
+      at: now,
+      last: now,
       caller,
       runs: [],
       downloads: 0,
@@ -370,8 +379,13 @@ export class Live {
       if (its === session) this.#count(stop, its)
       else this.#counted.delete(stop)
     }
-    for (const [id, work] of this.#works) if (work.session !== session || this.#isOver(work, now)) this.#works.delete(id)
-    if (session) for (const [actor, stop] of this.#stops) if (!this.#works.has(actor)) this.#workOf(stop.caller, session)
+    for (const [id, work] of this.#works)
+      if (work.session !== session) this.#works.delete(id)
+      else if (this.#isOver(work, now)) this.#leave(work)
+    // One stopped has its 继续 there until it counts as gone, and again once it calls.
+    if (session)
+      for (const [actor, stop] of this.#stops)
+        if (!this.#works.has(actor) && now - stop.last < OVER_MS) this.#workOf(stop.caller, session).last = stop.last
     for (const [agent, { caller, files }] of this.#fetched) {
       if (!session || this.#works.has(agent)) continue
       if ([...files].some((id) => this.#downloads.underWay(id))) this.#workOf(caller, session)
@@ -404,16 +418,19 @@ export class Live {
       had.last = now
       return had
     }
+    if (had && had.session === session) this.#leave(had)
     const stop = isBuiltin(actor) ? undefined : this.#stops.get(actor)
+    const others = [...this.#works.values()].flatMap((work) => (work.id === id ? [] : [work.colour]))
     const work: Work = {
       id,
-      colour: this.#freeColour(id),
+      colour: session.colours.of(caller, others),
       caller,
       session,
       since: now,
       last: now,
       before: session.generated(id),
       tasks: new Set(),
+      turns: new Set(),
       calls: new Map(),
       halt: new AbortController(),
       ...(stop ? { stop } : {}),
@@ -427,11 +444,34 @@ export class Live {
     return work
   }
 
-  /** The first colour none of the others at work has, or of those the fewest have. */
-  #freeColour(id: string): number {
-    const had = Array.from({ length: COLOURS }, () => 0)
-    for (const work of this.#works.values()) if (work.id !== id) had[work.colour]! += 1
-    return had.indexOf(Math.min(...had))
+  /**
+   * `work` is over. Has 活动 say so of each task whose agent never said it was done, as one that left or was stopped:
+   * what it came to is then shown as of any other. One that only looked at things has nothing to show.
+   */
+  #leave({ id, caller, session, turns, done, stop, last }: Work): void {
+    this.#works.delete(id)
+    if (isBuiltin(caller.actor) || done) return
+    const entries = turns.size ? (session.activity?.newest(Infinity) ?? []) : []
+    for (const turn of turns) {
+      const its = entries.filter((e) => e.turn === turn && e.actor === caller.actor)
+      // The newest come first, so nothing it did is older than its end once that was said.
+      const did = its.find((e) => e.kind === 'end' || e.kind === 'run' || (e.kind === 'tool' && e.effect !== 'read'))
+      if (!did || did.kind === 'end') continue
+      const { actor, name, account, task } = did
+      session.activity?.add({
+        id: randomUUID(),
+        // When it was last there: nobody waited for the time it was silent.
+        at: last,
+        kind: 'end',
+        actor,
+        ...(name === undefined ? {} : { name }),
+        ...(account === undefined ? {} : { account }),
+        turn,
+        ...(task === undefined ? {} : { task }),
+        title: '任务结束',
+        ...(stop ? { outcome: 'declined', reason: '已停止' } : { outcome: 'unanswered', reason: '已离开' }),
+      })
+    }
   }
 
   /** `record` is what `work` does now: at the card it wrote to last, or at the first it was pointed at. */
@@ -464,7 +504,7 @@ export class Live {
 
   #isOver(work: Work, now: number): boolean {
     if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
-    if (!isBuiltin(work.caller.actor)) return !work.stop && (!!work.done || now - work.last >= OVER_MS)
+    if (!isBuiltin(work.caller.actor)) return (!work.stop && !!work.done) || now - work.last >= OVER_MS
     return !work.stop || now - work.stop.at >= SILENT_MS
   }
 

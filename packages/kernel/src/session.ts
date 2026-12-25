@@ -23,6 +23,7 @@ import {
 } from '@picreation/core'
 import { callUnderWay, type Activity } from './activity'
 import { atMost, changesOf, nameOf as nameIn } from './activityChanges'
+import { AgentColours } from './agentColours'
 import { CANCELLED, joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
@@ -383,6 +384,7 @@ export class Session {
   readonly project: Project
   /** What was spent here, which the budget weighs: the document's records go when a picture does. */
   readonly ledger: Ledger
+  readonly colours = new AgentColours()
   /** What agents and people did here; none in a session nobody looks back on, as a test's. */
   readonly activity: Activity | undefined
   /** What the project does with FFmpeg for its film. */
@@ -3390,6 +3392,7 @@ export class Session {
       return rev === undefined ? [] : [{ id, rev }]
     })
     if (steps.length) entry = { ...entry, steps }
+    if (/^(?:agent|external):/.test(entry.actor)) entry = { ...entry, colour: this.colours.of(entry) }
     if (!this.#theirs(entry, account)) return entry
     const [call, node] = entry.kind === 'run' ? callOfRun(entry.id) : [entry.id, undefined]
     const cost = this.ledger.call(call, node)

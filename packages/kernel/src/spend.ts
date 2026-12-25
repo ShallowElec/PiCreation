@@ -19,6 +19,7 @@ import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { givesWay, type ShownPlaces, type ShownPrice } from './shared/places'
+import { spaced } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import type { Hourly, Listed, StepsRun, Unpriced } from './shared/steps'
 
@@ -149,6 +150,8 @@ export type Spend = Omit<OutsideSpend, keyof Spender>
  * The gate counts the actor's runs still under way against it as spent, at what they will cost.
  */
 export interface Allowance {
+  /** What the person allowed it by, for 活动: a plan for this task, or else what the agent has for good. */
+  by?: 'plan'
   cap: Cost
   /** What the actor has spent of it, as the ledger has it, including what its runs under way have spent so far. */
   used(): Cost[]
@@ -279,6 +282,23 @@ const GRANT_MS = 60_000
 
 const VERB: Record<SpendRequest['kind'], string> = { generate: '生成', steps: '运行', held: '继续' }
 const verbOf = (request: SpendRequest | OutsideSpend) => (request.kind === 'spend' ? request.title : VERB[request.kind])
+
+/** What `request` does, by how much it is of: a picture by its name, several by their number. */
+function deed(request: SpendRequest | OutsideSpend, session: Pick<Spending, 'bus'>, verb: string): string {
+  const cards = request.kind === 'spend' ? (request.targets ?? []) : request.nodes
+  const planned = request.kind === 'spend' ? [] : (request.planned ?? [])
+  const pictures = cards.map((id) => readImage(session.bus.document.nodes[id]))
+  if (cards.length + planned.length > 1 && request.kind !== 'spend') {
+    if (request.kind !== 'generate') return `${verb} ${cards.length} 张卡片${request.kind === 'steps' ? '的编辑步骤' : ''}`
+    const recipes = [...pictures.map((p) => p?.recipe), ...planned.map(({ recipe }) => recipe)]
+    return `${verb} ${recipes.reduce((sum, recipe) => sum + (recipe?.count ?? 1), 0)} ${recipes.some((r) => r?.output === 'video') ? '段' : '张图'}`
+  }
+  const [p] = cards.length ? pictures : planned.map(({ on }) => readImage(session.bus.document.nodes[on]))
+  return `${verb}${p?.name ? `「${p.name}」` : ''}`
+}
+
+/** 「Codex 想生成 3 张图」. */
+export const wants = (agent: string, what: string): string => `${spaced(agent)}想${what}`
 
 /** Why a run did not start, by how its question ended. */
 const REFUSED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
@@ -750,11 +770,14 @@ export class SpendGate {
     const allowed = rest && within(rest, [...mine, ...adds])
     const unsure = allowed && unknown.some((o) => o.origin?.actor === request.actor)
     const may = !past && !doubt && !unagreed.length && (user || !adds.length || (allowed && !unsure))
-    if (may && !others.length) return { ask: null, adds, each, more, jobs, waiting }
+    if (may && !others.length) {
+      const record = callUnderWay.getStore()
+      if (record && allowance && adds.length) record.within = allowance.by ?? 'allowance'
+      return { ask: null, adds, each, more, jobs, waiting }
+    }
     const verb = verbOf(request)
     const node = request.kind === 'spend' ? request.targets?.[0] : (request.nodes[0] ?? request.planned?.[0]?.on)
     const asker = origin(request.actor, node)
-    const name = node === undefined ? undefined : readImage(session.bus.document.nodes[node])?.name
     const spends = this.#options.accountNeeded ? '你在本项目的花费' : '本项目的花费'
     const platforms = [...new Set(unagreed.map((call) => call.platform))].join('、')
     const expected = `${ofRun?.weighed?.cost.length ? '比原来的预计多花' : '预计花费'} ${list(adds)}`
@@ -767,7 +790,7 @@ export class SpendGate {
           ? `${verb}后会超出预算`
           : doubt || (user && unagreed.length)
             ? `${verb}后可能超出预算`
-            : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
+            : wants(asker.label, deed(request, session, verb)),
       message: [
         others.length && `${others.join('、')} 重新连接就能取回，不会再次计费。现在${verb}会再付一次费。`,
         may || (!adds.length && !past)

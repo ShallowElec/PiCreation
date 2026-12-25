@@ -200,7 +200,7 @@ describe('the MCP server', () => {
 
 describe('asking the person in the agent’s client', () => {
   const spend: AskRequest = {
-    title: '外部 Agent想生成「灯塔」',
+    title: '外部 Agent 想生成「灯塔」',
     message: '预计花费 ¥2.00，超出了允许它花的额度。',
     fields: { count: { type: 'number', title: '张数', min: 1, max: 4, integer: true, default: 1 } },
     accept: '允许生成',

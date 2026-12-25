@@ -402,6 +402,8 @@ export class CallRecord {
   /** Whether the person said yes to any, and how long they took over all. */
   agreed = false
   waited = 0
+  /** What let it through without asking (`ActivityEntry.within`). */
+  within: ActivityEntry['within']
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false
   /** The task it is of is over, as its agent said in these words. */

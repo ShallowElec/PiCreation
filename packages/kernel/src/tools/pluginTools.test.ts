@@ -16,7 +16,7 @@ import { PluginError, PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import { SpendGate } from '../spend'
-import { undoAsking } from '../undo'
+import { undoTask } from '../undo'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
@@ -269,7 +269,7 @@ describe('PluginTools', () => {
       },
     })
     expect((await call('paint_dub', { items: ['p1'] })).text).toBe(said)
-    expect([spent, asked.map((a) => a.title)]).toEqual([said === 'spent', effect === 'run' ? ['Agent想生成配音'] : []])
+    expect([spent, asked.map((a) => a.title)]).toEqual([said === 'spent', effect === 'run' ? ['Agent 想生成配音'] : []])
     expect(session.ledger.turn('t1').total).toEqual(ledger)
   })
 
@@ -369,7 +369,7 @@ describe('PluginTools', () => {
     expect(during).toBe(dubbed?.id)
   })
 
-  it("takes back on a server what a plugin wrote in a person's agent turn with that person's undo, and not with another's", async () => {
+  it("leaves on a server what a plugin wrote in a person's agent turn to that person to take back, and not to another", async () => {
     const set = await setup({
       tools: [declared('rename', 'edit')],
       account: 'ann',
@@ -380,11 +380,10 @@ describe('PluginTools', () => {
     })
     const [a] = set.pictures as [string]
     await set.call('paint_rename', { items: ['p1'] })
-    const undo = (account: string) =>
-      undoAsking({ bus: () => session.bus, ask: unused, ...session.stepAccount(account) }, `user:${account}`, undefined)
-    expect(await undo('bob')).toMatchObject({ ok: false })
+    const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account, only: true }, { task: 't1' })
+    expect(undo('bob')).toMatchObject({ ok: false })
     expect(nameOf(a)).toBe('夜景')
-    expect(await undo('ann')).toMatchObject({ ok: true })
+    expect(undo('ann')).toMatchObject({ ok: true })
     expect(nameOf(a)).toBe('灯塔')
   })
 
@@ -411,7 +410,7 @@ describe('PluginTools', () => {
       }),
     })
     await set.call('paint_rename', { items: ['p1'] })
-    expect(session.bus.undoLabel).toBe('Agent：换成夜景')
+    expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ result: { label: 'Agent：换成夜景' } })
   })
 
   it.each<[string, Effect, 0 | 1, boolean]>([
