@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.openai",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "Apache-2.0",
   "name": "OpenAI",
   "description": "用 OpenAI 的 GPT Image 模型生成和编辑图片。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-openai",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.2" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "openai", "name": "OpenAI" }],
@@ -16,7 +16,12 @@
         "type": "secret",
         "title": "API 密钥",
         "description": "在 OpenAI 平台的 API keys 页面创建，以 sk- 开头。",
-        "getKeyUrl": "https://platform.openai.com/api-keys"
+        "getKeyUrl": "https://platform.openai.com/api-keys",
+        "steps": [
+          { "text": "注册 OpenAI 平台账号并充值", "url": "https://platform.openai.com/" },
+          { "text": "在 API keys 页面创建密钥", "url": "https://platform.openai.com/api-keys" },
+          { "text": "完成组织验证，才能使用 GPT Image", "url": "https://platform.openai.com/settings/organization/general" }
+        ]
       }
     }
   }

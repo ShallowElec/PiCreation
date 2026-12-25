@@ -1,11 +1,14 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineInstallStep, MachineProbe } from '@picreation/kernel/shared/calls/machines'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { AddMachine, installOptions } from './AddMachine'
+import { Engines } from './Engine'
+import { ADD_MACHINE } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns
@@ -66,14 +69,8 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
-/** 添加机器 with the kernel's answers for a machine that is reached, whose keys are read and that is trusted and probed. */
-function adding() {
-  const calls = {
-    parse: vi.spyOn(api, 'machineParse').mockResolvedValue(TARGET),
-    scan: vi.spyOn(api, 'machineScan').mockResolvedValue(KEYS),
-    trust: vi.spyOn(api, 'machineTrust').mockResolvedValue(undefined),
-    probe: vi.spyOn(api, 'machineProbe').mockResolvedValue(PROBE),
-  }
+/** The owner's page on their own machine, with remote machines turned on. */
+function owner(remoteMachines = true) {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -85,10 +82,21 @@ function adding() {
     components: [],
     envs: [],
     gpu: { devices: [] },
-    preferences: { remoteMachines: true },
+    preferences: { remoteMachines },
     principal: { scopes: ['own', 'admin'] },
   }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+/** 添加机器 with the kernel's answers for a machine that is reached, whose keys are read and that is trusted and probed. */
+function adding() {
+  const calls = {
+    parse: vi.spyOn(api, 'machineParse').mockResolvedValue(TARGET),
+    scan: vi.spyOn(api, 'machineScan').mockResolvedValue(KEYS),
+    trust: vi.spyOn(api, 'machineTrust').mockResolvedValue(undefined),
+    probe: vi.spyOn(api, 'machineProbe').mockResolvedValue(PROBE),
+  }
+  const store = owner()
   const done = vi.fn()
   const shown = mount(<AddMachine store={store} onDone={done} />)
   /** Types `text` as the ssh command and waits past the pause after which the machine's keys are read. */
@@ -124,6 +132,33 @@ it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and le
   } finally {
     place()
   }
+})
+
+it.each([true, false])(
+  'opened by a link, 引擎与平台 shows 添加机器 at once, and leaving it shows the remote machines with the way back kept when the preference is %s',
+  async (remoteMachines) => {
+    vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
+    const store = owner(remoteMachines)
+    store.set({ place: { place: 'engines', section: 'engine', setting: ADD_MACHINE, from: { place: 'servers' } } })
+    const shown = mount(<Engines store={store} />)
+    await shown.settle()
+    const form = shown.said().includes('信任并连接')
+    await shown.click('取消')
+    expect([
+      form,
+      shown.text().includes('用你自己的或租用的 Linux 机器的显卡生成'),
+      store.state.preferences.remoteMachines,
+      store.state.place,
+    ]).toEqual([true, true, remoteMachines, { place: 'engines', section: 'engine', setting: 'machines', from: { place: 'servers' } }])
+  },
+)
+
+it('opens 添加机器 from a link while remote machines are off', async () => {
+  const store = owner(false)
+  store.set({ place: { place: 'engines', section: 'engine', setting: ADD_MACHINE, from: { place: 'servers' } } })
+  const shown = mount(<Engines store={store} />)
+  await shown.settle()
+  expect(shown.said()).toContain('信任并连接')
 })
 
 it('what was typed is there again on coming back after Escape, and 取消 clears it', async () => {
@@ -219,21 +254,40 @@ async function installing() {
     heard.add(listener)
     return () => heard.delete(listener)
   }) as typeof api.on)
-  let finish = (_: MachineInfo) => undefined as void
-  const install = vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+  const { promise, resolve: finish, reject: fail } = Promise.withResolvers<MachineInfo>()
+  const install = vi.spyOn(api, 'machineInstall').mockReturnValue(promise)
   const { shown, trust, done } = adding()
   await shown.type('例如：A6000 租用', '机房')
   await trust('hunter2')
   await shown.click('安装')
   const tell = (part: Omit<MachineInstallStep, 'draft'>) => shown.settle(() => heard.forEach((h) => h({ draft: DRAFT, ...part })))
   const progress = () => Number(shown.tagged('span').find((s) => s.role === 'progressbar')?.['aria-valuenow'])
-  return { shown, install, tell, progress, done, finish: (machine: MachineInfo) => finish(machine) }
+  return { shown, install, tell, progress, done, finish, fail }
 }
 
 it('installs with idle shutdown on after the minutes shown, as 检查 shows it switched on unless turned off', async () => {
   const { shown, install } = await installing()
   expect(install).toHaveBeenCalledExactlyOnceWith(DRAFT, { dataDir: '/workspace/picreation', idleMinutes: 15, idleShutdown: true })
   expect(String(shown.tagged('button').find((b) => b['aria-label'] === '空闲关机')?.['aria-checked'])).toBe('true')
+})
+
+it.each([
+  [
+    'the kernel’s sentence',
+    new KernelError('refused', '没有权限写入这台机器上的「/data」', {
+      detail: 'mkdir: cannot create directory ‘/data’: Permission denied',
+    }),
+    '没有权限写入这台机器上的「/data」',
+    'mkdir: cannot create directory ‘/data’: Permission denied',
+  ],
+  ['that it did not go through', new TypeError('Failed to fetch'), '操作未完成，请重试', 'Failed to fetch'],
+])('a machine that could not be added says %s, with what the system said behind 详情', async (_, error, sentence, said) => {
+  const { shown, fail } = await installing()
+  await shown.settle(() => fail(error))
+  expect(shown.text()).toContain(sentence)
+  expect(shown.text()).not.toContain(said)
+  await shown.click('详情')
+  expect(shown.text()).toContain(said)
 })
 
 it('fills the install’s parts as the kernel tells them, then shows the machine 完成', async () => {

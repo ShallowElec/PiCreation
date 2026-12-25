@@ -1,12 +1,13 @@
 import type { ProjectDocument } from '@picreation/core'
-import { PROMPT, readImage, sockets, type Socket } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { PROMPT, readImage, sockets, takes, type Socket } from '@picreation/kernel/shared/image'
+import { readText, readWords } from '@picreation/kernel/shared/text'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { holds, type Store } from '../../store'
+import { toast } from '../../toast'
+import { ASK_TO_EDIT } from '../../ui/labels'
 import { pinch, toWorld, type Point, type Rect } from '../camera'
 import { bounds, sameGuides, snap, spanned, type Guide } from '../geometry'
-import type { LibraryState } from '../library/Library'
 import { isDoubleTap, press, TOUCH_SLOP, type Stamp } from '../touch'
 import type { View } from '../view'
 import type { BringIn } from './useBringIn'
@@ -22,13 +23,13 @@ type Gesture =
   | { kind: 'resize'; id: string; start: Point; from: { w: number; h: number }; size: { w: number; h: number } }
   | { kind: 'marquee'; start: Point; now: Point; base: ReadonlySet<string> }
   /** A line being drawn from picture or text `from`; with `rewire`, an existing line whose end was picked up. */
-  | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Socket; rewire?: string }
+  | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Socket; rewire?: string; choose?: boolean }
   /** Two fingers zooming and moving the canvas; where they are is in the fingers being tracked. */
   | { kind: 'pinch' }
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
-const UI =
-  'button, input, textarea, select, label, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
+export const UI =
+  'button, input, textarea, select, label, .prompt-full-preview, .said-box, .bar, .draft-card, .making-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-page, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .port-pop, .pick-banner, .start-ask, .side-panel, .part-failed'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -59,8 +60,6 @@ export interface GestureState {
   subscribe(listener: () => void): () => void
   /** The box being dragged to select, which each move sizes directly. */
   marquee: RefObject<HTMLDivElement | null>
-  /** Where the pointer is over the canvas, on screen; null when it is elsewhere. Pasted things land there. */
-  pointer: RefObject<Point | null>
 }
 
 /**
@@ -70,7 +69,6 @@ export interface GestureState {
 export function useGesture(): GestureState {
   const [gesture, setGesture] = useState<Gesture | null>(null)
   const gestureRef = useRef<Gesture | null>(null)
-  const pointer = useRef<Point | null>(null)
   const marquee = useRef<HTMLDivElement>(null)
   const listeners = useRef(new Set<() => void>()).current
   const follow = useCallback(
@@ -94,7 +92,7 @@ export function useGesture(): GestureState {
     },
     [listeners],
   )
-  return { gesture, gestureRef, track, follow, subscribe, marquee, pointer }
+  return { gesture, gestureRef, track, follow, subscribe, marquee }
 }
 
 interface Gestures {
@@ -104,7 +102,6 @@ interface Gestures {
   doc: ProjectDocument
   rootRef: RefObject<HTMLDivElement | null>
   local(e: { clientX: number; clientY: number }): Point
-  projects: LibraryState
   placed: PositionGlide
   /** Space is held: a drag pans. */
   space: RefObject<boolean>
@@ -119,14 +116,16 @@ interface Gestures {
   pickingForDraft(): boolean
   startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe']): void
   enterEdit(id: string): void
-  /** Opens picture `id`'s focus view, as a double-click on its media does. */
+  /** Opens picture `id`'s page in 3D where it can, as a double-click on its media does. */
   focus(id: string): void
+  /** Puts down the card chosen in the 3D view; false with none. */
+  putDown(): boolean
   scene: Scene
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
   landing: Sockets['landing']
   /** Connects a line from picture or text `from` into port `role` of `to`, the picture being written included. */
-  connect(from: string, to: string, role: Socket): void
+  connect(from: string, to: string, role: Socket, moving?: string, choose?: boolean): void
   /** The wire under screen point `at`, which no element stands for; null when none is. */
   wireAt(at: Point): string | null
   dragOut: Pick<BringIn, 'armDragOut' | 'releaseDragSource'>
@@ -152,11 +151,23 @@ const CLICK_SLOP = 4
  * line, or selects with a box; a double-click edits a picture or starts a new one. The handlers go on the canvas.
  */
 export function usePointerGestures(input: Gestures) {
-  const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
-  const { finishDraft, pickingForDraft, startDraft, enterEdit, focus, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } =
-    input
+  const { state, store, view, doc, rootRef, local, placed, space, editingRef, draftRef } = input
+  const {
+    finishDraft,
+    pickingForDraft,
+    startDraft,
+    enterEdit,
+    focus,
+    putDown,
+    scene,
+    setSelection,
+    setEdgeSelected,
+    landing,
+    wireAt,
+    dragOut,
+  } = input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
-  const { gestureRef, track, follow, pointer } = state
+  const { gestureRef, track, follow } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
   const fingers = useRef(new Map<number, Finger>()).current
   /** The last tap let go, which the next may make a double tap with. */
@@ -175,10 +186,11 @@ export function usePointerGestures(input: Gestures) {
     lastPointer.current = e.pointerType
     const target = e.target as Element
     if (target.closest(UI)) return
-    // A press on the first-run map's scroll bar, right of what it holds, drags the bar rather than the canvas.
-    if (target.closest('.first-run') === target && e.nativeEvent.offsetX >= target.clientWidth) return
+    // A press on the scroll bar of what an empty canvas starts with, right of what it holds, drags the bar rather than
+    // the canvas.
+    if (target.closest('.starters') === target && e.nativeEvent.offsetX >= target.clientWidth) return
     const touch = e.pointerType === 'touch'
-    contextPress.current = !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
+    contextPress.current = e.button === 2 || (touch && e.isPrimary) ? { at: local(e), t: e.timeStamp, touch } : null
     if (e.pointerType === 'touch') {
       // The first finger down while no other is: any finger still listed lifted where the canvas did not hear it.
       if (e.isPrimary) fingers.clear()
@@ -200,16 +212,6 @@ export function usePointerGestures(input: Gestures) {
       }
     }
     dragOut.releaseDragSource()
-    if (projects.shown) {
-      // Above the projects, a press selects the island under it, and any drag moves the sky.
-      projects.select(target.closest('[data-island]')?.getAttribute('data-island') ?? null)
-      if (e.button > 2) return
-      if (e.button !== 0) e.preventDefault()
-      rootRef.current?.setPointerCapture(e.pointerId)
-      const at = local(e)
-      track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
-      return
-    }
     if (dragOut.armDragOut(e)) return
     const port = target.closest('[data-port]')?.getAttribute('data-port')
     // A press on a port starts a line, which may end on the picture being written: that picture stays to take it.
@@ -218,21 +220,24 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     const at = local(e)
+    // Beside the cards of the 3D view: one step out at a time, as Escape goes, the last laying the picture flat.
     if (view.open) {
-      view.closeDepth()
+      if (!putDown()) view.closeDepth()
       return
     }
     // Editing one picture, the canvas only moves: the picture's own tools take the pointer before it gets here. The pan
-    // tool pans from anywhere, as a design tool's hand does.
+    // tool pans from anywhere, as a design tool's hand does. With a mask tool in hand, a stroke begun beside the
+    // picture pans no more than one on it: only Space, or the middle or right button, moves the canvas then.
     const panTool = store.state.tool === 'pan'
-    const panning = space.current || editingRef.current || panTool
+    const brush = !!editingRef.current && store.state.focus.mask
+    const panning = space.current || (!!editingRef.current && !brush) || panTool
     if (e.button === 1 || e.button === 2 || (e.button === 0 && panning)) {
       e.preventDefault()
       rootRef.current?.setPointerCapture(e.pointerId)
       track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
       return
     }
-    if (e.button !== 0) return
+    if (e.button !== 0 || brush) return
     rootRef.current?.setPointerCapture(e.pointerId)
     setEdgeSelected(null)
     // A page that may not edit selects and looks; nothing it presses moves, links or resizes.
@@ -317,7 +322,6 @@ export function usePointerGestures(input: Gestures) {
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
-    pointer.current = local(e)
     const at = local(e)
     const held = contextPress.current
     if (held && Math.hypot(at.x - held.at.x, at.y - held.at.y) > (held.touch ? TOUCH_SLOP : CLICK_SLOP)) contextPress.current = null
@@ -387,7 +391,7 @@ export function usePointerGestures(input: Gestures) {
       const next = { ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) }
       // The ground draws the wire itself from the press as it is; the canvas renders only for what lights the ports, the
       // card it lands on and the port.
-      if (next.target === g.target && next.zone === g.zone) follow(next)
+      if (next.target === g.target && next.zone === g.zone && !!g.choose === next.choose) follow(next)
       else track(next)
     }
   }
@@ -422,7 +426,11 @@ export function usePointerGestures(input: Gestures) {
 
   const endGesture = (e: React.PointerEvent) => {
     dragOut.releaseDragSource()
-    const g = gestureRef.current
+    const last = gestureRef.current
+    const g =
+      last?.kind === 'link' && Math.hypot(local(e).x - last.start.x, local(e).y - last.start.y) > CLICK_SLOP
+        ? { ...last, ...landing(last.from, local(e), e.clientX, e.clientY, last.rewire) }
+        : last
     track(null)
     if (!g) return
     // Let go between frames: the box selects what it holds as it was let go.
@@ -432,6 +440,8 @@ export function usePointerGestures(input: Gestures) {
       selectBoxed(g)
     }
     if (g.kind === 'pan') {
+      // On Linux a middle-button release pastes the primary selection even after a cancelled pointerdown.
+      if (e.button === 1) e.preventDefault()
       // Thrown: keeps going at the speed of the last moment of the drag.
       const first = g.trail.find((p) => e.timeStamp - p.t < COAST_WINDOW)
       const dt = first ? e.timeStamp - first.t : 0
@@ -450,7 +460,7 @@ export function usePointerGestures(input: Gestures) {
       }
       void act.move(moves)
     }
-    if (g.kind === 'resize' && (g.size.w !== g.from.w || g.size.h !== g.from.h)) void act.setFrame(g.id, g.size)
+    if (g.kind === 'resize' && (g.size.w !== g.from.w || g.size.h !== g.from.h)) act.setFrame(store, g.id, g.size)
     if (g.kind === 'link' && g.rewire) {
       const edge = doc.edges[g.rewire]
       const at = local(e)
@@ -459,21 +469,24 @@ export function usePointerGestures(input: Gestures) {
         return
       }
       // Let go on a picture: the line now arrives there. Pulled off into empty canvas: the line is taken away.
-      if (g.target && edge && (g.target !== edge.to.node || g.zone !== edge.to.port)) void act.rewire(store, g.rewire, g.target, g.zone)
+      if (g.target && edge && (g.choose || g.target !== edge.to.node || g.zone !== edge.to.port))
+        input.connect(g.from, g.target, g.zone, g.rewire, g.choose)
       else if (!g.target) void act.disconnect(store, g.rewire)
     } else if (g.kind === 'link') {
       const at = local(e)
       const land = () => {
-        if (g.target) input.connect(g.from, g.target, g.zone)
+        if (g.target) input.connect(g.from, g.target, g.zone, undefined, g.choose)
         else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
           // Let go on empty canvas: a new picture there, its ports where the line ends, fed by this one.
           const world = toWorld(view.camera, at)
           const middle = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
-          const text = readText(doc.nodes[g.from])
-          // A text feeds pictures only, so its line makes a new picture's card at once, the text as its description;
-          // a picture's asks in the add panel what to make.
-          if (text) startDraft(middle, [{ from: g.from, role: PROMPT }], { ...act.newRecipe(store), prompt: text.text })
-          else input.wireDropped(at, g.from, middle)
+          // A text feeds pictures only, so its line makes a new picture's card at once, its words going after the card's
+          // own; a picture's asks in the add panel what to make.
+          if (readText(doc.nodes[g.from])) {
+            const recipe = act.newRecipe(store)
+            if (!takes(store.state.backend, recipe).prompt) return toast('当前工作流不接收提示词')
+            startDraft(middle, [{ from: g.from, role: PROMPT }], recipe)
+          } else input.wireDropped(at, g.from, middle)
         }
       }
       // The picture being written stayed only for a line that might end on it. One that ends elsewhere leaves it as any
@@ -489,31 +502,23 @@ export function usePointerGestures(input: Gestures) {
     // The pointer was captured by the canvas on press, which retargets the click there; ask what is really under it.
     const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
     if (target.closest(UI) || view.open || editingRef.current) return
-    // Above the projects, what the page may do to the open one does not count: any island opens, and a new project is
-    // the person's own to make.
-    if (projects.shown) {
-      const dir = target.closest('[data-island]')?.getAttribute('data-island')
-      const island = projects.islands.find((i) => i.project.dir === dir)
-      if (island) projects.open(island)
-      else if (!dir && projects.creates) projects.create(toWorld(view.camera, local(e)))
-      return
-    }
-    // Each of these makes or changes something in the project, as editing a picture or a new one does.
-    if (!holds(store.state, 'edit')) return
     // A frame's name renames it, as a card's does; a press on it, as on the frame, selected the frame.
     const frame = target.closest('.frame-name') && target.closest('[data-frame]')?.getAttribute('data-frame')
-    if (frame) {
-      store.set({ renameNode: frame })
-      return
-    }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
-    // A double-click on a card's name renames it, a picture or a text alike; on a picture's media it looks into it;
-    // elsewhere on it, it opens to edit when a step can edit it (enterEdit). A card of another node has nothing to edit.
-    if (id && (p || readText(doc.nodes[id])) && target.closest('.card2d-name')) store.set({ renameNode: id })
-    else if (id && p && target.closest('.card2d-media')) focus(id)
-    else if (id && p) enterEdit(id)
-    else if (!id) startDraft(toWorld(view.camera, local(e)))
+    // A double-click on a card's name renames it, a picture, a text or a note alike; on a picture's media it looks into
+    // it; elsewhere on it, it opens to edit when a step can edit it (enterEdit). A card of another node has nothing to edit.
+    const renamed = frame || (id && (p || readWords(doc.nodes[id])) && target.closest('.card2d-name') ? id : null)
+    // Looking into a picture changes nothing, so a page that may only look does it too.
+    if (!renamed && id && p && target.closest('.card2d-media')) return focus(id)
+    if (!renamed && id && !p) return
+    // The rest makes or changes something in the project, which a page that may only look says it may not.
+    if (!holds(store.state, 'edit')) toast(ASK_TO_EDIT)
+    else if (renamed) store.set({ renameNode: renamed })
+    else if (id) enterEdit(id)
+    // A press leaves the new picture being written. One still there, as the kernel did not make it, stays as it is:
+    // another would take its place.
+    else if (!draftRef.current) startDraft(toWorld(view.camera, local(e)))
   }
 
   return {
@@ -524,7 +529,6 @@ export function usePointerGestures(input: Gestures) {
       fingers.delete(e.pointerId)
       track(null)
     },
-    onPointerLeave: () => (pointer.current = null),
     onDoubleClick: (e: React.MouseEvent) => {
       if (lastPointer.current !== 'touch') doubleClick(e)
     },

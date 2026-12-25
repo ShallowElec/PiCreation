@@ -1,4 +1,4 @@
-import type { Socket } from '@picreation/kernel/shared/image'
+import type { Recipe, Socket } from '@picreation/kernel/shared/image'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toScreen, type Camera, type Rect } from './camera'
 import { intersects } from './geometry'
@@ -8,6 +8,7 @@ import {
   inputsByNode,
   labelSpot,
   landOn,
+  lines,
   outputPort,
   readInputs,
   wireBetween,
@@ -23,6 +24,16 @@ import {
 const b: PortTarget = { id: 'b', rect: { x: 400, y: 0, w: 320, h: 240 }, ports: ['reference', 'init', 'control', 'prompt'] }
 const portOf = (role: Socket) => inputPort(b.rect, role)
 const every = () => true
+
+it('a line into each new picture, being written or being made, ends where that picture will be', () => {
+  const recipe = { width: 512, height: 512 } as Recipe
+  const into = (x: number) => ({ at: { x, y: 160 }, recipe, inputs: [{ from: 'b', role: 'reference' as const }] })
+  const drawn = lines({ nodes: {}, edges: {} }, new Map(), () => b.rect, [into(1160), into(2160)])
+  expect(drawn.map((l) => [l.from, l.a, l.b])).toEqual([
+    ['b', b.rect, { x: 1000, y: 0, w: 320, h: 320 }],
+    ['b', b.rect, { x: 2000, y: 0, w: 320, h: 320 }],
+  ])
+})
 
 it.each<
   [string, { x: number; y: number }, number, (id: string, role: Socket) => boolean, string | null, { target: string | null; zone: Socket }]
@@ -279,7 +290,7 @@ it('two wires running back out of one text into two pictures each turn on lines 
       last = { x, y }
     },
   } as unknown as CanvasRenderingContext2D
-  wires.paint(ctx, { x: 0, y: 0, z: 1 }, 1, { lit: 'L', rest: 'R', free: 'F' })
+  wires.paint(ctx, { x: 0, y: 0, z: 1 }, 1, { lit: 'L', rest: 'R', free: 'F', warning: 'W' })
   // The straight stretches of each wire, level or upright, but the stub out of the port both leave by.
   const out = outputPort(boxes.t!)
   const stretches = (p: Path) => p.filter((c) => (c[0].x === c[3].x || c[0].y === c[3].y) && c[0].x !== out.x)
@@ -359,7 +370,7 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
       last = { x, y }
     },
   } as unknown as CanvasRenderingContext2D
-  const repaint = (at: Camera) => wires.paint(ctx, at, 1, { lit: 'L', rest: 'R', free: 'F' })
+  const repaint = (at: Camera) => wires.paint(ctx, at, 1, { lit: 'L', rest: 'R', free: 'F', warning: 'W' })
   repaint(camera)
   return { wires, strokes, ends, paths, repaint }
 }
@@ -650,4 +661,9 @@ it.each<[string, Rect]>([
       : [id]
   })
   expect(crossed).toEqual([])
+})
+
+it('incompatible lines stay visible with a dashed warning even when selected', () => {
+  const { strokes } = painted([line('old', 'a', 'init')], { invalid: new Set(['old']), wire: 'old' })
+  expect(strokes).toEqual([{ colour: 'W', width: 2.5, dashed: true }])
 })

@@ -21,7 +21,7 @@ import {
   type Manifest,
   type MediaKind,
 } from '@picreation/plugin-api'
-import { createProvider } from '@picreation/provider-kit'
+import { createProvider, NotAllowed, type Outcome } from '@picreation/provider-kit'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { masked } from '../masked'
@@ -29,9 +29,12 @@ import { plain } from '../plain'
 import type { Net } from '../net/service'
 import type { Project } from '../project'
 import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
+import { aiLabel } from '../shared/aiLabel'
 import type { AskAnswer, AskField, AskRequest } from '../shared/ask'
 import { money } from '../shared/image'
+import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
+import { withoutPaths } from '../withoutPaths'
 import { handle } from './handles'
 import { downscale } from './picture'
 import type { Drafts, ProviderDraft } from './provider'
@@ -148,7 +151,8 @@ const declares = (hosts: readonly string[], host: string) =>
 /**
  * `fetch` for a trial: every request through the Net service, to public https hosts only, and only to the hosts the
  * draft declares, each redirect hop included. `answered` hears each answer that was ok, after which the provider may
- * have charged.
+ * have charged. A request the app sends nowhere fails as `NotAllowed`, not as a connection would, since no other try
+ * changes it.
  */
 function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => void): typeof fetch {
   return async (input, init = {}) => {
@@ -156,7 +160,7 @@ function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => vo
     // A Request turns any body, a form's multipart boundary included, into the bytes and headers Net sends.
     const request = new Request(url, init)
     const body = init.body == null ? undefined : new Uint8Array(await request.arrayBuffer())
-    const response = await net.fetch(url, {
+    const fetched = net.fetch(url, {
       method: request.method,
       headers: Object.fromEntries(request.headers),
       ...(body ? { body } : {}),
@@ -167,6 +171,9 @@ function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => vo
         if (!declares(hosts, at.hostname))
           throw new KernelError('forbidden', `${at.hostname} is not one of the hosts the draft declares (${hosts.join(', ')})`)
       },
+    })
+    const response = await fetched.catch((error: unknown) => {
+      throw error instanceof KernelError && error.code === 'forbidden' ? new NotAllowed(error.message) : error
     })
     if (response.ok) answered()
     return response
@@ -179,8 +186,8 @@ const failed = (text: string, spent?: Cost): ToolResult => ({
   ...(spent ? { spent: { cost: [spent], estimated: true } } : {}),
 })
 
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? (error.cause instanceof Error ? `${error.message} (${error.cause.message})` : error.message) : String(error)
+/** The id of the plugin a draft becomes. */
+const pluginOf = (draft: ProviderDraft) => `agent.${draft.definition.id}`
 
 /** The ask fields of the credentials a trial needs, by `credentials.<name>`. An optional secret is left out. */
 function credentialFields({ credentials }: ProviderDraft): Record<string, AskField> {
@@ -319,7 +326,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       const draft = draftOf(id)
       const { definition } = draft
       let answered = false
-      const backend = createProvider(definition, {}, { fetch: trialFetch(net, draft.hosts, () => (answered = true)) })
+      const fetch = trialFetch(net, draft.hosts, () => (answered = true))
+      const backend = createProvider(definition, {}, { fetch })
       const picked = await cheapest(backend, draft)
       if (!picked) return failed(`No model of ${definition.id} makes anything from text alone, which a trial needs.`)
       const { request, cost } = picked
@@ -397,16 +405,16 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           const why =
             error instanceof DOMException && error.name === 'TimeoutError'
               ? `it did not finish in ${TRIAL_MS / 60_000} min`
-              : masked(messageOf(error), Object.values(credentials))
+              : withoutPaths(masked(messageOf(error), Object.values(credentials)), [])
           // Once the platform took a request it may have charged for it, so what the trial was estimated at counts.
           return failed(
             `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft.`,
-            answered ? cost : undefined,
+            (error as Outcome | undefined)?.cost ?? (answered ? cost : undefined),
           )
         }
         const [output] = made.outputs
         if (!output) return failed('The platform answered without a result.', answered ? cost : undefined)
-        const asset = await ctx.session.project.putFile(output.file)
+        const asset = await ctx.session.project.putFile(output.file, (id) => aiLabel(pluginOf(draft), id))
         tried.set(draft, credentials)
         const charged = made.cost ?? cost
         // provider-kit reports the estimate as the cost when the answer says none, so the same amount is an estimate.
@@ -452,7 +460,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       const draft = draftOf(id)
       const credentials = tried.get(draft)
       if (!credentials) return failed('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
-      const plugin = `agent.${draft.definition.id}`
+      const plugin = pluginOf(draft)
       const installed = plugins.generated(plugin)
       let changes: string[] | undefined
       if (update) {

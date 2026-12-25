@@ -1,16 +1,19 @@
 /**
- * The shell's `security` calls: remote access, share links on the local network, pairing and agent tokens, each
- * answered through the kernel's admin channel. The page asks for them, and plugin code runs in the page, so every call
- * that lets more in first asks the user in a native dialog, which no script can answer. Turning remote access or share
- * links on the network off, which only takes access away, asks nothing. Each request is checked as the kernel checks
- * it before anything is asked, so the user never allows one the kernel then refuses.
+ * The shell's `security` calls: remote access, share links on the local network, pairing, agent tokens and installing
+ * into a coding agent, each answered through the kernel's admin channel. The page asks for them, and plugin code runs in
+ * the page, so every call that lets more in first asks the user in a native dialog, which no script can answer. Turning
+ * remote access or share links on the network off, which only takes access away, asks nothing. Each request is checked
+ * as the kernel checks it before anything is asked, so the user never allows one the kernel then refuses.
  */
+import { homedir } from 'node:os'
+import { sep } from 'node:path'
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import type { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
-import type { AgentTokenRequest, PairRequest, Shell } from '../shared/shell'
+import { AGENT_CLIENTS, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
+import { installAgent, type AgentInstallation } from './agentInstall'
 
 export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
 
@@ -24,6 +27,9 @@ const NAME_MAX = 64
 
 /** Control, format and line-separator characters, which could break the dialog's lines or reorder its text. */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+
+/** A currency's code. The kernel takes any text for one, and the dialog says it as the app's own words. */
+const CURRENCY = /^[A-Z]{3}$/
 
 const SCOPE_WORDS: Record<Scope, string> = {
   view: '查看画布',
@@ -81,7 +87,24 @@ export function agentTokenRequest(
   if (request.name.length > NAME_MAX || UNPRINTABLE.test(request.name)) {
     throw new Error(`访问令牌的名称最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
   }
+  const allowance = request.limits?.allowance
+  if (allowance && !CURRENCY.test(allowance.currency)) throw new Error('额度的币种需为三个大写字母，例如 CNY')
   return request
+}
+
+/** What agent token `request` lets its holder do, which `holder` begins to say, in the dialog's paragraphs. */
+function grants(request: TokenRequest, holder: string): string[] {
+  const allowance = request.limits?.allowance
+  const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
+  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
+  const spending = allowance ? `每个项目花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
+  return [
+    `${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`,
+    // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
+    ...(request.limits?.elicit
+      ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
+      : []),
+  ]
 }
 
 /**
@@ -89,18 +112,10 @@ export function agentTokenRequest(
  * the server it is made on, for one that reaches the person's own projects there and spends as them.
  */
 export function confirmAgentToken(parent: BrowserWindow | null, request: TokenRequest, server?: string): Promise<boolean> {
-  const allowance = request.limits?.allowance
-  const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
-  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
-  const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
   const detail = [
     `名称：${request.name}`,
     ...(server === undefined ? [] : [`只能操作你在服务器「${server}」上自己的项目，花费记在你的账号上。`]),
-    `持有访问令牌的程序可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`,
-    // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
-    ...(request.limits?.elicit
-      ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
-      : []),
+    ...grants(request, '持有访问令牌的程序'),
     '访问令牌只显示这一次。',
   ].join('\n\n')
   return confirmIn(parent, '创建 Agent 访问令牌？', detail, '创建')
@@ -117,19 +132,26 @@ export function ownAppImage(env: Record<string, string | undefined>, execPath: s
 }
 
 /**
- * The shell's `security` calls, answered through `admin`; the native dialogs belong to `window` while it is open. With
- * `appImage`, the file the app runs from, an agent's stdio config runs that file's `mcp`, as the kernel's own Node and
- * file are inside a mount whose path changes at every launch.
+ * The shell's `security` calls, answered through `admin`; the native dialogs belong to `window` while it is open, and
+ * agents are installed into on `computer`. With `appImage`, the file the app runs from, an agent's stdio config runs
+ * that file's `mcp`, as the kernel's own Node and file are inside a mount whose path changes at every launch.
  */
-export function security(admin: Admin, window: () => BrowserWindow | null, appImage?: string): Shell['security'] {
+export function security(
+  admin: Admin,
+  window: () => BrowserWindow | null,
+  computer: Pick<AgentInstallation, 'home' | 'env' | 'skillSource'>,
+  appImage?: string,
+): Shell['security'] {
   const confirm = (message: string, detail: string, action: string) => confirmIn(window(), message, detail, action)
+  // The person's own home alone: with PICREATION_HOME, `computer.home` is another folder, where no agent of theirs looks.
+  const shown = (path: string) => (path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path)
 
   const setRemote = async (change: Partial<RemoteSettings>) => {
     const now = await admin('remote.get')
     const [next] = parseArgs(SETTINGS, [{ enabled: now.enabled, host: now.host, port: now.port, tls: now.tls, ...change }])
     if (widens(now, next)) {
       const detail = [
-        `将在${where(next)}上提供访问${next.tls ? '（HTTPS）' : ''}。其他设备需要输入在这里生成的配对码才能进入。`,
+        `将在${where(next)}上提供访问${next.tls ? '（HTTPS）' : ''}。你自己的其他设备输入在这里生成的配对码才能进入，用的是你的账号和密钥。`,
         ...(next.tls ? [] : ['连接未加密，同一网络中的其他人可能看到传输的内容。可以添加证书，或通过 Tailscale 访问。']),
       ].join('\n\n')
       if (!(await confirm('允许其他设备访问 PiCreation？', detail, now.enabled ? '更改' : '开启'))) return now
@@ -181,5 +203,41 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
       const { token, mcp } = await admin('tokens.create', request)
       return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }
     },
+    installAgent: ({ client, ...grant }) =>
+      queued(async () => {
+        const agent = AGENT_CLIENTS[client]
+        const asked = { ...grant, name: agent, kind: 'agent', ttlDays: null } as const
+        const request = agentTokenRequest(ADMIN_CALLS['tokens.create'], asked)
+        const result = await installAgent({
+          client,
+          ...computer,
+          confirm({ config, found, copy, skills, count }) {
+            const kept = copy?.since
+              ? `已有备份 ${shown(copy.path)}（${copy.since.toLocaleDateString('zh-CN')}），不会覆盖。`
+              : copy
+                ? `原文件先备份到 ${shown(copy.path)}。`
+                : ''
+            const detail = [
+              found
+                ? `写入 ${shown(config)}：添加 PiCreation 的 MCP 连接，已有的 PiCreation 连接会更新。${kept}`
+                : `没有找到 ${agent} 的配置，将新建 ${shown(config)}，写入 PiCreation 的 MCP 连接。`,
+              `安装 ${count} 个 Skill 到 ${shown(skills)}，你改过的 Skill 会保留。`,
+              ...grants(request, `${agent} 会得到一个访问令牌，`),
+            ].join('\n\n')
+            return confirm(`安装到 ${agent}？`, detail, '安装')
+          },
+          async connect(config) {
+            const { principal, token, mcp } = await admin('tokens.create', request, config)
+            return {
+              // The CLI serves the kernel this shell starts, and then the answer always says where.
+              url: mcp!.url,
+              token,
+              undo: () => admin('tokens.revoke', { id: principal.id }),
+              done: (replaced) => admin('tokens.installed', { id: principal.id, replaced }),
+            }
+          },
+        })
+        return result.state === 'conflict' ? { ...result, path: shown(result.path) } : result
+      }),
   }
 }

@@ -1,16 +1,23 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { holdModal } from '../modal'
 import { Store } from '../store'
+import { openDelivery } from '../chrome/ExportCard'
+import { toast } from '../toast'
 import { runAll } from './CardControls'
 import { underWay } from './gesture'
+import type { Incoming } from './incoming'
 import { keyHandlers, useCanvasKeys, type CanvasKeys } from './useCanvasKeys'
 
 // What runs is the run button's business (CardControls.test); here, only which pictures the key hands it.
 vi.mock(import('./CardControls'), async (original) => ({ ...(await original()), runAll: vi.fn() }))
+vi.mock(import('../chrome/ExportCard'), async (original) => ({ ...(await original()), openDelivery: vi.fn() }))
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 // The page's modules read the window and location at import. The window hears the keys the canvas listens for. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -63,6 +70,27 @@ it('Ctrl+Enter while a new picture is written runs it, as its 生成 button does
   expect(ran).toEqual(['draft'])
 })
 
+it('Ctrl+E on a picture’s page exports the state looked at, as its button does', () => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const asset = `${'a'.repeat(64)}.png`
+  const step = { id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }
+  const { on: _on, id: _id, ...call } = step
+  const outputs = { s: { asset: `${'b'.repeat(64)}.png`, width: 4, height: 3, made: { input: asset, step: call } } }
+  const doc = { results: [{ asset, width: 4, height: 3 }], current: 0, steps: [step], outputs }
+  const page = { node: 'p', doc, at: { card: null } }
+  const { handlers } = keyHandlers({ store, scene: { selected: new Set(['p']) }, page } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.export({} as KeyboardEvent)
+  expect(vi.mocked(openDelivery).mock.calls).toEqual([[store, 'export', { picks: [{ node: 'p', state: { step: null, asset } }] }]])
+})
+
+it('Shift+P goes to the project page', async () => {
+  const store = new Store({ runs: [], preferences: {}, principal: { scopes: [] } } as unknown as Session, { state: 'idle' })
+  store.set({ home: false })
+  const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.library({} as KeyboardEvent)
+  await vi.waitFor(() => expect(store.state.home).toBe(true))
+})
+
 it('I folds the inspector, and opens it again', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
@@ -111,36 +139,161 @@ it.each<[string, number, 'previousResult' | 'nextResult', number | null]>([
 })
 
 it('a paste the shell makes for a menu’s 粘贴 lands where the menu was, and the next ⌘V where the pointer is', () => {
-  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const store = new Store({ runs: [], preferences: {}, principal: { scopes: ['view', 'edit'] } } as unknown as Session, { state: 'idle' })
   const bringIn = vi.fn()
   const { paste } = keyHandlers({
     store,
     scene: {},
-    pointer: { current: null },
+    view: { camera: { x: 20, y: 10, z: 2 } },
+    local: (e: PointerEvent) => ({ x: e.clientX, y: e.clientY }),
     center: () => ({ x: 0, y: 0 }),
     menuPaste: { current: { x: 40, y: 50 } },
     bring: { bringIn, busyElsewhere: () => false },
   } as unknown as Parameters<typeof keyHandlers>[0])
-  const words = { clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? '雾中灯塔' : '') }, preventDefault() {} }
-  paste(words as unknown as ClipboardEvent)
-  paste(words as unknown as ClipboardEvent)
+  vi.stubGlobal('HTMLElement', class {})
+  function Keys() {
+    useCanvasKeys({ paste } as CanvasKeys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const words = { files: [], getData: (type: string) => (type === 'text/plain' ? '雾中灯塔' : '') }
+  const pasteWords = () => window.dispatchEvent(Object.assign(new Event('paste'), { clipboardData: words }))
+  // The project bar overlaps the canvas but is a sibling of it, so only the window hears this move.
+  window.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 120, clientY: 30 }))
+  pasteWords()
+  pasteWords()
+  window.dispatchEvent(Object.assign(new Event('pointerout'), { relatedTarget: null }))
+  pasteWords()
+  page.show(null)
   expect(bringIn.mock.calls.map(([, at]) => at)).toEqual([
     { x: 40, y: 50 },
+    { x: 50, y: 10 },
     { x: 0, y: 0 },
   ])
 })
 
-it.each([
-  ['with the step’s tool only in hand leaves the editor at once', false, { cancelled: 0, left: 1 }],
-  ['with the tool’s drag under way cancels the drag first, and only the next one leaves the editor', true, { cancelled: 1, left: 0 }],
-])('Escape in the editor %s', (_, dragging, first) => {
+/** What a paste of `data` brings in, by kind, and what it says, on a page whose person holds `scopes` on its project. */
+function pasted(scopes: string[], data: { files: File[]; getData(type: string): string }) {
+  const store = new Store({ runs: [], preferences: {}, principal: { scopes } } as unknown as Session, { state: 'idle' })
+  const bringIn = vi.fn<(what: Incoming) => void>()
+  vi.mocked(toast).mockClear()
+  const { paste } = keyHandlers({
+    store,
+    scene: {},
+    center: () => ({ x: 0, y: 0 }),
+    menuPaste: { current: null },
+    bring: { bringIn, busyElsewhere: () => false },
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  paste({ clipboardData: data, preventDefault() {} } as unknown as ClipboardEvent)
+  return { brought: bringIn.mock.calls.map(([what]) => what.kind), said: vi.mocked(toast).mock.calls.map(([text]) => text) }
+}
+
+it('a paste in a project shared to be looked at only brings nothing in and says to ask its owner', () => {
+  const words = { files: [], getData: (type: string) => (type === 'text/plain' ? '雾中灯塔' : '') }
+  expect(pasted(['view'], words)).toEqual({ brought: [], said: ['仅查看：向所有者申请编辑'] })
+})
+
+it('a project file pasted by a device that may only look does not come in, and says to ask the owner', () => {
+  const file = { files: [new File([], '海边.picreation')], getData: () => '' }
+  expect(pasted(['view'], file)).toEqual({ brought: [], said: ['仅查看：向所有者申请编辑'] })
+})
+
+it('a project file pasted in a project shared to be looked at only still comes in, as a project of its own', () => {
+  const file = { files: [new File([], '海边.picreation')], getData: () => '' }
+  expect(pasted(['view', 'own'], file)).toEqual({ brought: ['project'], said: [] })
+})
+
+it('V puts away the active tool on the picture page', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
-  store.set({ tool: 'edit' })
+  const putAway = vi.fn()
+  const { handlers } = keyHandlers({ store, scene: {}, page: { do: { putAway } } } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.selectTool({} as KeyboardEvent)
+  expect(putAway).toHaveBeenCalledOnce()
+})
+
+/**
+ * What `key` does on the picture's page, with the focus on `target`, a button there `pressed` with the pointer or come to
+ * by the keys, and a tool in hand that works at once, or not.
+ */
+function keyed(key: string, target: 'button' | 'slider' | 'field' | 'picture', { instant = true, pressed = true } = {}) {
+  const kinds = { button: ['BUTTON', 'button'], slider: ['INPUT', '[type="range"]'], field: ['INPUT', ''], picture: ['DIV', ''] }
+  const [tagName, is] = kinds[target] as [string, string]
+  class Focused {
+    tagName = tagName
+    isContentEditable = false
+    matches = (selector: string) => is !== '' && selector.includes(is)
+  }
+  vi.stubGlobal('HTMLElement', Focused)
+  vi.spyOn(document, 'querySelector').mockReturnValue(null)
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const [putAway, chooseStepBy] = [vi.fn(() => true), vi.fn()]
+  const page = { instant, hand: {}, do: { putAway } }
+  const keys = {
+    ...keyHandlers({ store, scene: {}, page, chooseStepBy } as unknown as Parameters<typeof keyHandlers>[0]),
+    keymap: APP_KEYBINDINGS.map((b) => ({ ...b, plugin: APP, label: b.command })),
+    context: { canvas: true, edit: true, 'scope.view': true, 'scope.edit': true },
+    editing: true,
+  } as unknown as CanvasKeys
+  const mounted = mount(
+    createElement(() => {
+      useCanvasKeys(keys, { current: null })
+      return null
+    }),
+  )
+  const [focused, other] = [new Focused(), new Focused()]
+  window.dispatchEvent(Object.assign(new Event('pointerdown'), { composedPath: () => [{}, pressed ? focused : other, {}] }))
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
+  const event = Object.assign(new Event('keydown', { cancelable: true }), { key, code: key, ...modifiers })
+  Object.defineProperty(event, 'target', { value: focused })
+  window.dispatchEvent(event)
+  mounted.show(null)
+  return { ended: putAway.mock.calls.length > 0, chose: chooseStepBy.mock.calls.length > 0, kept: event.defaultPrevented }
+}
+
+it.each([
+  ['ends a tool that works at once, on the button pressed last too, which it does not press again', 'button', {}, true],
+  ['stays with a button the keys went to, which it presses', 'button', { pressed: false }, false],
+  ['ends it on a slider just moved', 'slider', {}, true],
+  ['stays with a field being typed in', 'field', {}, false],
+  ['stays with a button of a tool that has yet to run', 'button', { instant: false }, false],
+] as const)('Enter %s', (_, target, how, ends) => {
+  expect(keyed('Enter', target, how)).toEqual({ ended: ends, chose: false, kept: ends })
+})
+
+it.each([
+  ['picture', true],
+  ['slider', false],
+] as const)('an arrow on the %s looks at the next step: %s', (target, chose) => {
+  expect(keyed('ArrowRight', target).chose).toBe(chose)
+})
+
+it.each(['maskBrush', 'maskLasso', 'maskObject'] as const)(
+  '%s keeps its letter out of the words of the tool it takes in hand',
+  (command) => {
+    const { handlers } = keyHandlers({ scene: {}, page: { do: { markWith: vi.fn() } } } as unknown as Parameters<typeof keyHandlers>[0])
+    const letter = new Event('keydown', { cancelable: true }) as KeyboardEvent
+    handlers[command](letter)
+    expect(letter.defaultPrevented).toBe(true)
+  },
+)
+
+it('the fit shortcut on the picture page fits the picture and keeps the rest of the canvas away', () => {
+  const fitEdit = vi.fn()
+  const fitAll = vi.fn()
+  const { handlers } = keyHandlers({ scene: {}, page: {}, fitEdit, navigation: { fitAll } } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.fitAll({} as KeyboardEvent)
+  expect(fitEdit).toHaveBeenCalledOnce()
+  expect(fitAll).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('Escape cancels any gesture, puts away the tool and then leaves the picture (dragging %s)', (dragging) => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const exitEdit = vi.fn()
   const cancel = vi.fn()
   if (dragging) underWay(cancel)
+  const putAway = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
   const keys = {
-    ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
+    ...keyHandlers({ store, scene: {}, page: { do: { putAway } } } as unknown as Parameters<typeof keyHandlers>[0]),
     keymap: [{ command: 'escape', plugin: APP, keys: ['Escape'], when: 'canvas', label: '退出或取消选择' }],
     context: { canvas: true, edit: true },
     editing: true,
@@ -151,11 +304,112 @@ it.each([
     return null
   }
   const page = mount(createElement(Keys))
+  const focus = vi.fn()
+  vi.spyOn(document, 'querySelector').mockReturnValue({ focus } as unknown as Element)
   const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
   const escape = () => window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape', code: 'Escape', ...modifiers }))
+  if (dragging) escape()
+  expect(cancel).toHaveBeenCalledTimes(dragging ? 1 : 0)
+  expect(putAway).not.toHaveBeenCalled()
+  expect(focus).not.toHaveBeenCalled()
   escape()
-  expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual(first)
+  expect(putAway).toHaveBeenCalledOnce()
+  // The button of the tool keeps no ring, as if it were still in hand.
+  expect(focus).toHaveBeenCalledOnce()
+  expect(exitEdit).not.toHaveBeenCalled()
   escape()
-  expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual({ ...first, left: first.left + 1 })
+  expect(exitEdit).toHaveBeenCalledOnce()
+  page.show(null)
+})
+
+it('Escape in a field with words in it on a picture’s page only leaves the field, and in an empty one goes on', () => {
+  const [dropTool, blur] = [vi.fn(() => true), vi.fn()]
+  const keys = {
+    keymap: [{ command: 'escape', plugin: APP, keys: ['Escape'], when: 'canvas', label: '退出或取消选择' }],
+    context: { canvas: true, edit: true },
+    editing: true,
+    dropTool,
+  } as unknown as CanvasKeys
+  function Keys() {
+    useCanvasKeys(keys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
+  const seen = ['金色', ''].map((value) => {
+    const key = Object.assign(new Event('keydown'), { key: 'Escape', code: 'Escape', ...modifiers })
+    Object.defineProperty(key, 'target', { value: { value, selectionStart: value.length, blur } })
+    window.dispatchEvent(key)
+    return [blur.mock.calls.length, dropTool.mock.calls.length]
+  })
+  expect(seen).toEqual([
+    [1, 0],
+    [1, 1],
+  ])
+  page.show(null)
+})
+
+it('Ctrl+, opens 设置 at the section it showed last, as its icon in ✦ does', () => {
+  // What a key's target is typing in is asked of the page's elements, which the fake window has none of.
+  vi.stubGlobal('HTMLElement', class {})
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set({ lastSection: { settings: 'network' } })
+  const keys = {
+    ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
+    keymap: APP_KEYBINDINGS.filter((b) => b.command === 'settings').map((b) => ({ ...b, plugin: APP, label: '设置' })),
+    context: { canvas: true, selection: true },
+  } as unknown as CanvasKeys
+  function Keys() {
+    useCanvasKeys(keys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...mod }
+  window.dispatchEvent(Object.assign(new Event('keydown'), { key: ',', code: 'Comma', ...modifiers }))
+  expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
+  page.show(null)
+})
+
+it('Ctrl+, opens 设置 while 浏览结果 holds the canvas keys', () => {
+  vi.stubGlobal('HTMLElement', class {})
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const keys = {
+    ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
+    keymap: APP_KEYBINDINGS.filter((b) => b.command === 'settings').map((b) => ({ ...b, plugin: APP, label: '设置' })),
+    context: { canvas: true, review: true, 'scope.view': true },
+    comparing: true,
+  } as unknown as CanvasKeys
+  function Keys() {
+    useCanvasKeys(keys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...mod }
+  window.dispatchEvent(Object.assign(new Event('keydown'), { key: ',', code: 'Comma', ...modifiers }))
+  expect(store.state.place).toEqual({ place: 'settings' })
+  page.show(null)
+})
+
+it('Ctrl+, stays with a modal that owns the keyboard', () => {
+  vi.stubGlobal('HTMLElement', class {})
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const keys = {
+    ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
+    keymap: APP_KEYBINDINGS.filter((b) => b.command === 'settings').map((b) => ({ ...b, plugin: APP, label: '设置' })),
+    context: { canvas: true, 'scope.view': true },
+  } as unknown as CanvasKeys
+  function Keys() {
+    useCanvasKeys(keys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const release = holdModal('permission')
+  const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...mod }
+  window.dispatchEvent(Object.assign(new Event('keydown'), { key: ',', code: 'Comma', ...modifiers }))
+  expect(store.state.place).toEqual({ place: 'canvas' })
+  release()
   page.show(null)
 })

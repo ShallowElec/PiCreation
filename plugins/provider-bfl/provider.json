@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "bfl",
   "note": "Black Forest Labs 云端：FLUX 官方 API，可生成、按参考图修改和局部重绘图片，按张计费。",
+  "jobsUrl": "https://dashboard.bfl.ai/",
   "baseUrl": {
     "global": "https://api.bfl.ai/v1",
     "eu": "https://api.eu.bfl.ai/v1",
@@ -60,6 +61,7 @@
       "seconds": 15,
       "price": [{ "amount": 0.04 }],
       "params": { "kontext": true, "edit": true },
+      "imageInputs": { "mode": "source", "maxImages": 1, "strength": false },
       "uses": {
         "image-to-image": { "operation": "flux" },
         "references": { "operation": "flux" },
@@ -100,7 +102,8 @@
         "status": "status",
         "done": ["Ready"],
         "refused": ["Request Moderated", "Content Moderated"],
-        "failed": ["Error", "Failed", "Task not found", "No Card Generated"],
+        "failed": ["Error", "Failed", "No Card Generated"],
+        "unknown": ["Task not found"],
         "queued": ["Pending"]
       },
       "outputs": { "list": "result", "url": "sample" },

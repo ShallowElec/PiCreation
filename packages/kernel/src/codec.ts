@@ -18,7 +18,7 @@ export async function writePicture(bitmap: Bitmap, path: string): Promise<void> 
 }
 
 export const codec: Codec & { write: typeof writePicture } = {
-  read: async (path) => pixels((await loadSharp())(path)),
+  read: async (path) => pixels((await loadSharp())(path).autoOrient()),
   encode: async (bitmap) => new Uint8Array(await (await raw(bitmap)).png().toBuffer()),
   resize: async (bitmap, width, height) => pixels((await raw(bitmap)).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
   write: writePicture,
@@ -32,8 +32,9 @@ export async function pictureSize(path: string): Promise<{ width: number; height
 }
 
 /**
- * The mask in picture file `path` as a gray PNG of `width` × `height`, white where it selects: what a backend answers
- * may be in colour, carry alpha, or come at the size its model works at. Transparency counts as not selected.
+ * The mask or depth map in picture file `path` as a gray PNG of `width` × `height`, white where it selects or is nearest:
+ * what a backend answers may be in colour, carry alpha, or come at the size its model works at. Transparency counts as
+ * black.
  */
 export async function grayMask(path: string, width: number, height: number): Promise<Uint8Array> {
   const sharp = await loadSharp()
@@ -42,10 +43,25 @@ export async function grayMask(path: string, width: number, height: number): Pro
 }
 
 /**
- * A WebP of a picture file `width` pixels wide, or as wide as the picture when it is narrower; WebP keeps the alpha of a
- * cut-out, which a JPEG would fill.
+ * A PNG of picture file `path` as it shows, turned as its EXIF says and on white where it is see-through, for a program
+ * that reads its colours alone; null for a file that is upright and opaque already.
+ */
+export async function plainPicture(path: string): Promise<Uint8Array | null> {
+  const sharp = await loadSharp()
+  const { hasAlpha, orientation = 1 } = await sharp(path).metadata()
+  if (!hasAlpha && orientation === 1) return null
+  const plain = sharp(path).autoOrient().flatten({ background: '#fff' }).toColourspace('srgb')
+  return new Uint8Array(await plain.png().toBuffer())
+}
+
+/** How long the sides of a WebP may be. */
+const WEBP_SIDE = 16_383
+
+/**
+ * A WebP of a picture file as it shows, `width` pixels wide, or as wide as the picture when it is narrower, or narrower
+ * still when it would be too tall; WebP keeps the alpha of a cut-out, which a JPEG would fill.
  */
 export async function thumbnail(path: string, width: ThumbWidth): Promise<Uint8Array> {
-  const sharp = await loadSharp()
-  return new Uint8Array(await sharp(path).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer())
+  const image = (await loadSharp())(path).autoOrient().resize({ width, height: WEBP_SIDE, fit: 'inside', withoutEnlargement: true })
+  return new Uint8Array(await image.webp({ quality: 80 }).toBuffer())
 }

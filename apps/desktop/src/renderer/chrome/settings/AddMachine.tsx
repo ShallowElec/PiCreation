@@ -7,17 +7,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostKeyInfo, MachineInfo, MachineInstallStep, MachineProbe, SshTarget } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Check, Engine as EngineIcon, Folder, Globe, Terminal } from '../../icons'
-import { useBackTo, useStepIn } from '../../places/stepIn'
+import { useBackTo } from '../../places/stepIn'
 import { useStore, type State, type Store } from '../../store'
 import { SecretInput, Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { IdleShutdown } from './MachineBilling'
-import { GpuChips, Problem } from './Machines'
+import { GpuChips, NO_KEYCHAIN, Problem } from './Machines'
 import { bytes, timeLeft, typedAmount } from './primitives'
 
 type Step = 'connect' | 'check' | 'install' | 'done'
@@ -41,10 +42,8 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 /** The parts of an install as the kernel last told each. */
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
+/** `onDone` leaves it, done or not; 引擎与平台, which shows it in place of its cards, says where the place shows then. */
 export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
-  // Back to the cards where they were left, the tile that opened this page in sight. Opened from 引擎与平台's own state
-  // and not by `where`, so the place does not scroll to this page's top unless told.
-  const done = useStepIn(onDone, { fromTop: true })
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
   const { name, command } = useStore(store, (s) => s.machineDraft)
@@ -55,13 +54,13 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   const [probe, setProbe] = useState<MachineProbe | null>(null)
   const [added, setAdded] = useState<MachineInfo | null>(null)
   const [installing, setInstalling] = useState<InstallOptions | null>(null)
-  const [installError, setInstallError] = useState<string | null>(null)
+  const [installError, setInstallError] = useState<Worded | null>(null)
   const [steps, setSteps] = useState<InstallSteps>({})
   const reached = (s: Step) => ORDER.indexOf(step) >= ORDER.indexOf(s)
   // Leaving while the install runs asks first: it goes on in the kernel, but its progress and any failure show only here.
   const [leaving, setLeaving] = useState(false)
   const busy = step === 'install' && installError === null
-  const leave = () => (busy ? setLeaving(true) : done())
+  const leave = () => (busy ? setLeaving(true) : onDone())
   useBackTo('add-machine', leave)
   // Heard from the start, as the first part may be told before the install's card is drawn.
   const draft = scan?.draft
@@ -87,7 +86,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
         setStep('done')
         discard()
       },
-      (error: unknown) => setInstallError(act.reason(error)),
+      (error: unknown) => setInstallError(act.wordsOf(error)),
     )
   }
   return (
@@ -98,7 +97,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
       {leaving && busy && (
         <div className="machine-remove">
           <p>安装还没完成。离开后它在后台继续，完成后机器出现在远程机器里，但这里不再显示进度和出错原因。</p>
-          <button className="pill danger" onClick={done}>
+          <button className="pill danger" onClick={onDone}>
             离开
           </button>
           <button className="pill" onClick={() => setLeaving(false)}>
@@ -124,7 +123,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
           keychain={keyProtection === 'keychain'}
           onCancel={() => {
             discard()
-            done()
+            onDone()
           }}
           onTrusted={(found) => {
             setProbe(found)
@@ -152,7 +151,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
             error={installError}
             onRetry={() => install(scan.draft, installing)}
             onBack={() => setStep('check')}
-            onDone={done}
+            onDone={onDone}
           />
         ) : (
           <Later n={3} title="安装" text="在这台机器上下载 Node、上传远程程序并启动，之后就能在上面生成图片。" />
@@ -220,12 +219,12 @@ function Connect({
   onCancel(): void
   onTrusted(probe: MachineProbe): void
 }) {
-  const [parseError, setParseError] = useState<string | null>(null)
-  const [scanError, setScanError] = useState<string | null>(null)
+  const [parseError, setParseError] = useState<Worded | null>(null)
+  const [scanError, setScanError] = useState<Worded | null>(null)
   const [password, setPassword] = useState('')
   const [same, setSame] = useState(false)
   const [trusting, setTrusting] = useState(false)
-  const [trustError, setTrustError] = useState<string | null>(null)
+  const [trustError, setTrustError] = useState<Worded | null>(null)
   // Only the answer to the latest command counts: an earlier one may come back after it.
   const typed = useRef(0)
   // The machine whose host keys are shown or being read, so an edit that reaches the same one keeps them; and the latest
@@ -240,7 +239,7 @@ function Connect({
     setScanError(null)
     api.machineScan({ name: name.trim() || found.host, host: found.host, port: found.port, user: found.user }).then(
       (keys) => at === scanning.current && setScan(keys),
-      (error: unknown) => at === scanning.current && setScanError(act.reason(error)),
+      (error: unknown) => at === scanning.current && setScanError(act.wordsOf(error)),
     )
   }
 
@@ -276,7 +275,7 @@ function Connect({
       (error: unknown) => {
         if (at !== typed.current) return
         setTarget(null)
-        setParseError(act.reason(error))
+        setParseError(act.wordsOf(error))
         reach(null)
       },
     )
@@ -299,7 +298,7 @@ function Connect({
         setPassword('')
         return api.machineProbe(scan.draft)
       })
-      .then(onTrusted, (error: unknown) => setTrustError(act.reason(error)))
+      .then(onTrusted, (error: unknown) => setTrustError(act.wordsOf(error)))
       .finally(() => setTrusting(false))
   }
 
@@ -330,7 +329,7 @@ function Connect({
           />
         </span>
       </label>
-      <Problem text={parseError} />
+      <Problem why={parseError} />
       {target && (
         <span className="add-fields">
           <Field label="主机">{target.host}</Field>
@@ -354,7 +353,7 @@ function Connect({
           {scan ? (
             <span className="engine-chips">
               {scan.keys.map((k) => (
-                <Chip key={k.fingerprint}>
+                <Chip key={k.fingerprint} tip="和服务商页面上的指纹一致，才说明连上的是这台机器，而不是冒充它的">
                   <span>{k.type}</span>
                   <span className="ui-mono">{k.fingerprint}</span>
                 </Chip>
@@ -362,7 +361,7 @@ function Connect({
             </span>
           ) : scanError ? (
             <div className="add-scan-failed">
-              <Problem text={scanError} />
+              <Problem why={scanError} />
               <button className="link" disabled={!open} onClick={() => scanKeys(target)}>
                 重试
               </button>
@@ -375,8 +374,16 @@ function Connect({
       <div className="add-keys">
         <span className="add-field-label">后续登录</span>
         <span className="engine-chips">
-          <Chip>ed25519 密钥</Chip>
-          {keychain ? <Chip tone="ok">已入钥匙串</Chip> : <Chip tone="warn">未入钥匙串</Chip>}
+          <Chip tip="PiCreation 自己的密钥，连接时装到这台机器上，之后登录不再需要密码">ed25519 密钥</Chip>
+          {keychain ? (
+            <Chip tone="ok" tip="密钥存在系统钥匙串里">
+              已入钥匙串
+            </Chip>
+          ) : (
+            <Chip tone="warn" tip={NO_KEYCHAIN}>
+              未入钥匙串
+            </Chip>
+          )}
         </span>
       </div>
       {open && (
@@ -388,7 +395,7 @@ function Connect({
               指纹和服务商页面上的一致
             </label>
           )}
-          <Problem text={trustError} />
+          <Problem why={trustError} />
           <div className="add-actions">
             <button className="pill primary" disabled={!scan || !same || trusting} onClick={trust}>
               {trusting ? '正在连接…' : '信任并连接'}
@@ -486,7 +493,7 @@ function Survey({
   const [idle, setIdle] = useState(15)
   // On unless turned off: a rented machine added and then forgotten would otherwise go on billing.
   const [idleShutdown, setIdleShutdown] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const [checking, setChecking] = useState(false)
   const amount = typedAmount(rate)
   const options = installOptions({ dataDir, rate, cap, currency, idleMinutes: idle, idleShutdown })
@@ -496,7 +503,7 @@ function Survey({
     setError(null)
     api
       .machineProbe(draft)
-      .then(setProbe, (e: unknown) => setError(act.reason(e)))
+      .then(setProbe, (e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setChecking(false))
   }
 
@@ -575,7 +582,7 @@ function Survey({
         </label>
       )}
       <IdleShutdown on={idleShutdown} minutes={idle} disabled={!open} onSwitch={setIdleShutdown} onMinutes={setIdle} />
-      <Problem text={error} />
+      <Problem why={error} />
       {open && (
         <div className="add-actions">
           <button
@@ -611,7 +618,7 @@ function Install({
   steps: InstallSteps
   added: MachineInfo | null
   probe: MachineProbe | null
-  error: string | null
+  error: Worded | null
   onRetry(): void
   onBack(): void
   onDone(): void
@@ -692,7 +699,7 @@ function Install({
           </div>
         )
       })}
-      <Problem text={error} />
+      <Problem why={error} />
       {error && (
         <div className="add-actions">
           <button className="pill primary" onClick={onRetry}>

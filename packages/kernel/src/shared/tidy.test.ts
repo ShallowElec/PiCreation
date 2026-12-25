@@ -5,7 +5,7 @@ import { IMAGE } from './image'
 import { cardFootprint, cardRect, intersects, pictureFootprint } from './layout'
 import { VIEW } from './savedView'
 import { TEXT, textBox } from './text'
-import { tidy, tidyMoves, type Move } from './tidy'
+import { tidy, tidyGrowing, tidyMoves, type Move } from './tidy'
 
 /** A small deterministic generator (mulberry32), so each seed is the same layout on every run. */
 function random(seed: number): () => number {
@@ -114,9 +114,9 @@ describe('tidyMoves', () => {
     expect(groups(applied(doc, moves!), ['f'])).toEqual([['a', 'b', 'c']])
   })
 
-  it('leaves a saved view where it is when tidying the canvas, as it is not on it', () => {
+  it.each([VIEW, 'story'])('leaves the project’s %s in place when tidying the canvas', (type) => {
     const cards = docOf({ a: [0, 0], b: [900, 900] })
-    const saved = { id: 'v', type: VIEW, position: { x: 5000, y: 5000 }, params: { name: '视图 1', w: 1000, h: 800, order: 1 } }
+    const saved = { id: 'v', type, position: { x: 5000, y: 5000 }, params: { name: '视图 1', w: 1000, h: 800, order: 1 } }
     const doc = { ...cards, nodes: { ...cards.nodes, v: saved } }
     expect(tidyMoves(doc, 'canvas')?.map((m) => m.id)).toEqual(['b'])
   })
@@ -187,5 +187,31 @@ describe('tidyMoves', () => {
       over: others.some((o) => intersects(cardFootprint(cardRect(after.nodes.teapot!)), o)),
       groups: groups(after, ['grid']),
     }).toEqual({ outcome, over: false, groups: [['cell']] })
+  })
+})
+
+describe('tidyGrowing', () => {
+  it('grows a frame too small for its pictures tidied to the right and down, so it keeps them', () => {
+    const doc = docOf({ a: [0, 0], b: [40, 40], c: [80, 80] }, { f: [0, 0, 360, 300] })
+    const grown = tidyGrowing(doc, { frame: 'f' })!
+    const moved = applied(doc, grown.moves)
+    const frames = Object.fromEntries(
+      grown.frames.map(({ id, w, h }) => [id, { ...moved.nodes[id]!, params: { ...moved.nodes[id]!.params, w, h } }]),
+    )
+    const after = { ...moved, nodes: { ...moved.nodes, ...frames } }
+    expect({ position: after.nodes.f!.position, groups: groups(after, ['f']) }).toEqual({
+      position: { x: 0, y: 0 },
+      groups: [['a', 'b', 'c']],
+    })
+  })
+
+  it('grows only the frame it tidies, not another far off whose card lies near its edge', () => {
+    const doc = docOf({ a: [0, 0], b: [40, 40], c: [80, 80], d: [2040, 60] }, { f: [0, 0, 360, 300], g: [2000, 0, 300, 300] })
+    expect(tidyGrowing(doc, { frame: 'f' })?.frames.map((f) => f.id)).toEqual(['f'])
+  })
+
+  it('grows no frame over a card that is not its own, and so offers nothing', () => {
+    const doc = docOf({ a: [0, 0], b: [40, 40], c: [80, 80], below: [0, 500] }, { f: [0, 0, 360, 300] })
+    expect(tidyGrowing(doc, { frame: 'f' })).toBeNull()
   })
 })

@@ -95,6 +95,7 @@ describe('toolbarSpot', () => {
     ],
     // A frame's name, 23 px high, from 330 to 353, which the toolbar centred above would cover.
     ['above the name of a frame there, still over the selection', card, [{ x: 480, y: 330, w: 150, h: 23 }], { x: 560, y: 282 }],
+    ['above the column head of the selected parameter grid there', card, [{ x: 560, y: 340, w: 100, h: 16 }], { x: 560, y: 292 }],
     ['below the selection when above would leave the window', { ...card, y: 60 }, [], { x: 560, y: 372 }],
     ['inside the window when the selection runs off its side', { ...card, x: 1500 }, [], { x: 1384, y: 352 }],
     ['at the window’s top, over the selection, when below does not fit either', { x: 500, y: 40, w: 320, h: 900 }, [], { x: 560, y: 56 }],
@@ -117,6 +118,13 @@ describe('toolbarSpot', () => {
     ],
   ])('puts the toolbar %s', (_, box, others, at) => {
     expect(toolbarSpot(box, size, room, others, 12)).toEqual(at)
+  })
+
+  it.each([
+    ['past the window’s right side', { ...card, x: 1700 }],
+    ['under the tool rail', { ...card, x: 0, w: 60 }],
+  ])('puts no toolbar for a selection wholly %s, which it would stand at the edge for', (_, box) => {
+    expect(toolbarSpot(box, size, room, [], 12)).toBeNull()
   })
 
   it('puts the toolbar below a selection 70 px above the window’s foot when above covers a card', () => {

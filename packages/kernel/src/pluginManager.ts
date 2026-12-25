@@ -12,6 +12,7 @@ import {
   type Cost,
   type DownloadInfo,
   type JobState,
+  type JobStatus,
   type Json,
   type Kind,
   type Made,
@@ -20,6 +21,7 @@ import {
   type Progress,
   type RequestDescription,
 } from '@picreation/plugin-api'
+import { statedAmount } from '@picreation/provider-kit'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
@@ -42,7 +44,9 @@ import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
+import { PluginGone } from './runs'
 import { newer } from './runtimes'
+import { shownSaid } from './said'
 import { OWNER } from './auth'
 import { KeychainNeeded, type SecretStore, type Secrets, type Vault } from './secrets'
 import type { KeyVault } from './ssh/keys'
@@ -63,6 +67,7 @@ import { APP } from './shared/nodeTypes'
 import type { PersonPlugin } from './shared/calls/worker'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
+import { costSchema } from './shared/steps'
 import { MACHINE_KINDS } from './worker'
 
 /** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
@@ -73,6 +78,8 @@ const EVENT_GAP_MS = 50
 const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
+/** The most of a run's note that is kept: a card shows one line of it. */
+const MAX_NOTE_LENGTH = 200
 
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
@@ -95,6 +102,82 @@ const HINT_MIN_LENGTH = 12
 const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
+const STATUS = z.enum(['running', 'completed', 'failed', 'unknown']) satisfies z.ZodType<JobStatus>
+
+/** Values returned by a plugin cross a process boundary, so their TypeScript declarations cannot make them safe here. */
+const COST = costSchema.passthrough()
+/** A field a result can do without: one that is not what it should be is left out, as what was made is paid for. */
+const spared = <T extends z.ZodType>(type: T) => type.optional().catch(undefined)
+const OUTPUT = z.discriminatedUnion('kind', [
+  z
+    .object({ kind: z.literal('image'), file: z.string(), mime: z.string(), width: z.number().finite(), height: z.number().finite() })
+    .passthrough(),
+  z
+    .object({
+      kind: z.literal('video'),
+      file: z.string(),
+      mime: z.string(),
+      width: z.number().finite(),
+      height: z.number().finite(),
+      duration: z.number().finite(),
+      fps: z.number().finite(),
+      poster: spared(z.string()),
+    })
+    .passthrough(),
+  z.object({ kind: z.literal('audio'), file: z.string(), mime: z.string(), duration: z.number().finite() }).passthrough(),
+])
+const CHECK_RESULT = z
+  .object({ ok: z.boolean(), reason: z.string().optional(), seconds: z.number().nonnegative().optional(), cost: COST.optional() })
+  .passthrough()
+const MADE = z
+  .object({
+    outputs: z.array(OUTPUT),
+    seed: spared(z.int()),
+    cost: spared(COST.extend({ amount: z.unknown().transform(statedAmount).pipe(z.number()) })),
+    gpuSeconds: spared(z.number().nonnegative()),
+    note: spared(z.string().trim()),
+  })
+  .passthrough()
+const PROGRESS = z
+  .object({
+    fraction: z.number().min(0).max(1).optional(),
+    phase: z.string().optional(),
+    etaSeconds: z.number().nonnegative().optional(),
+    preview: z.boolean().optional(),
+  })
+  .passthrough()
+
+function invalidBackendReply(part: string): Error {
+  return new Error(`引擎${part}返回的数据无效`)
+}
+
+function checkedCheckResult(value: unknown): CheckResult {
+  const parsed = CHECK_RESULT.safeParse(value)
+  if (!parsed.success) throw invalidBackendReply('检查')
+  return parsed.data
+}
+
+function checkedMade(value: unknown, part: string): Made {
+  const parsed = MADE.safeParse(value)
+  if (!parsed.success) throw invalidBackendReply(part)
+  return parsed.data
+}
+
+function checkedProgress(value: unknown): Progress | undefined {
+  const parsed = PROGRESS.safeParse(value)
+  return parsed.success ? parsed.data : undefined
+}
+
+/** `value` as the JSON a job's state is kept as, which leaves out what JSON has no word for; undefined when it is none. */
+function jobState(value: unknown): JobState | undefined {
+  try {
+    const text = JSON.stringify(value) as string | undefined
+    return text === undefined ? undefined : (JSON.parse(text) as JobState)
+  } catch {
+    // A cycle, a BigInt or nesting too deep, as in `jsonBytes`: not JSON, which is the answer.
+    return undefined
+  }
+}
 
 /**
  * Whether plugin `plugin`'s credentials are a person's: it declares backends and each is turned on and has said it
@@ -188,6 +271,8 @@ export interface PluginManagerOptions {
   served?: boolean
   /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
   project(): string | null
+  /** The folders whose names say whose they are, which no page reads in an engine's words (`HostEvents.ownFolders`). */
+  ownFolders(): string[]
   /** Which plugins an agent wrote need repair, which their settings show. */
   health?: Pick<ProviderHealth, 'failing' | 'forget'>
   /** Where the kernel makes the folders of the calls it hands to plugins. */
@@ -239,6 +324,8 @@ export interface PluginManagerOptions {
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
   event(event: PluginEvent): void
+  /** An engine or an edit step told to stop for `reason` has not answered in time (`HostEvents.silent`). */
+  silent(reason: unknown): void
 }
 
 export class PluginManager {
@@ -308,9 +395,15 @@ export class PluginManager {
     this.#api = api
     this.#events = {
       catalog: (backend, catalog) => backends.catalog(backend, catalog),
+      restarting: (backend) => backends.restarting(backend),
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
+      silent: options.silent,
+      heard: (reason) => {
+        for (const host of this.#hosts.values()) host.heard(reason)
+      },
       log: (source, level, message) => logs.add(source, level, message),
+      ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
@@ -330,26 +423,61 @@ export class PluginManager {
       const waking = plugin === undefined ? undefined : this.#wake(plugin)
       if (waking) await waking
       const host = plugin === undefined ? undefined : this.#hosts.get(plugin)
-      if (!host) throw new Error(`引擎「${declared?.name ?? backend}」的插件没有运行`)
+      if (!host) throw new PluginGone(`引擎「${declared?.name ?? backend}」的插件没有运行`)
       return use(host)
     }
     // The targets a backend's plugin registers for it in its process: `backend:<id>` and, with a library, `library:<id>`.
     this.#calls = {
       check: async (backend, request, credentials) =>
-        (await onHost(backend, (host) =>
-          host.invoke(`backend:${backend}`, 'check', [request, credentials], { timeoutMs: CHECK_TIMEOUT_MS }),
-        )) as CheckResult,
-      generate: async (backend, request, { credentials, signal, progress, submitted, state }) => {
-        const [method, args] = state === undefined ? ['generate', [request, credentials]] : ['resume', [request, credentials, state]]
+        checkedCheckResult(
+          await onHost(backend, (host) =>
+            host.invoke(`backend:${backend}`, 'check', [request, credentials], { timeoutMs: CHECK_TIMEOUT_MS }),
+          ),
+        ),
+      query: async (backend, state, credentials) => {
+        const answer = await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'query', [state, credentials]))
+        const result = STATUS.safeParse(answer)
+        if (!result.success) throw invalidBackendReply('任务状态')
+        return result.data
+      },
+      generate: async (backend, request, { credentials, signal, progress, submitted, state, paid }) => {
+        const resuming = state !== undefined
+        const [method, args] = resuming ? ['resume', [request, credentials, state]] : ['generate', [request, credentials]]
+        let progressError: Error | undefined
         const made = await onHost(backend, (host) =>
           host.invoke(`backend:${backend}`, method, args, {
             // A run may take as long as it takes; the user sees its progress and can cancel it.
             timeoutMs: null,
             signal,
-            progress: (kind, value) => (kind === 'submitted' ? submitted(value as JobState) : progress(value as Progress)),
+            cloud: !!paid,
+            progress: (kind, value) => {
+              if (kind === 'ended') return paid?.ended()
+              if (kind === 'sending') {
+                const cost = COST.safeParse(value)
+                return paid?.sending(cost.success ? cost.data : undefined)
+              }
+              if (kind === 'submitted') {
+                const state = jobState(value)
+                if (state !== undefined) return submitted(state)
+                progressError = invalidBackendReply('提交状态')
+                return undefined
+              }
+              if (signal.aborted) return undefined
+              const checked = checkedProgress(value)
+              if (checked) progress(checked)
+              else progressError = invalidBackendReply('进度')
+              return undefined
+            },
           }),
         )
-        return made as Made
+        const result = checkedMade(made, resuming ? '恢复任务' : '生成结果')
+        if (progressError) {
+          // A bad progress event must not discard a finished picture the person already paid for.
+          if (!result.outputs.length && !result.cost) throw progressError
+          this.#o.logs.add('kernel', 'warn', `${backend} ${progressError.message}`)
+        }
+        // It is kept with the result, so it goes wherever the project does. One too long is no reason to lose the picture.
+        return result.note ? { ...result, note: shownSaid(result.note, this.#o.ownFolders()).slice(0, MAX_NOTE_LENGTH) } : result
       },
       describe: async (backend, request) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,
@@ -379,7 +507,7 @@ export class PluginManager {
     } catch (error) {
       // Without them a provider asks for its key again; the app itself still works.
       this.#o.logs.add('kernel', 'error', `could not read the saved credentials: ${error instanceof Error ? error.message : String(error)}`)
-      return error instanceof KeychainNeeded ? error.message : '保存的插件凭据无法读取，需要重新填写。'
+      return error instanceof KeychainNeeded ? error.message : '保存的插件凭据无法读取，需要重新填写'
     }
   }
 
@@ -524,7 +652,7 @@ export class PluginManager {
           ...(this.#blocked.has(manifest.id)
             ? { reason: this.#blocked.get(manifest.id) }
             : status?.state === 'failed'
-              ? { reason: status.reason }
+              ? { reason: status.reason, ...(status.detail === undefined ? {} : { detail: status.detail }) }
               : status?.state === 'crashed'
                 ? { restartIn: status.restartIn }
                 : {}),
@@ -569,6 +697,17 @@ export class PluginManager {
     })
   }
 
+  /**
+   * Restarts the plugins that did not answer a cancel (`PluginHost.silent`), with their engines, as the person asks: every
+   * one, as an edit step that does not end may only be waiting for its engine. Looked for as its turn comes, so a second
+   * press restarts nothing the first did. Other people's runs in it end too, and say why.
+   */
+  restartSilent(): Promise<void> {
+    return this.#serially(async () => {
+      for (const [id, host] of [...this.#hosts]) if (host.silent) await this.#start(id, '引擎已重新启动，这次运行中断了')
+    })
+  }
+
   #serially<T>(work: () => Promise<T>): Promise<T> {
     const run = this.#busy.then(work)
     // The next one waits for this one to settle, however it went; this one's caller hears how.
@@ -586,7 +725,8 @@ export class PluginManager {
     )
     const { problems, shadowed, superseded } = discovered
     const plugins = discovered.plugins.filter(({ manifest, dir }) => !(withheld?.has(manifest.id) && this.#isBuiltIn(dir)))
-    for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
+    for (const { dir, reason, detail } of problems)
+      logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}${detail ? ` (${detail})` : ''}`)
     // The worker's own it removes itself.
     for (const copy of superseded) if (dirname(copy.dir) === this.#installed) await this.#dropSuperseded(copy)
     this.#bundled = new Map(shadowed.map((p) => [p.manifest.id, p.manifest]))
@@ -634,7 +774,8 @@ export class PluginManager {
     }
   }
 
-  async #start(restart?: string): Promise<void> {
+  /** Starts what is on and stops what is not; `restart` is stopped first, its calls under way ending with `reason`. */
+  async #start(restart?: string, reason?: string): Promise<void> {
     const { dataDir, backends, contributions } = this.#o
     const recipeFields = contributions.list('recipeFields', { enabled: true })
     this.#declared = contributions.list('backends', { enabled: true }).map(({ id, data, plugin, version }) => ({
@@ -657,7 +798,8 @@ export class PluginManager {
         if (wanted.has(id) && id !== restart) return []
         this.#hosts.delete(id)
         this.#closeGate(id)
-        return [this.#stopHost(id, host)]
+        // One restarted starts again below: its backends read as starting while its old process stops, not as gone.
+        return [this.#stopHost(id, host, wanted.has(id), reason)]
       }),
     )
     for (const id of this.#startable.keys()) if (!wanted.has(id) || id === restart) this.#startable.delete(id)
@@ -699,7 +841,11 @@ export class PluginManager {
       }
       // A server runs a kernel for each project open, and most of its people use few of the plugins.
       if (this.#o.served) this.#startable.set(id, { plugin, name })
-      else this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
+      else {
+        // Turned on again or restarted, it has not reported its backends since this process started.
+        for (const backend of plugin.backends) backends.restarting(backend.id)
+        this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
+      }
     }
     // The backends of a plugin with no code to run never report, and the app would wait for them for ever.
     for (const { id, plugin } of this.#declared) if (!wanted.has(plugin)) backends.catalog(id, nothing('插件没有可运行的代码'))
@@ -707,9 +853,12 @@ export class PluginManager {
     this.#o.changed(this.info())
   }
 
-  /** Stops a plugin's process, then what still runs for it, and resolves once all of it has exited. */
-  async #stopHost(id: string, host: PluginHost | undefined): Promise<void> {
-    await host?.stop()
+  /**
+   * Stops a plugin's process, then what still runs for it, and resolves once all of it has exited. Its backends read
+   * as starting meanwhile if it `restarts`.
+   */
+  async #stopHost(id: string, host: PluginHost | undefined, restarts = false, reason?: string): Promise<void> {
+    await host?.stop(reason, restarts)
     await this.#o.processes.stopOwner(id)
   }
 
@@ -996,10 +1145,14 @@ export class PluginManager {
       const { [key]: _replaced, ...others } = secrets[plugin] ?? {}
       return { ...secrets, [plugin]: value.trim() ? { ...others, [key]: value.trim() } : others }
     })
-    // Only the kernel's own vault is pushed (`#pushed`); a person's keys go only with their calls.
-    if (vault === this.#own) this.#hosts.get(plugin)?.credentials(this.#pushed(plugin))
+    // Only the kernel's own vault is pushed (`#pushed`); a person's keys go only with their calls. The save is answered
+    // once the plugin has taken them up, so an engine's address is answered once the engine there was asked about it.
+    // That may start an engine first, as ComfyUI does the one it installed once its address is cleared, so it gets a
+    // check's time.
+    const taken = vault === this.#own ? this.#hosts.get(plugin)?.credentials(this.#pushed(plugin), CHECK_TIMEOUT_MS) : undefined
     this.#o.changed(this.info())
     this.#o.backends.refresh()
+    await taken
   }
 
   /**
@@ -1240,11 +1393,11 @@ export class PluginManager {
    */
   async #swapIn(id: string, root: string, previous: string): Promise<void> {
     const target = join(this.#installed, id)
-    // Its files are in use while it runs, and Windows refuses to move them.
+    // Its files are in use while it runs, and Windows refuses to move them. A copy starts next, the new one or the old.
     const host = this.#hosts.get(id)
     this.#hosts.delete(id)
     this.#closeGate(id)
-    await this.#stopHost(id, host)
+    await this.#stopHost(id, host, true)
     const had = await rename(target, previous).then(
       () => true,
       (error: NodeJS.ErrnoException) => {
@@ -1262,8 +1415,10 @@ export class PluginManager {
       // Absent while it is off or has no host code: then nothing of it runs that could fail.
       const status = await this.#hosts.get(id)?.settled(SETTLE_MS)
       if (status && status.state !== 'active')
-        throw new Error(
+        throw new KernelError(
+          'unavailable',
           `新版本没有启动：${status.state === 'failed' ? status.reason : status.state === 'crashed' ? '进程意外退出' : '启动超时'}`,
+          status.state === 'failed' ? { detail: status.detail } : {},
         )
     } catch (error) {
       const started = this.#hosts.get(id)

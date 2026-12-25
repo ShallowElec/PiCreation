@@ -9,11 +9,15 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import type { GpuState, ServerInfo } from '@picreation/kernel/shared/api'
+import { COLAB_URL, type ColabPending, type ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { RESTART, RESTART_TIP } from '../../canvas/CardControls'
+import { UNANSWERED } from '../../canvas/RecipeBar'
 import {
   Again,
   Clock,
@@ -30,6 +34,7 @@ import {
 } from '../../icons'
 import { isEnter } from '../../keys'
 import { OWN_MACHINE } from '../../labels'
+import { Said } from '../../said'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
@@ -62,7 +67,7 @@ export function NextTry({ state, now }: { state: MachineState; now: number }) {
   return (
     <span className="machine-tip" data-tip={state.retries > 0 ? `下次重连，已重试 ${state.retries} 次` : '下次重连'}>
       <Chip tone="warn" icon={<Clock />}>
-        <span className="ui-mono">{seconds > 0 ? `${seconds} 秒` : '重连中'}</span>
+        <span className="ui-digits">{seconds > 0 ? `${seconds} 秒` : '重连中'}</span>
       </Chip>
     </span>
   )
@@ -106,24 +111,28 @@ export function GpuChips({ gpus, cuda }: { gpus: readonly { name: string; bytes:
 /**
  * An error in the kernel's words, which can hold a path or a loader's message with no place to break: it breaks anywhere
  * and shows a few lines, selectable to copy. Only when those lines cut it does its tip hold the whole of it, so a short
- * one is not said twice.
+ * one is not said twice. What the system said of it is behind 「详情」.
  */
-export function Problem({ text }: { text: string | null | undefined }) {
+export function Problem({ why }: { why: Worded | string | null | undefined }) {
   const [cut, setCut] = useState(false)
-  if (!text) return null
+  if (!why) return null
+  const { message: text, detail } = typeof why === 'string' ? { message: why } : why
   return (
-    <p
-      className="engine-problem bad machine-problem"
-      {...(cut ? { 'data-tip': text, 'aria-description': text } : {})}
-      // Measured as the pointer comes over it, at the width the tip is for. The window's tips find their control by its
-      // `data-tip` as this same event reaches the document (popover.tsx `Tips`), so the tip must be there by then.
-      onPointerOver={(e) => {
-        const over = e.currentTarget.scrollHeight > e.currentTarget.clientHeight
-        if (over !== cut) flushSync(() => setCut(over))
-      }}
-    >
-      {text}
-    </p>
+    <>
+      <p
+        className="engine-problem bad machine-problem"
+        {...(cut ? { 'data-tip': text, 'aria-description': text } : {})}
+        // Measured as the pointer comes over it, at the width the tip is for. The window's tips find their control by its
+        // `data-tip` as this same event reaches the document (popover.tsx `Tips`), so the tip must be there by then.
+        onPointerOver={(e) => {
+          const over = e.currentTarget.scrollHeight > e.currentTarget.clientHeight
+          if (over !== cut) flushSync(() => setCut(over))
+        }}
+      >
+        {text}
+      </p>
+      <Said text={detail} />
+    </>
   )
 }
 
@@ -142,7 +151,7 @@ export function useNow(ticking: boolean): number {
 /** The machines, asked for once while the page has none, `wanted` them and may administer them (a viewer is refused), and again after a failed ask on request. */
 export function useMachines(store: Store, wanted = true) {
   const machines = useStore(store, (s) => s.machines)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const [asked, setAsked] = useState(0)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   useEffect(() => {
@@ -152,7 +161,7 @@ export function useMachines(store: Store, wanted = true) {
     api.machinesList().then(
       // The channel may have told a newer list meanwhile, which stays.
       (list) => !gone && store.state.machines === null && store.set({ machines: list }),
-      (error: unknown) => !gone && setError(act.reason(error)),
+      (error: unknown) => !gone && setError(act.wordsOf(error)),
     )
     return () => {
       gone = true
@@ -160,6 +169,41 @@ export function useMachines(store: Store, wanted = true) {
   }, [machines, store, asked, wanted, mayAdmin])
   return { machines, error, again: () => setAsked(asked + 1) }
 }
+
+/**
+ * Google Colab as the kernel answers its owner's own page (`colabStatus`), with the CLI checked when `probe`d: asked for
+ * as a part of the page shows it, after each change the kernel tells of, and once a lost connection is back. What it said
+ * last stays until it answers again, so a GPU that is held never drops out of sight.
+ */
+export function useColab(store: Store, probe = false) {
+  const wanted = useStore(store, (s) => s.online && s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
+  const [colab, setColab] = useState<ColabStatus | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
+  const [asked, setAsked] = useState(0)
+  useEffect(() => api.on('colab', () => setAsked((n) => n + 1)), [])
+  useEffect(() => {
+    if (!wanted) return
+    let late = false
+    setError(null)
+    api.colabStatus(probe).then(
+      (next) => !late && setColab(next),
+      (reason: unknown) => !late && setError(act.wordsOf(reason)),
+    )
+    return () => {
+      late = true
+    }
+  }, [asked, probe, wanted])
+  return { colab, setColab, error, again: () => setAsked((n) => n + 1) }
+}
+
+/** The remote machines' part of 引擎与平台, which 添加机器 opened by a link goes back to (`Where.setting`). */
+export const REMOTE_MACHINES = 'machines'
+
+/** 添加机器's page, which a place that leads to adding a machine opens at once (`Where.setting`). */
+export const ADD_MACHINE = 'add-machine'
+
+/** Why the app's SSH key is not in the system keychain, wherever a chip says so. */
+export const NO_KEYCHAIN = '系统钥匙串不可用，密钥存于数据文件夹'
 
 export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
   const server = useStore(store, (s) => s.serverState)
@@ -169,6 +213,9 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   // The owner alone decides the downloads members ask for and the workflows they drop, so theirs alone is the card that
   // counts them.
   const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
+  const remoteMachines = useStore(store, (s) => s.preferences.remoteMachines)
+  const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
+  const own = useStore(store, (s) => holds(s, 'own'))
   const { machines, error, again } = useMachines(store, server === undefined)
   // A countdown to the next try, or a session whose time and cost go on.
   const now = useNow(machines?.machines.some((m) => m.state.state === 'lost' || (m.billed && m.session)) ?? false)
@@ -183,19 +230,22 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
       </section>
     )
   return (
-    <section className="engines-part" aria-label="远程机器">
+    <section className="engines-part" aria-label="远程机器" data-setting={REMOTE_MACHINES}>
       <h3 className="machines-title">
         远程机器
         {list.length > 0 && <CountBadge count={list.length} />}
       </h3>
       {/* A list the kernel told since the ask failed is newer than the failure. */}
       {machines === null && error ? (
-        <p className="engine-problem bad machines-error">
-          无法读取远程机器：{error}
-          <button className="link" onClick={again}>
-            重试
-          </button>
-        </p>
+        <>
+          <p className="engine-problem bad machines-error">
+            无法读取远程机器：{error.message}
+            <button className="link" onClick={again}>
+              重试
+            </button>
+          </p>
+          <Said text={error.detail} />
+        </>
       ) : machines === null ? (
         <p className="quiet">正在读取远程机器…</p>
       ) : (
@@ -203,6 +253,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
           {list.map((m) => (
             <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
           ))}
+          {remoteMachines && mayAdmin && own && <ColabCard store={store} />}
           <button className="machine-add" onClick={onAdd}>
             <Plus />
             <span>添加机器</span>
@@ -212,6 +263,141 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
         </div>
       )}
     </section>
+  )
+}
+
+/** The personal Colab CLI is local-only: it is deliberately absent from shared servers and members' settings. */
+function ColabCard({ store }: { store: Store }) {
+  const { colab: status, setColab: setStatus, error: unread, again } = useColab(store, true)
+  const [name, setName] = useState('Google Colab')
+  const [busy, setBusy] = useState(false)
+  const [failed, setError] = useState<Worded | null>(null)
+  const error = failed ?? unread
+  const refresh = () => {
+    setError(null)
+    again()
+  }
+  const change = (next: string | null) => {
+    setBusy(true)
+    setError(null)
+    void api
+      .colabConfigure(next)
+      .then(
+        (updated) => {
+          setStatus(updated)
+          setName(updated.name)
+        },
+        (reason: unknown) => setError(act.wordsOf(reason)),
+      )
+      .finally(() => setBusy(false))
+  }
+  const cli = status?.cli
+  const ready = cli === 'ready' || cli === 'unknown'
+  return (
+    <Card className="machine-card">
+      <header className="engine-card-head">
+        <span className="machine-title">
+          <span className="machine-name">
+            <EngineIcon />
+            {status?.name ?? 'Google Colab'}
+          </span>
+        </span>
+        <Status tone={status?.added ? 'ok' : 'neutral'}>{status?.added ? '已添加' : '未添加'}</Status>
+      </header>
+      <span className="engine-chips">
+        <Chip tone="info">T4</Chip>
+        <Chip>按任务</Chip>
+        {status?.busy && (
+          <Chip tone="info">
+            {status.held.some((gpu) => gpu.confirming) ? '正在确认释放' : status.held.some((gpu) => gpu.releasing) ? '释放中' : '生成中'}
+          </Chip>
+        )}
+        {status?.pending.length ? <Chip tone="warn">GPU 未释放</Chip> : null}
+      </span>
+      {cli === 'missing' || cli === 'unsupported' ? (
+        <>
+          <p className="engine-problem bad">
+            {status?.message ?? '请先安装 Google Colab CLI'}
+            <br />
+            <code>uv tool install google-colab-cli==0.8.1</code>
+          </p>
+          <Said text={status?.detail} />
+        </>
+      ) : null}
+      {!status?.added && cli !== 'missing' && cli !== 'unsupported' && (
+        <p className="quiet">
+          在终端运行 <code>colab sessions</code>，按官方提示登录。
+        </p>
+      )}
+      <Problem why={error} />
+      <Problem why={status?.unread} />
+      {status?.pending.map((gpu) => (
+        <ColabLeft key={gpu.id} gpu={gpu} onStatus={setStatus} />
+      ))}
+      {!status?.added ? (
+        <div className="machine-remove">
+          <input
+            className="machine-name-field"
+            aria-label="Colab 名称"
+            value={name}
+            maxLength={80}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <button className="link" disabled={!ready || busy || !name.trim()} onClick={() => change(name.trim())}>
+            添加 Colab
+          </button>
+          <button className="link" disabled={busy} onClick={refresh}>
+            检查
+          </button>
+        </div>
+      ) : (
+        <div className="machine-remove">
+          <button
+            className="link"
+            disabled={busy || !!status.unread || status.held.length + status.pending.length > 0}
+            onClick={() => change(null)}
+          >
+            移除
+          </button>
+          <button className="link" disabled={busy} onClick={refresh}>
+            检查
+          </button>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+/**
+ * A GPU that an ended task of Google Colab left: giving it back, and once a try could not tell what came of it, ending it
+ * in Colab by hand and saying so.
+ */
+export function ColabLeft({ gpu, onStatus }: { gpu: ColabPending; onStatus(status: ColabStatus): void }) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<Worded | null>(null)
+  const call = (answer: Promise<ColabStatus>) => {
+    setBusy(true)
+    setFailed(null)
+    void answer.then(onStatus, (reason: unknown) => setFailed(act.wordsOf(reason))).finally(() => setBusy(false))
+  }
+  return (
+    <div className="machine-remove">
+      <p>{failed?.message ?? gpu.error ?? '上次任务的 GPU 未释放。'}</p>
+      <button className="link" disabled={busy} onClick={() => call(api.colabRelease(gpu.id))}>
+        释放
+      </button>
+      {gpu.error && (
+        <>
+          <a className="link" href={COLAB_URL} target="_blank" rel="noreferrer">
+            打开 Colab
+          </a>
+          <button className="link" disabled={busy} onClick={() => call(api.colabEnded(gpu.id))}>
+            已终止
+          </button>
+        </>
+      )}
+      <Said text={failed?.detail} />
+    </div>
   )
 }
 
@@ -265,6 +451,7 @@ function ServerCard({
               <Chip tone="warn">无显卡</Chip>
             )}
             <Chip icon={<StatusDot tone={view.busy ? 'accent' : 'neutral'} />}>{view.busy ? '生成中' : '空闲'}</Chip>
+            {online && view.unanswered && <Chip tone="warn">{UNANSWERED}</Chip>}
           </span>
           <span className="machine-part">
             <span className="machine-label">
@@ -274,8 +461,8 @@ function ServerCard({
             </span>
             {mine.length > 0 && (
               <span className="engine-chips" aria-label="我的任务">
-                {mine.map((position) => (
-                  <Chip key={position} tone="info">
+                {mine.map((position, i) => (
+                  <Chip key={i} tone="info">
                     排队中
                     <CountBadge count={position} />
                   </Chip>
@@ -325,7 +512,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           <NextTry state={m.state} now={now} />
         </span>
       </header>
-      {m.state.state === 'failed' && <Problem text={m.state.reason} />}
+      {m.state.state === 'failed' && <Problem why={m.state.reason} />}
       <span className="engine-chips">
         {m.update && (
           <span
@@ -346,12 +533,20 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
         <BillingChips m={m} />
         {keyProtection === 'vault' && (
-          <span className="machine-tip" data-tip="系统钥匙串不可用，密钥存于数据文件夹">
+          <span className="machine-tip" data-tip={NO_KEYCHAIN}>
             <Chip tone="warn">未入钥匙串</Chip>
           </span>
         )}
       </span>
-      <Problem text={m.idle?.shutdown?.failed && `关机失败：${m.idle.shutdown.failed}`} />
+      <Problem why={m.idle?.shutdown?.failed && `关机失败：${m.idle.shutdown.failed}`} />
+      {m.unanswered && (
+        <div className="machine-remove">
+          <p>{UNANSWERED}</p>
+          <button className="pill" data-tip={RESTART_TIP} onClick={() => void api.machineRestartEngine(m.id).catch(act.failed)}>
+            {RESTART}
+          </button>
+        </div>
+      )}
       <MachineSession m={m} now={now} />
       {gpu && <Vram gpu={gpu} connected={connected} />}
       {m.engines.length > 0 && (
@@ -379,7 +574,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
       </span>
       <BillingSettings m={m} store={store} />
       {m.transport.kind === 'ssh' && (
-        <Stat label="数据文件夹" mono>
+        <Stat label="数据文件夹" code>
           <span className="machine-folder">
             <Folder />
             {m.transport.dataDir}

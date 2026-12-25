@@ -41,36 +41,45 @@ const element = (dataset: Record<string, string>): Drawn => ({ dataset, style: {
 const A: Rect = { x: 0, y: 0, w: 100, h: 100 }
 const B: Rect = { x: 300, y: 0, w: 100, h: 100 }
 
+const laidOut = (b: Rect) => ({
+  byId: new Map([
+    ['a', { rect: A }],
+    ['b', { rect: b }],
+  ]),
+  frameById: new Map(),
+  cardById: new Map(),
+})
+
 /**
  * Pictures `a` and `b`, drawn where React has them, counting how often they render and how often the wires are told
- * something moved; `land(b)` renders them again with the document having `b` at `b`.
+ * something moved, with what the last render drew as away; `land(b)` renders them again with the document having `b` at
+ * `b`, and with `anew` each render from then on lays them out anew. `edit(b)` opens
+ * `b` on its page, with the document having it at `b`.
  */
 function world() {
   const view = new View()
   const gesture: { current: Parameters<typeof usePositionGlide>[1]['current'] } = { current: null }
   const drawn = { a: element({ node: 'a' }), b: element({ node: 'b' }) }
   const root = { querySelectorAll: () => [drawn.a, drawn.b] }
-  const said = { renders: 0, moved: 0 }
+  const said = { renders: 0, moved: 0, away: [] as string[] }
   let placed: PositionGlide | undefined
-  function Probe({ b }: { b: Rect }) {
+  function Probe({ b, anew, edited }: { b: Rect; anew?: boolean; edited?: string | null }) {
     said.renders++
-    const boxes = useMemo(
-      () => ({
-        byId: new Map([
-          ['a', { rect: A }],
-          ['b', { rect: b }],
-        ]),
-        frameById: new Map(),
-        cardById: new Map(),
-      }),
-      [b],
-    )
+    const kept = useMemo(() => laidOut(b), [b])
     const world = useRef(root as unknown as HTMLElement)
-    placed = usePositionGlide(view, gesture, boxes, world, () => said.moved++)
+    placed = usePositionGlide(view, gesture, anew ? laidOut(b) : kept, world, () => said.moved++, edited)
+    said.away = placed.away()
     return null
   }
   const { show } = mount(<Probe b={B} />)
-  return { gesture, drawn, said, placed: () => placed!, land: (b: Rect) => show(<Probe b={b} />) }
+  return {
+    gesture,
+    drawn,
+    said,
+    placed: () => placed!,
+    land: (b: Rect, anew = false) => show(<Probe b={b} anew={anew} />),
+    edit: (b: Rect) => show(<Probe b={b} edited="b" />),
+  }
 }
 
 it('a dragged picture follows the drag without rendering the canvas, telling the wires of each frame', () => {
@@ -84,6 +93,37 @@ it('a dragged picture follows the drag without rendering the canvas, telling the
   expect(drawn.b.style.translate).toBe('40px 30px')
   expect(drawn.a.style.translate).toBe('')
   expect(said.moved).toBeGreaterThan(0)
+})
+
+it.each([
+  ['', false],
+  [', though each render lays the canvas out anew', true],
+])('a picture moved again as it glides is drawn on its way until it arrives%s', (_, anew) => {
+  const { drawn, said, land } = world()
+  const seen = () => ({ away: said.away, shifted: drawn.b.style.translate !== '' })
+  const before = said.renders
+  land({ ...B, x: 900 }, anew)
+  // Once for the move, and once more to draw what glides out of view.
+  expect([seen(), said.renders - before]).toEqual([{ away: ['b'], shifted: true }, 2])
+  frames(1)
+  land({ ...B, y: 900 }, anew)
+  expect([seen(), said.renders - before]).toEqual([{ away: ['b'], shifted: true }, 3])
+  frames(40)
+  land({ ...B, y: 900 }, anew)
+  expect(seen()).toEqual({ away: [], shifted: false })
+})
+
+it.each([
+  ['', false],
+  [', though it was gliding as its page opened', true],
+])('the picture being edited is drawn at once where the document has it, as the camera keeps it still%s', (_, gliding) => {
+  const { drawn, placed, land, edit } = world()
+  if (gliding) {
+    land({ ...B, x: 600 })
+    frames(1)
+  }
+  edit({ ...B, x: 900 })
+  expect([placed().away(), drawn.b.style.translate]).toEqual([[], ''])
 })
 
 it('once the document has a dropped picture where it was let go, it keeps no shift of its own', () => {

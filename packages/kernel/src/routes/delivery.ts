@@ -1,12 +1,27 @@
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import { accountOf, OWNER } from '../auth'
-import { contactSheet, exportFile, exportToFolder, exportZip, freeName, resolvePictures, type MadeRecord, type Picture } from '../delivery'
+import {
+  contactSheet,
+  exportFile,
+  exportToFolder,
+  exportZip,
+  freeName,
+  resolvePictures,
+  settingsMetas,
+  type MadeRecord,
+  type Making,
+  type Picture,
+} from '../delivery'
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
-import { day, extensionOf, type PicturePick } from '../shared/delivery'
+import { cleanName, day, extensionOf, type PicturePick } from '../shared/delivery'
+import { readFilm } from '../shared/film'
+import type { Recipe } from '../shared/image'
+import { RECIPE_EXTENSION, recipeFile } from '../shared/recipe'
 import { modelTitle } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 
@@ -47,8 +62,15 @@ export class PreparedDownloads {
 }
 
 export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
-  const { current, backends, library, shares, emit, formats, steps, logs } = parts
-  const embed = formats.embed.bind(formats)
+  const { current, backends, library, shares, emit, formats, steps, logs, temp } = parts
+  const making: Making = {
+    embed: formats.embed.bind(formats),
+    temp,
+    unlabelled: (why) => logs.add('kernel', 'warn', `exported a file without its AI label: ${why}`),
+  }
+  // Which models there are is the same for everyone; whose choices order them does not matter here.
+  const modelName = (recipe: Recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe)
+  const fields = (kind: string) => steps.contribution(kind)
 
   /**
    * The pictures picked, resolved in the open project. With `describedFor`, the account exporting them with their
@@ -74,13 +96,24 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       s.bus.document,
       picks,
       assetPath,
-      // Which models there are is the same for everyone; whose choices order them does not matter here.
-      (recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe),
-      (kind) => steps.contribution(kind),
+      modelName,
+      fields,
+      (asset) => s.labelOf([asset]),
       describedFor === undefined ? undefined : describe,
     )
     if (found.length === 0) throw new KernelError('refused', '所选图片都还没有结果')
     return found
+  }
+
+  /** The file of the film export `id` made, and what goes with it. */
+  function filmOf(id: string) {
+    const { bus, project } = current()
+    const record = readFilm(bus.document.nodes)
+      .film.episodes.flatMap((episode) => episode.exports)
+      .find((one) => one.id === id)
+    const path = record && project.assetPath(record.video.asset)
+    if (!path) throw new KernelError('not-found', '导出记录已删除')
+    return { path, name: record.name, extension: extname(record.video.asset).slice(1), subtitles: record.subtitles }
   }
 
   return {
@@ -88,7 +121,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       const folder = await jailed(ctx.principal, given)
       const pictures = await picturesOf(options.pictures, options.metadata ? accountOf(ctx.principal) : undefined)
       const total = pictures.length
-      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), embed)
+      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), making)
     },
     async saveSheet(options, given, ctx) {
       const dir = await jailed(ctx.principal, given)
@@ -98,6 +131,18 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       await writeFile(join(dir, name), sheet, { flag: 'wx' })
       return { files: 1, bytes: sheet.length, folder: dir }
     },
+    async saveRecipes(ids, given, ctx) {
+      const dir = await jailed(ctx.principal, given)
+      const { bus, project } = current()
+      const file = recipeFile(bus.document, ids, backends.info(accountOf(ctx.principal)).models, fields)
+      if (!file) throw new KernelError('refused', '所选图片均为导入，没有生成参数')
+      const text = JSON.stringify(file, null, 2)
+      const [only] = file.pictures
+      const extension = RECIPE_EXTENSION.slice(1)
+      const name = `${await freeName(dir, file.pictures.length === 1 && only ? only.name : project.name, extension)}.${extension}`
+      await writeFile(join(dir, name), text, { flag: 'wx' })
+      return { files: 1, bytes: Buffer.byteLength(text), folder: dir }
+    },
     async prepareDownload(kind, options, ctx) {
       const stamp = day(new Date())
       let download: Download
@@ -106,14 +151,14 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       if (kind === 'file' && 'naming' in options) {
         const [picture, ...others] = await picturesOf(options.pictures, describedFor)
         if (!picture || others.length) throw new KernelError('invalid', 'a file download is of one picture')
-        const file = exportFile(picture, options, embed)
+        const file = exportFile(picture, options, making)
         download = { name: file.name, type: file.type, send: async (write) => write(await file.bytes()) }
       } else if (kind === 'zip' && 'naming' in options) {
         const pictures = await picturesOf(options.pictures, describedFor)
         download = {
           name: `${current().project.name} ${stamp}.zip`,
           type: 'application/zip',
-          send: (write) => exportZip(pictures, options, write, embed),
+          send: (write) => exportZip(pictures, options, write, making),
         }
       } else if (kind === 'sheet' && 'columns' in options) {
         const pictures = await picturesOf(options.pictures)
@@ -125,6 +170,54 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
         }
       } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
       return prepared.add(download)
+    },
+    async saveFilm(id, given, ctx) {
+      const dir = await jailed(ctx.principal, given)
+      const { path, name, extension, subtitles } = filmOf(id)
+      await mkdir(dir, { recursive: true })
+      // Part of a film is not to pass for all of it: the files get their names once they are whole.
+      const temporary = () => join(dir, `.picreation-${randomUUID()}`)
+      const parts = [{ extension, part: temporary(), write: (to: string) => copyFile(path, to, constants.COPYFILE_EXCL) }]
+      if (subtitles) parts.push({ extension: 'srt', part: temporary(), write: (to) => writeFile(to, subtitles, { flag: 'wx' }) })
+      const written = new Set<string>()
+      try {
+        let bytes = 0
+        for (const { part, write } of parts) {
+          written.add(part)
+          await write(part)
+          bytes += (await stat(part)).size
+        }
+        // Players find a film's captions by its name.
+        const base = await freeName(dir, name, ...parts.map((one) => one.extension))
+        for (const { extension, part } of parts) {
+          const file = join(dir, `${base}.${extension}`)
+          // The name is taken with an empty file, as a move goes over one that came there meanwhile.
+          await writeFile(file, '', { flag: 'wx' })
+          written.add(file)
+          await rename(part, file)
+          written.delete(part)
+        }
+        return { files: parts.length, bytes, folder: dir }
+      } catch (error) {
+        // What the save failed for is what the person is told, not that a file of it stayed, too.
+        await Promise.allSettled([...written].map((file) => rm(file, { force: true })))
+        throw error
+      }
+    },
+    async prepareFilm(id) {
+      const { path, name, extension } = filmOf(id)
+      return prepared.add({
+        name: `${cleanName(name)}.${extension}`,
+        type: extension === 'webm' ? 'video/webm' : 'video/mp4',
+        async send(write) {
+          for await (const chunk of createReadStream(path)) await write(chunk as Uint8Array)
+        },
+      })
+    },
+    async recipeText(ids) {
+      const texts = await Promise.all(settingsMetas(current().bus.document, ids, modelName, fields).map((meta) => formats.text(meta)))
+      const found = texts.filter((text) => text !== null)
+      return found.length ? found.join('\n\n') : null
     },
     async createShare(picks, title, ctx) {
       const s = current()

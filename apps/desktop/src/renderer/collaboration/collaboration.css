@@ -1,0 +1,394 @@
+.collaboration-dialog::backdrop {
+  background: color-mix(in srgb, var(--bg, #110e0b) 72%, transparent);
+}
+
+.collaboration-dialog {
+  box-sizing: border-box;
+  margin: auto;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(720px, calc(100vh - 32px));
+  overflow: auto;
+  padding: 18px;
+  background: var(--panel, #181411);
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 14px;
+}
+
+.collaboration-dialog.collaboration-workspace {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.collaboration-workspace > .collaboration-head {
+  display: none;
+}
+
+.collaboration-shared {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+  height: 100%;
+  color: var(--sr-t1);
+  background: var(--bg, #110e0b);
+}
+
+.collaboration-shared-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line, #2f2c29);
+  background: var(--panel, #181411);
+}
+
+.collaboration-shared-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.collaboration-shared-hint,
+.collaboration-local,
+.collaboration-one-target {
+  font-size: 12px;
+  color: var(--sr-t2);
+}
+
+.collaboration-shared-head .collaboration-status {
+  margin-left: 2px;
+}
+
+.collaboration-local {
+  margin-left: auto;
+  padding-left: 10px;
+  border-left: 1px solid var(--line, #2f2c29);
+}
+
+.collaboration-shared-head > .pill {
+  margin-left: 10px;
+}
+
+.collaboration-views {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line, #2f2c29);
+  background: var(--panel, #181411);
+}
+
+.collaboration-views button {
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--sr-t2);
+  background: transparent;
+}
+
+.collaboration-views button[aria-current='page'] {
+  color: var(--sr-t1);
+  background: var(--field, #211d19);
+}
+
+.collaboration-one-target {
+  margin-left: auto;
+}
+
+.collaboration-shared-view {
+  overflow: auto;
+  min-height: 0;
+  padding: 18px clamp(18px, 4vw, 72px) 36px;
+}
+
+.collaboration-shared-view > .peer-map {
+  height: min(46vh, 520px);
+  margin: 14px 0;
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 10px;
+  background: var(--field, #211d19);
+}
+
+.collaboration-shared-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  max-width: 1200px;
+}
+
+.collaboration-shared-fields.wide {
+  max-width: 920px;
+}
+
+.collaboration-shared-fields label {
+  display: grid;
+  gap: 6px;
+}
+
+.collaboration-shared-fields label > span {
+  font-size: 12px;
+  color: var(--sr-t2);
+}
+
+.collaboration-shared-fields textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 94px;
+  resize: vertical;
+  color: inherit;
+  background: var(--field, #211d19);
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 7px;
+  padding: 10px;
+  font: inherit;
+  line-height: 1.65;
+}
+
+.collaboration-shared-view[data-view='script'] textarea {
+  min-height: min(58vh, 720px);
+  font-size: 16px;
+}
+
+@media (max-width: 760px) {
+  .collaboration-shared-head {
+    flex-wrap: wrap;
+    gap: 7px;
+    padding: 8px 12px;
+  }
+
+  .collaboration-shared-head .collaboration-status,
+  .collaboration-one-target {
+    margin-left: 0;
+  }
+
+  .collaboration-local {
+    border-left: 0;
+    padding-left: 0;
+  }
+}
+
+.collaboration-head,
+.collaboration-actions,
+.collaboration-status,
+.collaboration-draft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collaboration-head h2 {
+  margin: 0 auto 0 0;
+  font-size: 17px;
+}
+
+.collaboration-import,
+.collaboration-document label {
+  display: grid;
+  gap: 5px;
+}
+
+.collaboration-import textarea,
+.collaboration-conflict textarea,
+.collaboration-document textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  resize: vertical;
+  color: inherit;
+  background: var(--field, #211d19);
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 7px;
+  padding: 8px;
+  font: inherit;
+  line-height: 1.55;
+}
+
+.collaboration-import textarea {
+  min-height: 70px;
+}
+
+.collaboration-document {
+  overflow-y: auto;
+  min-height: min(160px, 25vh);
+  padding-right: 6px;
+}
+
+.collaboration-document h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.collaboration-document label,
+.collaboration-document details {
+  margin-top: 12px;
+}
+
+.collaboration-document summary,
+.collaboration-document label span,
+.collaboration-note {
+  font-size: 12px;
+  color: var(--sr-t2);
+}
+
+.collaboration-document summary {
+  cursor: pointer;
+}
+
+.collaboration-document textarea:read-only {
+  background: transparent;
+}
+
+.collaboration-draft {
+  flex-wrap: wrap;
+}
+
+.collaboration-dialog > button,
+.collaboration-actions button,
+.collaboration-draft button:first-of-type {
+  margin-left: auto;
+}
+
+.collaboration-dialog .link {
+  color: var(--sr-t1);
+  padding: 6px 8px;
+}
+
+.collaboration-dialog .link:disabled {
+  opacity: 0.5;
+}
+
+.collaboration-invite {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.collaboration-invite code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collaboration-invite button {
+  flex: none;
+}
+
+.collaboration-conflict {
+  flex-basis: 100%;
+  order: -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.collaboration-conflict label {
+  display: grid;
+  gap: 5px;
+}
+
+.collaboration-conflict textarea {
+  min-height: 88px;
+}
+
+.collaboration-owner,
+.collaboration-review {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.collaboration-owner-actions,
+.collaboration-member {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.collaboration-approval {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.collaboration-approval label {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--sr-t2);
+}
+
+.collaboration-approval input {
+  box-sizing: border-box;
+  width: 116px;
+  color: inherit;
+  background: var(--field, #211d19);
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 6px;
+  padding: 5px 7px;
+  font: inherit;
+}
+
+.collaboration-owner summary {
+  cursor: pointer;
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+.collaboration-owner details {
+  display: grid;
+  gap: 6px;
+}
+.collaboration-member {
+  padding: 6px 0;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.07);
+  font-size: 12px;
+}
+.collaboration-member span {
+  margin-right: auto;
+  color: var(--sr-t2);
+}
+.collaboration-member code {
+  color: var(--sr-t3);
+}
+
+.collaboration-owner code,
+.collaboration-review code,
+.collaboration-device-key {
+  overflow-wrap: anywhere;
+}
+
+.collaboration-note,
+.collaboration-error,
+.collaboration-device-key {
+  margin: 0;
+  font-size: 12px;
+}
+
+.collaboration-error {
+  color: var(--danger, #e78378);
+}
+
+.collaboration-setting {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

@@ -147,6 +147,7 @@ it.each([
     preferences: {},
     app: { name: 'PiCreation', version: '1.0.0' },
     project: { dir: '/projects/灯塔' },
+    models: { models: [], folders: [], found: [] },
     server: { name: '机房', role: 'owner' },
   }
   const general = mount(<General store={new Store(session as unknown as Session, { state: 'idle' })} />)

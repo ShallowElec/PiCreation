@@ -116,7 +116,10 @@ function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } |
   const task = TASK_MODELS[architecture]
   if (m.kind === 'model' && family && (m.format === 'folder' || (m.format === 'safetensors' && family.single))) {
     const { capabilities, limits, needs } = family
-    const offers = { ...(capabilities ? { capabilities } : {}), ...(limits ? { limits } : {}) }
+    const offers = {
+      ...(capabilities ? { capabilities } : {}),
+      ...(limits ? { limits } : {}),
+    }
     const note = [family.name, gib(m.size), ...(needs ? [needs] : [])].join(' · ')
     return { model: { id: m.path, name: m.card.name, tiers: ['standard'], note, ...offers, ...identity } }
   }

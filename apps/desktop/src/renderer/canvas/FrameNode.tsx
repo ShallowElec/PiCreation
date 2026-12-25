@@ -8,16 +8,17 @@ import { memo, type CSSProperties, type ReactNode } from 'react'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { readFrame, type Box, type FrameParams } from '@picreation/kernel/shared/frame'
 import { currentResult, kindOf, readImage, stillOf } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { readNote, readText } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
+import { howMany } from '../labels'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip } from '../ui/labels'
 import { TILES } from './AddPanel'
+import type { GridHeads } from './gridHeads'
 import { PulseRing } from './ImageNode'
-import { howMany } from './SelectionToolbar'
 import type { Pulse } from './view'
 
 /** How many of its nodes a folded frame shows. */
@@ -27,7 +28,7 @@ const SHOWN = 4
 interface Tile {
   id: string
   still?: string
-  kind: 'image' | 'video' | 'text' | 'frame' | 'plugin'
+  kind: 'image' | 'video' | 'text' | 'note' | 'frame' | 'plugin'
 }
 
 /** What a folded frame says of `members`, every node it holds, texts as much as pictures: how many, and the first few. */
@@ -38,7 +39,7 @@ export function foldedSummary(members: readonly NodeRecord[]): { count: string; 
     const still = result && stillOf(result)
     const media = result ? kindOf(result) : p?.recipe?.output
     if (p) return { id: n.id, ...(still ? { still } : {}), kind: media === 'video' ? 'video' : 'image' }
-    return { id: n.id, kind: readText(n) ? 'text' : readFrame(n) ? 'frame' : 'plugin' }
+    return { id: n.id, kind: readText(n) ? 'text' : readNote(n) ? 'note' : readFrame(n) ? 'frame' : 'plugin' }
   })
   return { count: howMany(members), tiles }
 }
@@ -50,6 +51,8 @@ interface Props {
   selected: boolean
   /** Every node it holds, while it is folded; empty while it is open. */
   members: readonly NodeRecord[]
+  /** The heads of the parameter grid it holds, while it is open and holds one. */
+  heads: GridHeads | null
   /** The flash that says "here" (navigation.ts), while this frame has one. */
   pulse: Pulse | null
   /**
@@ -60,7 +63,7 @@ interface Props {
   store: Store
 }
 
-function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit, store }: Props) {
+function FrameNodeView({ node, f, box, selected, members, heads, pulse, mayEdit, store }: Props) {
   const folded = f.collapsed ? foldedSummary(members) : null
   const renaming = useStore(store, (s) => s.renameNode === node.id) && mayEdit
   const stopRenaming = () => store.set({ renameNode: null })
@@ -75,7 +78,7 @@ function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit, store 
           onBlur={(e) => {
             stopRenaming()
             const name = e.currentTarget.value.trim()
-            if (name && name !== f.name) void act.setFrame(node.id, { name })
+            if (name && name !== f.name) act.setFrame(store, node.id, { name })
           }}
           onKeyDown={(e) => {
             if (isEnter(e)) e.currentTarget.blur()
@@ -111,6 +114,16 @@ function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit, store 
           <span>{folded.count}</span>
         </div>
       )}
+      {heads?.cols.map((h) => (
+        <span key={`col ${h.word}`} className="grid-head" style={{ left: h.at - box.x }}>
+          {h.word}
+        </span>
+      ))}
+      {heads?.rows.map((h) => (
+        <span key={`row ${h.word}`} className="grid-head row" style={{ top: h.at - box.y }}>
+          {h.word}
+        </span>
+      ))}
       {selected && mayEdit && !f.collapsed && <span className="frame-resize" data-frame-resize={node.id} data-tip="拖动调整大小" />}
       {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
     </div>
@@ -149,7 +162,7 @@ export function FrameBar({
       )}
       <div className="bar-actions">
         {mayEdit && (
-          <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => void act.setFrame(id, { collapsed: !f.collapsed })}>
+          <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => act.setFrame(store, id, { collapsed: !f.collapsed })}>
             <icon.Fold folded={f.collapsed} />
           </icon.IconButton>
         )}

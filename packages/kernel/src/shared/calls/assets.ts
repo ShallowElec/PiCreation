@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import type { FoundRecipe, PictureInfo } from '../api'
 import { ASSET_ID } from '../image'
+import type { FilmSource } from '../timeline'
 import { call, type CallTable } from '../rpc'
 
 /** A batch of a project's trash of unused files: `<yyyymmddHHMMss>` in UTC, with `-<n>` when two were made in one second. */
@@ -22,6 +23,7 @@ const sourceText = z
   .refine((text) => new TextEncoder().encode(text).length <= SOURCE_BYTES, SOURCE_TOO_LARGE)
 
 export const assetsCalls = {
+  projectMedia: call('own', z.string().regex(/^[0-9a-f]{16}$/)).returns<FilmSource[]>(),
   /**
    * Fetches the picture at an http or https address on the kernel's machine and stores it like `importImage`; refuses
    * anything that is not a picture, larger than 50 MB or slower than 30 s. GIF, AVIF, HEIF and TIFF become PNG.

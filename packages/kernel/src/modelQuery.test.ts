@@ -97,6 +97,22 @@ describe('libraryModels', () => {
     expect(libraryModels({ ...lacking, entries: [{ ...flux, kind: 'lora' }] })[0]).toMatchObject({ state: 'ready' })
   })
 
+  it.each<[string, Partial<BackendModel>[], LibraryModel['lacking']]>([
+    [
+      'one engine lacks for it, with where to get it',
+      [{ lacking: ['VAE 文件'], note: '缺少VAE 文件，请导入' }],
+      { count: 1, why: '缺少VAE 文件，请导入' },
+    ],
+    ['one engine lacks where another cannot run it', [{ unfit: '显存不足' }, { lacking: ['A', 'B'] }], { count: 2, why: '缺少 A、B' }],
+    ['nothing, as another engine runs it', [{ lacking: ['A'] }, {}], undefined],
+    ['nothing, as no engine can run it', [{ unfit: '显存不足' }], undefined],
+  ])('tells of a model file %s', (_, offers, lacking) => {
+    const file: ModelEntry = { ...lora, id: 'sha256:bb', kind: 'model' }
+    const models = offers.map((m, i): BackendModel => ({ id: file.id, name: 'M', backend: `b${i}`, tiers: [], capabilities: [], ...m }))
+    const held: Holdings = { ...holdings, entries: [file], incoming: [], updates: {}, info: { ...holdings.info, models } }
+    expect(libraryModels(held)[0]?.lacking).toEqual(lacking)
+  })
+
   it.each<[string, LibraryEntry, LibraryModel['machines']]>([
     [
       'one held only by a remote machine',

@@ -5,42 +5,35 @@
  * only ⋯; several cards get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
-import type { NodeRecord } from '@picreation/core'
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { isVideo, readImage } from '@picreation/kernel/shared/image'
+import { readImage, stepChain } from '@picreation/kernel/shared/image'
+import { staleSteps } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import * as icon from '../icons'
-import { useKeyOf, useMenu } from '../registry'
+import { useNarrow } from '../narrow'
+import { useEditSteps, useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
 import { cardActions, lined, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
+import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
+import { useActionsCheck } from './hooks/useCheck'
 import type { View } from './view'
+
+/** Whether the toolbar around is in sight: what one out of sight says it costs, nobody was shown. */
+const Seen = createContext(true)
 
 /** Screen px the toolbar keeps from what is selected. */
 const GAP = 12
 
 /**
- * How many `nodes` there are, every kind counted: by 张 when all are pictures, by 段 when all are videos, else by 项, as
- * a text, or a picture beside a video, is not one of the other. The selection's label and a folded frame both say it.
- */
-export function howMany(nodes: readonly NodeRecord[]): string {
-  const units = new Set(
-    nodes.map((n) => {
-      const p = readImage(n)
-      return p ? (isVideo(p) ? '段' : '张') : '项'
-    }),
-  )
-  return `${nodes.length} ${units.size === 1 ? [...units][0] : '项'}`
-}
-
-/**
  * Holds `children` centred above `box()`, the world box of what is selected as drawn, at their size on screen at any
  * zoom; below it instead when above is out of `room()` or over a card of `others(near)`, the world boxes of the cards
- * near `near`, and inside `room()`, a screen box, whatever the camera does (`toolbarSpot`). Out of the world, it follows
- * the camera by one transform for each of its moves, reading the boxes then, as a card's tier may have changed them.
+ * near `near`, and inside `room()`, a screen box, whatever the camera does (`toolbarSpot`); hidden while what is
+ * selected lies wholly out of `room()`. Out of the world, it follows the camera by one transform for each of its moves,
+ * reading the boxes then, as a card's tier may have changed them.
  */
 export function SelectionToolbar({
   view,
@@ -56,6 +49,7 @@ export function SelectionToolbar({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const [seen, setSeen] = useState(true)
   useLayoutEffect(() => {
     const place = () => {
       const b = box()
@@ -71,14 +65,19 @@ export function SelectionToolbar({
       const near = { x: b.x + b.w / 2 - size.w / 2 / cam.z, y: b.y - reach, w: size.w / cam.z, h: b.h + 2 * reach }
       const covered = others(near).map((o) => ({ ...toScreen(cam, o), w: o.w * cam.z, h: o.h * cam.z }))
       const at = toolbarSpot(shown, size, room(), covered, GAP)
-      ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
+      // Hidden, not unmounted, while the selection is out of sight, so it is back as it comes back in.
+      ref.current.style.visibility = at ? '' : 'hidden'
+      setSeen(at !== null)
+      if (at) ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
     }
     place()
     return view.subscribe(place)
   })
   return (
     <div ref={ref} className="toolbar2d">
-      <div className="toolbar2d-pill">{children}</div>
+      <div className="toolbar2d-pill">
+        <Seen value={seen}>{children}</Seen>
+      </div>
     </div>
   )
 }
@@ -108,7 +107,7 @@ export function MoreMenu({
               label={command.data.title}
               onPick={() => {
                 close()
-                act.runPluginCommand(contributionId(command))
+                void act.runPluginCommand(contributionId(command))
               }}
             />
           ))}
@@ -118,23 +117,53 @@ export function MoreMenu({
   )
 }
 
+/** Task actions have visible names. Compact tools keep their names in tooltips. */
+const NAMED = new Set(['edit', 'variant', 'compare', 'imageToVideo', 'reference', 'same'])
+
 /** Action `action` as a toolbar's icon, its tooltip naming it, then what it does or its key. */
-export function ActionButton({ action: a }: { action: CardAction }) {
+export function ActionButton({ action: a, compact = false }: { action: CardAction; compact?: boolean }) {
+  const named = !compact && NAMED.has(a.id)
   return (
-    <icon.IconButton label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')} onClick={() => a.run(null)}>
-      {a.icon}
+    <icon.IconButton
+      label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
+      {...(named && { name: a.label })}
+      onClick={(e) => a.run(e.currentTarget)}
+    >
+      {(!named || a.id === 'imageToVideo' || a.id === 'compare') && a.icon}
     </icon.IconButton>
   )
 }
 
 /** Action `action` as a row of a toolbar's menu, which `close` closes before it runs from `anchor`. */
 export function ActionRow({ action: a, close, anchor }: { action: CardAction; close: () => void; anchor: HTMLElement | null }) {
+  const [asking, setAsking] = useState(false)
+  if (a.choices)
+    return (
+      <>
+        <MenuAction icon={a.icon} label={a.label} open={asking} onPick={() => setAsking(!asking)} />
+        {asking &&
+          a.choices.map(({ label, hint, disabled, run }) => (
+            <MenuAction
+              key={label + hint}
+              inner
+              label={label}
+              {...(hint ? { hint } : {})}
+              {...(disabled ? { disabled } : {})}
+              onPick={() => {
+                close()
+                run()
+              }}
+            />
+          ))}
+      </>
+    )
   return (
     <MenuAction
       icon={a.icon}
       label={a.label}
       {...(a.hint ? { hint: a.hint } : {})}
       {...(a.disabled ? { disabled: a.disabled } : {})}
+      {...(a.badge ? { badge: a.badge } : {})}
       {...(a.drag ? { onDrag: a.drag } : {})}
       onPick={() => {
         close()
@@ -149,25 +178,36 @@ export function ActionRow({ action: a, close, anchor }: { action: CardAction; cl
  * plugins' `node.bar`; a text has only what ⋯ holds, as `verbs` are a picture's.
  */
 export function CardTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
-  // The actions read the card and the page's token when listed; these draw them again as either changes.
+  // The actions read the card, the page's token, where its model runs and the folder saved to last when listed; these
+  // draw them again as any changes.
   const node = useStore(store, (s) => s.doc.nodes[id])
   useStore(store, (s) => holds(s, 'edit'))
   useStore(store, (s) => holds(s, 'run'))
   useStore(store, (s) => holds(s, 'own'))
+  useStore(store, (s) => s.backend)
+  useStore(store, (s) => s.envs)
+  useStore(store, (s) => s.preferences.exportFolder)
+  // 继续 names what the steps out of date cost, once they are checked.
+  const p = readImage(node)
+  useStepChecks(store, id, p && staleSteps(stepChain(p)).length > 0 ? p : null, useEditSteps(store))
+  const narrow = useNarrow()
   const key = useKeyOf(store)
+  const check = useActionsCheck(store, id, useContext(Seen))
   if (!node) return null
-  const actions = cardActions(store, [id], verbs, key)
+  const actions = cardActions(store, [id], verbs, key, null, check)
+  // On a phone, 图生视频 wins the last free spot over 做同款; if it is unavailable, 做同款 remains visible.
+  const demoteSame = narrow && actions.some((a) => a.id === 'imageToVideo')
   return (
     <div className="bar">
       {actions
-        .filter((a) => a.bar)
+        .filter((a) => a.bar && !(demoteSame && a.id === 'same'))
         .map((a) => (
-          <ActionButton key={a.id} action={a} />
+          <ActionButton key={a.id} action={a} compact={narrow && a.id !== 'imageToVideo' && !a.paid} />
         ))}
       <MoreMenu store={store} menu="node.bar">
         {(close, anchor) =>
           lined(
-            actions.filter((a) => !a.bar),
+            actions.filter((a) => !a.bar || (demoteSame && a.id === 'same')),
             (a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />,
           ).map((row, i) => (row === 'line' ? <hr key={i} /> : row))
         }

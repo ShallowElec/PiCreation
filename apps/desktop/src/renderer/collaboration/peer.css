@@ -1,0 +1,126 @@
+.peer-open,
+.peer-source,
+.peer-cut > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+}
+.peer-open {
+  margin: 8px 0;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  background: none;
+  border: 0;
+}
+.peer-open span:first-child,
+.peer-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.peer-open span + span {
+  font-size: 12px;
+  color: var(--sr-t2);
+}
+.peer-open span:last-child {
+  color: var(--sr-t1);
+}
+.peer-source img,
+.peer-source audio,
+.peer-source video {
+  width: min(62%, 290px);
+  max-height: 160px;
+  object-fit: contain;
+}
+
+.peer-media-confirm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, #2f2c29);
+}
+
+.peer-media-confirm p {
+  margin: 0 auto 0 0;
+  font-size: 12px;
+  color: var(--sr-t2);
+}
+
+.peer-map {
+  width: 100%;
+  height: 200px;
+}
+.peer-map.editable g {
+  cursor: grab;
+}
+.peer-map.editable g:active {
+  cursor: grabbing;
+}
+.peer-cut {
+  width: min(1600px, 96vw);
+  height: min(1080px, 94vh);
+  padding: 0;
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 12px;
+  color: var(--sr-t1, #f2ede5);
+  background: var(--sr-s0, #110e0b);
+}
+.peer-cut[open] {
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr) minmax(208px, 41%);
+  overflow: hidden;
+}
+.peer-cut::backdrop {
+  background: rgb(0 0 0 / 0.7);
+}
+.peer-cut > header {
+  padding: 0 14px;
+}
+.peer-cut > header strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30%;
+}
+.peer-cut > header time {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.peer-cut > header button:last-child {
+  margin-left: auto;
+}
+.peer-cut [role='alert'] {
+  color: var(--sr-warn, #e7b66c);
+}
+.peer-player {
+  display: flex;
+  min-height: 0;
+}
+.peer-player > .film-monitor {
+  flex: 1;
+}
+.peer-missing {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+}
+.peer-missing strong {
+  color: var(--warn, #eac389);
+  white-space: nowrap;
+}
+.peer-missing span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: var(--sr-t2);
+}
+.peer-not-ready {
+  margin: auto;
+  color: var(--sr-t2);
+}

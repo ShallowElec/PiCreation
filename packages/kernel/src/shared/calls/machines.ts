@@ -87,8 +87,9 @@ export interface MachineServeStep {
   /** The server's release fetched onto the machine, the gateway started in the worker's place, the server updated. */
   step: 'bundle' | 'start' | 'update'
   state: 'running' | 'done' | 'failed'
-  /** Why a step failed, in words for the user. */
+  /** Why a step failed, in words for the user, and what the machine said of it. */
   error?: string
+  detail?: string
 }
 
 export type TransportConfig = z.infer<typeof transportSchema> | SshTransportConfig
@@ -205,6 +206,8 @@ export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardw
    * is taking its place (`switching`).
    */
   update?: 'waiting' | 'switching'
+  /** A cancelled run's engine there has not stopped, so what waits for it cannot start (`machineRestartEngine`). */
+  unanswered?: true
 }
 
 /**
@@ -249,8 +252,9 @@ export interface MachineInstallStep {
   systemPackage?: string
   /** How long a step that ended took. */
   seconds?: number
-  /** Why a step failed, in words for the user. */
+  /** Why a step failed, in words for the user, and what the machine said of it. */
   error?: string
+  detail?: string
 }
 
 /** A machine's host key as the person compares it with what the provider shows. */
@@ -303,6 +307,7 @@ export const SERVER_WORKER_CALLS = [
   'workerHello',
   'jobsList',
   'jobsCancel',
+  'jobsRestartEngine',
   'queuePause',
   'queueResume',
   'usage',
@@ -387,6 +392,11 @@ export const machinesCalls = {
   machineShutdown: call('admin', machineId).returns(),
   /** How many jobs run and wait on machine `machine`'s worker, everyone's: what shutting it down would cut short. */
   machineJobs: call('admin', machineId).returns<{ running: number; queued: number }>(),
+  /**
+   * Restarts the engines on machine `machine` that did not answer that a run was cancelled (`MachineInfo.unanswered`),
+   * which ends whatever else runs on them, everyone's.
+   */
+  machineRestartEngine: call('admin', machineId).returns(),
   /**
    * Opens machine `machine`, added over SSH, to several people (开放给多人使用): fetches the server's release of this
    * app's version onto it, stops its worker and starts the server's gateway in its place on the same folder, which then

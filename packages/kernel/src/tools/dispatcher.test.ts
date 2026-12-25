@@ -15,8 +15,11 @@ import { Project } from '../project'
 import { LOCAL_LANE, type RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { because } from '../shared/reason'
+import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
 import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
+import { write } from './edit'
 import { handle } from './handles'
 import { ToolRegistry } from './registry'
 
@@ -27,12 +30,19 @@ const unused = () => {
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
+  unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
+  offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
+  named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: unused,
   current: () => undefined,
   starting: () => false,
@@ -119,7 +129,7 @@ function register(registry: ToolRegistry, ran: string[]): void {
  * A project of two pictures and a dispatcher whose questions get `answer`; with `via`, they go to the kernel's questions
  * instead, with no page open, and the caller offers `via` to reach the person.
  */
-async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: AskVia) {
+async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: AskVia, served = false) {
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -131,6 +141,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
       llmSpent: () => undefined,
       spent: () => undefined,
       save: () => undefined,
+      openRequests: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
     () => `id${++ids}`,
@@ -152,13 +163,18 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const started: { nodes: string[]; origin: RunOrigin }[] = []
   const spending: Spending = {
     bus: session.bus,
-    runs: { states: () => [], origin: () => undefined },
+    runs: { states: () => [], origin: () => undefined, agreed: () => undefined },
     ledger: session.ledger,
-    job: (node) => session.job(node),
-    estimate: async () => [usd(price)],
+    job: (node, account) => session.job(node, account),
+    estimate: async () => ({ cost: [usd(price)], unpriced: [] }),
+    priceable: async () => undefined,
     charged: () => [],
+    lostJob: () => undefined,
+    othersJobs: () => [],
+    openCosts: () => [],
     generate: (nodes, origin) => started.push({ nodes, origin }),
     runSteps: unused,
+    continueRuns: unused,
   }
   const asked: AskRequest[] = []
   const asks = new Ask({ present: () => false, emit: () => undefined })
@@ -179,6 +195,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     plans,
     spend: new SpendGate({ session: () => spending, budget: () => null, ask, warn: unused }),
     ask,
+    served,
     error: (message) => errors.push(message),
     newId: unused,
   })
@@ -309,6 +326,71 @@ describe('Dispatcher', () => {
     expect(session.bus.document.nodes[a]).toBeDefined()
   })
 
+  const DENIED = "EACCES: permission denied, open '/srv/picreation/worker/models/owner private/x.safetensors'"
+  const denied = Object.assign(new Error(DENIED), { code: 'EACCES' })
+  it.each<[string, boolean, Error, string]>([
+    [
+      'what came with it',
+      false,
+      new KernelError('unavailable', '新版本没有启动：插件启动失败', { detail: "Cannot find package 'left-pad'" }),
+      "新版本没有启动：插件启动失败: Cannot find package 'left-pad'",
+    ],
+    ['what lies behind it', false, because('无法读取这个模型', denied), `无法读取这个模型：没有读写这个文件或文件夹的权限: ${DENIED}`],
+    [
+      'no folder of a server’s',
+      true,
+      because('无法读取这个模型', denied),
+      "无法读取这个模型：没有读写这个文件或文件夹的权限: EACCES: permission denied, open 'x.safetensors'",
+    ],
+    [
+      'nor in a failure no one named',
+      true,
+      denied,
+      "repair failed: 没有读写这个文件或文件夹的权限: EACCES: permission denied, open 'x.safetensors'",
+    ],
+    [
+      'nor in one that names a file in Chinese',
+      true,
+      new Error('Input file is missing: /srv/people/bob/projects/情人节 惊喜/assets/gone.png'),
+      'repair failed: Input file is missing: gone.png',
+    ],
+    [
+      'that alone where there are no words',
+      false,
+      new TypeError('items.map is not a function'),
+      'repair failed: items.map is not a function',
+    ],
+  ])('tells the model what the system said of a failure as well as the words for it: %s', async (_, served, error, text) => {
+    const { call, registry } = await setup('accept', 0.5, undefined, served)
+    registry.register({
+      name: 'repair',
+      title: '修复',
+      description: 'A repair whose plugin does not start.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      run: () => Promise.reject(error),
+    })
+    expect(await call('repair', {})).toEqual({ isError: true, text })
+  })
+
+  it.each([
+    ['a member', false, '文件夹「flux」'],
+    ['its owner', true, '文件夹「/srv/models/flux」'],
+  ])('names a folder of a server’s in a sentence as %s may know it', async (_, admin, folder) => {
+    const { call, registry } = await setup('accept', 0.5, undefined, true)
+    registry.register({
+      name: 'repair',
+      title: '修复',
+      description: 'A repair that is refused.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      run: () => Promise.reject(new KernelError('refused', '文件夹「/srv/models/flux」已经在用')),
+    })
+    expect(await call('repair', {}, { admin })).toEqual({ isError: true, text: `${folder}已经在用` })
+  })
+
   it('starts runs through the gate as the caller in its turn, not as the person', async () => {
     const { a, call, started } = await setup('accept', 0.5)
     await call('make', { items: ['p1'] })
@@ -323,6 +405,43 @@ describe('Dispatcher', () => {
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '查看', cost: [] }),
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '删除图片', targets: [a], cost: [] }),
     ])
+  })
+
+  it('names in the ledger the card a call made, rather than the one it was pointed at', async () => {
+    const { a, call, registry } = await setup()
+    registry.register({
+      name: 'beside',
+      title: '添加',
+      description: 'Adds a note beside a picture.',
+      effect: 'edit',
+      input: z.object({ items: z.array(handle('p')).min(1) }),
+      source: 'builtin',
+      targets: ({ items }) => items,
+      async run(_args, ctx) {
+        write(ctx, 'node.create', { type: 'note', position: { x: 400, y: 0 }, params: { name: '新' } }, [])
+        return { text: 'added' }
+      },
+    })
+    await call('beside', { items: ['p1'] })
+    const made = Object.entries(session.bus.document.nodes).find(([, n]) => (n.params as { name?: string }).name === '新')?.[0]
+    expect(made).not.toBe(a)
+    expect(session.ledger.turn('t1').entries.at(-1)).toMatchObject({ title: '添加', targets: [made] })
+  })
+
+  it('names no card in the ledger for a call that only looked at one', async () => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'glance',
+      title: '查看',
+      description: 'Looks at a picture.',
+      effect: 'read',
+      input: z.object({ items: z.array(handle('p')).min(1) }),
+      source: 'builtin',
+      targets: ({ items }) => items,
+      run: () => Promise.resolve({ text: 'seen' }),
+    })
+    await call('glance', { items: ['p1'] })
+    expect(session.ledger.turn('t1').entries.at(-1)).not.toHaveProperty('targets')
   })
 
   it('records what a tool spent outside any run in its ledger entry and keeps it out of the result', async () => {

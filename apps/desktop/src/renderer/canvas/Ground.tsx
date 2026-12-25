@@ -76,7 +76,7 @@ function painter(canvas: HTMLCanvasElement, wires: Wires): (camera: Camera, view
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, w, h)
-    tokens ??= { lit: token('--sr-line-lit'), rest: token('--sr-line-rest'), free: token('--sr-t3') }
+    tokens ??= { lit: token('--sr-line-lit'), rest: token('--sr-line-rest'), free: token('--sr-t3'), warning: token('--sr-warn') }
     const grid = dotGrid(camera)
     if (grid) dots(grid, w, h, ratio)
     wires.paint(ctx, camera, ratio, tokens)

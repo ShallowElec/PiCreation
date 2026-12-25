@@ -5,23 +5,23 @@
  */
 import type { NodeRecord, Position as Point } from '@picreation/core'
 import type { Box as Rect } from './frame'
-import { readText, TEXT, TEXT_ROOM, textBox } from './text'
+import { holdsWords, readWords, TEXT_ROOM, textBox } from './text'
 
 /** A new picture's width on the canvas, in world units. */
 export const NODE_SIZE = 320
 
-/** The box of a node drawn as a card, which has no picture to take its shape from: a text's, or any other's. */
+/** The box of a node drawn as a card, which has no picture to take its shape from: a text's or a note's, or any other's. */
 export const cardRect = (node: NodeRecord): Rect => ({
   x: node.position.x,
   y: node.position.y,
-  ...(node.type === TEXT ? textBox(readText(node)?.text ?? '') : { w: 240, h: 160 }),
+  ...(holdsWords(node) ? textBox(readWords(node)?.text ?? '') : { w: 240, h: 160 }),
 })
 
 /**
- * The box a node drawn as a card keeps free when cards are placed and tidied: a text's is as tall as its words may grow
- * (`TEXT_ROOM`), any other's is the box it is drawn in.
+ * The box a node drawn as a card keeps free when cards are placed and tidied: a text's or a note's is as tall as its
+ * words may grow (`TEXT_ROOM`), any other's is the box it is drawn in.
  */
-export const cardRoom = (node: NodeRecord): Rect => (node.type === TEXT ? { ...node.position, ...TEXT_ROOM } : cardRect(node))
+export const cardRoom = (node: NodeRecord): Rect => (holdsWords(node) ? { ...node.position, ...TEXT_ROOM } : cardRect(node))
 
 export function bounds(rects: Rect[]): Rect | null {
   if (rects.length === 0) return null
@@ -54,6 +54,9 @@ export function orderGroups<T extends Rect>(frames: readonly T[]): T[] {
  */
 export const CARD_CHROME = { top: 28, right: 26, bottom: 40, left: 26 }
 
+/** World px a card grows by for each person or place that comes along with it: a chip, and the gap before it (canvas2d.css). */
+export const CAST_ROW = 32
+
 /** World px that placing new cards (`besides`, `placeAround`) leaves between one card's footprint and the next. */
 export const CARD_GAP = 40
 
@@ -71,7 +74,8 @@ export const cardFootprint = (r: Rect): Rect => ({
  * a new card's place, the toolbar and the wires keep it free, and a hovered or selected card covers nothing below it. A
  * picture selected alone grows no further: its prompt field scrolls past what the row leaves it (`.node.card2d
  * .card2d-line .card2d-field` in canvas2d.css), the inspector has the whole of it, and its results and a failed run's
- * reason are drawn over its media (`.card2d-over`).
+ * reason are drawn over its media (`.card2d-over`). The line that says what a result did not follow takes 24 px more,
+ * out of `CARD_GAP` while the row has two rows.
  */
 export const CONTROL_ROW = 80
 

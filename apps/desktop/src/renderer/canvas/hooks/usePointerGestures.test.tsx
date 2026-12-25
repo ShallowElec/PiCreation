@@ -1,9 +1,11 @@
 import { IMAGE } from '@picreation/kernel/shared/image'
+import { NOTE } from '@picreation/kernel/shared/text'
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import type { Store } from '../../store'
+import { toast } from '../../toast'
 import { View } from '../view'
 import { useGesture, usePointerGestures } from './usePointerGestures'
 import { NOTHING, type Scene } from './useScene'
@@ -15,6 +17,8 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 /** The frames asked for and not yet drawn; `frame()` draws them. */
 let frames: (() => void)[] = []
@@ -41,7 +45,6 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     doc: { nodes: {}, edges: {} },
     rootRef: { current: null },
     local: (e) => ({ x: e.clientX, y: e.clientY }),
-    projects: { shown: false } as Input['projects'],
     placed: { rectOf: () => null, restOf: () => null, lift: () => undefined, leave: () => undefined, away: () => [] },
     space: { current: false },
     editingRef: { current: null },
@@ -51,6 +54,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     startDraft: () => undefined,
     enterEdit: () => undefined,
     focus: () => undefined,
+    putDown: () => false,
     wireAt: () => null,
     contextMenu: () => undefined,
     wireDropped: () => undefined,
@@ -58,7 +62,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     scene: { items: [], cards: [], frames: [], hidden: new Map(), index: { query }, selected: NOTHING } as unknown as Scene,
     setSelection: (ids) => said.selections.push(ids),
     setEdgeSelected: (id) => said.edges.push(id),
-    landing: () => ({ target: null, zone: 'reference' }),
+    landing: () => ({ target: null, choose: false, zone: 'reference' }),
     connect: () => undefined,
     dragOut: { armDragOut: () => false, releaseDragSource: () => undefined },
     ...more,
@@ -69,6 +73,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     return null
   }
   mount(<Probe />)
+  const prevented: string[] = []
   /**
    * Sends a press, move or release at `x`, `y` over `on`: the selector what is under the pointer matches, if any; or the
    * elements it is in, by selector, with what each `getAttribute` gives, which a list of selectors finds by any of them.
@@ -100,7 +105,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
         clientX: x,
         clientY: y,
         timeStamp: t,
-        preventDefault: () => undefined,
+        preventDefault: () => prevented.push(type),
       } as unknown as React.PointerEvent),
     )
   /** Double-clicks at `x`, `y` on an element that matches the selectors `on` says, with what each `getAttribute` gives. */
@@ -109,8 +114,23 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     Object.assign(document, { elementFromPoint: () => target })
     act(() => handlers?.onDoubleClick({ clientX: x, clientY: y, target } as unknown as React.MouseEvent))
   }
-  return { view, said, send, doubleClick }
+  return { view, said, send, doubleClick, prevented }
 }
+
+it.each([
+  ['a left drag beside it, which pans nothing', 0, { x: 0, y: 0 }],
+  ['a drag with the right button, which pans', 2, { x: 50, y: 40 }],
+])('a picture edited with a mask tool in hand takes %s', (_, button, moved) => {
+  const editing = { node: 'p', step: 's', held: false } as unknown as NonNullable<Input['editingRef']['current']>
+  const store = {
+    state: { principal: { scopes: ['view', 'edit'] }, preferences: {}, tool: 'edit', focus: { mask: true } },
+  } as unknown as Store
+  const { view, send } = canvas(() => [], 'select', { store, editingRef: { current: editing } })
+  send('onPointerDown', 0, 0, button)
+  send('onPointerMove', 50, 40, button, 16)
+  send('onPointerUp', 50, 40, button, 32)
+  expect({ x: view.camera.x, y: view.camera.y }).toEqual(moved)
+})
 
 it('a pan of 300 moves renders the canvas only as it starts and ends, and moves the camera all the way', () => {
   const { view, said, send } = canvas()
@@ -150,7 +170,7 @@ it('with the pan tool picked, a left drag over pictures pans instead of boxing t
 
 it('a wire drawn out of a port renders the canvas only when the port it would land on changes', () => {
   const landing = (_: string, at: { x: number }) =>
-    at.x < 100 ? { target: null, zone: 'reference' as const } : { target: 'b', zone: 'init' as const }
+    at.x < 100 ? { target: null, choose: false, zone: 'reference' as const } : { target: 'b', choose: false, zone: 'init' as const }
   const { said, send } = canvas(() => [], 'select', { landing })
   send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
   const started = said.renders
@@ -178,6 +198,16 @@ it.each([
   expect(opened).toEqual(menus)
 })
 
+it('a middle-button pan cancels primary-selection paste on release without intercepting a text field', () => {
+  const { send, prevented } = canvas()
+  send('onPointerDown', 5, 10, 1)
+  send('onPointerMove', 50, 30, 1)
+  send('onPointerUp', 50, 30, 1)
+  send('onPointerDown', 30, 30, 1, 1, { textarea: '' })
+  send('onPointerUp', 30, 30, 1, 2, { textarea: '' })
+  expect(prevented).toEqual(['onPointerDown', 'onPointerUp'])
+})
+
 it.each([
   ['picking a card for one of its ports, pans and keeps it', true, 0, { x: 60, y: 30 }],
   ['otherwise, finishes it where the canvas is', false, 1, { x: 0, y: 0 }],
@@ -200,7 +230,7 @@ it('a line drawn from a port while a new picture is written keeps that picture a
   const { send } = canvas(() => [], 'select', {
     draftRef: { current: {} },
     finishDraft: async () => void finishes++,
-    landing: () => ({ target: 'draft', zone: 'reference' }),
+    landing: () => ({ target: 'draft', choose: false, zone: 'reference' }),
     connect: (from, to, role) => linked.push([from, to, role]),
   })
   send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
@@ -313,22 +343,95 @@ it.each([
 })
 
 it.each([
-  ['opens an island while the open project is the page’s to change', ['view', 'edit', 'own'], 'island', { opened: 1, made: 0 }],
-  ['opens an island while the open project is only to look at', ['view', 'own'], 'island', { opened: 1, made: 0 }],
-  ['makes a project on the sky while the open project is only to look at', ['view', 'own'], 'sky', { opened: 0, made: 1 }],
-  ['makes none on the sky for a page whose person may not make one', ['view', 'edit'], 'sky', { opened: 0, made: 0 }],
-] as const)('a double-click in the library %s', (_, scopes, on, asked) => {
-  const projects = {
-    shown: true,
-    islands: [{ project: { dir: '/a' } }],
-    open: vi.fn(),
-    create: vi.fn(),
-    creates: (scopes as readonly string[]).includes('own'),
+  ['starts a new picture', null, 1],
+  ['leaves the new picture still there, which the kernel did not make, as it is', {}, 0],
+])('a double-click on empty canvas %s', (_, draft, started) => {
+  const startDraft = vi.fn()
+  canvas(() => [], 'select', { draftRef: { current: draft as Input['draftRef']['current'] }, startDraft }).doubleClick(40, 10, {})
+  expect(startDraft).toHaveBeenCalledTimes(started)
+})
+
+/** A note on the canvas, whose name a double-click renames as a picture's. */
+const note = { id: 'n', type: NOTE, position: { x: 0, y: 0 }, params: { name: '便签 1', text: '' } }
+
+it('a double-click on a note’s name asks to rename it, as on a picture’s', () => {
+  const set = vi.fn()
+  const { doubleClick } = canvas(() => [], 'select', {
+    store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: {}, tool: 'select' }, set } as unknown as Store,
+    doc: { nodes: { n: note }, edges: {} } as unknown as Input['doc'],
+  })
+  doubleClick(40, 10, { '[data-node]': 'n', '.card2d-name': '' })
+  expect(set.mock.calls).toEqual([[{ renameNode: 'n' }]])
+})
+
+it.each([
+  ['on the empty canvas', {}],
+  ['on a picture', { '[data-node]': 'a' }],
+  ['on a frame’s name', { '.frame-name': '', '[data-frame]': 'f' }],
+  ['on a note’s name', { '[data-node]': 'n', '.card2d-name': '' }],
+])('a double-click %s of a project shared to be looked at only changes nothing and says to ask its owner', (_, on) => {
+  vi.mocked(toast).mockClear()
+  const done = { asked: [] as unknown[], drafted: 0, edited: 0 }
+  const picture = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: '灯塔', recipe: null, results: [], current: 0, size: 320 },
   }
   const { doubleClick } = canvas(() => [], 'select', {
-    store: { state: { principal: { scopes }, preferences: {}, tool: 'select' } } as unknown as Store,
-    projects: projects as unknown as Input['projects'],
+    store: {
+      state: { principal: { scopes: ['view'] }, preferences: {}, tool: 'select' },
+      set: (patch: unknown) => done.asked.push(patch),
+    } as unknown as Store,
+    doc: { nodes: { a: picture, n: note }, edges: {} } as unknown as Input['doc'],
+    startDraft: () => void done.drafted++,
+    enterEdit: () => void done.edited++,
   })
-  doubleClick(40, 10, on === 'island' ? { '[data-island]': '/a' } : {})
-  expect({ opened: projects.open.mock.calls.length, made: projects.create.mock.calls.length }).toEqual(asked)
+  doubleClick(40, 10, on)
+  expect({ ...done, said: vi.mocked(toast).mock.calls.map(([text]) => text) }).toEqual({
+    asked: [],
+    drafted: 0,
+    edited: 0,
+    said: ['仅查看：向所有者申请编辑'],
+  })
+})
+
+it('a double-click on a picture’s media looks into it on a page that may only look too', () => {
+  const focused: string[] = []
+  const picture = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: '灯塔', recipe: null, results: [], current: 0, size: 320 },
+  }
+  const { doubleClick } = canvas(() => [], 'select', {
+    store: { state: { principal: { scopes: ['view'] }, preferences: {}, tool: 'select' } } as unknown as Store,
+    doc: { nodes: { a: picture }, edges: {} } as unknown as Input['doc'],
+    focus: (id) => focused.push(id),
+  })
+  doubleClick(40, 10, { '[data-node]': 'a', '.card2d-media': '' })
+  expect(focused).toEqual(['a'])
+})
+
+it('the named area under the pointer at release decides the input even without another pointer move', () => {
+  const picked: string[] = []
+  const { send } = canvas(() => [], 'select', {
+    landing: (_, at) => ({ target: 'b', zone: at.y > 150 ? 'last' : 'first', choose: at.y === 150 }),
+    connect: (_, __, role) => picked.push(role),
+  })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
+  send('onPointerMove', 120, 150)
+  send('onPointerUp', 120, 200)
+  expect(picked).toEqual(['last'])
+})
+
+it('a press beside the cards of the 3D view puts down the one chosen, and the next lays the picture flat', () => {
+  let chosen = true
+  const { view, send } = canvas(undefined, undefined, { putDown: () => chosen && !(chosen = false) })
+  view.setOpen({ node: 'p', depth: 1 })
+  const closing = () => {
+    send('onPointerDown', 5, 5)
+    return !!view.open?.closing || view.open === null
+  }
+  expect([closing(), closing()]).toEqual([false, true])
 })

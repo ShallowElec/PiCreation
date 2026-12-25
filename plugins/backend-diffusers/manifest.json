@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-diffusers",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "Diffusers 本地引擎",
-  "description": "在本机用 Diffusers 运行模型生成图片，首次使用时按显卡推荐要下载的引擎和模型。",
+  "description": "在本机运行 SD、SDXL 和 FLUX 等常见模型，有 NVIDIA 显卡并想用社区模型时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-diffusers",
   "engines": {

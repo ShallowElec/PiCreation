@@ -26,11 +26,24 @@
 import type { ProjectDocument } from '@picreation/core'
 import { explainIssues, type FieldTitles } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
-import { IMAGE, inputEdges, OUT, readImage, RECIPE_TITLES, recipeSchema, roles, runRecipe, type ImageParams, type Recipe } from './image'
+import {
+  freshness,
+  IMAGE,
+  inputEdges,
+  olderMade,
+  OUT,
+  readImage,
+  RECIPE_TITLES,
+  recipeSchema,
+  roles,
+  runRecipe,
+  type ImageParams,
+  type Recipe,
+} from './image'
 import { exportedStep, type StepFields } from './exported'
 import { pathFreeRecipe, refHash } from './models'
 import { migrateStep } from './stepMigration'
-import { stepSchema } from './steps'
+import { stepSchema, stepsOf } from './steps'
 
 export const RECIPE_EXTENSION = '.picreation-recipe.json'
 
@@ -99,7 +112,30 @@ const FILE_TITLES: FieldTitles = {
 }
 
 /**
- * The recipe file of the pictures among `ids` that have a recipe; imported pictures have none and are left out.
+ * The pictures among `ids` that have a recipe, as a recipe file and a copy of their settings write them: the recipe
+ * each is drawn from (its prompt joined with the words of a text that feeds it, so the file makes it again) with the
+ * inputs it would use, or, while it shows an older result made from other settings than it runs now, that result's, as
+ * what it shows (`olderMade`), whose prompt holds those words as they joined it then. `seed` is the seed its shown
+ * result was drawn with when made from those, which a random seed leaves out of the recipe, and `provenance` what that
+ * result recorded of the files it was made with.
+ */
+export function shownSettings(doc: ProjectDocument, ids: readonly string[]) {
+  return ids.flatMap((id) => {
+    const node = doc.nodes[id]
+    const p = readImage(node)
+    if (!node || !p?.recipe) return []
+    const older = olderMade(doc, id)
+    const made = older ?? (freshness(doc, id) === 'fresh' ? p.results[p.current]?.made : undefined)
+    const recorded = made?.provenance?.backend.id === 'colab' ? made : older
+    const inputs = recorded?.inputs ?? inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node }))
+    const recipe = recorded?.recipe ?? runRecipe(doc, id, p.recipe)
+    return [{ id, node, p, recipe, inputs, seed: made?.seed, provenance: made?.provenance }]
+  })
+}
+
+/**
+ * The recipe file of the pictures among `ids` that have a recipe; imported pictures have none and are left out. Each
+ * picture showing an older result made from other settings is written with that result's settings (`shownSettings`).
  * `models` names the model ids the backend knows, and `fields` the settings of each step kind, of which a recipe leaves
  * out those that name a project's file: it is a picture, not a setting.
  */
@@ -110,12 +146,7 @@ export function recipeFile(
   fields: StepFields,
   now = new Date(),
 ): RecipeFile | null {
-  const chosen = ids.flatMap((id) => {
-    const node = doc.nodes[id]
-    const p = readImage(node)
-    // The recipe it is drawn from: a text's description in place of the one under it, so the file makes it again.
-    return node && p?.recipe ? [{ id, node, p, recipe: runRecipe(doc, id, p.recipe) }] : []
-  })
+  const chosen = shownSettings(doc, ids)
   if (chosen.length === 0) return null
   const height = (p: ImageParams, recipe: { width: number; height: number }) => (p.size * recipe.height) / recipe.width
   const left = Math.min(...chosen.map((c) => c.node.position.x))
@@ -129,7 +160,7 @@ export function recipeFile(
     kind: 'recipes',
     version: 2,
     exported: now.toISOString(),
-    pictures: chosen.map(({ id, node, p, recipe }) => {
+    pictures: chosen.map(({ node, p, recipe, inputs }) => {
       const name = models.find((m) => m.id === recipe.model)?.name
       const written = pathFreeRecipe(recipe, p)
       return {
@@ -138,10 +169,10 @@ export function recipeFile(
         position: { x: node.position.x - middle.x, y: node.position.y - middle.y },
         model: { id: written.model, ...(name ? { name } : {}) },
         recipe: written,
-        edits: p.steps.map((step) => exportedStep(step, fields, p)),
-        inputs: inputEdges(doc, id).map(({ edge, role }) => {
-          const from = index.get(edge.from.node)
-          return { role, name: readImage(doc.nodes[edge.from.node])?.name ?? '', ...(from === undefined ? {} : { from }) }
+        edits: stepsOf(p).map((step) => exportedStep(step, fields, p)),
+        inputs: inputs.map(({ role, node: source }) => {
+          const from = index.get(source)
+          return { role, name: readImage(doc.nodes[source])?.name ?? '', ...(from === undefined ? {} : { from }) }
         }),
       }
     }),

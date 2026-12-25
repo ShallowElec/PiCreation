@@ -2,7 +2,16 @@
  * What the canvas shows of its wires as elements: the input ports down a card's left side, the popover of an empty
  * port, and the label in the middle of the wire hovered or selected. The wires themselves are drawn by `Wires`.
  */
-import { modelBlocker, PROMPT, socketsFor, type Socket } from '@picreation/kernel/shared/image'
+import {
+  inputIssue,
+  inputSlot,
+  modelBlocker,
+  modelInputs,
+  PROMPT,
+  socketsFor,
+  type Role,
+  type Socket,
+} from '@picreation/kernel/shared/image'
 import type { MediaKind } from '@picreation/plugin-api'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
@@ -14,15 +23,21 @@ import { EdgeChip } from './EdgeChip'
 import type { DropZones } from './ImageNode'
 import type { CardTiers } from './lod'
 import type { View } from './view'
-import { inputPort, portName, readInputs, type Wires } from './wires'
+import { inputPort, portName, portNote, readInputs, type Wires } from './wires'
 
-/** What a port is called, that a reference takes several, and that a text there gives the description. */
-function PortTitle({ role }: { role: Socket }) {
+/** What a picture does with what comes in at `role`, avoiding redraw phrasing when `init` is an instruction-edit 原图. */
+function roleNote(role: Socket, name?: string): string {
+  if (role === 'init' && name === '原图') return '按指令编辑这张图'
+  return portNote[role]
+}
+
+/** What a port is called, what the picture does with what comes in there, and its cap when the model declares one. */
+function PortTitle({ role, name, max }: { role: Socket; name?: string | undefined; max?: number | undefined }) {
   return (
     <>
-      {portName[role]}
-      {role === 'reference' && <small>可接多张</small>}
-      {role === PROMPT && <small>作为提示词</small>}
+      {name ?? portName[role]}
+      <small>{roleNote(role, name)}</small>
+      {max !== undefined && max > 1 && <small>最多 {max} 张</small>}
     </>
   )
 }
@@ -47,9 +62,9 @@ function placeTag(port: HTMLElement) {
 }
 
 /**
- * The input ports of a card making `output` with `model`, down the left side of its media, `h` world px tall. `wired`
- * has the lines into it (`inputsByNode`); `takes`, while a wire is drawn, the ports it may land on, which light up; `drop`
- * is the port a wire or file being dropped on the card snaps to. A port the model cannot take shows hollow, with why.
+ * The real connected anchors down a card's left side and, while a wire or file is dragged, the named drop zones the
+ * card's model actually takes. At rest no empty circles hang off the card: optional and required entries live in the
+ * card's own input row (CardInputs). Connected anchors that conflict with the current model stay visible as warnings.
  */
 export function InputPorts({
   store,
@@ -68,17 +83,21 @@ export function InputPorts({
   takes: string | null
   drop: DropZones | null
 }) {
-  const ports = socketsFor(output)
-  // One string, which a change to the backend that leaves the model's answers alone leaves equal, so the card is not drawn again.
-  // Every model takes a description.
-  const refused = useStore(store, (s) =>
-    ports.map((r) => (r === PROMPT ? '' : (modelBlocker(s.backend, model, [r]) ?? ''))).join('\n'),
-  ).split('\n')
+  const backend = useStore(store, (s) => s.backend)
   const inputs = readInputs(wired)
-  const lit = takes?.split(' ') ?? []
-  // A tag shows on hover, which placeTag follows as the pointer comes on, and while a wire or file snaps to its port,
-  // which comes with no pointer over it, as the canvas holds the pointer through the drag; its new class list drops the
-  // side a hover chose, too. So the port snapped to is placed each time the ports are drawn.
+  const knownModel = backend.models.some((m) => m.id === model)
+  const spec = modelInputs(backend, model, output)
+  const lit = takes ? takes.split(' ').filter(Boolean) : []
+  const ordered: Socket[] = [...socketsFor(output), ...[...inputs.keys()].filter((role) => !socketsFor(output).includes(role))]
+  const allRoles: Socket[] = [...inputs.entries()].flatMap(([role, edges]) => edges.map(() => role))
+  const totalImages = allRoles.filter((role) => role !== PROMPT).length
+  const slotCounts = new Map<Role, number>()
+  for (const [role, edges] of inputs) {
+    if (role === PROMPT) continue
+    const slot = inputSlot(backend, model, spec, role)
+    if (slot) slotCounts.set(slot.role, (slotCounts.get(slot.role) ?? 0) + edges.length)
+  }
+  const overallIssue = knownModel ? inputIssue(backend, model, output, allRoles) : null
   const target = useRef<HTMLElement | null>(null)
   const aim = useCallback((port: HTMLElement | null) => {
     target.current = port
@@ -86,53 +105,147 @@ export function InputPorts({
   useLayoutEffect(() => {
     if (target.current) placeTag(target.current)
   })
-  return ports.map((role, i) => {
+
+  const connected = ordered.flatMap((role) => {
     const edges = inputs.get(role) ?? []
-    const why = (drop?.zone === role && drop.blockers[role]) || refused[i]
+    if (!edges.length) return []
+    const entry = role === PROMPT ? undefined : inputSlot(backend, model, spec, role)
+    const name = entry?.name ?? portName[role]
+    const slotCount = entry ? (slotCounts.get(entry.role) ?? edges.length) : edges.length
+    const invalid =
+      knownModel &&
+      (role === PROMPT
+        ? !spec.prompt
+        : !entry || (entry.max !== undefined && slotCount > entry.max) || (spec.maxImages !== undefined && totalImages > spec.maxImages))
+    const why =
+      (drop?.zone === role && drop.blockers[role]) ||
+      (invalid
+        ? role === PROMPT
+          ? '当前工作流不接收提示词'
+          : !entry
+            ? (modelBlocker(backend, model, [role]) ?? `当前模型不支持${portName[role]}`)
+            : entry.max !== undefined && slotCount > entry.max
+              ? `最多添加 ${entry.max} 张${entry.name}`
+              : (overallIssue ?? `最多添加 ${spec.maxImages} 张图片`)
+        : '')
+    const canAddMore =
+      knownModel &&
+      role !== PROMPT &&
+      !invalid &&
+      entry !== undefined &&
+      (entry.max === undefined ? entry.role === 'reference' : slotCount < entry.max) &&
+      (spec.maxImages === undefined || totalImages < spec.maxImages)
     const centre = inputPort({ x: 0, y: 0, w: 0, h }, role)
     const className =
-      `port2d${edges.length ? ' connected' : refused[i] ? ' refused' : ''}` +
-      `${lit.includes(role) || (drop && !drop.blockers[role]) ? ' lit' : ''}${drop?.zone === role ? ' target' : ''}`
+      `port2d connected${invalid ? ' invalid' : ''}` +
+      `${lit.includes(role) || (drop && !drop.blockers[role]) ? ' lit' : ''}${drop?.zone === role && !drop.choose ? ' target' : ''}`
     const style = { left: centre.x - 12, top: centre.y - 12, '--hue': roleHue[role] } as CSSProperties
-    const tag = (
-      <span className="port2d-tag">
-        <PortTitle role={role} />
-        {why && <small className="why">{why}</small>}
-      </span>
-    )
-    if (edges.length)
-      return (
-        // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas. A
-        // 参考 port takes more than one, so a click on it opens its popover, as an empty port's does.
-        <span
-          key={role}
-          ref={drop?.zone === role ? aim : undefined}
-          className={className}
-          style={style}
-          data-edge-end={edges.at(-1)}
-          data-port-in={role === 'reference' ? role : undefined}
-          onPointerEnter={(e) => placeTag(e.currentTarget)}
-        >
-          {portName[role][0]}
-          {edges.length > 1 && <sup>{edges.length}</sup>}
-          {tag}
-        </span>
-      )
-    return (
-      <button
+    return [
+      <span
         key={role}
+        ref={drop?.zone === role ? aim : undefined}
         className={className}
         style={style}
-        data-port-in={role}
-        ref={drop?.zone === role ? aim : undefined}
-        aria-label={`${portName[role]}：未连接`}
+        data-edge-end={edges.at(-1)}
+        data-port-in={canAddMore ? entry.role : undefined}
+        aria-label={invalid ? `${name}：${why}` : `${name}：已连接 ${edges.length}`}
         onPointerEnter={(e) => placeTag(e.currentTarget)}
       >
-        {portName[role][0]}
-        {tag}
-      </button>
-    )
+        {name[0]}
+        {edges.length > 1 && <sup>{edges.length}</sup>}
+        <span className="port2d-tag">
+          <PortTitle role={role} name={name} max={entry?.max} />
+          {why && <small className="why">{why}</small>}
+        </span>
+      </span>,
+    ]
   })
+
+  if (takes === null && drop === null) return connected
+
+  const draggingPrompt = (takes !== null && lit.length > 0 && lit.every((r) => r === PROMPT)) || (drop?.zone === PROMPT && lit.length === 0)
+  const zones: { role: Socket; name: string; hint: string; blocked: string | null }[] = []
+  let refusedReason: string | null = null
+
+  if (draggingPrompt) {
+    if (spec.prompt && (takes === null || lit.includes(PROMPT))) {
+      const hasPrompt = (inputs.get(PROMPT)?.length ?? 0) > 0
+      zones.push({
+        role: PROMPT,
+        name: hasPrompt ? '替换提示词片段' : '加入提示词',
+        hint: '',
+        blocked: drop?.blockers[PROMPT] ?? null,
+      })
+    } else if (drop !== null) {
+      refusedReason = drop.blockers[PROMPT] ?? '当前工作流不接收提示词'
+    }
+  } else {
+    const candidates = spec.images.filter((img) => (takes !== null ? lit.includes(img.role) : !drop?.blockers[img.role]))
+    for (const img of candidates) {
+      const count = slotCounts.get(img.role) ?? 0
+      const replaces = img.max === 1 && count >= 1
+      const hint = replaces ? '将替换现有连接' : img.max !== undefined ? `${count}/${img.max}` : count > 0 ? `已有 ${count} 张` : ''
+      zones.push({
+        role: img.role,
+        name: replaces ? `替换${img.name}` : `作为${img.name}`,
+        hint,
+        blocked: drop?.blockers[img.role] ?? null,
+      })
+    }
+    if (!zones.length && drop !== null) {
+      refusedReason = drop.blockers[drop.zone] ?? '当前模型不支持图片输入'
+    }
+  }
+
+  const renderZone = (z: { role: Socket; name: string; hint: string; blocked: string | null }) => (
+    <div
+      key={z.role}
+      className={`drop-zone${drop?.zone === z.role && !drop.choose ? ' target' : ''}${z.blocked ? ' refused' : ''}`}
+      style={{ '--hue': roleHue[z.role] } as CSSProperties}
+      data-port-in={z.role}
+    >
+      <span className="role-dot" />
+      <span className="drop-zone-name">{z.name}</span>
+      {z.hint && <small>{z.hint}</small>}
+      {z.blocked && <small className="why">{z.blocked}</small>}
+    </div>
+  )
+
+  return (
+    <>
+      {connected}
+      {drop !== null ? (
+        <div className={`card2d-drop-zones${zones.length > 1 ? ' multi' : ''}`} style={{ height: h }}>
+          {zones.length === 1 ? (
+            renderZone(zones[0]!)
+          ) : zones.length > 1 ? (
+            <>
+              <div className="drop-zone-row">{renderZone(zones[0]!)}</div>
+              <div className="drop-zone-ask">松手选择用途</div>
+              <div className="drop-zone-row">{zones.slice(1).map(renderZone)}</div>
+            </>
+          ) : (
+            refusedReason && (
+              <div className="drop-zone-refused" role="status">
+                {refusedReason}
+              </div>
+            )
+          )}
+        </div>
+      ) : (
+        zones.length > 0 && (
+          <div className="card2d-drop-pills" style={{ top: h / 2 }}>
+            {zones.map((z) => (
+              <span key={z.role} className="drop-pill lit" style={{ '--hue': roleHue[z.role] } as CSSProperties} data-port-in={z.role}>
+                <span className="role-dot" />
+                <span>{z.name}</span>
+              </span>
+            ))}
+          </div>
+        )
+      )}
+    </>
+  )
 }
 
 /** Screen px between a port's centre and the near edge of its popover. */
@@ -158,6 +271,8 @@ export function PortPopover({
   view,
   rect,
   role,
+  name,
+  max,
   connected,
   blocker,
   pickWhy,
@@ -168,6 +283,8 @@ export function PortPopover({
   view: View
   rect: Rect
   role: Socket
+  name?: string | undefined
+  max?: number | undefined
   connected: number
   blocker: string | null
   pickWhy: string | null
@@ -201,12 +318,12 @@ export function PortPopover({
         ref={cardRef}
         className="port-pop-card"
         role="dialog"
-        aria-label={portName[role]}
+        aria-label={name ?? portName[role]}
         style={{ '--hue': roleHue[role] } as CSSProperties}
       >
         <div className="port-pop-title">
           <span className="role-dot" />
-          <PortTitle role={role} />
+          <PortTitle role={role} name={name} max={max} />
         </div>
         {blocker ? (
           <>
@@ -236,7 +353,7 @@ export function PortPopover({
               {add && (
                 <button className="port-pop-action" onClick={add}>
                   <Plus />
-                  {role === PROMPT ? '新建文本' : '添加'}
+                  {role === PROMPT ? '新建提示词片段' : '添加'}
                 </button>
               )}
               {/* Greyed rather than gone, so it says why there is nothing to pick; aria-disabled keeps its tip in reach. */}
@@ -261,12 +378,12 @@ export function PortPopover({
  * What the canvas is doing while a port picks what feeds it, along its top: a crosshair alone says nothing, and a finger
  * has neither the pointer's crosshair nor Escape to end it.
  */
-export function PickBanner({ role, cancel }: { role: Socket; cancel(): void }) {
+export function PickBanner({ role, name, cancel }: { role: Socket; name?: string | undefined; cancel(): void }) {
   return (
     <div className="pick-banner" role="status" style={{ '--hue': roleHue[role] } as CSSProperties}>
       <Crosshair />
       <span>
-        点选{role === PROMPT ? '一段文本' : '一张图'}连到「{portName[role]}」
+        点选{role === PROMPT ? '一个提示词片段' : '一张图'}连到「{name ?? portName[role]}」
       </span>
       <button className="pick-banner-cancel" onClick={cancel}>
         取消

@@ -1,4 +1,11 @@
-import { expect, expectTypeOf, it } from 'vitest'
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer, type AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, expectTypeOf, it, onTestFinished } from 'vitest'
 import type { KernelReport, ShellMessage } from './cli'
 
 /** What survives the shell's IPC channel, which is JSON: no Buffer, Map, Date or other class instance. */
@@ -7,10 +14,16 @@ type Json = string | number | boolean | null | Json[] | { [key: string]: Json | 
 // Keyed by type, so that a new kind of message cannot be added without an example here.
 const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }> } = {
   ready: { type: 'ready', port: 47620 },
-  failed: { type: 'failed', message: '端口被占用' },
+  failed: {
+    type: 'failed',
+    message: '「studio-mac」可能正在使用这个数据文件夹',
+    detail: "EACCES: permission denied, open '/srv/p/.lock'",
+    held: { pid: 104, sure: false, host: 'studio-mac' },
+    remedy: '删除 /srv/p/.lock',
+  },
   proxy: { type: 'proxy', proxy: 'http://127.0.0.1:7890' },
   keychain: { type: 'keychain', id: 3, op: 'decrypt', data: Buffer.from('sealed').toString('base64') },
-  busy: { type: 'busy', runs: 2, turns: 1 },
+  busy: { type: 'busy', runs: 2, turns: 1, films: 0, exports: ['/srv/p'], unsaved: true },
   shares: { type: 'shares', ids: ['k3J9xQ2bLm0p'] },
   ask: { type: 'ask', id: 5, ask: { op: 'patch', account: '0123456789abcdef', patch: { lastProject: '/srv/p' } } },
   answer: { type: 'answer', id: 6, error: { code: 'refused', message: '这个项目正在打开：稍后再试' } },
@@ -46,3 +59,39 @@ it('every message between the shell and the kernel is plain JSON', () => {
 it.each([...Object.values(REPORTS), ...Object.values(ANSWERS).flat()])('a $type message arrives over JSON as it was sent', (message) => {
   expect(JSON.parse(JSON.stringify(message))).toEqual(message)
 })
+
+it.each([
+  ['its data folder is inside a file', 0, 'notes.txt', '需要文件夹，不是文件', /^ENOTDIR: .*notes\.txt/],
+  ['its port is taken', 1, 'data', '端口已被其他程序占用', /^listen EADDRINUSE/],
+])(
+  'tells the shell why it cannot start as %s, in words with what the system said beside them',
+  { timeout: 30_000 },
+  async (_, ...given) => {
+    const [taken, data, message, detail] = given
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-start-'))
+    const other = createServer().listen(0, '127.0.0.1')
+    await once(other, 'listening')
+    await writeFile(join(dir, 'notes.txt'), '')
+    const args = ['--port', String(taken && (other.address() as AddressInfo).port), '--data', join(dir, data, 'kernel')]
+    const kernel = fork(
+      fileURLToPath(new URL('../test/cli.mjs', import.meta.url)),
+      [...args, '--projects', join(dir, 'projects'), '--plugin-catalog', '/nowhere/catalog.json'],
+      { silent: true, env: { ...process.env, PICREATION_TOKEN: 'token' } },
+    )
+    const exited = once(kernel, 'exit')
+    onTestFinished(async () => {
+      kernel.kill('SIGKILL')
+      await exited
+      other.close()
+      await rm(dir, { recursive: true, force: true })
+    })
+    const reports: KernelReport[] = []
+    kernel.on('message', (report: KernelReport) => reports.push(report))
+    // Not before all it said was read, which its exit can come ahead of.
+    await once(kernel, 'disconnect')
+    expect((await exited)[0]).toBe(1)
+    expect(reports.filter((r) => r.type === 'failed' || r.type === 'ready')).toEqual([
+      { type: 'failed', message, detail: expect.stringMatching(detail) },
+    ])
+  },
+)

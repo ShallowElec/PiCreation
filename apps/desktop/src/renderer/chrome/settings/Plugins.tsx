@@ -4,21 +4,35 @@
  * sections it declares, what it brings, the programs it runs, and its version.
  */
 import { useEffect, useState } from 'react'
-import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, PluginProcess, Plugins } from '@picreation/kernel/shared/api'
+import {
+  STRUCK_REASON,
+  type BackendSummary,
+  type CatalogPlugin,
+  type Contribution,
+  type EnvInfo,
+  type PluginCatalogInfo,
+  type PluginInfo,
+  type PluginProcess,
+  type Plugins,
+} from '@picreation/kernel/shared/api'
+import { engineState, ownMachine, platformState } from '@picreation/kernel/shared/standing'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
 import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, Trash } from '../../icons'
 import { dateTime } from '../../labels'
-import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
+import { jump, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
 import { useBackTo, useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
+import { Said } from '../../said'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { SearchField, Switch, Tabs } from '../../ui/inputs'
 import { Chip, CountBadge, Stat, Status, type Tone } from '../../ui/labels'
+import { ENGINE_LOOK, PLATFORM_LOOK } from './Engine'
 import { CredentialRow, PluginSettingRow, useFieldMarks } from './pluginFields'
 import { bytes, Foot, Group, Row } from './primitives'
 import type { SectionDef } from './sections'
@@ -86,22 +100,20 @@ function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): strin
  * kernel gives no reason for a plugin struck off after its crashes, so the row says it and how to try again.
  */
 const whyText = (p: PluginInfo): string | undefined =>
-  p.repair
-    ? p.repair.errors.at(-1)
-    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。停用后再启用即可重试。' : undefined))
+  p.repair ? p.repair.errors.at(-1) : (p.reason ?? (p.state === 'struck' ? STRUCK_REASON : undefined))
 
 /**
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
  * offers, and when asked to retry; why it could not be read, while it could not.
  */
-function useCatalog(plugins: Plugins): { catalog: PluginCatalogInfo | null; failed: string | null; retry(): void } {
-  const [read, setRead] = useState<{ catalog: PluginCatalogInfo | null; failed: string | null }>({ catalog: null, failed: null })
+function useCatalog(plugins: Plugins): { catalog: PluginCatalogInfo | null; failed: Worded | null; retry(): void } {
+  const [read, setRead] = useState<{ catalog: PluginCatalogInfo | null; failed: Worded | null }>({ catalog: null, failed: null })
   const [asked, setAsked] = useState(0)
   useEffect(() => {
     let current = true
     api.pluginCatalog().then(
       (catalog) => current && setRead({ catalog, failed: null }),
-      (error: unknown) => current && setRead((r) => ({ ...r, failed: act.reason(error) })),
+      (error: unknown) => current && setRead((r) => ({ ...r, failed: act.wordsOf(error) })),
     )
     return () => {
       current = false
@@ -151,7 +163,49 @@ function UpdateRow({ store, plugin: p, update }: { store: Store; plugin: PluginI
   )
 }
 
-const enable = (p: PluginInfo, on: boolean) => void api.enablePlugin(p.id, on).catch(act.failed)
+/**
+ * Where a plugin that runs as it should stands in the words of what it gives the person: the engine or platform it
+ * provides on this machine and where that stands, as 引擎与平台 says it, such as 提供 MOSS 本地引擎（未安装）. That its
+ * process runs says nothing of that. None for a plugin that provides no one engine or platform here.
+ */
+function provided(p: PluginInfo, backends: readonly BackendSummary[], envs: readonly EnvInfo[]): { tone: Tone; text: string } | null {
+  if (p.repair || (p.state !== 'active' && p.state !== 'idle')) return null
+  const [b, ...more] = backends.filter((x) => x.plugin === p.id && ownMachine(x))
+  if (!b || more.length) return null
+  const look = b.cloud
+    ? PLATFORM_LOOK[platformState(b)]
+    : ENGINE_LOOK[
+        engineState(
+          b,
+          envs.filter((e) => e.plugin === p.id),
+        )
+      ]
+  const name = b.ownName ?? b.name
+  return { tone: look.tone, text: `提供${/^[A-Za-z0-9]/.test(name) ? ' ' : ''}${name}（${look.label}）` }
+}
+
+/** Where plugin `p` stands, as its pill says it: what it provides and how that stands, else its own state. */
+function StatePill({ p, backends, envs }: { p: PluginInfo; backends: readonly BackendSummary[]; envs: readonly EnvInfo[] }) {
+  const gives = provided(p, backends, envs)
+  if (gives) return <Status tone={gives.tone}>{gives.text}</Status>
+  return <Status tone={p.repair ? 'danger' : STATE_TONE[p.state]}>{stateText(p)}</Status>
+}
+
+/**
+ * Nothing holds a plugin back from what the app can do, so the person reads it once, before turning one on: one installed
+ * and off, or one the catalog or the installs from a file would bring, which is on at once.
+ */
+function RiskNotice({ store }: { store: Store }) {
+  return (
+    <Group>
+      <Row label="第三方插件拥有和应用相同的权限，只安装信任的插件。">
+        <IconButton label="知道了" onClick={() => act.savePreferences(store, { pluginsNoticed: true })}>
+          <Close />
+        </IconButton>
+      </Row>
+    </Group>
+  )
+}
 
 /**
  * The 插件 place, at `where`: a plugin's page when it names a plugin or a section one declares, or the tabs, 已安装 and 插件目录, each with its count. `sections` are the place's, as the page's token may see them.
@@ -160,6 +214,8 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   const info = useStore(store, (s) => s.plugins)
   const read = useCatalog(info)
   const { updates, installable } = catalogRows(read.catalog ?? { plugins: [] })
+  const needsRiskNotice = useStore(store, () => act.needsPluginRiskNotice(store))
+  const unread = needsRiskNotice && (info.allowsUnlisted || info.plugins.some((p) => !p.builtIn) || installable.some((e) => !e.blocked))
   if (!sections.some((s) => s.id === 'plugins')) return null
   const at = sections.find((s) => s.id === where.section)
   const wanted = info.plugins.find((p) => p.id === (where.plugin ?? at?.plugin))
@@ -174,7 +230,8 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
           <Tabs
             label="插件"
             value={tab}
-            onChange={(section) => store.set({ place: placeAt(section) })}
+            // The other tab is still this place, so it keeps the way back to where a link came from, as a section does.
+            onChange={(section) => store.set({ place: { ...placeAt(section), ...(where.from && { from: where.from }) } })}
             tabs={[
               {
                 value: 'plugins',
@@ -185,6 +242,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
               { value: 'catalog', label: '插件目录', ...(read.catalog && { count: installable.length }) },
             ]}
           />
+          {unread && <RiskNotice store={store} />}
           {/* The tabs stay put while the one chosen comes in from below or above, by its place beside the other. */}
           <Slide view={tab} spot={(t) => ({ depth: 0, order: t === 'catalog' ? 1 : 0 })}>
             {(t) => (
@@ -227,33 +285,26 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
 const useBackToList = (onBack: () => void) => useBackTo('plugin-page', useStepIn(onBack))
 
 /**
- * 已安装: once a plugin not built in is on, the notice that it has the app's rights, until the person has read it; then
- * each plugin on this machine, a row each that opens its page, with its state and its switch; the
- * folders that look like plugins but cannot be read; and, for a kernel that allows it, installing from a folder or an
- * archive.
+ * 已安装: each plugin on this machine, a row each that opens its page, with its state and its switch; the folders that
+ * look like plugins but cannot be read; and, for a kernel that allows it, installing from a folder or an archive.
  */
 function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; updates: Map<string, CatalogPlugin> }) {
   const { plugins, problems, allowsUnlisted } = info
   const [query, setQuery] = useState('')
   const listed = plugins.filter((p) => matches(query, p.name, p.description, p.id))
-  const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
+  const backends = useStore(store, (s) => s.backend.backends)
+  const envs = useStore(store, (s) => s.envs)
   // A server's worker installs no plugin from a path of its own, only an archive sent from here.
   const onServer = useStore(store, (s) => s.serverState !== undefined)
-  const open = (where: Where) => store.set({ place: where })
+  // A plugin's page goes back to its `from`, else to the list: a list a link opened is that `from`, which keeps its 返回.
+  const open = (where: Where) => {
+    const list = store.state.place
+    store.set({ place: list.from ? { ...where, from: list } : where })
+  }
   const install = (kind: 'folder' | 'archive') =>
     void act.installPlugin(kind, onServer).then((name) => name && toast(`已安装「${name}」`), act.failed)
   return (
     <>
-      {/* Nothing holds a plugin back from what the app can do, so the person reads it once, as one is first turned on. */}
-      {!noticed && plugins.some((p) => !p.builtIn && p.enabled) && (
-        <Group>
-          <Row label="第三方插件拥有和应用相同的权限，只安装信任的插件。">
-            <IconButton label="知道了" onClick={() => act.savePreferences(store, { pluginsNoticed: true })}>
-              <Close />
-            </IconButton>
-          </Row>
-        </Group>
-      )}
       <SearchField label="搜索插件" placeholder="名称、说明、标识" value={query} onChange={setQuery} />
       <Group>
         <ul className="library">
@@ -273,9 +324,9 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
                 <span className="plugin-tags">
                   {update && <Chip tone="info">{`可更新到 v${update.version}`}</Chip>}
                   <PluginActions store={store} plugin={p} />
-                  <Status tone={p.repair ? 'danger' : STATE_TONE[p.state]}>{stateText(p)}</Status>
+                  <StatePill p={p} backends={backends} envs={envs} />
                 </span>
-                <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => enable(p, on)} />
+                <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => act.enablePlugin(store, p, on)} />
               </li>
             )
           })}
@@ -290,6 +341,7 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
                 <div className="library-text">
                   <span className="path">{p.dir}</span>
                   <small>{p.reason}</small>
+                  {p.detail && <Said text={p.detail} />}
                 </div>
               </li>
             ))}
@@ -326,7 +378,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
     return (
       <Group>
         {failed ? (
-          <Row label="无法读取插件目录" note={failed}>
+          <Row label="无法读取插件目录" note={failed.message} detail={failed.detail && <Said text={failed.detail} />}>
             {again}
           </Row>
         ) : (
@@ -360,7 +412,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
                   <small className="bad">已封禁：{e.blocked}</small>
                 ) : (
                   <span className="library-facts">
-                    <Stat label="标识" mono>
+                    <Stat label="标识" code>
                       {e.id}
                     </Stat>
                     {e.license && <Stat label="许可证">{e.license}</Stat>}
@@ -404,7 +456,7 @@ const BRINGS: [Kind, string, string?][] = [
   ['importers', '导入格式'],
   ['exporters', '导出格式'],
   ['toolFolders', '模型文件夹'],
-  ['nodeTypes', '画布节点'],
+  ['nodeTypes', '卡片类型'],
   ['commands', '命令'],
 ]
 
@@ -449,6 +501,7 @@ function PluginPage({
 }) {
   const entries = useStore(store, (s) => s.contributions.entries)
   const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const mark = useFieldMarks(store, p.id)
   const kinds = brought(entries, backend, p.id)
   // A field a section drawn here shows is not shown again under 设置; a turned-off plugin's sections are not drawn.
@@ -467,12 +520,13 @@ function PluginPage({
         <div className="plugin-page-title">
           <h2>{p.name}</h2>
           <span className="plugin-tags">
-            <Status tone={p.repair ? 'danger' : STATE_TONE[p.state]}>{stateText(p)}</Status>
+            <StatePill p={p} backends={backend.backends} envs={envs} />
             {p.builtIn && <Chip tone="accent">内置</Chip>}
             {p.license && <Chip>{p.license}</Chip>}
           </span>
           {p.description && <p className="plugin-about">{p.description}</p>}
           {why && <small className={troubled(p) ? 'bad' : ''}>{why}</small>}
+          {p.detail && <Said text={p.detail} />}
           <PluginActions store={store} plugin={p} />
           {/* Named beside their icons: a tip over a bare icon would cover the description above it. */}
           {(p.homepage || p.repository) && (
@@ -494,7 +548,7 @@ function PluginPage({
         </div>
         <span className="plugin-switch">
           启用
-          <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => enable(p, on)} />
+          <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => act.enablePlugin(store, p, on)} />
         </span>
       </header>
       {sections.map((s) => s.Component && <s.Component key={s.id} store={store} />)}
@@ -508,7 +562,7 @@ function PluginPage({
           ))}
           {elsewhere && (
             <Row label={card.cloud ? '密钥' : '连接'} note={`在「${PLACE_NAMES.engines}」中填写。`}>
-              <IconButton label={`打开${PLACE_NAMES.engines}`} onClick={() => store.set({ place: placeAt('engine', p.id) })}>
+              <IconButton label={`打开${PLACE_NAMES.engines}`} onClick={() => jump(store, placeAt('engine', p.id))}>
                 <Engine />
               </IconButton>
             </Row>
@@ -532,7 +586,7 @@ function PluginPage({
               }
             >
               {k.listed ? (
-                <button className="link plugin-count" onClick={() => store.set({ place: placeAt(k.listed ?? '') })}>
+                <button className="link plugin-count" onClick={() => jump(store, placeAt(k.listed ?? ''))}>
                   查看
                   <CountBadge count={k.count} />
                 </button>

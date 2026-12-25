@@ -10,7 +10,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendModel, Session } from '../api'
+import type { BackendModel, RunFailureCode, Session } from '../api'
 import { mediaKinds } from '../image'
 import type { DownloadStage } from '../models'
 import type { EngineState } from '../standing'
@@ -55,6 +55,8 @@ export interface IdleState {
  */
 export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu' | 'plugins'> & {
   idle: IdleState
+  /** As `ServerView.unanswered`. */
+  unanswered?: WorkerLine | undefined
 }
 
 /** The worker's channels a server owner's pages hear from it rather than from their project's kernel (`serverAdmin.ts`). */
@@ -89,11 +91,19 @@ export interface ServerDownload {
   }
 }
 
+/** The lines a worker's jobs wait in, one job running in each: for the GPU, and for the processor alone. */
+export type WorkerLine = 'gpu' | 'processor'
+
 /** What the people using a server see of its worker: its GPUs, its queue, its disk and its downloads. */
 export interface ServerView {
   gpus: string[]
   /** A job runs now. */
   busy: boolean
+  /**
+   * The line held by a cancelled job whose engine has not stopped (`jobsRestartEngine`), the GPU's when both are; none
+   * from an older worker, which does not say.
+   */
+  unanswered?: WorkerLine
   /** How many jobs wait their turn, everyone's. */
   queued: number
   /** Where the caller's accounts' jobs wait in line, 1 for the next to start: none in what the worker tells every client. */
@@ -126,6 +136,13 @@ export interface PersonPlugin {
   version: string
   settings: Record<string, unknown>
   catalogs: { backend: string; catalog: BackendCatalog }[]
+}
+
+/** The FFmpeg on the worker's machine (`filmTools`): its program, its version, and the encoders it was built with. */
+export interface FilmTools {
+  path: string
+  version?: string
+  encoders?: string[]
 }
 
 /** What a kernel client starts from (`serverState`), as the admin does from `workerState`, which it may not call. */
@@ -291,8 +308,8 @@ export type JobEvent = { seq: number; at: number } &
     /** A newer preview is at `GET /jobs/<job>/preview` while the job runs. */
     | { type: 'preview' }
     /** `gpuSeconds` is how long the job held the GPU, not how long it waited for it. */
-    | { type: 'done'; outputs: JobOutput[]; seed?: number; cost?: Cost; gpuSeconds: number }
-    | { type: 'failed'; reason: string; gpuSeconds: number }
+    | { type: 'done'; outputs: JobOutput[]; seed?: number; cost?: Cost; note?: string; gpuSeconds: number }
+    | { type: 'failed'; reason: string; code?: RunFailureCode; detail?: string; gpuSeconds: number }
     | { type: 'cancelled'; gpuSeconds: number }
     /** It was running when the worker stopped. */
     | { type: 'interrupted'; reason: string }
@@ -320,8 +337,10 @@ export interface QueuedJob {
   kind: JobRequest['kind']
   model: string
   state: 'queued' | 'running'
-  /** While queued: its place in line as the queue would take the jobs now, 1 for the next to start. */
+  /** While queued: its place among the jobs that wait for the GPU, or for the processor, as they would start now, from 1. */
   position?: number
+  /** While running: cancelled, and its engine has not stopped (`jobsRestartEngine`). */
+  unanswered?: true
 }
 
 /** What `jobsList` answers: the caller's own jobs, and for the admin every account's queue too and whether it is paused. */
@@ -419,6 +438,13 @@ export const workerCalls = {
    * mirrors, tool folders). Local engines run only on the worker.
    */
   personPlugins: call('view').returns<PersonPlugin[]>(),
+  /**
+   * The worker's FFmpeg, downloaded first when it has none, which a kernel on its server works its project's film with
+   * itself: both run on one machine, where the clips are. Null while it still downloads after a minute, as a request
+   * waits no longer than its client does: it is asked for again. With false nothing is downloaded, and null is that it has
+   * none. The path is the kernel's alone, and no page's.
+   */
+  filmTools: call('run', z.boolean().optional()).returns<FilmTools | null>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
   /**
@@ -441,6 +467,11 @@ export const workerCalls = {
    * jobs queued or running, as a client that replaces the worker needs to know that none runs or waits.
    */
   jobsList: call('run').returns<JobList>(),
+  /**
+   * Restarts the engines that did not answer that a job of theirs was cancelled (`ServerView.unanswered`), which ends
+   * whatever else runs on them, everyone's.
+   */
+  jobsRestartEngine: call('admin').returns(),
   /** Starts no new job until `queueResume`; those running go on. */
   queuePause: call('admin').returns(),
   /**
@@ -484,7 +515,8 @@ export const workerCalls = {
    * Whether backend `backend` would run `request`, as its `check` says; for a kernel client, not on a model people
    * brought that the admin has not approved.
    */
-  backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
+  /** `starting`: the backend may run it in a moment, as `reason` says. */
+  backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult & { starting?: true }>(),
   /**
    * Backend `backend`'s own form of `request`; null when it has none. A kernel client's on a model people brought that
    * the admin has not approved is refused, as it would show the graph of the file they brought.

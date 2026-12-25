@@ -61,20 +61,14 @@ export const APP_COMMANDS = [
   { id: 'redo', title: '重做', category: '通用', effect: 'edit', when: 'scope.edit' },
   { id: 'escape', title: '退出或取消选择', category: '通用', effect: 'read' },
   { id: 'openDepth', title: '聚焦所选图片', category: '聚焦', effect: 'read' },
-  // One digit per group of the focus view (the page's canvas/focus.ts), where ↑/↓ and ←/→ go through the group's cards
-  // and Enter takes the one chosen.
-  { id: 'layer', title: '跳到第 1–9 组', category: '聚焦', effect: 'read' },
-  { id: 'layerDown', title: '组里的下一张', category: '聚焦', effect: 'read' },
-  { id: 'layerUp', title: '组里的上一张', category: '聚焦', effect: 'read' },
-  { id: 'focusPrevious', title: '上一项', category: '聚焦', effect: 'read' },
-  { id: 'focusNext', title: '下一项', category: '聚焦', effect: 'read' },
-  { id: 'focusUse', title: '设为当前', category: '聚焦', effect: 'edit', when: 'scope.edit' },
-  { id: 'runOpen', title: '生成这张图片', category: '聚焦', effect: 'run', when: 'scope.run' },
+  { id: 'focusCard', title: '选择第 1–9 张卡片', category: '聚焦', effect: 'read' },
+  { id: 'focusUse', title: '设为当前或打开', category: '聚焦', effect: 'edit', when: 'scope.edit' },
   { id: 'previousStep', title: '上一个步骤', category: '编辑', effect: 'read' },
   { id: 'nextStep', title: '下一个步骤', category: '编辑', effect: 'read' },
+  { id: 'putToolAway', title: '完成', category: '编辑', effect: 'read' },
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
-  { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
+  { id: 'compareStep', title: '对比编辑前后', category: '编辑', effect: 'read' },
   { id: 'maskBrush', title: '用画笔涂抹蒙版', category: '编辑', effect: 'read' },
   { id: 'maskLasso', title: '用套索圈出蒙版', category: '编辑', effect: 'read' },
   { id: 'maskObject', title: '选择对象作为蒙版', category: '编辑', effect: 'read' },
@@ -86,12 +80,10 @@ export const APP_COMMANDS = [
   { id: 'reviewLike', title: '喜欢这一张', category: '浏览结果', effect: 'edit', when: 'scope.edit' },
   { id: 'reviewLikedOnly', title: '只看喜欢的', category: '浏览结果', effect: 'read' },
   { id: 'reviewPick', title: '设为当前并返回画布', category: '浏览结果', effect: 'edit', when: 'scope.edit' },
+  { id: 'reviewRemove', title: '删除这张', category: '浏览结果', effect: 'destructive', when: 'scope.edit' },
   { id: 'reviewExport', title: '导出显示的结果', category: '浏览结果', effect: 'read' },
+  // The project page. A person's own key for it is saved under this id.
   { id: 'library', title: '项目列表', category: '项目', effect: 'read', when: 'scope.own' },
-  { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read', when: 'scope.own' },
-  { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read', when: 'scope.own' },
-  { id: 'importProject', title: '导入项目…', effect: 'edit', when: 'scope.own' },
-  { id: 'queue', title: '队列', effect: 'read' },
   { id: 'importRecipes', title: '导入参数…', effect: 'edit', when: 'scope.edit' },
   { id: 'exportLiked', title: '导出喜欢的图片', effect: 'read' },
   // A member's shows the server's models, which its owner manages, and asks for downloads (`Models`).
@@ -104,7 +96,6 @@ export const APP_COMMANDS = [
   { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
   // Only the desktop app's windows offer it, as the servers are the shell's; a server's own page too, to go back.
   { id: 'servers', title: '服务器', effect: 'read' },
-  { id: 'presence', title: '在线', effect: 'read', when: 'presence' },
 ] as const satisfies NonNullable<Contributes['commands']>
 
 export type AppCommand = (typeof APP_COMMANDS)[number]['id']
@@ -113,12 +104,13 @@ export type AppCommand = (typeof APP_COMMANDS)[number]['id']
 const bind = <C extends AppCommand>(command: C, keys: string[], when: string) => ({ command, keys, when })
 
 /**
- * The page's modes: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `depth`,
- * `library` or `review` instead of it. The edit view keeps `canvas` for the camera's keys, so a key that acts on the
- * canvas's pictures says `!edit`: there it would act on the picture being edited, or on others hidden behind it.
+ * The page's modes: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), `depth` with
+ * `edit` while a picture's page shows it in 3D, or `review` instead of them. The page of a picture shown flat keeps
+ * `canvas` for the camera's keys, so a key that acts on the canvas's pictures says `!edit`: there it would act on the
+ * picture whose page it is, or on others hidden behind it.
  */
 export const APP_KEYBINDINGS = [
-  bind('fitAll', ['Shift+1'], 'canvas && !edit'),
+  bind('fitAll', ['Shift+1'], 'canvas'),
   bind('fitSelection', ['Shift+2'], 'canvas && !edit'),
   bind('zoomReset', ['Mod+0'], 'canvas'),
   bind('zoomIn', ['Mod++', 'Mod+='], 'canvas'),
@@ -136,16 +128,18 @@ export const APP_KEYBINDINGS = [
   bind('add', ['A'], 'canvas && !edit'),
   bind('selectTool', ['V'], 'canvas'),
   bind('panTool', ['H'], 'canvas'),
-  bind('inspector', ['I'], 'canvas'),
+  bind('inspector', ['I'], 'canvas || depth'),
   bind('editPicture', ['E'], 'selection || depth'),
-  bind('run', ['Mod+Enter'], 'canvas'),
+  bind('run', ['Mod+Enter'], 'canvas || depth'),
   bind('variant', ['Mod+D'], 'canvas && !edit'),
-  // G for grid, as the review's grid is; the add panel lists only the app's commands that have a key.
-  bind('sweep', ['G'], 'selection && !edit'),
+  // Shift+G for the grid of settings, as G alone is the review's grid; the add panel lists only the app's commands that
+  // have a key.
+  bind('sweep', ['Shift+G'], 'selection && !edit'),
   bind('like', ['L'], 'selection'),
   bind('previousResult', ['ArrowLeft'], 'selection && !edit'),
   bind('nextResult', ['ArrowRight'], 'selection && !edit'),
-  bind('onlyLiked', ['Shift+L'], 'canvas && !edit'),
+  // F, as the review's 只看喜欢的 is; Shift+L is the lasso's alone.
+  bind('onlyLiked', ['F'], 'canvas && !edit'),
   bind('compare', ['C'], 'selection && !edit'),
   bind('review', ['R'], 'selection && !edit'),
   bind('export', ['Mod+E'], 'selection'),
@@ -158,20 +152,17 @@ export const APP_KEYBINDINGS = [
   bind('remove', ['Delete', 'Backspace'], 'canvas && !edit'),
   bind('undo', ['Mod+Z'], 'canvas || depth'),
   bind('redo', ['Shift+Mod+Z', 'Mod+Y'], 'canvas || depth'),
-  bind('escape', ['Escape'], 'canvas || depth || edit || library || selection || review'),
+  bind('escape', ['Escape'], 'canvas || depth || edit || selection || review'),
   bind('openDepth', ['Enter'], 'selection && !edit'),
-  bind('layer', ['1', '2', '3', '4', '5', '6', '7', '8', '9'], 'depth'),
-  bind('layerDown', ['ArrowDown'], 'depth'),
-  bind('layerUp', ['ArrowUp'], 'depth'),
-  bind('focusPrevious', ['ArrowLeft'], 'depth'),
-  bind('focusNext', ['ArrowRight'], 'depth'),
+  bind('focusCard', ['1', '2', '3', '4', '5', '6', '7', '8', '9'], 'depth'),
   bind('focusUse', ['Enter'], 'depth'),
-  bind('runOpen', ['Mod+Enter'], 'depth'),
   // Brackets, as image editors move a layer up and down with them; ⌥←/→ stay with the camera's history.
-  // The arrows go along the timeline, as they go through a picture's results on the canvas. The edit view is never
-  // open with the focus view, which ranks the same and has the arrows too; `!depth` says so.
-  bind('previousStep', ['ArrowLeft'], 'edit && !depth'),
-  bind('nextStep', ['ArrowRight'], 'edit && !depth'),
+  // The arrows go along the states, as they go through a picture's results on the canvas.
+  bind('previousStep', ['ArrowLeft'], 'edit'),
+  bind('nextStep', ['ArrowRight'], 'edit'),
+  // Enter ends a tool that works at once, as an image editor ends a crop. In 3D no tool is in hand, and Enter takes the
+  // older result chosen.
+  bind('putToolAway', ['Enter'], 'edit && !depth'),
   bind('stepEarlier', ['['], 'edit'),
   bind('stepLater', [']'], 'edit'),
   bind('compareStep', ['\\'], 'edit'),
@@ -189,9 +180,11 @@ export const APP_KEYBINDINGS = [
   bind('reviewLike', ['L'], 'review'),
   bind('reviewLikedOnly', ['F'], 'review'),
   bind('reviewPick', ['Enter'], 'review'),
+  bind('reviewRemove', ['Delete', 'Backspace'], 'review'),
   bind('reviewExport', ['Mod+E'], 'review'),
-  bind('library', ['Shift+P'], 'canvas || library'),
-  bind('openIsland', ['Enter'], 'library'),
+  bind('library', ['Shift+P'], 'canvas'),
+  // As in most apps; a place takes the canvas's keys, so Stage.tsx opens 设置 by this chord from the others.
+  bind('settings', ['Mod+,'], 'canvas || depth || review'),
 ] satisfies NonNullable<Contributes['keybindings']>
 
 /** The app's commands that keys run. */
@@ -201,29 +194,24 @@ type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
 
 /**
  * The entries of menu `star.row`, which the page spreads over the tool rail, the top clusters and the ✦'s places (its
- * chrome/homes.ts), at orders ten apart so a plugin's entry can go between two. What only makes sense inside a project
- * leaves while the library shows (`library`). Downloads are a section of 模型库, whose icon counts them.
+ * chrome/homes.ts), at orders ten apart so a plugin's entry can go between two. Downloads are a section of 模型库, whose
+ * icon counts them.
  */
 const STAR_ROW: [AppCommand, string?][] = [
-  ['library'],
-  ['openElsewhere', 'library'],
-  ['importProject', 'library'],
-  ['undo', '!library'],
-  ['redo', '!library'],
-  ['search', '!library'],
-  ['agent', '!library'],
-  ['onlyLiked', '!library'],
-  ['queue', '!library'],
+  ['undo'],
+  ['redo'],
+  ['search'],
+  ['agent'],
+  ['onlyLiked'],
   // Neither belongs to a picture being edited on its own, whose rail holds only what edits it, nor to one in focus.
-  ['importRecipes', '!library && !edit && !depth'],
-  ['exportLiked', '!library && !edit && !depth'],
+  ['importRecipes', '!edit && !depth'],
+  ['exportLiked', '!edit && !depth'],
   ['models'],
   ['engines'],
   ['plugins'],
   ['settings'],
   ['members'],
   ['servers'],
-  ['presence'],
 ]
 
 export const APP_MENUS: Entry[] = STAR_ROW.map(([command, when], i) => ({
@@ -235,6 +223,6 @@ export const APP_MENUS: Entry[] = STAR_ROW.map(([command, when], i) => ({
 
 /**
  * The sections of a picture's details that follow its own settings cards (画面 … 输入), which the page draws itself by
- * their bare ids: 流程 is what the picture would run as, read-only.
+ * their bare ids: 提交内容 is what the picture would run as, read-only.
  */
-export const APP_DETAIL_SECTIONS = [{ id: 'flow', title: '流程' }] as const satisfies NonNullable<Contributes['detailSections']>
+export const APP_DETAIL_SECTIONS = [{ id: 'flow', title: '提交内容' }] as const satisfies NonNullable<Contributes['detailSections']>

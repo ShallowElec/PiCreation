@@ -2,7 +2,7 @@
  * The kit's controls: an on/off switch, a search field, a field for a secret and tabs. A choice of two to four is `Choice` in
  * canvas/controls.tsx, and an icon button is `IconButton` in icons.tsx.
  */
-import type { ComponentProps, KeyboardEvent } from 'react'
+import type { ComponentProps, KeyboardEvent, Ref } from 'react'
 import { Search } from '../icons'
 import { CountBadge } from './labels'
 
@@ -13,11 +13,13 @@ import { CountBadge } from './labels'
 export const Switch = ({
   checked,
   label,
+  tip,
   disabled,
   onChange,
 }: {
   checked: boolean
   label: string
+  tip?: string | undefined
   disabled?: boolean
   onChange(checked: boolean): void
 }) => (
@@ -27,6 +29,8 @@ export const Switch = ({
     role="switch"
     aria-checked={checked}
     aria-label={label}
+    data-tip={tip}
+    aria-description={tip}
     disabled={disabled}
     onClick={() => onChange(!checked)}
   >
@@ -34,21 +38,26 @@ export const Switch = ({
   </button>
 )
 
-/** A field that narrows a list as it is typed in; `label` names it for screen readers, the grey hint says what it matches. */
+/**
+ * A field that narrows a list as it is typed in; `label` names it for screen readers, the grey hint says what it matches.
+ * `ref` is its text field, for a page that hands it the keyboard.
+ */
 export const SearchField = ({
   value,
   label,
   placeholder,
   onChange,
+  ref,
 }: {
   value: string
   label: string
   placeholder?: string
   onChange(value: string): void
+  ref?: Ref<HTMLInputElement>
 }) => (
   <label className="ui-search">
     <Search />
-    <input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+    <input ref={ref} type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
   </label>
 )
 

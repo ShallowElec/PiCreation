@@ -11,6 +11,7 @@ const CHUNK = 8
 const content = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
 const CHUNKS = Math.ceil(content.length / CHUNK)
 const sha256 = createHash('sha256').update(content).digest('hex')
+const PAGE = '\n<!doctype html><title>Sign in</title>'
 const KEY = { 'x-api-key': 'secret' }
 let dir: string
 const servers: Server[] = []
@@ -24,8 +25,9 @@ interface Seen {
 
 /**
  * A server on its own port, so its own origin. `/file` serves the content, `/missing` answers 404, `/refused` 401,
- * `/gone` 410, `/broken` 500, `/unsized` serves it whole but answers HEAD with 405, `/whole` ignores Range, `/busy` asks the first GET to wait 3 s, and `/go?to=<url>`
- * redirects.
+ * `/gone` 410, `/broken` 500, `/unsized` serves it whole but answers HEAD with 405, `/whole` ignores Range,
+ * `/page` answers every request with a page to sign in on, `/called-page` serves the content as text/html, `/busy` asks
+ * the first GET to wait 3 s, and `/go?to=<url>` redirects.
  */
 async function serve() {
   const seen: Seen[] = []
@@ -40,6 +42,9 @@ async function serve() {
     if (url.pathname === '/missing') return response.writeHead(404).end()
     if (url.pathname === '/refused') return response.writeHead(401).end()
     if (url.pathname === '/gone') return response.writeHead(410).end()
+    if (url.pathname === '/page')
+      return response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': PAGE.length }).end(PAGE)
+    if (url.pathname === '/called-page') response.setHeader('content-type', 'text/html')
     if (url.pathname === '/broken') return response.writeHead(500).end()
     if (url.pathname === '/unsized') return request.method === 'HEAD' ? response.writeHead(405).end() : response.end(content)
     if (url.pathname === '/whole' && request.method === 'GET') return response.end(content)
@@ -113,6 +118,18 @@ describe('download', () => {
     expect(mirror.gets('/whole')).toHaveLength(1)
   })
 
+  it('ends the check of a whole file once told to stop, and next time checks it without fetching it again', async () => {
+    const mirror = await serve()
+    const target = join(dir, 'model.safetensors')
+    const file = { sources: sourcesOf([`${mirror.origin}/file`]), target, size: content.length, sha256 }
+    const abort = new AbortController()
+    const stopped = download(file, abort.signal, () => {}, { chunk: CHUNK, verifying: () => abort.abort() })
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError' })
+    await download(file, new AbortController().signal, () => {}, { chunk: CHUNK })
+    expect(await readFile(target)).toEqual(content)
+    expect(mirror.gets('/file')).toHaveLength(CHUNKS)
+  })
+
   it('asks the server for the size when it is not given', async () => {
     const mirror = await serve()
     const target = join(dir, 'uv.tar.gz')
@@ -144,6 +161,38 @@ describe('download', () => {
       ),
     ).rejects.toThrow('校验失败')
     for (const path of [target, `${target}.part`, `${target}.part.json`]) await expect(stat(path)).rejects.toThrow()
+  })
+
+  describe('without a SHA-256 to check', () => {
+    const unchecked = (target: string, urls: string[], size?: number, chunk = CHUNK) =>
+      download({ sources: sourcesOf(urls), target, ...(size && { size }) }, new AbortController().signal, () => {}, { chunk })
+
+    it.each([
+      ['no size', undefined],
+      ['the size of the file', content.length],
+      ['a size that fits one request', CHUNK],
+    ])('refuses a web page where a file was asked for, given %s', async (_, size) => {
+      const { origin } = await serve()
+      const target = join(dir, 'model.safetensors')
+      await expect(unchecked(target, [`${origin}/page`], size)).rejects.toThrow('下载源返回了网页，不是文件：换源重试')
+      await expect(stat(target)).rejects.toThrow()
+    })
+
+    it('takes the whole file from the next source when the first answers with a web page', async () => {
+      const { origin } = await serve()
+      const target = join(dir, 'model.safetensors')
+      await unchecked(target, [`${origin}/page`, `${origin}/file`])
+      expect(await readFile(target)).toEqual(content)
+    })
+
+    it.each([
+      ['a file that its server calls a web page', 'model.safetensors', '/called-page', content],
+      ['a web page that was asked for', 'about.html', '/page', Buffer.from(PAGE)],
+    ])('takes %s', async (_, name, path, bytes) => {
+      const { origin } = await serve()
+      await unchecked(join(dir, name), [`${origin}${path}`], undefined, bytes.length)
+      expect(await readFile(join(dir, name))).toEqual(bytes)
+    })
   })
 
   it('takes the size from the next source when one lacks the file', async () => {

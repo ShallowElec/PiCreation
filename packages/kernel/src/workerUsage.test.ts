@@ -59,6 +59,7 @@ it('estimates a model’s job by its jobs that made something, reading a line of
   kept.record(line('alice', 0.2, 3, 'm', 'cancelled'))
   kept.record(line('alice', 6, 4))
   expect(kept.estimate('m')).toBe(5)
+  await kept.saved()
 })
 
 it('reads the lines it can of a file whose last line the worker stopped while writing', async () => {

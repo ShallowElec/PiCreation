@@ -9,6 +9,7 @@ import { body, TooLarge } from '../http'
 import { ROLES, type Principal } from '../shared/auth'
 import { GATEWAY_CALLS, GATEWAY_EVENTS, type GatewayCall, type GatewayChannel, type GatewayEvents } from '../shared/gateway'
 import { KernelError, parseArgs, STATUS, type ArgsOut, type ErrorCode, type ResultOf } from '../shared/rpc'
+import { told } from '../told'
 import type { Account } from './accounts'
 import type { Device } from './devices'
 
@@ -39,7 +40,7 @@ const KEEPALIVE_MS = 25_000
 
 const answer = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value ?? null))
-const failed = (res: ServerResponse, code: ErrorCode, error: string) => answer(res, STATUS[code], { error, code })
+const failed = (res: ServerResponse, code: ErrorCode, error: string, detail?: string) => answer(res, STATUS[code], { error, code, detail })
 
 /** `caller` as the kernel's scope checks take a token's holder: with their role's scopes. */
 export const holder = ({ device, account }: Caller): Principal => ({
@@ -51,8 +52,19 @@ export const holder = ({ device, account }: Caller): Principal => ({
   expiresAt: null,
 })
 
-/** Answers the call `name` of `caller`. */
-export async function gatewayCall(name: string, req: IncomingMessage, res: ServerResponse, caller: Caller, handlers: GatewayHandlers) {
+/**
+ * Answers the call `name` of `caller`. Its body may be held back for minutes, so once it came `signedOut` looks again: it
+ * turns the request away, and says so, when the caller was disabled or their device signed out by then. Nothing ends the
+ * call itself at that, as a device that signs itself out is answered.
+ */
+export async function gatewayCall(
+  name: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  caller: Caller,
+  handlers: GatewayHandlers,
+  signedOut: () => boolean,
+) {
   if (!Object.hasOwn(GATEWAY_CALLS, name)) return failed(res, 'not-found', `no call ${name}`)
   const call = name as GatewayCall
   const why = refusal(holder(caller), GATEWAY_CALLS[call].scope)
@@ -64,13 +76,15 @@ export async function gatewayCall(name: string, req: IncomingMessage, res: Serve
     if (error instanceof TooLarge || error instanceof SyntaxError) return failed(res, 'invalid', error.message)
     throw error
   }
+  if (signedOut()) return
   try {
     const args = parseArgs(GATEWAY_CALLS[call], sent) as unknown[]
     const handler = handlers[call] as (...args: unknown[]) => unknown
     answer(res, 200, await handler(...args, caller))
   } catch (error) {
-    if (error instanceof KernelError) return failed(res, error.code, error.message)
-    throw error
+    if (!(error instanceof KernelError)) throw error
+    const { code, message, detail } = told(error, true, caller.account.role === 'owner')
+    failed(res, code, message, detail)
   }
 }
 

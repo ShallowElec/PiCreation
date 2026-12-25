@@ -3,6 +3,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import type { ShareInfo } from '@picreation/kernel/shared/delivery'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
+import { SERVER_SAVES_VERSION } from '../../shared/shell'
 
 // The page reads the location at import: the desktop app's window and a browser on this machine reach the kernel at its
 // loopback address. React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in
@@ -70,9 +71,10 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
     runs: [],
     document: { nodes, edges: {} },
     project: { name: '海边', dir: '', ...(owner ? { owner } : {}) },
-    preferences: {},
+    preferences: { aiMark: false },
     principal: { scopes: ['view', 'own'] },
     plugins: { plugins: [] },
+    contributions: { entries: [] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const page = mount(
@@ -186,12 +188,12 @@ it.each([
   expect(page.text()).toContain('撤销后链接立即失效')
 })
 
-/** Picture `id`, named `name`, imported. */
-const picture = (id: string, name: string) => ({
+/** Picture `id`, named `name`, imported as `asset`, liked when `liked`. */
+const picture = (id: string, name: string, asset = `${'a'.repeat(64)}.png`, liked = false) => ({
   id,
   type: IMAGE,
   position: { x: 0, y: 0 },
-  params: { name, recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
+  params: { name, recipe: null, results: [{ asset, width: 4, height: 3, ...(liked && { liked }) }], current: 0, size: 320 },
 })
 
 it('the settings search opens the share card for the picture selected on the canvas, as ⋯ › 分享链接 does', async () => {
@@ -214,8 +216,8 @@ it('packs the zip once however often its button is pressed while it packs', asyn
   const { page } = await exportCard()
   const { api } = await import('../bridge')
   const prepare = vi.spyOn(api, 'prepareDownload').mockReturnValue(new Promise(() => undefined))
-  await page.click('下载 .zip')
-  await page.click('下载 .zip')
+  await page.click('下载')
+  await page.click('下载')
   expect(prepare).toHaveBeenCalledOnce()
 })
 
@@ -224,6 +226,177 @@ it('shows the file name a custom rule makes as it is typed', async () => {
   await page.click('自定义')
   await page.type('命名规则', '{n}-海边')
   expect(page.text()).toContain('例如：01-海边.png')
+})
+
+/** The desktop app's own window, with share links open to the local network or not, and as `turned` once switched. */
+const desktop = (lan: LanShareState, turned = lan) => ({
+  kernel: 'local',
+  security: { lanShare: () => Promise.resolve(lan), setLanShare: () => Promise.resolve(turned) },
+})
+
+/** Picture asset `n`. */
+const asset = (n: number) => `${String(n).repeat(64)}.png`
+
+/** The share card in the desktop app's window for pictures 灯塔 and 港口, with a link to them made and copied. */
+async function copiedLink(lan: LanShareState, turned = lan) {
+  const nodes = { a: picture('a', '灯塔', asset(1)), b: picture('b', '港口', asset(2)) }
+  const card = await shareCard({ shell: desktop(lan, turned), nodes })
+  // No link given out before, so the card's one 复制链接 is the new link's.
+  card.list.mockResolvedValue([])
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  await card.page.settle(() => openDelivery(card.store, 'share', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  const pictures = [1, 2].map((n) => ({ name: '', asset: asset(n), likes: [] }))
+  vi.spyOn(api, 'createShare').mockResolvedValue({ ...SHARE, id: 'new', pictures })
+  await card.page.click('创建链接')
+  await card.copied()
+  return card
+}
+
+it.each([
+  ['仅本机：只有这台电脑能打开链接', OFF],
+  ['同一网络中的设备能打开', ON],
+])('marks how far a link made in the desktop app reaches: %s', async (reach, lan) => {
+  const { page } = await copiedLink(lan)
+  expect(page.tagged('span').flatMap((s) => (s['data-tip'] ? [s['data-tip']] : []))).toEqual([reach])
+})
+
+it.each([
+  ['warns that a link opening on this computer alone is no use to anyone it is sent to', OFF, true],
+  ['says nothing of a link the local network opens', ON, false],
+])('on copying a link, %s', async (_, lan, warned) => {
+  const { page } = await copiedLink(lan)
+  expect(page.text().includes('这个链接只能在这台电脑上打开')).toBe(warned)
+})
+
+it('turns the share card to a contact sheet of the same pictures from its warning', async () => {
+  const { page } = await copiedLink(OFF)
+  await page.click('拼图')
+  expect([page.headings()[0], page.text().includes('链接中的图片2 张')]).toEqual(['拼图', true])
+})
+
+it('takes the warning of a link opening on this computer alone away once the local network may open links', async () => {
+  const { page } = await copiedLink(OFF, ON)
+  const warned = () => page.text().includes('这个链接只能在这台电脑上打开')
+  const before = warned()
+  await page.click(SWITCH)
+  expect([before, warned()]).toEqual([true, false])
+})
+
+it.each([
+  ['a contact sheet of its pictures', '拼图', '链接中的图片3 张'],
+  ['the liked pictures among them', '导出喜欢的图片', '链接中喜欢的图片1 张'],
+])('offers in the warning of a link given out before %s, not of the pictures the card has', async (_, way, shown) => {
+  // The card has 灯塔 and 港口; the link given out before shows 灯塔, 码头 and 渔船, of which 码头 is liked, as 港口 is.
+  const nodes = {
+    a: picture('a', '灯塔', asset(1)),
+    b: picture('b', '港口', asset(2), true),
+    c: picture('c', '码头', asset(3), true),
+    d: picture('d', '渔船', asset(4)),
+  }
+  const before: ShareInfo = { ...SHARE, pictures: [1, 3, 4].map((n) => ({ name: '', asset: asset(n), likes: [] })) }
+  const { page, store, list } = await shareCard({ shell: desktop(OFF), nodes })
+  list.mockResolvedValue([before])
+  const { openDelivery } = await import('./ExportCard')
+  await page.settle(() => openDelivery(store, 'share', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  await page.click('复制链接')
+  await page.click(way)
+  expect(page.text()).toContain(shown)
+})
+
+/**
+ * A desktop window on a server, opened by a desktop app whose shell is at `version`, having saved a download from that
+ * server on this computer before when `before`.
+ */
+const onServer = (
+  version: number,
+  before = true,
+  saveDownload = vi.fn((_path: string, _again: boolean) => Promise.resolve('灯塔.png')),
+) => ({
+  kernel: 'server',
+  version,
+  hasSaveFolder: () => Promise.resolve(before),
+  saveDownload,
+})
+
+it.each([
+  ['export', 'the desktop app', desktop(OFF), ['保存到上次的文件夹', '保存…']],
+  ['sheet', 'the desktop app', desktop(OFF), ['保存到上次的文件夹', '保存…']],
+  ['export', 'a browser', undefined, ['下载', '保存到上次的文件夹', '保存…']],
+  ['sheet', 'a browser', undefined, ['下载', '保存到上次的文件夹', '保存…']],
+  ['export', 'a desktop window on a server', onServer(SERVER_SAVES_VERSION), ['保存到上次的文件夹', '保存…']],
+  ['sheet', 'a desktop window on a server', onServer(SERVER_SAVES_VERSION), ['保存到上次的文件夹', '保存…']],
+  ['export', 'a desktop window on a server it saved nothing from yet', onServer(SERVER_SAVES_VERSION, false), ['保存…']],
+  ['export', 'a desktop window on a server from an app that cannot save there', onServer(SERVER_SAVES_VERSION - 1), ['下载']],
+] as const)('the %s card in %s offers the same ways out', async (kind, _, shell, ways) => {
+  const card = await shareCard(shell ? { shell } : {})
+  // The person's own folder on the kernel's machine, which a desktop window on a server never saves into.
+  card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: '/home/阿明/交付' } })
+  const { openDelivery } = await import('./ExportCard')
+  await card.page.settle(() => openDelivery(card.store, kind, { picks: [{ node: 'a' }, { node: 'b' }] }))
+  expect(card.page.said().filter((name) => ['下载', '保存到上次的文件夹', '保存…'].includes(name))).toEqual(ways)
+})
+
+it.each([
+  ['保存…', false],
+  ['保存到上次的文件夹', true],
+])('a desktop window on a server saves a picture on this computer from %s, by its download’s path on the server', async (way, again) => {
+  const saveDownload = vi.fn((_path: string, _again: boolean) => Promise.resolve('灯塔.png'))
+  const card = await shareCard({ shell: onServer(SERVER_SAVES_VERSION, true, saveDownload) })
+  // The page's base is its project's on the server, where the kernel readies the download.
+  Object.assign(document, { baseURI: 'https://gpu.example.com/p/0123456789abcdef/' })
+  const path = '/p/0123456789abcdef/export/0b1c2d3e-4f50-4617-8899-aabbccddeeff/%E7%81%AF%E5%A1%94.png'
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  vi.spyOn(api, 'prepareDownload').mockResolvedValue(path)
+  await card.page.settle(() => openDelivery(card.store, 'export', { picks: [{ node: 'a' }] }))
+
+  await card.page.click(way)
+  expect([saveDownload.mock.calls, card.page.text().includes('已保存灯塔.png')]).toEqual([[[path, again]], true])
+})
+
+it.each([
+  ['keeps it for the next time', ['view', 'own'], [[{ aiMark: true }]]],
+  ['keeps it while the page is open for someone with nothing of their own there', ['view'], []],
+] as const)('exports with 「AI 生成」 once AI 标识 is on, changes nothing in the project, and %s', async (_, scopes, saves) => {
+  const { page, store } = await exportCard()
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: [...scopes] } }))
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const execute = vi.spyOn(api, 'execute')
+  const prepare = vi.spyOn(api, 'prepareDownload').mockReturnValue(new Promise(() => undefined))
+  const on = () => page.tagged('button').find((b) => b['aria-label'] === 'AI 标识')?.['aria-checked']
+  expect(on()).toBe(false)
+  await page.click('AI 标识')
+  await page.click('下载')
+  expect(prepare).toHaveBeenCalledWith('zip', expect.objectContaining({ mark: true }))
+  await page.settle(() => openDelivery(store, 'sheet', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  expect([on(), save.mock.calls, execute.mock.calls]).toEqual([true, saves, []])
+})
+
+it('says that AI 标识 shows on pictures alone when a video is among what it exports', async () => {
+  const clip = picture('b', '海浪', `${'b'.repeat(64)}.mp4`)
+  Object.assign(clip.params.results[0]!, { kind: 'video' })
+  const { page, store } = await shareCard({ nodes: { a: picture('a', '灯塔'), b: clip } })
+  const { openDelivery } = await import('./ExportCard')
+  const tip = () => page.tagged('button').find((b) => b['aria-label'] === 'AI 标识')?.['data-tip']
+  await page.settle(() => openDelivery(store, 'export', { picks: [{ node: 'a' }] }))
+  const alone = tip()
+  await page.settle(() => openDelivery(store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  expect([alone, tip()]).toEqual([undefined, '仅图片'])
+})
+
+it('says how many of the files it saved went without the AI label, and why, until AI 标识 changes', async () => {
+  const card = await shareCard({ shell: desktop(OFF) })
+  const folder = '/home/阿明/交付'
+  card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: folder } })
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  vi.spyOn(api, 'exportPictures').mockResolvedValue({ files: 2, bytes: 2000, folder, unlabelled: 1 })
+  await card.page.settle(() => openDelivery(card.store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  await card.page.click('保存到上次的文件夹')
+  const said = () => card.page.text().includes('1 个文件未写入 AI 标识：不支持的文件结构')
+  const before = said()
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  await card.page.click('AI 标识')
+  expect([before, said()]).toEqual([true, false])
 })
 
 it('says the sheet preview failed when it could not be made, rather than that it is coming', async () => {
@@ -283,4 +456,25 @@ it('keeps the share card clear of where the inspector rests while the canvas sti
   document.querySelectorAll = ((selector: string) => (selector.includes('inspector') ? [inspector] : [])) as never
   await card.page.settle(() => card.openShares(card.store))
   expect(parseFloat(String(card.page.styleOf('deliver-card')?.maxHeight))).toBeGreaterThan(480)
+})
+
+it.each([
+  ['the picture as made', false, undefined, '导出图片所选图片1 张', '内容原图4 × 3'],
+  ['what its step made of it', true, undefined, '导出图片所选图片1 张', '内容抠图8 × 6'],
+  ['the state its page looks at', true, { step: null, asset: asset(1) }, '导出图片所选图片1 张', '内容原图4 × 3'],
+  ['a video', false, 'video' as const, '导出视频所选图片1 张', '内容原视频4 × 3'],
+])('names the state of one picture that is exported, and its size: %s', async (_, edited, state, title, says) => {
+  const { callOf } = await import('@picreation/kernel/shared/steps')
+  const a = picture('a', '灯塔', asset(1))
+  const step = { id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }
+  const made = { asset: asset(2), width: 8, height: 6, made: { input: asset(1), step: callOf(step) } }
+  const video = { results: [{ asset: asset(1).replace('png', 'mp4'), kind: 'video', width: 4, height: 3 }] }
+  const params = { ...a.params, ...(edited && { steps: [step], outputs: { s: made } }), ...(state === 'video' && video) }
+  const { page, store } = await shareCard({ nodes: { a: { ...a, params } } })
+  const { openDelivery } = await import('./ExportCard')
+  const entry = { kind: 'editSteps', plugin: 'test.steps', id: 'cut', enabled: true, data: { name: '抠图' } }
+  store.set({ contributions: { entries: [entry] } as unknown as typeof store.state.contributions })
+  await page.settle(() => openDelivery(store, 'export', typeof state === 'object' ? { picks: [{ node: 'a', state }] } : ['a']))
+  expect(page.text()).toContain(title)
+  expect(page.text()).toContain(says)
 })

@@ -12,7 +12,7 @@
     "build": "pnpm --filter @picreation/desktop build",
     "build:server": "node tools/server/build.mjs",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test:unit && pnpm knip",
-    "lint": "pnpm -r --workspace-concurrency=1 --no-bail --no-sort exec node --max-old-space-size=2304 ../../node_modules/eslint/bin/eslint.js --no-error-on-unmatched-pattern . && node --max-old-space-size=2304 node_modules/eslint/bin/eslint.js --no-error-on-unmatched-pattern tools eslint.config.mjs",
+    "lint": "pnpm -r --workspace-concurrency=1 --no-bail --no-sort exec node --max-old-space-size=3584 ../../node_modules/eslint/bin/eslint.js --no-error-on-unmatched-pattern . && node --max-old-space-size=2304 node_modules/eslint/bin/eslint.js --no-error-on-unmatched-pattern tools eslint.config.mjs",
     "format": "prettier --write --no-error-on-unmatched-pattern apps packages plugins tools .github \"*.{json,mjs,yaml}\"",
     "format:check": "prettier --check --no-error-on-unmatched-pattern apps packages plugins tools .github \"*.{json,mjs,yaml}\"",
     "typecheck": "pnpm -r --if-present typecheck",

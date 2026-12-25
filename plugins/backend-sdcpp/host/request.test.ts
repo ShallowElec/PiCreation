@@ -69,6 +69,14 @@ describe('a request in sd-server terms', () => {
     })
   })
 
+  it('draws the size under the one asked for where the nearest on its grid has more pixels than the model draws', () => {
+    const klein = { ...FLUX, pixels: 2 ** 20 }
+    expect(submission(request({ width: 1000, height: 1048 }), klein, { seed: 1, preview: false })).toMatchObject({
+      width: 992,
+      height: 1040,
+    })
+  })
+
   it.each([
     [5, 16, 81],
     [2, 16, 33],
@@ -83,7 +91,7 @@ describe('a request in sd-server terms', () => {
   it.each([
     [
       { stage: 'sampling', completed: 5, total: 10 },
-      { phase: '采样', fraction: 0.45 },
+      { phase: '生成中', fraction: 0.45 },
     ],
     [
       { stage: 'vae_decode', completed: null, total: null },

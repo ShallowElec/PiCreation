@@ -14,8 +14,9 @@ import type { ComponentId } from '@picreation/plugin-api'
 import { extract } from './extract'
 import type { Gpu } from './gpu/probe'
 import { driverProblem } from './gpu/torch'
+import { behindSentence, installFailure, UvError } from './installFailure'
 import type { Net, Progress } from './net/service'
-import { withoutPaths } from './withoutPaths'
+import { worded } from './shared/reason'
 
 export interface Machine {
   platform: NodeJS.Platform
@@ -77,6 +78,8 @@ export const thisMachine: Machine = {
 export interface Found {
   path: string
   version?: string
+  /** It came with the app, which neither downloaded it nor can remove it. */
+  bundled?: true
   /** For FFmpeg: the encoders this build has, by FFmpeg's names, so a consumer picks one it can use; absent when unknown. */
   encoders?: string[]
 }
@@ -86,6 +89,13 @@ export interface Found {
  * vouch for whatever mirror serves the files.
  */
 export type RuntimeNet = Pick<Net, 'download' | 'fetch' | 'json' | 'envsToTry'>
+
+/** Why a runtime cannot be used on this machine at all: what to do about it, and what the system said, for 「详情」. */
+export interface Unusable {
+  reason: string
+  detail?: string | undefined
+  link?: string
+}
 
 /** A download that is running: how to report it, and how to call it off. */
 interface Job {
@@ -100,7 +110,7 @@ export interface Runtime {
   id: ComponentId
   /** Found on the machine, not downloaded by the app. */
   system(): Promise<Found | null>
-  /** Downloaded by the app earlier. */
+  /** The app's own: come with it (`bundled`), or downloaded by it earlier. */
   ours(): Promise<Found | null>
   /** The newest version there is and its download size, when that can be known. */
   latest?(): Promise<{ version: string; size: number } | null>
@@ -108,7 +118,7 @@ export interface Runtime {
   /** Where its downloads live; removing it deletes this folder. */
   dir: string
   /** Why it cannot be used on this machine at all (e.g. no NVIDIA driver, or one too old), or null when it can. */
-  unusable?(): Promise<{ reason: string; link?: string } | null>
+  unusable?(): Promise<Unusable | null>
   /** For one of NVIDIA's libraries, the CUDA major it is built for. */
   cuda?: number
 }
@@ -240,7 +250,7 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
       const args = ['python', 'install', '3.12', '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
       // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it. A
       // mirror may lack the build this uv asks for, which only asking tells, so the sources are tried in turn.
-      let failure = ''
+      let failure = new Error('没有可用的下载源')
       for (const { source, env } of await net.envsToTry('python-build-standalone')) {
         // A removal waits for the install, which need not go on to the next source.
         job.signal.throwIfAborted()
@@ -250,14 +260,11 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
           console.log(`[components] python: uv installed Python 3.12 from ${source.name}`)
           return
         }
-        // uv ends with what went wrong, after the lines that led to it; its paths are cut as an engine's are.
-        const why = said
-          .split('\n')
-          .findLast((line) => line.trim() !== '')
-          ?.trim()
-        failure = `uv 无法从「${source.name}」安装 Python 3.12${why ? `：${withoutPaths(why, [dir])}` : ''}`
+        const lines = said.split('\n').flatMap((line) => line.trim() || [])
+        const { message, detail } = installFailure(new UvError('python install', lines, null), '安装 Python 3.12 时出错：重试')
+        failure = new Error(message, { cause: `「${source.name}」\n${detail}` })
       }
-      throw new Error(failure)
+      throw failure
     },
   }
 }
@@ -270,7 +277,8 @@ export const MIN_FFMPEG = 6
  * FFmpeg-Builds/FFmpeg-Builds) of the 9.0 release branch. A month's last autobuild is kept for two years, where the
  * daily ones go after two weeks, so the pin stays downloadable. LGPL keeps GPL code such as libx264 out of what the
  * app hands the user; such a build encodes AV1 with SVT-AV1 and VP9 with libvpx. Nobody publishes a maintained
- * static LGPL build for macOS, so there the machine's own FFmpeg is the one used.
+ * static LGPL build for macOS, so there the app comes with one of the same version, which its packaging compiles
+ * (apps/desktop/scripts/ffmpeg-mac.mjs).
  */
 const FFMPEG = {
   version: '9.0.2',
@@ -308,7 +316,7 @@ export function ffmpegAsset(platform: string, arch: string): { name: string; url
 /** The names in `ffmpeg -encoders`' list, which starts after a line of dashes that ends the legend. */
 const encodersOf = (text: string) => [...(text.split(/^ -+$/m)[1] ?? '').matchAll(/^ [VAS]\S{5} +(\S+)/gm)].map((e) => e[1]!)
 
-function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
+function ffmpeg(m: Machine, root: string, net: RuntimeNet, shipped?: string): Runtime {
   const dir = join(root, 'ffmpeg')
   /** The FFmpeg at `path` when it is recent enough and has its ffprobe beside it, which video consumers use too. */
   const check = async (path: string): Promise<Found | null> => {
@@ -319,21 +327,36 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
     const listed = await m.run(path, ['-hide_banner', '-encoders'])
     return listed === null ? { path, version } : { path, version, encoders: encodersOf(listed) }
   }
+  const system = async () => {
+    const path = await onPath(m, 'ffmpeg')
+    return path ? check(path) : null
+  }
   return {
     id: 'ffmpeg',
     dir,
     async unusable() {
-      return ffmpegAsset(m.platform, m.arch)
-        ? null
-        : {
-            reason: `PiCreation 不提供这个系统的 FFmpeg：请自行安装 ${MIN_FFMPEG} 或更高版本（macOS 可用 brew install ffmpeg），再点「重新检查」`,
-          }
+      // Where the app has none to download, the machine's own is used.
+      if (ffmpegAsset(m.platform, m.arch) || (await system())) return null
+      if (shipped) {
+        let said = ''
+        await m.run(join(shipped, exe(m, 'ffmpeg')), ['-version'], { failed: (stderr) => (said = stderr.trim()) })
+        const { message, detail } = behindSentence('应用内置的 FFmpeg 无法运行：请重新安装 PiCreation', new Error(said))
+        return { reason: message, detail }
+      }
+      return {
+        reason:
+          m.platform === 'darwin'
+            ? '没有可用的 FFmpeg：请用 brew install ffmpeg 安装（不含 libass，不能烧录字幕），再点「重新检查」'
+            : `PiCreation 不提供这个系统的 FFmpeg：请自行安装 ${MIN_FFMPEG} 或更高版本，再点「重新检查」`,
+      }
     },
-    async system() {
-      const path = await onPath(m, 'ffmpeg')
-      return path ? check(path) : null
-    },
+    system,
     async ours() {
+      if (shipped) {
+        const found = await check(join(shipped, exe(m, 'ffmpeg')))
+        if (found) return { ...found, bundled: true }
+        console.warn(`[components] the FFmpeg that came with the app does not run: ${shipped}`)
+      }
       for (const version of await versions(dir)) {
         const found = await check(join(dir, version, 'bin', exe(m, 'ffmpeg')))
         if (found) return found
@@ -500,15 +523,18 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
     cuda: row.major,
     async unusable() {
       // A driver that does not answer in time cannot be used either; its message says to try again.
-      const { driver, reason } = await gpu.devices().then(
+      const { driver, reason, detail } = await gpu.devices().then(
         (devices) => {
           const found = devices.find((d) => d.vendor === 'nvidia')?.driver ?? null
-          return { driver: found, reason: driverProblem(found, `${row.major}`, m.platform) }
+          return { driver: found, reason: driverProblem(found, `${row.major}`, m.platform), detail: undefined }
         },
-        (error: Error) => ({ driver: 'unknown', reason: error.message }),
+        (error: unknown) => {
+          const { message, detail } = worded(error)
+          return { driver: 'unknown', reason: message, detail }
+        },
       )
       // With no NVIDIA driver there is no NVIDIA GPU to update one for.
-      return reason ? { reason, ...(driver ? { link: DRIVER_PAGE } : {}) } : null
+      return reason ? { reason, detail, ...(driver ? { link: DRIVER_PAGE } : {}) } : null
     },
     async system() {
       const cache = m.platform === 'linux' ? ((await m.run('ldconfig', ['-p'])) ?? (await m.run('/sbin/ldconfig', ['-p'])) ?? '') : ''
@@ -543,12 +569,13 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
   }
 }
 
-export function runtimes(m: Machine, root: string, net: RuntimeNet, gpu: Pick<Gpu, 'devices'>): Runtime[] {
+/** The app's runtimes; `shippedFfmpeg` is the folder of the FFmpeg that came with the app, where one did. */
+export function runtimes(m: Machine, root: string, net: RuntimeNet, gpu: Pick<Gpu, 'devices'>, shippedFfmpeg?: string): Runtime[] {
   const tool = uv(m, root, net)
   return [
     tool,
     python(m, root, net, async () => (await tool.ours()) ?? (await tool.system())),
-    ffmpeg(m, root, net),
+    ffmpeg(m, root, net, shippedFfmpeg),
     ...CUDA_LIBRARIES.map((row) => cuda(m, root, net, row, gpu)),
   ]
 }

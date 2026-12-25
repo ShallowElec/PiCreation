@@ -13,7 +13,9 @@ import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerRes
 import type { Readable } from 'node:stream'
 import { PRINCIPAL_HEADER, REQUEST_HEADER } from '../auth'
 import type { DeviceRef, Principal, Scope } from '../shared/auth'
+import { because } from '../shared/reason'
 import { CLIENT_HEADER } from '../shared/rpc'
+import { told } from '../told'
 
 /** Who a request is from, as the kernel reads it from `PRINCIPAL_HEADER` (`principalFor`). */
 export interface Person {
@@ -115,9 +117,10 @@ export function forward(
   })
   upstream.on('error', (error) => {
     if (res.headersSent) return res.destroy()
+    const { message, code, detail } = told(because('这个项目没有响应', error), true)
     res
       .writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      .end(JSON.stringify({ error: `这个项目没有响应：${error.message}`, code: 'unavailable' }))
+      .end(JSON.stringify({ error: message, code, detail }))
   })
   // A tab that went stops what it asked for, an event stream above all, which would never end otherwise.
   res.on('close', () => {

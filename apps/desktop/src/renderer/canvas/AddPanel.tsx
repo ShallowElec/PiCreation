@@ -2,32 +2,37 @@
  * The canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
-import type { Role } from '@picreation/kernel/shared/image'
-import { roleHue } from '@picreation/kernel/shared/roles'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { placeOf } from '@picreation/kernel/shared/image'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { failed } from '../actions'
+import { api } from '../bridge'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { holdModal } from '../modal'
+import { jump, placeAt } from '../places/places'
 import { moveInMenu } from '../popover'
 import { useKeymap, useWhenContext } from '../registry'
 import { holds, useStore, type Store } from '../store'
+import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
-import { addRows, chipsOf, rolesAsked, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
+import { addRows, chipsOf, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
 import type { Point, Rect } from './camera'
+import { MenuBadge } from './controls'
 import { intersects } from './geometry'
-import { portName } from './wires'
+import { PlaceChooser } from './ModelPicker'
 
 /** The panel's width and its greatest height. */
 export const PANEL = { w: 340, h: 460 }
 const CARD_W = 260
 const GAP = 8
 
-/** What each kind of row is drawn as in its tinted tile, here and on the empty canvas's starters. */
+/** What each kind of row is drawn as in its tinted tile. */
 export const TILES: Record<AddRow['tile'], () => ReactNode> = {
   image: icon.Picture,
   video: icon.Film,
   text: icon.Text,
+  note: icon.Note,
   frame: icon.Frame,
   plugin: icon.Plugin,
   step: icon.Pencil,
@@ -43,14 +48,15 @@ const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () =>
 
 /**
  * `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`, which starts at
- * the screen's corner unless it says where.
+ * the screen's corner unless it says where. A box too wide for the room, as in a phone's window, reaches out of it on
+ * the left, over the toolbar's edge, rather than past the window's right one.
  */
 export const inside = (
   at: Point,
   size: { w: number; h: number },
   { x = 0, y = 0, w, h }: { x?: number; y?: number; w: number; h: number },
 ): Point => ({
-  x: Math.max(x + GAP, Math.min(at.x, x + w - size.w - GAP)),
+  x: Math.min(Math.max(at.x, x + GAP), x + w - size.w - GAP),
   y: Math.max(y + GAP, Math.min(at.y, y + h - size.h - GAP)),
 })
 
@@ -107,6 +113,26 @@ export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined
     }).p
 }
 
+/**
+ * Where the panel, `h` tall, goes when a control asked for it (its top-left corner): `by` is that control's box on
+ * screen, or the empty one where a right-click menu stood. Under it, else over it, else at its level beside both it and
+ * `source`, the card it is asked for, on the nearer side: the first of these in `room` that leaves both in sight, or,
+ * where the card leaves no room for that, the control.
+ */
+function panelBy(by: Rect, h: number, room: Rect, source: Rect | null | undefined): Point {
+  const size = { w: PANEL.w, h }
+  const y = by.y + by.h + GAP
+  const far = (x: number) => Math.abs(x + (PANEL.w - by.w) / 2 - by.x)
+  // Zoomed out, a card is narrower than the toolbar over it.
+  const sides = source
+    ? [Math.max(source.x + source.w, by.x + by.w) + GAP, Math.min(source.x, by.x) - GAP - PANEL.w].sort((a, b) => far(a) - far(b))
+    : []
+  const spots = [{ x: by.x, y }, { x: by.x, y: by.y - GAP - h }, ...sides.map((x) => ({ x, y }))].map((p) => inside(p, size, room))
+  const leaves = (r: Rect) => (p: Point) => !intersects({ ...p, ...size }, r)
+  const seen = spots.filter(leaves(by))
+  return (source && seen.find(leaves(source))) ?? seen[0] ?? spots[0]!
+}
+
 /** Closes on a press anywhere outside `ref`'s element, and holds the canvas's keys while open. */
 function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
   useEffect(() => holdModal('add'), [])
@@ -120,13 +146,15 @@ function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
 }
 
 /**
- * The add panel opened `from` somewhere, at `at` on the canvas's screen, kept in `room` there, the part the inspector
- * leaves. `pick` does what a row does, with the role chosen in the row of roles a wire let go on empty canvas asks for.
+ * The add panel opened `from` somewhere, at `at` on the canvas's screen, or by `by`, the box there of what asked for it
+ * (`panelBy`), kept in `room` there, the part the inspector leaves. On a drop from a picture, each model row carries its
+ * own input role.
  */
 export function AddPanel({
   store,
   from,
   at,
+  by,
   room,
   source,
   others,
@@ -139,6 +167,7 @@ export function AddPanel({
   store: Store
   from: AddFrom
   at: Point
+  by?: Rect | undefined
   room: Rect
   /** Where the card it was opened from is drawn on the screen, with its controls, which the preview keeps off. */
   source?: Rect | null
@@ -149,7 +178,7 @@ export function AddPanel({
   /** Whether picture `id` can be edited now. */
   canEdit(id: string): boolean
   close(): void
-  pick(row: AddRow, role: Role): void
+  pick(row: AddRow): void
   /** Why 粘贴 cannot read the clipboard on this page; undefined when it can. */
   pasteBlocked?: string
 }) {
@@ -158,32 +187,49 @@ export function AddPanel({
   const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const recent = useStore(store, (s) => s.preferences.recentAdds)
   const context = useWhenContext(store)
   const keymap = useKeymap(store)
   const [query, setQuery] = useState('')
+  const shortcut = from.from === 'output' && from.category
   const [category, setCategory] = useState<Category | 'all'>('all')
-  const asked = rolesAsked(doc, from)
-  const [role, setRole] = useState<Role>(from.from === 'input' ? from.role : 'reference')
   const [active, setActive] = useState(0)
+  const [asking, setAsking] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const [now] = useState(() => Date.now())
   const model = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
   const rows = useMemo(
-    () => addRows({ from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked }),
-    [from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked],
+    () =>
+      addRows({ from, mayEdit, mayInstall, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked }),
+    [from, mayEdit, mayInstall, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked],
   )
-  const shown = shownRows(rows, category, query, recent)
+  const shown = shownRows(rows, shortcut || category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row
   const ref = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const activeRow = useRef<HTMLButtonElement>(null)
+  // What had the keyboard's focus as it opened, as the button that asked for it: its field takes the focus from there.
+  const [before] = useState(() => document.activeElement as HTMLElement | null)
   useDismiss(ref, close)
+  // Its greatest height so far: over the control that asked, its foot stands right at it, and a search that shortens its
+  // list does not move it.
+  const [tall, setTall] = useState(0)
+  useLayoutEffect(() => {
+    const h = ref.current?.offsetHeight ?? 0
+    if (h > tall) setTall(h)
+  }, [shown, asking, tall])
   // In braces: Chromium's scrollIntoView now returns a promise, which React would take for the effect's cleanup.
   useEffect(() => {
     activeRow.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
-  const choose = (row: AddRow | undefined) => row && !row.disabled && pick(row, role)
+  const choose = (row: AddRow | undefined) => {
+    if (!row || row.disabled) return
+    if (!row.places) return pick(row)
+    if (!holds(store.state, 'run')) return toast('选择运行位置需要运行权限')
+    setAsking(row.key)
+  }
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
@@ -198,11 +244,14 @@ export function AddPanel({
       e.preventDefault()
       if (current) setQuery(current.name)
     } else if (e.key === 'Escape') {
-      // One step out at a time: the words typed, then the chip, then the panel.
+      // One step out at a time: the words typed, then the chip, then the panel, which gives the focus back.
       e.stopPropagation()
       if (query) setQuery('')
       else if (category !== 'all') setCategory('all')
-      else close()
+      else {
+        close()
+        before?.focus({ preventScroll: true })
+      }
     }
   }
   const narrow = (next: () => void) => {
@@ -211,7 +260,62 @@ export function AddPanel({
   }
 
   // Only a wire's end is a point to keep clear; elsewhere `at` is where the panel's corner was asked to be.
-  const box = from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
+  const box = by ? panelBy(by, tall, room, source) : from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
+  const requested = asking && rows.find((row) => row.key === asking)
+  if (requested && requested.action.do === 'picture' && requested.action.model && (requested.places || saving)) {
+    const id = requested.action.model
+    const select = async (where: string) => {
+      if (saving) return
+      setSaving(true)
+      try {
+        await api.runOn(id, where)
+        if (!ref.current) return
+        if (placeOf(store.state.backend, id) === where) pick(requested)
+        else toast('运行位置已更改，请重新选择')
+        setAsking(null)
+      } finally {
+        setSaving(false)
+      }
+    }
+    return (
+      <div
+        ref={ref}
+        className="add-panel add-places"
+        style={{ left: box.x, top: box.y }}
+        role="dialog"
+        aria-label="选择运行位置"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            if (!saving) setAsking(null)
+          } else if (moveInMenu(e.currentTarget, e.key)) e.preventDefault()
+        }}
+      >
+        <button className="menu-item" autoFocus disabled={saving} onClick={() => setAsking(null)}>
+          <icon.ArrowBack />
+          返回
+        </button>
+        <div inert={saving} aria-busy={saving}>
+          <PlaceChooser
+            store={store}
+            info={backend}
+            doc={doc}
+            library={store.state.models.models}
+            gpu={store.state.gpu}
+            model={id}
+            tier={store.state.settings.tier}
+            ask
+            places={requested.places}
+            choose={(where) => void select(where).catch(failed)}
+            onKeys={(plugin) => {
+              close()
+              jump(store, placeAt('engine', plugin))
+            }}
+          />
+        </div>
+      </div>
+    )
+  }
   // Beside the panel on the right, or on its left where the room has none there. Where both would cover the card it was
   // opened from, its run button and chips among them, or the wire's end, which the panel was placed off, it does not
   // show: the rows still say what each adds.
@@ -221,6 +325,7 @@ export function AddPanel({
   const clear = (left: number) => kept.every((r) => !intersects({ x: box.x + left, y: box.y, w: CARD_W, h: PANEL.h }, r))
   const cardLeft = kept.length ? sides.find((l) => fits(l) && clear(l)) : (sides.find(fits) ?? -CARD_W - GAP)
   let section: string | null = null
+  const searchLabel = shortcut ? '搜索模型' : '搜索卡片、模型、步骤、命令'
   return (
     <div
       ref={ref}
@@ -228,7 +333,7 @@ export function AddPanel({
       style={{ left: box.x, top: box.y } as CSSProperties}
       role="dialog"
       aria-label="添加"
-      // The keys are the search field's: a press on a chip, a role or a row leaves the focus there, where a browser
+      // The keys are the search field's: a press on a chip or a row leaves the focus there, where a browser
       // would move it to the button pressed, or to the page.
       onMouseDown={(e) => e.target !== field.current && e.preventDefault()}
     >
@@ -237,35 +342,20 @@ export function AddPanel({
         className="add-search"
         autoFocus
         value={query}
-        placeholder="搜索节点、模型、步骤、命令"
-        aria-label="搜索节点、模型、步骤、命令"
+        placeholder={searchLabel}
+        aria-label={searchLabel}
         onChange={(e) => narrow(() => setQuery(e.target.value))}
         onKeyDown={keys}
       />
-      {asked.length > 0 && (
-        <div className="add-roles" role="radiogroup" aria-label="接为">
-          {asked.map((r) => (
-            <button
-              key={r}
-              role="radio"
-              aria-checked={r === role}
-              className={r === role ? 'on' : ''}
-              style={{ '--hue': roleHue[r] } as CSSProperties}
-              onClick={() => narrow(() => setRole(r))}
-            >
-              <span className="role-dot" />
-              {portName[r]}
-            </button>
+      {!shortcut && (
+        <div className="add-chips">
+          {chipsOf(rows).map(([c, name]) => (
+            <Chip key={c} selected={c === category} onClick={() => narrow(() => setCategory(c))}>
+              {name}
+            </Chip>
           ))}
         </div>
       )}
-      <div className="add-chips">
-        {chipsOf(rows).map(([c, name]) => (
-          <Chip key={c} selected={c === category} onClick={() => narrow(() => setCategory(c))}>
-            {name}
-          </Chip>
-        ))}
-      </div>
       <div className="add-list" role="listbox" aria-label="可以添加的">
         {shown.length === 0 && <p className="add-none">{query ? '没有找到' : '这里没有可以添加的'}</p>}
         {shown.map(({ row, section: s }, i) => {
@@ -273,6 +363,10 @@ export function AddPanel({
           section = s
           const Tile = TILES[row.tile]
           const where = row.runsOn && RUNS_ON[row.runsOn]
+          const input = row.action.do === 'picture' && row.action.role
+          // Clip a long model name before the role so that two frame choices stay distinguishable.
+          const split = input ? row.name.lastIndexOf(' · ') : -1
+          const location = [where?.name, row.about.place].filter((n, i, all) => n && all.indexOf(n) === i).join(' · ')
           return (
             <div key={`${s} ${row.key}`} className="add-group">
               {label && <h4>{label}</h4>}
@@ -282,6 +376,7 @@ export function AddPanel({
                 aria-selected={row === current}
                 aria-disabled={!!row.disabled}
                 aria-label={row.disabled || row.unable ? `${row.name}：${row.disabled ?? row.unable}` : row.name}
+                aria-description={input ? `${location}，${row.about.cost}` : undefined}
                 data-tip={row.unable ?? (row.needs && row.disabled)}
                 className={`add-item tile-${row.tile}${row === current ? ' on' : ''}${row.unable ? ' unable' : ''}`}
                 onPointerMove={() => i !== active && setActive(i)}
@@ -290,11 +385,23 @@ export function AddPanel({
                 <span className="add-tile">
                   <Tile />
                 </span>
-                <span className="add-name">{row.name}</span>
+                <span className="add-name">
+                  {split < 0 ? (
+                    row.name
+                  ) : (
+                    <span className="add-input-title">
+                      <span>{row.name.slice(0, split)}</span>
+                      <span>{row.name.slice(split)}</span>
+                    </span>
+                  )}
+                  {input && <small className="add-location">{location}</small>}
+                </span>
                 {row.needs ? (
                   <NeedsBadge needs={row.needs} />
                 ) : row.disabled ? (
                   <small className="add-why">{row.disabled}</small>
+                ) : input ? (
+                  <small className="add-price">{row.about.cost}</small>
                 ) : where ? (
                   <span className="add-where" data-tip={`运行于${where.name}`}>
                     <where.Icon />
@@ -382,7 +489,11 @@ export interface MenuEntry {
   hint?: string
   picked?: boolean
   disabled?: string
+  /** The state word that says why it is `disabled` (MenuAction's `badge`). */
+  badge?: string
   run(): void
+  /** What it asks first (`CardAction.choices`): picking it opens them under it. */
+  choices?: readonly MenuEntry[]
   /** Dragging the entry starts this in place of the page's own drag (MenuAction's `onDrag`). */
   drag?: () => void
 }
@@ -414,20 +525,26 @@ export function ContextMenu({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [close])
-  const box = inside(at, { w: 200, h: entries.length * 30 }, room)
+  const [asking, setAsking] = useState<string | null>(null)
+  const rows = entries.flatMap((e) => (e !== 'line' && e.choices && e.label === asking ? [e, ...e.choices] : [e]))
+  const inner = new Set(entries.flatMap((e) => (e === 'line' ? [] : (e.choices ?? []))))
+  const box = inside(at, { w: 200, h: rows.length * 30 }, room)
   return (
     <div ref={ref} className="context-menu" role="menu" aria-label={label} style={{ left: box.x, top: box.y }}>
-      {entries.map((e, i) =>
+      {rows.map((e, i) =>
         e === 'line' ? (
           <hr key={i} />
         ) : (
           <button
-            key={e.label}
+            key={`${inner.has(e)}${e.label}`}
+            className={inner.has(e) ? 'menu-choice-row' : undefined}
+            aria-expanded={e.choices && e.label === asking}
             role={e.picked === undefined ? 'menuitem' : 'menuitemradio'}
             aria-checked={e.picked}
             disabled={!!e.disabled}
             data-tip={e.disabled}
             onClick={() => {
+              if (e.choices) return setAsking(e.label === asking ? null : e.label)
               close()
               e.run()
             }}
@@ -439,8 +556,12 @@ export function ContextMenu({
               close()
             }}
           >
-            <span>{e.label}</span>
+            <span>
+              {e.label}
+              {e.badge && <MenuBadge word={e.badge} />}
+            </span>
             {e.hint && <kbd>{e.hint}</kbd>}
+            {e.choices && <icon.ChevronDown />}
           </button>
         ),
       )}

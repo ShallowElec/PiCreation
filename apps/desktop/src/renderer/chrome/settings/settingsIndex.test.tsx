@@ -100,6 +100,9 @@ it.each<[string, string, string, Where]>([
     'Nebula 引擎',
     { place: 'engines', section: 'engine', plugin: 'acme.nebula' },
   ],
+  ['where projects are kept, by 数据', '数据', '通用', { place: 'settings', section: 'general', setting: 'projects' }],
+  ['where projects are kept, by 文件夹', '文件夹', '通用', { place: 'settings', section: 'general', setting: 'projects' }],
+  ['the log, by its name', '日志', '引擎与平台', { place: 'engines', section: 'engine', setting: 'logs' }],
 ])('search finds %s', (_, query, at, where) => {
   const store = storeWith()
   const [first] = search(query, store.state, sectionsOf([], [...ROLES.owner]))
@@ -110,6 +113,11 @@ it.each<[string, string, string, Where]>([
 it.each(['代理', '分享'])('search leads a page that that may not change settings only to what it may open: %s', (query) => {
   const store = storeWith({}, ['view'])
   expect(search(query, store.state, sectionsOf([], [...ROLES.editor]))).toEqual([])
+})
+
+it('search leads a member of a server, whose 引擎与平台 holds their own platforms, not to the log, which is the machine’s', () => {
+  const store = storeWith({}, [...ROLES.member])
+  expect(search('日志', store.state, sectionsOf([], [...ROLES.member]))).toEqual([])
 })
 
 it.each<[string, Parameters<typeof storeWith>[0], number]>([

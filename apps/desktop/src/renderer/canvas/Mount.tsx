@@ -6,8 +6,9 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { api } from '../bridge'
-import { useStore, type Store } from '../store'
+import { messageOf } from '@picreation/kernel/shared/reason'
+import { logFault } from '../actions/commands'
+import { holds, useStore, type Store } from '../store'
 
 /** The places the app draws into. */
 type BuiltInMount =
@@ -16,7 +17,6 @@ type BuiltInMount =
   | 'canvas.screen.stage'
   | 'canvas.world.bars'
   | 'canvas.world.frames'
-  | 'canvas.world.library'
   | 'canvas.world.nodes'
 
 /**
@@ -38,53 +38,67 @@ interface Props {
 
 export function Mount({ id, store, tray, children }: Props) {
   const rev = useStore(store, (s) => s.rev)
+  // The error's own words are English, for the log, where the boundary put them. Only one who may read the log is
+  // offered it, at the page's lines.
+  const logged = holds(store.state, 'admin')
+  const tip = logged ? '界面出错：这部分没能显示，点按查看日志' : '界面出错：这部分没能显示'
+  const mark = (
+    <button
+      className="mount-failed"
+      data-mount={id}
+      aria-label={tip}
+      data-tip={tip}
+      aria-disabled={!logged || undefined}
+      onClick={() => logged && store.set({ openLogs: 'page' })}
+    >
+      !
+    </button>
+  )
   return (
-    <Boundary id={id} store={store} tray={tray} rev={rev}>
+    <Boundary id={`mount ${id}`} at={rev} once failed={() => (tray ? createPortal(mark, tray) : mark)}>
       {children}
     </Boundary>
   )
 }
 
+interface BoundaryProps {
+  /** What the log calls it. */
+  id: string
+  /** What it draws from: as that changes, it is tried again, since it may draw now. */
+  at?: unknown
+  /** It is tried again so only one time, as what changes all the while would have it fail all the while. */
+  once?: boolean
+  /** What stands in for it, with the error's own words, and `again` to draw it anew. */
+  failed(error: string, again: () => void): ReactNode
+  children: ReactNode
+}
+
 interface State {
   error: string | null
-  /** It has had its one more try, so a failure from now on stays until the canvas is drawn afresh. */
+  /** It was tried again since a change, so with `once` a failure from now on stays. */
   retried: boolean
 }
 
-// React has error boundaries only as class components.
-class Boundary extends Component<Props & { rev: number }, State> {
+/** Keeps an error thrown as `children` are drawn to them. React has error boundaries only as class components. */
+export class Boundary extends Component<BoundaryProps, State> {
   override state: State = { error: null, retried: false }
 
   static getDerivedStateFromError(error: unknown): Partial<State> {
-    return { error: error instanceof Error ? error.message : String(error) }
+    return { error: messageOf(error) }
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.error(`[mount ${this.props.id}]`, error, info.componentStack)
-    const message = error instanceof Error ? error.message : String(error)
-    // Only the owner can read the log; for anyone else the console line above is all there is.
-    void api.logPageError(`mount ${this.props.id}`, message).catch((e: unknown) => console.error('[mount] could not log:', e))
+    console.error(`[${this.props.id}]`, error, info.componentStack)
+    logFault(this.props.id, error)
   }
 
-  override componentDidUpdate(previous: Props & { rev: number }) {
-    if (this.state.error !== null && !this.state.retried && previous.rev !== this.props.rev) this.setState({ error: null, retried: true })
+  override componentDidUpdate(previous: BoundaryProps) {
+    const { at, once } = this.props
+    if (this.state.error !== null && previous.at !== at && !(once && this.state.retried)) this.setState({ error: null, retried: true })
   }
 
   override render() {
     const { error } = this.state
-    if (error === null) return this.props.children
-    const tip = `界面出错：${error}，点按查看日志`
-    const mark = (
-      <button
-        className="mount-failed"
-        data-mount={this.props.id}
-        aria-label={tip}
-        data-tip={tip}
-        onClick={() => this.props.store.set({ openLogs: true })}
-      >
-        !
-      </button>
-    )
-    return this.props.tray ? createPortal(mark, this.props.tray) : mark
+    return error === null ? this.props.children : this.props.failed(error, () => this.setState({ error: null }))
   }
 }

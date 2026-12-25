@@ -1,13 +1,13 @@
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { cameraOf, launch, makePicture, node, stillCamera, test, unfoldPlaces } from './app'
+import { cameraOf, launch, makePicture, node, openCurrentProject, stillCamera, test, unfoldPlaces } from './app'
 
 /**
  * Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them, or
  * its tabs: the 模型库's; a place of one page has neither. 插件 lays out its own tabs and pages (plugins.e2e.ts).
  */
 const PLACES: [string, string[]][] = [
-  ['模型库', ['模型', '下载', '发现']],
+  ['模型库', ['模型', '获取模型', '下载队列']],
   ['引擎与平台', []],
   ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent', '外部 Agent']],
 ]
@@ -128,6 +128,7 @@ test('a setting found by search is changed in its row, and keeps its value and i
     await expect(row.getByText('已修改')).toBeVisible()
 
     await window.reload()
+    await openCurrentProject(window)
     await open()
     await place.locator('.place-nav-group').getByRole('button', { name: '画布与输入', exact: true }).click()
     await expect(row.getByRole('radio', { name: '平移画布' })).toHaveAttribute('aria-checked', 'true')

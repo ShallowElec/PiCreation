@@ -21,8 +21,10 @@ import type { Topics } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { processSpecSchema, runSpecSchema, type ProcessSupervisor } from './processes'
 import { unready, type PythonEnvs } from './pythonEnvs'
+import type { Aside } from './runs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
+import { worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import { costSchema, sizeBlocker } from './shared/steps'
 import type { Spend, Spender, SpendGate } from './spend'
@@ -41,6 +43,8 @@ export interface PluginCaller {
   turn?: string
   /** Who pays for what the plugin spends while answering that call; the plugin itself when left out. */
   payer?: Payer
+  /** How its questions are asked while answering that call, for one a run in the queue makes. */
+  aside?: Aside
   /**
    * The person (`accountOf`) that call is for: its questions go to them, and what the plugin spends on its own is
    * weighed on their budget. A server's kernel refuses both for a call that names nobody.
@@ -48,7 +52,7 @@ export interface PluginCaller {
   account?: string
   /**
    * Aborts once nobody waits for the answer to that call any more: it was answered, cancelled or ran out of time. A
-   * spend made in it and still asked about then ends unasked, and one approved after spends nothing.
+   * question asked in it then ends as a no, a spend still asked about ends unasked, and one approved after spends nothing.
    */
   signal?: AbortSignal
 }
@@ -58,13 +62,18 @@ export type RefusalCode = 'invalid' | 'not-found' | 'stale' | 'refused'
 
 export class PluginApiError extends Error {
   readonly code: RefusalCode
+  /** What the system said of it, for 「详情」. */
+  readonly detail: string | undefined
 
-  constructor(code: RefusalCode, message: string) {
+  constructor(code: RefusalCode, message: string, detail?: string) {
     super(message)
     this.name = 'PluginApiError'
     this.code = code
+    this.detail = detail
   }
 }
+
+const unreadyError = (info: EnvInfo) => new PluginApiError('refused', unready(info), info.detail)
 
 interface ApiMethod<A extends unknown[]> {
   args: z.ZodType<A>
@@ -157,7 +166,7 @@ const redrawSchema = z.strictObject({
   prompt: z.string(),
   strength: z.number().min(0).max(1),
   seed,
-  mode: z.enum(['redraw', 'instruct']).optional(),
+  mode: z.enum(['redraw', 'instruct', 'erase', 'extend']).optional(),
   model: z.string().min(1).optional(),
   count: z.int().min(1).max(8).optional(),
 })
@@ -322,13 +331,16 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
           timeoutMs: z.int().positive().optional(),
         }),
       ]),
-      run: async ({ id, account }, [question]) => {
+      run: async ({ id, account, aside, signal }, [question]) => {
         const own = asking.get(id) ?? new Set<AbortController>()
         const abort = new AbortController()
         asking.set(id, own.add(abort))
         try {
           const origin = { kind: 'plugin' as const, label: s.name(id) }
-          const answer = await s.ask({ ...question, origin, scope: 'admin', ...(account === undefined ? {} : { account }) }, abort.signal)
+          const by = account === undefined ? {} : { account }
+          const over = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal
+          const ask = () => s.ask({ ...question, origin, scope: 'admin', ...by }, over)
+          const answer = await (aside ? aside(ask) : ask())
           return answer.action === 'accept'
         } finally {
           own.delete(abort)
@@ -557,10 +569,10 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         // A failed build says why in the environment's state too, which the plugin hears in the words the page shows,
         // with where to fix it.
         await s.envs.install(id, env).catch(async (error: unknown) => {
-          if (error instanceof KernelError) throw new PluginApiError('refused', unready(await ownEnv(id, env)))
+          if (error instanceof KernelError) throw unreadyError(await ownEnv(id, env))
           throw error
         })
-        if (s.envs.python(id, env) === null) throw new PluginApiError('refused', unready(await ownEnv(id, env)))
+        if (s.envs.python(id, env) === null) throw unreadyError(await ownEnv(id, env))
       },
     },
     'python.ready': {
@@ -568,7 +580,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       run: async ({ id }, [env]) => {
         const info = await ownEnv(id, env)
         const python = s.envs.python(id, env)
-        if (python === null) throw new PluginApiError('refused', unready(info))
+        if (python === null) throw unreadyError(info)
         served.set(`${id}/${env}`, python)
         return python
       },
@@ -613,7 +625,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         try {
           await Promise.race([begun, paid])
         } catch (error) {
-          throw new PluginApiError('refused', error instanceof Error ? error.message : String(error))
+          const { message, detail } = worded(error)
+          throw Object.assign(new PluginApiError('refused', message), { detail })
         }
         if (!entry.begun) throw new PluginApiError('refused', '调用已经结束，没有花费')
         return handle

@@ -34,9 +34,9 @@ function nearest(b: Bitmap, w: number, h: number): Bitmap {
   return { width: w, height: h, data }
 }
 
-/** A run's context over pictures in memory, whose engine answers `answer` and keeps the requests it gets. */
-function context(answer: Bitmap) {
-  const pictures: Record<string, Bitmap> = { [INPUT]: PICTURE, [ANSWER]: answer }
+/** A run's context over pictures in memory, `input` the step's, whose engine answers `answer` and keeps the requests it gets. */
+function context(answer: Bitmap, input = PICTURE) {
+  const pictures: Record<string, Bitmap> = { [INPUT]: input, [ANSWER]: answer }
   const requests: TaskRequest[] = []
   const ctx = {
     dir: '/run',
@@ -65,12 +65,13 @@ describe('去背景', () => {
   })
 
   it.each([
-    ['the chosen model', 'birefnet-v2', { media: [INPUT], model: 'birefnet-v2' }],
-    ['the app’s choice of model', '', { media: [INPUT] }],
-  ])('a run sends the picture to %s', async (_, model, request) => {
-    const { ctx, requests } = context(pixels([255, 255, 255, 255], [0, 0, 0, 255]))
+    ['the chosen model', 'birefnet-v2', { model: 'birefnet-v2' }],
+    ['the app’s choice of model', '', {}],
+  ])('a run sends the picture, as the app reads it, to %s', async (_, model, asked) => {
+    const { ctx, pictures, requests } = context(pixels([255, 255, 255, 255], [0, 0, 0, 255]))
     await runner().run(call({ model }), ctx)
-    expect(requests).toEqual([request])
+    expect(requests).toEqual([{ media: ['/run/picture.png'], ...asked }])
+    expect(pictures['/run/picture.png']).toEqual(PICTURE)
   })
 
   it.each([
@@ -85,6 +86,25 @@ describe('去背景', () => {
     const made = await runner().run(call({}), ctx)
     expect(made.outputs).toEqual([{ path: '/run/cut-out.png', kind: 'image', width: 2, height: 1 }])
     expect(pictures['/run/cut-out.png']).toEqual(cut)
+  })
+
+  it.each([
+    // The engine saw the see-through red on white, and says its colour is the mix.
+    ['a cut-out', pixels([242, 147, 147, 255], [0, 0, 0, 0]), pixels([230, 40, 40, 128], [40, 50, 60, 0])],
+    ['a matte', pixels([255, 255, 255, 255], [0, 0, 0, 255]), pixels([230, 40, 40, 128], [40, 50, 60, 0])],
+  ])('keeps the colour and the transparency the picture had, from %s', async (_, answer, cut) => {
+    const { ctx, pictures } = context(answer, pixels([230, 40, 40, 128], [40, 50, 60, 64]))
+    await runner().run(call({}), ctx)
+    expect(pictures['/run/cut-out.png']).toEqual(cut)
+  })
+
+  it.each([
+    ['a cut-out of nothing', pixels([0, 0, 0, 0], [0, 0, 0, 0])],
+    ['a matte with no more than a haze', pixels([20, 20, 20, 255], [3, 3, 3, 255])],
+  ])('says that there is no subject and makes no picture, of %s', async (_, answer) => {
+    const { ctx, pictures } = context(answer)
+    await expect(runner().run(call({ background: 'white' }), ctx)).rejects.toThrow('没有找到主体')
+    expect(pictures).not.toHaveProperty('/run/cut-out.png')
   })
 
   it.each([

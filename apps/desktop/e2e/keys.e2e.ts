@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, media, node, stillCamera, TWO_RUNS } from './app'
+import { draftAt, launch, makePicture, media, node, stillCamera, TWO_RUNS } from './app'
 
 // Delete, undo, copy and paste, compare and select-all are pinned in canvas.e2e.ts.
 
@@ -72,7 +72,7 @@ test('Ctrl+D makes a variant of the selected picture beside it', async () => {
   }
 })
 
-test('L likes the selected picture, and Shift+L fades every picture not liked', async () => {
+test('L likes the selected picture, and F fades every picture not liked', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -83,7 +83,7 @@ test('L likes the selected picture, and Shift+L fades every picture not liked', 
     await window.keyboard.press('l')
     await expect(node(window, '乙').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(1)
     await expect(node(window, '甲').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(0)
-    await window.keyboard.press('Shift+L')
+    await window.keyboard.press('f')
     await expect(node(window, '甲')).toHaveCSS('opacity', '0.16')
     await expect(node(window, '乙')).toHaveCSS('opacity', '1')
   } finally {
@@ -157,7 +157,7 @@ test('Ctrl+0 brings the zoom back to actual size', async () => {
   }
 })
 
-test("in a picture's focus view, a digit chooses that group and the arrow keys step to the next card in it and back", async () => {
+test("in a picture's 3D view a digit chooses that card, the same one again puts it down, and Enter puts an older result in use", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -165,19 +165,21 @@ test("in a picture's focus view, a digit chooses that group and the arrow keys s
     await expect(node(window, '海边')).toBeVisible()
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
-    // Two more results, so the older ones stand behind it in 历史.
+    // Two more results, so two older ones stand behind it, the nearest first.
     for (const results of [2, 3]) {
       await window.keyboard.press('Control+Enter')
       await expect(window.locator('.focus-card.result')).toHaveCount(results - 1, TWO_RUNS)
     }
-    const chosen = window.locator('.focus-card.chosen')
+    const chosen = window.locator('.focus-card.result.chosen')
     await window.keyboard.press('2')
-    await expect(window.getByRole('navigation', { name: '聚焦分组' }).getByRole('button', { pressed: true })).toContainText('历史')
-    const first = await chosen.getAttribute('aria-label')
-    await window.keyboard.press('ArrowRight')
-    await expect(chosen).not.toHaveAttribute('aria-label', first ?? '')
-    await window.keyboard.press('ArrowLeft')
-    await expect(chosen).toHaveAttribute('aria-label', first ?? '')
+    await expect(chosen).toHaveAttribute('aria-label', '第 1 张')
+    await window.keyboard.press('2')
+    await expect(chosen).toHaveCount(0)
+    await window.keyboard.press('1')
+    await expect(chosen).toHaveAttribute('aria-label', '第 2 张')
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.focus-card.result[aria-label="第 3 张"]')).toHaveCount(1)
+    await expect(window.locator('.focus-card.result[aria-label="第 2 张"]')).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -207,12 +209,20 @@ test('Escape on a new picture keeps what was typed as a picture not made yet, un
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    await window.mouse.dblclick(400, 300)
+    await draftAt(window, [0.4, 0.45])
     await window.keyboard.type('还没生成')
     await expect(window.locator('.draft-card')).toHaveCount(1)
+    // The kernel takes a while: the card stays until its picture is there, and Escape does nothing to it.
+    const answer = Promise.withResolvers<void>()
+    await app.context().route('**/rpc/execute', (route) => answer.promise.then(() => route.continue()))
     await window.keyboard.press('Escape')
     await expect(window.locator('.draft-card')).toHaveCount(0)
+    const making = window.locator('.making-card')
+    await expect(making).toContainText('正在新建')
+    await window.keyboard.press('Escape')
+    await expect(making.locator('.card2d-field')).toHaveValue('还没生成')
+    answer.resolve()
+    await expect(making).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node .card2d-prompt')).toHaveText('还没生成')
     await expect(window.locator('.inspector')).toHaveCount(0)

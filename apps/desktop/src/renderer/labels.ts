@@ -1,13 +1,39 @@
 /** How the backend's words are shown. */
+import type { NodeRecord } from '@picreation/core'
 import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { levelOf, money, offersFor, sameFamily, type Provenance, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import {
+  isVideo,
+  levelOf,
+  money,
+  offersFor,
+  QUALITY_LEVELS,
+  readImage,
+  sameFamily,
+  type Provenance,
+  type Recipe,
+  type Result,
+} from '@picreation/kernel/shared/image'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
 import { autoV2, modelTitle as titleOf, refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
 import type { Names } from '@picreation/kernel/shared/sweep'
 
 /** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
 export const tierName = (tier: string, model?: Pick<ModelChoice, 'levels'>): string => levelOf(tier, model) ?? tier
+
+/**
+ * Whether `model` has no 质量 `tier`, as of a recipe made where it did: on another graphics card, or with an older
+ * catalog. The kernel refuses such a run (`fitBlocker`).
+ */
+export const lacksTier = (model: Pick<ModelChoice, 'tiers'> | undefined, tier: string): boolean =>
+  !!model?.tiers.length && !model.tiers.includes(tier)
+
+/** The highest 质量 `model` has, by its tier id; undefined for a model without any. */
+export const bestTier = (model: Pick<ModelChoice, 'tiers' | 'levels'>): string | undefined =>
+  QUALITY_LEVELS.flatMap(({ name }) => model.tiers.find((t) => levelOf(t, model) === name) ?? []).at(-1)
+
+/** What a click that puts a recipe at `tier` of `model` says. */
+export const toTier = (tier: string, model: Pick<ModelChoice, 'levels'>): string => `改为${tierName(tier, model)}质量`
 
 /** The 质量 a pick of a model is at, as its chip says it; none for a model with one tier, or one no backend offers. */
 export function pickTier(backend: Pick<BackendInfo, 'models'>, pick: Pick<Recipe, 'model' | 'tier'>): string | undefined {
@@ -72,13 +98,16 @@ const CAPABILITY_NAMES = {
   references: '参考图',
   control: '构图',
   'instruct-edit': '指令编辑',
-  'text-to-video': '视频',
+  'camera-angle': '换机位',
+  'text-to-video': '文生视频',
   'image-to-video': '图生视频',
   'last-frame': '首尾帧',
   'video-extend': '延长视频',
   'text-to-audio': '声音',
   'remove-background': '抠图',
   segment: '选出物体',
+  erase: '擦除',
+  depth: '深度图',
   'video-interpolate': '补帧',
   'video-upscale': '视频放大',
   'video-to-audio': '配音',
@@ -121,7 +150,8 @@ const CAPABILITY_TAGS: [string, Capability[]][] = [
   [CAPABILITY_NAMES.inpaint, ['inpaint']],
   [CAPABILITY_NAMES.references, ['references']],
   [CAPABILITY_NAMES.control, ['control']],
-  [CAPABILITY_NAMES['text-to-video'], ['text-to-video', 'image-to-video']],
+  [CAPABILITY_NAMES['text-to-video'], ['text-to-video']],
+  [CAPABILITY_NAMES['image-to-video'], ['image-to-video']],
   [CAPABILITY_NAMES['last-frame'], ['last-frame']],
 ]
 
@@ -147,12 +177,15 @@ export function runSeconds(model: BackendModel, results: readonly Result[]): num
 }
 
 /** Model families by the library's names for them. */
-const FAMILIES: Record<string, string> = {
+export const FAMILIES: Readonly<Record<string, string>> = {
   sd1: 'SD 1.5',
   sd2: 'SD 2',
   sdxl: 'SDXL',
   sd3: 'SD 3',
   flux: 'Flux',
+  flux2: 'Flux.2',
+  'qwen-image': 'Qwen-Image',
+  'qwen-image-edit': 'Qwen-Image-Edit',
   'moss-image': 'MOSS-Image',
   wan: 'Wan',
   'hunyuan-video': 'HunyuanVideo',
@@ -189,6 +222,15 @@ const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel
 /** A model's price as the user reads it: US$0.04/次, ¥0.99/秒. */
 export const priceText = (price: Price): string => `${money(price)}/${PER[price.per]}`
 
+/** What a platform's model costs as its `prices` tell: the lowest, 起 where some are higher; 价格未知 with none. */
+export function pricesText(prices: readonly Price[] = []): string {
+  const lowest = prices.reduce((min, p) => (min && min.amount <= p.amount ? min : p), prices[0])
+  if (!lowest) return '价格未知'
+  if (prices.every((p) => !p.amount)) return '免费'
+  if (prices.some((p) => p.per !== lowest.per || p.currency !== lowest.currency)) return '按档位计费'
+  return priceText(lowest) + (prices.some((p) => p.amount > lowest.amount) ? '起' : '')
+}
+
 /** `verb` before a credential's title, spaced as Chinese text spaces a Latin word: 需要 API 密钥, 粘贴访问令牌. */
 const before = (verb: string, title: string): string => `${verb}${/^[A-Za-z0-9]/.test(title) ? ' ' : ''}${title}`
 
@@ -200,3 +242,18 @@ export const pasteText = (title: string): string => before('粘贴', title)
 
 /** ⌘ on a Mac, Ctrl elsewhere, for shortcut hints. */
 export const MOD = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'
+
+/**
+ * How many `nodes` there are, every kind counted: by 张 when all are pictures, by 段 when all are videos, else by 项, as
+ * a text, or a picture beside a video, is not one of the other. The selection's label, a folded frame and the notice of
+ * a deletion say it.
+ */
+export function howMany(nodes: readonly NodeRecord[]): string {
+  const units = new Set(
+    nodes.map((n) => {
+      const p = readImage(n)
+      return p ? (isVideo(p) ? '段' : '张') : '项'
+    }),
+  )
+  return `${nodes.length} ${units.size === 1 ? [...units][0] : '项'}`
+}

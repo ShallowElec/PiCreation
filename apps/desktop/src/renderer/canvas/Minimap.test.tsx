@@ -50,3 +50,17 @@ it('a click on the map while a zoom glides goes there at the zoom the glide is h
   await page.fire('pointerup', 'minimap-map', at)
   expect({ moved: view.heading.x !== 0, z: view.heading.z }).toEqual({ moved: true, z: 2 })
 })
+
+it('the window’s area is drawn whole on the map while the camera is far from the work, not as a mark on its rim', async () => {
+  const { page } = map()
+  await page.settle()
+  const style = page.styleOf('minimap-view')!
+  const [x = NaN, y = NaN] = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(String(style.transform))?.slice(1).map(Number) ?? []
+  const [w, h] = [parseFloat(String(style.width)), parseFloat(String(style.height))]
+  const size = mapSize(viewport)
+  // At the scale the map is drawn at, the window's area keeps the window's shape, which a mark on the rim does not.
+  expect({ inside: x >= 0 && y >= 0 && x + w <= size.w && y + h <= size.h, shape: Math.round((w / h) * 100) / 100 }).toEqual({
+    inside: true,
+    shape: viewport.w / viewport.h,
+  })
+})

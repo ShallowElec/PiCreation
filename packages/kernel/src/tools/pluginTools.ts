@@ -199,7 +199,7 @@ export class PluginTools {
           'unavailable',
           `The plugin that provides ${name} stopped during the call, and its tools are gone until it runs again. What it changed before it stopped stays; look at the canvas again before going on.`,
         )
-      return { text: `${name} failed: ${error instanceof Error ? error.message : String(error)}`, isError: true }
+      throw error
     } finally {
       this.#calls.delete(call)
     }

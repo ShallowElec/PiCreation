@@ -1,37 +1,71 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
+import { onceAMinute } from './faults'
 import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
-import { Project } from './project'
+import { ASSETS, folderThere, Project } from './project'
+import { hasProject } from './projects'
 import { laneAt } from './runs'
 import { Session } from './session'
+import type { LostTasks } from './shared/api'
 import { readImage } from './shared/image'
+import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { newPictureRecipe } from './shared/standing'
 
 /**
- * Opens the project in `dir` and the runs kept from its last time, and returns how to start it as a session wired to
- * the kernel's backends, log and events. The caller closes its current session between the two, reading which one that
- * is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has its session
- * closed rather than left running. The ledger is read only at the start, so when the project is the one that was open,
- * it holds what that session's runs spent as they stopped.
+ * Opens the project in `dir`, and returns its name and how to start it, with the runs kept from its last time, as a
+ * session wired to the kernel's backends, log and events. The caller closes its current session between the two, reading
+ * which one that is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has
+ * its session closed rather than left running. The kept runs and the ledger are read again at the start, as the session
+ * that closes may have put spend of a rented machine down to this project meanwhile.
+ * `tell` hears what the person is to be told of them once.
  */
-export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
-  const { dataDir, version, logs, persons } = parts
+export async function openSession(
+  parts: KernelParts,
+  dir: string,
+  name: string,
+  tell: (notice: LostTasks) => void,
+): Promise<{ name: string; start: () => Promise<Session> }> {
+  const { dataDir, version, logs, projects } = parts
+  // One made here only now is not the one that was in this folder before. With its `assets/` there it is that one, which
+  // lost its file.
+  if (!(await hasProject(dir)) && !(await folderThere(join(dir, ASSETS)))) await projects.newIn(dir)
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
-  const keptFile = join(dataDir, 'runs', `${createHash('sha256').update(dir).digest('hex').slice(0, 16)}.json`)
-  await mkdir(join(dataDir, 'runs'), { recursive: true })
-  const kept = await KeptRuns.open(keptFile, (error) =>
-    logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
-  )
+  const keptFile = KeptRuns.fileOf(dataDir, dir)
+  await mkdir(dirname(keptFile), { recursive: true })
+  await readFile(keptFile).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  // Opened, as one whose last line is cut has to be written to. What it warns of is said at the start.
+  await Ledger.open(join(dir, LEDGER), () => undefined)
+  return {
+    name: project.name,
+    async start() {
+      const kept = await keptRuns(parts, keptFile, project, tell)
+      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
+    },
+  }
+}
+
+/** The runs kept in `file` for `project`, and what their people chose, read for them to go on with. */
+async function keptRuns(
+  { logs, persons }: KernelParts,
+  file: string,
+  { dir, name }: Project,
+  tell: (notice: LostTasks) => void,
+): Promise<KeptRuns> {
+  const kept = await KeptRuns.open(file, (error) => logs.add('kernel', 'warn', `the runs kept for ${dir} are damaged: ${messageOf(error)}`))
+  // Nothing says any more which task it was, so nothing else would.
+  if (kept.lost) tell({ project: name, ...kept.lost })
   // A kept run goes on where its person chose to run its model, which a server's gateway keeps: had it been picked up
   // before they were read, it would go where no one chose. One who cannot be read, as no longer let into the project,
   // has their runs fail as anyone's with no choice would, and the project opens for the others.
-  const accounts = new Set(kept.list().flatMap((run) => run.origin?.account ?? []))
+  const accounts = new Set([...kept.list(), ...kept.paid()].flatMap((run) => run.origin?.account ?? []))
   await Promise.all(
     [...accounts].map((account) =>
       persons
@@ -45,7 +79,7 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
         ),
     ),
   )
-  return async () => start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
+  return kept
 }
 
 function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
@@ -54,6 +88,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   let failed = new Set<string>()
   /** While `resume` runs: the failures it lists again were logged when they happened, before the restart. */
   let resuming = false
+  const once = onceAMinute()
   /**
    * Model `id` as `account` sees it, with the backend it runs on first; a run kept from before its model's id changed
    * names it by the id it had.
@@ -82,20 +117,30 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           settings: (plugin) => parts.plugins.settingsOf(plugin),
           gpu: () => parts.gpuMonitor.state(),
         }),
+      shown: logs.shown,
       current: (kind, id) => backends.current(kind, id),
       starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),
-      priced: (job) => backends.priced(job),
+      listed: (job) => backends.listed(job),
+      unpriced: (job) => backends.unpriced(job),
+      priceable: (asked, signal) => backends.priceable(asked, signal),
       blocked: (recipe, account) => backends.blocked(recipe, account),
-      laneOf: (model, account) => laneAt(placed(model, account)?.backend),
+      offering: (account) => backends.info(account),
+      platforms: backends,
+      running: (kind) => parts.plugins.running(kind.slice(0, kind.indexOf(':'))),
+      laneOf: (model, account, on) =>
+        laneAt(on === undefined ? placed(model, account)?.backend : backends.info(account).backends.find((b) => b.id === on)),
       steps: parts.steps,
-      // A selection answers the page's call; nothing cancels it, and it reports no progress.
-      task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
+      // A selection answers the page's call; only the session's end cancels it, or a look at a picture nobody waits for any
+      // more, and neither reports progress.
+      task: (call, dir, signal, pay) => backends.task(call, dir, signal, () => undefined, pay),
       checkTask: (call) => backends.checkTask(call),
+      named: (recipe, account) => backends.named(recipe, account),
+      quoted: (named, recipe, account) => backends.quoted(named, recipe, account),
       // The bus's commands name no person, so a picture made without a recipe takes the owner's defaults.
       newRecipe: () => newPictureRecipe(parts.settings(OWNER), backends.info(OWNER)),
-      provenance: (job) => {
-        const made = backends.provenance(job)
+      provenance: (job, sentTo) => {
+        const made = backends.provenance(job, sentTo)
         return made && { app: version, ...made }
       },
       // When a model was last used only sorts the 模型库, which a run must not fail over.
@@ -125,19 +170,27 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           // A run the app was closed on did not fail.
           if (r.state !== 'failed' || r.interrupted || resuming || failed.has(r.node)) continue
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
-          // The panel shows it, in the words the card uses.
-          logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
+          // The panel shows it, in the words the card uses; what a plugin's call failed with, which has a code, is there
+          // already, from its host.
+          const said = r.detail && r.code === undefined ? `（${r.detail}）` : ''
+          logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}${said}`)
         }
         failed = new Set(runs.flatMap((r) => (r.state === 'failed' ? [r.node] : [])))
         emit('runs', runs)
       },
       // As the owner sees them, which the person channel turns into each hearer's own (`personal.ts`).
+      openRequests: () => emit('openRequests', session.openRequests(OWNER)),
       llmSpent: () => emit('llmSpent', parts.spend.outsideRuns(OWNER, session)),
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),
       error: (error) => {
-        logs.add('kernel', 'error', `could not save the project: ${error instanceof Error ? error.message : String(error)}`)
-        emit('error', `项目保存失败：${error instanceof Error ? error.message : String(error)}`)
+        logs.failed('could not save the project', error)
+        // It is tried again and again, and the mark at the project's name stays for as long as that fails.
+        const reason = inWords(error, parts.accountNeeded) ?? UNKNOWN
+        // By its code, as the system's words name the temporary file, another each time.
+        once((error as NodeJS.ErrnoException).code ?? reason, (more) => {
+          if (more === 0) emit('error', `项目保存失败：${reason}`)
+        })
       },
     },
     randomUUID,
@@ -147,6 +200,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     ledger,
     parts.accountNeeded,
   )
+  session.films.listen((job) => emit('filmJob', job))
   resuming = true
   session.resume()
   resuming = false

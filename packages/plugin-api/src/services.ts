@@ -53,6 +53,8 @@ export interface GpuDevice {
   /** NVIDIA only, e.g. `8.9`; undefined on a driver too old to say. */
   computeCapability?: string
   totalBytes: number
+  /** The most it may have, where the driver does not say how much and `totalBytes` is the least it can be. */
+  mostBytes?: number
   /** In use at the time of the call; undefined when the driver does not say. */
   usedBytes?: number
   /** The GPU shares the system's memory (Apple, and NVIDIA GPUs without memory of their own). */

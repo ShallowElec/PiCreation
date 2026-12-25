@@ -1,0 +1,298 @@
+import { expect, type Page } from '@playwright/test'
+import { answered, answerWith, launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
+
+test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    const start = startOf(window)
+    await start.getByRole('button', { name: '写剧本', exact: true }).click()
+
+    const editor = window.getByRole('main', { name: '剧本' })
+    await editor.getByLabel('场景名称').fill('潮声')
+    await editor
+      .getByLabel('剧本', { exact: true })
+      .fill('人物：阿遥\n场景：海岛码头，黄昏\n阿遥提着录音机跑向灯塔。\n阿遥停下，听见远处的船笛。')
+    await editor.getByRole('button', { name: '按行拆分', exact: true }).click()
+
+    const board = window.getByRole('main', { name: '分镜' })
+    const shots = board.getByLabel('分镜列表').getByRole('article')
+    await expect(shots).toHaveCount(2)
+    await expect(shots.getByText('缺参考图', { exact: true })).toHaveCount(2)
+    // The board opens with its first shot selected.
+    const detail = board.getByRole('complementary', { name: '镜头详情' })
+    await expect(detail.getByLabel('角色')).toHaveValue('阿遥')
+    await expect(detail.getByLabel('场景')).toHaveValue('海岛码头，黄昏')
+    await detail.getByRole('button', { name: '关闭镜头详情' }).click()
+    await shots.first().getByLabel('画面').fill('阿遥沿海堤跑向灯塔。')
+
+    await board.getByRole('button', { name: '添加到画布', exact: true }).click()
+    await expect(board).toHaveCount(0)
+    await expect(editor).toHaveCount(0)
+    await expect(window.locator('.frame')).toHaveCount(1)
+    const pictures = window.locator('.node.card2d:not(.text)')
+    await expect(pictures).toHaveCount(2)
+    await expect(window.locator('.node.card2d.text')).toHaveCount(3)
+    await pictures.first().click()
+    await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，海岛码头，黄昏')
+    // Reviewing and applying a shot list only creates unrun picture cards.
+    await expect(window.locator('.node.card2d.busy')).toHaveCount(0)
+    await expect(window.locator('.node.card2d img')).toHaveCount(0)
+
+    await window.keyboard.press('Control+z')
+    await expect(window.locator('.frame')).toHaveCount(0)
+    await expect(window.locator('.node')).toHaveCount(0)
+    await expect(start).toBeVisible()
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
+    await expect(shots).toHaveCount(2)
+    await expect(shots.first().getByLabel('画面')).toHaveValue('阿遥沿海堤跑向灯塔。')
+    await expect(board.getByRole('button', { name: '添加到画布', exact: true })).toBeEnabled()
+  } finally {
+    await app.close()
+  }
+})
+
+/** Waits until the project holds `words` as the `field` of its script or of a shot: the page saves by itself, in silence. */
+const saved = (window: Page, field: 'script' | 'action', words: string) =>
+  expect
+    .poll(() =>
+      window.evaluate(async () =>
+        (await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })).text(),
+      ),
+    )
+    .toContain(`"${field}":${JSON.stringify(words)}`)
+
+/** Loads the project anew and opens its page `name`. */
+async function reopen(window: Page, name: string) {
+  const views = window.getByRole('navigation', { name: '视图' })
+  await window.reload()
+  await openCurrentProject(window)
+  await views.getByRole('button', { name, exact: true }).click()
+}
+
+test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画面 takes and keeps what is typed next', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await startOf(window).getByRole('button', { name: '做分镜', exact: true }).click()
+    const shots = window.getByRole('main', { name: '分镜' }).getByLabel('分镜列表').getByRole('article')
+    await expect(shots).toHaveCount(1)
+    await expect(shots.getByLabel('画面')).toBeFocused()
+    await window.keyboard.type('阿遥提着录音机跑向灯塔')
+    await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
+    await saved(window, 'action', '阿遥提着录音机跑向灯塔')
+    await reopen(window, '分镜')
+    await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
+  } finally {
+    await app.close()
+  }
+})
+
+test('the 画面 of a shot in the list shows all its words, up to eight lines', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await startOf(window).getByRole('button', { name: '做分镜', exact: true }).click()
+    const words = window.getByRole('main', { name: '分镜' }).getByLabel('画面')
+    const hidden = () => words.evaluate((field) => field.scrollHeight - field.clientHeight)
+    await words.fill('阿遥提着录音机跑向灯塔。'.repeat(9))
+    await expect.poll(hidden).toBe(0)
+    const long = '阿遥提着录音机跑向灯塔。'.repeat(60)
+    await words.fill(long)
+    await expect.poll(hidden).toBeGreaterThan(0)
+    await saved(window, 'action', long)
+  } finally {
+    await app.close()
+  }
+})
+
+test('写剧本 on an empty canvas opens 剧本, which takes what is typed next after the words already there', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const write = startOf(window).getByRole('button', { name: '写剧本', exact: true })
+    const script = window.getByRole('main', { name: '剧本' }).getByRole('textbox', { name: '剧本', exact: true })
+    await write.click()
+    await expect(script).toBeFocused()
+    await window.keyboard.type('海边灯塔')
+    // A script puts nothing on the canvas by itself, which still begins with 写剧本.
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
+    await write.click()
+    await expect(script).toBeFocused()
+    await window.keyboard.type('，夜')
+    await expect(script).toHaveValue('海边灯塔，夜')
+    await saved(window, 'script', '海边灯塔，夜')
+    await reopen(window, '剧本')
+    await expect(script).toHaveValue('海边灯塔，夜')
+  } finally {
+    await app.close()
+  }
+})
+
+test("a video made with 图生视频 from a shot's picture is among that shot's versions", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await startOf(window).getByRole('button', { name: '写剧本', exact: true }).click()
+    const script = window.getByRole('main', { name: '剧本' })
+    await script.getByLabel('剧本', { exact: true }).fill('阿遥提着录音机跑向灯塔。\n阿遥停下，听见远处的船笛。')
+    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+    await window.getByRole('main', { name: '分镜' }).getByRole('button', { name: '添加到画布', exact: true }).click()
+
+    const shot = window.locator('.node.card2d:not(.text)').first()
+    await shot.locator('.card2d-media').click()
+    await shot.locator('.card2d-run').click()
+    // Offered once the picture is made. The model set makes no video, so the panel asks which should.
+    await window.getByRole('button', { name: /^图生视频/ }).click()
+    await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
+    await window.locator('.draft-card .card2d-field').click()
+    await window.keyboard.type('他回头')
+    await makeAt(window, '¥')
+    await expect(window.locator('.node video[aria-label="镜头 1"]')).toBeVisible()
+
+    // 分镜 opens at the shot of the video just made, the card selected.
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
+    const versions = window.getByRole('complementary', { name: '镜头详情' }).getByRole('region', { name: '版本', exact: true })
+    await expect(versions.getByRole('button', { name: /^版本 / })).toHaveCount(2)
+    // The shot shows its video as soon as it has one, until somebody uses the picture again.
+    await expect(versions.getByRole('button', { name: '版本 2', exact: true, pressed: true })).toBeVisible()
+    await versions.getByRole('button', { name: '版本 1', exact: true }).click()
+    await expect(versions.getByRole('button', { name: '版本 1', exact: true, pressed: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a person a shot names is given a picture in 分镜, which the picture made for the shot is then made with', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await startOf(window).getByRole('button', { name: '写剧本', exact: true }).click()
+    const script = window.getByRole('main', { name: '剧本' })
+    await script.getByLabel('剧本', { exact: true }).fill('林夏站在码头。')
+    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+    const board = window.getByRole('main', { name: '分镜' })
+    await expect(board.getByLabel('分镜列表').getByRole('article')).toHaveCount(1)
+
+    await window.getByRole('button', { name: '设定与素材', exact: true }).click()
+    const library = window.getByRole('complementary', { name: '素材与设定' })
+    await library.getByRole('button', { name: '设定', exact: true }).click()
+    await library.getByLabel('新设定名称').fill('林夏')
+    await library.getByRole('button', { name: '添加', exact: true }).click()
+    await expect(library.getByText('有 1 个镜头提到林夏')).toBeVisible()
+    await library.getByRole('button', { name: '全部加上', exact: true }).click()
+    await library.getByRole('button', { name: '关闭素材与设定', exact: true }).click()
+
+    const detail = board.getByRole('complementary', { name: '镜头详情' })
+    const face = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4EBQEAAOaAYXYH7PuAAAAAElFTkSuQmCC', 'base64')
+    await detail.getByLabel('上传「林夏」的参考图').setInputFiles({ name: 'face.png', mimeType: 'image/png', buffer: face })
+    await expect(detail.getByText('参考：林夏')).toBeVisible()
+
+    await board.getByRole('button', { name: '添加到画布', exact: true }).click()
+    const card = window.locator('.node.card2d:not(.text)')
+    await card.locator('.card2d-media').click()
+    await expect(card.getByRole('img', { name: '林夏' })).toBeVisible()
+    await card.locator('.card2d-run').click()
+    // The run was given her picture as a reference, though no line brings it.
+    const given = () =>
+      window.evaluate(async () => {
+        const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
+        const { document } = (await res.json()) as { document: { nodes: Record<string, { params: Params }> } }
+        interface Params {
+          name?: string
+          revisions?: { references: { asset: string }[] }[]
+          results?: { made?: { inputs: { role: string; asset: string }[] } }[]
+        }
+        const all = Object.values(document.nodes).map(({ params }) => params)
+        const face = all.find(({ name, revisions }) => revisions && name === '林夏')?.revisions?.at(-1)?.references[0]?.asset
+        const made = all.flatMap(({ results }) => results ?? [])[0]?.made
+        return !!face && !!made?.inputs.some(({ role, asset }) => role === 'reference' && asset === face)
+      })
+    await expect.poll(given).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a selection stays in the project after reopening without placing anything on the canvas', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const views = page.getByRole('navigation', { name: '视图' })
+    const script = page.getByRole('main', { name: '剧本' })
+    const body = script.getByRole('textbox', { name: '剧本', exact: true })
+    const passage = '  只听见水声。\n\n有一封信从门下滑进来。'
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await body.fill(passage)
+    await body.press('Control+a')
+    await script.getByRole('button', { name: '添加到分镜', exact: true }).click()
+    await expect(body).toHaveValue(passage)
+    await views.getByRole('button', { name: '画布', exact: true }).click()
+    await expect(startOf(page)).toBeVisible()
+    await expect(page.locator('.node')).toHaveCount(0)
+    await saved(page, 'action', passage)
+    await page.reload()
+    await openCurrentProject(page)
+    await expect(page.locator('.node')).toHaveCount(0)
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await expect(body).toHaveValue(passage)
+    await views.getByRole('button', { name: '分镜', exact: true }).click()
+    await expect(page.getByRole('main', { name: '分镜' }).getByRole('textbox', { name: '画面' })).toHaveValue(passage)
+  } finally {
+    await app.close()
+  }
+})
+
+test('what was typed right before the window closes is there after the next start', async () => {
+  const home = newHome()
+  const first = await launch(home)
+  const page = await first.firstWindow()
+  await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+  await page.getByRole('main', { name: '剧本' }).getByLabel('剧本', { exact: true }).fill('阿遥跑向灯塔。')
+  await page.getByRole('main', { name: '剧本' }).getByRole('button', { name: '按行拆分', exact: true }).click()
+  await page.getByRole('main', { name: '分镜' }).getByRole('textbox', { name: '画面', exact: true }).fill('阿遥沿海堤跑向灯塔。')
+  // Playwright forgets the process once the app is closed.
+  const child = first.process()
+  await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close())
+  await expect.poll(() => child.exitCode).toBe(0)
+  await first.close()
+
+  const again = await launch(home)
+  try {
+    const window = await again.firstWindow()
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
+    const picture = window.getByRole('main', { name: '分镜' }).getByRole('textbox', { name: '画面', exact: true })
+    await expect(picture).toHaveValue('阿遥沿海堤跑向灯塔。')
+  } finally {
+    await again.close()
+  }
+})
+
+test('the app asks about what it could not save, and quits without it on 仍然退出 alone', async () => {
+  // The page tries for 4 s before it says what it could not save, once for each time.
+  test.slow()
+  const app = await launch()
+  const page = await app.firstWindow()
+  await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+  // The save is never answered.
+  await app.context().route('**/rpc/execute', () => undefined)
+  const scene = page.getByRole('main', { name: '剧本' }).getByLabel('场景名称')
+  await scene.fill('潮声')
+
+  await answerWith(app, '取消')
+  await app.evaluate(({ app }) => app.quit())
+  await expect
+    .poll(() => answered(app), { timeout: 10_000 })
+    .toEqual([expect.stringMatching(/^还有未保存的改动 .*剧本.*：正在保存 取消 仍然退出$/)])
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true)
+  await expect(scene).toHaveValue('潮声')
+
+  await answerWith(app, '仍然退出')
+  const child = app.process()
+  await app.close()
+  await expect.poll(() => child.exitCode).toBe(0)
+})

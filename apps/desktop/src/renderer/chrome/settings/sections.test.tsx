@@ -48,13 +48,20 @@ it.each<[string, string, string | null, Where, string?]>([
   [
     'a section of another place, by where it is now',
     '下载失败，可在「设置 › 下载」中重试',
-    '模型库 › 下载',
+    '模型库 › 下载队列',
     { place: 'models', section: 'downloads' },
-    '下载失败，可在「模型库 › 下载」中重试',
+    '下载失败，可在「模型库 › 下载队列」中重试',
   ],
   ['a plugin’s section', '令牌见「设置 › sync」', '插件 › sync', { place: 'plugins', section: 'test.notes.sync' }, '令牌见「插件 › sync」'],
   ['a place by its name', '在「模型库」中下载推荐模型', '模型库', { place: 'models', section: 'models' }],
-  ['a section of a place', '在「模型库 › 发现」中连接浏览器扩展', '模型库 › 发现', { place: 'models', section: 'sites' }],
+  ['a section of a place', '在「模型库 › 获取模型」中连接浏览器扩展', '模型库 › 获取模型', { place: 'models', section: 'sites' }],
+  [
+    'a section by the name it had before it was renamed',
+    '在「模型库 › 发现」中连接浏览器扩展',
+    '模型库 › 获取模型',
+    { place: 'models', section: 'sites' },
+    '在「模型库 › 获取模型」中连接浏览器扩展',
+  ],
   [
     'the section a place opens at, under the place’s name',
     '在「设置 › 模型」中导入',
@@ -83,7 +90,8 @@ it.each<[string, string, string | null, Where, string?]>([
   expect(page.text()).toBe(shown)
   expect(page.said()).toEqual(link ? [link] : [])
   if (link) await page.click(link)
-  expect(store.state.place).toEqual(where)
+  // A link on the canvas keeps the way back to it.
+  expect(store.state.place).toEqual(link ? { ...where, from: CANVAS } : where)
 })
 
 it.each([
@@ -95,7 +103,7 @@ it.each([
     ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'engine'],
   ],
   [
-    'a member on a server their own devices, who the project is shared with, their own agent tokens, and the server’s models, downloads and 发现, too',
+    'a member on a server their own devices, who the project is shared with, their own agent tokens, and the server’s models, 获取模型 and downloads, too',
     ROLES.member,
     { server: true, worker: true },
     [
@@ -109,8 +117,8 @@ it.each([
       'sharing',
       'engine',
       'models',
-      'downloads',
       'sites',
+      'downloads',
       'external-agents',
     ],
   ],
@@ -142,7 +150,7 @@ it.each([
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const page = mount(<SettingsText store={store} text={text} model="SDXL base" />)
   await page.click(link)
-  expect(store.state.place).toEqual(where)
+  expect(store.state.place).toEqual({ ...where, from: CANVAS })
 })
 
 it('a member’s page on a server shows its downloads too, which every page there may see', () => {

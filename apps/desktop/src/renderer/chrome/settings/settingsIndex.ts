@@ -5,8 +5,10 @@
  * place, by more words than their names, and each plugin's settings and credentials, which open the plugin.
  */
 import type { AgentPreferences, AnimationId, Contribution, Preferences } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
+import { DEFAULT_BACKGROUND, saveBackground } from '../../background'
 import * as act from '../../actions'
 import { CANVAS, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { holds, type State, type Store } from '../../store'
@@ -18,6 +20,8 @@ export interface SettingDef {
   note?: string
   /** Other words it is looked for by. */
   synonyms?: readonly string[]
+  /** What a page must hold to have it, beyond its section, as only one that may manage the machine reads the log. */
+  scope?: Scope
   /** The names of what the plugins bring to it, such as the mirrors, which it is looked for by too. */
   names?(state: State): readonly string[]
   /** Whether it differs from its default; absent where the default is the machine's, as a folder's is. */
@@ -117,9 +121,15 @@ export const SETTINGS = {
   },
   projects: {
     section: 'general',
-    label: '新项目位置',
-    note: '更改后，已有项目保留在原位置。',
-    synonyms: ['文件夹', '存储', '路径', '保存位置'],
+    label: '项目位置',
+    note: '新项目放在这里，更改后可以把已有项目移过来。',
+    synonyms: ['数据', '数据位置', '文件夹', '存储', '路径', '保存位置', '磁盘'],
+  },
+  modelsFolder: {
+    section: 'general',
+    label: '模型位置',
+    note: '应用下载的模型放在这里，已下载的留在原处。',
+    synonyms: ['数据', '数据位置', '文件夹', '存储', '下载', '路径', '磁盘'],
   },
   wheel: {
     section: 'canvas',
@@ -138,16 +148,17 @@ export const SETTINGS = {
   depthView: {
     section: 'canvas',
     label: '3D 视图',
-    note: '开启时，聚焦图片后镜头转为 3D，输入、历史结果和编辑步骤排在周围。',
+    note: '历史结果在图片后方层叠排开；关闭后在图片上方排成一行。',
     synonyms: ['三维', '细节层', '聚焦', '卡片'],
     ...preference('depthView'),
   },
   sky: {
     section: 'motion',
-    label: '始终显示星空',
-    note: '始终在画布后方显示星空。关闭时，星空只在画布为空和镜头飞向别处时出现。',
-    synonyms: ['背景', '星星'],
-    ...preference('sky'),
+    label: '画布背景',
+    note: '选择纯色、图片或星空。图片只保存在当前设备，不随项目分享。',
+    synonyms: ['背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度'],
+    modified: (s) => !same(s.background, DEFAULT_BACKGROUND),
+    reset: (store) => saveBackground(store, DEFAULT_BACKGROUND),
   },
   motion: {
     section: 'motion',
@@ -246,6 +257,14 @@ export const SETTINGS = {
     note: '外部 Agent 的访问令牌，可以随时撤销。',
     synonyms: ['访问令牌', '撤销', 'MCP', 'token'],
   },
+  // Not a setting but where the app, its engines and its plugins say what went wrong, which a search for it is after.
+  logs: {
+    section: 'engine',
+    label: '日志',
+    note: 'PiCreation、各引擎和插件的运行记录与错误，可按来源筛选。',
+    synonyms: ['错误', '报错', '出错', '排查', 'log', '引擎日志'],
+    scope: 'admin',
+  },
   // The server's, whose defaults are the server's own, so none is marked 已修改.
   gpuRate: {
     section: 'server',
@@ -277,7 +296,7 @@ export type SettingId = keyof typeof SETTINGS
 
 /** Words beyond its name and intro that find a section, most of them for what moved out of settings to other places. */
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
-  models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '导入', '共用'],
+  models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '数据', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
   sites: ['令牌', '访问令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],
   engine: ['后端', '预算', '花费', '余额', '显卡', 'GPU', 'API 密钥', '密钥', 'key', '云端平台'],
@@ -356,7 +375,7 @@ export function search(query: string, state: State, sections: readonly Section[]
   }
   const found: [Hit, (string | undefined)[]][] = [
     ...Object.entries(SETTINGS as Record<string, SettingDef>).flatMap(([id, d]): [Hit, (string | undefined)[]][] =>
-      byId.has(d.section)
+      byId.has(d.section) && (!d.scope || holds(state, d.scope))
         ? [
             [
               { key: id, label: d.label, at: at(d.section), where: { ...placeAt(d.section), setting: id } },

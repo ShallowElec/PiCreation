@@ -1,0 +1,181 @@
+import { createHash } from 'node:crypto'
+import { equal } from '@picreation/core'
+import type { Session } from '../session'
+import { peerDocument, type PeerItem } from '../shared/calls/collaboration'
+import {
+  activeCut,
+  activeEpisode,
+  filmId,
+  filmName,
+  filmPlace,
+  openFilm,
+  readFilm,
+  replaceEpisode,
+  type Episode,
+  type Opened,
+} from '../shared/film'
+import { followCut, storedCut } from '../shared/followCut'
+import { peerCut } from '../shared/peerFilm'
+import { IMAGE, NOTHING_OFFERED, readImage, shownResult } from '../shared/image'
+import { filmChange } from '../shared/reviews'
+import { mediaOf } from '../shared/shots'
+import type { Cut, FilmSource, StoredCut } from '../shared/timeline'
+import { readWords } from '../shared/text'
+
+export const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+
+const unique = (sources: readonly FilmSource[]) =>
+  [...Map.groupBy(sources, ({ asset }) => asset).values()].flatMap((same) =>
+    same.filter((source, i) => same.findIndex((other) => equal(other, source)) === i),
+  )
+const sourceOf = (image: ReturnType<typeof readImage>): FilmSource | undefined => {
+  const shown = image && shownResult(image)
+  return shown ? mediaOf(image.name, shown) : undefined
+}
+/** `cut` as a peer sees it. An edit is taken while this says what it was made of, so it follows from the document alone. */
+const seen = (session: Session, episode: Episode, cut: StoredCut): Cut => followCut(session.bus.document, episode, cut, NOTHING_OFFERED)
+
+/** Media addresses only. The transfer channel resolves and verifies the content locally. */
+export function peerMedia(session: Session, opened: Opened): FilmSource[] {
+  const episode = activeEpisode(openFilm(readFilm(session.bus.document.nodes).film, opened))
+  return unique([
+    ...episode.cuts
+      .map((cut) => seen(session, episode, cut))
+      .flatMap((cut) => [
+        ...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])),
+        ...cut.sounds.flatMap((sound) => (sound.source ? [sound.source] : [])),
+      ]),
+    ...episode.exports.flatMap((item) => [item.video, ...item.stills]),
+    ...Object.values(session.bus.document.nodes).flatMap((node) => {
+      const source = sourceOf(readImage(node))
+      return source ? [source] : []
+    }),
+  ])
+}
+
+/**
+ * Construct the view field by field. In particular, no project paths, recipes or plugin state travel here. Of a series the
+ * peer sees the episode and cut that are open here; the keys name the episode, so an edit never lands in another.
+ */
+export function snapshot(session: Session, project: string, opened: Opened) {
+  const items: PeerItem[] = []
+  const { nodes } = session.bus.document
+  const { film, unreadable } = readFilm(nodes)
+  const episode = activeEpisode(openFilm(film, opened))
+  // Shown empty, what cannot be read would look as if it were there to be filled in.
+  const closed = (id: string) => (unreadable.includes(id) ? { name: filmName(nodes, id).slice(0, 256), value: '', closed: true } : {})
+  const { story } = episode
+  items.push({
+    key: 'story:' + episode.id,
+    kind: 'script',
+    name: (story.title || '剧本').slice(0, 256),
+    value: story.script,
+    ...closed(filmId('story', episode.id)),
+  })
+  for (const [index, shot] of story.shots.entries()) {
+    const name = (shot.number || '镜头 ' + (index + 1)).slice(0, 256)
+    items.push({ key: 'shot:' + episode.id + '/' + shot.id, kind: 'shot', name, value: shot.action })
+  }
+  // The first episode and cut of a film nobody has started are only there to be filled, and not worth a mention.
+  const started = Object.keys(nodes).some((id) => (filmPlace(id)?.type ?? 'story') !== 'story')
+  const cut = seen(session, episode, activeCut(episode))
+  if (started || cut.clips.length)
+    items.push({
+      key: 'cut:' + episode.id + '/' + cut.id,
+      kind: 'cut',
+      name: cut.name.slice(0, 256),
+      value: JSON.stringify(cut),
+      ...closed(filmId('cut', episode.id, cut.id)),
+    })
+  let number = 0
+  for (const node of Object.values(nodes)) {
+    const words = readWords(node)
+    if (!words && node.type !== IMAGE) continue
+    const name = (words?.name || readImage(node)?.name || '卡片 ' + ++number).slice(0, 256)
+    if (words) items.push({ key: 'text:' + node.id, kind: 'text', name, value: words.text })
+    items.push({ key: 'position:' + node.id, kind: 'position', name, value: node.position.x + ',' + node.position.y })
+  }
+  const layout = Object.values(nodes).flatMap((node) => {
+    const image = readImage(node)
+    const words = readWords(node)
+    if (!image && !words) return []
+    const preview = sourceOf(image)
+    return [
+      {
+        id: node.id,
+        kind: image ? ('image' as const) : ('text' as const),
+        x: node.position.x,
+        y: node.position.y,
+        ...(preview ? { preview } : {}),
+      },
+    ]
+  })
+  const edges = Object.values(session.bus.document.edges).map((edge) => ({
+    from: edge.from.node,
+    to: edge.to.node,
+    fromPort: edge.from.port,
+    toPort: edge.to.port,
+  }))
+  return peerDocument.parse({
+    project,
+    document: session.documentId,
+    rev: session.bus.rev,
+    name: session.project.name.slice(0, 256),
+    items,
+    media: peerMedia(session, opened),
+    ...(started ? { episode: episode.name } : {}),
+    layout,
+    edges,
+  })
+}
+
+export const editType = (kind: PeerItem['kind']) =>
+  kind === 'position' ? 'node.move' : kind === 'shot' ? 'shot.set' : kind === 'cut' ? 'cut.set' : 'text.set'
+
+function changeFor(session: Session, item: PeerItem, value: string, opened: Opened) {
+  const id = item.key.slice(item.key.indexOf(':') + 1)
+  if (item.kind === 'position') {
+    const pair = value.split(',')
+    if (pair.length !== 2 || pair.some((v) => !v.trim() || !Number.isFinite(Number(v)) || Math.abs(Number(v)) > 1e7))
+      throw new Error('坐标无效')
+    return { command: 'node.move', args: { moves: [{ id, position: { x: Number(pair[0]), y: Number(pair[1]) } }] } }
+  }
+  if (item.kind === 'text') return { command: 'node.setParams', args: { id, params: { text: value } } }
+  const { nodes } = session.bus.document
+  const { film } = readFilm(nodes)
+  const episode = film.episodes.find((candidate) => candidate.id === id.split('/')[0])
+  if (!episode) throw new Error('剧集已删除')
+  const edited = episodeWith(session, episode, item.kind, id.slice(episode.id.length + 1), value, opened)
+  return { command: 'film.save', args: filmChange(session.bus.document, film, replaceEpisode(film, edited), NOTHING_OFFERED, Date.now()) }
+}
+
+function episodeWith(session: Session, episode: Episode, kind: PeerItem['kind'], id: string, value: string, opened: Opened): Episode {
+  const { story, cuts } = episode
+  if (kind === 'script') return { ...episode, story: { ...story, script: value } }
+  if (kind === 'shot') {
+    if (!story.shots.some((shot) => shot.id === id)) throw new Error('镜头已删除')
+    return { ...episode, story: { ...story, shots: story.shots.map((shot) => (shot.id === id ? { ...shot, action: value } : shot)) } }
+  }
+  const current = cuts.find((cut) => cut.id === id)
+  if (!current) throw new Error('剪辑已删除')
+  const next = storedCut(peerCut(value, id, peerMedia(session, opened), seen(session, episode, current)))
+  return { ...episode, cuts: cuts.map((cut) => (cut === current ? next : cut)) }
+}
+
+/** The caller reselects the item from this revision's local projection immediately before dispatch. */
+export async function writeItem(session: Session, peer: string, item: PeerItem, value: string, opened: Opened) {
+  const change = changeFor(session, item, value, opened)
+  const result = session.execute(
+    { ...change, documentId: session.documentId, baseRev: session.bus.rev },
+    {
+      id: 'peer-' + hash(peer),
+      createdAt: Date.now(),
+      expiresAt: null,
+      kind: 'device',
+      name: '协作成员',
+      scopes: ['view', 'edit'],
+    },
+  )
+  if (!result.ok) throw new Error(result.message)
+  await session.written(result.rev)
+}

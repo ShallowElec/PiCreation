@@ -44,6 +44,11 @@ const PAD = 120
 const READABLE = 0.5
 /** No margin of its own beside the inspector: a fit's padding already keeps what it shows off the panel. */
 const FLUSH = { left: 0, top: 0, right: 0, bottom: 0, gap: 0 }
+/**
+ * Screen px from the window's left edge that the tool rail takes, with the input ports hanging off the left side of a
+ * card beside it (canvas2d.css `.rail`, `.port2d`): what a fit shows starts right of it, so the rail covers no port.
+ */
+const RAIL_CLEAR = 96
 
 /**
  * Whether the camera moved far enough from `from` to `to` to be a different place: by half the window or more, or
@@ -104,8 +109,7 @@ export class Navigation {
   /** The stop the camera is at or was last at; -1 before the first. */
   #at = -1
   #settle: ReturnType<typeof setTimeout> | undefined
-  /** The project whose camera this is; null while the library shows, whose camera is not the project's. */
-  #scope: string | null = null
+  /** The project whose camera this is; null until the canvas says. */
   #project: string | null = null
   /**
    * The camera is on a glide this sent it on: it counts as at the stop the glide is going to, not where it is on the
@@ -141,18 +145,14 @@ export class Navigation {
     return () => this.#listeners.delete(listener)
   }
 
-  /**
-   * Which project's camera the view now is, or null while the library shows: nothing is recorded or jumped to then. A
-   * different project starts a history of its own.
-   */
-  setScope(scope: string | null): void {
-    if (scope !== null && this.#project !== null && scope !== this.#project) {
+  /** Which project's camera the view now is. A different project starts a history of its own. */
+  setScope(project: string): void {
+    if (this.#project !== null && project !== this.#project) {
       this.#stops = []
       this.#at = -1
       this.#changed()
     }
-    if (scope !== null) this.#project = scope
-    this.#scope = scope
+    this.#project = project
   }
 
   /**
@@ -175,7 +175,10 @@ export class Navigation {
     // such as the room above a narrow window's inspector sheet, would leave what it shows a speck.
     const fitted = (area: Rect): Camera => {
       const camera = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4, area.h / 4)), o.maxZoom ?? 1)
-      return { ...camera, x: camera.x + area.x, y: camera.y + area.y }
+      const placed = { ...camera, x: camera.x + area.x, y: camera.y + area.y }
+      // Padding that the room cut short leaves what is shown under the rail: it is shown right of the rail instead.
+      const railed = !o.whole && area.x < RAIL_CLEAR && rect.x * placed.z + placed.x < RAIL_CLEAR && area.w > RAIL_CLEAR - area.x
+      return railed ? fitted({ ...area, x: RAIL_CLEAR, w: area.w - (RAIL_CLEAR - area.x) }) : placed
     }
     // The corner steps left of the inspector with it (canvas2d.css), so it stands at the foot of the room's right edge;
     // a narrow window's inspector is a sheet the room ends above, which the corner is under.
@@ -217,8 +220,9 @@ export class Navigation {
     this.#afterEdits(() => this.#fitAll())
   }
 
+  // The frames too, whose areas reach past the cards in them: the whole of each shows, its name and edges included.
   #fitAll(): void {
-    const box = bounds(this.places.all())
+    const box = bounds([...this.places.all(), ...this.places.groups()])
     if (box) this.goTo(box)
   }
 
@@ -266,14 +270,14 @@ export class Navigation {
   }
 
   back(): void {
-    if (this.#scope === null) return
+    if (this.#project === null) return
     // A move that has not settled yet is where Back comes back from, so it counts now.
     if (!this.#flying) this.#record()
     this.#step(this.#at - 1)
   }
 
   forward(): void {
-    if (this.#scope !== null) this.#step(this.#at + 1)
+    if (this.#project !== null) this.#step(this.#at + 1)
   }
 
   #step(to: number): void {
@@ -285,7 +289,7 @@ export class Navigation {
   }
 
   #jump(target: Camera, then?: () => void): void {
-    if (this.#scope === null) return
+    if (this.#project === null) return
     if (!this.#flying) this.#record()
     const top = this.#stops[this.#at]
     // Already there, as after pressing the same fit twice: one stop, not two.
@@ -309,7 +313,7 @@ export class Navigation {
   /** Makes where the camera is a stop, if it is far enough from the last one. */
   #record(): void {
     clearTimeout(this.#settle)
-    if (this.#scope === null) return
+    if (this.#project === null) return
     const here = this.#view.camera
     const top = this.#stops[this.#at]
     if (!top || apart(top, here, this.#view.viewport)) this.#push({ ...here })

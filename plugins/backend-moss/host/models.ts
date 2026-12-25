@@ -88,8 +88,8 @@ export interface Found {
   controls: ControlChoice[]
   /** LoRAs that make reference pictures work (an edit adapter); the first is added when references are used. */
   edits: string[]
-  /** Files the engine cannot use, with why, for the log. */
-  skipped: string[]
+  /** Why the engine cannot use a file, by its path; a model among them stands in `models` too, as `unfit` or `lacking`. */
+  skipped: Map<string, string>
 }
 
 /** Generic file names that say nothing; such a file is named after its folder. */
@@ -106,30 +106,67 @@ function bundleFor(file: string, bundles: Bundle[]): Bundle | undefined {
   return (variant && bundles.find((b) => basename(b.path).toLowerCase().includes(variant))) || bundles[0]
 }
 
+/** The first compute capability with the engine's 8-bit attention, and that of the RTX 50, which alone runs NVFP4. */
+const Q8_ATTENTION = 8
+const NVFP4 = 12
+
 /**
- * The choices the found files make. Complete bundles run at reference or high; a file runs at the tiers the engine
- * allows it. A DiT that borrows a bundle without weights also takes a text encoder file (an INT8 one when there is) and
- * a VAE file (the small one when there is).
+ * Of `tiers`, those the engine runs a DiT of precision `dit` at with a text encoder of precision `encoder` on a card of
+ * compute capability `card` (MossInfer's `resolve_tier`, as MossStudio's `tierForWeights` reads it). `inspect` answers
+ * for the bundle's own text encoder and for every card. Reference takes no quantized weights; High is 8-bit attention,
+ * which a card without it runs only for quantized weights, as on bf16 ones it would be Reference. What is not known, the
+ * weights or the card, rules nothing out by itself.
  */
-export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: number })[]): Found {
-  const found: Found = { models: [], sources: new Map(), vaes: [], loras: [], controls: [], edits: [], skipped: [] }
+export function tiersFor(tiers: string[], dit: string | null | undefined, encoder: string | null | undefined, card?: number): string[] {
+  if (dit === 'nvfp4' && card !== undefined && card < NVFP4) return []
+  const quantized = [dit, encoder].some((p) => p && p !== 'bf16')
+  const exact = card !== undefined && card < Q8_ATTENTION
+  return tiers.filter((tier) => (tier === 'reference' ? !quantized : tier === 'high' ? quantized || !exact : true))
+}
+
+/**
+ * The engine takes four reference pictures at most, the one it starts from and the one that sets the layout not among
+ * them (`engineParams`), and says how far the one it starts from may change.
+ */
+const TAKES = { maxReferences: 4, strength: true }
+
+/**
+ * The choices the found files make on a card of compute capability `card`. Complete bundles hold bf16 weights, which run
+ * at reference or high; a file runs at the tiers the engine allows it. A DiT that borrows a bundle without weights also
+ * takes a text encoder file (an INT8 one when there is) and a VAE file (the small one when there is).
+ */
+export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: number })[], card?: number): Found {
+  const found: Found = { models: [], sources: new Map(), vaes: [], loras: [], controls: [], edits: [], skipped: new Map() }
   for (const { path } of bundles.filter((b) => b.complete)) {
     found.models.push({
       id: path,
       name: `${basename(dirname(path))} ${basename(path)}`,
-      tiers: ['reference', 'high'],
+      tiers: tiersFor(['reference', 'high'], 'bf16', 'bf16', card),
       note: '模型包',
       file: path,
       family: 'moss-image',
+      imageInputs: TAKES,
     })
     found.sources.set(path, { bundle: path })
   }
   const usable = inspected.filter((file) => {
-    if (!file.loadable && file.kind !== 'unknown' && file.kind !== 'text_encoder') found.skipped.push(`${file.path}: ${file.note ?? ''}`)
+    if (!file.loadable && file.kind !== 'unknown' && file.kind !== 'text_encoder') found.skipped.set(file.path, file.note ?? '')
     return file.loadable
   })
-  const encoders = usable.filter((f) => f.kind === 'text_encoder').map((f) => f.path)
-  const encoder = encoders.find((p) => /int8/i.test(basename(p))) ?? encoders[0]
+  // Listed all the same, or whoever imported it would look for it in vain.
+  const unfit = (file: Inspected, why: string) =>
+    found.models.push({
+      id: file.path,
+      name: nameOf(file.path),
+      tiers: file.tiers?.length ? file.tiers : ['high'],
+      capabilities: [],
+      file: file.path,
+      unfit: why,
+    })
+  // What the engine says of such a file is in English, for the log.
+  for (const file of inspected) if (file.kind === 'dit' && !file.loadable) unfit(file, 'MOSS 本地引擎无法加载这个模型文件')
+  const encoders = usable.filter((f) => f.kind === 'text_encoder')
+  const encoder = encoders.find((f) => /int8/i.test(basename(f.path))) ?? encoders[0]
   for (const file of usable) {
     const choice = { id: file.path, name: nameOf(file.path), note: gib(file.size), file: file.path }
     if (file.kind === 'vae') found.vaes.push(choice)
@@ -141,17 +178,41 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
   const vae = (found.vaes.find((v) => /small/i.test(v.name)) ?? found.vaes[0])?.id
   for (const file of usable.filter((f) => f.kind === 'dit')) {
     const bundle = bundleFor(file.path, bundles)
-    const missing = !bundle ? '模型包（分词器和配置）' : bundle.complete ? null : !encoder ? '文本编码器文件' : !vae ? 'VAE 文件' : null
-    if (missing) {
-      found.skipped.push(`${file.path}：单文件 DiT 缺少${missing}`)
+    const missing = !bundle
+      ? ['模型包（分词器和配置）']
+      : bundle.complete
+        ? []
+        : [...(encoder ? [] : ['文本编码器文件']), ...(vae ? [] : ['VAE 文件'])]
+    // Of the text encoders still to get, the INT8 one leaves the most models running, so a card that cannot run this one
+    // with it cannot at all, and nothing is downloaded in vain.
+    const tiers = tiersFor(file.tiers ?? [], file.precision, bundle?.complete ? 'bf16' : encoder ? encoder.precision : 'int8', card)
+    if (file.tiers?.length && !tiers.length) {
+      const why = `这张显卡不能运行 ${file.precision ?? ''} 权重`
+      found.skipped.set(file.path, why)
+      unfit(file, why)
+      continue
+    }
+    if (missing.length) {
+      const lacks = `缺少${missing.join('、')}`
+      found.skipped.set(file.path, `单文件 DiT ${lacks}`)
+      found.models.push({
+        id: file.path,
+        name: nameOf(file.path),
+        tiers: tiers.length ? tiers : ['high'],
+        lacking: missing,
+        note: `${lacks}，请在「模型库」中下载或导入`,
+        file: file.path,
+        family: 'moss-image',
+        imageInputs: TAKES,
+      })
       continue
     }
     const note = [file.precision, gib(file.size)].filter(Boolean).join(' · ')
-    found.models.push({ id: file.path, name: nameOf(file.path), tiers: file.tiers ?? [], note, file: file.path, family: 'moss-image' })
+    found.models.push({ id: file.path, name: nameOf(file.path), tiers, note, file: file.path, family: 'moss-image', imageInputs: TAKES })
     found.sources.set(file.path, {
       bundle: bundle!.path,
       dit: file.path,
-      ...(bundle!.complete ? {} : { textEncoder: encoder!, vae: vae! }),
+      ...(bundle!.complete ? {} : { textEncoder: encoder!.path, vae: vae! }),
     })
   }
   return found

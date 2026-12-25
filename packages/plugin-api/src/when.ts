@@ -1,6 +1,6 @@
 /**
  * `when` expressions: when a contributed command, key or menu entry applies, over the page's context keys (`canvas`,
- * `depth`, `edit`, `selection`, `library`, and any key the app or a plugin adds). The grammar is `&&`, `||`, `!`,
+ * `depth`, `edit`, `selection`, `review`, and any key the app or a plugin adds). The grammar is `&&`, `||`, `!`,
  * parentheses, a bare `key` (true when its value is true or a non-empty string) and `key == 'value'`; `!` binds
  * tightest, then `&&`, then `||`. A key nobody set is false. Pure, so the page and the manifest check share it.
  */

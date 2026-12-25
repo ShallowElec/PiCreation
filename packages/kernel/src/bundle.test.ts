@@ -1,15 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ModelEntry } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { encodePng } from '../../provider-kit/test/fake.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import { Backends, type BackendCalls } from './backend'
-import { hasModel, neededModels } from './bundle'
+import { hasModel, neededModels, saveBundle, type BundleManifest } from './bundle'
 import { FORMAT } from './formats'
 import { serve } from './http'
+import { KeptRuns } from './keptRuns'
 import { createKernel, type Kernel } from './kernel'
 import { RequestFolders } from './requestFolders'
 import { SOURCE_BYTES } from './shared/calls/assets'
@@ -18,9 +21,12 @@ import { ROLES, type Principal } from './shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recipe } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
 import { readiness } from './shared/readiness'
+import type { StoryDraft } from './shared/story'
+import { emptyEpisode, filmEdit, readFilm } from './shared/film'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
+const busyChanged = vi.fn()
 let dir = ''
 let kernel: Kernel
 beforeEach(async () => {
@@ -31,6 +37,7 @@ beforeEach(async () => {
     version: '1.2.3',
     fakeBackend: true,
     token: TOKEN,
+    busyChanged,
   })
 })
 afterEach(async () => {
@@ -39,8 +46,7 @@ afterEach(async () => {
 })
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
-/** Bytes the project takes for a PNG, told apart by `shade`. */
-const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
+const png = (shade: number) => encodePng(Uint8Array.of(shade, 0, 0, 255), 1, 1)
 const recipe = (prompt: string): Recipe => ({
   ...defaultRecipe(
     { model: 'moss-image', tier: 'high', width: 128, height: 96, count: 1 },
@@ -49,6 +55,37 @@ const recipe = (prompt: string): Recipe => ({
   prompt,
   seed: 7,
 })
+
+const story = {
+  title: '潮汐来信',
+  script: '林遥按下播放键。',
+  shots: [
+    {
+      id: 'shot-2',
+      number: '2',
+      action: '渡轮亮灯',
+      people: '林遥',
+      scene: '防波堤',
+      sound: '船笛',
+      duration: '',
+      references: '',
+      source: '远处，渡轮的灯亮了。',
+      imageIds: ['picture'],
+    },
+    {
+      id: 'shot-1',
+      number: '1',
+      action: '按下播放键',
+      people: '林遥',
+      scene: '防波堤',
+      sound: '咔哒',
+      duration: '',
+      references: '',
+      source: '林遥按下播放键。',
+      imageIds: [],
+    },
+  ],
+} satisfies StoryDraft
 
 async function picture(params: Pick<ImageParams, 'results'> & Partial<ImageParams>, x = 0): Promise<string> {
   const all: ImageParams = { name: '图', recipe: recipe('灯塔'), current: 0, size: 200, steps: [], outputs: {}, ...params }
@@ -146,6 +183,43 @@ describe('a project bundle', () => {
     expect(report.pictures).toBe(2)
   })
 
+  it('keeps a hidden story node, shot order and picture links through export and import', async () => {
+    const pictureId = await picture({ results: [] })
+    const draft = { ...story, shots: story.shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.map(() => pictureId) })) }
+    const args = { put: [{ id: 'story/episode-1', params: draft }], remove: [] }
+    const outcome = await kernel.execute({ command: 'film.save', args })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const original = await openDir()
+
+    const report = await kernel.importProject({ path: await exported() })
+    const { nodes } = (await savedDocument(report.dir)) as { nodes: Record<string, { params: unknown }> }
+    expect(nodes['story/episode-1']?.params).toEqual(draft)
+    expect(await savedDocument(report.dir)).toEqual(await savedDocument(original))
+  })
+
+  it('keeps a series and media used only by its library when carrying a project to another folder', async () => {
+    const asset = await kernel.importImage(png(1))
+    const jetty = {
+      id: 'jetty',
+      source: { asset: asset!, kind: 'image' as const, name: '堤岸' },
+      tags: ['港口'],
+      origin: '',
+      collection: '',
+      created: 1,
+    }
+    const { film } = readFilm({})
+    const episodes = [
+      { ...film.episodes[0]!, story },
+      { ...emptyEpisode('e2', '夜航'), story: { ...story, title: '夜航' } },
+    ]
+    const args = filmEdit(film, { ...film, episodes, materials: [jetty] }, {}, 1)
+    expect(await kernel.execute({ command: 'film.save', args })).toMatchObject({ ok: true })
+    const report = await kernel.importProject({ path: await exported() })
+    const { nodes } = (await savedDocument(report.dir)) as { nodes: Record<string, unknown> }
+    expect(readFilm(nodes)).toEqual({ film: { entities: [], materials: [jetty], episodes }, unreadable: [] })
+    expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(Buffer.from(png(1)))
+  })
+
   it('moves what a project spent with its bundle, and opening it does not carry its pictures over again', async () => {
     const asset = await kernel.importImage(png(1))
     const made = { recipe: recipe('灯塔'), inputs: [], seed: 7, cost: { amount: 0.3, currency: 'CNY' } }
@@ -166,6 +240,25 @@ describe('a project bundle', () => {
     expect(lines.map((line) => (JSON.parse(line) as { title: string }).title)).toEqual(['生成', '对话'])
   })
 
+  it('gives an export its name only once it is whole, and never that of a file there', async () => {
+    const [source, temp, path] = [join(dir, 'a.png'), join(dir, '.temp'), join(dir, '灯塔.picreation')]
+    await writeFile(source, png(1))
+    const seen: boolean[] = []
+    const asset = {
+      id: `${sha(png(1))}.png`,
+      get path() {
+        seen.push(existsSync(path))
+        return source
+      },
+    }
+    const bundle = { manifest: {} as BundleManifest, project: Buffer.from('{}'), ledger: null, assets: [asset] }
+    await saveBundle(bundle, temp, path)
+    expect([seen, existsSync(temp)]).toEqual([[false], false])
+    const whole = await readFile(path)
+    await expect(saveBundle({ ...bundle, assets: [] }, temp, path)).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await readFile(path)).toEqual(whole)
+  })
+
   it('leaves unused files out of a bundle', async () => {
     const [used] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
     await picture({ results: [{ asset: used!, width: 1, height: 1 }] })
@@ -184,6 +277,57 @@ describe('a project bundle', () => {
     const report = await kernel.importProject({ path: path! })
     expect(await savedDocument(report.dir)).toEqual(await savedDocument(first))
     expect(report.pictures).toBe(1)
+  })
+
+  it('exports no closed project while a picture made for it is not in its file yet, but once it was opened', async () => {
+    const id = await picture({ results: [] })
+    const asset = await kernel.importImage(png(1))
+    const first = await openDir()
+    await kernel.newProject()
+    const kept = await KeptRuns.open(KeptRuns.fileOf(join(dir, 'data'), first), () => undefined)
+    await kept.finish({ node: id, results: [{ asset: asset!, width: 1, height: 1 }], shown: 1 }, {})
+    const asked = { dir: first, folder: dir }
+    await expect(kernel.exportProject(asked)).rejects.toThrow('这个项目有生成结果还没有保存：打开项目后再导出')
+    await kernel.openProject(first)
+    await kernel.newProject()
+    const { dir: imported } = await kernel.importProject({ path: (await kernel.exportProject(asked)).path! })
+    expect(await readdir(join(imported, 'assets'))).toEqual([asset])
+  })
+
+  it('keeps a project where it is until the last of its download is sent, though another opened meanwhile', async () => {
+    const asset = await kernel.importImage(png(1))
+    await picture({ results: [{ asset: asset!, width: 1, height: 1 }] })
+    const first = await openDir()
+    const { download } = await kernel.exportProject({})
+    const going = Promise.withResolvers<void>()
+    const pieces: Uint8Array[] = []
+    const sent = kernel.download(download!.split('/').at(-2)!)!.send((piece) => {
+      pieces.push(piece)
+      return going.promise
+    })
+    await kernel.newProject()
+    await expect(kernel.trashProject(first)).rejects.toThrow('请等待导出完成')
+    going.resolve()
+    await sent
+    await kernel.trashProject(first)
+    await writeFile(join(dir, 'sent.picreation'), Buffer.concat(pieces))
+    expect(await kernel.importProject({ path: join(dir, 'sent.picreation') })).toMatchObject({ pictures: 1 })
+  })
+
+  it('answers for the same export when asked again under its job, as by the page that loads as another project opens', async () => {
+    const out = join(dir, 'out')
+    await mkdir(out)
+    const asked = { folder: out, dir: await openDir(), job: 'one' }
+    const first = kernel.exportProject(asked)
+    await kernel.newProject()
+    expect(await kernel.exportProject(asked)).toEqual(await first)
+    expect(await readdir(out)).toHaveLength(1)
+  })
+
+  it('tells a server which project it exports, until that is done', async () => {
+    const idle = { runs: 0, turns: 0, films: 0, exports: [], unsaved: false }
+    await exported()
+    expect(busyChanged.mock.calls).toEqual([[{ ...idle, exports: [await openDir()] }], [idle]])
   })
 
   it.each([
@@ -289,6 +433,28 @@ describe('a project bundle', () => {
   })
 })
 
+it.each<[string, (app: Kernel) => Promise<unknown>]>([
+  ['the sample', (app) => app.openSampleBoard()],
+  ['a project file', async (app) => app.importProject({ path: await bundleOf(entries()) })],
+])('%s is refused while the projects folder the person chose is gone, which is not made', async (_, bring) => {
+  const app = await createKernel({
+    dataDir: join(dir, 'app'),
+    projectsDir: appProjects(),
+    version: '1.2.3',
+    fakeBackend: true,
+    sampleBoard: await bundleOf(entries()),
+  })
+  try {
+    const before = (await app.session()).project.dir
+    const gone = join(dir, '作品')
+    await app.moveProjects(gone)
+    await expect(bring(app)).rejects.toMatchObject({ code: 'folder-gone', message: '找不到项目文件夹「作品」' })
+    expect([(await app.session()).project.dir, existsSync(gone)]).toEqual([before, false])
+  } finally {
+    await app.close()
+  }
+})
+
 describe('the sample board', () => {
   it('opens as a new project each time and stays as the app shipped it', async () => {
     const board = await bundleOf(entries())
@@ -311,8 +477,9 @@ describe('the sample board', () => {
     }
   })
 
-  it.each<[string, (app: Kernel) => Promise<unknown>, boolean]>([
+  it.each<[string, (app: Kernel) => Promise<unknown>, boolean, (true | undefined)?]>([
     ['the empty project the app started in is deleted, not trashed', async () => undefined, false],
+    ['the empty project stays when the page asks to keep it', async () => undefined, true, true],
     [
       'a project with a picture stays',
       (app) =>
@@ -332,7 +499,7 @@ describe('the sample board', () => {
       async (app) => writeFile(join((await app.session()).project.dir, 'assets', 'note.txt'), '草稿'),
       true,
     ],
-  ])('opened from a project: %s', async (_, before, kept) => {
+  ])('opened from a project: %s', async (_, before, kept, keep) => {
     const app = await createKernel({
       dataDir: join(dir, 'app'),
       projectsDir: appProjects(),
@@ -343,7 +510,7 @@ describe('the sample board', () => {
     try {
       const started = (await app.session()).project.dir
       await before(app)
-      await app.openSampleBoard()
+      await app.openSampleBoard(keep)
       const listed = (await app.listProjects()).map((p) => p.dir)
       const there = await stat(started).then(
         () => true,
@@ -450,7 +617,7 @@ describe('the sample board', () => {
     const requests = await RequestFolders.create()
     try {
       const report = await app.openSampleBoard()
-      expect(report.models).toEqual([expect.objectContaining({ name: 'stabilityai/stable-diffusion-xl-base-1.0', sha256, present: false })])
+      expect(report.models).toEqual([expect.objectContaining({ name: 'SDXL 1.0', sha256, present: false })])
       // What the download leaves: the file in the library under the hash the queue checked, and diffusers offering it by its path.
       const file = '/models/sd_xl_base_1.0.safetensors'
       const library: ModelEntry[] = [

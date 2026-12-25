@@ -29,7 +29,7 @@ export interface SiteReader {
 
 /** A site's failed answer to a request the kernel made, naming the host, and the token when it may be the cause. */
 function failed({ auth }: Site, url: string, status: number, signedIn: boolean): KernelError {
-  const hint = !auth ? '' : signedIn ? '：检查模型库「发现」中的访问令牌' : '：可能需要登录，在模型库「发现」中填写访问令牌'
+  const hint = !auth ? '' : signedIn ? '：检查模型库「获取模型」中的访问令牌' : '：可能需要登录，在模型库「获取模型」中填写访问令牌'
   return new KernelError('unavailable', statusProblem(new URL(url).host, status, hint))
 }
 

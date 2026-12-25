@@ -8,7 +8,8 @@ import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from '
 import * as act from '../actions'
 import { api } from '../bridge'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { useStore, type Store } from '../store'
+import { Said } from '../said'
+import { holds, useStore, type Store } from '../store'
 import { blockedTip } from '../ui/labels'
 import type { Rect } from './camera'
 import type { NodeTypeView } from './nodeTypes'
@@ -60,7 +61,7 @@ export function MissingWhy({ id, view, store }: { id: string; view: NodeTypeView
       <span>{say(view)}</span>
       <span className="missing-actions">
         {(view.kind === 'missing' || view.kind === 'off') && <PluginOffer store={store} plugin={view.plugin} />}
-        <button className="link" onClick={() => void act.remove([id])}>
+        <button className="link" onClick={() => void act.removeCards(store, [id])}>
           删除
         </button>
       </span>
@@ -70,9 +71,9 @@ export function MissingWhy({ id, view, store }: { id: string; view: NodeTypeView
 
 /**
  * The panel for an edit step whose plugin does not provide it: says what the plugin is, as the page lists it, and offers
- * the way out. Its settings and results stay on the picture whatever is done here.
+ * the way out, `onRemove` on a page that may change it. Its settings and results stay on the picture until then.
  */
-export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin: string; onRemove(): void }) {
+export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin: string; onRemove?: () => void }) {
   const found = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
   // On and running, but without this step: a later version may have dropped it.
   const state = found && (found.state === 'active' || found.state === 'idle' ? '没有提供这一步' : PLUGIN_STATE[found.state])
@@ -85,9 +86,11 @@ export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin:
       </p>
       <span className="links">
         <PluginOffer store={store} plugin={plugin} />
-        <button className="link" onClick={onRemove}>
-          删除
-        </button>
+        {onRemove && (
+          <button className="link" onClick={onRemove}>
+            移除
+          </button>
+        )}
       </span>
     </>
   )
@@ -117,7 +120,10 @@ function PluginOffer({ store, plugin }: { store: Store; plugin: string }) {
 export function CatalogInstall({ store, plugin }: { store: Store; plugin: string }) {
   const installing = useStore(store, (s) => s.installing.has(plugin))
   const plugins = useStore(store, (s) => s.plugins)
+  const mayInstall = useStore(store, (s) => !('principal' in s) || holds(s, 'admin'))
+  const needsRiskNotice = useStore(store, () => act.needsPluginRiskNotice(store))
   const [offer, setOffer] = useState<act.CatalogOffer | null>(null)
+  const [confirming, setConfirming] = useState(false)
   useEffect(() => {
     let current = true
     void act.catalogOffer(plugin).then((found) => current && setOffer(found))
@@ -125,11 +131,32 @@ export function CatalogInstall({ store, plugin }: { store: Store; plugin: string
       current = false
     }
   }, [plugin, plugins])
-  if (installing) return <span className="quiet">正在安装…</span>
+  if (!mayInstall || installing) return installing ? <span className="quiet">正在安装…</span> : null
   if (!offer) return null
-  if (!offer.installable) return <span className="quiet">{offer.why}</span>
+  if (!offer.installable)
+    return (
+      <>
+        <span className="quiet">{offer.why}</span>
+        <Said text={offer.detail} />
+      </>
+    )
+  if (confirming)
+    return (
+      <span className="missing-plugin-risk">
+        第三方插件拥有和应用相同的权限，只安装信任的插件。
+        <button
+          className="link"
+          onClick={() => {
+            act.savePreferences(store, { pluginsNoticed: true })
+            void act.installFromCatalog(store, plugin)
+          }}
+        >
+          知道了并安装
+        </button>
+      </span>
+    )
   return (
-    <button className="link" onClick={() => void act.installFromCatalog(store, plugin)}>
+    <button className="link" onClick={() => (needsRiskNotice ? setConfirming(true) : void act.installFromCatalog(store, plugin))}>
       安装
     </button>
   )

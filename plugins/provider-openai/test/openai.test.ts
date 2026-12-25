@@ -28,6 +28,15 @@ afterEach(() => fake?.close())
 const model = 'gpt-image-2.6-flare'
 
 describe('OpenAI', () => {
+  it('reports that GPT Image takes references without redraw strength', async () => {
+    const backend = await openai({})
+    expect(backend.catalog().models.find((m) => m.id === model)?.imageInputs).toEqual({
+      mode: 'references',
+      maxImages: 16,
+      strength: false,
+    })
+  })
+
   it('makes a picture in one call and records what its tokens cost', async () => {
     const backend = await openai({ 'POST api.openai.com/v1/images/generations': { json: generation } })
     const { made } = await runOn(backend, { model, tier: 'low' })

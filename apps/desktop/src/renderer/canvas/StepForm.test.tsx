@@ -1,4 +1,5 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -53,7 +54,7 @@ const store = (backend: BackendInfo = offering) =>
       backend,
       settings: { model: '', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
-      preferences: {},
+      preferences: { taskModels: {} },
       contributions: { entries: [] },
       plugins: { plugins: [], problems: [] },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
@@ -63,6 +64,8 @@ const store = (backend: BackendInfo = offering) =>
     { state: 'idle' },
   )
 
+const typing = { onType: vi.fn(), onLeave: vi.fn() }
+
 const settings = (onChange: (patch: Record<string, unknown>) => void = () => undefined, models: BackendInfo = offering) => (
   <StepSettings
     store={store(models)}
@@ -71,7 +74,7 @@ const settings = (onChange: (patch: Record<string, unknown>) => void = () => und
     input={null}
     check={undefined}
     models={models}
-    cannotSelect={undefined}
+    {...typing}
     onChange={onChange}
   />
 )
@@ -97,11 +100,78 @@ it('a step’s 自动 model names the model its check says it runs on in its tip
       input={null}
       check={{ id: 's', costs: [], runs: [{ model: 'RMBG', backend: '本机' }] }}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
   expect(page.tagged('button').find((b) => b.class === 'chip')?.['data-tip']).toBe('模型：自动（RMBG）')
+})
+
+it.each([
+  ['may use the picture’s words and shows 重绘幅度', 'the step’s model takes a mask', 'sdxl', 'klein', '留空则使用原图的提示词', true],
+  ['asks for words and has no 重绘幅度', 'the step’s model is shown what to redraw', 'klein', 'sdxl', '描述选区里要画什么', false],
+  ['asks for words and has no 重绘幅度', 'the picture’s own is, and the step names none', '', 'klein', '描述选区里要画什么', false],
+])('a redraw %s where %s', (_, __, model, own, hint, there) => {
+  const redraw = {
+    ...cutOut,
+    data: {
+      name: '局部重绘',
+      version: 1,
+      settings: {
+        prompt: {
+          type: 'text',
+          title: '提示词',
+          placeholder: '留空则使用原图的提示词',
+          unmasked: { placeholder: '描述选区里要画什么', required: '写下选区里要画什么' },
+        },
+        strength: { type: 'number', title: '重绘幅度', min: 0.1, max: 1, format: 'percent', strength: true },
+        model: { type: 'model', title: '模型', task: 'inpaint' },
+      },
+    },
+  } as unknown as Contribution<'editSteps'>
+  const shown = { redraw: { as: 'fill', colour: '#ff00ff', words: 'Paint {prompt}.' } }
+  const models = {
+    ...offering,
+    models: [
+      { ...cutter('sdxl', 'SDXL', 'local'), capabilities: ['inpaint'] },
+      { ...cutter('klein', 'klein', 'local'), capabilities: ['instruct-edit', 'inpaint'], selection: shown },
+    ],
+  } as unknown as BackendInfo
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={redraw}
+      settings={{ prompt: '', strength: 1, model }}
+      input={null}
+      check={undefined}
+      models={models}
+      own={own}
+      {...typing}
+      onChange={() => undefined}
+    />,
+  )
+  expect(page.tagged('textarea').map((t) => t.placeholder)).toEqual([hint])
+  expect(page.tagged('input').some((i) => i['aria-label'] === '重绘幅度')).toBe(there)
+})
+
+it.each<[string, StepCheck | undefined, BackendInfo['models'], boolean]>([
+  ['before its check answers, so that nothing moves as it does', undefined, offering.models, true],
+  ['not once that knows of none', { id: 's', costs: [] }, offering.models, false],
+  ['not while no model can do it', undefined, [], false],
+])('keeps a place for where 自动 runs %s', (_, check, models, kept) => {
+  const page = mount(
+    <StepSettings
+      store={store({ ...offering, models })}
+      step={cutOut}
+      settings={{ model: '' }}
+      input={null}
+      check={check}
+      models={{ ...offering, models }}
+      {...typing}
+      onChange={() => undefined}
+    />,
+  )
+  expect(page.text().includes('运行于')).toBe(kept)
 })
 
 it('where a step’s model runs is a chip of its own, whose menu tells the kernel the place chosen', async () => {
@@ -111,6 +181,65 @@ it('where a step’s model runs is a chip of its own, whose menu tells the kerne
   await page.click('选择位置')
   await page.click('云端')
   expect(runOn).toHaveBeenCalledWith('rmbg', 'cloud')
+})
+
+it.each([
+  ['a platform’s', { backend: 'cloud' }],
+  ['one that is shown what to do', { selection: { erase: { as: 'fill', colour: '#ff00ff', words: 'Fill it.' } } }],
+])('a small tool’s one model, %s, is chosen from the menu where an engine here could do it, as nothing else takes it', async (_, of) => {
+  const onChange = vi.fn()
+  const task = 'erase'
+  const item = { id: 'b', kind: 'model', name: 'LaMa', state: 'available', capabilities: [task] }
+  const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'l', ready: false, library: { items: [item] } }
+  const models = {
+    ...offering,
+    models: [{ ...cutter('e', 'Eraser', 'local'), capabilities: [task], ...of }],
+    backends: [engine, ...offering.backends],
+  } as unknown as BackendInfo
+  const erase = { ...cutOut, data: { ...cutOut.data, settings: { model: { type: 'model', title: '模型', task } } } }
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={erase as unknown as typeof cutOut}
+      settings={{ model: '' }}
+      input={null}
+      check={undefined}
+      models={models}
+      {...typing}
+      onChange={onChange}
+    />,
+  )
+  await page.click('自动')
+  await page.click('Eraser')
+  expect(onChange.mock.calls).toEqual([[{ model: 'e' }]])
+})
+
+it('自动 taken again ends the platform the card had the tool run on, for the next such step too', async () => {
+  const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const model = 'cloud:cloud:c'
+  const models = { ...offering, models: [cutter(model, 'BiRefNet v2', 'cloud')] } as unknown as BackendInfo
+  const onChange = vi.fn()
+  const page = store(models)
+  const taskModels = { 'remove-background': { on: 'cloud', model }, segment: { on: 'cloud', model: 'sam' } }
+  page.set({ preferences: { taskModels } as unknown as Session['preferences'] })
+  const form = mount(
+    <StepSettings
+      store={page}
+      step={cutOut}
+      settings={{ model }}
+      input={null}
+      check={undefined}
+      models={models}
+      {...typing}
+      onChange={onChange}
+    />,
+  )
+  await form.click('BiRefNet v2')
+  await form.click('自动')
+  expect({ step: onChange.mock.calls, saved: saved.mock.calls.map(([p]) => p.taskModels) }).toEqual({
+    step: [[{ model: '' }]],
+    saved: [{ 'remove-background': null }],
+  })
 })
 
 it('a step kept on a model no longer offered can still pick the one model that can do it', async () => {
@@ -124,10 +253,83 @@ it('a step kept on a model no longer offered can still pick the one model that c
 })
 
 it.each([
+  ['the picture’s model, for a step that takes that', {}, {}, [{ model: 'SDXL', backend: '本机' }], '模型SDXL运行于本机'],
+  ['nothing while no engine is known to run it', {}, {}, [], ''],
+  ['the one model there is, at its one place', cutOut.data.settings, { model: 'birefnet' }, [], '模型BiRefNet运行于本机'],
+])('a step that leaves nothing of it to choose says in words what runs it: %s', (_, fields, values, runs, said) => {
+  const models = { ...offering, models: [cutter('birefnet', 'BiRefNet', 'local')] }
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={{ ...cutOut, data: { ...cutOut.data, settings: fields } }}
+      settings={values}
+      input={null}
+      check={{ id: 's', costs: [], runs }}
+      models={models}
+      {...typing}
+      onChange={() => undefined}
+    />,
+  )
+  expect([page.text(), page.said()]).toEqual([said, []])
+})
+
+/** What the form of a step with `fields` set to `values` sends once `press` is done on it. */
+async function sent(fields: object, values: Record<string, unknown>, press: (page: ReturnType<typeof mount>) => Promise<void>) {
+  const onChange = vi.fn()
+  const step = { ...cutOut, data: { ...cutOut.data, settings: fields } } as typeof cutOut
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={step}
+      settings={values}
+      input={{ width: 400, height: 300, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      {...typing}
+      onChange={onChange}
+    />,
+  )
+  await press(page)
+  return { page, changes: onChange.mock.calls.map(([patch]) => patch as object) }
+}
+
+const turning = {
+  crop: { type: 'crop', title: '裁剪范围' },
+  rotate: { type: 'choice', title: '旋转', options: [] },
+  flip: { type: 'boolean' },
+}
+// The step turns the picture before it mirrors it, so what a mirrored one shows turns the other way.
+it.each([
+  ['左转 90°', { rotate: 0, flip: false }, { rotate: 270, flip: false }],
+  ['右转 90°', { rotate: 270, flip: false }, { rotate: 0, flip: false }],
+  ['左转 90°', { rotate: 0, flip: true }, { rotate: 90, flip: true }],
+  ['右转 90°', { rotate: 0, flip: true }, { rotate: 270, flip: true }],
+])('%s turns the picture that way as it shows, set to %o', async (way, from, to) => {
+  expect((await sent(turning, { crop: null, ...from }, (page) => page.click(way))).changes).toEqual([to])
+})
+
+it('a slider with 0 between its ends fills from there, and a double press takes it back there', async () => {
+  const tone = { type: 'number', title: '亮度', min: -1, max: 1, step: 0.05, format: 'signed' }
+  const { page, changes } = await sent({ brightness: tone }, { brightness: 0.5 }, async (page) => {
+    expect(page.styleOf('signed')).toMatchObject({ '--zero': 0.5, '--at': 0.75 })
+    await page.fire('dblclick', '亮度')
+  })
+  expect(changes).toEqual([{ brightness: 0 }])
+  expect(page.styleOf('signed')).toMatchObject({ '--at': 0.5 })
+  const plain = await sent({ strength: { ...tone, min: 0 } }, { strength: 0.5 }, (page) => page.fire('dblclick', '亮度'))
+  expect([plain.changes, plain.page.styleOf('signed')]).toEqual([[], undefined])
+})
+
+it.each([
   ['widens a square picture by the same on each side', 1024, 1024, [[{ pad: { left: 398, right: 398, top: 0, bottom: 0 } }]]],
-  ['does nothing to a picture 16:9 already', 1920, 1080, []],
-  ['does nothing to the app’s own 16:9 size, 1344×768', 1344, 768, []],
-])('扩展为 16:9 %s', async (_, width, height, changes) => {
+  ['keeps a visible border around a picture 16:9 already', 1920, 1080, [[{ pad: { left: 480, right: 480, top: 270, bottom: 270 } }]]],
+  [
+    'keeps a visible border around the app’s own 16:9 size, 1344×768',
+    1344,
+    768,
+    [[{ pad: { left: 336, right: 336, top: 192, bottom: 192 } }]],
+  ],
+])('扩图选择 16:9 %s', async (_, width, height, changes) => {
   const outpaint = {
     plugin: 'p',
     kind: 'editSteps',
@@ -143,21 +345,22 @@ it.each([
       input={{ width, height, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={onChange}
     />,
   )
-  await page.click('扩展为 16:9')
+  await page.click('16:9')
   expect(onChange.mock.calls).toEqual(changes)
 })
 
-it('greys 扩展为 16:9 on a picture 16:9 already, with its state and why in its tip', () => {
+it('adds a visible border when 16:9 is selected for a 16:9 picture', async () => {
   const outpaint = {
     plugin: 'p',
     kind: 'editSteps',
     id: 'outpaint',
     data: { name: '扩图', version: 1, settings: { pad: { type: 'pad', title: '扩展范围' } } },
   } as unknown as Contribution<'editSteps'>
+  const onChange = vi.fn()
   const page = mount(
     <StepSettings
       store={store()}
@@ -166,15 +369,12 @@ it('greys 扩展为 16:9 on a picture 16:9 already, with its state and why in it
       input={{ width: 1920, height: 1080, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
-      onChange={() => undefined}
+      {...typing}
+      onChange={onChange}
     />,
   )
-  const button = page.tagged('button').find((b) => b['aria-label'] === '扩展为 16:9')
-  expect({ disabled: button?.['aria-disabled'], tip: button?.['data-tip'] }).toEqual({
-    disabled: 'true',
-    tip: '不支持：图片已是 16:9 或更宽',
-  })
+  await page.click('16:9')
+  expect(onChange).toHaveBeenCalledWith({ pad: { left: 480, right: 480, top: 270, bottom: 270 } })
 })
 
 it.each([
@@ -195,7 +395,7 @@ it.each([
       input={size && { ...size, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
@@ -221,7 +421,7 @@ it('a crop’s 原比例 gives back the whole picture, whatever the crop was cut
       input={{ width: 1536, height: 1536, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={onChange}
     />,
   )
@@ -248,7 +448,7 @@ it('a portrait picture’s 4:3 reads and crops as 3:4, and 对调横竖 turns th
         input={input}
         check={undefined}
         models={offering}
-        cannotSelect={undefined}
+        {...typing}
         onChange={onChange}
       />,
     )
@@ -257,11 +457,11 @@ it('a portrait picture’s 4:3 reads and crops as 3:4, and 对调横竖 turns th
     return made && { crop: made, pixels: `${Math.round(made.w * input.width)}×${Math.round(made.h * input.height)}` }
   }
   const upright = await clicked(null, '3:4')
-  const turned = await clicked(upright?.crop ?? null, '对调横竖')
+  const turned = await clicked(upright?.crop ?? null, '横竖对调')
   expect([upright?.pixels, turned?.pixels]).toEqual(['864×1152', '896×672'])
 })
 
-it('a crop’s 对调横竖 shows its name beside its icon, not only in its tip', () => {
+it('a crop’s 横竖对调 shows its name beside its icon, not only in its tip', () => {
   const adjust = {
     plugin: 'p',
     kind: 'editSteps',
@@ -276,17 +476,17 @@ it('a crop’s 对调横竖 shows its name beside its icon, not only in its tip'
       input={{ width: 896, height: 1152, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
-  expect(page.text()).toContain('对调横竖')
+  expect(page.text()).toContain('横竖对调')
 })
 
 it.each([
   ['has no known size', null, '不支持：尺寸未知'],
   ['is square', { width: 1024, height: 1024, kind: 'image' as const }, '不支持：正方形不分横竖'],
-])('a crop’s 对调横竖 is greyed with its state, and says why, while the picture %s', (_, input, tip) => {
+])('a crop’s 横竖对调 is greyed with its state, and says why, while the picture %s', (_, input, tip) => {
   const adjust = {
     plugin: 'p',
     kind: 'editSteps',
@@ -301,18 +501,18 @@ it.each([
       input={input}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
-  const swap = page.tagged('button').find((b) => b.class?.includes('crop-turn'))
+  const swap = page.tagged('button').find((b) => b.class?.includes('link unavailable'))
   expect({ disabled: swap?.['aria-disabled'], tip: swap?.['data-tip'] }).toEqual({ disabled: 'true', tip })
 })
 
 it.each([
-  ['greyed with no crop', null, true],
-  ['ready with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, false],
-])('a crop’s 重置 is always there, so the panel does not shift: %s', (_, crop, disabled) => {
+  ['free with no crop', null, '自由'],
+  ['the crop ratio with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, '1:1'],
+])('a crop keeps a ratio choice visible: %s', (_, crop, selected) => {
   const adjust = {
     plugin: 'p',
     kind: 'editSteps',
@@ -327,14 +527,9 @@ it.each([
       input={{ width: 1024, height: 1024, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
-  expect(
-    page
-      .tagged('button')
-      .filter((b) => b.class === 'chip')
-      .map((b) => 'disabled' in b),
-  ).toEqual([disabled])
+  expect(page.text()).toContain(selected)
 })

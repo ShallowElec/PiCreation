@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.fal",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "license": "Apache-2.0",
   "name": "fal.ai",
   "description": "用 fal.ai 上的 FLUX、Kling 和 MiniMax H3 Max 生成图片和视频，也为抠图等编辑步骤提供模型。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-fal",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.2" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "fal", "name": "fal.ai" }],
@@ -16,7 +16,11 @@
         "type": "secret",
         "title": "API 密钥",
         "description": "在 fal.ai 控制台的 Keys 页面创建。",
-        "getKeyUrl": "https://fal.ai/dashboard/keys"
+        "getKeyUrl": "https://fal.ai/dashboard/keys",
+        "steps": [
+          { "text": "注册 fal.ai 账号并充值", "url": "https://fal.ai/" },
+          { "text": "在 Keys 页面创建密钥", "url": "https://fal.ai/dashboard/keys" }
+        ]
       }
     }
   }

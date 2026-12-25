@@ -74,7 +74,12 @@ export function LibraryRow({
           {recommended && !item.active && <Chip>推荐</Chip>}
         </span>
         {removes ? null : downloading && !pack ? (
-          <Meter value={fraction} progress label={states.downloading} valueText={`${Math.round(fraction * 100)}%`} />
+          <Meter
+            value={fraction}
+            progress
+            label={item.paused ? '已暂停' : states.downloading}
+            valueText={`${Math.round(fraction * 100)}%`}
+          />
         ) : (
           <span className="library-state">
             {member?.asked === 'waiting' ? (

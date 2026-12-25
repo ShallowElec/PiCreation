@@ -83,17 +83,45 @@ interface Progress {
   partial?: Record<string, number>
 }
 
-class HttpError extends Error {
+/** A source that answered with no file: what that means for the person, with the answer itself for 「详情」. */
+export class HttpError extends Error {
   readonly status: number
-  constructor(status: number) {
-    super(`HTTP ${status}`)
+  readonly detail: string
+  constructor(status: number, { url }: Pick<Source, 'url'>) {
+    super(
+      status === 401 || status === 403
+        ? '下载源拒绝访问：换源重试'
+        : status === 404 || status === 410
+          ? '下载源上没有这个文件：换源重试'
+          : status === 429
+            ? '下载源限制了次数：稍后重试或换源'
+            : status >= 500
+              ? '下载源暂时出错：稍后重试或换源'
+              : `下载源没有返回文件：换源重试（状态码 ${status}）`,
+    )
     this.status = status
+    this.detail = `HTTP ${status} from ${URL.parse(url)?.host ?? url}`
   }
 }
 
-export async function sha256Of(path: string): Promise<string> {
+/** A source that answered with a web page where a file was asked for, such as one to sign in on. */
+class PageError extends Error {
+  readonly detail: string
+  constructor({ url }: Pick<Source, 'url'>) {
+    super('下载源返回了网页，不是文件：换源重试')
+    this.detail = `text/html from ${URL.parse(url)?.host ?? url}`
+  }
+}
+
+/** Whether `response` says it is a web page, though the file `target` is none. */
+const saysPage = (response: Response, target: string): boolean =>
+  /^(?:text\/html|application\/xhtml\+xml)\b/i.test(response.headers.get('content-type') ?? '') && !/\.x?html?$/i.test(target)
+/** How a page starts: a server may call any file it does not know text/html, and none of those starts so. */
+const startsPage = (first: Uint8Array): boolean => /^(?:\xef\xbb\xbf)?\s*</.test(Buffer.from(first.subarray(0, 512)).toString('latin1'))
+
+export async function sha256Of(path: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk as Buffer)
   return hash.digest('hex')
 }
 
@@ -189,10 +217,10 @@ async function get(
 }
 
 /**
- * The file's size from the first source, in route order, that answers with one; null when those that answer do not
- * say. A mirror that lacks the file must not hide the size another one knows, so every source gets asked.
+ * The size of the file `target` from the first source, in route order, that answers with one, not with that of a web page;
+ * null when those that answer do not say. A mirror that lacks the file must not hide the size another one knows, so every source gets asked.
  */
-async function sizeOf(route: Route, signal: AbortSignal): Promise<number | null> {
+async function sizeOf(target: string, route: Route, signal: AbortSignal): Promise<number | null> {
   const tried = new Set<Source>()
   let answered = false
   let error: unknown
@@ -202,7 +230,7 @@ async function sizeOf(route: Route, signal: AbortSignal): Promise<number | null>
       const { response } = await scopedFetch(source.url, { method: 'HEAD', signal }, source.headers)
       answered = true
       const length = Number(response.headers.get('content-length'))
-      if (response.ok && length > 0) return length
+      if (response.ok && length > 0 && !saysPage(response, target)) return length
     } catch (failure) {
       if (signal.aborted) throw failure
       error = failure
@@ -266,12 +294,14 @@ async function whole(
       await get(source, route, signal, {}, async (response, count) => {
         if (!response.ok || !response.body) {
           await response.body?.cancel()
-          throw new HttpError(response.status)
+          throw new HttpError(response.status, source)
         }
+        const page = saysPage(response, file.target)
         const handle = await open(`${file.target}.part`, 'w')
         let bytes = 0
         try {
           for await (const piece of response.body) {
+            if (page && bytes === 0 && startsPage(piece)) throw new PageError(source)
             await handle.write(piece)
             bytes += piece.byteLength
             count(piece.byteLength)
@@ -309,7 +339,7 @@ export async function download(
   const part = `${file.target}.part`
   const map = `${part}.json`
   await mkdir(dirname(file.target), { recursive: true })
-  const size = file.size ?? (await sizeOf(route, signal))
+  const size = file.size ?? (await sizeOf(file.target, route, signal))
   let served: Source
   if (size === null) served = await whole(file, route, signal, received, options)
   else {
@@ -318,7 +348,7 @@ export async function download(
     served = [...delivered].sort((a, b) => b[1] - a[1])[0]?.[0] ?? first
   }
   if (file.sha256) options.verifying?.()
-  if (file.sha256 && (await sha256Of(part)) !== file.sha256) {
+  if (file.sha256 && (await sha256Of(part, signal)) !== file.sha256) {
     await rm(part, { force: true })
     await rm(map, { force: true })
     throw new Error('文件校验失败，已删除：重新下载')
@@ -379,9 +409,10 @@ async function chunked(
         // A server that ignores Range answers with the whole file, which is all this chunk needs when the file is one
         // chunk; it is written from the start, over what an earlier attempt kept.
         const whole = response.status === 200 && i === 0 && end === file.size - 1
+        const page = response.ok && saysPage(response, file.target)
         if ((response.status !== 206 && !whole) || !response.body) {
           await response.body?.cancel()
-          throw new HttpError(response.status)
+          throw page ? new PageError(source) : new HttpError(response.status, source)
         }
         if (whole) {
           bytes -= got.get(i) ?? 0
@@ -389,6 +420,7 @@ async function chunked(
         }
         let at = whole ? 0 : start
         for await (const piece of response.body) {
+          if (page && at === 0 && startsPage(piece)) throw new PageError(source)
           if (at + piece.byteLength > end + 1) {
             // A source that sends more than it was asked for may have sent wrong bytes before; the chunk starts over.
             bytes -= at - i * chunk
@@ -423,7 +455,7 @@ async function chunked(
             break
           } catch (error) {
             if (signal.aborted) throw signal.reason
-            if (error instanceof HttpError && !hostTrouble(error.status)) failed.add(source)
+            if (error instanceof PageError || (error instanceof HttpError && !hostTrouble(error.status))) failed.add(source)
             lastError = error
             if (attempt >= attempts) throw error
           } finally {

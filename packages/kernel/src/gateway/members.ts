@@ -41,8 +41,12 @@ export interface MembersOptions {
   people: Pick<People, 'forget'>
   worker: Pick<GatewayWorker, 'call' | 'nameAccounts'>
   archive: Pick<Archive, 'put' | 'restore' | 'purge'>
+  /** Hears that the person `account` is disabled, as that is so and before it is written. */
+  lessened(account: string): void
   /** Whether device `id` has a page or call open at the gateway now. */
   online(id: string): boolean
+  /** Receives the notification which tells members pages that a device became online or offline. */
+  presenceChanged?(notify: () => void): void
   /** Where an invite's link starts, when the gateway knows it better than its page (`InviteInfo.origin`). */
   origin(): string | undefined
   /** The time in ms, for when a folder was last measured. */
@@ -132,7 +136,11 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
    * runs, as the worker does their jobs and requests.
    */
   const disable = async (account: Account) => {
-    if (!account.disabled) await accounts.set(account, { disabled: true })
+    if (!account.disabled) {
+      const written = accounts.set(account, { disabled: true })
+      o.lessened(account.id)
+      await written
+    }
     // The pages hear of it once, once the devices are signed out, rather than once for each device as well; whatever
     // fails after, such as a worker that cannot be reached, they have heard it all the same.
     disabling.add(account.id)
@@ -167,12 +175,14 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
   // A device signed out hears none of this, whichever listener to its revocation runs first: the one that closes its
   // streams, or the one here that tells the pages.
   const signedIn = (caller: Caller) => devices.get(caller.device.id) !== undefined
+  const tellMembers = () => streams.emit('members', (caller) => (signedIn(caller) ? everyone() : undefined))
+  o.presenceChanged?.(tellMembers)
   /** Tells `account`'s pages their devices, and the owner's pages everyone's. */
   const changed = (account: string) => {
     streams.emit('devices', (caller) =>
       caller.account.id === account && signedIn(caller) ? devices.of(account).map((d) => deviceInfo(d, caller.device.id)) : undefined,
     )
-    streams.emit('members', (caller) => (signedIn(caller) ? everyone() : undefined))
+    tellMembers()
   }
   // Devices come and go where no handler here sees it: signed in by an invite, or signed out again by a pairing given up.
   devices.onAdd((device) => changed(device.account))
@@ -263,6 +273,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       // Sharing others' projects is their owners' to do again: restoring the member does not bring it back.
       // The delete is done by now, so a worker that cannot be told for one project only leaves that kernel's client naming them until it is started again.
       for (const project of await o.projects.unshareAll(id)) {
+        o.kernels.tell({ type: 'revokeAccount', account: id, closed: `${account.name} 的账号已删除` }, project.id)
         try {
           await o.worker.nameAccounts(project)
         } catch (error) {

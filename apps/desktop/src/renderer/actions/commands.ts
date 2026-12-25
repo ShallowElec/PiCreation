@@ -1,123 +1,202 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Actor, Outcome, Undone } from '@picreation/core'
+import { equal, type Actor, type Outcome, type Undone } from '@picreation/core'
 import {
-  cardRects,
   connectBlocker,
-  MEDIA_ID,
+  isVideo,
   nameFromPrompt,
   OUT,
+  PROMPT,
   readImage,
   replacedLine,
+  type ImageParams,
+  type ownCast,
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
-import type { Preferences, Settings } from '@picreation/kernel/shared/api'
+import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
+import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
+import type { Settings } from '@picreation/kernel/shared/api'
+import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
+import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
+import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
-import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
-import type { Step } from '@picreation/kernel/shared/steps'
+import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
-import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
+import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
-import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
-import { gridNames } from '../labels'
+import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
+import { cardsSaved, changeCards, leftOfCards } from '../film/project'
+import { gridNames, howMany } from '../labels'
+import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import { noteSending, type Store } from '../store'
-import { toast } from '../toast'
+import { holds, noteSaving, noteSending, type State, type Store } from '../store'
+import { dismiss, toast } from '../toast'
+import { inTime, leftFiles, lostSoFar, saveAll } from '../unsaved'
+import { ASK_TO_EDIT } from '../ui/labels'
+import { allRects } from './added'
+import { explain, isOutdated, STEP_BY_STEP } from './refusal'
+
+/** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
+let pageStore: Store | undefined
+
+/** The newest toast saying the projects folder is gone, which the next takes the place of: both lead to one setting. */
+let folderToast: number | undefined
+
+/** Why no other project opened: the person went back to what is not saved here, which needs no message. */
+export class Stays extends Error {}
 
 /**
- * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
- * by its type (`invalidParams`), and a picture's steps' settings (`invalidSettings`).
+ * Says in a toast why a call to the kernel or the shell failed (`wordsOf`), an error's own words it leaves out
+ * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
+ * words without counting them as a new error. Where the projects folder is gone, the toast leads to the setting that
+ * chooses another.
  */
-const WORDED = /^[^：]*(参数|设置)无效：/
-
-/** A failure in words for the user; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>): string {
-  if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
-  if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
-  if (outcome.code === 'denied') return `没有权限：${outcome.message}`
-  console.warn('[command]', outcome.code, outcome.message)
-  return '操作未生效，请重试'
-}
-
-/** Why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
-export function reason(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
-
-/**
- * The system's errors a call can end in, by their code, in words for the user. The code is what Node and the system
- * put first in the message ("ENOENT: no such file or directory, copyfile …"), which tells the user nothing.
- */
-const SYSTEM_ERRORS: Record<string, string> = {
-  ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
-  EACCES: '没有读写这个文件或文件夹的权限',
-  EPERM: '没有读写这个文件或文件夹的权限',
-  EROFS: '这个位置只能读，不能写入',
-  ENOSPC: '磁盘空间不足',
-  EEXIST: '同名的文件或文件夹已经存在',
-  ENOTEMPTY: '文件夹不是空的',
-  EBUSY: '文件正被其他程序占用',
-  EISDIR: '需要文件，不是文件夹',
-  ENOTDIR: '需要文件夹，不是文件',
-  EMFILE: '同时打开的文件太多，请稍后再试',
-  ECONNREFUSED: '无法连接，对方服务可能未运行',
-  ECONNRESET: '连接已断开',
-  ETIMEDOUT: '连接超时',
-  ENOTFOUND: '找不到这个地址，请检查网络',
-  EAI_AGAIN: '找不到这个地址，请检查网络',
-}
-
-/** Says in a toast why a call to the kernel or the shell failed; a system error in words, its own words behind 「详情」. */
 export function failed(error: unknown): void {
+  if (error instanceof Stays) return
   console.error(error)
-  const text = reason(error)
-  const plain = SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
-  if (plain) toast(plain, 8000, undefined, text)
-  else toast(text)
+  const store = pageStore
+  if (store && error instanceof KernelError && error.code === 'folder-gone') {
+    if (folderToast !== undefined) dismiss(folderToast)
+    folderToast = toast(error.message, OFFER_MS, {
+      label: '更改文件夹',
+      run: () => jump(store, { ...placeAt('general'), setting: 'projects' }),
+    })
+    return
+  }
+  tell(worded(error, 'toast'))
 }
 
-/** Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch. */
-export function savePreferences(store: Store, patch: Partial<Preferences>): void {
-  const next = { ...store.state.preferences, ...patch }
-  store.set({ preferences: next })
-  void api.savePreferences(next).catch(failed)
+/** Says in a toast why something came to nothing, for what has no place of its own on the page to say it. */
+export function tell({ message, detail }: Worded): void {
+  if (detail === undefined) toast(message)
+  else toast(message, 8000, undefined, detail)
+}
+
+/** Why a call failed, told at `where` on the page: what 「详情」 opens goes in 日志 too. */
+export function worded(error: unknown, where: string): Worded {
+  const why = wordsOf(error)
+  if (why.detail !== undefined) logPage(where, why.detail, 'warn')
+  return why
+}
+
+/** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
+const clip = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most - 1)}…` : text)
+
+/** Has `logPage` ask `store` whether this page may write the log, and `failed` open on it what a failure leads to. */
+export function logFrom(store: Store): void {
+  pageStore = store
+  told.clear()
+}
+
+/**
+ * Puts a line of the page's own in 日志, under `page` (`logPageError`): where it comes from, such as a place of the canvas
+ * that failed to draw, and its words, each cut to what the log takes. Only a page that may read the log may write it
+ * (`admin`). Any other, or one with no store yet, sends nothing, as its line would be refused, and the console line the
+ * caller wrote is all there is; a failure to log goes there too.
+ */
+export function logPage(where: string, message: string, level: 'warn' | 'error' = 'error'): void {
+  if (!pageStore || !holds(pageStore.state, 'admin')) return
+  void api
+    .logPageError(clip(where, PAGE_LINE.where), clip(message, PAGE_LINE.message), level)
+    .catch((e: unknown) => console.error('[log] could not log:', e))
+}
+
+/** How long a fault is not written again, in ms: one in what runs on each frame, or is drawn so often, would fill the log. */
+const QUIET_MS = 60_000
+
+/** When each fault was written last, by where it came from and was thrown, or by itself where it does not tell. */
+const told = new Map<unknown, number>()
+
+/** Puts `error`, a fault of the page's own code at `where`, in 日志 (`logPage`), once a minute at most. */
+export function logFault(where: string, error: unknown): void {
+  const stack = error instanceof Error ? error.stack : undefined
+  // The stack may begin with the message, whose numbers may change each time; where it was thrown does not.
+  const at = stack ? `${where}\n${stack.slice(Math.max(0, stack.indexOf('\n    at ')))}` : error
+  const now = Date.now()
+  for (const [fault, when] of told) if (now - when >= QUIET_MS) told.delete(fault)
+  if (told.has(at)) return
+  told.set(at, now)
+  logPage(where, messageOf(error))
+}
+
+/**
+ * Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch and is sent
+ * only these, as another page may have changed others.
+ */
+export function savePreferences(store: Store, patch: PreferencesPatch): void {
+  store.set({ preferences: withPreferences(store.state.preferences, patch) })
+  void noteSaving(store, { preferences: patch }, api.savePreferences(patch)).catch(failed)
+}
+
+/** Has exports show 「AI 生成」 on what a model made, or not: one choice for every export, kept for the next time. */
+export function setAiMark(store: Store, aiMark: boolean): void {
+  // Who holds nothing of their own here, and may only see or edit another's project, keeps it while the page is open.
+  if (holds(store.state, 'own')) savePreferences(store, { aiMark })
+  else store.set({ preferences: { ...store.state.preferences, aiMark } })
 }
 
 /** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
 export function saveSettings(store: Store, patch: Partial<Settings>): void {
-  const next = { ...store.state.settings, ...patch }
-  store.set({ settings: next })
-  void api.saveSettings(next).catch(failed)
+  store.set({ settings: { ...store.state.settings, ...patch } })
+  void noteSaving(store, { settings: patch }, api.saveSettings(patch)).catch(failed)
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */
-export function runPluginCommand(id: string): void {
-  void api.runPluginCommand(id).catch(failed)
+export async function runPluginCommand(id: string): Promise<void> {
+  if (await allSaved('运行')) await api.runPluginCommand(id).catch(failed)
 }
 
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
- * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell.
+ * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. What went wrong
+ * is a toast's to say, or `refused`'s, for a card that shows it itself.
  */
-export async function send(command: string, args: unknown, plugin?: string, baseRev?: number): Promise<Outcome | Declined> {
-  const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }) }
+export async function send(
+  command: string,
+  args: unknown,
+  plugin?: string,
+  baseRev?: number,
+  documentId?: string,
+  id?: string,
+  refused?: (why: Worded) => void,
+  visit?: string,
+): Promise<Outcome | Declined | Unsaved> {
+  const request = {
+    command,
+    args,
+    ...(baseRev !== undefined && { baseRev }),
+    ...(documentId !== undefined && { documentId }),
+    ...(id !== undefined && { id }),
+    ...(visit !== undefined && { visit }),
+  }
+  const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
-    (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
-      failed(error)
-      return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
-    }),
+    execute()
+      .catch((error: unknown) => {
+        if (id === undefined || error instanceof KernelError) throw error
+        return execute()
+      })
+      .catch((error: unknown) => {
+        if (refused) {
+          console.error(error)
+          refused(worded(error, 'canvas'))
+        } else failed(error)
+        return { ok: false, code: 'failed', message: wordsOf(error).message, rev: -1 } as const
+      }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    toast(explain(outcome))
+    (refused ?? tell)(outcome.code === 'unsaved' ? outcome : { message: explain(outcome) })
   return outcome
 }
 
 /**
- * Sends a command that replaces a list someone else may be changing too, such as a picture's edit steps or its lines,
- * based on the revision the page's copy is at, so it never overwrites what the page has not seen. When someone else
+ * Sends a command that replaces a list someone else may be changing too, such as a picture's lines, based on the revision the page's copy is at, so it never overwrites what the page has not seen. When someone else
  * changed it since, the page shows their change and says so, and the command is dropped. When only the page's own
  * commands still on their way, or a run storing its results, wrote it since, it is sent again once the page has caught
  * up: the person knows their own changes, and a run never writes these lists.
@@ -152,7 +231,7 @@ function writerName(clients: readonly Presence[], actor: Actor): string {
   return person?.name ?? '别人'
 }
 
-export const createdId = (outcome: Outcome | Declined): string | null => {
+export const createdId = (outcome: Outcome | Declined | Unsaved): string | null => {
   if (!outcome.ok) return null
   const result = outcome.result as { id?: unknown }
   return typeof result.id === 'string' ? result.id : null
@@ -160,7 +239,8 @@ export const createdId = (outcome: Outcome | Declined): string | null => {
 
 /**
  * Connects picture or text `from` to picture `to` at `role`, or says why it cannot. A socket that takes one line and has
- * one gets the new line in its place, in the same undo step.
+ * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt, and a
+ * layout is taken for a picture whose depth is read first.
  */
 export async function connect(store: Store, from: string, to: string, role: Socket): Promise<void> {
   const { doc, backend } = store.state
@@ -169,12 +249,16 @@ export async function connect(store: Store, from: string, to: string, role: Sock
     toast(blocker)
     return
   }
-  const out = readText(doc.nodes[from]) ? TEXT_OUT : OUT
   const replace = replacedLine(doc, to, role)?.id
-  await sendSeen(store, 'edge.connect', { from: { node: from, port: out }, to: { node: to, port: role }, ...(replace && { replace }) })
+  if (role === PROMPT) await sendSeen(store, 'edge.connectText', { from, to, mode: NEW_TEXT_MODE, ...(replace && { replace }) })
+  else if (role === 'control') await sendSeen(store, 'edge.connectLayout', { from, to, ...(replace && { replace }) })
+  else await sendSeen(store, 'edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
 export const disconnect = (store: Store, edge: string) => sendSeen(store, 'edge.disconnect', { id: edge })
+
+/** Has the words of the text feeding picture `id` go before, after or in place of its own prompt. */
+export const joinText = (store: Store, id: string, mode: TextMode) => changeCards(store, [{ id, params: { textMode: mode } }])
 
 /** Likes (or unlikes) the current result of each of these pictures, as one undo step. */
 export async function like(store: Store, ids: string[], liked: boolean): Promise<void> {
@@ -188,14 +272,169 @@ export async function like(store: Store, ids: string[], liked: boolean): Promise
 /** Likes (or unlikes) result `index` of picture `id`, whether the picture shows it or not. */
 export const likeResult = (id: string, index: number, liked: boolean) => send('image.like', { items: [{ id, index }], liked })
 
-/** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
-export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
-  if (!readImage(store.state.doc.nodes[id])) return
-  await sendSeen(store, 'image.setSteps', { id, steps })
+/** How long a notice with 撤销 stays: long enough to read what was done and reach back. */
+export const UNDO_MS = 8000
+/**
+ * Takes away the notice of the newest removal of results or cards: only its 撤销 is left, as an older one's would take
+ * back a newer one.
+ */
+let removalNotice: (() => void) | undefined
+
+/**
+ * Shows `said` with 撤销, which takes back the step the person's command made at revision `rev` (`undoStep`). The notice
+ * goes once another step is the person's newest, as a later change of theirs or an undo from the toolbar makes one: its
+ * 撤销 would no longer take back what it says.
+ */
+function undoNotice(store: Store, said: string, rev: number): void {
+  removalNotice?.()
+  const gone = () => {
+    off()
+    dismiss(id)
+  }
+  const id = toast(said, UNDO_MS, {
+    label: '撤销',
+    run: () => {
+      gone()
+      void undoStep(store, rev)
+    },
+  })
+  // Until the page has the step, the history it has is of before it. The toasts do not say when the notice times out,
+  // so this watches on till the next step or notice; each notice ends the one before, so one is watched at a time.
+  const off = store.subscribe(() => {
+    if (store.state.rev >= rev && store.state.history.undoRev !== rev) gone()
+  })
+  removalNotice = gone
 }
 
-/** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
-export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
+/** How many times 撤销 on a notice tries while steps keep landing between its look and its undo, before it says so. */
+const UNDO_TRIES = 3
+
+/**
+ * Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back
+ * (`History.undoRev`), looking once the page has that revision, as the notice comes with the command's answer, which
+ * may be before the page has the step. Based on the revision the page has, so a step that lands meanwhile, which the
+ * page has not seen, is never taken back in its stead: the kernel refuses the undo as stale then, and the page looks
+ * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
+ * back (`other_step`), as an older one is once this one has nothing left to take back.
+ */
+export async function undoStep(store: Store, rev: number): Promise<void> {
+  // The project may have been made view-only for the person since, which the kernel would refuse the undo for.
+  if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
+  if (store.state.rev < rev) await store.reached(rev)
+  for (let tries = 1; ; tries++) {
+    if (store.state.history.undoRev !== rev) return void toast(STEP_BY_STEP)
+    const baseRev = store.state.rev
+    const outcome = await noteSending(api.undo(baseRev, { step: rev }).catch(failed))
+    if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES)
+      return void undone(store, outcome)
+    await store.reached(outcome.rev)
+  }
+}
+/**
+ * The results each page has on their way out, by picture and file, until its copy no longer shows them: a removal
+ * before then leaves them out, as a second click on a ×, or a second Delete, which the kernel would refuse as a result
+ * no longer there.
+ */
+const removing = new WeakMap<Store, Set<string>>()
+
+/**
+ * Removes the results of picture `id` made as files `assets` as one undo step, and says with 撤销 what `said` makes of
+ * the files it sent, which leave out those already on their way out, as 撤销 brings back only the ones sent. 撤销 takes
+ * the step back while it is still the person's newest (`undoNotice`).
+ */
+async function removeResults(store: Store, id: string, assets: string[], said: (sent: string[]) => string): Promise<void> {
+  const pending = removing.get(store) ?? new Set<string>()
+  removing.set(store, pending)
+  const key = (asset: string) => `${id} ${asset}`
+  const sent = assets.filter((asset) => !pending.has(key(asset)))
+  if (!sent.length) return
+  for (const asset of sent) pending.add(key(asset))
+  const gone = () => {
+    for (const asset of sent) pending.delete(key(asset))
+  }
+  const outcome = await send('image.removeResults', { id, assets: sent })
+  if (!outcome.ok) {
+    gone()
+    return
+  }
+  void store.caughtUp().then(gone)
+  undoNotice(store, said(sent), outcome.rev)
+}
+
+/**
+ * Deletes the cards `ids` as one undo step, and says so with 撤销, as a key or a menu leaves nothing in sight where
+ * they were: 「已删除「name」」 for one card, 「已删除 N 张」 for more. 撤销 takes the step back while it is still the
+ * person's newest (`undoNotice`).
+ */
+export async function removeCards(store: Store, ids: string[]): Promise<void> {
+  const nodes = ids.flatMap((id) => store.state.doc.nodes[id] ?? [])
+  if (!nodes.length) return
+  const outcome = await remove(ids)
+  if (!outcome.ok) return
+  const name = nodes.length === 1 ? (nodes[0]!.params as { name?: unknown }).name : undefined
+  undoNotice(store, typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`, outcome.rev)
+}
+
+/**
+ * Whether result `index` of picture `p` can be removed on its own (删除这张): one of several. The last one goes with its
+ * card (删除), so no card is left showing nothing.
+ */
+export const removable = (p: ImageParams, index: number): boolean => !!p.results[index] && p.results.length > 1
+
+/**
+ * Removes picture `id`'s result made as file `asset` (删除这张, or 这段 for a video), as one undo step with a notice
+ * offering 撤销. By its file, not its place: a menu names the result it opened on, and its place can hold another by the
+ * time it is picked; one the page's copy no longer has is gone already, and nothing is removed in its stead.
+ */
+export async function removeResult(store: Store, id: string, asset: string): Promise<void> {
+  const r = readImage(store.state.doc.nodes[id])?.results.find((x) => x.asset === asset)
+  if (r) await removeResults(store, id, [r.asset], () => `已删除这${r.kind === 'video' ? '段' : '张'}结果`)
+}
+
+/**
+ * Why picture `p` cannot keep only its liked results (只保留喜欢的), or null when it can: some are liked and some not.
+ * Worded for the menu entry it greys.
+ */
+export function keepLikedBlocker(p: ImageParams): string | null {
+  const liked = p.results.filter((r) => r.liked).length
+  if (liked === 0) return '先把要保留的结果标为喜欢'
+  return liked === p.results.length ? '结果都已标为喜欢' : null
+}
+
+/** Removes picture `id`'s results not liked (只保留喜欢的), as one undo step with a notice offering 撤销. */
+export async function keepLiked(store: Store, id: string): Promise<void> {
+  const p = readImage(store.state.doc.nodes[id])
+  if (!p || keepLikedBlocker(p)) return
+  const unliked = p.results.flatMap((r) => (r.liked ? [] : [r.asset]))
+  await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
+}
+
+/** Replaces picture `id`'s edit steps: adding, moving, turning on or off and removing one all come here. Drafts stay. */
+export function setSteps(store: Store, id: string, steps: Step[]): void {
+  const p = readImage(store.state.doc.nodes[id])
+  if (p) changeCards(store, [{ id, params: { steps: withDrafts(steps, p.steps) } }])
+}
+
+/**
+ * Makes what the tool in the person's hand is set to the step it becomes in picture `id`, as it is about to run, if that
+ * is as the page saw it at `rev`: else what someone set or took back since would be written over. `why` it is no step. It
+ * is one undo step with what was set of it in `visit`.
+ */
+export async function putStep(
+  id: string,
+  tool: Tool,
+  { rev, documentId }: Pick<State, 'rev' | 'documentId'>,
+  visit?: string,
+): Promise<{ rev: number; why?: Worded }> {
+  let why: Worded | undefined
+  const outcome = await send('image.putStep', { id, ...tool }, undefined, rev, documentId, undefined, (said) => (why = said), visit)
+  if (outcome.ok) return { rev: outcome.rev }
+  return { rev: outcome.rev, why: why && !isOutdated(outcome, rev) ? why : { message: '参数刚有变化，未运行' } }
+}
+
+/** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
+export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
+  send('image.chooseVariant', { id, step, asset, ...(at === undefined ? {} : { at }) })
 
 /**
  * Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. A line already in a socket that
@@ -214,56 +453,60 @@ export async function rewire(store: Store, edge: string, to: string, role: Socke
   await send('edge.rewire', { id: edge, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
-/**
- * The description each picture was last sent with, until the page's copy of the document shows it: the kernel answers
- * a command before it broadcasts the change, so for a moment the document still holds the older text.
- */
-const sentPrompts = new Map<string, string>()
+/** The fields of `patch` that are not left out. */
+const given = (patch: object) => Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))
 
 /**
- * Picture `id`'s description as last written. A change that rewrites it, such as adding a LoRA's trigger words, starts
- * from this, so it builds on typing sent a moment before rather than undoing it.
+ * The name of picture `p` once its recipe is `recipe`. A grid cell's follows its values, so a cell changed in place never
+ * names what it no longer is, until the user names it.
  */
-export const latestPrompt = (store: Store, id: string): string =>
-  sentPrompts.get(id) ?? readImage(store.state.doc.nodes[id])?.recipe?.prompt ?? ''
-
-export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
-  const p = readImage(store.state.doc.nodes[id])
-  if (!p?.recipe) return
-  const current: Recipe = { ...p.recipe, prompt: latestPrompt(store, id) }
-  if (Object.entries(patch).every(([k, v]) => JSON.stringify(current[k as keyof Recipe]) === JSON.stringify(v))) return
-  // Only the fields that changed go to main, which merges them into its own copy of the recipe.
-  const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
-  // The name follows the description until the user names the picture.
-  if (patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)) args.name = nameFromPrompt(patch.prompt)
-  else if (p.gridAxes) {
-    // A grid cell's name follows its values the same way, so a cell changed in place never names what it no longer is.
-    const { backend } = store.state
-    const names = gridNames(backend)
-    const now = cellName({ ...current, ...patch }, p.gridAxes, backend, names)
-    if (now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names)) args.name = now
-  }
-  const { prompt } = patch
-  if (prompt !== undefined) sentPrompts.set(id, prompt)
-  await send('image.setRecipe', args)
-  if (prompt !== undefined)
-    void store.caughtUp().then(() => {
-      if (sentPrompts.get(id) === prompt) sentPrompts.delete(id)
-    })
+function cellRenamed({ backend }: Pick<State, 'backend'>, p: ImageParams, recipe: Recipe): string {
+  if (!p.recipe || !p.gridAxes) return p.name
+  const names = gridNames(backend)
+  const now = cellName(recipe, p.gridAxes, backend, names)
+  return now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names) ? now : p.name
 }
 
 /**
- * Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. Only the
- * fields that differ go to main, and a picture none differ in is left out.
+ * Changes fields of picture `id`'s recipe. `was`, when given, holds what stood in those the person wrote in as they
+ * began: what others wrote there since stays.
  */
-export async function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): Promise<void> {
-  const items = changes.flatMap(({ id, recipe }) => {
-    const current = readImage(store.state.doc.nodes[id])?.recipe
-    if (!current) return []
-    const changed = Object.entries(recipe).filter(([k, v]) => JSON.stringify(current[k as keyof Recipe]) !== JSON.stringify(v))
-    return changed.length ? [{ id, recipe: Object.fromEntries(changed) }] : []
+export function setRecipe(store: Store, id: string, patch: Partial<Recipe>, was: Partial<Recipe> = {}): void {
+  const node = store.state.doc.nodes[id]
+  const p = readImage(node)
+  // The card can be gone by the time its field is left, which the person is then told, with their words.
+  if (!p?.recipe) return void (node || changeCards(store, [{ id, params: { recipe: patch } }]))
+  const before = { ...p.recipe, ...was }
+  const recipe: Recipe = { ...before, ...given(patch) }
+  if (equal(before, recipe)) return
+  // The name follows the description until the user names the picture.
+  const follows = patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)
+  const name = follows ? nameFromPrompt(patch.prompt!) : cellRenamed(store.state, p, recipe)
+  changeCards(store, [{ id, params: { recipe, name }, was: { recipe: before } }])
+}
+
+/**
+ * Gives picture `id` back the fields `patch` of an older result's recipe and `cast`, what is its own of the settings that
+ * result was made with (`ownCast`), in one undo step.
+ */
+export async function takeBack(store: Store, id: string, patch: Partial<Recipe>, cast: ReturnType<typeof ownCast>): Promise<void> {
+  if (!cast) return setRecipe(store, id, patch)
+  await cardsSaved(store, [id])
+  const p = readImage(store.state.doc.nodes[id])
+  if (!p?.recipe) return
+  const name = patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt) ? nameFromPrompt(patch.prompt) : p.name
+  await send('image.setRecipe', { id, recipe: patch, name, cast })
+}
+
+/** Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. */
+export function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): void {
+  const cards = changes.flatMap(({ id, recipe: next }) => {
+    const p = readImage(store.state.doc.nodes[id])
+    if (!p?.recipe) return []
+    const recipe = { ...p.recipe, ...given(next) }
+    return [{ id, params: { recipe, name: cellRenamed(store.state, p, recipe) } }]
   })
-  if (items.length) await send('image.setRecipes', { items })
+  changeCards(store, cards)
 }
 
 /**
@@ -279,17 +522,15 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   if (missing === null) return []
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
-  const nodes = namedHere(
-    placed(withoutSources(copied, missing), at, cardRects(store.state.doc), view),
-    store.state.backend,
-    stepFieldsOf(store.state.contributions.entries),
-  )
+  const { doc, backend, contributions } = store.state
+  const there = settledIn(placed(withoutSources(copied, missing), at, allRects(store), view), doc)
+  const nodes = namedHere(there, backend, stepFieldsOf(contributions.entries))
   const outcome = await send('canvas.paste', { nodes, edges: copied.edges })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
 }
 
 export const setCurrent = (id: string, index: number) => send('image.setCurrent', { id, index })
-export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
+export const rename = (store: Store, id: string, name: string) => changeCards(store, [{ id, params: { name } }])
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })
 /** Puts the cards of `ids` on top of the others or under them, keeping their order among themselves. */
@@ -307,46 +548,168 @@ export async function bringIntoSight(store: Store, ids: readonly string[]): Prom
   store.set({ bringIntoSight: { ids, clear: null } })
 }
 
+/** How long an offer shows, such as of a tidy that grows the frames: long enough to read it and take it, and closable. */
+const OFFER_MS = 8000
+
 /**
  * Tidies `target` (kernel shared/tidy.ts) as one undoable step, or says why it cannot, or that it already is. All it
  * tidied is then brought into sight, the cards it left where they were too: a tidy can spread them past the window's
  * edge, where the person would not see what it did, and the board is seen whole only with all of it.
  */
 export async function tidy(store: Store, target: TidyTarget): Promise<void> {
-  const { doc } = store.state
-  const moves = tidyMoves(doc, target)
-  if (!moves) toast('未整理：会改变画框中的图片。先把画框拉大')
+  const moves = tidyMoves(store.state.doc, target)
+  if (!moves) refuseTidy(store, target)
   else if (!moves.length) toast('已经整齐')
-  else if ((await move(moves)).ok) {
-    const tidied = target === 'canvas' ? Object.keys(doc.nodes) : 'ids' in target ? target.ids : [target.frame]
-    await bringIntoSight(store, [...new Set([...tidied, ...moves.map((m) => m.id)])])
-  }
+  else if ((await move(moves)).ok) await showTidied(store, target, moves)
 }
 
 /**
- * Tells what an undo left alone: the person's later edits it kept, or why it did not happen. Saying no to the kernel's
- * question first is the person's own choice, so that needs no word. Returns whether it undid a step.
+ * Says in one sentence why a tidy was not made, as it would take pictures out of a frame or put them in. Where the
+ * frames grown to the right and down would hold their pictures tidied (`tidyGrowing`), it offers 整理并扩大画框.
  */
-function undone(outcome: UndoOutcome | void): boolean {
+function refuseTidy(store: Store, target: TidyTarget): void {
+  if (!tidyGrowing(store.state.doc, target)) toast('未整理：整理会把图片移进或移出画框')
+  else toast('未整理：画框放不下整理后的图片', OFFER_MS, { label: '整理并扩大画框', run: () => void tidyGrowingFrames(store, target) })
+}
+
+/**
+ * Tidies `target` and grows the frames to hold their pictures, as one step to undo (`canvas.arrange`), from the board
+ * as it is when the offer is taken: one changed since so that a tidy fits, or no longer can, goes as a tidy does.
+ */
+async function tidyGrowingFrames(store: Store, target: TidyTarget): Promise<void> {
+  const grown = tidyGrowing(store.state.doc, target)
+  if (!grown) return tidy(store, target)
+  if ((await send('canvas.arrange', grown)).ok) await showTidied(store, target, grown.moves)
+}
+
+/** Brings what a tidy of `target` laid out into sight, the cards it left where they were too. */
+async function showTidied(store: Store, target: TidyTarget, moves: readonly Move[]): Promise<void> {
+  const tidied = target === 'canvas' ? Object.keys(store.state.doc.nodes) : 'ids' in target ? target.ids : [target.frame]
+  await bringIntoSight(store, [...new Set([...tidied, ...moves.map((m) => m.id)])])
+}
+
+/**
+ * While a workspace of the film shows an episode and a cut that an undo or a redo, which brought the document to `rev`,
+ * left as they were, opens the first it changed, as the person must see what changed.
+ */
+async function showChanged(store: Store, { nodes }: Undone, rev: number): Promise<void> {
+  const { home, workspace, documentId, doc: before } = store.state
+  if (home || workspace === 'canvas' || !(await store.received(documentId, rev))) return
+  const { doc, opened } = store.state
+  const film = openFilm(readFilm(doc.nodes).film, opened)
+  const changed = nodes.flatMap((id) => {
+    const place = filmPlace(id)
+    const episode = film.episodes.find((e) => e.id === place?.episode)
+    if (!place || !episode) return []
+    // A comment or an export is of a cut too, which its record names.
+    const cut = place.type === 'cut' ? place.item : (doc.nodes[id] ?? before.nodes[id])?.params['cutId']
+    return { episode: episode.id, cut: episode.cuts.find((c) => c.id === cut)?.id }
+  })
+  const [first] = changed
+  const { id, activeCut } = activeEpisode(film)
+  if (!first || changed.some(({ episode, cut }) => episode === id && (cut ?? activeCut) === activeCut)) return
+  store.set({ opened: { episode: first.episode, cuts: { ...opened.cuts, ...(first.cut ? { [first.episode]: first.cut } : {}) } } })
+}
+
+/**
+ * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen.
+ * Saying no to the kernel's question first is the person's own choice, so that needs no word. Resolves with whether it
+ * undid a step.
+ */
+async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolean> {
   if (!outcome) return false
   if (outcome.ok) {
-    const { label, kept } = outcome.result as Undone
-    if (kept > 0) toast(`已撤销「${label}」，你之后改过的 ${kept} 处保留了`)
+    const result = outcome.result as Undone
+    if (result.kept > 0) toast(`已撤销「${result.label}」，之后改过的 ${result.kept} 处保留`)
+    await showChanged(store, result, outcome.rev)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
 }
 
+/** What does not happen while something is not saved. */
+type Then = '撤销' | '重做' | '生成' | '运行' | '发送' | '导出' | '分享' | '清理' | '打开'
+
+/**
+ * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
+ * it is saved: with some of it left, `then` is not to happen, which a toast says, as one does of what was let go of. Of
+ * the files still to be stored, those of `cards` alone count where given.
+ */
+export async function allSaved(then: Then, cards?: readonly string[]): Promise<boolean> {
+  const lost = lostSoFar()
+  const [left] = await saveAll(false, cards)
+  if (left) toast(`${left}，未${then}`)
+  return !left && lostSoFar() === lost
+}
+
+/**
+ * The same of cards `ids` and what feeds them alone, for what goes by those: whether the project has them as the page
+ * shows them, with the files of `files` alone. Without `then` no toast says that it does not.
+ */
+export async function written(store: Store, ids: readonly string[], then?: Then, files = ids): Promise<boolean> {
+  const lost = lostSoFar()
+  const leftNow = (): Worded | undefined => {
+    const message = leftOfCards(store, ids)
+    return leftFiles(files)[0] ?? (message === undefined ? undefined : { message })
+  }
+  if (leftNow()) await saveAll(false, files)
+  const left = leftNow()
+  if (left && then) tell({ ...left, message: `${left.message}，未${then}` })
+  return !left && lostSoFar() === lost
+}
+
+/**
+ * Sends `what` once everything typed is saved, where it is. It counts as on its way (`noteSending`) from now on: a run
+ * waiting for the same is not to go by what this is about to take back.
+ */
+const onceSaved = (then: Then, what: () => Promise<UndoOutcome | void>): Promise<UndoOutcome | void> =>
+  noteSending(allSaved(then).then((isSaved) => (isSaved ? what().catch(failed) : undefined)))
+
+/**
+ * The files and new texts the person asked for that are not on the canvas, or not off it again, each with where it is.
+ * It `isLast` unless they took a step since, which only a file still being read lets by: the kernel does what it is asked
+ * in turn.
+ */
+const coming = ({ arriving, added, history }: State) => [
+  ...arriving.flatMap(({ name, begun, asked, notMade }) =>
+    begun ? [{ name, begun, isLast: asked || begun.since === history.undoRev, notMade, said: notMade ? '未导入' : '正在导入' }] : [],
+  ),
+  ...added.flatMap(({ id, node, closing, begun, notMade }) => {
+    if (!begun || id !== undefined) return []
+    return [
+      { name: closing ?? node?.params.name, begun, isLast: true, notMade, said: closing ? '正在移除' : notMade ? '未保存' : '正在新建' },
+    ]
+  }),
+]
+
+/**
+ * Waits for the files or the new text the person asked for last while they are on their way, unless a step of theirs
+ * since is the one to undo. Whether they have come; where not, a toast says that nothing was undone, as the step before
+ * would be.
+ */
+async function landed(store: Store): Promise<boolean> {
+  const [last] = coming(store.state)
+    .filter(({ notMade }) => !notMade)
+    .sort((a, b) => b.begun.order - a.begun.order)
+  if (!last?.isLast) return true
+  const left = () => coming(store.state).filter(({ begun }) => begun.order === last.begun.order)
+  await inTime(store.until(() => left().every(({ notMade }) => notMade)))
+  const [first] = left()
+  if (first) toast(`${String(first.name)}：${first.said}，未撤销`)
+  return !first
+}
+
 /** Undoes the newest step. */
-export async function undo(): Promise<void> {
-  undone(await noteSending(api.undo().catch(failed)))
+export async function undo(store: Store): Promise<void> {
+  await undone(store, await onceSaved('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
-export async function undoTurn(turn: string): Promise<boolean> {
-  return undone(await noteSending(api.undoTurn(turn).catch(failed)))
+export async function undoTurn(store: Store, turn: string): Promise<boolean> {
+  return undone(store, await onceSaved('撤销', () => api.undoTurn(turn)))
 }
 
-export async function redo(): Promise<void> {
-  const outcome = await noteSending(api.redo().catch(failed))
-  if (outcome && !outcome.ok && outcome.code !== 'nothing_to_redo') toast(explain(outcome))
+export async function redo(store: Store): Promise<void> {
+  const outcome = await onceSaved('重做', () => api.redo())
+  if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
+  else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
 }

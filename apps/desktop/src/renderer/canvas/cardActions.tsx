@@ -5,20 +5,48 @@
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
-import { assetUrl } from '@picreation/kernel/shared/api'
+import { assetUrl, leftOf, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
-import { isVideo, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { readFilm } from '@picreation/kernel/shared/film'
+import {
+  canStartFromPicture,
+  freshness,
+  kindOf,
+  olderMade,
+  placeOf,
+  readImage,
+  shownResult,
+  stepChain,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
+import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
+import { staleSteps, stepsToRun } from '@picreation/kernel/shared/steps'
+import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
-import { openDelivery } from '../chrome/ExportCard'
+import { api } from '../bridge'
+import { givePicture, takesPictures } from '../film/settingPictures'
+import { kindName } from '../film/shotSettings'
+import { exportName, openDelivery } from '../chrome/ExportCard'
+import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
 import { MOD } from '../labels'
-import { canDragOut, dragOut, shell } from '../shell'
-import { holds, type Store } from '../store'
+import { canDragOut, dragOut, serverShell, shell } from '../shell'
+import { holds, lostJob, type Store } from '../store'
 import { toast } from '../toast'
-import { videoBlocked } from './addRows'
+import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
+import { pressCost, variantCost, type ModelCheck } from './hooks/useCheck'
+import { aboutSeconds, amounts, awayTip, usualSeconds, waitLabel, waitTip } from './RecipeBar'
+import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
+
+/** What an action's label says it costs, if anything. */
+const about = ({ costs, unpriced }: StepsSum): string => {
+  const said = amounts(costs, unpriced)
+  return said && ` ${costs.length ? '约 ' : ''}${said}`
+}
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -26,12 +54,18 @@ const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
 /** What the one picture selected can be made to do that the canvas knows how. */
 export interface PictureVerbs {
   variant(): void
-  /** Opens the picture in depth; absent where the depth view is off. */
+  /** Opens the picture's page as a double-click on it does; absent for a sound, which has none. */
   focus?: () => void
-  /** Opens it to edit; absent when no step can. */
+  /** Opens the page flat, to edit it; absent for a sound too. */
   edit?: () => void
-  /** Starts a new picture from it, a video from a video with the model a new video starts with (`videoModel`). */
-  draw(): void
+  /** 做同款: starts a new picture with the settings of its result `result`, by default the one it shows. */
+  same(result?: number): void
+  /** 用作参考: starts a new draft with it as the reference, or asks by `from`, the control picked, which model to use. */
+  reference(from: Element | null): void
+  /** 图生视频: starts a video draft, or asks by `from` how the picture should be used. It never runs the draft. */
+  imageToVideo?: (from: Element | null) => void
+  /** 对比 of the result it shows with the one beside it, as C does with the picture alone selected. */
+  compare?: () => void
 }
 
 /** What several cards selected can be made to do that the canvas knows how: 对比 their pictures, 编组 them all. */
@@ -57,12 +91,90 @@ export interface CardAction {
   hint?: string
   /** On the toolbar itself; the rest are in its ⋯. */
   bar?: boolean
+  /** Whether its label says a price, which a toolbar then shows on a phone too, as a press pays it. */
+  paid?: boolean
   /** Why it cannot be done now; it still shows. */
   disabled?: string
+  /** The word of the app's set (`BLOCKED`) that says at a glance why it is `disabled`, whose tip opens with it. */
+  badge?: string
   /** `from` is what it was picked from, which a card it opens opens beside. */
   run(from: Element | null): void
+  /** What it asks first, as choices its row opens under itself; it then does nothing by itself. */
+  choices?: { label: string; hint?: string; disabled?: string; run(): void }[]
   /** Dragging its row hands the system this, as dragging the card with Alt does; a click only says so. */
   drag?: () => void
+}
+
+/**
+ * Why `page`, the address of backend `b`'s engine's page, cannot be opened from this page, as a state and why; null
+ * when it can. One on a loopback address is only on the kernel's machine (仅本机), and so out of reach of a page on a
+ * server, of an engine on a remote machine, and of a browser on another device. The gateway does not pass it on: it would hand
+ * people an engine that runs any code. The desktop app opens no plain http address but its own machine's
+ * (`opensExternally`).
+ */
+function pageBlocked(b: BackendSummary, page: string, server: boolean): { state: 'localOnly' | 'unsupported'; why: string } | null {
+  const { protocol, hostname } = URL.canParse(page) ? new URL(page) : { protocol: '', hostname: '' }
+  if (protocol === 'http:' || protocol === 'https:') {
+    if (loopback(hostname)) {
+      const here = shell !== undefined || (serverShell === undefined && loopback())
+      const onServer = b.machine === SERVER_MACHINE || (b.machine === undefined && server)
+      const at = onServer ? '服务器上' : b.machine !== undefined ? '远程机器上' : here ? undefined : '另一台电脑上'
+      return at === undefined ? null : { state: 'localOnly', why: pageElsewhere(b.engine?.name ?? b.name, at) }
+    }
+    if (protocol === 'https:' || (!shell && !serverShell)) return null
+  }
+  return { state: 'unsupported', why: '只能打开本机或 https 地址' }
+}
+
+/**
+ * The states of an engine that keep its editor from opening, as the run button says them: one not installed, not
+ * running or without its key, which the 引擎与平台 fixes, and one that is ready but lists no such model, which the
+ * kernel has no place to put in its editor. One its server's owner has not approved still opens: that holds back runs.
+ */
+const NOT_OPEN: Partial<Record<Blocker['state'], keyof typeof BLOCKED>> = {
+  uninstalled: 'uninstalled',
+  stopped: 'stopped',
+  key: 'key',
+  elsewhere: 'unsupported',
+}
+
+/**
+ * 在 {engine} 中打开 for picture `id` made with `recipe`, whose model runs on a backend with `edit` that says its engine
+ * opens it (`opensInEngine`), as ComfyUI's editor does a workflow in its own format, or whose model such a backend names
+ * while it lists no such model, as a workflow file dropped before ComfyUI is reached, or a project opened on another
+ * computer: puts what the picture would run as into the engine's own editor, such as a workflow into ComfyUI's list, and
+ * opens the engine's page in a browser. Greyed, with its state's word, where that page cannot be opened from here
+ * (`pageBlocked`), which starting the engine does not change, and while the engine cannot take it (`NOT_OPEN`); null for
+ * any other model, as a checkpoint, whose workflow is built in.
+ */
+function openInEngine(store: Store, id: string, recipe: Recipe): CardAction | null {
+  const { backend: info, envs } = store.state
+  const named = recipe.refs.find((r) => r.kind === 'model' && r.name === recipe.model)?.backend
+  const b = info.backends.find((x) => x.id === (placeOf(info, recipe.model) ?? named))
+  const listed = info.models.find((m) => m.id === recipe.model && m.backend === b?.id)
+  if (!b?.edits || (listed && !listed.opensInEngine)) return null
+  const engine = b.engine?.name ?? b.name
+  const server = store.state.server !== undefined
+  const page = b.engine?.page === undefined ? null : pageBlocked(b, b.engine.page, server)
+  const standing = page ? null : placeBlocker(info, envs, recipe.model, b.id)
+  const state = page?.state ?? (standing?.refused ? 'invalidKey' : standing && NOT_OPEN[standing.state])
+  const why = page?.why ?? standing?.why
+  const open = async () => {
+    if (!(await act.written(store, [id], '打开'))) return
+    const { url } = await api.engineEdit(id)
+    const refused = pageBlocked(b, url, server)
+    if (refused) return void toast(blockedTip(refused.state, refused.why))
+    window.open(url, '_blank', 'noopener')
+    toast(`已在 ${engine} 中打开`)
+  }
+  return {
+    id: 'openInEngine',
+    label: `在 ${engine} 中打开`,
+    group: 'export',
+    icon: <icon.ExternalLink />,
+    ...(state ? { disabled: blockedTip(state, why), badge: BLOCKED[state] } : {}),
+    run: () => void open().catch(act.failed),
+  }
 }
 
 /** Puts what `copied` holds on the clipboard, as ⌘C does: one picture also as an image, for other apps. */
@@ -80,10 +192,13 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 以此新建图片 (or 视频) and 参数网格…; for several cards, with `several`, 对比 of their pictures
- * and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the pictures among them (导出图片, 拼图,
- * 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层 and 删除, which
- * take every card, texts as much as pictures, as the keys do.
+ * `verbs`, first and on the toolbar, with 重新生成 while its run button waits for a job it lost, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
+ * `several`, 对比 of their pictures and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the
+ * pictures among them (导出图片, 拼图, 分享链接, 导出参数, and in the desktop app, once it saved into a folder,
+ * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
+ * made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层; then the
+ * one picture's 重命名, 删除这张 and 只保留喜欢的, and 删除, which takes every card, texts as much as pictures, as the keys do.
+ * `check` is that of the one picture (`useActionsCheck`), which tells what 变体 and 重新生成 cost.
  */
 export function cardActions(
   store: Store,
@@ -91,8 +206,9 @@ export function cardActions(
   verbs: PictureVerbs | null,
   key: (command: AppCommand) => string,
   several: SelectionVerbs | null = null,
+  check: ModelCheck[] | null = null,
 ): CardAction[] {
-  const { doc, project } = store.state
+  const { backend, doc, project } = store.state
   const mayEdit = holds(store.state, 'edit')
   const [first] = ids
   const p = ids.length === 1 && first !== undefined ? readImage(doc.nodes[first]) : null
@@ -105,14 +221,29 @@ export function cardActions(
   const result = p?.results[p.current]
   const liked = !!result?.liked
   const shown = p && shownResult(p)
+  const mayUseImage = mayEdit && !!shown && kindOf(shown) === 'image'
   const copied = copy(doc, ids, stepFieldsOf(store.state.contributions.entries))
-  const noVideo = videoBlocked(store.state.backend, store.state.envs)
-  // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
-  const videos = pictures.filter((id) => {
-    const q = readImage(doc.nodes[id])
-    return q && isVideo(q)
-  }).length
-  const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
+  const keepBlocked = p && act.keepLikedBlocker(p)
+  const { exportFolder } = store.state.preferences
+  const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
+  // What making it costs, as the check of it says; its button names no price until that has come.
+  const answer = check?.[0]?.result
+  const lostSteps = first !== undefined && holds(store.state, 'run') ? lostJob(store.state, first, 'steps') : undefined
+  const links = p ? stepChain(p) : []
+  const checks = p && links.length && knownStepChecks(store.state.contributions.entries, first ?? '', stepChecksKey(p, store.state))
+  const rest = countSteps(links, checks || new Map())
+  // Making the picture anew runs its steps after it, at what the page last said they cost then.
+  const { entries } = store.state.contributions
+  const made = links.length ? (lastStepChecks(entries, first ?? '', true) ?? lastStepChecks(entries, first ?? '')) : undefined
+  const remade = remadeLinks(doc, first ?? '')
+  const after = countSteps(remade, made?.checks ?? new Map())
+  const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
+  const another = p?.recipe && variantCost(p.recipe, check, backend)
+  const takes = another && p?.recipe && (another.seconds ?? usualSeconds(backend, doc, p.recipe))
+  const price = another ? about(another) : ''
+  const time = takes ? aboutSeconds(takes) : ''
+  const settings = one && mayUseImage ? readFilm(doc.nodes).film.entities.filter(takesPictures) : []
+  const steps = stepsToRun(remade).length
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -121,13 +252,54 @@ export function cardActions(
       holds(store.state, 'run') &&
       !!one.p.recipe && {
         id: 'variant',
-        label: '变体',
+        label: `变体${price || (time && ` ${time}`)}`,
         group: 'make',
-        about: '换种子重新生成',
+        about: ['换种子重新生成', steps > 0 && `不包含 ${steps} 个编辑步骤`, price && time].filter(Boolean).join('，'),
         icon: <icon.Variant />,
         hint: key('variant'),
+        paid: !!price,
         bar: true,
         run: one.verbs.variant,
+      },
+    // Its run button waits for a job of it that was lost, so ordering another is picked here, at its price.
+    one &&
+      first !== undefined &&
+      holds(store.state, 'run') &&
+      lostJob(store.state, first) !== undefined && {
+        id: 'anew',
+        label: `重新生成${anew ? about(anew) : ''}`,
+        group: 'make',
+        about: ORDERS_AGAIN,
+        icon: <icon.Again />,
+        run: () => void act.runAnew(store, first, anew?.said),
+      },
+    // A job of its edit steps that was lost is waited for alone, as the edit view's button does.
+    one &&
+      lostSteps && {
+        id: 'continueSteps',
+        label: waitLabel(lostSteps),
+        group: 'make',
+        about: waitTip(lostSteps),
+        icon: <icon.Again />,
+        bar: true,
+        ...(lostSteps.away && { disabled: blockedTip('off', awayTip(lostSteps)), badge: BLOCKED.off }),
+        run: () => void api.reconnect(lostSteps.id).catch(act.failed),
+      },
+    // The picture is current and only its edit steps are not: they run alone, without making the picture again.
+    one &&
+      first !== undefined &&
+      holds(store.state, 'run') &&
+      !lostSteps &&
+      freshness(doc, first) === 'fresh' &&
+      !busyRun(store.state.runs.get(first)) &&
+      staleSteps(links).length > 0 && {
+        id: 'continueSteps',
+        label: `继续${about(rest)}`,
+        group: 'make',
+        about: '只运行待更新的编辑步骤',
+        icon: <icon.Play playing={false} />,
+        bar: true,
+        run: () => void act.runSteps(store, first, undefined, { shown: rest.places }),
       },
     one &&
       mayEdit &&
@@ -137,19 +309,8 @@ export function cardActions(
         group: 'make',
         icon: <icon.Heart filled={liked} />,
         hint: key('like'),
-        bar: true,
         run: () => void act.like(store, ids, !liked),
       },
-    one?.verbs.focus && {
-      id: 'focus',
-      label: '聚焦',
-      group: 'make',
-      about: '输入、历史和细节',
-      icon: <icon.Layers />,
-      hint: key('openDepth'),
-      bar: true,
-      run: one.verbs.focus,
-    },
     one?.verbs.edit &&
       mayEdit && {
         id: 'edit',
@@ -161,18 +322,79 @@ export function cardActions(
         bar: true,
         run: one.verbs.edit,
       },
+    one?.verbs.compare &&
+      one.p.results.length > 1 && {
+        id: 'compare',
+        label: '对比',
+        about: '和相邻的一张结果对比',
+        group: 'make',
+        icon: <icon.Compare />,
+        hint: key('compare'),
+        run: one.verbs.compare,
+      },
+    one &&
+      mayUseImage &&
+      !!one.verbs.imageToVideo &&
+      canStartFromPicture(store.state.backend, 'video') && {
+        id: 'imageToVideo',
+        label: '图生视频',
+        group: 'make',
+        about: '用这张图新建视频',
+        icon: <icon.Film />,
+        bar: true,
+        run: one.verbs.imageToVideo,
+      },
+    one &&
+      mayUseImage &&
+      canStartFromPicture(store.state.backend, 'image') && {
+        id: 'reference',
+        label: '用作参考',
+        group: 'make',
+        about: '新建以它为参考的图片',
+        icon: <icon.Plus />,
+        bar: true,
+        run: one.verbs.reference,
+      },
+    shown &&
+      settings.length > 0 && {
+        id: 'settingPicture',
+        label: '设为设定图',
+        group: 'make',
+        icon: <icon.Book />,
+        choices: settings.map((entity) => {
+          const current = entity.revisions.find(({ id }) => id === entity.current)
+          const has = current?.references[0]?.asset === shown.asset
+          return {
+            label: entity.name,
+            hint: kindName[entity.kind],
+            ...(has && { disabled: `已是「${entity.name}」的主图` }),
+            run: () =>
+              void givePicture(store, entity, { asset: shown.asset, kind: 'image', name: p!.name, nodeId: first! }).catch(act.failed),
+          }
+        }),
+        run: () => undefined,
+      },
     one &&
       mayEdit &&
-      (isVideo(one.p)
-        ? {
-            id: 'draw',
-            label: '以此新建视频',
-            group: 'make',
-            icon: <icon.Plus />,
-            ...(noVideo ? { disabled: noVideo } : {}),
-            run: one.verbs.draw,
-          }
-        : { id: 'draw', label: '以此新建图片', group: 'make', icon: <icon.Plus />, run: one.verbs.draw }),
+      !!one.p.recipe && {
+        id: 'same',
+        label: '做同款',
+        group: 'make',
+        about: '用这张的参数新建',
+        icon: <icon.Recipe />,
+        bar: true,
+        run: () => one.verbs.same(),
+      },
+    one?.verbs.focus && {
+      id: 'focus',
+      label: '聚焦',
+      group: 'make',
+      about: '输入、历史和细节',
+      icon: <icon.Layers />,
+      hint: key('openDepth'),
+      bar: true,
+      run: one.verbs.focus,
+    },
     one &&
       mayEdit &&
       holds(store.state, 'run') &&
@@ -203,7 +425,7 @@ export function cardActions(
     },
     delivered && {
       id: 'export',
-      label: exported,
+      label: exportName(pictures.map((id) => readImage(doc.nodes[id]))),
       group: 'export',
       icon: <icon.Export />,
       hint: key('export'),
@@ -231,8 +453,20 @@ export function cardActions(
       label: '导出参数',
       group: 'export',
       icon: <icon.Recipe />,
-      run: () => act.exportRecipeFile(store, pictures),
+      run: () => void act.exportRecipeFile(store, pictures).catch(act.failed),
     },
+    // The desktop app's own window saves the recipes as its export cards save pictures: into the folder saved to last too.
+    delivered &&
+      shell &&
+      !!exportFolder && {
+        id: 'exportRecipesAgain',
+        label: '保存参数到上次的文件夹',
+        group: 'export',
+        icon: <icon.Recipe />,
+        run: () => void act.exportRecipeFile(store, pictures, exportFolder).catch(act.failed),
+      },
+    // The engine's editor gets what the picture runs as now, which is not what an older result made otherwise shows.
+    one?.p.recipe && first !== undefined && holds(store.state, 'run') && !olderMade(doc, first) && openInEngine(store, first, one.p.recipe),
     // The desktop app drags a picture out with Alt; a browser saves it instead.
     one &&
       !shell &&
@@ -255,6 +489,17 @@ export function cardActions(
         drag: () => void dragOut(project.dir, shown.asset, one.p.name).catch(act.failed),
         run: () => toast(`把这一项拖到桌面或其他应用，或者按住 ${ALT} 拖动图片`),
       },
+    // The name is also a field on a double-click, which nothing on the card shows.
+    mayEdit &&
+      first !== undefined &&
+      ids.length === 1 &&
+      (p || readWords(doc.nodes[first])) && {
+        id: 'rename',
+        label: '重命名',
+        group: 'stack',
+        icon: <icon.Text />,
+        run: () => store.set({ renameNode: first }),
+      },
     mayEdit && {
       id: 'front',
       label: '置于顶层',
@@ -271,10 +516,44 @@ export function cardActions(
       hint: key('toBack'),
       run: () => void act.reorder(ids, 'back'),
     },
-    mayEdit && { id: 'remove', label: '删除', group: 'remove', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },
+    one &&
+      mayEdit &&
+      first !== undefined &&
+      result &&
+      act.removable(one.p, one.p.current) && {
+        id: 'removeResult',
+        label: result.kind === 'video' ? '删除这段' : '删除这张',
+        group: 'remove',
+        about: '只删除显示的结果，保留卡片',
+        icon: <icon.Trash />,
+        // The file shown as the menu opens: the copy can change while it is open, and the place then holds another.
+        run: () => void act.removeResult(store, first, result.asset),
+      },
+    one &&
+      mayEdit &&
+      first !== undefined &&
+      one.p.results.length > 1 && {
+        id: 'keepLiked',
+        label: '只保留喜欢的',
+        group: 'remove',
+        about: '删除没有标记喜欢的结果',
+        icon: <icon.LikedOnly />,
+        ...(keepBlocked ? { disabled: keepBlocked } : {}),
+        run: () => void act.keepLiked(store, first),
+      },
+    mayEdit && {
+      id: 'remove',
+      label: '删除',
+      group: 'remove',
+      icon: <icon.Trash />,
+      hint: key('remove'),
+      run: () => void act.removeCards(store, ids),
+    },
   ]
   return all.filter((a): a is CardAction => !!a)
 }
+
+const busyRun = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
 
 /** `actions` in order as `row` makes each, with a line where one group ends and the next begins. */
 export function lined<T>(actions: readonly CardAction[], row: (action: CardAction) => T): (T | 'line')[] {

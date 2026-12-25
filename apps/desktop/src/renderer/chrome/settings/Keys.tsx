@@ -33,19 +33,17 @@ const GESTURES: Shortcut[] = [
   { label: '后退', group: '画布', keys: [], gestures: ['鼠标后退键'] },
   { label: '前进', group: '画布', keys: [], gestures: ['鼠标前进键'] },
   { label: '连接或派生图片', group: '图片', keys: [], gestures: ['从图片右侧的连接点拖出'] },
-  { label: '编辑图片', group: '图片', keys: [], gestures: ['双击节点上画面以外的区域'] },
+  { label: '编辑图片', group: '图片', keys: [], gestures: ['双击卡片上画面以外的区域'] },
   { label: '复制所选图片', group: '图片', keys: [`${MOD}C`] },
   { label: '剪切所选图片', group: '图片', keys: [`${MOD}X`] },
   { label: '粘贴图片、图片链接或文字', group: '图片', keys: [`${MOD}V`] },
   { label: '将图片拖出到其他应用', group: '图片', keys: [], gestures: [`${MAC ? '⌥' : 'Alt'} + 拖动图片`] },
-  { label: '聚焦所选图片', group: '聚焦', keys: [], gestures: ['双击节点上的画面'] },
+  { label: '聚焦所选图片', group: '聚焦', keys: [], gestures: ['双击卡片上的画面'] },
   { label: '翻看较早的结果', group: '聚焦', keys: [], gestures: ['滚轮'] },
+  { label: '打开输入的图片', group: '聚焦', keys: [], gestures: ['双击左侧的输入'] },
   { label: '调整步骤顺序', group: '编辑', keys: [], gestures: ['拖动编辑步骤'] },
-  { label: '按住对比编辑前后', group: '编辑', keys: [], gestures: ['按住「按住对比」按钮'] },
+  { label: '对比编辑前后', group: '编辑', keys: [], gestures: ['点按或按住「对比」按钮'] },
   { label: '从蒙版中去掉', group: '编辑', keys: [], gestures: [`按住 ${MAC ? '⌥' : 'Alt'} 涂抹、圈出或点选`] },
-  { label: '从当前项目缩小到所有项目', group: '项目', keys: [], gestures: ['缩到最小后继续缩小'] },
-  { label: '新建项目', group: '项目', keys: [], gestures: ['在所有项目中双击空白处'] },
-  { label: '打开项目', group: '项目', keys: [], gestures: ['双击项目'] },
 ]
 
 /** The system's copy, cut and paste: a binding on them would take the clipboard's events from the canvas. */

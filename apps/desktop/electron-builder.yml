@@ -16,6 +16,12 @@ files:
 asarUnpack:
   - out/renderer/**
 extraResources:
+  # Creative skills copied only after the user explicitly confirms installation into their own coding agent.
+  - from: ../../packages/agent/skills
+    to: skills
+    filter:
+      - '**/*'
+      - '!**/*.test.ts'
   # The built-in plugins, read by the plugin host from the resources folder of an installed app.
   - from: ../../plugins
     to: plugins
@@ -66,6 +72,10 @@ nsis:
 mac:
   target: [dmg, zip]
   category: public.app-category.graphics-design
+  # The FFmpeg only this system's app comes with; scripts/ffmpeg-mac.mjs puts it in dist/ before packaging.
+  extraResources:
+    - from: dist/ffmpeg
+      to: ffmpeg
   # Notarization requires the hardened runtime. electron-builder signs every Mach-O file in the bundle with it,
   # the Node and the native modules in extraResources included, so none needs listing under `binaries`.
   hardenedRuntime: true

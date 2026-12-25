@@ -5,10 +5,20 @@
  * model a new picture starts from. A blocked state is one of the app's set (the renderer's `BLOCKED` words), with a
  * clause of why.
  */
-import type { LibraryItem, ModelKind } from '@picreation/plugin-api'
-import type { BackendInfo, BackendModel, BackendSummary, EnvInfo } from './api'
-import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
+import type { Capability, LibraryItem, LibraryState, ModelKind } from '@picreation/plugin-api'
+import {
+  FAILED_REASON,
+  STRUCK_REASON,
+  type BackendInfo,
+  type BackendModel,
+  type BackendSummary,
+  type ComponentInfo,
+  type EnvInfo,
+} from './api'
+import { SERVER_MACHINE } from './calls/machines'
+import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, shownFor, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
+import type { Lack } from './steps'
 
 /**
  * Why the page of `engine`, which runs `at` another machine than the page or kernel asking, cannot be opened from there:
@@ -26,19 +36,20 @@ export const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] 
 
 /**
  * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
- * since its card then shows the progress. A backend that offers builds and has none on disk, or could not list any,
- * or lacks an environment, is not installed, which is no failure. One with no library and no environment, such as a
- * WebUI of the user's own that is not running, is not connected. What the app installed and does not run has failed,
- * unless the backend says a model is all it lacks: one that lists none because it did not start has failed.
+ * since its card then shows the progress. One that has not reported yet, or says what it is busy with, as while it
+ * starts its engine, is starting. A backend that offers builds and has none on disk, or could not list any, or lacks
+ * an environment, is not installed, which is no failure. One with no library and no environment, such as a WebUI of
+ * the user's own that is not running, is not connected. What the app installed and does not run has failed, unless
+ * the backend says a model is all it lacks: one that lists none because it did not start has failed.
  */
 export function engineState(
-  b: Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'noModels'>,
+  b: Pick<BackendSummary, 'ready' | 'starting' | 'busy' | 'library' | 'noModels'>,
   envs: readonly Pick<EnvInfo, 'state'>[] = [],
 ): EngineState {
   const builds = engineBuilds(b)
   if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
   if (b.ready) return 'ready'
-  if (b.starting) return 'starting'
+  if (b.starting || b.busy !== undefined) return 'starting'
   if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library?.problem !== undefined)) return 'absent'
   if (envs.some((e) => e.state === 'absent')) return 'absent'
   if (b.library === undefined && envs.length === 0) return 'unset'
@@ -50,6 +61,21 @@ export function engineState(
  * one with nothing of its own to install, such as a WebUI of the user's own that is not running, is not there either.
  */
 const installed = (state: EngineState): boolean => state !== 'absent' && state !== 'unset' && state !== 'installing'
+
+/**
+ * Whether `b` runs on the machine whose Python environments a page or kernel holds: this computer, or on a server's
+ * page the server, whose owner installs and manages its engines and their environments as one does this computer's.
+ * Its owner's page hears the worker's environments in place of the kernel's, and a member's page none, as its engine
+ * cards read them. An engine on a remote machine was set up there, and those environments say nothing of it.
+ */
+export const ownMachine = (b: Pick<BackendSummary, 'machine'>): boolean => b.machine === undefined || b.machine === SERVER_MACHINE
+
+/**
+ * Why engine `name`, installed and not ready, runs nothing now, by its `state`: starting, being installed, as one on a
+ * remote machine is while a build of it downloads there, or not running.
+ */
+const notRunning = (name: string, state: EngineState): string =>
+  `「${name}」${state === 'starting' ? '正在启动' : state === 'installing' ? '正在安装' : '没有运行'}`
 
 /** Where a cloud platform's key stands, as its card's pill says it. */
 export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked' | 'offline'
@@ -67,13 +93,16 @@ export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): Platf
 
 /**
  * Why a model cannot run on a backend now: a state of the app's set and why, or `elsewhere`, that backend is gone or
- * does not offer it, which choosing another fixes. `plugin` is the one whose engine or key it is. `pending` and
- * `denied` are a model someone brought to a server that its owner has not approved, or declined (`approvalBlocker`).
+ * does not offer it, which choosing another fixes. `unsupported` is a model that never runs there
+ * (`ModelChoice.unfit`). `plugin` is the one whose engine or key it is. `pending` and `denied` are a model someone
+ * brought to a server that its owner has not approved, or declined (`approvalBlocker`).
  */
 export interface Blocker {
-  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere' | 'pending' | 'denied'
+  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere' | 'pending' | 'denied' | 'disconnected' | 'unsupported'
   why: string
   plugin?: string
+  /** The remote machine whose card is the way forward. */
+  machine?: string
   /** For `key`, the platform refused the key it has, as its card's 密钥无效 says, rather than having none. */
   refused?: true
 }
@@ -109,13 +138,18 @@ export function keyReason(b: Pick<BackendSummary, 'name' | 'missing' | 'key'>): 
 /** What gives platform `b` the key it wants, as the place that offers it says: 更换密钥 for one it refused, else 填写密钥. */
 export const keyAction = (b: Pick<BackendSummary, 'missing' | 'key'>): string => (platformState(b) === 'invalid' ? '更换密钥' : '填写密钥')
 
+/** The last known engine of a remote machine stays visible only to point to the machine that lost its connection. */
+export const disconnectedMachine = (b: Pick<BackendSummary, 'name' | 'problem'>): string => `「${b.name}」：${b.problem ?? '连接已断开'}`
+
 /**
- * Why `model` cannot run on `backend` now, or null when it can; `envs` are the Python environments of this machine's
- * plugins. A key the platform lacks or refused blocks it, since a run there would fail. A platform the last check did
- * not reach does not (`unreached`): the kernel asks only once a session, and the network may be back, so a run tries.
- * An engine of this machine that is not ready is 未安装 until it is `installed`, and 未启动 after. One on a remote
- * machine was set up there, so it is only not running. One that runs it holds it back while its owner has not approved
- * it (`approvalBlocker`).
+ * Why `model` cannot run on `backend` now, or null when it can; `envs` are the Python environments of the plugins of
+ * the page's own machine (`ownMachine`). A key the platform lacks or refused blocks it, since a run there would fail. A
+ * platform the last check did not reach does not (`unreached`): the kernel asks only once a session, and the network
+ * may be back, so a run tries. An engine of the page's own machine, a server's on its page, that is not ready is 未安装
+ * until it is `installed`, and 未启动 after. One on a remote machine was set up there, so it is only not running,
+ * starting or installing a build. Each is starting as `engineState` says, which the 模型库 and the engine cards read;
+ * an SSH machine's engine has no card, only the dot of its chip on its machine's card. One that runs it holds it back
+ * while its owner has not approved it (`approvalBlocker`).
  */
 export function placeBlocker(
   info: BackendInfo,
@@ -126,26 +160,31 @@ export function placeBlocker(
   const b = info.backends.find((x) => x.id === backend)
   if (!b) return { state: 'elsewhere', why: `找不到「${backend}」：在「运行于」中换一个` }
   const { plugin } = b
+  if (b.machineOffline) return { state: 'disconnected', why: disconnectedMachine(b), plugin, machine: b.machine }
   const key = keyReason(b)
   if (key) return { state: 'key', why: key, plugin, ...(platformState(b) === 'invalid' ? { refused: true as const } : {}) }
+  // Before the engine's own state: starting or installing it would not help.
+  const unfit = info.models.find((m) => m.id === model && m.backend === backend)?.unfit
+  if (unfit !== undefined) return { state: 'unsupported', why: unfit }
   if (!b.ready) {
-    const state =
-      b.machine === undefined
-        ? engineState(
-            b,
-            envs.filter((e) => e.plugin === plugin),
-          )
-        : 'failed'
-    if (!installed(state)) {
+    const here = ownMachine(b)
+    const state = engineState(b, here ? envs.filter((e) => e.plugin === plugin) : [])
+    if (here && !installed(state)) {
       return { state: 'uninstalled', why: state === 'installing' ? `「${b.name}」正在安装` : `需要「${b.name}」`, plugin }
     }
-    return { state: 'stopped', why: `「${b.name}」${state === 'starting' ? '正在启动' : '没有运行'}`, plugin }
+    return { state: 'stopped', why: notRunning(b.name, state), plugin }
   }
   if (!info.models.some((m) => m.id === model && m.backend === backend)) {
     return { state: 'elsewhere', why: `「${b.name}」没有这个模型：在「运行于」中换一个` }
   }
   return approvalBlocker(info, model, backend)
 }
+
+/**
+ * Why a model does not fit where it runs, `unfit` (`ModelChoice.unfit`), with the way out for one that fits at another
+ * place it is offered at (`elsewhere`): that place, not another model.
+ */
+export const unfitWhy = (unfit: string, elsewhere: boolean): string => (elsewhere ? `${unfit}：在「运行于」中换一个` : unfit)
 
 /** Why `model` cannot run where it runs or, not settled yet, on any backend that offers it; null when one can. */
 export function placesBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[], model: string): Blocker | null {
@@ -216,7 +255,7 @@ export function videoBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'pl
  * What the 模型库's 状态 filter counts a model under, as its card says it: why it cannot run here, a state of the app's
  * set, or else the library's own state. A key its platform refused is `invalidKey`, 密钥无效, as the model picker says it.
  */
-export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'disconnected'
+export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'disconnected' | 'unsupported'
 
 /**
  * How a model of the 模型库 stands with the backends: its state, why where it cannot run, the backends that run it, and
@@ -226,7 +265,7 @@ export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'invalid
 export interface ModelStanding {
   state: Standing
   why?: string
-  runs: Pick<BackendSummary, 'id' | 'name' | 'ready' | 'starting'>[]
+  runs: Pick<BackendSummary, 'id' | 'name' | 'ready' | 'starting' | 'busy' | 'machineOffline'>[]
   at?: BackendSummary
 }
 
@@ -244,16 +283,17 @@ const ON_DISK = new Set<ModelState>(['ready', 'partial', 'update'])
 const envsOf = (b: Pick<BackendSummary, 'plugin'>, envs: Envs) => envs.filter((e) => e.plugin === b.plugin)
 
 /**
- * Whether `b` runs the files it lists: a platform does, and an engine once it is on disk. One on a remote machine is
- * there because its machine set the engine up, so it is installed whether it answers or not.
+ * Whether `b` runs the files it lists: a platform does, and an engine of the page's own machine (`ownMachine`) once it
+ * is on disk. One on a remote machine is there because its machine set the engine up, so it is installed whether it
+ * answers or not.
  */
-const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || b.machine !== undefined || installed(engineState(b, envsOf(b, envs)))
+const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || !ownMachine(b) || installed(engineState(b, envsOf(b, envs)))
 
 /**
  * Whether `b` recommends a build of its engine for its machine. One whose plugin builds a Python environment is left
  * out: that is PyTorch, gigabytes made for an NVIDIA GPU, and its plugin may recommend its release whatever the machine.
  */
-const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+export const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
 
 /** The way to start making pictures recommended on a machine: an engine, its build and the model it starts with. */
 export interface LocalStart {
@@ -267,8 +307,8 @@ export interface LocalStart {
 /**
  * The one start recommended on `machine` (this computer when undefined, as a backend's `machine` is): the first of its
  * engines that recommends a build there and a model with it, or else the first that recommends a build alone. The
- * 模型库 tags its model 推荐; with a model the first-run map and 引擎与平台 lead with it. A start without one gives way
- * to a starter plan that fits, which the map leads with and 引擎与平台 with the plan's engine, so the three never name
+ * 模型库 tags its model 推荐; with a model the empty canvas and 引擎与平台 lead with it. A start without one gives way
+ * to a starter plan that fits, which the canvas offers and whose engine 引擎与平台 leads with, so the three never name
  * different engines. The engine plugins weigh the GPU in what they recommend, as MOSS recommends no build without an
  * NVIDIA GPU it runs on and sd.cpp its model only where no starter plan fits the GPU.
  */
@@ -285,6 +325,192 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
   return alone
 }
 
+/**
+ * The engine tasks of the small tools, which an engine without a GPU does on any computer. The app takes nothing that
+ * costs for one by itself (`costsNothing`), whoever asks and however the engines stand: the person names it
+ * (`platformsFor`).
+ */
+export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-background', 'erase', 'depth'])
+
+/**
+ * Whether engine task `task` may go to model `m` that nobody chose for it: a small tool only to one made for it, as one
+ * that draws the picture anew with the selection marked on it is slower and at times puts something else there.
+ */
+export const goesByItself = (m: Pick<BackendModel, 'selection'>, task: Capability): boolean => !SMALL_TOOLS.has(task) || !shownFor(m, task)
+
+/**
+ * Whether what model `m` does on backend `b` costs nothing: not on a platform, which gets the picture too, nor on a
+ * machine paid for by the time, nor on a server whose owner has set a price for its GPU.
+ */
+export const costsNothing = (b: { cloud?: boolean; billed?: boolean }, m: Pick<BackendModel, 'prices'>): boolean =>
+  !b.cloud && !b.billed && !m.prices?.some((p) => p.amount > 0)
+
+/** Whether `c`, the machine's Python, is of version `minor`, e.g. '3.12': an environment is built from no other. */
+const isPython = (c: ComponentInfo, minor: string) => !!c.path && !!c.version?.startsWith(`${minor}.`)
+
+const downloaded = (i: LibraryItem) => i.state === 'installed' || i.state === 'update'
+
+/**
+ * The model engine library `library` offers for engine task `task`: of several, one it has before one on its way,
+ * before one to fetch. Undefined with none, or where the engine does not run on its machine.
+ */
+export function modelForTask(library: LibraryState | undefined, task: string): LibraryItem | undefined {
+  if (!library || library.unsupported) return undefined
+  const able = library.items.filter((i) => i.kind === 'model' && i.capabilities?.some((c) => c === task))
+  return able.find(downloaded) ?? able.find((i) => i.state === 'downloading') ?? able[0]
+}
+
+/** The engine of the page's own machine (`ownMachine`) that can be set up to do task `task`, and its model for it. */
+export function engineForTask(
+  info: Pick<BackendInfo, 'backends'>,
+  task: string,
+): { backend: BackendSummary; model: LibraryItem } | undefined {
+  for (const backend of info.backends) {
+    const model = backend.cloud || !ownMachine(backend) ? undefined : modelForTask(backend.library, task)
+    if (model) return { backend, model }
+  }
+  return undefined
+}
+
+/** What the backends of a plugin whose process runs nothing say, as they tell nothing of what they do. */
+const DOWN = new Set<string | undefined>([FAILED_REASON, STRUCK_REASON])
+
+/**
+ * Why no engine of the page's own machine does small tool `task`, in the words of the one made for it: it does not run
+ * on this system, or what keeps it from running; or in those of one whose plugin did not start or crashed too often,
+ * which may be the one. Someone who may not install (`mayInstall`) is sent to the owner. `lacks` is how that engine
+ * stands. Undefined where none says so.
+ */
+export function engineProblem(
+  info: {
+    models: readonly Pick<BackendModel, 'backend' | 'capabilities'>[]
+    backends: readonly Pick<BackendSummary, 'id' | 'name' | 'ready' | 'cloud' | 'machine' | 'problem' | 'busy' | 'library'>[]
+  },
+  task: string,
+  mayInstall = true,
+): { name: string; problem: string; lacks: Lack } | undefined {
+  if (!SMALL_TOOLS.has(task)) return undefined
+  const does = (list: readonly { capabilities?: readonly string[] }[] = []) => list.some((x) => x.capabilities?.includes(task))
+  const has = (b: { id: string }) => does(info.models.filter((m) => m.backend === b.id))
+  // One that has the model and runs it is passed over for its price, which is no problem of its own.
+  const engines = info.backends.filter((b) => !b.cloud && ownMachine(b) && !(b.ready && has(b)))
+  const made = engines.filter((b) => does(b.library?.items) || has(b))
+  for (const b of made.length ? made : engines.filter((b) => DOWN.has(b.problem))) {
+    const own = mayInstall || !modelForTask(b.library, task) ? (b.problem ?? b.busy) : '联系所有者安装'
+    const problem = b.library?.unsupported ?? own
+    if (problem === undefined) continue
+    return { name: b.name, problem, lacks: b.library?.unsupported ? 'unsupported' : DOWN.has(b.problem) ? 'stopped' : 'uninstalled' }
+  }
+  return undefined
+}
+
+/** The backends that can do engine task `task` now: ready, with a key that was not refused where they want one. */
+const readyFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const offering = new Set(info.models.flatMap((m) => (m.capabilities.includes(task) ? [m.backend] : [])))
+  return info.backends.filter((b) => offering.has(b.id) && b.ready && !keyReason(b))
+}
+
+/** Whether a model of `b` that can do engine task `task` costs nothing there (`costsNothing`). */
+const freeFor = (info: Pick<BackendInfo, 'models'>, b: BackendSummary, task: string): boolean =>
+  info.models.some((m) => m.backend === b.id && m.capabilities.includes(task) && costsNothing(b, m))
+
+/**
+ * The backends that can do engine task `task` now where the person chose no model for it: on no machine paid for by the
+ * time, which runs only what is sent there, and for a small tool only on a model made for it (`goesByItself`), where it
+ * costs nothing (`SMALL_TOOLS`).
+ */
+export const backendsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const models = info.models.filter((m) => goesByItself(m, task))
+  return readyFor({ ...info, models }, task).filter((b) => !b.billed && (!SMALL_TOOLS.has(task) || freeFor({ models }, b, task)))
+}
+
+/**
+ * The platforms that can do engine task `task` now, once the person names one of their models for it. A server's engine
+ * that does it only for a price is one of them, and comes first: the picture stays on the server.
+ */
+export const platformsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const paid = readyFor(info, task).filter((b) => !b.billed && !freeFor(info, b, task))
+  return [...paid.filter((b) => !b.cloud), ...paid.filter((b) => b.cloud)]
+}
+
+/** About what uv downloads for a Python, which nothing tells before it does: 20 to 35 MB by the system. */
+const PYTHON_BYTES = 30e6
+
+/** What an engine of this machine still has to fetch before it can do a task (`taskSetup`), with sizes in bytes. */
+export interface TaskSetup {
+  /**
+   * `missing`, some of it is neither here nor on its way; `coming`, all of it is on its way, or here and the engine has
+   * yet to take it up; `paused`, it would be but for a download the person paused; `failed`, some of it stopped, and
+   * `problem` says why.
+   */
+  state: 'missing' | 'coming' | 'paused' | 'failed'
+  /** Some of it is on its way, however the rest stands. */
+  moving: boolean
+  problem?: string
+  /** What uv or the system said of it, which `problem` puts into a sentence. */
+  detail?: string
+  /** All it lacks is a newer version of an environment it has, so this is no first use. */
+  update: boolean
+  /** What is neither here nor on its way: what starting it downloads. */
+  ask: number
+  /** What is not here, on its way or not, and the part of that still to come. */
+  whole: number
+  left: number
+  envs: EnvInfo[]
+  models: { backend: string; item: LibraryItem }[]
+}
+
+/**
+ * What the page's own machine lacks to do engine tasks `tasks`: for each that nothing ready does, the model of the
+ * engine that can be set up for it (`engineForTask`), the Python environment it runs on and, for one still to be
+ * built, uv and a Python of its version where the machine has none. Undefined when each can be done, when one can be
+ * neither done nor set up here, and until every backend has reported, as the one that does it may be missing. Sizes are
+ * those known by now, as uv's comes with the look for newer versions.
+ */
+export function taskSetup(
+  tasks: readonly string[],
+  info: Pick<BackendInfo, 'starting' | 'models' | 'backends'>,
+  envs: readonly EnvInfo[],
+  components: readonly ComponentInfo[],
+): TaskSetup | undefined {
+  if (info.starting) return undefined
+  const undone = tasks.flatMap((task) => (backendsFor(info, task).length ? [] : [engineForTask(info, task)]))
+  const engines = undone.flatMap((engine) => engine ?? [])
+  if (!undone.length || engines.length < undone.length) return undefined
+  const models = engines
+    .filter(({ model }, i) => !downloaded(model) && engines.findIndex((e) => e.model === model) === i)
+    .map(({ backend, model }) => ({ backend: backend.id, item: model }))
+  const lacking = envs.filter((e) => e.state !== 'ready' && engines.some(({ backend }) => backend.plugin === e.plugin))
+  // What building an environment brings first, where the machine has none that does.
+  const tools = components.filter((c) =>
+    c.id === 'uv' ? lacking.length > 0 && !c.path : c.id === 'python' && lacking.some((e) => e.python && !isPython(c, e.python)),
+  )
+  const building = lacking.some((e) => e.state === 'installing')
+  const part = (coming: boolean, size = 0, fraction = 0) => ({ coming, size, left: size * (1 - fraction) })
+  const parts = [
+    ...lacking.map((e) => part(e.state === 'installing', e.bytes, e.progress?.fraction)),
+    ...models.map(({ item }) => part(item.state === 'downloading' && !item.paused, item.size, item.progress?.fraction)),
+    // The environment being built says why where one of these fails.
+    ...tools.map((c) => part(building, c.id === 'python' ? PYTHON_BYTES : c.size, c.progress?.fraction)),
+  ]
+  const sum = (of: (p: (typeof parts)[number]) => number) => parts.reduce((total, p) => total + of(p), 0)
+  const failed = [...lacking, ...models.map((m) => m.item)].find((x) => x.state === 'failed')
+  const paused = models.filter(({ item }) => item.paused).length
+  const still = parts.filter((p) => !p.coming).length
+  return {
+    state: failed ? 'failed' : !still ? 'coming' : still === paused ? 'paused' : 'missing',
+    moving: still < parts.length,
+    ...(failed?.problem === undefined ? {} : { problem: failed.problem }),
+    ...(failed?.detail === undefined ? {} : { detail: failed.detail }),
+    update: !models.length && lacking.length > 0 && lacking.every((e) => e.state === 'outdated'),
+    ask: sum((p) => (p.coming ? 0 : p.left)),
+    whole: sum((p) => p.size),
+    left: sum((p) => p.left),
+    envs: lacking,
+    models,
+  }
+}
+
 /** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */
 function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>): ModelStanding {
   const platforms = info.backends.filter((b) => b.cloud && m.runsOn.includes(b.id))
@@ -299,10 +525,10 @@ function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>):
 
 /**
  * How model `m` of the 模型库 stands, as its card, its row, its details and the 状态 filter show it; `envs` are the
- * Python environments of this machine's plugins. A platform's model stands as its platforms' keys do. A backend lists
- * the files it finds whether or not a build of its engine is installed, as sd.cpp does, so only an installed one runs
- * a file. A file no backend lists, as sd.cpp lists no LoRA, cannot be told about while some engine is installed; with
- * none installed, nothing runs it.
+ * Python environments of the plugins of the page's own machine (`ownMachine`). A platform's model stands as its
+ * platforms' keys do. A backend lists the files it finds whether or not a build of its engine is installed, as sd.cpp
+ * does, so only an installed one runs a file. A file no backend lists, as sd.cpp lists no LoRA, cannot be told about
+ * while some engine is installed; with none installed, nothing runs it.
  */
 export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>, envs: Envs): ModelStanding {
   if (m.source === 'cloud') return platformStanding(m, info)
@@ -311,17 +537,24 @@ export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends
   const runs = listed.flatMap((b) => (typeof b === 'string' ? [{ id: b, name: b, ready: true }] : runsListed(b, envs) ? [b] : []))
   const own = { state: m.state, runs }
   if (!ON_DISK.has(m.state) || !RUN_KINDS.has(m.kind)) return own
+  // Neither an engine nor a part of it would make it run.
+  if (m.unfit !== undefined) return { state: 'unsupported', why: m.unfit, runs: [] }
+  const engines = listed.filter((b): b is BackendSummary => typeof b !== 'string')
   if (listed.length === 0)
     return info.backends.some((b) => !b.cloud && runsListed(b, envs)) ? own : { ...own, state: 'uninstalled', why: '没有能用它的引擎' }
   if (runs.length === 0) {
-    // None runs it, so each one listed is a backend the page knows; the one recommended for this machine comes first.
-    const engines = listed as BackendSummary[]
-    const offered = [...engines.filter((b) => recommends(b, envs)), ...engines.filter((b) => !recommends(b, envs))]
-    const [at] = offered as [BackendSummary]
-    return { ...own, state: 'uninstalled', why: `需要${offered.map((b) => `「${b.name}」`).join('或')}引擎`, at }
+    // None runs it, so each one listed is a backend the page knows; the one recommended for this machine comes first,
+    // and is the one named: 未安装 is said of the engine, which a file read as missing is not.
+    const [at] = [...engines.filter((b) => recommends(b, envs)), ...engines.filter((b) => !recommends(b, envs))] as [BackendSummary]
+    return { ...own, state: 'uninstalled', why: at.ownName ?? at.name, at }
   }
+  if (m.lacking) return { ...own, state: 'partial', why: m.lacking.why }
   // A missing part or a newer version says more of a file whose engine is only not running.
   if (m.state !== 'ready' || runs.some((b) => b.ready)) return own
-  const [stopped] = runs as [ModelStanding['runs'][number]]
-  return { ...own, state: 'stopped', why: `「${stopped.name}」${stopped.starting ? '正在启动' : '没有运行'}` }
+  // The synthetic fallback above is always ready, so each remaining run is a known backend.
+  const running = runs as [BackendSummary, ...BackendSummary[]]
+  const stopped = running.find((b) => !b.machineOffline)
+  if (stopped) return { ...own, state: 'stopped', why: notRunning(stopped.name, engineState(stopped)) }
+  const [offline] = running
+  return { ...own, state: 'disconnected', why: disconnectedMachine(offline), at: offline }
 }

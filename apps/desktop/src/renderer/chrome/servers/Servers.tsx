@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostKeyInfo, SshTarget } from '@picreation/kernel/shared/calls/machines'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   INVITE_LINK,
   type ServerAdded,
@@ -20,12 +21,14 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { IconButton, Machine, Terminal, Trash } from '../../icons'
+import { jump, placeAt } from '../../places/places'
 import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { SecretInput, Switch } from '../../ui/inputs'
 import { Chip, Stat, Status, type Tone } from '../../ui/labels'
-import { Problem } from '../settings/Machines'
+import { ADD_MACHINE, Problem } from '../settings/Machines'
+import { SERVER_ROLE } from '../Header'
 import { Group, Row } from '../settings/primitives'
 
 const STATUS: Record<ServerStatus | 'checking', { tone: Tone; text: string }> = {
@@ -34,8 +37,6 @@ const STATUS: Record<ServerStatus | 'checking', { tone: Tone; text: string }> = 
   offline: { tone: 'warn', text: '离线' },
   changed: { tone: 'danger', text: '证书变更' },
 }
-
-const ROLE = { owner: '所有者', member: '成员' } as const
 
 /**
  * Whether the server chosen last could not be shown, which marks ✦. Read again whenever the window changes place, so
@@ -59,7 +60,7 @@ export function useServerTrouble(store: Store): boolean {
 
 export function ServersPlace({ store }: { store: Store }) {
   if (backToLocal) return <OnServer store={store} back={backToLocal} />
-  return servers ? <Places manage={servers} /> : null
+  return servers ? <Places store={store} manage={servers} /> : null
 }
 
 /** This machine's own kernel, by one name: the page's sentence above says what working there means. */
@@ -91,7 +92,7 @@ function OnServer({ store, back }: { store: Store; back: () => Promise<void> }) 
           </button>
         </Row>
         {server && (
-          <Row label={server.name} detail={<Chip>{ROLE[server.role]}</Chip>}>
+          <Row label={server.name} detail={<Chip>{SERVER_ROLE[server.role]}</Chip>}>
             <Chip tone="ok">当前</Chip>
           </Row>
         )}
@@ -106,7 +107,7 @@ type Choose = (id: string | null) => void
 /** Where the window is being moved to, server `to` or 本机 (null), whose row says so; none while it stays. */
 type Moving = { to: string | null } | null
 
-function Places({ manage }: { manage: Servers }) {
+function Places({ store, manage }: { store: Store; manage: Servers }) {
   const [state, setState] = useState<ServersState | null>(null)
   const [moving, setMoving] = useState<Moving>(null)
   const refresh = useCallback(() => void manage.list().then(setState, act.failed), [manage])
@@ -147,8 +148,68 @@ function Places({ manage }: { manage: Servers }) {
           />
         ))}
       </Group>
-      <AddServer manage={manage} choose={choose} />
+      <Together store={store} manage={manage} choose={choose} />
     </div>
+  )
+}
+
+/** The command that starts a server from the release's server archive, unpacked as the README says. */
+const SERVE_COMMAND = '~/picreation-server/bin/picreation-server serve --root ~/picreation-data --host 0.0.0.0'
+
+/**
+ * 和同事一起用, both ways in plain words: joining a colleague's server with what its owner sent, or opening one, which
+ * is otherwise only found on a remote machine's card once one works (开放给多人使用).
+ */
+function Together({ store, manage, choose }: { store: Store; manage: Servers; choose: Choose }) {
+  const [way, setWay] = useState('join')
+  return (
+    <Group
+      title="和同事一起用"
+      note={
+        way === 'host'
+          ? '在远程机器或已有的服务器上开一台，再在「成员」中邀请同事。'
+          : '粘贴所有者发来的邀请；已有账号时，也可以填服务器地址和已登录设备上生成的配对码。服务器只监听 127.0.0.1 时改用 SSH。'
+      }
+    >
+      <div className="servers-add">
+        <Choice
+          label="方式"
+          value={way}
+          options={[
+            { value: 'host', label: '开一台服务器' },
+            { value: 'join', label: '加入同事的服务器' },
+          ]}
+          onChange={setWay}
+        />
+        {way === 'host' ? <Host store={store} /> : <AddServer manage={manage} choose={choose} />}
+      </div>
+    </Group>
+  )
+}
+
+/** 开一台服务器: on a remote machine added in 引擎与平台, or by the command on a server the person already has. */
+function Host({ store }: { store: Store }) {
+  const copy = () => void navigator.clipboard.writeText(SERVE_COMMAND).then(() => toast('已复制命令'), act.failed)
+  return (
+    <>
+      <Row label="用远程机器" note="添加一台 SSH 机器，再在它的卡片上选「开放给多人使用」。">
+        <button className="pill" onClick={() => jump(store, { ...placeAt('engine'), setting: ADD_MACHINE })}>
+          添加机器
+        </button>
+      </Row>
+      <Row
+        label="已有服务器"
+        note="解压服务器压缩包后运行，它会启动 PiCreation，同事用邀请加入。"
+        detail={
+          <div className="copyable">
+            <pre className="mcp-config">{SERVE_COMMAND}</pre>
+            <button className="link" onClick={copy}>
+              复制
+            </button>
+          </div>
+        }
+      />
+    </>
   )
 }
 
@@ -197,7 +258,7 @@ function ServerRow({
             <Status tone={tone}>{text}</Status>
             {server.ssh && <Chip icon={<Terminal />}>SSH</Chip>}
             <Chip icon={<Machine size={14} />}>{server.account.name}</Chip>
-            <Chip>{ROLE[server.account.role]}</Chip>
+            <Chip>{SERVER_ROLE[server.account.role]}</Chip>
           </span>
         }
       >
@@ -248,8 +309,13 @@ function Trouble({
   moving: boolean
 }) {
   const [typed, setTyped] = useState('')
-  if (problem.kind === 'unreachable') return <Problem text={`无法连接：${problem.message}`} />
-  if (problem.kind === 'protocol' || problem.kind === 'signed-out') return <Problem text={problem.message} />
+  if (problem.kind === 'unreachable')
+    return (
+      <div className="add-keys">
+        <Problem why={problem} />
+      </div>
+    )
+  if (problem.kind === 'protocol' || problem.kind === 'signed-out') return <Problem why={problem.message} />
   const trust = () =>
     void manage
       .trust(id, typed)
@@ -257,12 +323,12 @@ function Trouble({
       .catch(act.failed)
   return (
     <div className="add-keys">
-      <Problem text="证书与上次信任的不同，可能已更换或遭冒充。请向所有者核对新指纹。" />
+      <Problem why="证书与上次信任的不同，可能已更换或遭冒充。请向所有者核对新指纹。" />
       <span className="engine-chips">
-        <Stat label="上次信任的指纹" mono>
+        <Stat label="上次信任的指纹" code>
           {problem.pinned}
         </Stat>
-        <Stat label="现在出示的指纹" mono>
+        <Stat label="现在出示的指纹" code>
           {problem.presented}
         </Stat>
       </span>
@@ -320,27 +386,22 @@ function Go({ why, busy, onClick, children }: { why: string | undefined; busy: b
   )
 }
 
-/** 连接服务器: by an invite, or a person's own device by a pairing code, over the network or over SSH. */
+/** 加入同事的服务器: by an invite, or a person's own device by a pairing code, over the network or over SSH. */
 function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [via, setVia] = useState('network')
   return (
-    <Group
-      title="连接服务器"
-      note="粘贴所有者发来的邀请；已有账号时，也可以填服务器地址和已登录设备上生成的配对码。服务器只监听 127.0.0.1 时改用 SSH。"
-    >
-      <div className="servers-add">
-        <Choice
-          label="连接方式"
-          value={via}
-          options={[
-            { value: 'network', label: '通过网络' },
-            { value: 'ssh', label: '通过 SSH' },
-          ]}
-          onChange={setVia}
-        />
-        {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
-      </div>
-    </Group>
+    <>
+      <Choice
+        label="连接方式"
+        value={via}
+        options={[
+          { value: 'network', label: '通过网络' },
+          { value: 'ssh', label: '通过 SSH' },
+        ]}
+        onChange={setVia}
+      />
+      {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
+    </>
   )
 }
 
@@ -373,7 +434,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [command, setCommand] = useState('')
   // The machine the command reaches as the kernel reads it while it is typed, as 添加机器 reads it, or why it does not.
   const [target, setTarget] = useState<SshTarget | null>(null)
-  const [parseError, setParseError] = useState<string | null>(null)
+  const [parseError, setParseError] = useState<Worded | null>(null)
   // Only the answer to the latest command counts: an earlier one may come back after it.
   const typed = useRef(0)
   const [scan, setScan] = useState<{ target: SshTarget; draft: string; keys: HostKeyInfo[] } | null>(null)
@@ -383,12 +444,12 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [trusted, setTrusted] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const run = (step: () => Promise<void>) => {
     setBusy(true)
     setError(null)
     step()
-      .catch((e: unknown) => setError(act.reason(e)))
+      .catch((e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setBusy(false))
   }
   const type = (text: string) => {
@@ -402,7 +463,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
     if (!text.trim()) return
     api.machineParse(text).then(
       (found) => at === typed.current && setTarget(found),
-      (e: unknown) => at === typed.current && setParseError(act.reason(e)),
+      (e: unknown) => at === typed.current && setParseError(act.wordsOf(e)),
     )
   }
   const read = (target: SshTarget) =>
@@ -439,7 +500,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
           />
         </span>
       </label>
-      <Problem text={parseError} />
+      <Problem why={parseError} />
       {scan ? (
         <>
           <span className="add-field-label">主机指纹</span>
@@ -467,7 +528,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
           <InviteField text={text} busy={busy} onChange={setText} />
         </>
       ) : null}
-      <Problem text={error} />
+      <Problem why={error} />
       <div className="add-actions">
         {scan ? (
           <Go
@@ -478,7 +539,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
             {busy ? connecting(text) : '信任并连接'}
           </Go>
         ) : (
-          <Go why={target ? undefined : (parseError ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
+          <Go why={target ? undefined : (parseError?.message ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
             {busy ? '读取中' : '读取主机指纹'}
           </Go>
         )}
@@ -493,7 +554,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
   const [busy, setBusy] = useState(false)
   const [asked, setAsked] = useState<Exclude<ServerAdded, { state: 'added' }> | null>(null)
   const [same, setSame] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const add = (trust?: string) => {
     setBusy(true)
     setError(null)
@@ -504,7 +565,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
         setAsked(added)
         setSame(false)
       })
-      .catch((e: unknown) => setError(act.reason(e)))
+      .catch((e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setBusy(false))
   }
   return (
@@ -522,7 +583,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
           <p className="quiet">
             这台服务器用的是自签证书，粘贴的内容里没有它的指纹。请向所有者或在已登录的设备上核对下面的指纹，一致再信任。
           </p>
-          <Stat label="服务器出示的指纹" mono>
+          <Stat label="服务器出示的指纹" code>
             {asked.presented}
           </Stat>
           <label className="add-confirm">
@@ -533,18 +594,18 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       )}
       {asked?.state === 'mismatch' && (
         <>
-          <Problem text="桌面应用指纹与粘贴的不一致，未连接。请重新核对指纹。" />
+          <Problem why="桌面应用指纹与粘贴的不一致，未连接。请重新核对指纹。" />
           <span className="engine-chips">
-            <Stat label="粘贴的指纹" mono>
+            <Stat label="粘贴的指纹" code>
               {asked.expected}
             </Stat>
-            <Stat label="服务器出示的指纹" mono>
+            <Stat label="服务器出示的指纹" code>
               {asked.presented}
             </Stat>
           </span>
         </>
       )}
-      <Problem text={error} />
+      <Problem why={error} />
       <div className="add-actions">
         {asked?.state === 'trust' ? (
           <Go why={same ? undefined : '先向所有者核对指纹，一致再打开上面的开关'} busy={busy} onClick={() => add(asked.presented)}>

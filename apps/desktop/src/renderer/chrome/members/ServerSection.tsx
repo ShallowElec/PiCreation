@@ -7,11 +7,12 @@
 import { useEffect, useState } from 'react'
 import type { Cost } from '@picreation/plugin-api'
 import type { ServerSettings } from '@picreation/kernel/shared/gateway'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
-import { reason } from '../../actions/commands'
 import { gateway } from '../../gateway'
 import { IconButton } from '../../icons'
 import { useStore, type Store } from '../../store'
+import { toast } from '../../toast'
 import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
 import { AmountField } from '../settings/MachineBilling'
@@ -22,6 +23,8 @@ import { onWorker } from './worker'
 const CURRENCY = 'CNY'
 const STEP = 5
 const MOST_MINUTES = 240
+/** How long the notice of a changed rate offers 撤销. */
+const UNDO_MS = 8000
 
 /** The worker's settings shown here: the GPU rate, and whether members' downloads and dropped workflows skip approval. */
 interface Worker {
@@ -32,20 +35,29 @@ interface Worker {
 
 export function ServerSection({ store }: { store: Store }) {
   const disk = useStore(store, (s) => s.serverDisk)
-  const [worker, setWorker] = useState<Worker | string | null>(null)
+  const [worker, setWorker] = useState<Worker | { failed: Worded } | null>(null)
   const [settings, setSettings] = useState<ServerSettings | null>(null)
   useEffect(() => {
     void gateway['server.disk']().then((serverDisk) => store.set({ serverDisk }), act.failed)
     void gateway['server.settings']().then(setSettings, act.failed)
     Promise.all([onWorker('workerHello'), onWorker('downloadsAnyone'), onWorker('carriedAnyone')]).then(
       ([hello, anyone, flows]) => setWorker({ rate: hello.rate, anyone, flows }),
-      (error: unknown) => setWorker(reason(error)),
+      (error: unknown) => setWorker({ failed: act.wordsOf(error) }),
     )
   }, [store])
-  const told = (change: Partial<Worker>) => setWorker((shown) => (typeof shown === 'object' && shown ? { ...shown, ...change } : shown))
-  const setRate = (amount: number | null) => {
+  const told = (change: Partial<Worker>) => setWorker((shown) => (shown && !('failed' in shown) ? { ...shown, ...change } : shown))
+  /** Saves the GPU rate, which a field saves as it is left, so a notice says it did, with 撤销 back to the one before. */
+  const setRate = (amount: number | null, undone = false) => {
+    const before = worker && !('failed' in worker) ? worker.rate : null
     const rate = amount === null ? null : { amount, currency: CURRENCY }
-    void onWorker('setGpuRate', rate).then(() => told({ rate }), act.failed)
+    void onWorker('setGpuRate', rate).then(() => {
+      told({ rate })
+      if (undone) return
+      toast(rate ? `显卡费率已改为 ${rate.amount} 元/显卡小时` : '显卡已改为免费', UNDO_MS, {
+        label: '撤销',
+        run: () => setRate(before?.amount ?? null, true),
+      })
+    }, act.failed)
   }
   const setAnyone = (on: boolean) => void onWorker('downloadsAnyone', on).then((anyone) => told({ anyone }), act.failed)
   const setFlows = (on: boolean) => void onWorker('carriedAnyone', on).then((flows) => told({ flows }), act.failed)
@@ -70,10 +82,17 @@ export function ServerSection({ store }: { store: Store }) {
         </Group>
       )}
       <Group title="显卡与下载">
-        {typeof worker === 'object' && worker ? (
+        {worker && !('failed' in worker) ? (
           <>
             <Setting store={store} id="gpuRate">
-              <AmountField label="显卡费率" inRow placeholder="免费" amount={worker.rate?.amount} suffix="元/显卡小时" onSave={setRate} />
+              <AmountField
+                label="显卡费率"
+                inRow
+                placeholder="免费"
+                amount={worker.rate?.amount}
+                suffix="元/显卡小时"
+                onSave={(amount) => setRate(amount)}
+              />
             </Setting>
             <Setting store={store} id="downloadsAnyone">
               <Switch label="免批准下载" checked={worker.anyone} onChange={setAnyone} />
@@ -83,8 +102,8 @@ export function ServerSection({ store }: { store: Store }) {
             </Setting>
           </>
         ) : (
-          typeof worker === 'string' && (
-            <Foot text={worker} bad>
+          worker && (
+            <Foot text={worker.failed.message} detail={worker.failed.detail} bad>
               {null}
             </Foot>
           )
@@ -102,7 +121,7 @@ export function ServerSection({ store }: { store: Store }) {
               >
                 −
               </IconButton>
-              <span className="ui-mono">{minutes} 分钟</span>
+              <span className="ui-digits">{minutes} 分钟</span>
               <IconButton
                 label={`多 ${STEP} 分钟`}
                 small

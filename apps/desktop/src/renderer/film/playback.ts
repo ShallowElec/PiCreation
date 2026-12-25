@@ -1,0 +1,98 @@
+/** Timeline-to-preview mapping: picture time never shrinks, including during a dissolve. */
+import {
+  audible,
+  fadeFrames,
+  framesLeft,
+  pictureLength,
+  type PlayedClip,
+  type PlayedCut,
+  type PlayedSound,
+} from '@picreation/kernel/shared/timeline'
+
+export interface VisualSlice {
+  clip: PlayedClip
+  start: number
+  end: number
+}
+
+export interface ActiveVisual extends VisualSlice {
+  opacity: number
+  /** During a dissolve this freezes the previous clip on its last source frame. */
+  frozen: boolean
+}
+
+export interface ActiveSound {
+  sound: PlayedSound
+  volume: number
+}
+
+const clamp = (value: number) => Math.min(1, Math.max(0, value))
+
+/** HTMLMediaElement accepts a normalized volume while the export keeps the full 0–4 gain range. */
+export const mediaVolume = (gain: number) => clamp(gain)
+
+/** Sequential cut ranges; a dissolve overlays picture only and never changes cut time. */
+export function visualSlices(cut: PlayedCut): VisualSlice[] {
+  return cut.clips.map((clip) => ({ clip, start: clip.start, end: clip.start + clip.frames }))
+}
+
+export const previewLength = pictureLength
+
+// The first paint timestamp may predate the key or click that started transport.
+export const elapsedFrames = (start: number, now: number, fps: number) => Math.floor((Math.max(0, now - start) * fps) / 1000)
+
+/** Visible picture layers at `frame`, in paint order. */
+export function activeVisuals(cut: PlayedCut, frame: number): ActiveVisual[] {
+  const slices = visualSlices(cut)
+  const index = slices.findIndex((slice) => frame >= slice.start && frame < slice.end)
+  if (index < 0) return []
+  const current = slices[index]!
+  const dissolve = index && current.clip.transition === 'dissolve' ? Math.min(current.clip.transitionFrames, current.clip.frames) : 0
+  if (dissolve && frame < current.start + dissolve) {
+    const previous = slices[index - 1]!
+    const progress = clamp((frame - current.start) / dissolve)
+    return [
+      { ...previous, opacity: 1 - progress, frozen: true },
+      { ...current, opacity: progress, frozen: false },
+    ]
+  }
+  const fadeIn = fadeFrames(current.clip, slices[index - 1]?.clip)
+  const fadeOut = fadeFrames(slices[index + 1]?.clip, current.clip)
+  const inOpacity = fadeIn ? clamp((frame - current.start) / fadeIn) : 1
+  const outOpacity = fadeOut && frame >= current.end - fadeOut ? clamp((current.end - frame) / fadeOut) : 1
+  return [{ ...current, opacity: Math.min(inOpacity, outOpacity), frozen: false }]
+}
+
+/** Where in its file a layer is, in seconds, and whether it stays there: in a dissolve, or past the end of a file too short. */
+export function visualSource({ clip, start, frozen }: ActiveVisual, frame: number, fps: number): { time: number; held: boolean } {
+  const local = frozen ? clip.frames - 1 : frame - start
+  const last = Math.max(0, framesLeft(clip, fps) - 1)
+  return { time: (clip.inFrame + Math.min(local, last) * clip.speed) / fps, held: frozen || local > last }
+}
+
+function fadedVolume(sound: PlayedSound, frame: number): number {
+  const local = frame - sound.start
+  if (local < 0 || local >= sound.frames) return 0
+  const fadeIn = sound.fadeIn ? clamp(local / Math.min(sound.fadeIn, sound.frames)) : 1
+  const fadeOut = sound.fadeOut ? clamp((sound.frames - local) / Math.min(sound.fadeOut, sound.frames)) : 1
+  return sound.volume * Math.min(fadeIn, fadeOut)
+}
+
+/** All explicit audio clips which the export graph would mix at this frame, including fade gain. */
+export function activeSounds(cut: PlayedCut, frame: number): ActiveSound[] {
+  return cut.sounds.flatMap((sound) => {
+    if (!audible(cut, sound.track)) return []
+    const volume = fadedVolume(sound, frame)
+    return volume > 0 ? [{ sound, volume }] : []
+  })
+}
+
+/** Seconds inside an independent audio source at this timeline frame. */
+export function soundSourceTime(sound: PlayedSound, frame: number, fps: number): number {
+  return (sound.inFrame + (frame - sound.start) * sound.speed) / fps
+}
+
+export function activeCaptions(cut: PlayedCut, frame: number): string[] {
+  if (cut.muted.includes('captions')) return []
+  return cut.captions.filter((caption) => frame >= caption.start && frame < caption.start + caption.frames).map((caption) => caption.text)
+}

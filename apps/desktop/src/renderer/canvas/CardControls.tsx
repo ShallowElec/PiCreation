@@ -5,34 +5,66 @@
  * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
+import type { Cost, MediaKind } from '@picreation/plugin-api'
+import {
+  leftOf,
+  thumbUrl,
+  type BackendInfo,
+  type BackendModel,
+  type EnvInfo,
+  type OpenRequest,
+  type PluginInfo,
+  type RunState,
+} from '@picreation/kernel/shared/api'
 import {
   fitBlocker,
   fitChange,
   inputEdges,
+  inputIssue,
+  inputSlot,
+  kindOf,
+  modelBlocker,
+  modelInputs,
   money,
   placeOf,
   placesOf,
+  PROMPT,
+  promptOf,
   promptSource,
   readImage,
   runnableModels,
+  runSockets,
+  shownResult,
   stillOf,
-  sumCosts,
+  takes,
+  unfitWords,
+  wordsTaken,
+  type CastMember,
   type Freshness,
   type ImageParams,
   type Provenance,
   type Recipe,
+  type Role,
+  type Socket,
 } from '@picreation/kernel/shared/image'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { readiness } from '@picreation/kernel/shared/readiness'
-import { readText } from '@picreation/kernel/shared/text'
+import { roleHue } from '@picreation/kernel/shared/roles'
+import { withSettings, type Described } from '@picreation/kernel/shared/shotWords'
+import { stepsOf, stepsToRun } from '@picreation/kernel/shared/steps'
+import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
+import { kindName } from '../film/shotSettings'
 import {
   Again,
   Alert,
+  ChevronDown,
+  Close,
+  Copy,
   Generate,
   Globe,
   Heart,
@@ -40,41 +72,70 @@ import {
   Minus,
   Models,
   Monitor,
+  Picture,
   Play,
   Plus,
   Settings,
   Stop,
   Text as TextGlyph,
+  Undo,
   Unlink,
 } from '../icons'
 import { mayContinue } from '../chrome/queue'
-import { modelTitle, tierName } from '../labels'
-import { placeAt } from '../places/places'
+import { machineCard } from '../chrome/settings/MachineBilling'
+import { bestTier, lacksTier, modelTitle, tierName, toTier } from '../labels'
+import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
-import { useProjectSpent, useStore, type State, type Store } from '../store'
-import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
+import { awaitStart, StartMenu } from '../firstRun/start'
+import { lostJob, ordersAgain, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
+import { toast } from '../toast'
+import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
-import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
+import { JoinItems } from './EdgeChip'
+import { pressCost, useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost, type useNewCost } from './hooks/useCheck'
+import { saidOf, useDrawn } from './prices'
 import type { NodeActions } from './ImageNode'
-import { ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
-  checked,
-  declared,
+  engineAt,
+  engineBlocker,
+  ModelMenu,
+  PlaceChooser,
+  placeName,
+  recipeRows,
+  runBlocker,
+  taskRows,
+  type PlaceBlocker,
+} from './ModelPicker'
+import {
+  againWords,
+  awayTip,
+  amounts,
+  heldCost,
   DurationItems,
   Estimate,
   othersOf,
   ReadinessChip,
+  mayCharge,
   runLabel,
   runsFree,
   shapeOf,
   SizeItems,
   SwapModel,
   TierItems,
+  useServerRate,
+  usualSeconds,
+  WaitAgain,
   waiting,
+  isDone,
+  waitLabel,
+  waitTip,
   type Estimated,
+  type RunCost,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
+import { remadeLinks } from './stepState'
+import { joinName, portName, templateJoin } from './wires'
 
 /**
  * What a card does that the canvas knows how: run a picture as its run button does, review its results, select it
@@ -98,8 +159,9 @@ const fits = (widths: (number | false)[], w: number, gap = GAP) => {
   return shown.reduce((a, b) => a + b, 0) + gap * (shown.length - 1) + PAD <= w
 }
 /**
- * What a run button shows, for the room it takes: its word, or in its place what keeps the run from going; the
- * estimate after it, which a tight row hides; and a badge beside it, such as 缺 N 项 or 无法生成.
+ * What a run button shows, for the room it takes: its word, or 选择位置 in its place (`blockedText`); the estimate after
+ * it, which a tight row without room for it hides; and a badge beside it, such as 缺 N 项, 无法生成 or the state that
+ * keeps the run from going.
  */
 export interface RunText {
   word: string
@@ -129,30 +191,36 @@ const ICON = 19
 /** The run button's least width, its icon, and its padding and gaps in a row and in a tight one (canvas2d.css). */
 const GO = { least: 96, icon: 15, pad: 22, gap: 6, tightPad: 16, tightGap: 4 }
 
-/** The world px run button `t` takes: with its estimate, or `tight`, without it and closer, as a tight row sets it. */
-function runWidth(t: RunText, tight = false): number {
+/** The world px run button `t` takes: with its estimate, unless not `priced`, and closer, as a `tight` row sets it. */
+function runWidth(t: RunText, tight = false, priced = true): number {
   const gap = tight ? GO.tightGap : GO.gap
-  const estimate = !tight && t.estimate ? gap + textWidth(t.estimate, 12) : 0
+  const estimate = priced && t.estimate ? gap + textWidth(t.estimate, 12) : 0
   const badge = t.badge ? gap + 16 + textWidth(t.badge, 12) : 0
   return Math.max(GO.least, (tight ? GO.tightPad : GO.pad) + GO.icon + gap + textWidth(t.word, 13) + estimate + badge)
 }
 
 /**
- * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: the button's
- * estimate, which its tip and the inspector's foot still say, as its gaps close (tight); then ⚙, whose panel the I key
- * still opens; then 比例 or 时长, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run
- * button's 缺 N 项 to the first row.
+ * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: first its gaps
+ * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then ⚙, whose panel
+ * the I key still opens; then 比例 or 时长, then the word 不支持 of a 质量 the model has none of, whose colour and tip
+ * still say it, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run button's 缺 N 项
+ * to the first row.
  */
 const GIVING = [
-  { tight: false, gear: true, shape: true, tier: true },
-  { tight: true, gear: true, shape: true, tier: true },
-  { tight: true, gear: false, shape: true, tier: true },
-  { tight: true, gear: false, shape: false, tier: true },
-  { tight: true, gear: false, shape: false, tier: false },
+  { tight: false, priced: true, gear: true, shape: true, off: true, tier: true },
+  { tight: true, priced: true, gear: true, shape: true, off: true, tier: true },
+  { tight: true, priced: false, gear: true, shape: true, off: true, tier: true },
+  { tight: true, priced: false, gear: false, shape: true, off: true, tier: true },
+  { tight: true, priced: false, gear: false, shape: false, off: true, tier: true },
+  { tight: true, priced: false, gear: false, shape: false, off: false, tier: true },
+  { tight: true, priced: false, gear: false, shape: false, off: false, tier: false },
 ]
-const BARE = 2
+const BARE = 3
 
-/** Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them. */
+/**
+ * Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them; neither when
+ * the model takes no such setting, as a workflow that keeps its own size.
+ */
 export interface LeftOut {
   shape: boolean
   tier: boolean
@@ -194,18 +262,28 @@ export const stripFits = (h: number, video: boolean, failed: boolean): boolean =
 /** How many pictures or clips one run may make. */
 const MOST = 4
 
-/** The estimate on the run button: what a run costs where it is priced, else about how long it takes. */
-function estimateText(e: Estimated | null): string | null {
-  if (e?.costs.length) return e.costs.map(money).join(' + ')
+/** Formats declared costs, with 价格未知 beside them for what they leave out; explicit zero prices alone read as 免费. */
+function costText(costs: readonly Cost[], unknown: boolean): string {
+  const priced = costs.filter((c) => c.amount !== 0)
+  return amounts(priced, unknown) || '免费'
+}
+
+/** The estimate on the run button: what a run costs where it is priced, 价格未知 for what is unpriced and not free, else time. */
+function estimateText(e: Estimated | null, unknownCost = false): string | null {
+  if (e?.costs.length || unknownCost) return costText(e?.costs ?? [], unknownCost)
   return e?.seconds === undefined ? null : `约 ${Math.max(1, Math.round(e.seconds))} 秒`
 }
 
 /**
- * The estimate as the run button's tip says it after its word, time and cost both where known: a tight row hides the
- * estimate on the button, and the tip is where the card still tells it.
+ * The estimate as the run button's tip says it after its word, time and cost both where known, with the `rate` of the
+ * server's GPU for a member: a tight row hides the estimate on the button, and the tip is where the card still tells it.
  */
-function estimateTip(e: Estimated | null): string {
-  const parts = [...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]), ...(e?.costs ?? []).map(money)]
+function estimateTip(e: Estimated | null, unknownCost: boolean, rate: Cost | null): string {
+  const parts = [
+    ...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]),
+    ...(e?.costs.length || unknownCost ? [costText(e?.costs ?? [], unknownCost)] : []),
+    ...(e && rate ? [`${money(rate)}/显卡小时`] : []),
+  ]
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
 
@@ -228,7 +306,7 @@ export function chooseModel(store: Store, id: string): void {
 }
 
 /** What of the store tells whether a recipe can run here. */
-type Reads = Pick<State, 'backend' | 'models' | 'plugins'>
+type Reads = Pick<State, 'backend' | 'models' | 'plugins' | 'envs' | 'principal'>
 
 /**
  * How many files and plugins `recipe` lacks to run here (`readiness`), its current result made as `made` says, each in
@@ -251,53 +329,124 @@ function declinedOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean 
   return model !== undefined && runBlocker(state.backend, model)?.fix === 'swap'
 }
 
+/** Whether picture `id` is at a 质量 its model has none of (`lacksTier`), whose way out its run button's menu holds. */
+function offTierOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
+  const recipe = readImage(state.doc.nodes[id])?.recipe
+  return !!recipe && unsupported(state.backend, recipe)?.fix === 'tier'
+}
+
+/**
+ * What a run button whose word is `word` shows while `stop` keeps its run from going: a state, as 未安装 or 需密钥, is
+ * a badge beside the word, which stays the verb the button is pressed for; 选择位置, which says what the press does,
+ * takes the word's place.
+ */
+const blockedText = (word: string, stop: PlaceBlocker): RunText =>
+  stop.fix === 'choose' ? { word: stop.label, estimate: null } : { word, estimate: null, badge: stop.label }
+
+/**
+ * Whether `stop`, an engine to install or a key to give, comes while nothing at all can run: the run button's menu then
+ * holds the ways to start (StartMenu) where the person asked, rather than sending them to 引擎与平台. Not for a workflow
+ * whose engine is not there (`PlaceBlocker.engine`): no other engine runs it, so its fix is that engine's card.
+ */
+export const startsFrom = (info: BackendInfo, stop: PlaceBlocker | null): boolean =>
+  !!stop &&
+  !stop.engine &&
+  stop.machine === undefined &&
+  (stop.fix === 'engine' || stop.fix === 'key') &&
+  !info.starting &&
+  runnableModels(info).length === 0
+
+/** Whether picture `id` waits for a way to start, as nothing at all can run (`startsFrom`). */
+function startsOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
+  const model = readImage(state.doc.nodes[id])?.recipe?.model
+  return model !== undefined && startsFrom(state.backend, runBlocker(state.backend, model))
+}
+
 /**
  * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), or take its values for the model's own
- * fields (`fieldsProblem`), as a run button says it: 不支持, which another model or value fixes; null when it can, and
- * while the backends are starting, as the kernel then waits to tell.
+ * fields (`fieldsProblem`), as a run button says it: 不支持, which another 质量 fixes where the model has none of its own,
+ * else another model or value; null when it can, and while the backends are starting, as the kernel then waits to tell.
  */
 export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
   const listed = listedModel(info, recipe.model)
   const why = info.starting
     ? null
     : (fitBlocker(info, recipe) ?? fieldsProblem(listed?.model, listed && currentValues(recipe)?.[listed.plugin]))
-  return why === null ? null : { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix: 'model' }
+  if (why === null) return null
+  const model = info.models.find((m) => m.id === recipe.model)
+  const fix = lacksTier(model, recipe.tier) ? 'tier' : 'model'
+  return { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix }
 }
 
 /**
- * What keeps `recipe`, whose current result `made` made, from running here: where it runs, the files and plugins it
- * lacks, or that its model cannot make it as it stands (`unsupported`), in the kernel's order; null when nothing does.
+ * Where `recipe` runs keeps it from running here: no place chosen or the chosen one cannot run it (`runBlocker`), or
+ * it is a workflow whose engine is not there to run it (`engineBlocker`); null when neither.
+ */
+export const placeStop = (state: Pick<State, 'backend' | 'plugins' | 'envs' | 'principal'>, recipe: Recipe): PlaceBlocker | null =>
+  runBlocker(state.backend, recipe.model, state.envs) ?? engineBlocker(state, recipe)
+
+/**
+ * What keeps `recipe`, whose current result `made` made, from running here: where it runs (`placeStop`), the files and
+ * plugins it lacks, or that its model cannot make it as it stands (`unsupported`), in the kernel's order; null when
+ * nothing does.
  */
 export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): PlaceBlocker | 'lacking' | null {
-  return runBlocker(state.backend, recipe.model) || (lacking(state, recipe, made) ? 'lacking' : null) || unsupported(state.backend, recipe)
+  return placeStop(state, recipe) || (lacking(state, recipe, made) ? 'lacking' : null) || unsupported(state.backend, recipe)
 }
 
 /**
- * Whether picture `id` has no words to be made from: its prompt, or the text it takes them from, as last written
- * (`latestPrompt`, `latestText`: a field left a moment ago has sent them but the document may not show them yet), is
- * blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped before it is queued to fail.
+ * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt joined with those
+ * of the text that feeds it is blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped
+ * before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
-  const source = promptSource(store.state.doc, id)
-  return !(source ? act.latestText(store, source.edge.from.node) : act.latestPrompt(store, id)).trim()
+  const { doc, backend } = store.state
+  const recipe = readImage(doc.nodes[id])?.recipe
+  if (!recipe || !wordsTaken(doc, id, recipe, backend)) return false
+  const source = promptSource(doc, id)
+  const own = promptOf(doc, id).text
+  return !(source ? composePrompt(own, source.text.text, source.mode) : own).trim()
 }
 
-/** What keeps a picture from running here: where it runs, what it lacks, or that it has no words to be made from. */
-type Stop = PlaceBlocker | 'lacking' | 'prompt'
+/** Input conflict or missing required input for `recipe` on a known model; null when the model is absent or inputs fit. */
+export function cardInputIssue(backend: BackendInfo, recipe: Pick<Recipe, 'model' | 'output'>, roles: readonly Socket[]): string | null {
+  if (!backend.models.some((m) => m.id === recipe.model)) return null
+  return inputIssue(backend, recipe.model, recipe.output, roles)
+}
+
+/** Short single-label text for an input blocker on a run button, keeping the full reason in its tip and toast. */
+function inputShortLabel(issue: string): string {
+  const missing = /^请添加(.+)$/.exec(issue) ?? /^需要 \d+ 张(.+)$/.exec(issue)
+  return missing?.[1] ? `缺${missing[1]}` : '检查输入'
+}
+
+/** What keeps a picture from running here: where it runs, what it lacks, invalid/missing inputs, or no words. */
+type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
+
+/** What keeps a run from having `lost`, a job its platform still has: the platform's plugin, which alone can ask for it, is off. */
+const awayStop = (lost: OpenRequest): PlaceBlocker | null =>
+  lost.away ? { reason: blockedTip('off', awayTip(lost)), label: BLOCKED.off, fix: 'engine' } : null
 
 /**
- * What keeps picture `id` from running here (`recipeStop`), then whether it has no words (`wordless`), which its run
- * button does not show as a stop, so a click on it asks for them; null when nothing does or it has no recipe.
+ * What keeps picture `id` from running here (`recipeStop`), then input conflicts or missing required inputs, then
+ * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
+ * null when nothing does or it has no recipe, or while running it only waits for a job that was lost (`lostJob`).
  */
-function stopOf(store: Store, id: string): Stop | null {
+export function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return null
-  return recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance) ?? (wordless(store, id) ? 'prompt' : null)
+  const lost = lostJob(store.state, id)
+  if (lost) return awayStop(lost)
+  const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
+  if (recipe) return recipe
+  const input = cardInputIssue(store.state.backend, p.recipe, runSockets(store.state.doc, id, p.recipe, store.state.backend))
+  if (input) return { input }
+  return wordless(store, id) ? 'prompt' : null
 }
 
 /**
  * How a stop is fixed where it shows: the 运行于 chooser opened, the model chooser opened, the run button's menu opened,
- * its 缺 N 项 or the way out of a declined workflow, the words asked for.
+ * its 缺 N 项 or the way out of a declined workflow or a 质量 the model has none of, the words asked for.
  */
 interface Fix {
   choose(): void
@@ -309,32 +458,41 @@ interface Fix {
 /**
  * Goes to what fixes `stop`: where it runs to the 运行于 chooser, which `choose` opens, or the settings of the platform
  * or engine; a recipe its model cannot make to the model chooser (`model`); what it lacks to its 缺 N 项 menu, which
- * `lacking` opens; no words to where they are written (`prompt`).
+ * `lacking` opens; an input conflict to a toast naming it; no words to where they are written (`prompt`).
  */
 function openFix(store: Store, stop: Stop, fix: Fix): void {
   if (stop === 'lacking') fix.lacking()
   else if (stop === 'prompt') fix.prompt()
+  else if ('input' in stop) toast(stop.input)
   else openPlaceFix(store, stop, fix)
 }
 
 /**
  * Goes to what fixes `stop`: the 运行于 chooser, which `choose` opens, the model chooser, which `model` opens, the run
- * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu), or
- * the settings of the platform or engine; nowhere for a workflow that waits for its owner, as only the owner's approval
- * fixes it. Nothing here changes the recipe: that is only ever a way the person picks.
+ * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu) or of
+ * a 质量 the model has none of (TierMenu) or, while nothing at all can run, the ways to start (StartMenu), or the
+ * settings of the platform or engine, or the card of the remote machine a workflow's engine is on; nowhere for a
+ * workflow that waits for its owner, as only the owner's approval fixes it, or whose engine only the owner sees to.
+ * Nothing here changes the recipe: that is only ever a way the person picks.
  */
 function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model' | 'lacking'>): void {
   if (stop.fix === 'wait') return
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()
-  else if (stop.fix === 'swap') open.lacking()
-  else store.set({ place: placeAt('engine', stop.plugin) })
+  else if (stop.fix === 'swap' || stop.fix === 'tier' || startsFrom(store.state.backend, stop)) open.lacking()
+  else jump(store, engineWay(store.state.plugins.plugins, stop).at)
+}
+
+/** The place that can fix an engine on this machine (`engineAt`) or one on a remote machine, and what a link there says. */
+export function engineWay(plugins: readonly PluginInfo[], stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
+  return stop?.machine === undefined ? engineAt(plugins, stop?.plugin) : { label: '去引擎与平台', at: machineCard(stop.machine) }
 }
 
 /**
  * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
  * something keeps the picture from running, goes to what fixes that (`openFix`) and never starts a run. A picture with
- * no words is asked for them (`askPrompt`) as a new picture is, so nothing is queued to fail.
+ * no words is asked for them (`askPrompt`) as a new picture is, so nothing is queued to fail. A card of the sample
+ * board run tells from then on what the board lacks (`quietSample`).
  */
 export function runOrFix(
   store: Store,
@@ -342,8 +500,12 @@ export function runOrFix(
   actions: Pick<CardActions, 'run' | 'askPrompt'>,
   fix: { choose(): void; lacking(): void },
 ): void {
+  if (store.state.quietSample) store.set({ quietSample: false })
   const stop = stopOf(store, id)
+  const lost = lostJob(store.state, id)
   if (stop) openFix(store, stop, { ...fix, model: () => chooseModel(store, id), prompt: () => actions.askPrompt(id) })
+  // Its own job and nothing beside it: the models picked to compare are ordered from once the button says so again.
+  else if (lost) void api.reconnect(lost.id).catch(act.failed)
   else actions.run(id)
 }
 
@@ -367,9 +529,16 @@ export function runAll(
   ids: readonly string[],
   fix: { select(id: string): void; lacking(id: string): void; prompt(id: string): void },
 ): void {
+  if (store.state.quietSample) store.set({ quietSample: false })
   const { runnable, blocked } = runnableOf(store, ids)
   if (runnable.length) {
-    void act.run(store, runnable)
+    // One with a lost job waits for that, as its own button does: run, it would order another once the job has come.
+    const lost = runnable.flatMap((id) => lostJob(store.state, id) ?? [])
+    for (const { id } of lost) void api.reconnect(id).catch(act.failed)
+    void act.run(
+      store,
+      runnable.filter((id) => !lost.some((r) => r.node === id)),
+    )
     return
   }
   const first = blocked[0]
@@ -402,16 +571,19 @@ export function askNeeds(store: Store, id: string): void {
 }
 
 /**
- * Whether the menu of the run button of pictures `ids` (one, or several selected) is open, its 缺 N 项 or the way out of
- * a declined workflow (DeclinedMenu), and how to open or close it. `holds` says this is the run button the selection
- * shows, which alone opens as the run key asks (`askNeeds`); every one hears the ask, so none is left over for a button
- * shown later. The menu closes once nothing lacks and none is declined, so undoing what met the last need does not open
- * it again by itself.
+ * Whether the menu of the run button of pictures `ids` (one, or several selected) is open, its 缺 N 项, the way out of
+ * a declined workflow (DeclinedMenu) or of a 质量 the model has none of (TierMenu), or the ways to start (StartMenu), and
+ * how to open or close it. `holds` says this is the run button the selection shows, which alone opens as the run key
+ * asks (`askNeeds`); every one hears the ask, so none is left over for a button shown later. The menu closes once
+ * nothing keeps them from running that it mends, so undoing what met the last need does not open it again by itself.
  */
 export function useNeeding(store: Store, ids: readonly string[], holds: boolean): readonly [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(false)
   const asked = useStore(store, (s) => s.needsAsked !== null && ids.includes(s.needsAsked))
-  const lacks = useStore(store, (s) => open && ids.some((id) => lacksOf(s, id) > 0 || declinedOf(s, id)))
+  const lacks = useStore(
+    store,
+    (s) => open && ids.some((id) => lacksOf(s, id) > 0 || declinedOf(s, id) || offTierOf(s, id) || startsOf(s, id)),
+  )
   useEffect(() => {
     if (!asked) return
     store.set({ needsAsked: null })
@@ -432,7 +604,8 @@ export const modelNameOf = (state: State, id: string): string | undefined => {
 /**
  * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field.
  * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`). With `line`, the card's,
- * it shows one line cut short with an ellipsis until it is written in.
+ * it shows one line cut short with an ellipsis until it is written in. A card that follows its shot shows the shot's
+ * words (`promptOf`), which a change makes its own; left blank, or by 恢复为分镜文字, it follows them again.
  */
 export function PromptField({
   store,
@@ -453,21 +626,44 @@ export function PromptField({
   useEffect(() => {
     if (asking) store.set({ writePrompt: null })
   }, [asking, store])
-  // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
-  const [typed, setTyped] = useState(recipe.prompt)
-  useEffect(() => setTyped(recipe.prompt), [recipe.prompt])
+  const text = useStore(store, (s) => promptOf(s.doc, id, recipe).text)
+  const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
+  const [typed, setTyped] = useState(text)
+  useEffect(() => setTyped(text), [text])
+  /** What the field showed as the person began to write, and the picture's own prompt then: none while it follows its shot. */
+  const began = useRef<{ text: string; prompt: string }>(undefined)
+  const editing = useRef<State['promptDraft']>(null)
+  useEffect(
+    () => () => {
+      if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
+    },
+    [store, id, text],
+  )
+  const change = (written: string, was: string) => {
+    if (began.current?.text !== was) began.current = { text: was, prompt: recipe.prompt }
+    const next = written.trim() ? written : shot
+    if (line) setTyped(next)
+    if (!promptSource(store.state.doc, id)) return
+    editing.current = next === text ? null : { id, text: next }
+    store.set({ promptDraft: editing.current })
+  }
+  const commit = (prompt: string) => {
+    act.setRecipe(store, id, { prompt }, { prompt: began.current?.prompt ?? recipe.prompt })
+    began.current = undefined
+    if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
+  }
   // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
   // instead, which leaves no part of the next line showing under the last.
   return (
     <div className={`prompt-field${line ? ' one-line' : ''}`}>
       <Text
         className="card2d-field"
-        value={recipe.prompt}
+        value={text}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
-        onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
-        onDraft={line ? setTyped : undefined}
-        onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
+        onCommit={commit}
+        onDraft={change}
+        onSubmit={() => run?.()}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
       {/* A textarea cannot end a line with an ellipsis, so the line at rest is drawn over it; a click goes through. */}
@@ -476,29 +672,497 @@ export function PromptField({
           {typed}
         </span>
       )}
+      {shot && text !== shot && (
+        <button
+          type="button"
+          className="prompt-restore"
+          aria-label="恢复为分镜文字"
+          data-tip={line ? '恢复为分镜文字' : undefined}
+          onClick={() => act.setRecipe(store, id, { prompt: '' })}
+        >
+          <Undo />
+          {!line && '恢复为分镜文字'}
+        </button>
+      )}
     </div>
   )
 }
 
 /**
- * In place of the prompt of a picture whose description text `from` gives it: which text, with what it says in the
- * tooltip, and, with `unlink`, the way to take the line away, which gives the picture its own description back.
+ * The prompt of a picture that text `from` feeds by `mode`, as the picture stores it: its own prompt `prompt`, shown as
+ * `own`, and the text as a chip with its name, its words in the tip, where they go, after it or else before it; or, when
+ * they leave its own out (`replacesOwn`), the chip and the words. Words that name `OWN_PROMPT` take its own inside them
+ * however the line joins, so their chip comes first, marked {}, with the prompt they make in its tip. With `unlink`, the
+ * chip starts with the way to take the line away, which leaves the picture its own prompt alone: never at the end of the
+ * line, where a busy card's stop button comes. A selected card, draft and inspector show the same joined words.
+ * An incompatible input stays visible for removal but must never look like part of the outgoing prompt. What its `settings`
+ * look like, which goes out with it, is in the joined words.
  */
-export function PromptFrom({ store, from, unlink }: { store: Store; from: string; unlink?: () => void }) {
+export function PromptWith({
+  store,
+  target,
+  onMode,
+  from,
+  mode,
+  prompt,
+  settings,
+  own,
+  unlink,
+  stacked,
+  invalid,
+}: {
+  store: Store
+  target?: string
+  onMode?: (mode: TextMode) => void
+  from: string
+  mode: TextMode | undefined
+  prompt: string
+  settings: readonly Described[]
+  own: ReactNode
+  unlink?: () => void
+  stacked?: boolean
+  invalid?: string | undefined
+}) {
   const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
-  return (
-    <span className="prompt-from">
-      <TextGlyph />
-      <span className="prompt-from-name" data-tip={text?.text} aria-description={text?.text}>
-        提示词来自「{text?.name}」
-      </span>
-      {unlink && (
-        <button className="prompt-unlink" aria-label="断开文本" data-tip="断开文本" onClick={unlink}>
+  const [fullOpen, setFullOpen] = useState(true)
+  useEffect(() => setFullOpen(true), [target, from, mode])
+  const typed = useStore(store, (s) => (target && s.promptDraft?.id === target ? s.promptDraft.text : undefined))
+  const words = text?.text ?? ''
+  const composed = withSettings(composePrompt(typed ?? prompt, words, mode), settings)
+  const wraps = templateJoin(mode, words)
+  const replaced = replacesOwn(words, mode)
+  const tip = wraps ? composed : words
+  const chip = (
+    <span className={`prompt-snippet${invalid ? ' invalid' : ''}`}>
+      {unlink ? (
+        <button className="prompt-unlink" aria-label="断开" data-tip="断开" onClick={unlink}>
           <Unlink />
         </button>
+      ) : (
+        <TextGlyph />
+      )}
+      <span className="prompt-snippet-name" data-tip={invalid ?? (tip || undefined)} aria-description={invalid ?? (tip || undefined)}>
+        {text?.name}
+      </span>
+      {!target && !invalid && wraps && (
+        <span className="prompt-snippet-wraps" aria-hidden>
+          {'{}'}
+        </span>
       )}
     </span>
+  )
+  if (invalid) {
+    return (
+      <span className={`prompt-with invalid${stacked ? ' stacked' : ''}`}>
+        {chip}
+        <span className="prompt-invalid">{invalid}</span>
+      </span>
+    )
+  }
+  return (
+    <div className={`prompt-with-box${stacked ? ' stacked' : ''}`}>
+      <span className={`prompt-with${stacked ? ' stacked' : ''}`}>
+        {(mode !== 'after' || wraps) && chip}
+        {replaced ? (
+          target && fullOpen ? (
+            prompt.trim() && <span className="prompt-words">原提示词已保留</span>
+          ) : (
+            <span className={`prompt-words${words.trim() ? '' : ' none'}`}>{words.trim() || '无提示词'}</span>
+          )
+        ) : (
+          own
+        )}
+        {mode === 'after' && !wraps && chip}
+      </span>
+      {target && (
+        <div className="prompt-summary">
+          <button
+            type="button"
+            className="prompt-full-toggle"
+            aria-label="完整提示词"
+            aria-expanded={fullOpen}
+            data-tip={fullOpen ? '收起完整提示词' : '查看完整提示词'}
+            onClick={() => setFullOpen((v) => !v)}
+          >
+            完整提示词
+            <ChevronDown />
+          </button>
+          {wraps ? (
+            <span className="prompt-mode">{wraps}</span>
+          ) : onMode ? (
+            <Chip
+              label={joinName[mode ?? 'replace']}
+              menuClass="edge-menu"
+              title={replaced ? '原提示词已保留，断开后恢复' : '更改拼接方式'}
+            >
+              {(close) => <JoinItems mode={mode} pick={onMode} close={close} />}
+            </Chip>
+          ) : (
+            <span className="prompt-mode">{joinName[mode ?? 'replace']}</span>
+          )}
+          {!!composed.trim() && (
+            <button
+              type="button"
+              className="prompt-copy"
+              aria-label="复制完整提示词"
+              data-tip="复制完整提示词"
+              onClick={() => void navigator.clipboard.writeText(composed).then(() => toast('已复制完整提示词'), act.failed)}
+            >
+              <Copy />
+            </button>
+          )}
+        </div>
+      )}
+      {target && fullOpen && (
+        <div className="prompt-full-preview" role="region" aria-label="完整提示词" tabIndex={0}>
+          {composed.trim() ? composed : '无提示词'}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Words that go out as the person did not write them, as what the settings add is in them; read-only. */
+export const FullWords = ({ label, text }: { label: string; text: string }) => (
+  <div className="prompt-with-box stacked">
+    <div className="prompt-summary">
+      <span className="prompt-mode">{label}</span>
+    </div>
+    <div className="prompt-full-preview" role="region" aria-label={label} tabIndex={0}>
+      {text}
+    </div>
+  </div>
+)
+
+/** How many references the model of `recipe` takes, where it says; what `castLack` is told. */
+export const mostReferences = (backend: BackendInfo, { model, output }: Pick<Recipe, 'model' | 'output'>): number | undefined =>
+  modelInputs(backend, model, output).images.find(({ role }) => role === 'reference')?.max
+
+/**
+ * Why not all of setting `one` goes along with its card, whose model takes `most` references: a badge, and its tip; null
+ * where it does. In part is no warning.
+ */
+export function castLack(one: CastMember, most: number | undefined): { badge: string; tip: string; tone?: 'warn' } | null {
+  if (one.lacks === 'unsupported') return { badge: '不支持', tip: '不支持：这个模型不支持参考图', tone: 'warn' }
+  if (one.lacks === 'full')
+    return one.sent.length
+      ? { badge: `${one.sent.length}/${one.pictures.length}`, tip: `参考图已满，「${one.name}」带上主图起 ${one.sent.length} 张` }
+      : { badge: '超上限', tip: `超上限：不带${one.name}的图${most === undefined ? '' : `，参考图最多 ${most} 张`}`, tone: 'warn' }
+  return one.pictures.length || one.kind === 'world' ? null : { badge: '缺图', tip: `「${one.name}」还没有参考图` }
+}
+
+/** That a card goes by an older version of setting `name`, and the way on to the one it is at. */
+export const OlderVersion = ({ name, update }: { name: string; update: (() => void) | undefined }) => (
+  <button
+    type="button"
+    className="cast-older"
+    disabled={!update}
+    aria-label={`更新「${name}」`}
+    data-tip={update ? `旧版：更新「${name}」` : undefined}
+    onClick={update}
+  >
+    旧版
+  </button>
+)
+
+/** Who setting `one` of a card is, and that what it is to be without goes nowhere where the model takes no such words. */
+export const castTip = (one: CastMember, takesNegative: boolean): string =>
+  one.avoid.trim() && !takesNegative ? `不支持反向提示词：不带「${one.name}」的避免项` : `${kindName[one.kind]}：${one.name}`
+
+/** One picture connected into a card (formal or draft), in document order. */
+export interface LinkedInput {
+  key: string
+  role: Role
+  from: string
+  name: string
+  still: string | undefined
+  empty: boolean
+  remove?: () => void
+}
+
+/**
+ * The card's media inputs row, shared by PictureCard and DraftCard: thumbnails and role names of connected pictures
+ * (preserving order, flagging incompatible/over-limit/empty sources), always-visible placeholders for missing required
+ * inputs (e.g. ＋ 首帧 / ＋ 原图), and in `expanded` (selected or draft) clickable optional input entries—one direct
+ * button when a single use is available, or an in-card expandable menu (kept inside `[data-node]` so `[data-port-in]`
+ * clicks bubble to the canvas port popover) when several uses apply. The settings of its shot (`cast`) follow the connected
+ * pictures, by name and kind; `takeOff` takes one off this card.
+ */
+export function CardInputs({
+  store,
+  model,
+  output,
+  linked,
+  cast,
+  takeOff,
+  update,
+  takesNegative,
+  hasPromptLink,
+  expanded,
+  mayEdit,
+  onFixModel,
+}: {
+  store: Store
+  model: string
+  output: MediaKind
+  linked: readonly LinkedInput[]
+  cast: readonly CastMember[]
+  takeOff(entityId: string): void
+  /** Has the card go by the version a setting is at. */
+  update?: (entityId: string) => void
+  takesNegative: boolean
+  hasPromptLink: boolean
+  expanded: boolean
+  mayEdit: boolean
+  onFixModel?: () => void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const pickerRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!expanded) setMenuOpen(false)
+  }, [expanded])
+  useEffect(() => {
+    if (!menuOpen) return
+    const down = (e: PointerEvent) => {
+      if (!pickerRef.current?.contains(e.target as Node)) setMenuOpen(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', down, true)
+      document.removeEventListener('keydown', key, true)
+    }
+  }, [menuOpen])
+
+  const knownModel = backend.models.some((m) => m.id === model)
+  const spec = modelInputs(backend, model, output)
+  const sent = cast.flatMap((one) => one.adds.map(() => 'reference' as const))
+  const roles: Socket[] = [...linked.map((i) => i.role), ...sent, ...(hasPromptLink ? ([PROMPT] as const) : [])]
+  const issue = knownModel ? inputIssue(backend, model, output, roles) : null
+
+  // Count per declared slot (including legacy aliases) and annotate each linked item in original order.
+  const slotTotals = new Map<Role, number>()
+  const items = linked.map((item, index) => {
+    const slot = knownModel ? inputSlot(backend, model, spec, item.role) : undefined
+    const seen = slot ? (slotTotals.get(slot.role) ?? 0) : 0
+    if (slot) slotTotals.set(slot.role, seen + 1)
+    const label = slot?.name ?? portName[item.role]
+    let bad: string | null = null
+    let reason: string | null = null
+    if (knownModel) {
+      if (!slot) {
+        bad = '不支持'
+        reason = modelBlocker(backend, model, [item.role]) ?? `当前模型不支持${portName[item.role]}`
+      } else if (slot.max !== undefined && seen >= slot.max) {
+        bad = '超上限'
+        reason = `最多添加 ${slot.max} 张${slot.name}`
+      } else if (spec.maxImages !== undefined && index >= spec.maxImages) {
+        bad = '超上限'
+        reason = `最多添加 ${spec.maxImages} 张图片`
+      }
+    }
+    if (!bad && item.empty) {
+      bad = '无图'
+      reason = `输入「${item.name}」还没有图片`
+    }
+    return { item, slot, label, bad, reason }
+  })
+
+  const hasLast = linked.some((i) => i.role === 'last')
+  const required = knownModel
+    ? spec.images
+        .map((img) => {
+          const along = inputSlot(backend, model, spec, 'reference') === img ? sent.length : 0
+          const count = (slotTotals.get(img.role) ?? 0) + along
+          const min = img.role === 'first' && hasLast ? Math.max(img.min, 1) : img.min
+          return { img, count, missing: Math.max(0, min - count) }
+        })
+        .filter((x) => x.missing > 0)
+    : []
+  const requiredRoles = new Set(required.map((x) => x.img.role))
+  const totalFull = spec.maxImages !== undefined && linked.length >= spec.maxImages
+  const optional =
+    knownModel && expanded && mayEdit && !totalFull
+      ? spec.images.filter((img) => {
+          if (requiredRoles.has(img.role)) return false
+          const count = slotTotals.get(img.role) ?? 0
+          return img.max === undefined || count < img.max
+        })
+      : []
+
+  // Show the issue banner for real conflicts (unsupported, over-limit, or unsupported prompt); missing required slots
+  // already show the button of their own for what is required.
+  const hasConflict = items.some((x) => x.bad === '不支持' || x.bad === '超上限') || (knownModel && !spec.prompt && hasPromptLink)
+  const unsupported = expanded && cast.some((one) => one.lacks === 'unsupported')
+  const conflictText = (hasConflict && issue) || (unsupported ? '这个模型不支持参考图' : null)
+
+  if (!items.length && !cast.length && !required.length && !optional.length && !conflictText) return null
+
+  return (
+    <div className="card2d-inputs">
+      {(items.length > 0 || cast.length > 0 || required.length > 0 || optional.length > 0) && (
+        <div className="card2d-inputs-row">
+          {items.map(({ item, label, bad, reason }) => (
+            <span
+              key={item.key}
+              className={`card2d-input-chip${bad ? ' warn' : ''}`}
+              style={{ '--hue': roleHue[item.role] } as CSSProperties}
+              data-tip={reason ?? `${label}：${item.name}`}
+            >
+              {item.still ? (
+                <img className="card2d-input-thumb" src={thumbUrl(item.still)} alt={item.name} draggable={false} />
+              ) : (
+                <span className="card2d-input-thumb empty" aria-hidden="true">
+                  <Picture />
+                </span>
+              )}
+              <span className="role-dot" />
+              <span className="card2d-input-role">{label}</span>
+              {bad && <span className="card2d-input-bad">{bad}</span>}
+              {mayEdit && item.remove && (
+                <button
+                  type="button"
+                  className="card2d-input-remove"
+                  aria-label={`断开「${item.name}」`}
+                  data-tip={`断开「${item.name}」`}
+                  onClick={item.remove}
+                >
+                  <Close />
+                </button>
+              )}
+            </span>
+          ))}
+          {cast.map((one) => {
+            const lack = castLack(one, mostReferences(backend, { model, output }))
+            const [still] = one.pictures
+            return (
+              <span
+                key={one.entityId}
+                className={`card2d-input-chip cast${lack?.tone ? ' warn' : ''}`}
+                data-tip={lack?.tip ?? castTip(one, takesNegative)}
+              >
+                {still ? (
+                  <img className="card2d-input-thumb" src={thumbUrl(still)} alt={one.name} draggable={false} />
+                ) : (
+                  <span className="card2d-input-thumb empty" aria-hidden="true">
+                    <TextGlyph />
+                  </span>
+                )}
+                <span className="card2d-input-name">{one.name}</span>
+                <small>{kindName[one.kind]}</small>
+                {!lack && one.pictures.length > 1 && <small>{one.pictures.length} 张</small>}
+                {lack && <span className="card2d-input-bad">{lack.badge}</span>}
+                {one.older && <OlderVersion name={one.name} update={mayEdit && update ? () => update(one.entityId) : undefined} />}
+                {mayEdit && (
+                  <button
+                    type="button"
+                    className="card2d-input-remove"
+                    aria-label={`去掉「${one.name}」`}
+                    data-tip={`去掉「${one.name}」`}
+                    onClick={() => takeOff(one.entityId)}
+                  >
+                    <Close />
+                  </button>
+                )}
+              </span>
+            )
+          })}
+          {required.map(({ img, missing }) => (
+            <button
+              key={`req-${img.role}`}
+              type="button"
+              className="card2d-input-add required"
+              style={{ '--hue': roleHue[img.role] } as CSSProperties}
+              data-port-in={img.role}
+              disabled={!mayEdit}
+              aria-label={`添加${img.name}`}
+              data-tip={`必选：请添加${img.name}`}
+            >
+              <Plus />
+              <span>{missing > 1 ? `${img.name}（缺 ${missing}）` : img.name}</span>
+            </button>
+          ))}
+          {optional.length === 1 &&
+            optional[0] &&
+            (() => {
+              const only = optional[0]
+              const count = slotTotals.get(only.role) ?? 0
+              const cap = only.max !== undefined ? `（${count}/${only.max}）` : ''
+              return (
+                <button
+                  type="button"
+                  className="card2d-input-add"
+                  style={{ '--hue': roleHue[only.role] } as CSSProperties}
+                  data-port-in={only.role}
+                  aria-label={`添加${only.name}`}
+                  data-tip={`添加${only.name}${cap}`}
+                >
+                  <Plus />
+                  <span>{only.name}</span>
+                  {only.max !== undefined && count > 0 && <small>{`${count}/${only.max}`}</small>}
+                </button>
+              )
+            })()}
+          {optional.length > 1 && (
+            <span className="card2d-input-picker" ref={pickerRef}>
+              <button
+                type="button"
+                className="card2d-input-add"
+                aria-expanded={menuOpen}
+                aria-label="添加输入"
+                data-tip={`添加输入：${optional.map((o) => o.name).join('、')}`}
+                onClick={() => setMenuOpen((o) => !o)}
+              >
+                <Plus />
+                <span>添加输入</span>
+                <ChevronDown />
+              </button>
+              {menuOpen && (
+                <div className="card2d-input-menu" role="menu" aria-label="选择输入用途">
+                  {optional.map((img) => {
+                    const count = slotTotals.get(img.role) ?? 0
+                    return (
+                      <button
+                        key={img.role}
+                        type="button"
+                        role="menuitem"
+                        className="card2d-input-option"
+                        style={{ '--hue': roleHue[img.role] } as CSSProperties}
+                        data-port-in={img.role}
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        <span className="role-dot" />
+                        <span>{img.name}</span>
+                        {img.max !== undefined && <small>{`${count}/${img.max}`}</small>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </span>
+          )}
+        </div>
+      )}
+      {conflictText && (
+        <div className="card2d-input-issue" role="status">
+          <Alert />
+          <span>{conflictText}</span>
+          {onFixModel && mayEdit && (
+            <button type="button" className="link" onClick={onFixModel}>
+              换模型
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -512,7 +1176,7 @@ function useMenuReads(store: Store, close: () => void) {
     gpu: useStore(store, (s) => s.gpu),
     onKeys: (plugin: string) => {
       close()
-      store.set({ place: placeAt('engine', plugin) })
+      jump(store, placeAt('engine', plugin))
     },
   }
 }
@@ -523,7 +1187,7 @@ function ModelChoice({ store, edit, recipe, close }: { store: Store; edit: Recip
   return (
     <ModelMenu
       {...reads}
-      listed={recipeRows(reads.info, recipe, edit.roles(reads.doc))}
+      listed={recipeRows(reads.info, recipe, edit.inputs?.(reads.doc) ?? edit.roles(reads.doc))}
       picked={recipe.model}
       tier={recipe.tier}
       pick={(model) => edit.set(fitChange(recipe, { model }, reads.info))}
@@ -589,6 +1253,47 @@ export const Value = ({ icon, children }: { icon?: ReactNode; children: ReactNod
   </>
 )
 
+/** The world px the word 不支持 adds to a chip, with the gap before it (canvas2d.css). */
+const OFF = 5 + textWidth(BLOCKED.unsupported, 12)
+
+/**
+ * A recipe's 质量 chip, on its card and in the inspector alike, `mixed` in its place where several pictures differ in
+ * it. One the model has none of (`lacksTier`) says 不支持 and why, so the setting that keeps the recipe from running is
+ * seen where it is changed; `bare`, on a card too narrow for that word, its colour and tip alone say it.
+ */
+export function TierChip({
+  model,
+  recipe,
+  mixed,
+  title = '质量',
+  bare = false,
+  set,
+}: {
+  model: BackendModel
+  recipe: Recipe
+  mixed?: string | undefined
+  title?: string
+  bare?: boolean
+  set(patch: Partial<Recipe>): void
+}) {
+  const word = mixed ?? tierName(recipe.tier, model)
+  const off = mixed === undefined && lacksTier(model, recipe.tier)
+  return (
+    <Chip
+      label={
+        <>
+          <Value>{word}</Value>
+          {off && !bare && <span className="card2d-warn">{BLOCKED.unsupported}</span>}
+        </>
+      }
+      title={off ? blockedTip('unsupported', unfitWords.tier(model.name, word)) : title}
+      warn={off}
+    >
+      {(close) => <TierItems model={model} recipe={recipe} mixed={mixed !== undefined} set={set} close={close} />}
+    </Chip>
+  )
+}
+
 /**
  * A recipe's 模型 chip, on its card and in the inspector alike: its model by name, opening the model picker. `shown`
  * opens and closes it from elsewhere too.
@@ -605,8 +1310,10 @@ export function ModelChip({
   shown?: readonly [boolean, (open: boolean) => void] | undefined
 }) {
   const name = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
+  // Its menu, as wide as its rows of details, opens at the chip, below or above it inside the window: opened beside the
+  // card, as `wide` places one, it read as detached from what it changes.
   return (
-    <Chip label={<Value icon={<Models />}>{name}</Value>} title={`模型：${name}`} wide {...(shown ? { shown } : {})}>
+    <Chip label={<Value icon={<Models />}>{name}</Value>} title={`模型：${name}`} menuClass="wide" {...(shown ? { shown } : {})}>
       {(close) => <ModelChoice store={store} edit={edit} recipe={recipe} close={close} />}
     </Chip>
   )
@@ -629,9 +1336,10 @@ export function PlaceChip({
   choosing?: readonly [boolean, (open: boolean) => void] | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const at = placeOf(backend, recipe.model)
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
-  const blocked = runBlocker(backend, recipe.model)
+  const blocked = runBlocker(backend, recipe.model, envs)
   const place = at === undefined ? '选择位置' : placeName(backend, at).name
   const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
   return (
@@ -647,6 +1355,87 @@ export function PlaceChip({
   )
 }
 
+/** What the chip of a recipe's shape says: its aspect, or a video's length, which takes its place. */
+const shapeWord = (recipe: Recipe): string => (recipe.output === 'video' ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height))
+
+/** The shape picture `p` shows, where its edit steps gave it another than it was made in. */
+function editedShape(p: ImageParams | null): string | undefined {
+  const [made, shown] = [p?.results[p.current], p && shownResult(p)]
+  if (!made || !shown || kindOf(shown) !== 'image') return undefined
+  const [from, now] = [made, shown].map((r) => shapeOf(r.width, r.height))
+  return now === from ? undefined : now
+}
+
+/** A recipe's 画幅 chip, by its aspect, or that its picture is `shown` in once edited; or a video's 时长 in its place. */
+function ShapeChip({
+  edit,
+  recipe,
+  model,
+  shown,
+}: {
+  edit: RecipeEdit
+  recipe: Recipe
+  model: BackendModel | undefined
+  shown?: string | undefined
+}) {
+  const video = recipe.output === 'video'
+  const Items = video ? DurationItems : SizeItems
+  return (
+    <Chip
+      label={<Value>{shown ?? shapeWord(recipe)}</Value>}
+      title={video ? `视频时长 ${recipe.duration} 秒` : `${shown ? `编辑后 ${shown}，生成` : ''}尺寸 ${recipe.width} × ${recipe.height}`}
+    >
+      {(close) => <Items model={model} recipe={recipe} set={edit.set} close={close} />}
+    </Chip>
+  )
+}
+
+/**
+ * The model of `recipe`, and which of its chips have something to choose: 运行于, 质量, also where the recipe is at one
+ * the model has none of (`off`), and its shape.
+ */
+function choicesOf(backend: BackendInfo, recipe: Recipe) {
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const taken = takes(backend, recipe)
+  const off = lacksTier(model, recipe.tier)
+  return {
+    model,
+    placed: hasPlace(backend, recipe.model),
+    off,
+    tiered: !!model && (model.tiers.length > 1 || off),
+    sized: recipe.output === 'video' ? taken.duration : taken.size,
+  }
+}
+
+/**
+ * The chips of a new picture's recipe on the empty canvas (Starters), which has room for them all: 模型, 运行于, 画幅
+ * and 质量. `choosing` opens and closes the 运行于 chooser from elsewhere too.
+ */
+export function RecipeChips({
+  store,
+  edit,
+  recipe,
+  choosing,
+}: {
+  store: Store
+  edit: RecipeEdit
+  recipe: Recipe
+  choosing: readonly [boolean, (open: boolean) => void]
+}) {
+  const { model, placed, tiered, sized } = choicesOf(
+    useStore(store, (s) => s.backend),
+    recipe,
+  )
+  return (
+    <>
+      <ModelChip store={store} edit={edit} recipe={recipe} />
+      {placed && <PlaceChip store={store} recipe={recipe} choosing={choosing} />}
+      {sized && <ShapeChip edit={edit} recipe={recipe} model={model} />}
+      {model && tiered && <TierChip model={model} recipe={recipe} title={`质量：${tierName(recipe.tier, model)}`} set={edit.set} />}
+    </>
+  )
+}
+
 /**
  * Whether `model` has a place to run: one is chosen, or a backend offers it. With none, its 运行于 has nothing to choose
  * from, which a card shows by leaving the chip out and the inspector by NoPlace.
@@ -657,16 +1446,31 @@ export const hasPlace = (backend: BackendInfo, model: string): boolean =>
 /**
  * The inspector's 运行于 of a model that has no place to run (`hasPlace`): greyed where its chip would be, as 未安装,
  * beside the one way to a place, 去引擎与平台, as the 缺 N 项 menu offers it; a chooser with nothing in it never opens.
+ * For a workflow whose engine is not there (`engineBlocker`), it says that engine's state and names it, and the way
+ * leads to its card, or its remote machine's, unless only the owner sees to the engine, when there is no way. While the
+ * backends are still found, none offering the model is no sign that none runs it, so it says they are starting.
  */
-export function NoPlace({ store }: { store: Store }) {
+export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
+  const backend = useStore(store, (s) => s.backend)
+  const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
+  const stop = engineBlocker({ backend, plugins, envs, principal }, recipe)
+  const engine = stop?.engine
+  const way = engineWay(plugins.plugins, stop)
+  const told: NonNullable<PlaceBlocker['engine']> =
+    engine ??
+    (backend.starting ? { state: 'stopped', why: '引擎与平台正在启动' } : { state: 'uninstalled', why: '没有能运行这个模型的引擎或平台' })
   return (
     <span className="need-ways">
-      <Unavailable look="chip" reason="uninstalled" why="没有能运行这个模型的引擎或平台">
+      <Unavailable look="chip" reason={told.state} why={told.why}>
         <Value icon={<Monitor />}>选择位置</Value>
       </Unavailable>
-      <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
-        去引擎与平台
-      </button>
+      {stop?.fix !== 'wait' && (
+        <button className="link" onClick={() => jump(store, way.at)}>
+          {way.label}
+        </button>
+      )}
     </span>
   )
 }
@@ -697,9 +1501,10 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
 }
 
 /**
- * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长, `settings`, and
- * `run` at the end, which says `runText`. On a card too narrow for all of them in one row, each part measured by what
- * it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives up parts in the order GIVING says.
+ * The control row: 张数, 模型, 运行于, 质量 (for a model that has several, or not the recipe's), 比例 or, for a video, 时长 (for a model that
+ * takes it, `takes`), `settings`, and `run` at the end, which says `runText`. On a card too narrow for all of them in
+ * one row, each part measured by what it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives
+ * up parts in the order GIVING says.
  * `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens. `locked`, on a page
  * that may not edit, greys all but `settings`.
  */
@@ -716,12 +1521,18 @@ export function ControlRow({
   locked = false,
   runText,
   node,
+  stop,
 }: {
   store: Store
   edit: RecipeEdit
   recipe: Recipe
   w: number
   run?: ReactNode
+  /**
+   * What takes `run`'s place while the picture's run is under way or just stopped, never greyed with the rest: the stop
+   * stays where the run button was, so a click as the run ends lands on that button again, not on something else.
+   */
+  stop?: ReactNode
   /** `run` with its 缺 N 项 apart from it, for a bare row of two, which puts `lacks` in the first row. */
   apart?: { lacks: ReactNode; run: ReactNode } | undefined
   /** What `run` shows; without it, the longest word a run button says of the recipe. */
@@ -739,12 +1550,10 @@ export function ControlRow({
   node?: string
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const model = backend.models.find((m) => m.id === recipe.model)
+  const { model, placed, off, tiered, sized } = choicesOf(backend, recipe)
   const { set } = edit
-  const video = recipe.output === 'video'
-  const unit = video ? '段' : '张'
-  const placed = hasPlace(backend, recipe.model)
-  const tiered = !!model && model.tiers.length > 1
+  const tierWord = tierName(recipe.tier, model)
+  const unit = recipe.output === 'video' ? '段' : '张'
   const shared = (
     <span className="card2d-shared">
       <ModelChip store={store} edit={edit} recipe={recipe} />
@@ -762,23 +1571,6 @@ export function ControlRow({
       </button>
     </span>
   )
-  const tierWord = tierName(recipe.tier, model)
-  const tier = (
-    <Chip label={<Value>{tierWord}</Value>} title={`质量：${tierWord}`}>
-      {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  )
-  // A video's length takes its shape's place on the card; ⚙ still changes its shape.
-  const shapeWord = video ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height)
-  const shape = video ? (
-    <Chip label={<Value>{shapeWord}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
-      {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  ) : (
-    <Chip label={<Value>{shapeWord}</Value>} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
-      {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  )
   // Greyed in place on a page that may not edit; the fieldset draws no box of its own, so the row lays out the same.
   const lock = (parts: ReactNode) =>
     locked ? (
@@ -790,44 +1582,57 @@ export function ControlRow({
     )
   // The rows count the longest word the run button says of the recipe, without an estimate, whether it shows or not,
   // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not.
-  const longest: RunText = { word: runLabel(undefined, 'fresh', recipe.count), estimate: null }
+  const longest: RunText = { word: runLabel(undefined, 'fresh', recipe), estimate: null }
   const shown = runText ?? longest
   const first = [PART.shared, placed && PART.shared]
   const tierWidth = tiered && chipWidth(tierWord)
-  const shapeWidth = chipWidth(shapeWord)
+  const offWidth = off ? OFF : 0
+  // A video's length takes its shape's place on the card; ⚙ still changes its shape.
+  // A step that crops or extends the picture leaves it another shape than its recipe's.
+  const edited = useStore(store, (s) => (node === undefined ? undefined : editedShape(readImage(s.doc.nodes[node]))))
+  const shapeWidth = sized && chipWidth(edited ?? shapeWord(recipe))
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  const one = fits([...first, PART.count, tierWidth, shapeWidth, gearWidth, runWidth(longest)], w)
-  const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu, apart: !one && !!apart && i >= BARE }))
+  const one = fits([...first, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(longest)], w)
+  // Of two rows, the first gives where it is too narrow, so ⚙ stands there for a model that may charge, which leaves the
+  // price room beside the run button on a card as wide as a new one.
+  const aloft = !one && !apart && mayCharge(backend, recipe.model) && fits([...first, gearWidth], w)
+  const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu || aloft, apart: !one && !!apart && i >= BARE }))
   const room =
     ways.find((g) =>
       fits(
         [
           ...(one ? first : []),
           PART.count,
-          g.tier && tierWidth,
+          g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
           g.shape && shapeWidth,
-          g.gear && gearWidth,
-          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight),
+          g.gear && !aloft && gearWidth,
+          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight, g.priced),
         ],
         w,
         g.tight ? TIGHT : GAP,
       ),
     ) ?? ways[ways.length - 1]!
-  const gear = room.gear && (menu ? settings({ shape: !room.shape, tier: tiered && !room.tier }) : settings)
+  const gear = room.gear && (menu ? settings({ shape: sized && !room.shape, tier: tiered && !room.tier }) : settings)
   const row = (
-    <div className={room.tight ? 'card2d-row tight' : 'card2d-row'}>
+    <div
+      className={['card2d-row', room.tight && 'tight', room.tight && room.priced && shown.estimate && !stop && 'priced']
+        .filter(Boolean)
+        .join(' ')}
+    >
       {lock(
         <>
           {count}
           {one && shared}
-          {tiered && room.tier && tier}
-          {room.shape && shape}
+          {model && tiered && room.tier && (
+            <TierChip model={model} recipe={recipe} title={`质量：${tierWord}`} bare={!room.off} set={set} />
+          )}
+          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} />}
         </>,
       )}
-      {gear}
-      {lock(room.apart ? apart?.run : run)}
+      {!aloft && gear}
+      {stop ?? lock(room.apart ? apart?.run : run)}
     </div>
   )
   if (one) return row
@@ -840,6 +1645,7 @@ export function ControlRow({
             {room.apart && apart?.lacks}
           </>,
         )}
+        {aloft && gear}
       </div>
       {row}
     </>
@@ -861,6 +1667,7 @@ export function SoloControls({
   needing,
   select,
   locked,
+  stop,
 }: {
   store: Store
   id: string
@@ -875,6 +1682,8 @@ export function SoloControls({
   needing: readonly [boolean, (open: boolean) => void]
   select(id: string): void
   locked: boolean
+  /** The run's stop while it is under way, in the run button's place (ControlRow). */
+  stop?: ReactNode
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
@@ -906,6 +1715,7 @@ export function SoloControls({
       choosing={choosing}
       settings={<PanelButton store={store} id={id} solo select={select} />}
       locked={locked}
+      stop={stop}
     />
   )
 }
@@ -913,44 +1723,73 @@ export function SoloControls({
 /**
  * What keeps picture `id`'s recipe from running, else what running it takes and costs with its own model and `others`:
  * where it runs, the files and plugins it lacks, or a backend's refusal, as 「无法生成：why」. Its readiness is worked
- * out here and its run checked with the backends, so only what is mounted for the selection reads them. A picture with
- * no words is refused by the backends too, but is no refusal here: its run button asks for them (`runOrFix`).
+ * out here and its run checked with the backends, so only what is mounted for the selection reads them. That it has no
+ * words yet keeps back no price: its run button asks for them (`runOrFix`), and Enter in their field runs it at once.
  */
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
+  const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const check = useCheck(store, id, others)
   const steps = useStepsCost(store, id)
-  const placed = runBlocker(backend, recipe.model)
+  const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
+  const placed = placeStop({ backend, plugins, envs, principal }, recipe)
   const lacks = useLacks(store, recipe, made)
-  const silent = useStore(store, () => wordless(store, id))
+  // The sample board's cards say nothing of what they lack until one is run, the backend's refusal included.
+  const quiet = useStore(store, quietSample)
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
-  const why = silent ? undefined : check?.find((c) => !c.result.ok)?.result.reason
-  const refusal = why === undefined ? undefined : `无法生成：${why}`
+  const input = quiet ? null : cardInputIssue(backend, recipe, runSockets(doc, id, recipe, backend))
+  const answers = input || quiet ? null : check
+  const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
+  const unasked = answers?.find((c) => c.unavailable)
+  const refusal = refused
+    ? { label: '无法生成', tip: `无法生成：${refused.result.reason || '引擎不支持当前参数，请检查模型设置。'}` }
+    : unasked
+      ? // A run asked for meanwhile waits for the engine, so the button stays one to press.
+        backend.starting
+        ? { label: BLOCKED.stopped, tip: blockedTip('stopped', '正在启动引擎') }
+        : {
+            label: '未能预检',
+            tip: unasked.result.reason ? `未能预检：${unasked.result.reason}` : '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。',
+          }
+      : undefined
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  const answered = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
-  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
-  const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
-  const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
+  const left = useStore(store, (s) => leftOf(s.runs.get(id), recipe.count))
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
-  // costs both.
-  const estimated = making && {
-    ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
-    costs: sumCosts([...making.costs, ...steps.costs]),
+  // costs both, and says neither until both are known.
+  const answered = blocked || needs || input || refusal || !steps ? null : pressCost(recipe, left, others, check, steps, backend)
+  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
+  const usual = useStore(store, (s) => usualSeconds(s.backend, s.doc, recipe))
+  const seconds = answered?.seconds ?? usual
+  const estimated: RunCost | null = answered && {
+    ...(seconds === undefined ? {} : { seconds: seconds + (steps?.seconds ?? 0) }),
+    costs: answered.costs,
+    unpriced: answered.unpriced,
+    said: { [id]: answered.said },
   }
-  return { blocked, needs, refusal, estimated, stop: steps.stop }
+  const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
+  // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
+  const lost = useStore(store, (s) => lostJob(s, id))
+  useDrawn(store, lost ? null : estimated?.said)
+  if (lost) {
+    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false, rate: null }
+  }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, rate, stop: steps?.stop }
 }
 
 /**
  * The files and plugins `recipe` lacks to run here (`readiness`), with the fill that takes those offered; null for none,
- * and for no recipe, as an imported picture has.
+ * for no recipe, as an imported picture has, and on the sample board until a card of it is run (`quietSample`).
  */
 export function useLacks(store: Store, recipe: Recipe | null, made: Provenance | undefined) {
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const plugins = useStore(store, (s) => s.plugins.plugins)
-  const ready = recipe && readiness(recipe, backend, library, plugins, made)
+  const quiet = useStore(store, quietSample)
+  const ready = recipe && !quiet && readiness(recipe, backend, library, plugins, made)
   return ready && 'needs' in ready ? ready : null
 }
 
@@ -979,7 +1818,7 @@ export function LacksMenu({
         state={needs}
         shown={shown}
         pictures={() => [id]}
-        onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+        onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
       />
     )
   )
@@ -987,7 +1826,8 @@ export function LacksMenu({
 
 /**
  * The inspector's foot while the card of the one picture selected holds its run button: what a run would take and cost,
- * or what keeps it from running, so the inspector says it wherever the button is.
+ * or what keeps it from running, so the inspector says it wherever the button is, and goes to fix it as the button
+ * does (`openPlaceFix`), its menu opening here.
  */
 export function RunSummary({
   store,
@@ -1005,9 +1845,10 @@ export function RunSummary({
   /** Whether its 缺 N 项 menu is open and how to open it, as a run of the description's Enter does. */
   needing: readonly [boolean, (open: boolean) => void]
 }) {
-  const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
+  const { blocked, needs, input, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
   const backend = useStore(store, (s) => s.backend)
   const free = runsFree(backend, [recipe.model, ...others.map((o) => o.model)])
+  const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
   const warning = useRef<HTMLSpanElement>(null)
   return (
     <span className="inspector-summary">
@@ -1029,22 +1870,28 @@ export function RunSummary({
           {blocked.fix === 'swap' && (
             <DeclinedMenu store={store} anchor={warning} shown={needing} rows={[{ model: recipe.model, ids: [id] }]} />
           )}
+          {blocked.fix === 'tier' && <TierMenu store={store} anchor={warning} shown={needing} ids={[id]} />}
+          {startsFrom(backend, blocked) && <StartMenu store={store} anchor={warning} shown={needing} />}
+        </span>
+      ) : input ? (
+        <span className="card2d-warn" data-tip={input}>
+          {inputShortLabel(input)}
         </span>
       ) : (
         refusal && (
-          <span className="card2d-warn" data-tip={refusal}>
-            无法生成
+          <span className="card2d-warn" data-tip={refusal.tip}>
+            {refusal.label}
           </span>
         )
       )}
-      <Estimate estimate={estimated} free={free} />
+      <Estimate estimate={estimated} free={free} rate={rate} />
       {needs && (
         <ReadinessChip
           store={store}
           state={needs}
           shown={needing}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       <BudgetLeft store={store} />
@@ -1073,13 +1920,15 @@ function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
 
 /**
  * What `pictures` lack to run here (`readiness`), each with its needs, and the fill of each that has one, as the recipe
- * change that takes it. The reads draw the caller again as the models, plugins or backend change.
+ * change that takes it; none on the sample board until a card of it is run (`quietSample`). The reads draw the caller
+ * again as the models, plugins or backend change.
  */
 export function useLacking(store: Store, pictures: { id: string; recipe: Recipe; made: Provenance | undefined }[]) {
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const plugins = useStore(store, (s) => s.plugins.plugins)
-  const lacking = pictures.flatMap((p) => {
+  const quiet = useStore(store, quietSample)
+  const lacking = (quiet ? [] : pictures).flatMap((p) => {
     const ready = readiness(p.recipe, backend, library, plugins, p.made)
     return ready && 'needs' in ready ? [{ ...p, ...ready }] : []
   })
@@ -1119,7 +1968,7 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   const { blocked } = runnableOf(store, ids)
   const counted = ids.filter((id) => {
     const p = readImage(doc.nodes[id])
-    return p && (runs.has(id) || ((p.recipe || p.steps.length > 0) && !blocked.includes(id)))
+    return p && (runs.has(id) || ((p.recipe || stepsOf(p).length > 0) && !blocked.includes(id)))
   })
   // Done once it has a result and no run of it waits, goes or has failed.
   const done = counted.filter((id) => {
@@ -1128,7 +1977,9 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   }).length
   const started = going.filter((r) => r.state === 'running' && !waiting(r))
   const share = started.reduce((sum, r) => sum + (r.state === 'running' ? r.progress : 0), done) / Math.max(counted.length, 1)
-  const label = `全部${cancelLabel(going.find((r) => r.state !== 'queued') ?? going[0])}`
+  const ending = going.every(isStopping)
+  const restart = ending && going.some(isUnanswered)
+  const label = ending ? '正在停止' : `全部${cancelLabel(going.find((r) => r.state !== 'queued' && !isStopping(r)) ?? going[0])}`
   return (
     <>
       <span className="inspector-summary">
@@ -1141,9 +1992,14 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
         )}
       </span>
       <span className="card2d-go">
-        <button className="card2d-run" onClick={() => void act.cancelRuns(going)}>
-          <Stop />
-          <span className="card2d-value">{label}</span>
+        <button
+          className="card2d-run"
+          data-tip={restart ? RESTART_TIP : undefined}
+          disabled={ending && !restart}
+          onClick={() => (restart ? act.restartEngine() : void act.cancelRuns(store, going))}
+        >
+          {restart ? <Again /> : <Stop />}
+          <span className="card2d-value">{restart ? RESTART : label}</span>
         </button>
       </span>
     </>
@@ -1162,6 +2018,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   // `runnableOf` reads the store as it is; the reads above draw the button again as what it reads changes.
   const { runnable, blocked } = runnableOf(store, ids)
   const estimated = useEstimate(store, runnable)
+  useDrawn(store, estimated?.said)
   const needing = useNeeding(store, ids, true)
   const key = useKeyOf(store)
   const { lacking, fills } = useLacking(
@@ -1172,10 +2029,9 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
     }),
   )
   const needs = [...new Map(lacking.flatMap((l) => l.needs).map((n) => [JSON.stringify(n), n])).values()]
-  const free = runsFree(
-    backend,
-    runnable.flatMap((id) => readImage(doc.nodes[id])?.recipe?.model ?? []),
-  )
+  const models = runnable.flatMap((id) => readImage(doc.nodes[id])?.recipe?.model ?? [])
+  const free = runsFree(backend, models)
+  const rate = useServerRate(store, models)
   const pictures = [...runnable, ...blocked]
   const unit = unitOf(doc, pictures)
   const mixed = runnable.length > 0 && blocked.length > 0
@@ -1188,16 +2044,26 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
       const p = readImage(doc.nodes[id])
       return p?.results[p.current] !== undefined
     })
-  const label = mixed
-    ? `${again ? '全部重新生成' : '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}`
-    : again
-      ? '全部重新生成'
-      : '全部生成'
+  // While each it runs has a job that was lost, it only waits for those, as the one picture's button does.
+  const requests = useStore(store, (s) => s.openRequests)
+  const lost = runs.flatMap((id) => lostJob({ openRequests: requests }, id) ?? [])
+  const waits = runs.length > 0 && lost.length === runs.length
+  const waited = {
+    ...(lost.every(isDone) && { unfetched: true as const }),
+    ...(lost.some((r) => r.outdated) && { outdated: true as const }),
+  }
+  const verb = waits ? waitLabel(waited) : again ? '全部重新生成' : undefined
+  const label = mixed ? `${verb ?? '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}` : (verb ?? '全部生成')
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
-  // A first one whose workflow its server's owner declined opens the way out of each declined one in place of 缺 N 项.
-  const declined = stop !== null && stop !== 'lacking' && stop !== 'prompt' && stop.fix === 'swap'
+  // A first one whose workflow its server's owner declined opens the way out of each declined one in place of 缺 N 项,
+  // one at a 质量 its model has none of, the highest in each such one, and one that waits for an engine or a key while
+  // nothing can run, the ways to start.
+  const place = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) ? stop : null
+  const declined = place?.fix === 'swap'
+  const offTier = place?.fix === 'tier'
+  const starts = startsFrom(backend, place)
   const at = useRef<HTMLSpanElement>(null)
   const rows = declined
     ? [
@@ -1213,19 +2079,21 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
         ? `缺 ${lacksOf(store.state, first)} 项：补齐后才能生成`
         : stop === 'prompt'
           ? '先输入提示词'
-          : stop.reason
-      : `${label}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
+          : 'input' in stop
+            ? stop.input
+            : stop.reason
+      : `${label}${waits ? `：${waitTip(waited)}` : ''}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
   return (
     <>
       <span className="inspector-summary">
-        <Estimate estimate={estimated} free={free} />
+        <Estimate estimate={estimated} free={free} rate={rate} />
         {needs.length > 0 && (
           <ReadinessChip
             store={store}
             state={{ needs }}
-            shown={[needing[0] && !declined, needing[1]]}
+            shown={[needing[0] && !declined && !offTier && !starts, needing[1]]}
             pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
-            onUse={() => void act.setRecipes(store, fills)}
+            onUse={() => act.setRecipes(store, fills)}
           />
         )}
         <BudgetLeft store={store} />
@@ -1237,10 +2105,12 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           data-tip={tip}
           onClick={() => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })}
         >
-          {again ? <Again /> : <Generate />}
+          {again || waits ? <Again /> : <Generate />}
           <span className="card2d-value">{label}</span>
         </button>
         {declined && <DeclinedMenu store={store} anchor={at} shown={needing} rows={rows} />}
+        {offTier && <TierMenu store={store} anchor={at} shown={needing} ids={blocked.filter((id) => offTierOf(store.state, id))} />}
+        {starts && <StartMenu store={store} anchor={at} shown={needing} />}
       </span>
     </>
   )
@@ -1281,7 +2151,7 @@ export function RunGo({
 }
 
 /** What RunGo's button says of picture `id`, and what it goes by: its word, its estimate and what keeps it from running. */
-function useRunGo(
+export function useRunGo(
   store: Store,
   id: string,
   recipe: Recipe,
@@ -1291,17 +2161,27 @@ function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { blocked, needs, refusal, estimated } = check
-  const label = runLabel(run, freshness, recipe.count)
-  const estimate = estimateText(estimated)
-  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal ? '无法生成' : undefined
-  // A blocked run does not run, so its button says only what it goes to fix.
-  const text: RunText = blocked ? { word: blocked.label, estimate: null } : { word: label, estimate, ...(badge && { badge }) }
-  return { ...check, label, estimate, text }
+  const { lost, blocked, needs, input, refusal, estimated, unknownCost, rate } = check
+  const label = lost ? waitLabel(lost) : runLabel(run, freshness, recipe)
+  const estimate = estimateText(estimated, unknownCost)
+  const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
+  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal?.label
+  const text: RunText = blocked
+    ? blockedText(label, blocked)
+    : inputLabel
+      ? { word: inputLabel, estimate: null }
+      : { word: label, estimate, ...(badge && { badge }) }
+  const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'generate'
+  const left = leftOf(run, recipe.count)
+  const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
+  const steps = useStore(store, (s) => stepsToRun(remadeLinks(s.doc, id)).length)
+  const does = [rest, steps > 0 && `包含 ${steps} 个编辑步骤`, again && ORDERS_AGAIN].filter(Boolean).join('，')
+  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost, rate)}`
+  return { ...check, label, about, estimate, inputLabel, text }
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
-function RunButton({
+export function RunButton({
   store,
   id,
   run,
@@ -1318,25 +2198,39 @@ function RunButton({
   said: ReturnType<typeof useRunGo>
   lacksApart?: boolean
 }) {
-  const { blocked, needs, refusal, estimated, stop, label, estimate } = said
+  const { blocked, needs, input, inputLabel, refusal, stop, label, about, estimate } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
   const model = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.model)
+  const starts = useStore(store, (s) => startsFrom(s.backend, blocked))
   const busy = run?.state === 'running' || run?.state === 'queued'
+  const stopped = useStopped(store, id)
+  const ordering = useStore(store, (s) => s.starting.has(act.comparisonOf(id)))
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
-  // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
+  const offTier = blocked?.fix === 'tier'
+  // A run that stops at a step says where, as 全部更新 on the picture's page does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
-  const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)}${stops} ${key('run')}`
-  return busy ? null : (
-    <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`} ref={at}>
-      <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={needs || declined ? () => shown[1](true) : go}>
+  const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${about}${stops} ${key('run')}`
+  if (busy) return null
+  if (stopped) return <Stopped said={stopped} />
+  if (ordering) return <Stopped said="生成中" icon={<Generate />} />
+  return (
+    <span className={`card2d-go${blocked || needs || inputLabel ? ' blocked' : ''}`} ref={at}>
+      <button
+        className="card2d-run"
+        aria-description={tip}
+        data-tip={tip}
+        onClick={needs || declined || offTier || starts ? () => shown[1](true) : go}
+      >
         {label === '生成' ? <Generate /> : <Again />}
-        {!blocked && <span className="card2d-value">{label}</span>}
+        {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || refusal) && <span className="card2d-warn">{blocked ? blocked.label : '无法生成'}</span>}
+        {(blocked || inputLabel || refusal) && (
+          <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? refusal?.label)}</span>
+        )}
       </button>
       {needs && !lacksApart && (
         <ReadinessChip
@@ -1344,10 +2238,12 @@ function RunButton({
           state={needs}
           shown={shown}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       {declined && model !== undefined && <DeclinedMenu store={store} anchor={at} shown={shown} rows={[{ model, ids: [id] }]} />}
+      {offTier && <TierMenu store={store} anchor={at} shown={shown} ids={[id]} />}
+      {starts && <StartMenu store={store} anchor={at} shown={shown} />}
     </span>
   )
 }
@@ -1387,81 +2283,224 @@ function DeclinedMenu({
 }
 
 /**
- * What keeps a new picture of `recipe` from being made: no model that can run anywhere, which the engines and platforms
- * fix, or where its model runs. None while the backends are starting: a picture asked for then waits for its backend.
+ * What the run button of pictures `ids` at a 质量 their model has none of opens: each model that lacks one, with the one
+ * way out, the highest 质量 it has in every such picture of it, as one step to undo. The recipes change only once that
+ * is picked.
  */
-export function draftBlocker(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
-  if (info.starting) return null
-  if (!runnableModels(info).length)
-    return { reason: blockedTip('uninstalled', '没有能运行的模型'), label: BLOCKED.uninstalled, fix: 'engine' }
-  return runBlocker(info, recipe.model)
-}
-
-/** What DraftGo's button shows: 生成 with what a run of `recipe` is declared to take and cost, or what fixes `blocked`. */
-export function draftText(info: BackendInfo, doc: ProjectDocument, recipe: Recipe, blocked: PlaceBlocker | null): RunText {
-  return blocked ? { word: blocked.label, estimate: null } : { word: '生成', estimate: estimateText(declared(info, doc, recipe)) }
-}
-
-/**
- * The run button of a new picture not made yet: 生成 with what a run of `recipe` is declared to take and cost, or, while
- * `blocked`, what fixes it in the estimate's place. `go` makes it, or goes to the fix. For a workflow its server's owner
- * declined, that is its menu (DeclinedMenu), open while `declined` says, whose 换成默认模型 puts the model in by `put`.
- */
-export function DraftGo({
+function TierMenu({
   store,
-  recipe,
-  blocked,
-  go,
-  declined,
-  put,
+  anchor,
+  shown,
+  ids,
 }: {
   store: Store
-  recipe: Recipe
-  blocked: PlaceBlocker | null
-  go(): void
-  declined: readonly [boolean, (open: boolean) => void]
-  put(model: string): void
+  anchor: RefObject<HTMLElement | null>
+  shown: readonly [boolean, (open: boolean) => void]
+  ids: readonly string[]
 }) {
-  const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
-  const key = useKeyOf(store)
-  const at = useRef<HTMLSpanElement>(null)
-  const estimated = blocked ? null : declared(backend, doc, recipe)
-  const estimate = estimateText(estimated)
-  const tip = blocked?.reason ?? `生成${estimateTip(estimated)} ${key('run')}`
+  const backend = useStore(store, (s) => s.backend)
+  const recipes = ids.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe ? [{ id, recipe }] : []
+  })
   return (
-    <span className={`card2d-go${blocked ? ' blocked' : ''}`} ref={at}>
-      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} aria-description={tip} data-tip={tip} onClick={go}>
-        <Generate />
-        {blocked ? <span className="card2d-warn">{blocked.label}</span> : <span className="card2d-value">生成</span>}
-        {estimate && <span className="card2d-estimate">{estimate}</span>}
-      </button>
-      {blocked?.fix === 'swap' && (
-        <DeclinedMenu store={store} anchor={at} shown={declined} rows={[{ model: recipe.model, ids: [] }]} put={put} />
-      )}
-    </span>
+    <RunMenu anchor={anchor} shown={shown}>
+      {(close) =>
+        // Several backends may list a model, each with tiers of its own: it runs on the first (`unsupported`).
+        [...new Set(recipes.map(({ recipe }) => recipe.model))].flatMap((id) => {
+          const model = backend.models.find((m) => m.id === id)
+          const best = model && bestTier(model)
+          if (!model || best === undefined) return []
+          const off = recipes.filter(({ recipe }) => recipe.model === id)
+          const words = new Set(off.map(({ recipe }) => tierName(recipe.tier, model)))
+          return [
+            <div key={model.id} className="need-row">
+              <span>{unfitWords.tier(model.name, [...words].join('」「'))}</span>
+              <button
+                className="link"
+                onClick={() => {
+                  close()
+                  act.setRecipes(
+                    store,
+                    off.map(({ id, recipe }) => ({ id, recipe: { ...recipe, tier: best } })),
+                  )
+                }}
+              >
+                {toTier(best, model)}
+              </button>
+            </div>,
+          ]
+        })
+      }
+    </RunMenu>
   )
 }
 
 /**
- * The results of the one picture selected, newest last: a click shows one on the canvas, 全部 reviews them all. On a
- * card `w` wide, as many as fit beside 全部; the inspector's wraps.
+ * What keeps a new picture of `recipe` from being made: no model that can run anywhere, which the engines and platforms
+ * fix, or where its model runs, its engine read with the page's Python environments `envs`. None while the backends are
+ * starting: a picture asked for then waits for its backend.
  */
-export function ResultsStrip({ id, p, mayEdit, review, w }: { id: string; p: ImageParams; mayEdit: boolean; review(): void; w?: number }) {
-  const shown = p.results.map((r, i) => ({ r, i, still: stillOf(r) })).slice(-(w === undefined ? STRIP : stripRoom(w)))
+export function draftBlocker(info: BackendInfo, recipe: Recipe, envs: readonly EnvInfo[]): PlaceBlocker | null {
+  if (info.starting) return null
+  if (!runnableModels(info).length)
+    return { reason: blockedTip('uninstalled', '没有能运行的模型'), label: BLOCKED.uninstalled, fix: 'engine' }
+  return runBlocker(info, recipe.model, envs)
+}
+
+/**
+ * What a new picture of `recipe` takes, as its backend declares it, and costs with its copies on the other models picked,
+ * as `cost` says, for its button: neither until the cost is known.
+ */
+export function newEstimate(
+  store: Store,
+  recipe: Recipe,
+  cost: ReturnType<typeof useNewCost>,
+): { estimated: Estimated | null; unknownCost: boolean } {
+  const { backend, doc } = store.state
+  const seconds = usualSeconds(backend, doc, recipe)
+  return {
+    estimated: cost && { ...(seconds === undefined ? {} : { seconds }), costs: cost.costs, unpriced: cost.unpriced },
+    unknownCost: !!cost?.unpriced,
+  }
+}
+
+/** What DraftGo's button shows: 生成 with what the picture takes and costs (`newEstimate`), or what fixes `blocked`. */
+export function draftText(
+  { estimated, unknownCost }: ReturnType<typeof newEstimate>,
+  blocked: PlaceBlocker | null,
+  issue?: string | null,
+): RunText {
+  if (blocked) return blockedText('生成', blocked)
+  if (issue) return { word: inputShortLabel(issue), estimate: null }
+  return { word: '生成', estimate: estimateText(estimated, unknownCost) }
+}
+
+/**
+ * The run button of a new picture not made yet: 生成 with what a run of `recipe` takes and costs (`cost`), or, while
+ * `blocked`, what keeps it from running (`blockedText`). `go` makes it, or goes to the fix. The fix may be its menu, open while
+ * `menu` says: the way out of a workflow its server's owner declined (DeclinedMenu), whose 换成默认模型 puts the model in
+ * by `put`, or, while nothing at all can run, the ways to start (StartMenu), whose start the card then waits on to run.
+ * On the empty canvas the estimate stands before the button (`apart`), which is `wordless`, and dimmed, until there are
+ * words to make the picture from.
+ */
+export function DraftGo({
+  store,
+  recipe,
+  cost,
+  blocked,
+  issue,
+  go,
+  menu,
+  put,
+  apart,
+  wordless,
+  keyless,
+}: {
+  store: Store
+  recipe: Recipe
+  cost: ReturnType<typeof useNewCost>
+  blocked: PlaceBlocker | null
+  issue?: string | null | undefined
+  apart?: boolean
+  /** That it has no words to be made from, or what to do about that. */
+  wordless?: boolean | string
+  /** Ctrl+Enter does not press it. */
+  keyless?: boolean
+  go(): void
+  menu: readonly [boolean, (open: boolean) => void]
+  put(model: string): void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  // The time is that of the runs of it in the project.
+  useStore(store, (s) => s.doc)
+  const rate = useServerRate(store, [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)])
+  const key = useKeyOf(store)
+  const at = useRef<HTMLSpanElement>(null)
+  const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
+  const { estimated, unknownCost } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
+  const estimate = estimateText(estimated, unknownCost)
+  const tip =
+    blocked?.reason ??
+    (inputLabel ? issue : null) ??
+    (typeof wordless === 'string' ? wordless : null) ??
+    `生成${estimateTip(estimated, unknownCost, rate)}${keyless ? '' : ` ${key('run')}`}`
+  const took = estimate && <span className="card2d-estimate">{estimate}</span>
+  return (
+    <>
+      {apart && took}
+      <span className={`card2d-go${blocked || inputLabel ? ' blocked' : ''}`} ref={at}>
+        <button
+          className="card2d-run"
+          aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
+          aria-description={tip}
+          data-tip={tip}
+          disabled={!!wordless}
+          onClick={go}
+        >
+          <Generate />
+          {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">生成</span>}
+          {(blocked || inputLabel) && <span className="card2d-warn">{blocked ? blocked.label : inputLabel}</span>}
+          {!apart && took}
+        </button>
+        {blocked?.fix === 'swap' && (
+          <DeclinedMenu store={store} anchor={at} shown={menu} rows={[{ model: recipe.model, ids: [] }]} put={put} />
+        )}
+        {startsFrom(backend, blocked) && <StartMenu store={store} anchor={at} shown={menu} started={(ask) => awaitStart(store, ask)} />}
+      </span>
+    </>
+  )
+}
+
+/**
+ * The results of the one picture selected, newest last: a click shows one on the canvas, the × on one under the pointer
+ * removes it (删除这张), 全部 reviews them all. On a card `w` wide, as many as fit beside 全部; the inspector's wraps.
+ */
+export function ResultsStrip({
+  store,
+  id,
+  p,
+  mayEdit,
+  review,
+  w,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  mayEdit: boolean
+  review(): void
+  w?: number
+}) {
+  // The result shown is shown as its edit steps made it, as the card shows it; the others have no edited version.
+  const edited = shownResult(p)
+  const shown = p.results
+    .map((r, i) => ({ r, i, still: stillOf(i === p.current && edited ? edited : r) }))
+    .slice(-(w === undefined ? STRIP : stripRoom(w)))
   return (
     <div className="card2d-strip">
       {shown.map(({ r, i, still }) => (
-        <button
-          key={r.asset + i}
-          className={i === p.current ? 'current' : undefined}
-          disabled={!mayEdit}
-          aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
-          onClick={() => void act.setCurrent(id, i)}
-        >
-          {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
-          {r.liked && <Heart filled />}
-        </button>
+        <span key={r.asset + i} className="card2d-thumb">
+          <button
+            className={i === p.current ? 'current' : undefined}
+            disabled={!mayEdit}
+            aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
+            onClick={() => void act.setCurrent(id, i)}
+          >
+            {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
+            {r.liked && <Heart filled />}
+          </button>
+          {mayEdit && act.removable(p, i) && (
+            <button
+              className="card2d-thumb-remove"
+              aria-label={`删除第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}`}
+              data-tip={`删除这${r.kind === 'video' ? '段' : '张'}`}
+              onClick={() => void act.removeResult(store, id, r.asset)}
+            >
+              <Close />
+            </button>
+          )}
+        </span>
       ))}
       <button className="card2d-all" aria-label={`浏览全部 ${p.results.length} 个结果`} onClick={review}>
         全部 {p.results.length}
@@ -1485,10 +2524,11 @@ export function LikeButton({ store, id, liked }: { store: Store; id: string; lik
 }
 
 /**
- * A failed run: why, in a sentence that names the edit step it stopped on, then 重试 where given, 详情, which opens the
- * inspector at the run's 状态, and what the kernel offers to fix it, for a page that may run; a failure of the edit
- * steps also offers 编辑, which opens the editor on that step. A step that still cannot run as it is is not offered
- * 重试, which would stop on it at once.
+ * A failed run: why, in a sentence that names the edit step it stopped on, which a click opens the inspector at the
+ * run's 状态 for, where the whole of it is; then 重试 where given, 详情, which opens what the engine said in place
+ * (RunStatus), or where it said nothing, the inspector as the sentence does, and what the kernel offers to fix it, for a
+ * page that may run; a failure of the edit steps also offers 编辑, which opens the editor on that step. A step that still
+ * cannot run as it is is not offered 重试, which would stop on it at once.
  */
 export function Failed({
   store,
@@ -1507,8 +2547,12 @@ export function Failed({
   mayRun: boolean
   mayEdit: boolean
   actions: CardActions
-  /** Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. */
-  retry: (() => void) | undefined
+  /**
+   * Runs again what failed, at what the button says its edit steps cost and where they go (`shown`); none where the
+   * card's run button already says 重试, or nothing can be made again. A job of an earlier run that was lost is waited
+   * for instead.
+   */
+  retry: ((shown?: ShownPlaces) => void) | undefined
   /** The inspector is on this card: the card is the one selected. */
   inspected: boolean
   /** What else the band carries at the end of its chips, as the card's count of results. */
@@ -1516,7 +2560,12 @@ export function Failed({
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
-  // 详情 opens what is already on screen while the inspector shows this card's 状态, so it would do nothing.
+  const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
+  const again = useStore(store, (s) => ordersAgain(s, run))
+  const cost = useAgainCosts(store, retry && run, failure)
+  // One that names the price its run stopped on sends that (`act.retryPicture`).
+  useDrawn(store, run.retry ? null : cost?.said)
+  // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
     actions.select(id)
@@ -1531,14 +2580,16 @@ export function Failed({
         run={run}
         className="card2d-reason"
         model={model}
-        {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
+        {...(shown ? {} : { onWhole: details })}
+        {...(mayRun ? { onFix: (i, said) => actions.fix(id, i, said) } : {})}
+        first={lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
       />
-      {retry && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" onClick={retry}>
-          重试
+      {retry && !lost && !failure?.stuck && !failure?.checking && (
+        <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => retry(failure?.places)}>
+          {againWords(run, cost)}
         </button>
       )}
-      {!shown && (
+      {!shown && !run.detail && (
         <button className="chip" onClick={details}>
           详情
         </button>
@@ -1553,66 +2604,83 @@ export function Failed({
   )
 }
 
+/** What picture `id`'s run buttons say in their place for a moment after the person stopped its run (`act.stopRun`). */
+export const useStopped = (store: Store, id: string): string | null =>
+  useStore(store, (s) => (busyRun(s.runs.get(id)) ? null : (s.stopped.get(id)?.said ?? null)))
+
+const busyRun = (run: RunState | undefined) => run?.state === 'running' || run?.state === 'queued'
+
+/**
+ * A stopped run's word in its run button's place, greyed, which a second click of the stop does nothing on; or, with
+ * its `icon`, that of one just ordered.
+ */
+export function Stopped({ said, icon = <Stop /> }: { said: string; icon?: ReactNode }) {
+  return (
+    <span className="card2d-go blocked">
+      <span className="card2d-run" role="status">
+        {icon}
+        <span className="card2d-value">{said}</span>
+      </span>
+    </span>
+  )
+}
+
 /**
  * What cancelling `run` does, as its button says: one that waits leaves the queue, one under way stops, and one held
  * after a restart, which waits for no turn, is cancelled.
  */
 export const cancelLabel = (run: RunState | undefined): string =>
-  run?.state === 'queued' ? (run.paused ? '取消' : '取消排队') : '停止生成'
+  run?.state === 'queued' ? (run.paused ? '取消' : '取消排队') : isStopping(run) ? '正在停止' : '停止生成'
+
+/** Whether `run` was called off and has yet to end, as a platform takes its time to say so: there is nothing more to stop. */
+export const isStopping = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.stopping
+
+/** What the button of a run whose engine has not stopped (`RunState.unanswered`) says, and what else its press does. */
+export const RESTART = '重新启动引擎'
+export const RESTART_TIP = '引擎中的其他任务也会中断'
+
+/** Whether `run` was called off, and its engine does not answer that. */
+export const isUnanswered = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.unanswered
 
 /**
- * The controls of `run`, which waits or is under way: a stop sign that cancels it and cannot be read as clearing the
- * description, and for one held after a restart that the page may let go (`mayContinue`), 继续 before it, as its run
- * button is then. `worded` where there is room for the main one's word too, in the run button's place, as under a
- * picture in its focus view.
+ * The controls of `run`, which waits or is under way, in its run button's place, worded, as a bare stop sign could be
+ * read as clearing the description or closing a panel: its stop, and for one held after a restart that the page may let
+ * go (`mayContinue`), 继续 before a stop sign that cancels it, as its run button is then.
  */
-export function BusyRun({
-  store,
-  id,
-  run,
-  actions,
-  worded,
-}: {
-  store: Store
-  id: string
-  run: RunState | undefined
-  actions: CardActions
-  worded?: boolean
-}) {
+export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
-  const go = () => void api.continueRuns([id]).catch(act.failed)
-  const cancel = (
-    <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
-      <Stop />
-    </button>
-  )
-  if (held && worded)
-    return (
-      <span className="card2d-go">
-        <button className="card2d-run" onClick={go}>
-          <Play playing={false} />
-          <span className="card2d-value">继续</span>
-        </button>
-        {cancel}
-      </span>
-    )
+  const estimate = heldCost(run)
+  const said = saidOf(run)
+  useDrawn(store, held ? said : null)
+  const go = () => void act.continueRuns(store, [id], said)
   if (held)
     return (
-      <>
-        <button className="card2d-icon" aria-label="继续" data-tip="继续" onClick={go}>
+      <span className="card2d-go">
+        <button className="card2d-run" data-tip={estimate ? `继续，预计${estimate}` : undefined} onClick={go}>
           <Play playing={false} />
+          <span className="card2d-value">继续</span>
+          {estimate && <span className="card2d-estimate">{estimate}</span>}
         </button>
-        {cancel}
-      </>
+        <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
+          <Stop />
+        </button>
+      </span>
     )
-  return worded ? (
+  if (isUnanswered(run))
+    return (
+      <span className="card2d-go">
+        <button className="card2d-run" data-tip={RESTART_TIP} onClick={act.restartEngine}>
+          <Again />
+          <span className="card2d-value">{RESTART}</span>
+        </button>
+      </span>
+    )
+  return (
     <span className="card2d-go">
-      <button className="card2d-run" onClick={() => actions.cancel(id)}>
+      <button className="card2d-run" disabled={isStopping(run)} onClick={() => actions.cancel(id)}>
         <Stop />
         <span className="card2d-value">{cancelLabel(run)}</span>
       </button>
     </span>
-  ) : (
-    cancel
   )
 }

@@ -12,12 +12,16 @@ import { inflateSync } from 'node:zlib'
 import type { ModelRef } from '@picreation/plugin-api'
 import { isEditor, isRecord, linksOf, originOf, SUBGRAPH_INPUTS, type Editor, type EditorNode } from './editor.ts'
 import { nodeAt } from './marks.ts'
-import { capabilitiesOf, fill, isGraph, isLink, type Asked, type Graph, type Uploaded } from './workflows.ts'
+import { capabilitiesOf, fill, isGraph, isLink, stem, type Asked, type Graph, type Uploaded } from './workflows.ts'
 
-/** A workflow a file carries: its text as kept, and what it parses to. */
+/**
+ * A workflow a file carries: its text as kept, and what it parses to; and, from a picture that holds the workflow beside
+ * the API graph that made it, that graph, whose values are those the picture was made with.
+ */
 export interface Carried {
   text: string
   json: Editor | Graph
+  ran?: Graph
 }
 
 /**
@@ -139,10 +143,11 @@ export async function carried(file: string, mime: string): Promise<Carried | nul
       : mime === 'image/webp'
         ? webpTexts(bytes)
         : new Map([['workflow', bytes.toString('utf8').replace(/^\uFEFF/, '')]])
+  const ran = parsed(texts.get('prompt'))
   for (const key of ['workflow', 'prompt']) {
     const text = texts.get(key)
     const json = parsed(text)
-    if (json) return { text: text!, json }
+    if (json) return { text: text!, json, ...(key === 'workflow' && ran && isGraph(ran) ? { ran } : {}) }
   }
   return null
 }
@@ -204,9 +209,10 @@ export class Dropped {
     return {
       sha,
       path: join(this.dir, `${sha}.json`),
-      // One that came without a name of its own, as in a picture, goes by the start of its hash.
+      // One that came without a name of its own, as in a picture, goes by the start of its hash alone: wherever its kind
+      // matters, the app and this plugin say 工作流「…」 around the name, which would then say it twice.
       name: await readFile(join(this.dir, `${sha}.name`), 'utf8').catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return `工作流 ${sha.slice(0, 8)}`
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return sha.slice(0, 8)
         throw error
       }),
     }
@@ -220,13 +226,10 @@ export class Dropped {
   }
 }
 
-/** A file name as ComfyUI names a model, without its folder and extension. */
-const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.(safetensors|sft|ckpt|pt|pth|gguf|bin)$/i, '')
-
 /**
  * The models `graph` runs with, as another tool's picture names them: the checkpoint or diffusion model its first sampler's
  * model comes from, and the LoRA loaders on the way, nearest the checkpoint first. The app finds them in its library
- * when the workflow is not one ComfyUI lists.
+ * when no ComfyUI lists the workflow of a picture.
  */
 export function refsIn(graph: Graph): ModelRef[] {
   const sampler = Object.values(graph).find((n) => isLink(n.inputs['positive']) && isLink(n.inputs['negative']))

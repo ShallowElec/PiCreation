@@ -15,8 +15,10 @@ import { promisify } from 'node:util'
 import type { Choice, GenerateRequest, LibraryKind, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { requireScope } from './auth'
-import type { Backends } from './backend'
+import { Starting, type Backends } from './backend'
+import type { Components } from './components'
 import type { Contributions } from './contributions'
+import { belowFloor } from './diskFloor'
 import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
@@ -45,6 +47,7 @@ import {
   type WorkerState,
 } from './shared/calls/worker'
 import { entryOf, pathIn } from './shared/models'
+import { because, DISK_FULL, inWords, worded } from './shared/reason'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
@@ -112,7 +115,8 @@ const SERVED: ReadonlySet<string> = new Set([
 /** Whether a worker answers call `name` of the kernel's calls (`CALLS`). */
 export const servedByWorker = (name: string): boolean => SERVED.has(name)
 
-const DISK_FULL = '服务器磁盘空间不足'
+/** How long `filmTools` waits for a download in one request: `fetch`, which its client asks by, gives up after 5 minutes. */
+const FETCHED_MS = 60_000
 
 /** How `installPlugin` names an archive in the worker's store, by its SHA-256. */
 const STORED = /^store:([0-9a-f]{64})$/
@@ -130,7 +134,14 @@ const OWNER_ONLY: ReadonlySet<string> = new Set(['firstRun', 'starterSize'])
 const MODEL_ITEMS: ReadonlySet<LibraryKind> = new Set(['model', 'text-encoder', 'vae', 'lora', 'control'])
 
 /** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
-const REQUESTER_CALLS: ReadonlySet<string> = new Set(['pauseDownload', 'resumeDownload', 'cancelDownload', 'downloadFirst'])
+const REQUESTER_CALLS: ReadonlySet<string> = new Set([
+  'pauseDownload',
+  'resumeDownload',
+  'cancelDownload',
+  'cancelSoonDownload',
+  'undoCancelSoonDownload',
+  'downloadFirst',
+])
 
 /** What the client asks the worker to download: a request as a plugin's is checked, into the model library only. */
 const downloadSchema = requestSchema.refine((r) => r.into === 'models', {
@@ -234,6 +245,8 @@ export function workerDispatch(
     carried: Pick<CarriedModels, 'remove'>
   },
 ): Dispatch {
+  /** Downloads an administrator has cancelled for another account, which only that administrator may restore. */
+  const cancelledByAdmin = new Set<string>()
   return async (name, args, ctx) => {
     if (Object.hasOwn(workerCalls, name)) return own(name, args, ctx)
     if (!SERVED.has(name)) throw new KernelError('not-found', `a worker has no call ${name}`)
@@ -265,10 +278,25 @@ export function workerDispatch(
       return null
     }
     const owner = queue.list().find((d) => d.id === id)?.owner
+    if (name === 'undoCancelSoonDownload' && cancelledByAdmin.has(id) && !callerOf(ctx.principal).admin)
+      throw new KernelError('not-found', '没有这个下载')
     // Told first, as the view the cancel sends out at once is the one its person sees. It reads only of a cancelled one.
-    if (name === 'cancelDownload' && owner !== undefined && owner !== OWNER.id && callerOf(ctx.principal).admin) views.cancelledByOwner(id)
+    if (
+      (name === 'cancelDownload' || name === 'cancelSoonDownload') &&
+      owner !== undefined &&
+      owner !== OWNER.id &&
+      callerOf(ctx.principal).admin
+    ) {
+      if (name === 'cancelSoonDownload') cancelledByAdmin.add(id)
+      views.cancelledByOwner(id)
+    }
     // In-process, as the call's own scope would refuse the requester's client.
-    return kernel(name, args, owner !== undefined && mayName(clients, ctx, owner) ? {} : ctx)
+    const answer = await kernel(name, args, owner !== undefined && mayName(clients, ctx, owner) ? {} : ctx)
+    if (name === 'undoCancelSoonDownload') {
+      cancelledByAdmin.delete(id)
+      views.cancelledByOwner(id, false)
+    }
+    return answer
   }
 }
 
@@ -318,13 +346,23 @@ export function personPlugins({
  * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
  * the model in the client's recipes. Of the ids a choice went by before (`formerIds`), it carries only those that hold
  * no path of the worker's, such as the `worker:` id it was listed by while its own id held one: the server's projects
- * were renamed from the ids with paths when its ids became path-free. What a model still lacks is an engine's words,
- * so each goes as `told` cuts them.
+ * were renamed from the ids with paths when its ids became path-free. An engine's and its plugin's words may name the
+ * worker's files, as a failure does, so each goes as `told` cuts them: why a backend cannot run or what it is busy
+ * with, its library's problems, remarks and tips, a key check's reason, a choice's remark and what a model still lacks.
  */
 export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (text: string) => string): BackendInfo {
+  /** `words` with each of `keys` it holds as `told` cuts it. */
+  const cut = <T extends object>(words: T, ...keys: (keyof T)[]): T => {
+    const shown = { ...words }
+    for (const key of keys) {
+      const text = words[key]
+      if (typeof text === 'string') Object.assign(shown, { [key]: told(text) })
+    }
+    return shown
+  }
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
-      const { file: _file, fileName: _fileName, formerIds, ...rest } = c
+      const { file: _file, fileName: _fileName, formerIds, ...rest } = cut(c, 'note')
       const kept = formerIds?.filter((f) => pathIn(f) === undefined) ?? []
       const choice = kept.length > 0 ? { ...rest, formerIds: kept } : rest
       if (c.file === undefined && c.fileName === undefined) return [choice as C]
@@ -333,9 +371,18 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
     })
   return {
     ...info,
-    models: listed(info.models).map((m) => (m.lacking ? { ...m, lacking: m.lacking.map(told) } : m)),
+    models: listed(info.models).map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
     backends: info.backends.map((b) => ({
-      ...b,
+      ...cut(b, 'problem', 'busy'),
+      ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),
+      ...(b.library
+        ? {
+            library: {
+              ...cut(b.library, 'problem', 'unsupported'),
+              items: b.library.items.map((i) => cut(i, 'problem', 'detail', 'note', 'tip')),
+            },
+          }
+        : {}),
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
     })),
   }
@@ -411,7 +458,7 @@ export interface ServerViews {
   /** A download was started for `account`, whose name its row then shows. */
   named(account: Account): void
   /** The admin cancelled download `id` of another account's, whose person's page then says the owner did. */
-  cancelledByOwner(id: string): void
+  cancelledByOwner(id: string, on?: boolean): void
 }
 
 export function serverViews({
@@ -425,7 +472,7 @@ export function serverViews({
 }: {
   dataDir: string
   gpus: () => string[]
-  jobs: Pick<WorkerJobs, 'list'>
+  jobs: Pick<WorkerJobs, 'list' | 'held'>
   queue: Pick<Downloads, 'list' | 'groups'>
   requests: Pick<DownloadRequests, 'asked' | 'list' | 'anyone'>
   library: Pick<ModelLibrary, 'dir'>
@@ -440,11 +487,13 @@ export function serverViews({
     async view(mine) {
       // The admin's list has every account's jobs, the queued in the order they would start.
       const queued = jobs.list({ client: OWNER.id, admin: true }).queue ?? []
+      const held = jobs.held()
       const { bavail, blocks, bsize } = await statfs(dataDir)
       const owners = new Map(queue.list().map((d) => [d.id, d.owner]))
       return {
         gpus: gpus(),
         busy: queued.some((job) => job.state === 'running'),
+        ...(held ? { unanswered: held } : {}),
         queued: queued.filter((job) => job.state === 'queued').length,
         positions: queued.flatMap((job) =>
           job.position !== undefined && mine(job.account.id) ? [{ account: job.account.id, position: job.position }] : [],
@@ -483,7 +532,7 @@ export function serverViews({
       }
     },
     named: (account) => void names.set(account.id, account.name),
-    cancelledByOwner: (id) => void byOwner.add(id),
+    cancelledByOwner: (id, on = true) => (on ? byOwner.add(id) : byOwner.delete(id)),
   }
 }
 
@@ -532,6 +581,7 @@ export function workerRoutes({
   version,
   dataDir,
   gpu,
+  components,
   files,
   jobs,
   backends,
@@ -550,10 +600,12 @@ export function workerRoutes({
   told,
   importers,
   carried,
+  restartEngine,
 }: {
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
+  components: Pick<Components, 'found' | 'present'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall' | 'pluginOf'>
@@ -571,7 +623,7 @@ export function workerRoutes({
   persons: () => PersonPlugin[]
   /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
   floor: number
-  /** An engine's words as the worker tells them to a client, its paths cut out (`withoutPaths`). */
+  /** An engine's words as the worker tells them to a client, without its paths and keys (`shownWith`). */
   told: (text: string) => string
   importers: {
     /** Those of the plugins the worker runs and its kernel clients do not (`ServerState.importers`). */
@@ -580,22 +632,22 @@ export function workerRoutes({
     read(plugin: string, importer: string, file: string, name: string, mime: string): Promise<unknown>
   }
   carried: CarriedModels
+  /** Restarts the plugins whose engines did not answer a cancel (`PluginManager.restartSilent`). */
+  restartEngine: () => Promise<void>
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
     checkAccount(clients, ctx, given?.id)
     return callerOf(ctx.principal).admin || !given ? OWNER : given
   }
-  // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
+  // A check carries names only. Backends that decode planned images get their inputs on this machine.
   const asked = (request: AskedRequest): GenerateRequest => ({
     ...mapInputs(request, (name) => join(checks, basename(name))),
     dir: checks,
   })
   /** Refused below the floor: the disk is where everyone's projects and pictures are saved too. */
   const roomLeft = async () => {
-    if (!floor) return
-    const { bavail, bsize } = await statfs(dataDir)
-    if (bavail * bsize < floor) throw new KernelError('refused', DISK_FULL)
+    if (await belowFloor(dataDir, floor)) throw new KernelError('refused', DISK_FULL)
   }
   const held = (sha256: string | undefined) => sha256 !== undefined && library.list().some((m) => m.sha256 === sha256)
   /** Why a kernel client may not run model `model` of backend `backend`, one someone brought that the admin has not let run. */
@@ -647,6 +699,20 @@ export function workerRoutes({
       }
     },
     personPlugins: persons,
+    async filmTools(fetch) {
+      if (fetch === false) return components.present('ffmpeg')
+      const late = Promise.withResolvers<null>()
+      const timer = setTimeout(late.resolve, FETCHED_MS, null)
+      try {
+        // Asked again, it joins the download.
+        return await Promise.race([components.found('ffmpeg'), late.promise])
+      } catch (error) {
+        const { message, detail } = worded(error)
+        throw new KernelError('unavailable', told(message), { detail: detail && told(detail) })
+      } finally {
+        clearTimeout(timer)
+      }
+    },
     storeHas: (sha256s) => files.has(sha256s),
     async jobsSubmit(backend, request, key, account, ctx) {
       const caller = callerOf(ctx.principal)
@@ -659,6 +725,7 @@ export function workerRoutes({
     jobsCancel: (job, ctx) => jobs.cancel(job, callerOf(ctx.principal)),
     jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),
     jobsList: (ctx) => jobs.list(callerOf(ctx.principal)),
+    jobsRestartEngine: restartEngine,
     queuePause: () => jobs.pause(),
     queueClose: () => jobs.closing(),
     queueResume: () => jobs.resume(),
@@ -678,8 +745,14 @@ export function workerRoutes({
     async backendCheck(backend, request, ctx) {
       const refused = unapproved(backend, request.model, ctx)
       if (refused !== undefined) return { ok: false, reason: refused }
-      const checked = await backends.checkOn(backend, asked(request))
-      return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+      try {
+        const checked = await backends.checkOn(backend, asked(request))
+        return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+      } catch (error) {
+        // Told apart from one that cannot run it, which over the wire is no more than unavailable too.
+        if (error instanceof Starting) return { ok: false, reason: told(worded(error).message), starting: true }
+        throw error
+      }
     },
     backendDescribe(backend, request, ctx) {
       const refused = unapproved(backend, request.model, ctx)
@@ -700,7 +773,8 @@ export function workerRoutes({
       const reading = carried.reading(ours, state().backend.models)
       try {
         const found = await importers.read(plugin, importer, files.path(sha256), name, mime).catch((error: unknown) => {
-          throw new KernelError('invalid', told(error instanceof Error ? error.message : String(error)))
+          const { message, detail } = worded(inWords(error) === undefined ? because('无法读取这个文件', error) : error)
+          throw new KernelError('invalid', told(message), { detail: detail && told(detail) })
         })
         const model = modelOf(found)
         // A model listed before that no one brought is one the worker offers everyone, such as one in an engine's own folder.
@@ -836,9 +910,11 @@ export class WorkerRunning extends Error {}
  * naming its pid, while another worker runs there; a lock left by one that is gone is taken over (see `lock.ts`).
  */
 export async function lockWorker(dataDir: string): Promise<() => Promise<void>> {
-  return takeLock(join(dataDir, LOCK_FILE), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new WorkerRunning(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
-    throw error
+  return takeLock(join(dataDir, LOCK_FILE)).catch((error: unknown) => {
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const remedy = sure ? '' : `; if none is, delete ${join(dataDir, LOCK_FILE)}`
+    throw new WorkerRunning(`another worker (pid ${holder.pid}) ${sure ? 'is' : 'may be'} running on ${dataDir}${remedy}`)
   })
 }
 

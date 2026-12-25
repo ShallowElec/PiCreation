@@ -23,10 +23,10 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendCalls, Backends, Call } from '../backend'
+import { Starting, STARTING, type BackendCalls, type Backends, type Call } from '../backend'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
-import { RunFailure } from '../runs'
+import { failureCode, RunFailure } from '../runs'
 import type { BackendInfo, BackendModel, GpuState, Plugins, ServerInfo } from '../shared/api'
 import {
   AWAY,
@@ -36,6 +36,7 @@ import {
   type MachineInfo,
   type MachineState,
   type NewMachine,
+  SERVER_MACHINE,
   type TransportConfig,
 } from '../shared/calls/machines'
 import {
@@ -51,6 +52,7 @@ import {
   type ServerState,
   type ServerView,
   type WorkerHello,
+  type WorkerLine,
   type WorkerState,
 } from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
@@ -64,10 +66,11 @@ import {
   type ModelsState,
   type NetSettings,
 } from '../shared/models'
+import { DISK_FULL, inWords, messageOf, NO_ROOM, saying } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { Spend, Spender } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
-import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Session as BillingSession } from './billing'
+import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Owed, type Session as BillingSession } from './billing'
 import { SILENT_MS, Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
 import { serverAddress } from './sshTransport'
@@ -115,6 +118,8 @@ export interface MachineRecord
    * session continues; its GPU time counts once it ends, which makes that up only out of standing time charged later.
    */
   session?: SavedSession
+  /** What of its standing time could not be charged yet; it outlives the session it is of. */
+  owed?: readonly Owed[]
 }
 
 /** A billing session as the kernel left it: what it had, when the machine was last known up, and which start it was of. */
@@ -159,6 +164,10 @@ interface Update {
 const SWITCH = new Unreachable('正在更新远程机器')
 /** What a run waiting for an update says. */
 const UPDATING = '正在更新远程机器'
+/** What a run says while the job ahead of it on the worker was cancelled and its engine has not stopped. */
+const BEHIND = '前一个任务还没有停止'
+/** What a run says while its own job was cancelled there, as by the server's owner, and its engine has not stopped. */
+const STUCK = '引擎还没有停止'
 /**
  * How often an update waiting on jobs no run here follows, such as another client's, looks again whether they ended;
  * the runs here say when theirs end.
@@ -301,9 +310,16 @@ const jobEvent = z.discriminatedUnion('type', [
     outputs: z.array(jobOutput),
     seed: z.number().optional(),
     cost: z.object({ amount: z.number(), currency: z.string() }).optional(),
+    note: z.string().optional(),
     gpuSeconds: z.number().nonnegative(),
   }),
-  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string() }),
+  z.object({
+    seq: count,
+    type: z.enum(['failed', 'interrupted']),
+    reason: z.string(),
+    code: failureCode.optional(),
+    detail: z.string().optional(),
+  }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
 /**
@@ -350,10 +366,12 @@ const idleSchema = z.object({
   shutdownAt: instant.nullable(),
   shutdown: z.object({ at: instant, failed: z.string().max(2000).optional() }).optional(),
 }) satisfies z.ZodType<IdleState>
+const workerLine = z.enum(['gpu', 'processor']) satisfies z.ZodType<WorkerLine>
 /** What a server's worker says the people using it see, which pages show as it is: anything else it sent is left out. */
 const serverViewSchema = z.object({
   gpus: z.array(z.string().max(200)),
   busy: z.boolean(),
+  unanswered: workerLine.optional(),
   queued: count,
   positions: z.array(z.object({ account: z.string().max(100), position: count })),
   disk: diskSchema,
@@ -397,6 +415,8 @@ const serverViewSchema = z.object({
     }),
   ),
 }) satisfies z.ZodType<ServerView>
+/** What the channel `server` tells of the worker's engines to the owner of a machine, who reads no view of it. */
+const serverNewsSchema = z.object({ view: z.object({ unanswered: workerLine.optional() }) })
 /** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */
 const rateSchema = costSchema.nullable()
 
@@ -476,7 +496,11 @@ function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBack
       version: versions[b.plugin] ?? '',
       catalog: {
         ready: b.ready,
-        ...(b.problem ? { problem: b.problem } : b.starting ? { problem: '远程机器上的引擎启动中' } : {}),
+        // One not reported yet has no catalog there, so its problem is only the worker's word for starting, which names
+        // no place and so fits a server as well as a remote machine: as what it is busy with, it reads as starting.
+        ...(b.starting ? { busy: b.problem ?? STARTING } : b.problem ? { problem: b.problem } : {}),
+        // What it is busy with, as while it starts its engine, so it reads as starting here as on its own machine.
+        ...(b.busy ? { busy: b.busy } : {}),
         ...(b.engine ? { engine: b.engine } : {}),
         // Each model carries its capabilities, as `Backends.info` lists them.
         models: info.models.filter((m) => m.backend === b.id).map(({ backend: _backend, ...m }) => here(m)),
@@ -582,6 +606,10 @@ export class Machine {
   #stops = 0
   /** A server's worker's view, as last heard (`kernelClient`). */
   #view: ServerView | null = null
+  /** The worker's line held by a job whose engine has not stopped, as last heard (`ServerView.unanswered`). */
+  #unanswered: WorkerLine | undefined
+  /** Told as `#unanswered` changed: the runs following a job. */
+  readonly #lineHeard = new Set<() => void>()
   /** What an hour of a server's worker's GPU costs the kernel's people, as last heard (`kernelClient`); null while free. */
   #serverRate: Cost | null = null
   /**
@@ -596,7 +624,7 @@ export class Machine {
   #lookAgain = false
 
   constructor(record: MachineRecord, deps: MachineDeps) {
-    const { session } = record
+    const { session, owed } = record
     // Kept in the record until it ends, so a save before the machine is reached again does not lose it.
     this.#record = record
     this.#d = deps
@@ -615,6 +643,7 @@ export class Machine {
       },
       record.lastProject,
       session,
+      owed,
     )
   }
 
@@ -635,6 +664,7 @@ export class Machine {
       upload: _upload,
       lastProject: _project,
       session: _saved,
+      owed: _owed,
       transport: t,
       ...shown
     } = this.#record
@@ -667,13 +697,14 @@ export class Machine {
       ...(this.#update ? { update: this.#update.switching ? ('switching' as const) : ('waiting' as const) } : {}),
       ...(session ? { session } : {}),
       ...(this.#idle && connected ? { idle: this.#idle } : {}),
+      ...(this.#unanswered && connected ? { unanswered: true as const } : {}),
       ...(budget && shown.rate && shown.rate.currency !== budget.currency ? { budgetCounted: false as const } : {}),
     }
   }
 
   /** The server's worker as its people see it, for a machine that is one (`kernelClient`). */
   serverInfo(): ServerInfo {
-    return { online: this.#connectedNow(), view: this.#view }
+    return { online: this.#connectedNow(), view: this.#view, rate: this.#serverRate }
   }
 
   #connectedNow(): boolean {
@@ -757,7 +788,8 @@ export class Machine {
   start(): void {
     this.#gone = null
     this.#d.held(this.id, this.#record.models ?? [])
-    this.#loop?.abort()
+    // What waits for the old connection's answer hears that it went, and waits for the new one.
+    this.#loop?.abort(new Unreachable('正在重新连接'))
     const loop = new AbortController()
     this.#loop = loop
     void this.#keep(loop.signal)
@@ -828,17 +860,40 @@ export class Machine {
    */
   async close(): Promise<void> {
     this.#closing = true
-    await this.#billing.settle()
-    this.#saveSession()
+    await this.#settle()
     await this.stop()
   }
 
-  /** Keeps the session as it is now in the saved record, or none once it ended. */
+  /** Charges what is owed, connected or not: the machine may have been given back, and never connect again. */
+  async settleOwed(): Promise<void> {
+    if (this.#billing.owed.length) await this.#settle()
+  }
+
+  /** Charges the standing time not yet charged and what is owed. */
+  #settle(): Promise<void> {
+    return this.#savedAround(this.#billing.settle())
+  }
+
+  /**
+   * Saves the session without what `charging` charges, then what of that could not be charged, as owed. Not only once it
+   * is done: a crash meanwhile loses the charge rather than make it twice.
+   */
+  #savedAround(charging: Promise<void>): Promise<void> {
+    this.#saveSession()
+    return charging.then(() => this.#saveSession())
+  }
+
+  /** Keeps the session as it is now in the saved record, or none once it ended, and what is owed. */
   #saveSession(): void {
     const session = this.#billing.snapshot()
-    const { session: saved, ...record } = this.#record
-    if (!session && !saved) return
-    this.#record = session ? { ...record, session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } } : record
+    const { owed } = this.#billing
+    const { session: saved, owed: before, ...record } = this.#record
+    if (!session && !saved && !owed.length && !before) return
+    this.#record = {
+      ...record,
+      ...(session ? { session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } } : {}),
+      ...(owed.length ? { owed } : {}),
+    }
     this.#d.changed()
   }
 
@@ -879,6 +934,7 @@ export class Machine {
           plugin: b.plugin,
           version: b.version,
           machine: this.id,
+          ...(!offered && this.id !== SERVER_MACHINE ? { machineOffline: true as const } : {}),
           ...(this.#record.billed ? { billed: true } : {}),
         },
         this.calls,
@@ -893,7 +949,8 @@ export class Machine {
 
   /**
    * `catalog` with each model priced at a server's rate by the hour, so a run of it is weighed by the spend gate before
-   * it starts and 运行于 shows the price. A billed machine's rate is not a price: it is what its owner pays for it.
+   * it starts and 运行于 shows the price; but for one that runs on the processor alone, which holds no GPU. A billed
+   * machine's rate is not a price: it is what its owner pays for it.
    */
   #priced(catalog: BackendCatalog): BackendCatalog {
     const rate = this.#serverRate
@@ -901,10 +958,9 @@ export class Machine {
     return {
       ...catalog,
       // A model with no tiers, as ComfyUI lists its checkpoints, is priced once.
-      models: catalog.models.map((m) => ({
-        ...m,
-        prices: (m.tiers.length ? m.tiers : ['']).map((tier) => ({ tier, per: 'hour', ...rate })),
-      })),
+      models: catalog.models.map((m) =>
+        m.processorOnly ? m : { ...m, prices: (m.tiers.length ? m.tiers : ['']).map((tier) => ({ tier, per: 'hour', ...rate })) },
+      ),
     }
   }
 
@@ -937,8 +993,8 @@ export class Machine {
       } catch (error) {
         if (signal.aborted) return
         if (!(error instanceof Unreachable)) {
-          const reason = error instanceof Error ? error.message : String(error)
-          this.#log(`failed: ${reason}`)
+          const reason = inWords(error) ?? '无法连接这台机器'
+          this.#log(`failed: ${messageOf(error)}`)
           if (this.#loop?.signal === signal) await this.stop({ state: 'failed', reason })
           return
         }
@@ -985,7 +1041,7 @@ export class Machine {
     }
     const { baseUrl, token, managed } = await this.#transport.connect()
     this.#managed = managed === true
-    const client = new WorkerClient(baseUrl, token, signal)
+    const client = new WorkerClient(baseUrl, token, signal, this.#diskFull)
     const sent = Date.now()
     const hello = await client.call<WorkerHello>('workerHello', [])
     this.#hello(hello, sent)
@@ -1020,9 +1076,10 @@ export class Machine {
           this.#idleHeard(heard(idleSchema, data))
           continue
         }
-        // Without the places in line of this kernel's accounts, which only asking gives.
         if (type === 'server') {
+          // Without the places in line of this kernel's accounts, which only asking gives.
           if (this.#d.kernelClient) void this.#look(client)
+          else this.#lineIs(heard(serverNewsSchema, data).view.unanswered)
           continue
         }
         if (type === 'pluginsChanged') {
@@ -1046,6 +1103,7 @@ export class Machine {
         this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
         this.#hold(served.models, true)
         this.#view = checked(serverViewSchema, served.view)
+        this.#lineIs(this.#view.unanswered)
         this.#serverRate = checked(rateSchema, served.rate)
         this.#importersHeard(served.importers)
         // Each connection, as they may have changed while there was none.
@@ -1058,6 +1116,7 @@ export class Machine {
         this.#hold(worker.models.models, true)
         this.#heardDownloads(worker.downloads.downloads, worker.downloads.net)
         this.#idle = checked(idleSchema.nullable(), worker.idle ?? null)
+        this.#lineIs(checked(workerLine.optional(), worker.unanswered))
         // Settings changed while others were on their way are not sent by `settings` or `mirrorsChanged`, as there is no
         // client yet, so each pass sends what is set now. It ends on a pass whose mirror choice, checked last, needed no
         // sending: nothing was awaited after the idle settings were found current, so neither changed unsent.
@@ -1078,6 +1137,8 @@ export class Machine {
       this.#capCheck()
       const update = this.#update
       if (update) void this.#prepare(update)
+      // What the person did while the machine was asked how it stands, such as cancelling a run.
+      await this.#flush(client)
       await follow
       throw new Unreachable('远程机器结束了连接')
     } catch (error) {
@@ -1090,7 +1151,7 @@ export class Machine {
         this.#log('the connection went as its worker was shutting the machine down: stopped')
         return 'stopped'
       }
-      this.#log(`the connection went: ${error.message}`)
+      this.#log(`the connection went: ${messageOf(error)}`)
       return 'lost'
     } finally {
       this.#letGo(client)
@@ -1108,8 +1169,8 @@ export class Machine {
       await update.updates.upload()
     } catch (error) {
       if (this.#update !== update || error instanceof Unreachable) return
-      const reason = `无法把新版本传到远程机器：${error instanceof Error ? error.message : String(error)}`
-      this.#d.log(`machine ${this.id}: ${reason}`)
+      const reason = saying('无法把新版本传到远程机器', error)
+      this.#log(`could not send it the new version: ${messageOf(error)}`)
       if (update.incompatible) await this.stop({ state: 'failed', reason })
       return
     }
@@ -1147,8 +1208,8 @@ export class Machine {
       if (!(error instanceof Unreachable)) {
         // Such as a worker built before it could list every client's jobs. One of another protocol would hold new runs
         // for ever, so the machine fails, saying why, and they are refused; one of this protocol runs on, asked again.
-        const reason = `无法确认远程机器上没有任务，没有更新它：${error instanceof Error ? error.message : String(error)}`
-        this.#d.log(`machine ${this.id}: ${reason}`)
+        const reason = saying('无法确认远程机器上没有任务，没有更新它', error)
+        this.#log(`could not read its jobs, so it is not updated: ${messageOf(error)}`)
         if (update.incompatible) {
           await this.stop({ state: 'failed', reason })
           return
@@ -1240,13 +1301,11 @@ export class Machine {
     // One the kernel left open was up through the gap, which is standing time charged now.
     const resumed = this.#billing.info() !== undefined
     this.#billing.begin()
-    // Saved once charged, so a crash after it neither loses the gap nor charges it again.
-    const settled = () => void this.#billing.settle().then(() => this.#saveSession())
-    if (resumed) settled()
+    if (resumed || this.#billing.owed.length) void this.#settle()
     else this.#saveSession()
     this.#capCheck()
     this.#increments = setInterval(() => {
-      settled()
+      void this.#settle()
       this.#capCheck()
     }, INCREMENT_MS)
     this.#increments.unref()
@@ -1268,6 +1327,7 @@ export class Machine {
           this.#lookAgain = false
           const { view, rate, importers } = await client.call<ServerState>('serverState', [])
           this.#view = checked(serverViewSchema, view)
+          this.#lineIs(this.#view.unanswered)
           this.#importersHeard(importers)
           const priced = checked(rateSchema, rate)
           if (JSON.stringify(priced) === JSON.stringify(this.#serverRate)) this.#d.shown()
@@ -1411,6 +1471,14 @@ export class Machine {
     if (this.#d.kernelClient) await this.#look(client)
   }
 
+  /** The worker says which of its lines a job that has not stopped holds: the machine's card and the runs behind it say so. */
+  #lineIs(held: WorkerLine | undefined): void {
+    if (held === this.#unanswered) return
+    this.#unanswered = held
+    this.#d.shown()
+    for (const tell of this.#lineHeard) tell()
+  }
+
   /** The worker's idle time changed. */
   #idleHeard(idle: IdleState): void {
     this.#idle = idle
@@ -1446,10 +1514,7 @@ export class Machine {
   /** Ends the session at `at`, charging what is left of it. */
   #endSession(at: number): Promise<void> {
     clearInterval(this.#increments)
-    const ended = this.#billing.end(at)
-    // Dropped before its last charge is done: a crash meanwhile loses that charge rather than make it twice.
-    this.#saveSession()
-    return ended
+    return this.#savedAround(this.#billing.end(at))
   }
 
   /**
@@ -1520,6 +1585,11 @@ export class Machine {
     const listed = await this.call<JobList>('jobsList', [])
     const states = listed.queue ? listed.queue.map((job) => job.state) : listed.jobs.map((job) => job.status)
     return { running: states.filter((s) => s === 'running').length, queued: states.filter((s) => s === 'queued').length }
+  }
+
+  /** Restarts the worker's engines that have not stopped (`machineRestartEngine`); refused while it is not connected. */
+  async restartEngine(): Promise<void> {
+    await this.call('jobsRestartEngine', [])
   }
 
   /**
@@ -1621,6 +1691,7 @@ export class Machine {
     const part = { id, name, ...(kind ? { kind } : {}), size }
     const set = (state: DownloadGroup['state'], bytes: number, more: Partial<DownloadGroup> = {}): DownloadGroup => ({
       ...part,
+      upload: true,
       state,
       bytes,
       parts: [{ ...part, state, bytes }],
@@ -1656,7 +1727,8 @@ export class Machine {
       run().then(
         () => ended(set('done', size, { ended: Date.now() })),
         (error: unknown) => {
-          const problem = error instanceof Error ? error.message : String(error)
+          const problem = inWords(error) ?? '上传失败，请重试'
+          if (!abort.signal.aborted) this.#log(`could not send it a model: ${messageOf(error)}`)
           ended(abort.signal.aborted ? set('cancelled', upload.group.bytes) : set('failed', upload.group.bytes, { problem }))
         },
       )
@@ -1675,7 +1747,10 @@ export class Machine {
    * Makes `call` on download `id` of the machine's: on the worker for its own, here for an upload, which can only be
    * cancelled, or sent again once it failed.
    */
-  async downloadCall(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<void> {
+  async downloadCall(
+    call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'cancelSoonDownload' | 'undoCancelSoonDownload' | 'downloadFirst',
+    id: string,
+  ): Promise<void> {
     const upload = this.#uploads.get(id)
     if (!upload) {
       const client = this.#connected()
@@ -1683,6 +1758,7 @@ export class Machine {
       return this.#asked(client)
     }
     if (call === 'cancelDownload') return upload.abort.abort()
+    if (call === 'cancelSoonDownload' || call === 'undoCancelSoonDownload') throw new KernelError('refused', '上传不能撤销')
     if (call === 'resumeDownload' && upload.group.state === 'failed') return upload.again()
     if (call !== 'resumeDownload') throw new KernelError('refused', '上传不能暂停或调整顺序，只能取消')
   }
@@ -1779,6 +1855,9 @@ export class Machine {
     }
   }
 
+  /** Whose disk is full, as the worker itself cannot tell: the person's own computer has nothing to do with it. */
+  readonly #diskFull = (): string => (this.#d.kernelClient ? DISK_FULL : `「${this.#record.name}」${NO_ROOM}`)
+
   /** Tells the worker `pending` now, or once the machine is connected again. */
   async #send(pending: Pending): Promise<void> {
     const client = this.#client
@@ -1798,9 +1877,10 @@ export class Machine {
   /** How the kernel reaches the worker's backends, each by its id here. */
   readonly calls: BackendCalls = {
     check: async (backend, request) => {
-      const checked = await this.#ask<CheckResult>('backendCheck', backend, request)
+      const { starting, ...checked } = await this.#ask<CheckResult & { starting?: true }>('backendCheck', backend, request)
+      if (starting) throw new Starting(checked.reason)
       const rate = this.#d.kernelClient ? this.#serverRate : null
-      if (!rate) return checked
+      if (!rate || this.#lineOf(this.#remote(backend), request.model) === 'processor') return checked
       // A server prices a picture at how long its model's pictures usually hold the GPU, which the worker knows.
       const seconds = await this.#connected().call<number>('estimateGpuSeconds', [request.model])
       return { ...checked, cost: costOf(rate, seconds) }
@@ -1820,12 +1900,18 @@ export class Machine {
       lacking({ id: this.id, name: this.#record.name, connected: this.#client !== null }, model, this.#d.model(model)),
   }
 
+  /** The worker's line a job of model `model` of its backend `remote` waits in. */
+  #lineOf(remote: string, model: string): WorkerLine {
+    const known = this.#record.known?.find((b) => b.id === remote)
+    return known?.catalog.models.find((m) => m.id === model)?.processorOnly ? 'processor' : 'gpu'
+  }
+
   /** The worker's id of backend `backend` here. */
   #remote(backend: string): string {
     return backend.slice(0, -`@${this.id}`.length)
   }
 
-  /** Asks the worker about `request` without running it: its files are only named, as nothing reads them. */
+  /** The worker needs the input roles to check a request. Project files travel only when it runs. */
   #ask<T>(name: string, backend: string, request: GenerateRequest): Promise<T> {
     const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, (file) => file.replace(/^.*[\\/]/, '') || 'input')
     return this.#connected().call<T>(name, [this.#remote(backend), asked])
@@ -1833,6 +1919,7 @@ export class Machine {
 
   async #generate(remote: string, request: GenerateRequest, call: Call): Promise<Made> {
     let handed = call.state === undefined ? undefined : handedOf(call.state)
+    let job: string | undefined
     try {
       if (handed === undefined) {
         // A worker being updated takes no new job: the run waits for the new one.
@@ -1843,25 +1930,28 @@ export class Machine {
         }
         // A job already running finishes past the cap; only new ones are refused.
         const capped = this.#billing.capped()
-        if (capped) throw new RunFailure(capped, [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }])
+        if (capped) throw new RunFailure(capped, { fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }] })
         // A new run is refused at once while the machine is not connected; one handed over waits for it below.
         this.#connected()
         this.#named(call.account)
         const key = randomUUID()
         // Kept before the submit, so a submit whose answer is lost, with the connection or as the kernel stops, is made
         // again under the same key, which gets the job the first made rather than a second.
-        call.submitted({ machine: this.id, key } satisfies Handed)
+        await call.submitted({ machine: this.id, key } satisfies Handed)
         handed = { machine: this.id, key }
       }
-      const job = handed.job ?? (await this.#submitted(remote, request, handed.key, call))
+      job = handed.job ?? (await this.#submitted(remote, request, handed.key, call))
+      // Before anything is waited for, so a machine taken away meanwhile cancels it (`hide`).
+      this.#following.add(job)
       if (handed.job === undefined) {
         // The job is on the machine now, so a phase shown while waiting to submit is no longer true; the job's own
         // progress may be a while coming, as it waits in the worker's queue or loads its model.
         call.progress({ fraction: 0 })
-        call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
+        await call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
       }
-      return await this.#followed(job, request, call)
+      return await this.#followed(job, remote, request, call)
     } finally {
+      if (job !== undefined) this.#following.delete(job)
       void this.#tryUpdate()
     }
   }
@@ -1873,6 +1963,7 @@ export class Machine {
    */
   async #submitted(remote: string, request: GenerateRequest, key: string, call: Call): Promise<string> {
     const { signal } = call
+    let job: string | undefined
     try {
       for (;;) {
         if (signal.aborted) throw signal.reason
@@ -1886,7 +1977,10 @@ export class Machine {
         }
         this.#submitting += 1
         try {
-          return await this.#submit(client, remote, request, key, signal, call.account)
+          job = await this.#submit(client, remote, request, key, signal, call.account)
+          // The machine is being taken away: `hide` listed the jobs to cancel before this one was known.
+          if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
+          return job
         } catch (error) {
           if (signal.aborted) throw signal.reason
           // Another computer took the machine over, so the worker made no job; connecting again finds out which.
@@ -1898,7 +1992,7 @@ export class Machine {
         }
       }
     } catch (error) {
-      if (!(this.#closing && call.resumes)) void this.#send({ op: 'cancel', key })
+      if (!(this.#closing && call.resumes)) void this.#send({ op: 'cancel', ...(job === undefined ? { key } : { job }) })
       throw error
     }
   }
@@ -1907,11 +2001,11 @@ export class Machine {
    * Follows job `job` to its end, as `#follow`, counting its time on the GPU in the session; a billed machine's rate, or
    * a server's, makes that what the run cost. Its standing time goes to the project open as it ends from then on.
    */
-  async #followed(job: string, request: GenerateRequest, call: Call): Promise<Made> {
+  async #followed(job: string, remote: string, request: GenerateRequest, call: Call): Promise<Made> {
     this.#billing.runStarted()
     let gpuSeconds = 0
     try {
-      const made = await this.#follow(job, request, call)
+      const made = await this.#follow(job, remote, request, call)
       gpuSeconds = made.gpuSeconds ?? 0
       // Its job is acknowledged once the kernel stored what it made (`taken`), which an update waits for.
       this.#handing.add(job)
@@ -1960,11 +2054,11 @@ export class Machine {
   }
 
   /**
-   * Follows job `job` until it ends: its progress and previews as they come, and what it made fetched into the
+   * Follows job `job` on the worker's backend `remote` until it ends: its progress and previews as they come, and what it made fetched into the
    * request's folder. While the machine is not connected, the run says so and waits; it then asks again from the first
    * event it missed. Cancelling it cancels the job, now or once the machine is back.
    */
-  async #follow(job: string, request: GenerateRequest, call: Call): Promise<Made> {
+  async #follow(job: string, remote: string, request: GenerateRequest, call: Call): Promise<Made> {
     const { signal } = call
     // A run the kernel picks up after a restart leaves its job running as the kernel stops.
     const cancel = () => {
@@ -1975,14 +2069,32 @@ export class Machine {
       throw signal.reason
     }
     signal.addEventListener('abort', cancel, { once: true })
-    this.#following.add(job)
     let from = 0
     // Before the job says anything, its share is the 0 the handover reported: left out of what the run reports while
     // the connection is gone, it would be estimated from the time gone by, which says nothing of a job waiting in the
     // worker's queue. Once the job reports progress without a share, that estimate goes on as for its own reports.
     let last: Progress = { fraction: 0 }
     let away = false
+    let started = false
+    let stuck = false
+    const behind = () => !started && this.#unanswered === this.#lineOf(remote, request.model)
+    // While the connection is gone, the run says that instead.
+    const shown = (): Progress => {
+      const phase = behind() ? BEHIND : stuck ? STUCK : undefined
+      return phase === undefined ? last : { ...last, phase }
+    }
+    const tell = () => {
+      if (!away) call.progress(shown())
+    }
+    const marked = () => {
+      // A line has one job at a time, so a mark that comes once this one has started is its own; one from before may be
+      // that of the job it waited for, whose end is told a moment later.
+      stuck = started && this.#unanswered === this.#lineOf(remote, request.model)
+      tell()
+    }
+    this.#lineHeard.add(marked)
     try {
+      if (behind()) tell()
       for (;;) {
         if (!this.#client) {
           call.progress({ ...last, phase: AWAY })
@@ -1995,20 +2107,30 @@ export class Machine {
           // waits in the worker's queue or loads its model.
           if (away) {
             away = false
-            call.progress(last)
+            tell()
           }
           for await (const { type, data } of events) {
             if (type !== 'job') continue
             const event = heard(jobEvent, data)
-            if (event.type === 'progress') {
+            if (event.type === 'running') {
+              const waited = behind()
+              started = true
+              if (waited) tell()
+            } else if (event.type === 'progress') {
               const { type: _type, seq: _seq, ...progress } = event
               last = progress
-              call.progress(progress)
-            } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
+              tell()
+            } else if (event.type === 'preview') await this.#preview(client, job, request, shown(), call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
-            else if (event.type === 'failed' || event.type === 'interrupted') throw new Error(event.reason)
-            // A job cancelled as the machine was taken away ends its run with the reason for that.
-            else if (event.type === 'cancelled') throw new Error(this.#gone ?? '远程机器上的任务被取消了')
+            else if (event.type === 'failed' || event.type === 'interrupted') {
+              const reason = event.reason === NO_ROOM ? this.#diskFull() : event.reason
+              throw event.type === 'failed' && (event.code || event.detail)
+                ? new RunFailure(reason, { code: event.code, detail: event.detail })
+                : new Error(reason)
+            } else if (event.type === 'cancelled') {
+              // A job cancelled as the machine was taken away ends its run with the reason for that.
+              throw new Error(this.#gone ?? '远程机器上的任务被取消了')
+            }
             // Only once it was handled: what was cut off in the middle is asked for again.
             from = event.seq + 1
           }
@@ -2022,7 +2144,7 @@ export class Machine {
       }
     } finally {
       signal.removeEventListener('abort', cancel)
-      this.#following.delete(job)
+      this.#lineHeard.delete(marked)
     }
   }
 
@@ -2064,6 +2186,7 @@ export class Machine {
       outputs,
       ...(done.seed === undefined ? {} : { seed: done.seed }),
       ...(done.cost ? { cost: done.cost } : {}),
+      ...(done.note ? { note: done.note } : {}),
       gpuSeconds: done.gpuSeconds,
     }
   }

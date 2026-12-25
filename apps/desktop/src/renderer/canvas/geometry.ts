@@ -1,9 +1,9 @@
 /** Where pictures sit on the canvas and how edges run between them. */
-import { socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
-import { CONTROL_ROW, intersects, pictureFootprint, placeAround } from '@picreation/kernel/shared/layout'
+import { socketsFor, type Recipe, type Role, type Socket } from '@picreation/kernel/shared/image'
+import { CONTROL_ROW, intersects, NODE_SIZE, pictureFootprint, placeAround } from '@picreation/kernel/shared/layout'
 import { fitInto, type Camera, type Point, type Rect } from './camera'
 
-// The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
+// The kernel lays out agents' pictures by the same boxes and rules.
 export { nodeRect } from '@picreation/kernel/shared/image'
 export {
   aligned,
@@ -28,6 +28,18 @@ export {
 export function clearSpot(at: Point, size: { w: number; h: number }, others: Rect[], view?: Rect): Point {
   const [corner] = placeAround([size], at, others, view)
   return corner ? { x: corner.x + size.w / 2, y: corner.y + size.h / 2 } : at
+}
+
+/** How big the media of a new picture made with `recipe` is. */
+export const draftSize = (recipe: Pick<Recipe, 'width' | 'height'>) => ({
+  w: NODE_SIZE,
+  h: (NODE_SIZE * recipe.height) / recipe.width,
+})
+
+/** Where the media of a new picture made with `recipe` goes, its middle at `at`. */
+export function draftRect({ at, recipe }: { at: Point; recipe: Pick<Recipe, 'width' | 'height'> }): Rect {
+  const { w, h } = draftSize(recipe)
+  return { x: at.x - w / 2, y: at.y - h / 2, w, h }
 }
 
 /** Whether a card on node box `r` lies in world box `view` whole, chrome and control row too, as `placeAround` looks for. */
@@ -93,9 +105,11 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
  * of them that stays in `room` and covers none of `others`, the other cards and labels on screen. When none does, it
  * goes above the selection, pushed into `room` if it must, so its actions are always in reach. A spot out of the room
  * never counts as clear: pushed in from below, the toolbar would lie on the selection's own control row, which it is
- * there to serve. Returns its top-left corner.
+ * there to serve. Returns its top-left corner; null while the selection lies wholly out of `room`, where a toolbar
+ * pushed in would stand at the edge for nothing in sight.
  */
-export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point {
+export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point | null {
+  if (!intersects(box, room)) return null
   const x = box.x + box.w / 2 - size.w / 2
   const above = { x, y: box.y - gap - size.h }
   const below = { x, y: box.y + box.h + gap }

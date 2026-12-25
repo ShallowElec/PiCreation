@@ -3,12 +3,12 @@
  * each hit with its picture, or its kind's mark without one, its name and each way it was found as a chip; the filters
  * stay over the list as chips that add themselves to the query, and × empties it. ↑ ↓ choose a hit; Enter or a click
  * glides the camera there, then selects the hit and flashes it, as a row of the queue does, and the search stays open for
- * the next. Pointing at a hit never moves the camera. While it has a query, the pictures and texts it does not find step
- * back on the canvas (NodesLayer).
+ * the next. Pointing at a hit never moves the camera. While it has a query, the pictures, snippets and notes it does not
+ * find step back on the canvas (NodesLayer).
  */
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, stillOf } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { readNote, readWords } from '@picreation/kernel/shared/text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { TILES } from '../canvas/AddPanel'
 import { search, type Hit } from '../canvas/search'
@@ -142,8 +142,8 @@ export function SearchPanel({
           ref={field}
           className="search-field"
           value={query}
-          placeholder="搜索图片和文本"
-          aria-label="搜索图片和文本"
+          placeholder="搜索画布"
+          aria-label="搜索画布"
           onChange={(e) => {
             setChosen(0)
             store.set({ search: e.target.value })
@@ -173,9 +173,10 @@ export function SearchPanel({
               const p = readImage(doc.nodes[hit.node])
               const result = p?.results[hit.result ?? p.current]
               const still = result && stillOf(result)
-              const text = p ? null : readText(doc.nodes[hit.node])
+              const text = p ? null : readWords(doc.nodes[hit.node])
               // Without a picture to show, the mark of what it is, as the add panel's tiles draw it.
-              const kind = !p ? 'text' : (result ? kindOf(result) : p.recipe?.output) === 'video' ? 'video' : 'image'
+              const media = p && (result ? kindOf(result) : p.recipe?.output) === 'video' ? 'video' : 'image'
+              const kind = p ? media : readNote(doc.nodes[hit.node]) ? 'note' : 'text'
               const Mark = TILES[kind]
               return (
                 <button

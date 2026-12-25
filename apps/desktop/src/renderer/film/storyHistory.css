@@ -1,0 +1,240 @@
+/* The script's versions and drafts, in the page's side panel, which spaces its sections. */
+.story-history {
+  display: contents;
+}
+.story-history button,
+.story-history input,
+.story-history textarea {
+  font: inherit;
+}
+.story-history-row,
+.story-history-section-head,
+.story-history-actions,
+.story-history-apply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.story-history small {
+  color: var(--sr-t3, #827b73);
+}
+.story-history-section-head button,
+.story-history-actions button {
+  background: transparent;
+  border: 0;
+  color: var(--sr-t2, #bbb4aa);
+  padding: 5px;
+}
+.story-history-section,
+.story-history-detail {
+  padding-bottom: 16px;
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
+}
+.story-history-row label {
+  white-space: nowrap;
+}
+.story-history input,
+.story-history textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  background: var(--sr-s1, #181411);
+  border: 1px solid oklch(0.975 0.014 85 / 0.11);
+  border-radius: 6px;
+  color: inherit;
+  outline: none;
+}
+.story-history textarea {
+  display: block;
+  min-height: 64px;
+  resize: vertical;
+  margin-top: 7px;
+  line-height: 1.5;
+}
+.story-history-row button,
+.story-history-import,
+.story-history-apply button,
+.story-history-confirm .primary {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--sr-star, #e6bd67);
+  color: var(--sr-star-ink, #251b0c);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.story-history button:disabled {
+  opacity: 0.45;
+}
+.story-history-empty {
+  margin: 10px 0 0;
+  color: var(--sr-t3, #827b73);
+}
+.story-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.story-history-version,
+.story-history-candidate {
+  display: flex;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  text-align: left;
+  flex-direction: column;
+  gap: 2px;
+}
+.story-history-version-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.story-history-version {
+  flex: 1;
+}
+.story-history-restore {
+  flex: none;
+  padding: 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--sr-t2, #bbb4aa);
+}
+.story-history-version:hover,
+.story-history-candidate:hover,
+.story-history-candidate.active {
+  background: var(--sr-s2, #24201c);
+}
+.story-history-compare {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 7px;
+  background: var(--sr-s1, #181411);
+}
+.story-history-compare-meta,
+.story-history-compare-text,
+.story-history-changes > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.story-history-compare-meta {
+  color: var(--sr-t3, #827b73);
+  font-size: 12px;
+}
+.story-history-compare-text article,
+.story-history-changes > div {
+  min-width: 0;
+}
+.story-history-compare pre,
+.story-history-changes span {
+  display: block;
+  margin: 4px 0 0;
+  overflow: auto;
+  color: var(--sr-t2, #bbb4aa);
+  font: inherit;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.story-history-compare pre {
+  max-height: 150px;
+}
+.story-history-changes {
+  display: grid;
+  gap: 6px;
+}
+.story-history-changes > div {
+  padding-top: 6px;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.07);
+}
+.story-history-changes span:first-child {
+  color: var(--sr-warn, #d8aa55);
+}
+.story-history-suggestions textarea {
+  margin-bottom: 7px;
+}
+.story-history-candidates {
+  margin-top: 10px;
+}
+.story-history-detail label {
+  display: block;
+  margin-top: 9px;
+  color: var(--sr-t2, #bbb4aa);
+}
+.story-history-detail label input,
+.story-history-detail label textarea {
+  margin-top: 4px;
+}
+.story-history-source {
+  display: flex;
+  justify-content: space-between;
+  color: var(--sr-star, #e6bd67);
+  margin: 9px 0;
+}
+.story-history-source button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+}
+.story-history-shots {
+  margin-top: 10px;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.08);
+}
+.story-history-shot {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.055);
+}
+.story-history-shot label.story-history-shot-head {
+  display: grid;
+  margin: 0;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 7px;
+  color: var(--sr-t1, #f2ede5);
+}
+.story-history-shot label.story-history-shot-head input {
+  margin: 0;
+  width: 14px;
+  accent-color: var(--sr-star, #e6bd67);
+}
+.story-history-shot-head b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.story-history-shot-options {
+  display: grid;
+  grid-template-columns: minmax(0, 0.45fr) minmax(0, 1fr);
+  gap: 6px;
+}
+.story-history-apply {
+  margin-top: 12px;
+}
+.story-history-apply button:last-child {
+  background: var(--sr-s2, #24201c);
+  color: var(--sr-t1, #f2ede5);
+}
+.story-history-confirm {
+  display: flex;
+  gap: 6px;
+}
+.story-history-confirm button {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--sr-s3, #302925);
+}
+.story-history-error {
+  color: var(--sr-err, #ffaaa3);
+}

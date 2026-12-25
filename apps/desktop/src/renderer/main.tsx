@@ -1,75 +1,72 @@
 import '@picreation/starry/tokens.css'
 import './shell.css'
 import './canvas2d.css'
+import './collaboration/collaboration.css'
 import './ui/ui.css'
+import './home/home.css'
 import { chineseIssues } from '@picreation/plugin-api/issues'
-import { StrictMode, useState } from 'react'
+import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Canvas } from './canvas/Canvas'
-import { Navigation } from './canvas/navigation'
-import { View } from './canvas/view'
-import { reconnect } from './bridge'
-import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
-import { Corners } from './chrome/Corners'
-import { FileBrowser } from './chrome/FileBrowser'
+import { wordsOf } from '../shared/failure'
+import { App } from './App'
+import { logFrom } from './actions/commands'
+import { hearDrafts } from './actions/image'
+import { hearAdded } from './actions/text'
+import { hearExports, importedReport } from './actions/projects'
+import { keepDrafts } from './canvas/hooks/useDraft'
+import { hearFaults } from './faults'
+import { followExports } from './film/exports'
+import { resumeEdits } from './film/project'
+import { StartFailed } from './chrome/ConnectionNotice'
+import { saveBeforeLeaving } from './leave'
 import { motionOff, setMotion } from './motion'
-import { Stage } from './places/Stage'
 import { keepPluginModules } from './plugins/load'
-import { Tips } from './popover'
 import { shell } from './shell'
-import { connect, useStore, type Store } from './store'
-import { OnServer } from './ui/labels'
-
-function App({ store }: { store: Store }) {
-  const [view] = useState(() => new View())
-  const [navigation] = useState(() => new Navigation(view, () => store.settled()))
-  const online = useStore(store, (s) => s.online)
-  const paused = useStore(store, (s) => s.paused)
-  const server = useStore(store, (s) => s.server !== undefined)
-  const closed = useStore(store, (s) => s.closed)
-  const signedOut = useStore(store, (s) => s.signedOut)
-  const root = useStore(store, (s) => s.principal.root)
-  if (signedOut) return <SignedOut server={server} />
-  if (closed !== null) return <ProjectClosed reason={closed} />
-  return (
-    <OnServer value={server}>
-      <Stage store={store} view={view}>
-        <Canvas store={store} view={view} navigation={navigation} />
-      </Stage>
-      <Corners store={store} view={view} navigation={navigation} />
-      <FileBrowser root={root} />
-      <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
-      <Tips />
-    </OnServer>
-  )
-}
+import { connect } from './store'
 
 // The page shows faults its own checks find, such as a recipe file that does not fit, in Chinese like the kernel's.
 chineseIssues()
 
-const root = document.getElementById('root')
-if (!root) throw new Error('index.html has no #root element')
-const store = await connect().catch((error: unknown) => {
-  // Nothing to show without the kernel; the page says why instead of staying blank.
-  createRoot(root).render(<StartFailed reason={error instanceof Error ? error.message : String(error)} />)
+const element = document.getElementById('root')
+if (!element) throw new Error('index.html has no #root element')
+const root = createRoot(element)
+const imported = importedReport()
+try {
+  const store = await connect({ imported: imported !== null })
+  // The sample board opens to be looked at: what its pictures lack waits until one of them is run.
+  store.set({ quietSample: imported?.sample === true })
+  // The page's own lines go to the log only from a page that may write it, which its store tells, and what a failure
+  // leads to opens on it.
+  logFrom(store)
+  hearFaults()
+  saveBeforeLeaving(store)
+  resumeEdits(store)
+  keepDrafts(store)
+  followExports(store, localStorage)
+  hearExports()
+  hearDrafts(store)
+  hearAdded(store)
+  let updating = ''
+  // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
+  // shell hears the update preferences only when they change, since telling it starts a check.
+  const applyPreferences = () => {
+    const { motion, still, updateChannel, autoUpdate } = store.state.preferences
+    setMotion({ motion, still })
+    document.documentElement.dataset['motion'] = motionOff() ? 'off' : 'on'
+    if (`${updateChannel}/${autoUpdate}` === updating) return
+    updating = `${updateChannel}/${autoUpdate}`
+    void shell?.configureUpdates({ updateChannel, autoUpdate })
+  }
+  applyPreferences()
+  store.subscribe(applyPreferences)
+  store.subscribe(() => keepPluginModules(store.state.plugins.plugins))
+  root.render(
+    <StrictMode>
+      <App store={store} />
+    </StrictMode>,
+  )
+} catch (error) {
+  // Nothing to show without the kernel, or with something wrong before the first page; it says why instead of staying blank.
+  root.render(<StartFailed why={wordsOf(error)} />)
   throw error
-})
-let updating = ''
-// Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
-// shell hears the update preferences only when they change, since telling it starts a check.
-const applyPreferences = () => {
-  const { motion, still, updateChannel, autoUpdate } = store.state.preferences
-  setMotion({ motion, still })
-  document.documentElement.dataset['motion'] = motionOff() ? 'off' : 'on'
-  if (`${updateChannel}/${autoUpdate}` === updating) return
-  updating = `${updateChannel}/${autoUpdate}`
-  void shell?.configureUpdates({ updateChannel, autoUpdate })
 }
-applyPreferences()
-store.subscribe(applyPreferences)
-store.subscribe(() => keepPluginModules(store.state.plugins.plugins))
-createRoot(root).render(
-  <StrictMode>
-    <App store={store} />
-  </StrictMode>,
-)

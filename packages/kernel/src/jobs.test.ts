@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
@@ -11,8 +11,9 @@ let dir = ''
 const open: Kernel[] = []
 
 beforeAll(() => {
-  // The fake's video jobs take 30 steps: long enough to stop the app in the middle of one.
-  process.env['PICREATION_MOCK_STEP_MS'] = '40'
+  // The fake's video jobs take 30 steps, and none is to be done before a test stops the app: a list of runs that only
+  // tells of a phase is held back, so a short one could come and go unseen on a slow computer.
+  process.env['PICREATION_MOCK_STEP_MS'] = '2000'
 })
 
 beforeEach(async () => {
@@ -62,21 +63,41 @@ const runs = (kernel: Kernel, match: (runs: RunState[]) => boolean) =>
   new Promise<RunState[]>((resolve) => kernel.on('runs', (r) => match(r) && resolve(r)))
 
 /** The state the fake handed over for the job it was given, as the kernel keeps it. */
-async function keptJob(): Promise<string> {
-  const files = await readdir(join(dir, 'data', 'runs'))
-  const kept = JSON.parse(await readFile(join(dir, 'data', 'runs', files[0] ?? ''), 'utf8')) as { state?: { id: string } }[]
-  return kept[0]?.state?.id ?? ''
+function keptJob(): Promise<string> {
+  const folder = join(dir, 'data', 'runs')
+  // Told of before it is on disk, where a next state may be on its way in a file that takes the kept one's name.
+  return vi.waitFor(async () => {
+    const file = (await readdir(folder)).find((name) => name.endsWith('.json'))
+    const kept = file && (JSON.parse(await readFile(join(folder, file), 'utf8')) as { state?: { id: string } }[])
+    const id = kept && kept[0]?.state?.id
+    if (!id) throw new Error('no job is kept yet')
+    return id
+  })
 }
+
+/** Has the job the kernel keeps be done at the provider by now, as after hours with the app closed. */
+async function doneMeanwhile(): Promise<void> {
+  const folder = join(dir, 'data', 'runs')
+  const file = join(
+    folder,
+    (await readdir(folder)).find((name) => name.endsWith('.json'))!,
+  )
+  await writeFile(file, (await readFile(file, 'utf8')).replaceAll(/"ready":\d+/g, `"ready":${Date.now()}`))
+}
+
+/** What the fake asks for a video, as the button that makes one says. */
+const PRICE = { cost: { amount: 0.5, currency: 'CNY' } }
 
 describe('long jobs', () => {
   it('picks up a video job after a restart and adds the video it made, with what it cost', { timeout: 20_000 }, async () => {
     const first = await start()
     const id = await video(first.kernel, first.backend)
     const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
-    await first.kernel.run([id])
+    await first.kernel.run([id], { prices: { [id]: PRICE } })
     await queued
     const job = await keptJob()
     await stop(first.kernel)
+    await doneMeanwhile()
 
     const { kernel } = await start()
     const made = await new Promise<NonNullable<ReturnType<typeof readImage>>>((resolve) =>
@@ -98,7 +119,7 @@ describe('long jobs', () => {
     const first = await start()
     const id = await video(first.kernel, first.backend)
     const running = runs(first.kernel, (r) => r.some((s) => s.state === 'running'))
-    await first.kernel.run([id])
+    await first.kernel.run([id], { prices: { [id]: PRICE } })
     await running
     const ended = runs(first.kernel, (r) => r.length === 0)
     await first.kernel.cancel(id)
@@ -145,7 +166,7 @@ describe('failures', () => {
     // A run picked up after the restart changes the runs before the failures are listed again.
     const long = await video(first.kernel, first.backend)
     const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
-    await first.kernel.run([long])
+    await first.kernel.run([long], { prices: { [long]: PRICE } })
     await queued
     await stop(first.kernel)
 

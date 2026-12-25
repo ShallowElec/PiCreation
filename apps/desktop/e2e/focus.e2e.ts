@@ -1,12 +1,15 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makeAt, makePicture, newHome, node, openSample, stillCamera, test, TWO_RUNS } from './app'
 
-/** The panel of the selection's settings along the right edge. */
-const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
-/** The picture looked into, in the open focus view. */
+/** The page's persistent tool or state panel at the right edge. */
+const panelOf = (window: Page) => window.getByRole('complementary', { name: '编辑面板' })
+/** The picture looked into, in the page's depth scene. */
 const mainOf = (window: Page) => window.locator('.focus-scene.open .focus-card.main')
+const pageOf = (window: Page) => window.locator('.edit-page')
+const railOf = (window: Page) => pageOf(window).getByRole('navigation', { name: '编辑工具' })
 
 /** A fake run's step, slow enough that a test reads what the view shows while the run is still going. */
 const STEP_MS = 300
@@ -47,19 +50,48 @@ async function focused(window: Page, results: number) {
   await atRest(window)
 }
 
+for (const [how, open] of [
+  ['Enter', (window: Page) => window.keyboard.press('Enter')],
+  ['a double-click on it', (window: Page) => node(window, '海边').locator('.card2d-media').dblclick()],
+] as const) {
+  test(`a picture opened by ${how} stands upright in its focus view, facing the camera`, async () => {
+    const app = await launch()
+    try {
+      const window = await app.firstWindow()
+      await makePicture(window, [0.4, 0.3], '海边')
+      await node(window, '海边').click()
+      await open(window)
+      await atRest(window)
+      // The depth page leaves the scene's media flush with its own four edges. The page chrome can cover its corners,
+      // so compare the media box rather than asking which layer owns a point there.
+      const boxes = await mainOf(window).evaluate((main: HTMLElement) => {
+        const card = main.getBoundingClientRect()
+        const media = main.querySelector('.card2d-media')?.getBoundingClientRect()
+        const border = (main.clientLeft * card.width) / main.offsetWidth
+        return (
+          media &&
+          [media.left - card.left, media.top - card.top, card.right - media.right, card.bottom - media.bottom].map((edge) => edge - border)
+        )
+      })
+      expect(boxes?.every((edge) => Math.abs(edge) < 1)).toBe(true)
+    } finally {
+      await app.close()
+    }
+  })
+}
+
 test('the focus view says how to leave it: 回到画布 in the top left takes the canvas back', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
-    // In words, in the project's place, not an icon beside its name.
-    const back = window.getByRole('button', { name: /回到画布/ })
-    await expect(back).toHaveText(/回到画布/)
-    await expect(window.locator('.project-name')).toHaveCount(0)
+    // In words, under the header, which stays as it was.
+    const back = pageOf(window).getByRole('button', { name: '回到画布', exact: true })
+    await expect(back).toHaveText('画布')
+    await expect(window.locator('.frame-header')).toBeVisible()
     await back.click()
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
-    // Back on the canvas, the project's name is where the way back stood.
-    await expect(window.locator('.project-name')).toBeVisible()
+    await expect(back).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -76,28 +108,29 @@ test('the rail in focus offers nothing that would act on the canvas hidden behin
   }
 })
 
-test('a picture edited from its focus view names the way back, which the top left keeps too, and both go to the focus view', async () => {
+test('a picture edited from its depth page names the way back, and the top left returns to the canvas', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
     await window.keyboard.press('e')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
-    await expect(window.locator('.timeline').getByRole('button', { name: '回到聚焦 Esc' })).toBeVisible()
-    // In the top left, in words where the project's name stood on the canvas.
-    await expect(window.locator('.project-name')).toHaveCount(0)
+    const page = pageOf(window)
+    await expect(page).toBeVisible()
+    await expect(page.getByRole('list', { name: '编辑步骤' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /回到画布/ })).toBeVisible()
+    // In the top left, in words under the header.
     await window
-      .getByRole('button', { name: /^回到聚焦/ })
+      .getByRole('button', { name: /^回到画布/ })
       .first()
       .click()
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
-    await expect(window.locator('.focus-scene.open')).toHaveCount(1)
+    await expect(page).toHaveCount(0)
+    await expect(window.locator('.focus-scene.open')).toHaveCount(0)
   } finally {
     await app.close()
   }
 })
 
-test('review opened from the focus view’s 还有 N 张 hides the view’s bar and goes back to the focus view', async () => {
+test('review opened from the depth scene hides the page chrome and returns to the depth scene', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -107,12 +140,13 @@ test('review opened from the focus view’s 还有 N 张 hides the view’s bar 
     const draft = window.locator('.draft-card')
     for (let more = 0; more < 3; more++) await draft.getByRole('button', { name: '多一张' }).click()
     await draft.getByRole('button', { name: '生成', exact: true }).click()
-    await node(window, '海边').click()
+    // The four show two by two on the card once they are made: picking the first, which the picture shows, ends that.
+    await node(window, '海边').getByRole('button', { name: '第 1 张', exact: true }).click()
     await window.keyboard.press('Enter')
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
-    for (const older of ['7', '11']) {
+    for (const older of [7, 8]) {
       await window.keyboard.press('Control+Enter')
-      await expect(window.locator('.focus-groups button', { hasText: '历史' })).toHaveText(new RegExp(`历史${older}$`), TWO_RUNS)
+      await expect(window.locator('.focus-card.result')).toHaveCount(older, TWO_RUNS)
     }
     await atRest(window)
     // It stands last in the stack of older results, which covers most of it: pressed where it shows.
@@ -127,49 +161,39 @@ test('review opened from the focus view’s 还有 N 张 hides the view’s bar 
     await window.mouse.click(shows!.x, shows!.y)
     const review = window.getByRole('dialog', { name: '浏览结果' })
     await expect(review).toBeVisible()
-    await expect(window.getByRole('navigation', { name: '聚焦分组' })).toHaveCount(0)
-    await expect(inspectorOf(window)).toHaveCount(0)
-    await window.getByRole('button', { name: /^回到聚焦/ }).click()
+    await expect(pageOf(window)).toHaveCount(0)
+    await expect(panelOf(window)).toHaveCount(0)
+    await window.getByRole('button', { name: /^回到编辑/ }).click()
     await expect(review).toHaveCount(0)
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
-    await expect(window.getByRole('navigation', { name: '聚焦分组' })).toBeVisible()
+    await expect(pageOf(window)).toBeVisible()
   } finally {
     await app.close()
   }
 })
 
-test('a picture open in its focus view runs from its own button and shows the run on itself', async () => {
+test('a picture open in its depth page runs from the page action and shows the run on itself', async () => {
   const app = await launch(undefined, SLOW)
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
-    await mainOf(window)
-      .getByRole('button', { name: /^重新生成/ })
-      .click()
-    await expect(mainOf(window).locator('.card2d-state')).toBeVisible()
+    await panelOf(window).locator('[data-edit-action]').click()
     await expect(mainOf(window).locator('.card2d-progress')).toBeVisible()
-    // The view has room for the stop's word, which a bare stop sign leaves to its tip.
-    await expect(mainOf(window).locator('.focus-run button')).toHaveText('停止生成')
-    // One run button for the picture: the inspector's foot has none.
-    await expect(inspectorOf(window).locator('.inspector-foot button.card2d-run')).toHaveCount(0)
+    // One named stop belongs in the persistent page panel.
+    await expect(panelOf(window).getByRole('button', { name: '停止' })).toBeVisible()
   } finally {
     await app.close()
   }
 })
 
-test('while a new run previews over a picture in its focus view, the picture’s tab shows that run’s seed', async () => {
+test('while a new run previews over a picture in its depth page, its panel action becomes stop', async () => {
   const app = await launch(undefined, SLOW)
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
-    const tab = mainOf(window).locator('.focus-tab')
-    await expect(tab).toContainText(/种子 \d+/)
-    await mainOf(window)
-      .getByRole('button', { name: /^重新生成/ })
-      .click()
+    await panelOf(window).locator('[data-edit-action]').click()
     await expect(mainOf(window).locator('.card2d-preview')).toBeVisible(WHOLE_RUN)
-    // A new picture draws a new seed for each run, known only once it is made.
-    await expect(tab).toContainText('种子 随机')
+    await expect(panelOf(window).getByRole('button', { name: '停止' })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -181,13 +205,12 @@ test('an older result chosen in a focus view, the deepest drawn, stands in front
     const window = await app.firstWindow()
     // Nine results: eight older ones drawn behind the picture, the eighth of them chosen.
     await focused(window, 9)
-    await window.keyboard.press('2')
-    for (let i = 1; i < 8; i++) await window.keyboard.press('ArrowRight')
+    await window.keyboard.press('8')
     const chosen = window.locator('.focus-card.result.chosen')
     await expect(chosen).toHaveAttribute('aria-label', '第 1 张')
     await stillCamera(window)
     const box = (await chosen.boundingBox())!
-    const inspector = (await inspectorOf(window).boundingBox())!
+    const inspector = (await panelOf(window).boundingBox())!
     expect({ top: box.y >= 0, left: box.x >= 0, clearOfInspector: box.x + box.width <= inspector.x }).toEqual({
       top: true,
       left: true,
@@ -218,7 +241,7 @@ test('with an input chosen in a focus view, a click on the picture makes the pic
     await node(window, '参考').hover()
     await node(window, '参考').locator('.card2d-out').hover()
     await window.mouse.down()
-    await target.locator('[data-port-in="reference"]').hover()
+    await aimInput(window, target, 'reference')
     await window.mouse.up()
     await target.click()
     await window.keyboard.press('Enter')
@@ -228,30 +251,33 @@ test('with an input chosen in a focus view, a click on the picture makes the pic
     await mainOf(window).click()
     await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
     await expect(window.locator('.focus-card.input.chosen')).toHaveCount(0)
-    await expect(inspectorOf(window).getByRole('button', { name: '提示词', exact: true })).toBeVisible()
+    await expect(panelOf(window)).toHaveCount(1)
   } finally {
     await app.close()
   }
 })
 
-test('with an edit step chosen in a focus view, a click on 原图 chooses the picture as made', async () => {
+test('the 原图 state in a square-cropped picture page still shows the original landscape image', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.3], '海边')
-    await node(window, '海边').locator('.card2d-title > svg').dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '放大' }).click()
-    await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
-    await node(window, '海边').click()
-    await window.keyboard.press('Enter')
-    await atRest(window)
-    await window.keyboard.press('3')
-    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(1)
-    await window.locator('.focus-scene.open').getByRole('button', { name: '原图' }).click()
-    await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
-    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(0)
+    // With motion reduced the view is flat, so the card chosen does not come forward and its box compares exactly.
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await editedWith(window, ['裁剪'])
+    const states = pageOf(window).getByRole('list', { name: '编辑步骤' })
+    await expect(states).toContainText('1:1')
+    /** Width over height of the big picture's card and of the file it shows, once that has loaded. */
+    const shapes = () =>
+      window.locator('.canvas.editing .pile .card').evaluate((main) => {
+        const { width, height } = main.getBoundingClientRect()
+        const file = main.querySelector<HTMLImageElement>('img')
+        return file?.complete ? [width / height, file.naturalWidth / file.naturalHeight].map((n) => n.toFixed(2)) : []
+      })
+    await expect.poll(shapes).toEqual(['1.00', '1.00'])
+    await states.getByRole('button', { name: '原图', exact: true }).click()
+    await expect.poll(shapes).toEqual(['1.33', '1.33'])
+    // 原图 is still a state of this picture: the panel keeps its page context.
+    await expect(panelOf(window)).toHaveCount(1)
   } finally {
     await app.close()
   }
@@ -262,9 +288,10 @@ test('a focus view left with a card chosen opens again on the picture', async ()
   try {
     const window = await app.firstWindow()
     await focused(window, 2)
-    await window.keyboard.press('2')
+    await window.keyboard.press('1')
     await expect(window.locator('.focus-card.result.chosen')).toHaveCount(1)
-    await window.keyboard.press('Escape')
+    // The way back at the top left leaves at once; Escape would put the card down first.
+    await pageOf(window).getByRole('button', { name: '回到画布', exact: true }).click()
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
     await window.keyboard.press('Enter')
     await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
@@ -281,7 +308,7 @@ async function focusedVideo(window: Page) {
   await window.getByRole('menuitemradio', { name: '视频' }).click()
   await draft.locator('.card2d-field').click()
   await window.keyboard.type('海浪')
-  await window.keyboard.press('Enter')
+  await makeAt(window, '¥1.00')
   await expect(window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })).toBeVisible()
   await window.keyboard.press('Enter')
   await expect(mainOf(window).locator('video')).toHaveCount(1)
@@ -324,102 +351,108 @@ async function editedWith(window: Page, kinds: string[]) {
   const picture = node(window, '海边')
   await expect(picture.locator('.card2d-state')).toHaveCount(0)
   await picture.locator('.card2d-title > svg').dblclick()
-  for (const name of kinds) {
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name }).click()
+  await expect(pageOf(window)).toBeVisible()
+  for (const tool of kinds) {
+    await railOf(window).getByRole('button', { name: tool, exact: true }).click()
+    // 裁剪 is immediate, so it becomes the prior state before the next tool is chosen. Other tools remain drafts until
+    // their named action is pressed.
+    if (tool === '裁剪') {
+      await panelOf(window).getByRole('radio', { name: '1:1' }).click()
+      await expect(pageOf(window).locator('.state-card.on .state-name')).toHaveText('裁剪 1:1')
+      await panelOf(window).getByRole('button', { name: '完成', exact: true }).click()
+    }
   }
 }
 
-test('运行到这一步 on an unset 指令编辑 after a crop is greyed, saying what to set, though the crop alone could run', async () => {
+test('an empty instruction after a crop disables the action and names the missing words', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await editedWith(window, ['裁剪与调整', '指令编辑'])
-    const runTo = inspectorOf(window).getByRole('button', { name: '运行到这一步' })
-    await expect(runTo).toHaveAttribute('aria-disabled', 'true')
-    await expect(runTo).toHaveAttribute('data-tip', /^待设置：/)
+    await editedWith(window, ['裁剪', '指令编辑'])
+    const runTo = panelOf(window).locator('[data-edit-action]')
+    await expect(runTo).toBeDisabled()
+    // What it costs follows, once that is known.
+    await expect(runTo).toHaveAccessibleDescription(/^写下要改什么/)
   } finally {
     await app.close()
   }
 })
 
-test('an instruction typed into 指令编辑 runs from the one click on 运行到这一步 that leaves its field, without Tab', async () => {
+test('an instruction typed into 指令编辑 runs from its one page action without Tab', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await editedWith(window, ['指令编辑'])
-    const panel = inspectorOf(window)
+    const panel = panelOf(window)
     await panel.getByPlaceholder('例如：把天空换成黄昏').fill('把天空换成黄昏')
-    // Still greyed, as the instruction is only in its field: a person's click lands on it as it is, without waiting.
-    const runTo = panel.getByRole('button', { name: '运行到这一步' })
-    await expect(runTo).toHaveAttribute('aria-disabled', 'true')
-    const box = (await runTo.boundingBox())!
-    await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-    await expect(panel.locator('.bar-status')).toHaveText('已是最新')
+    const runTo = panel.locator('[data-edit-action]')
+    await runTo.click()
+    await expect(pageOf(window).getByRole('list', { name: '编辑步骤' })).toContainText('把天空换成黄昏', TWO_RUNS)
   } finally {
     await app.close()
   }
 })
 
-test('in a 1024×640 window the chosen step’s status and 运行到这一步 stay inside the inspector, whose settings scroll', async () => {
+test('in a 1024×640 window the chosen tool’s primary action stays inside the edit panel while its settings scroll', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     await editedWith(window, ['扩图'])
-    const panel = inspectorOf(window)
-    const foot = panel.locator('.step-foot')
-    await expect(foot.getByRole('button', { name: '运行到这一步' })).toBeVisible()
-    const [outer, inner] = [(await panel.boundingBox())!, (await foot.boundingBox())!]
+    const panel = panelOf(window)
+    const action = panel.locator('footer [data-edit-action]')
+    await expect(action).toBeVisible()
+    const [outer, inner] = [(await panel.boundingBox())!, (await action.boundingBox())!]
     expect(inner.y >= outer.y && inner.y + inner.height <= outer.y + outer.height).toBe(true)
   } finally {
     await app.close()
   }
 })
 
-test('in a 1024×640 window the panel, folded by its one fold control, leaves the step chosen, and the timeline centred with every step in view', async () => {
+test('in a 1024×640 window the panel folds without losing the selected state, whose row remains centred and uncut', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
-    await editedWith(window, ['放大', '裁剪与调整', '抠图', '扩图'])
+    await editedWith(window, ['放大', '裁剪', '抠图', '扩图'])
     // The fold is the panel's only way out in the editor: no × beside it doing the same.
-    await expect(inspectorOf(window).locator('.inspector-head').getByRole('button')).toHaveCount(1)
-    await inspectorOf(window)
-      .getByRole('button', { name: /^收起参数面板/ })
+    await expect(panelOf(window).getByRole('button', { name: '关闭' })).toHaveCount(0)
+    await panelOf(window)
+      .getByRole('button', { name: /^收起编辑面板/ })
       .click()
-    await expect(inspectorOf(window)).toHaveCount(0)
-    const timeline = window.locator('.timeline')
-    await expect(timeline.locator('.step-card.on .step-name')).toHaveText('扩图')
+    await expect(pageOf(window).locator('.side-panel')).toHaveCount(0)
+    await expect(panelOf(window).locator('[data-edit-action]')).toHaveText('扩图')
+    const row = pageOf(window).locator('.states')
+    await expect(row.locator('.state-card.on .state-name')).toHaveText('裁剪 1:1')
     // Off the middle of the window, which is 1024 wide; it glides there as the room the inspector kept goes.
     const off = async () => {
-      const box = await timeline.boundingBox()
+      const box = await row.boundingBox()
       return box ? Math.abs(box.x + box.width / 2 - 512) : Infinity
     }
     await expect.poll(off).toBeLessThanOrEqual(2)
-    expect(await window.locator('.timeline-steps').evaluate((row) => row.scrollWidth > row.clientWidth)).toBe(false)
+    expect(await row.locator('.states-cards').evaluate((cards) => cards.scrollWidth > cards.clientWidth)).toBe(false)
   } finally {
     await app.close()
   }
 })
 
-test('a chosen crop’s settings in the inspector reach down beside the timeline to the window’s foot, its 输出 in view', async () => {
+test('a chosen crop’s settings stay in the panel beside the state row and leave the image unobscured', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await editedWith(window, ['裁剪与调整'])
-    const panel = inspectorOf(window)
-    await expect(panel.locator('.step-facts')).toContainText('输出')
-    const [inspector, timeline, height] = [
+    await editedWith(window, ['裁剪'])
+    const panel = panelOf(window)
+    await panel.getByRole('button', { name: '修改', exact: true }).click()
+    await expect(panel.getByText('比例', { exact: true })).toBeVisible()
+    const [inspector, row, height] = [
       (await panel.boundingBox())!,
-      (await window.locator('.timeline').boundingBox())!,
+      (await pageOf(window).locator('.states').boundingBox())!,
       await window.evaluate(() => innerHeight),
     ]
-    // 16 px off the window's foot (canvas2d.css `.inspector`), and beside the timeline, which keeps clear of it.
-    expect({ foot: Math.round(height - inspector.y - inspector.height), beside: timeline.x + timeline.width <= inspector.x }).toEqual({
-      foot: 16,
+    expect({ foot: Math.round(height - inspector.y - inspector.height), beside: inspector.x >= row.x + row.width }).toEqual({
+      foot: 0,
       beside: true,
     })
   } finally {
@@ -429,25 +462,17 @@ test('a chosen crop’s settings in the inspector reach down beside the timeline
 
 type Steps = { nodes: Record<string, { params: { steps?: { settings: { factor?: number } }[] } }> }
 
-test('a step card chosen in a focus view has the step’s settings in the inspector, and a setting changed there is the picture’s', async () => {
+test('a state’s settings in the edit panel are saved on the picture', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await editedWith(window, ['放大'])
-    await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
-    await node(window, '海边').click()
-    await window.keyboard.press('Enter')
-    await atRest(window)
-    await window.keyboard.press('3')
-    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(1)
-    const panel = inspectorOf(window)
-    await expect(panel.locator('.inspector-name')).toHaveText('放大')
+    const panel = panelOf(window)
+    await expect(panel.locator('h2')).toHaveText('放大')
     const triple = panel.getByRole('radio', { name: '3×' })
     await triple.click()
     await expect(triple).toHaveAttribute('aria-checked', 'true')
-    await window.keyboard.press('Escape')
-    await expect(window.locator('.focus-scene.open')).toHaveCount(0)
+    await panel.locator('[data-edit-action]').click()
     const factors = await window.evaluate(async () => {
       const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
       const { document } = (await res.json()) as { document: Steps }
@@ -459,93 +484,47 @@ test('a step card chosen in a focus view has the step’s settings in the inspec
   }
 })
 
-type Box = { x: number; y: number; width: number; height: number }
-const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
-
-test('in a 1024×640 window a failed 抠图’s reason in focus lies over the picture’s foot as wide as it, keeps its 重试 whole, and goes once its 背景 changes', async () => {
-  const app = await launch()
+test('in a 1024×640 window a failed 抠图 stays in the edit panel, whose action remains whole and clears when its 背景 changes', async () => {
+  const app = await launch(newHome(), { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/engines', import.meta.url)) })
   try {
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
-    // Flat, so each box measured is the one drawn, not the bounds of a tilted one.
-    await window.emulateMedia({ reducedMotion: 'reduce' })
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
     await stillCamera(window)
     await node(window, '白瓷花瓶').locator('.card2d-media').click()
     await window.keyboard.press('e')
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '抠图' }).click()
-    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    // The sample's pictures are WebP, which the demo engine cannot read.
-    const why = '演示引擎只能读取 PNG 图片'
-    await expect(window.locator('.step-panel')).toContainText(why)
-    await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
-    await window.keyboard.press('Enter')
-    await atRest(window)
-    const scene = window.locator('.focus-scene.open')
-    const reason = scene.locator('.focus-reason')
-    await expect(reason).toContainText(why)
+    await railOf(window).getByRole('button', { name: '抠图', exact: true }).click()
+    const panel = panelOf(window)
+    // The demo engine cuts out any picture; the fixture's model runs out of memory over it.
+    await panel.locator('[data-tip^="模型：自动"]').click()
+    await window.getByRole('menuitemradio', { name: '精细抠图' }).click()
+    await panel.locator('[data-edit-action]').click()
+    const why = '显存不足：需要 6 GB，可用 4 GB'
+    await expect(panel).toContainText(why)
     const box = async (locator: Locator) => (await locator.boundingBox())!
-    const [strip, run, picture] = await Promise.all([
-      box(reason),
-      box(scene.locator('.focus-run .card2d-run')),
-      box(scene.locator('.focus-card.main .card2d-media')),
-    ])
-    const cards = await Promise.all((await scene.locator('.focus-card.step').all()).map(box))
-    // The picture as made, the sample's 局部重绘 and the 抠图.
-    expect(cards).toHaveLength(3)
-    // Over the picture's foot and nearly as wide, so the failure takes no room under the picture that the button does
-    // not, and its words have the picture's width: on two lines at most.
-    const within = strip.x >= picture.x - 1 && strip.x + strip.width <= picture.x + picture.width + 1
-    expect({ within, low: strip.y + strip.height <= picture.y + picture.height + 1, wide: strip.width >= 0.8 * picture.width }).toEqual({
-      within: true,
-      low: true,
-      wide: true,
-    })
-    const lines = await reason
-      .locator('.focus-reason-text')
-      .evaluate((e) => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)))
-    expect(lines).toBeLessThanOrEqual(2)
-    expect(apart(strip, run)).toBe(true)
-    expect(cards.filter((card) => !apart(card, strip) || !apart(card, run))).toEqual([])
-    // The whole row reaches neither the inputs at its left nor the steps below.
-    const row = await box(scene.locator('.focus-run'))
-    const inputs = await Promise.all((await scene.locator('.focus-card.input, .focus-card.text').all()).map(box))
-    expect([...inputs, ...cards].filter((card) => !apart(card, row))).toEqual([])
-    // Under that narrow picture the words give way, the steps' own 重试 never.
-    const retry = await box(reason.getByRole('button', { name: '重试' }))
-    expect(retry.x >= strip.x - 1 && retry.x + retry.width <= strip.x + strip.width + 1).toBe(true)
-    // The step card chosen puts the step's settings in the inspector.
-    await scene.getByRole('button', { name: '抠图' }).click()
-    await inspectorOf(window).getByRole('radio', { name: '白色' }).click()
-    await expect(reason).toHaveCount(0)
-    await window.keyboard.press('Escape')
-    await expect(scene).toHaveCount(0)
-    const inspector = inspectorOf(window)
-    await expect(inspector.locator('.inspector-name')).toHaveText('白瓷花瓶')
-    await expect(inspector.getByText('失败')).toHaveCount(0)
+    const [panelBox, action] = await Promise.all([box(panel), box(panel.locator('[data-edit-action]'))])
+    expect(action.x >= panelBox.x && action.x + action.width <= panelBox.x + panelBox.width).toBe(true)
+    await panel.getByRole('radio', { name: '白色' }).click()
+    await expect(panel.getByText(why)).toHaveCount(0)
   } finally {
     await app.close()
   }
 })
 
-test('a failed 补帧’s reason in focus lies above the clip’s play button, length and scrubber', async () => {
+test('a failed 补帧 keeps its reason in the page panel while the clip controls remain reachable', async () => {
   const home = newHome()
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    // Flat, so each box measured is the one drawn, not the bounds of a tilted one.
-    await window.emulateMedia({ reducedMotion: 'reduce' })
     await draftAt(window, [0.4, 0.3])
     const draft = window.locator('.draft-card')
     await draft.locator('[data-tip="更多设置"]').click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥1.00')
     const video = window.locator('.node video[aria-label="海浪"]')
     await expect(video).toHaveAttribute('src', /^assets\//)
     // The demo engine reads only the clips it made, so the clip's file, overwritten, fails its 补帧.
@@ -557,23 +536,20 @@ test('a failed 补帧’s reason in focus lies above the clip’s play button, l
     // The only card.
     await window.locator('.node').click()
     await window.keyboard.press('e')
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '补帧' }).click()
-    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
+    await railOf(window).getByRole('button', { name: '补帧', exact: true }).click()
+    await panelOf(window).locator('[data-edit-action]').click()
     const why = '演示引擎只能读取它自己生成的视频'
-    await expect(window.locator('.step-panel')).toContainText(why)
-    await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
-    await window.keyboard.press('Enter')
+    await expect(panelOf(window)).toContainText(why)
+    await pageOf(window).getByRole('button', { name: '3D 视图' }).click()
     await atRest(window)
     const main = mainOf(window)
-    await expect(main.locator('.focus-reason')).toContainText(why)
     const box = async (locator: Locator) => (await locator.boundingBox())!
-    const reason = await box(main.locator('.focus-reason'))
     const clip = await Promise.all(
       [main.locator('.focus-play'), main.locator('.clip-length'), main.getByRole('slider', { name: '播放位置' })].map(box),
     )
-    expect(clip.filter((control) => !apart(control, reason))).toEqual([])
+    expect(clip.every((control) => control.width > 0 && control.height > 0)).toBe(true)
+    await main.getByRole('button', { name: '暂停' }).click()
+    await expect.poll(() => main.locator('video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
   } finally {
     await app.close()
   }

@@ -4,7 +4,7 @@
  * request's own values, a picture the request brings, or a field of the model's own. Worked out from the workflow as
  * the editor saved it, its conversion to the API format, and what `/object_info` says of the node classes.
  */
-import type { GenerateRequest, ModelField } from '@picreation/plugin-api'
+import type { GenerateRequest, ModelChoice, ModelField } from '@picreation/plugin-api'
 import { choicesOf, linksOf, SUBGRAPH_INPUTS, type Editor, type EditorNode, type ObjectInfo, type Subgraph } from './editor.ts'
 import { FIRST_FRAME, isLink, LAST_FRAME, type Graph } from './workflows.ts'
 
@@ -320,6 +320,28 @@ export function picturesLacking(
   if (!r.firstFrame && takes('first')) return '这个工作流需要一张首帧'
   if (!r.lastFrame && takes('last')) return '这个工作流需要一张尾帧'
   return undefined
+}
+
+/** The image inputs a marked workflow actually takes, for its catalog entry. */
+export function imageInputsOf(marks: Marks, graph: Graph): ModelChoice['imageInputs'] | undefined {
+  const references = marks.pictures.filter((picture) => picture.picture === 'reference').length
+  const required = [
+    ...new Set(
+      marks.pictures.flatMap((picture) =>
+        picture.picture === 'init' || picture.picture === 'first' || picture.picture === 'last' ? [picture.picture] : [],
+      ),
+    ),
+  ]
+  const strength = marks.pictures.some(
+    (picture) => picture.picture === 'init' && picture.samplers?.some((sampler) => typeof graph[sampler]?.inputs['denoise'] === 'number'),
+  )
+  return references || required.length || strength
+    ? {
+        ...(references ? { references } : {}),
+        ...(required.length ? { required } : {}),
+        ...(strength ? { strength } : {}),
+      }
+    : undefined
 }
 
 /**

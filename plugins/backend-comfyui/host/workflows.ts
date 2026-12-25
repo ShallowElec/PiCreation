@@ -3,7 +3,7 @@
  * output as `[node id, output index]`): the built-in one a checkpoint runs with, and filling in one the user imported;
  * and the node classes a workflow in that format or in the editor's needs.
  */
-import type { Capability, GenerateRequest, JobState } from '@picreation/plugin-api'
+import type { Capability, GenerateRequest, JobState, ModelChoice, ModelSetting } from '@picreation/plugin-api'
 import { VIRTUAL } from './editor.ts'
 import type { Marks } from './marks.ts'
 
@@ -282,6 +282,68 @@ export function fill(workflow: Graph, r: Asked, uploaded: Uploaded, marks?: Mark
     if (loader) graph[loader]!.inputs['image'] = file
   }
   return graph
+}
+
+/** The recipe settings a workflow may take, in the order the app lists them: all that `fill` writes. */
+export const SETTINGS: readonly ModelSetting[] = ['prompt', 'negative', 'seed', 'steps', 'cfg', 'size', 'duration']
+
+/**
+ * The recipe settings a run of `graph` sets (`fill`): with marks, those its marked inputs are bound to; else those its
+ * samplers, their text nodes, its empty latents and its frame counts hold as values. The rest, the sampler's name, the
+ * scheduler, the VAE and the LoRAs included, stays as the workflow has it.
+ */
+export function takesOf(graph: Graph, marks?: Marks): ModelSetting[] {
+  const taken = new Set<ModelSetting>()
+  if (marks) for (const { to } of marks.bound) taken.add(to === 'width' || to === 'height' ? 'size' : to)
+  else {
+    const text = (link: unknown) => isLink(link) && typeof graph[link[0]]?.inputs['text'] === 'string'
+    for (const { inputs } of samplers(graph)) {
+      if (text(inputs['positive'])) taken.add('prompt')
+      if (text(inputs['negative'])) taken.add('negative')
+      if (typeof inputs['seed'] === 'number' || typeof inputs['noise_seed'] === 'number') taken.add('seed')
+      if (typeof inputs['steps'] === 'number') taken.add('steps')
+      if (typeof inputs['cfg'] === 'number') taken.add('cfg')
+    }
+    if (sizes(graph).length) taken.add('size')
+    if (Object.values(graph).some(({ inputs }) => FRAME_COUNTS.some((key) => Number.isInteger(inputs[key])))) taken.add('duration')
+  }
+  return SETTINGS.filter((s) => taken.has(s))
+}
+
+/** A model file's name as people name the model: without its folder and extension. */
+export const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.(safetensors|sft|ckpt|pt|pth|gguf|bin)$/i, '')
+
+/**
+ * What `graph` runs with that no request sets: the checkpoint or diffusion model its first sampler's model comes from,
+ * through the nodes on the way such as LoRA loaders, and the sampler and scheduler of the first node by id that names
+ * one, as a custom sampler's own nodes do. Each is left out where its input is one of `marks`, as an App's checkpoint
+ * offered as a field is: a run sets it, and the value the file has is that of the first one dropped.
+ */
+export function fixedOf(graph: Graph, marks?: Marks): NonNullable<ModelChoice['fixed']> {
+  const marked = new Set([...(marks?.bound ?? []), ...(marks?.fields ?? [])].flatMap((m) => m.places.map((p) => `${p.node}\0${p.input}`)))
+  /** The name at input `key` of node `id`, unless a mark sets it. */
+  const kept = (id: string, key: string) => {
+    const value = graph[id]?.inputs[key]
+    return typeof value === 'string' && !marked.has(`${id}\0${key}`) ? value : undefined
+  }
+  const named = (key: string) => {
+    const first = byId(graph).find((id) => typeof graph[id]!.inputs[key] === 'string')
+    return first === undefined ? undefined : kept(first, key)
+  }
+  const seen = new Set<string>()
+  let model: string | undefined
+  for (let link = samplers(graph)[0]?.inputs['model']; isLink(link) && !seen.has(link[0]); link = graph[link[0]]?.inputs['model']) {
+    const id = link[0]
+    seen.add(id)
+    const key = ['ckpt_name', 'unet_name'].find((k) => typeof graph[id]?.inputs[k] === 'string')
+    if (key === undefined) continue
+    const file = kept(id, key)
+    if (file !== undefined) model = stem(file)
+    break
+  }
+  const sampler = named('sampler_name')
+  const scheduler = named('scheduler')
+  return { ...(model ? { model } : {}), ...(sampler ? { sampler } : {}), ...(scheduler ? { scheduler } : {}) }
 }
 
 /** The request's own values `fill` writes, as a workflow has them; the model's fields' values by field id. */

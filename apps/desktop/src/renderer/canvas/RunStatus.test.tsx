@@ -5,11 +5,13 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import * as act from '../actions'
 import { Inspector } from './Inspector'
 import { CardTiers } from './lod'
 import { PictureCard } from './NodeCard'
+import type { SaidCost } from './prices'
 import { statusOf } from './RecipeBar'
 import { RunStatus, vramLine } from './RunStatus'
 
@@ -44,7 +46,10 @@ const FAILED: RunState = {
   state: 'failed',
   kind: 'generate',
   message: '显存不足',
-  fixes: [{ label: '释放 ComfyUI' }, { label: '改用 768×768' }],
+  fixes: [
+    { label: '释放 ComfyUI', runs: 'left' },
+    { label: '改用 768×768', runs: 'all' },
+  ],
 }
 
 /** A store with picture `n`, whose run failed out of memory, for a page that may do what `scopes` allow. */
@@ -69,15 +74,15 @@ function storeWith(scopes: string[]) {
 
 const none = () => undefined
 /** What a card and the inspector hand to the canvas, which makes a fix with the kernel. */
-const actions = {
+const actionsOn = (store: Store) => ({
   run: none,
   cancel: none,
-  fix: (id: string, index: number) => void act.applyFix(id, index),
+  fix: (id: string, index: number, said?: SaidCost) => void act.applyFix(store, id, index, said),
   review: none,
   select: none,
   edit: none,
   askPrompt: none,
-}
+})
 
 /** What each place says of the failure: the card's state badge says 失败 above the reason, the inspector's beside it. */
 const SAID: Record<string, string> = { card: '显存不足', inspector: '失败显存不足' }
@@ -102,7 +107,7 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       pulse={null}
       dimmed={false}
       agent={false}
-      actions={actions}
+      actions={actionsOn(store)}
     />
   ),
   inspector: (store) => (
@@ -110,7 +115,7 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       store={store}
       inspected={{ kind: 'picture', id: 'n' }}
       tiers={new CardTiers()}
-      actions={actions}
+      actions={actionsOn(store)}
       picks={{}}
       setPicks={none}
       sweep={none}
@@ -131,6 +136,73 @@ it.each(Object.keys(PLACES))(
   },
 )
 
+it.each(Object.keys(PLACES))(
+  'on the %s a fix that runs the picture again says what its edit steps cost too, and its press carries that',
+  async (place) => {
+    vi.useFakeTimers()
+    const apply = vi.spyOn(api, 'applyFix').mockResolvedValue(undefined)
+    vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+    const cost = { amount: 0.04, currency: 'USD' }
+    vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [cost], shown: { 'instruct-edit': null } }])
+    const store = storeWith(['view', 'edit', 'run'])
+    const card = store.state.doc.nodes['n']!
+    const steps = [{ id: 's', on: true, kind: 'test.edit:instruct', version: 1, settings: {} }]
+    store.set({ doc: { ...store.state.doc, nodes: { n: { ...card, params: { ...(card.params as object), steps } } } } })
+    const fixes = [...FAILED.fixes!, { label: '连接并下载' }]
+    // The picture is made on this computer, for nothing.
+    const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const here = {
+      models: [{ id: 'm', name: 'M', backend: 'b', tiers: [''], capabilities: ['text-to-image'] }],
+      backends: [{ id: 'b', name: '本地', plugin: 'p', ready: true, offers }],
+      runsOn: { m: 'b' },
+    }
+    store.set({ backend: { ...store.state.backend, ...here } as never, runs: new Map([['n', { ...FAILED, fixes }]]) })
+    const page = mount(PLACES[place]!(store))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI · US$0.04', '改用 768×768 · US$0.04', '连接并下载']))
+    await page.click('改用 768×768 · US$0.04')
+    expect(apply).toHaveBeenCalledWith('n', 1, { steps: { s: { places: { 'instruct-edit': null }, cost: [cost] } } })
+  },
+)
+
+it('a fix of a partly made set says what those left cost, and one that changes the recipe what all do, keeping those made', async () => {
+  vi.useFakeTimers()
+  const apply = vi.spyOn(api, 'applyFix').mockResolvedValue(undefined)
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+  const store = storeWith(['view', 'edit', 'run'])
+  const card = store.state.doc.nodes['n']!
+  const params = card.params as { recipe: object }
+  store.set({
+    doc: { ...store.state.doc, nodes: { n: { ...card, params: { ...params, recipe: { ...params.recipe, count: 4 } } } } },
+    runs: new Map([['n', { ...FAILED, partial: { made: 2, of: 4 } }]]),
+  })
+  const page = mount(PLACES['card']!(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI · US$0.08', '改用 768×768 · US$0.16']))
+  expect(page.tagged('button').flatMap((b) => (b['data-tip']?.includes('保留') ? [b['data-tip']] : []))).toEqual([
+    '重新生成 4 张，已生成的 2 张保留',
+  ])
+  await page.click('改用 768×768 · US$0.16')
+  expect(apply).toHaveBeenCalledWith('n', 1, { price: { cost: usd(0.16) }, steps: {} })
+})
+
+it.each(Object.keys(PLACES))('the %s opens what the engine said in place behind 详情, to be copied', async (place) => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const said = 'Traceback:\n  ValueError: no'
+  const store = storeWith(['view'])
+  store.set({ runs: new Map([['n', { ...FAILED, detail: said }]]) })
+  const page = mount(PLACES[place]!(store))
+  expect(page.text()).not.toContain(said)
+  await page.click('详情')
+  expect(page.text()).toContain(said)
+  await page.click('复制')
+  expect(writeText).toHaveBeenCalledWith(said)
+  await page.click('详情')
+  expect(page.text()).not.toContain(said)
+})
+
 it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run', (place) => {
   const page = mount(PLACES[place]!(storeWith(['view'])))
   expect(page.text()).toContain(SAID[place])
@@ -142,6 +214,22 @@ it('says a failure whose reason has a colon of its own with that one colon, besi
   const page = mount(<RunStatus store={storeWith(['view'])} status={statusOf(run, 'fresh')} run={run} className="bar-status" />)
   const badge = page.tagged('span').some((s) => s.class?.split(' ').includes('ui-status'))
   expect({ badge, text: page.text() }).toEqual({ badge: true, text: '失败测试云：模拟的生成失败' })
+})
+
+it.each([
+  ['names who sent it to anyone else', '由 小红 提交', { account: 'red', name: '小红' }],
+  ['says nothing of it to who sent it', '', { account: 'me', name: '我' }],
+])('a run lost at its platform, whose job only the person who sent it can fetch, %s', (_, said, startedBy) => {
+  const lost: RunState = { node: 'n', state: 'failed', kind: 'generate', message: '连接中断', interrupted: true, request: 'r1' }
+  const store = storeWith(['view', 'run'])
+  const card = store.state.doc.nodes['n']!
+  store.set({
+    server: { name: '工作室' } as never,
+    principal: { ...store.state.principal, account: 'me' },
+    doc: { ...store.state.doc, nodes: { n: { ...card, params: { ...(card.params as object), startedBy } } } },
+  })
+  const page = mount(<RunStatus store={store} status={{ text: lost.message, bad: true }} run={lost} className="bar-status" />)
+  expect(page.text()).toBe(`连接中断${said}`)
 })
 
 it('takes the page to the cap of a machine whose cap refused the run, instead of asking the kernel to fix it', async () => {
@@ -159,7 +247,19 @@ it('takes the page to the cap of a machine whose cap refused the run, instead of
   )
   await page.click('提高上限')
   expect(fix).not.toHaveBeenCalled()
-  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'm-aaaaaaaaaa.cap' })
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'm-aaaaaaaaaa.cap', from: CANVAS })
+})
+
+it('opens the address of a fix the person makes there in their browser, instead of asking the kernel to fix it', async () => {
+  const [fix, open] = [vi.fn(), vi.fn()]
+  vi.stubGlobal('window', { ...window, open })
+  const url = 'https://colab.research.google.com/'
+  const message = '请先在浏览器中打开 Colab 并接受条款'
+  const refused: RunState = { node: 'n', state: 'failed', kind: 'generate', message, fixes: [{ label: '打开 Colab', url }] }
+  const status = { text: message, bad: true }
+  const page = mount(<RunStatus store={storeWith(['view', 'run'])} status={status} run={refused} className="bar-status" onFix={fix} />)
+  await page.click('打开 Colab')
+  expect([open.mock.calls, fix.mock.calls]).toEqual([[[url, '_blank', 'noopener']], []])
 })
 
 const NOW = 1_000_000
@@ -236,6 +336,19 @@ it('a run under way shows its progress as a bar, with the time left and its cost
     bar: ['采样', 23],
     text: '采样23%剩余约 14 秒约 ¥0.30',
   })
+})
+
+it('a run held after a restart says beside the price it knows that nobody knows the rest', () => {
+  const run: RunState = {
+    node: 'n',
+    state: 'queued',
+    kind: 'generate',
+    paused: true,
+    cost: { amount: 1.2, currency: 'USD' },
+    unpriced: true,
+  }
+  const page = mount(<RunStatus store={storeWith(['view'])} status={statusOf(run, 'fresh')} run={run} className="bar-status" />)
+  expect(page.text()).toContain('约 US$1.20价格未知')
 })
 
 it('a run waiting in the queue shows its place in words and when it starts, each as a value of its own', () => {

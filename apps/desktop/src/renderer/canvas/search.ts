@@ -8,7 +8,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelChoice } from '@picreation/plugin-api'
 import { readImage, runRecipe, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { readWords } from '@picreation/kernel/shared/text'
 
 export interface Hit {
   node: string
@@ -107,14 +107,14 @@ function parse(query: string, now: number): { words: string[]; filters: Filter[]
 /** What a run of the picture, or its own recipe, or a text, gives to match against. */
 interface Facet {
   result?: number
-  /** A text's words are its description, and it has no model, run or like, so no filter finds it. */
+  /** A text's or note's words are its prompt, and it has no model, run or like, so no filter finds it. */
   recipe: (Pick<Recipe, 'prompt' | 'negative'> & { model?: string }) | null
   seed?: number | undefined
   at?: number | undefined
   liked: boolean
 }
 
-/** A picture's own recipe is the one it runs with: a text that gives it its description gives it its words too. */
+/** A picture's own recipe is the one it runs with: its prompt joined with the words of a text that feeds it. */
 function facets(doc: ProjectDocument, id: string, p: ImageParams): Facet[] {
   const recipe = p.recipe && runRecipe(doc, id, p.recipe)
   const own: Facet = { recipe, seed: recipe?.seed ?? undefined, liked: false }
@@ -245,9 +245,9 @@ function meet(
 }
 
 /**
- * The pictures and texts of `doc` that `query` finds, best first: a word at the start of a field before one on its own before
- * one inside another, then the newest made. A query that asks nothing finds nothing. `models` give the names the model
- * filter also matches; `now` is when 今天 is.
+ * The pictures, texts and notes of `doc` that `query` finds, best first: a word at the start of a field before one on its
+ * own before one inside another, then the newest made. A query that asks nothing finds nothing. `models` give the names
+ * the model filter also matches; `now` is when 今天 is.
  */
 export function search(
   query: string,
@@ -259,7 +259,7 @@ export function search(
   const modelName = (id: string) => names.get(id) ?? id
   const found: { hit: Hit; at: number }[] = []
   for (const node of Object.values(ctx.doc.nodes)) {
-    const t = readText(node)
+    const t = readWords(node)
     const met = t && meet(t.name, { recipe: { prompt: t.text, negative: '' }, liked: false }, parsed, modelName)
     if (met) found.push({ hit: { node: node.id, ...met }, at: -1 })
     const p = readImage(node)

@@ -1,6 +1,6 @@
 /** The app's request in the diffusers server's terms, and what the server says back in the app's. */
 import { basename } from 'node:path'
-import type { Capability, GenerateRequest, JobState, PluginFix, Progress, RunError } from '@picreation/plugin-api'
+import type { Capability, GenerateRequest, JobState, Progress } from '@picreation/plugin-api'
 import { loraFamily, type Source } from './models.ts'
 import type { ServerEvent } from './server.ts'
 import { videoShape } from './video.ts'
@@ -27,7 +27,7 @@ const DRAWINGS = new Set<Capability | undefined>([undefined, 'text-to-image', 'i
  */
 export function serverCall(r: GenerateRequest, sources: Map<string, Source>, output: string): ServerCall {
   const model = sources.get(r.model)
-  if (!model) throw new Error('未找到该模型的文件')
+  if (!model) throw new Error('未找到该模型的文件，请更换模型，或在「模型库」中重新导入')
   if (r.task === 'remove-background') return { method: 'remove_background', params: { model, input: input(r), output } }
   if (r.task === 'segment') return { method: 'segment', params: { model, input: input(r), points: points(r.params?.['points']), output } }
   if (r.task === 'instruct-edit')
@@ -144,7 +144,7 @@ const SAMPLING = 0.95
 export function progressOf(event: ServerEvent): Progress {
   const { phase, step, steps, preview } = event
   const fraction = typeof step === 'number' && typeof steps === 'number' && steps > 0 ? (SAMPLING * step) / steps : undefined
-  const name = phase === 'load' ? '加载模型' : phase === 'decode' ? '解码' : phase === 'encode' ? '编码视频' : '采样'
+  const name = phase === 'load' ? '加载模型' : phase === 'decode' ? '解码' : phase === 'encode' ? '编码视频' : '生成中'
   return { phase: name, ...(fraction !== undefined ? { fraction } : {}), ...(preview === true ? { preview: true } : {}) }
 }
 
@@ -154,42 +154,3 @@ type VramMode = (typeof VRAM_MODES)[number]
 
 /** The `vram` setting as the user set it; `auto` until they do. */
 export const vramMode = (value: unknown): VramMode => VRAM_MODES.find((mode) => mode === value) ?? 'auto'
-
-/**
- * For each placement the server reports with running out of memory, the `vram` mode that rules it out: `low` keeps
- * the whole pipeline off the GPU, `lowest` every whole model. A run already layer by layer has no mode left that helps.
- */
-const RULE_OUT: Record<string, PluginFix> = {
-  gpu: { label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' },
-  model: { label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' },
-}
-
-/**
- * A server error, with its `data`, as the run fails with it: in words for the user, with its code, and when the GPU ran
- * out of memory with the `vram` mode that rules out how the server had `placed` the model as its fix. A mode that would
- * place it the same way would load it again only to run out of memory again. A video the server refused as too large
- * for the GPU however placed fails as out of memory too, without a mode to try, so that the app offers its own fixes:
- * a smaller size, a shorter video.
- */
-export function runError(code: string, message: string, data: Record<string, unknown>): RunError {
-  if (code === 'too_large') {
-    // To the nearest GB, halves up, as the server's placement.gb says them in its own message.
-    const gb = (bytes: unknown) => Math.floor(Number(bytes) / 2 ** 30 + 0.5)
-    const run = `${Number(data['width'])}×${Number(data['height'])}、${Number(data['frames'])} 帧`
-    const words = `这个模型在 ${run}时需要约 ${gb(data['needed'])} GB 显存，这块显卡只有 ${gb(data['total'])} GB`
-    return Object.assign(new Error(words), { code: 'out_of_memory', fixes: [] })
-  }
-  const placed = data['placed']
-  const fix = code === 'out_of_memory' && typeof placed === 'string' && Object.hasOwn(RULE_OUT, placed) ? RULE_OUT[placed] : undefined
-  return Object.assign(new Error(explain(code, message)), { code, fixes: fix ? [fix] : [] })
-}
-
-/** A server error in words for the user; the server's message stays for the details. */
-function explain(code: string, message: string): string {
-  if (code === 'out_of_memory') return `显存不足（${message}）`
-  if (code === 'model') return `无法加载模型：${message}`
-  if (code === 'lora') return `无法加载 LoRA：${message}`
-  if (code === 'encode') return `无法编码视频：${message}`
-  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：检查 NVIDIA 驱动，或在「引擎与平台」中修复「Diffusers 运行环境」'
-  return message
-}

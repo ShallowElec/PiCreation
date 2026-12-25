@@ -1,16 +1,19 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo, MachineState, MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { PlaceScrollContext, type PlaceScroll } from '../../places/stepIn'
 import { Store } from '../../store'
 import { Engines } from './Engine'
 import { machineLook, NextTry, Problem } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
-// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns unless
+// told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -51,8 +54,11 @@ const MACHINE: MachineInfo = {
   disk: { free: 318e9, size: 500e9 },
 }
 
-/** The 引擎与平台 place with remote machines turned on as `remoteMachines` says, and a backend of `MACHINE`'s. */
-function place(remoteMachines = true) {
+/**
+ * The 引擎与平台 place with remote machines turned on as `remoteMachines` says, and a backend of `MACHINE`'s; `scroll` is
+ * the place's scroll, as places/Stage.tsx gives it.
+ */
+function place(remoteMachines = true, scroll?: PlaceScroll, scopes = ['view', 'edit', 'run', 'own', 'admin']) {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -68,10 +74,20 @@ function place(remoteMachines = true) {
     envs: [],
     gpu: { devices: [] },
     preferences: { remoteMachines },
-    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+    principal: { scopes },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  return { store, shown: mount(<Engines store={store} />) }
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: false,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    held: [],
+    busy: false,
+  })
+  const engines = <Engines store={store} />
+  return { store, shown: mount(scroll ? <PlaceScrollContext value={scroll}>{engines}</PlaceScrollContext> : engines) }
 }
 
 it('asks for the machines once and shows each with its engines, and a machine’s backends not as this machine’s engines', async () => {
@@ -92,6 +108,114 @@ it('shows no machine while remote machines are off', async () => {
   await shown.settle()
   expect(list).not.toHaveBeenCalled()
   expect(shown.said()).not.toContain('添加机器')
+})
+
+it('adds personal Google Colab only for the local owner and asks the CLI before saving it', async () => {
+  const configured = vi.spyOn(api, 'colabConfigure').mockResolvedValue({
+    available: true,
+    added: true,
+    name: '我的 Colab',
+    cli: 'unknown',
+    pending: [],
+    held: [],
+    busy: false,
+  })
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain('Google Colab')
+  expect(shown.text()).toContain('colab sessions')
+  await shown.type('Colab 名称', '我的 Colab')
+  await shown.click('添加 Colab')
+  expect(configured).toHaveBeenCalledWith('我的 Colab')
+
+  const member = place(true, undefined, ['view', 'edit', 'run', 'admin'])
+  await member.shown.settle()
+  expect(member.shown.text()).not.toContain('Google Colab')
+})
+
+it('keeps removal unavailable until each pending Colab GPU is released', async () => {
+  const release = vi.spyOn(api, 'colabRelease').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    held: [],
+    busy: false,
+  })
+  const { shown } = place()
+  const status = vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [{ id: 'job-1' }],
+    held: [],
+    busy: false,
+  })
+  await shown.settle()
+  expect(status).toHaveBeenCalled()
+  expect(shown.text()).toContain('GPU 未释放')
+  expect(shown.said()).not.toContain('已终止')
+  await shown.click('释放')
+  expect(release).toHaveBeenCalledWith('job-1')
+})
+
+it.each<[string, string, Partial<ColabStatus>]>([
+  [
+    'the CLI cannot be used',
+    '无法检查 Google Colab CLI',
+    { cli: 'missing', message: '无法检查 Google Colab CLI', detail: 'spawn colab EACCES' },
+  ],
+  [
+    'its tasks cannot be read',
+    '无法读取任务记录',
+    { unread: { message: '无法读取任务记录', detail: 'spawn colab EACCES' }, blocked: true },
+  ],
+])('says why %s, with what the system said behind 详情', async (_, why, more) => {
+  const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, ...more })
+  await shown.settle()
+  expect(shown.text()).toContain(why)
+  expect(shown.text()).not.toContain('EACCES')
+  await shown.click('详情')
+  expect(shown.text()).toContain('spawn colab EACCES')
+})
+
+it('leaves a Colab GPU nobody can tell of for the person to end there, and takes their word for it', async () => {
+  const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
+  const error = '无法确认是否已释放，请在 Colab 的「管理会话」中查看'
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, pending: [{ id: 'job-1', error }] })
+  const ended = vi.spyOn(api, 'colabEnded').mockResolvedValue(colab)
+  await shown.settle()
+  expect(shown.text()).toContain(error)
+  expect(shown.links()).toContainEqual({ name: '打开 Colab', href: 'https://colab.research.google.com/' })
+
+  await shown.click('已终止')
+
+  expect(ended).toHaveBeenCalledExactlyOnceWith('job-1')
+  expect(shown.text()).not.toContain(error)
+})
+
+it.each([
+  ['is being given back', { releasing: true as const }, '释放中'],
+  ['may still come', { releasing: true as const, confirming: true as const }, '正在确认释放'],
+])('says on the Colab card that a GPU %s, not that it generates', async (_, gpu, label) => {
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    held: [{ id: 'job-1', ...gpu }],
+    busy: true,
+  })
+  await shown.settle()
+  expect(shown.text()).toContain(label)
+  expect(shown.text()).not.toContain('生成中')
 })
 
 it('warns on each card when the keys are not in the system keychain', async () => {
@@ -277,7 +401,44 @@ it.each<[string, number, string | undefined]>([
   ['one its lines cut has the whole of it as its tip', 120, '连不上 192.0.2.1:2222：检查地址和端口'],
 ])('an error on a machine card: %s', async (_, scrollHeight, tip) => {
   const text = '连不上 192.0.2.1:2222：检查地址和端口'
-  const shown = mount(<Problem text={text} />)
+  const shown = mount(<Problem why={text} />)
   await shown.fire('pointerover', 'machine-problem', {}, { scrollHeight, clientHeight: 20 })
   expect(shown.tagged('p')[0]?.['data-tip']).toBe(tip)
+})
+
+it('adding a machine opens at its top, and cancelling it comes back to 远程机器, where adding one began, not to where the place was', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  // The place scrolled down to the tile that adds one, and where it is moved to.
+  const moved: number[] = []
+  const { shown } = place(true, { top: () => 640, to: (top) => void moved.push(top) })
+  await shown.settle()
+  await shown.click('添加机器ssh')
+  await shown.click('取消')
+  expect([moved, shown.scrolled().map((s) => [s.attrs.class, s.times])]).toEqual([[0], [['engines-machines', 1]]])
+})
+
+it.each([
+  ['restarts it from the machine’s card', { unanswered: true as const }, true],
+  ['offers nothing on a machine that says none has', {}, false],
+])('an engine that has not stopped: %s', async (_, mark, offered) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [{ ...MACHINE, ...mark }] })
+  const restarted = vi.spyOn(api, 'machineRestartEngine').mockClear().mockResolvedValue(undefined)
+  const { shown } = place()
+  await shown.settle()
+  expect([shown.text().includes('引擎还没有停止'), shown.said().includes('重新启动引擎')]).toEqual([offered, offered])
+  if (offered) await shown.click('重新启动引擎')
+  expect(restarted.mock.calls).toEqual(offered ? [[MACHINE.id]] : [])
+})
+
+it('a member reads on the server’s card that its engine has not stopped, with no button for it', async () => {
+  const { store, shown } = place()
+  store.set({
+    server: { name: '书房', role: 'member' },
+    serverState: {
+      online: true,
+      view: { gpus: [], busy: true, unanswered: 'gpu', queued: 1, positions: [], disk: { free: 0, size: 0 }, waiting: 0 },
+    } as never,
+  })
+  await shown.settle()
+  expect([shown.text().includes('引擎还没有停止'), shown.said().includes('重新启动引擎')]).toEqual([true, false])
 })

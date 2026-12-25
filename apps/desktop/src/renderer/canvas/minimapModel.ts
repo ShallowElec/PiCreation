@@ -140,7 +140,21 @@ function hash(text: string): number {
 
 const rectKey = (r: Rect) => `${r.x},${r.y},${r.w},${r.h}`
 
-export function mapModel({ pictures, frames, viewport }: { pictures: MapPicture[]; frames: MapFrame[]; viewport: Viewport }): MapModel {
+/**
+ * The map of `pictures` and `frames` for a window `viewport`, which also takes in the world rect `sight`, the window's
+ * part of the world or more (`sightFor`), when it is given.
+ */
+export function mapModel({
+  pictures,
+  frames,
+  viewport,
+  sight,
+}: {
+  pictures: MapPicture[]
+  frames: MapFrame[]
+  viewport: Viewport
+  sight?: Rect
+}): MapModel {
   const { w: vw, h: vh } = viewport
   const rects = [...pictures.map((p) => p.rect), ...frames.map((f) => f.box)]
   const centres = rects.map(centre)
@@ -164,7 +178,8 @@ export function mapModel({ pictures, frames, viewport }: { pictures: MapPicture[
     const near = { x: core.x - vw, y: core.y - vh, w: core.w + 2 * vw, h: core.h + 2 * vh }
     content = boundsOf([core, ...rects.filter((r) => intersects(r, near))]) ?? core
   }
-  const grown = atLeast({ ...centre(content), w: 0, h: 0 }, extent(content.w, vw), extent(content.h, vh))
+  const around = atLeast({ ...centre(content), w: 0, h: 0 }, extent(content.w, vw), extent(content.h, vh))
+  const grown = sight ? boundsOf([around, sight])! : around
   // The map has the window's shape, so a fit of the bounds fills it.
   const aspect = vw / vh
   const bounds = atLeast(grown, grown.h * aspect, grown.w / aspect)
@@ -188,6 +203,7 @@ export function mapModel({ pictures, frames, viewport }: { pictures: MapPicture[
   const version = hash(
     [
       `${vw}x${vh}`,
+      rectKey(bounds),
       ...pictures.map((p) => `p${p.id}:${rectKey(p.rect)}:${p.state}:${p.liked ? 1 : 0}`),
       ...frames.map((f) => `f${f.id}:${rectKey(f.box)}:${f.name}`),
     ].join('|'),
@@ -225,6 +241,26 @@ export const fromMap = (model: MapModel, size: Viewport, p: Point): Point => {
   return { x: model.bounds.x + p.x / k, y: model.bounds.y + p.y / k }
 }
 
+/** The window's part of the world for a `camera` over a window `viewport`. */
+export function sightOf(camera: Camera, viewport: Viewport): Rect {
+  return { ...toWorld(camera, { x: 0, y: 0 }), w: viewport.w / camera.z, h: viewport.h / camera.z }
+}
+
+const holds = (outer: Rect, r: Rect): boolean =>
+  r.x >= outer.x && r.y >= outer.y && r.x + r.w <= outer.x + outer.w && r.y + r.h <= outer.y + outer.h
+
+/**
+ * What the map takes in besides the work (`mapModel`'s `sight`) while the window sees `seen`, so the map always shows
+ * where the window is: nothing while the map of the work alone, `own`, holds the window; what it took in before, `was`,
+ * while the map grown by that, `grown`, still holds it, so a pan does not rebuild the map at each step; else the window
+ * with half of itself around it, for the pan to go on into.
+ */
+export function sightFor(seen: Rect, own: Rect, was: Rect | null, grown: Rect): Rect | null {
+  if (holds(own, seen)) return null
+  if (was && holds(grown, seen)) return was
+  return { x: seen.x - seen.w / 2, y: seen.y - seen.h / 2, w: seen.w * 2, h: seen.h * 2 }
+}
+
 /** The window's part of the world, as a rect on a map of `size`; it can lie partly or wholly off the map. */
 export function viewOnMap(model: MapModel, size: Viewport, camera: Camera, viewport: Viewport): Rect {
   const k = scaleOf(model, size)
@@ -252,9 +288,9 @@ export function outlierAt(model: MapModel, size: Viewport, p: Point): Outlier | 
 
 /**
  * A window smaller than this either way, in px, leaves the cards too little room for the map to take a corner of it: the
- * smallest window, 1024×640, is; a laptop's maximized one, 1366×700 or so, is not.
+ * smallest window, 1024×640, is, and so is a 1280×800 laptop's, beside the inspector; a 1366×700 one is not.
  */
-const SMALL_WINDOW = { w: 1100, h: 680 }
+const SMALL_WINDOW = { w: 1300, h: 680 }
 
 /**
  * Whether the map is open. `auto` opens it only once the content no longer fits the window at half size: with a few

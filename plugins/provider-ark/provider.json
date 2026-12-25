@@ -9,6 +9,7 @@
     {
       "id": "doubao-seedream-5-0-flash-260915",
       "name": "Seedream 5.0 Flash",
+      "imageInputs": { "mode": "references", "maxImages": 10, "strength": false },
       "seconds": 15,
       "limits": {
         "sizes": [
@@ -31,6 +32,7 @@
     {
       "id": "doubao-seedream-5-5-261028",
       "name": "Seedream 5.5",
+      "imageInputs": { "mode": "references", "maxImages": 10, "strength": false },
       "seconds": 25,
       "limits": {
         "sizes": [

@@ -7,7 +7,7 @@
  * a member asked for naming them; a member's lists their own requests, waiting for the owner's approval or declined,
  * then the server's downloads, their own with how far, how long and from where, which they may cancel.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useReducer, useState, type ReactNode } from 'react'
 import type { ServerInfo } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { ServerDownload } from '@picreation/kernel/shared/calls/worker'
@@ -15,14 +15,14 @@ import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/ker
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { Again, Close, Film, First, Globe, IconButton, Models as ModelIcon, Play } from '../../icons'
-import { placeAt } from '../../places/places'
+import { jump, placeAt } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
 import { MachineChip, useMachines } from './Machines'
 import { KINDS, OFFERED } from './Models'
-import { bytes, Foot, timeLeft } from './primitives'
+import { amount, bytes, Foot, timeLeft } from './primitives'
 
 /** Each state's tone, and the words of its pill; one under way has none, its bar and figures say it. */
 const STATES: Record<DownloadStage, { tone: Tone; label?: string }> = {
@@ -55,18 +55,6 @@ const moving = (g: DownloadGroup) => g.state === 'running' || g.state === 'verif
 const connecting = (g: DownloadGroup) => g.state === 'running' && !g.source && !g.bytesPerSecond
 const kindName = (kind: ModelKind | undefined) => (kind ? KINDS[kind] : undefined)
 
-/**
- * Bytes so far out of the whole, the whole as every other place gives a size (`bytes`), so one file has one size
- * everywhere: 15.1 / 22.4 GB in one unit, as one figure, or 30 MB / 1.8 GB while the part done is in a smaller unit,
- * so the first tens of megabytes of a few gigabytes count up rather than stay at 0.0.
- */
-function amount(done: number, size: number | undefined): string {
-  if (size === undefined) return bytes(done)
-  const [doneText, whole] = [bytes(done), bytes(size)]
-  const unit = (text: string) => text.slice(text.lastIndexOf(' '))
-  return unit(doneText) === unit(whole) ? `${doneText.slice(0, doneText.lastIndexOf(' '))} / ${whole}` : `${doneText} / ${whole}`
-}
-
 /** A download's picture: its kind's icon, as a download has no picture of its own, and colours alone read as one failed to load. */
 const Thumb = ({ kind }: { kind?: ModelKind | undefined }) => (
   <span className="download-thumb" aria-hidden="true">
@@ -93,10 +81,12 @@ const partTone = (part: DownloadPart): Tone =>
  * machine it goes to, as far as the page has heard of it; `asker` the member of the server it is for, on its owner's page.
  */
 export function DownloadRow({ g, machine, asker }: { g: DownloadGroup; machine?: MachineInfo | undefined; asker?: string | undefined }) {
-  const [cancelling, setCancelling] = useState(false)
-  const { tone, label } = connecting(g) ? { tone: 'info' as const, label: '连接中' } : STATES[g.state]
-  const kind = kindName(g.kind)
+  const [, shown] = useReducer((n: number) => n + 1, 0)
   const ended = g.state === 'done' || g.state === 'cancelled'
+  // Cancelled at once, though the kernel cancels it only once its notice goes without 撤销.
+  const cancelled = !ended && act.downloads.cancelled(g.id)
+  const { tone, label } = cancelled ? STATES.cancelled : connecting(g) ? { tone: 'info' as const, label: '连接中' } : STATES[g.state]
+  const kind = kindName(g.kind)
   // One to come keeps the places of its figures from the start, 「—」 until known, so the row does not jump as they come.
   const coming = moving(g) || g.state === 'queued'
   const actions: ReactNode[] = []
@@ -105,8 +95,9 @@ export function DownloadRow({ g, machine, asker }: { g: DownloadGroup; machine?:
       {glyph}
     </IconButton>
   )
-  if (g.state === 'running' || g.state === 'queued') actions.push(button('暂停', <Play playing />, () => act.downloads.pause(g.id)))
-  if (g.state === 'paused') actions.push(button('继续', <Play playing={false} />, () => act.downloads.resume(g.id)))
+  if (!g.upload && (g.state === 'running' || g.state === 'queued'))
+    actions.push(button('暂停', <Play playing />, () => act.downloads.pause(g.id)))
+  if (!g.upload && g.state === 'paused') actions.push(button('继续', <Play playing={false} />, () => act.downloads.resume(g.id)))
   if (g.state === 'queued' && (g.position ?? 1) > 1) actions.push(button('优先下载', <First />, () => act.downloads.first(g.id)))
   if (g.state === 'failed')
     actions.push(
@@ -116,19 +107,10 @@ export function DownloadRow({ g, machine, asker }: { g: DownloadGroup; machine?:
       </button>,
     )
   if (g.state === 'done' && g.path) actions.push(<Reveal key="reveal" path={g.path} />)
-  if (!ended) actions.push(button('取消', <Close size={16} />, () => setCancelling(true)))
-  // Asked in place of the row's actions, as two buttons that each say what they do: a lone 确认取消 read as undoing the cancel.
-  const confirm = cancelling && !ended && (
-    <>
-      <button className="pill danger" onClick={() => void act.downloads.cancel(g.id).then(() => setCancelling(false))}>
-        取消下载
-      </button>
-      <button className="pill" onClick={() => setCancelling(false)}>
-        {/* One that is not coming in now is kept as it is, not set going. */}
-        {coming ? '继续下载' : '保留'}
-      </button>
-    </>
-  )
+  if (!ended)
+    actions.push(
+      button('取消', <Close size={16} />, () => (g.upload ? act.downloads.cancelUpload(g.id) : act.downloads.cancel(g.id, shown))),
+    )
   return (
     <li>
       <Card className={`download ${g.state}`}>
@@ -188,7 +170,7 @@ export function DownloadRow({ g, machine, asker }: { g: DownloadGroup; machine?:
             </Stat>
           )}
         </div>
-        <div className="download-actions">{confirm || actions}</div>
+        <div className="download-actions">{!cancelled && actions}</div>
       </Card>
     </li>
   )
@@ -317,12 +299,14 @@ function Finished({ done, machines, askers }: { done: DownloadGroup[]; machines:
  * rows do, how long it has left and where from, or that the owner cancelled it, and may be cancelled.
  */
 function ServerDownloadRow({ d, account }: { d: ServerDownload; account: string | undefined }) {
-  const [cancelling, setCancelling] = useState(false)
+  const [, shown] = useReducer((n: number) => n + 1, 0)
   // Only the page's person's own, as the project's kernel may be shared with others whose the worker tells it too.
   const mine = d.mine?.account === account ? d.mine : undefined
   const byOwner = d.state === 'cancelled' && mine?.cancelledByOwner === true
-  const { tone, label } = byOwner ? { tone: 'neutral' as const, label: '已被所有者取消' } : STATES[d.state]
   const ended = d.state === 'done' || d.state === 'cancelled'
+  // A member may not pause the server's downloads: theirs goes on until its notice goes without 撤销.
+  const cancelled = !ended && act.downloads.cancelled(d.id)
+  const { tone, label } = byOwner ? { tone: 'neutral' as const, label: '已被所有者取消' } : STATES[cancelled ? 'cancelled' : d.state]
   const under = d.state === 'running' || d.state === 'verifying'
   return (
     <li>
@@ -370,22 +354,11 @@ function ServerDownloadRow({ d, account }: { d: ServerDownload; account: string 
             </Stat>
           )}
         </div>
-        {mine && !ended && (
+        {mine && !ended && !cancelled && (
           <div className="download-actions">
-            {cancelling ? (
-              <>
-                <button className="pill danger" onClick={() => void act.downloads.cancel(d.id).then(() => setCancelling(false))}>
-                  取消下载
-                </button>
-                <button className="pill" onClick={() => setCancelling(false)}>
-                  继续下载
-                </button>
-              </>
-            ) : (
-              <IconButton label="取消" onClick={() => setCancelling(true)}>
-                <Close size={16} />
-              </IconButton>
-            )}
+            <IconButton label="取消" onClick={() => act.downloads.cancel(d.id, shown)}>
+              <Close size={16} />
+            </IconButton>
           </div>
         )}
       </Card>
@@ -427,12 +400,12 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
                   // A workflow's request is the workflow's, whoever else dropped it too: withdrawn, it would wait with no
                   // request for the owner to approve.
                   !r.workflow && (
-                    <button className="pill" onClick={() => void act.downloads.cancel(r.id)}>
+                    <button className="pill" onClick={() => void act.downloads.withdraw(r.id)}>
                       撤回请求
                     </button>
                   )
                 ) : (
-                  <IconButton label="清除" onClick={() => void act.downloads.cancel(r.id)}>
+                  <IconButton label="清除" onClick={() => void act.downloads.withdraw(r.id)}>
                     <Close size={16} />
                   </IconButton>
                 )}
@@ -510,7 +483,7 @@ export function DownloadList({ store }: { store: Store }) {
         )}
         {listed.length === 0 ? (
           <Empty title="没有下载任务" text="模型与引擎的下载在这里排队，重启后自动继续。">
-            <button className="pill" onClick={() => store.set({ place: OFFERED })}>
+            <button className="pill" onClick={() => jump(store, OFFERED)}>
               浏览推荐模型
             </button>
           </Empty>
@@ -522,7 +495,7 @@ export function DownloadList({ store }: { store: Store }) {
         )}
       </section>
       <Foot text="下载请求附带的登录凭据仅保存在本机，不写入日志，也不在界面中显示。">
-        <button className="link" onClick={() => store.set({ place: placeAt('network') })}>
+        <button className="link" onClick={() => jump(store, placeAt('network'))}>
           网络设置
         </button>
         {ended && (

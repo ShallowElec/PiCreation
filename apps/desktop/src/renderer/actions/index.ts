@@ -3,57 +3,103 @@
  * building commands themselves, so every way to do a thing (button, shortcut, drag) does it the same way.
  */
 export {
+  allSaved,
   bringIntoSight,
   chooseVariant,
   connect,
   createNode,
   disconnect,
   failed,
-  latestPrompt,
+  joinText,
+  keepLiked,
+  keepLikedBlocker,
   like,
   likeResult,
+  logPage,
   move,
   paste,
-  reason,
+  putStep,
   redo,
+  removable,
   remove,
+  removeCards,
+  removeResult,
   rename,
   reorder,
   rewire,
   runPluginCommand,
   savePreferences,
   saveSettings,
+  setAiMark,
   setCurrent,
   setRecipe,
   setRecipes,
   setSteps,
+  takeBack,
+  tell,
   tidy,
   undo,
   undoTurn,
+  written,
 } from './commands'
+export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
-  allRects,
   applyFix,
+  askedForLess,
   cancelRuns,
+  continueRuns,
   createPicture,
+  comparisonOf,
   createSweep,
+  gridOf,
   createVariant,
+  draftOf,
+  draftPicture,
+  draftPrompt,
+  draftTextMode,
   fallbackModel,
+  followSettings,
+  goneInputs,
+  hearDrafts,
+  hiddenWords,
   modelRecipe,
+  makePicture,
+  once,
+  unansweredSet,
+  newCast,
   newRecipe,
+  newSettings,
   NODE_SIZE,
+  ownModel,
+  patchDraft,
   pictureEdit,
+  picturesAt,
+  restartEngine,
+  retryPicture,
+  retrySteps,
   run,
+  runAnew,
+  runDraft,
   runSteps,
+  runsWith,
   runWithModels,
+  startedAgain,
+  stopRun,
   swapModel,
+  takeSettingOff,
+  watchChanges,
+  watchConnection,
+  watchPress,
   type Draft,
   type ModelPick,
+  type Press,
   type RecipeEdit,
+  type RunsWith,
 } from './image'
-export { importPictures, placeIncoming } from './incoming'
+export { giveUp, importPictures, inMemory, placeIncoming, replacePicture, seenFromKernel, type Arriving } from './incoming'
 export {
+  bringProjects,
   copyImage,
   copyRecipes,
   download,
@@ -65,8 +111,17 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { createText, latestText, setText, textFor } from './text'
+export { allRects, cardKey, named, withAdded, type Added } from './added'
+export { createNote, createText, dropAdded, setText, textFor, writeAdded } from './text'
 export { saveView } from './views'
-export { catalogOffer, installFromCatalog, repairPlugin, updateFromCatalog, type CatalogOffer } from './plugins'
-export { importedReport, projects } from './projects'
+export {
+  catalogOffer,
+  enablePlugin,
+  installFromCatalog,
+  needsPluginRiskNotice,
+  repairPlugin,
+  updateFromCatalog,
+  type CatalogOffer,
+} from './plugins'
+export { beforeOpening, importedReport, projects } from './projects'
 export { sites } from './sites'

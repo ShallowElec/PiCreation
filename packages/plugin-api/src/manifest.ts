@@ -10,9 +10,22 @@ import { explainIssues } from './issues'
  * 0.7.0 is a minor because it refuses what 0.6.0 took: a model tier id mapped to no quality level, a tool folder at
  * the root, and a recipe field of a type other than text, number, boolean and choice. 0.7.1 adds a model's own
  * fields and former ids, an imported recipe's model and plugin values, the request an export carries, and an engine's
- * page and editor.
+ * page and editor. 0.7.2 adds a credential field's steps, a credential listener that the app waits for, the settings
+ * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
+ * unread, an exporter's recipe as text other tools read, what a model a library offers can do and whether its download
+ * is paused, a model that runs on the processor alone, a program that gives way to others, the task `erase` with a
+ * redraw's mode for it, the task `depth`, the failure of a run too little GPU memory was free for, models of several
+ * files offered as one download, a model file's header, the grid of a model's sizes, why a model cannot run on the
+ * machine, an engine that wants its pictures upright and opaque, the task `camera-angle`, which way a program failed to
+ * start, the most memory a card may have whose driver does not say, what a result did not follow of its request
+ * (`Made.note`), and for what a request to a platform costs: the platform's page of jobs, a note before the request
+ * leaves and once it is over, how its job stands, and a run that is no longer watched though not cancelled. 0.7.3 adds
+ * whether an importer keeps what it reads, a failure's code for a job whose result came too late, an edit step's icon,
+ * group, order, button word and whether it is retired, how a model that takes no mask is shown a selection, a redraw of
+ * a picture made wider, that a number is the strength of a redraw through a mask, the words a step needs where its
+ * model takes none, and the most reference pictures a model takes.
  */
-export const API_VERSION = '0.7.1'
+export const API_VERSION = '0.7.3'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -80,7 +93,7 @@ export function readManifest(json: unknown): ManifestResult {
   if (!parsed.success) return { ok: false, reason: explainIssues(parsed.error) }
   const range = parsed.data.engines['@picreation/plugin-api']
   if (!satisfiesCaret(range, API_VERSION)) {
-    return { ok: false, reason: `needs plugin-api ${range}, this app has ${API_VERSION}` }
+    return { ok: false, reason: `需要插件接口 ${range}，当前应用是 ${API_VERSION}` }
   }
   return { ok: true, manifest: parsed.data }
 }

@@ -245,10 +245,10 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
     async resolve(id, model) {
       const entry = find(id)
       await ready(entry)
-      if (!(await loggedIn(entry))) throw new Error(`${entry.name} is not logged in`)
+      if (!(await loggedIn(entry))) throw new Error(`「${entry.name}」未登录：在「设置 › Agent」登录`)
       const wanted = model ?? latestModel(await models.getAvailable(entry.piProvider), entry.defaultModel)
       const found = models.getModel(entry.piProvider, wanted)
-      if (!found) throw new Error(`${entry.name} has no model ${wanted}`)
+      if (!found) throw new Error(`「${entry.name}」没有模型 ${wanted}：换一个模型`)
       return found
     },
     async billing(id) {

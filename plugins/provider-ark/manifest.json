@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.ark",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "Apache-2.0",
   "name": "火山方舟",
   "description": "用火山方舟的 Seedream 生成和编辑图片，用 Seedance 生成视频。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-ark",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.2" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "ark", "name": "火山方舟" }],
@@ -16,7 +16,12 @@
         "type": "secret",
         "title": "API 密钥",
         "description": "在火山方舟控制台的 API Key 管理页面创建，并开通要使用的模型。",
-        "getKeyUrl": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
+        "getKeyUrl": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
+        "steps": [
+          { "text": "注册火山引擎账号并完成实名认证", "url": "https://www.volcengine.com/" },
+          { "text": "在 API Key 管理页面创建密钥", "url": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey" },
+          { "text": "在开通管理页面开通 Seedream 模型", "url": "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement" }
+        ]
       }
     }
   }

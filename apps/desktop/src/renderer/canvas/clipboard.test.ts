@@ -3,7 +3,8 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { assetsOf, copy, namedHere, placed, transfer, type Copied } from './clipboard'
+import { linOf, storyOf } from '../storyboard/fakeStory'
+import { assetsOf, copy, namedHere, placed, settledIn, transfer, type Copied } from './clipboard'
 import { incoming } from './incoming'
 import { intersects } from './geometry'
 
@@ -14,6 +15,20 @@ const copied = (params: Record<string, unknown>): Copied => ({
   edges: [],
 })
 
+it('copies a card with its edit steps and without what a tool on it was set to and did not run', () => {
+  const step = { id: 's', on: true, kind: 'acme.steps:tone', version: 1, settings: {} }
+  const params = {
+    name: '图',
+    recipe: null,
+    results: [],
+    current: 0,
+    size: 256,
+    steps: [step, { ...step, id: 'd', on: false, draft: 'owner' }],
+  }
+  const doc: ProjectDocument = { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  expect(copy(doc, ['a'], () => ({ settings: {} }))?.nodes[0]?.params['steps']).toEqual([step])
+})
+
 describe('the files a copied picture brings along', () => {
   it.each([
     ['a video result and its poster', { results: [{ asset: file('1', 'mp4'), poster: file('2') }] }, [file('1', 'mp4'), file('2')]],
@@ -21,6 +36,20 @@ describe('the files a copied picture brings along', () => {
       "every variant a step's run made, not only the one shown",
       { outputs: { s: { asset: file('3'), variants: [{ asset: file('3') }, { asset: file('4') }, { asset: file('5') }] } } },
       [file('3'), file('4'), file('5')],
+    ],
+    [
+      'the masks a step and its older results were made with, which choosing one brings back',
+      {
+        steps: [{ settings: { mask: file('b'), strength: 1 } }],
+        outputs: {
+          s: {
+            asset: file('3'),
+            made: { step: { settings: { mask: file('b') } } },
+            variants: [{ asset: file('3') }, { asset: file('4'), made: { step: { settings: { mask: file('e') } } } }],
+          },
+        },
+      },
+      [file('b'), file('3'), file('4'), file('e')],
     ],
     [
       "a video step's output and variants with their posters",
@@ -89,7 +118,7 @@ const copiedRecipe = (ids: string[]) =>
 it.each([
   ['without the text keeps the text’s description in its own recipe', ['p'], '雾中灯塔'],
   ['with the text keeps its own description under the text', ['p', 't'], '旧的描述'],
-])('a picture a text describes copied %s', (_, ids, prompt) => {
+])('a picture a text describes on an old line copied %s', (_, ids, prompt) => {
   expect(copiedRecipe(ids)?.prompt).toBe(prompt)
 })
 
@@ -100,6 +129,59 @@ it.each([
   expect(copiedRecipe(ids)?.plugins).toEqual(PLUGINS)
 })
 
+describe('a copied card that follows a shot of a film', () => {
+  const doc = described()
+  const p = doc.nodes['p']!
+  const film = {
+    nodes: {
+      p: {
+        ...p,
+        params: { ...p.params, shotId: 's1', shotSince: 5, lastWords: true, recipe: { ...copiedRecipe(['p', 't']), prompt: '' } },
+      },
+      ...storyOf('s1', '船靠岸'),
+    },
+    edges: {},
+  } as unknown as ProjectDocument
+  const copied = copy(film, ['p'], () => undefined)!
+
+  it.each<[string, ProjectDocument, { shotId?: string; prompt: string }]>([
+    ['goes on following it where the shot is', film, { shotId: 's1', prompt: '' }],
+    ['is of no shot elsewhere, with what the shot said as its own prompt', described(), { prompt: '船靠岸' }],
+  ])('%s', (_, into, { prompt, ...shot }) => {
+    const [{ params, ...node }] = settledIn(copied.nodes, into) as [Copied['nodes'][number]]
+    const { shotId, recipe } = params as unknown as ImageParams
+    // When it came to its shot, and whose words its prompt is, are told of the card itself, not of a copy.
+    expect(Object.keys(params)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(shotSince|lastWords)$/)]))
+    expect({ words: 'words' in node, shotId, prompt: recipe?.prompt }).toEqual({ words: false, shotId: undefined, ...shot, prompt })
+  })
+
+  it('without a recipe is of no shot elsewhere, and is as it was', () => {
+    const plain = { ...film, nodes: { ...film.nodes, p: { ...p, params: { ...p.params, shotId: 's1', recipe: null } } } }
+    const [node] = settledIn(copy(plain, ['p'], () => undefined)!.nodes, described())
+    expect(node!.params).toMatchObject({ recipe: null })
+    expect(node!.params).not.toHaveProperty('shotId')
+  })
+
+  const own = { ...p, params: { ...p.params, shotId: 's1', recipe: { ...copiedRecipe(['p', 't']), prompt: '雨中的码头' } } }
+  const cast = { nodes: { p: own, ...storyOf('s1', '船靠岸'), ...linOf(file('8'), 's1') }, edges: {} } as unknown as ProjectDocument
+  it.each<[string, ProjectDocument, object]>([
+    [
+      'them as its own where the project has them',
+      { nodes: linOf(file('8')), edges: {} },
+      { cast: ['lin'], prompt: '雨中的码头', negative: '' },
+    ],
+    ['what they look like elsewhere', described(), { cast: undefined, prompt: '雨中的码头。林夏：短发。', negative: '眼镜' }],
+  ])('keeps, of the people of a shot that is gone, %s', (_, into, kept) => {
+    const [node] = settledIn(copy(cast, ['p'], () => undefined)!.nodes, into)
+    const { cast: refs, recipe } = node!.params as unknown as ImageParams
+    expect({ cast: refs?.map((r) => r.entityId), prompt: recipe?.prompt, negative: recipe?.negative }).toEqual(kept)
+  })
+
+  it('gives other apps what the shot says', () => {
+    expect(transfer(copied).text).toBe('船靠岸')
+  })
+})
+
 describe('copied cards on the system clipboard', () => {
   const copied = () => copy(described(), ['p', 't'], () => undefined)!
 
@@ -108,6 +190,13 @@ describe('copied cards on the system clipboard', () => {
     ['a picture with the text that describes it', ['p', 't']],
   ])('give other apps the prompt of %s as words, never the cards’ data', (_, ids) => {
     expect(transfer(copy(described(), ids, () => undefined)!).text).toBe('雾中灯塔')
+  })
+
+  it('give other apps the prompt of a picture a copied text adds to as its own words joined with the text’s', () => {
+    const doc = described()
+    const p = doc.nodes['p']!
+    const added = { ...doc, nodes: { ...doc.nodes, p: { ...p, params: { ...p.params, textMode: 'after' } } } }
+    expect(transfer(copy(added, ['p', 't'], () => undefined)!).text).toBe('旧的描述，雾中灯塔\n\n雾中灯塔')
   })
 
   it.each([

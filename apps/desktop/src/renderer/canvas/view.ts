@@ -5,22 +5,19 @@
 import { useSyncExternalStore } from 'react'
 import { duration } from '../motion'
 import { ease, zoomAt, zoomBy, type Camera, type Point, type Viewport } from './camera'
-import { flying, type Swing } from './flight'
+import { CardTiers } from './lod'
 
 export interface Open {
   node: string
-  /** 0 is the flat canvas, 1 is fully flown in and tilted. */
+  /** 0 is the canvas, 1 is fully flown in. */
   depth: number
   /**
    * The canvas's camera, when the camera behind the open picture is another: once fully open the camera moves back to
    * it unseen, and closing before then takes the camera back to it.
    */
   back?: Camera
-  /**
-   * The flight and tilt the focus view swings through. Its depth runs evenly with time, both ways, and the canvas eases
-   * the flight and the tilt each in its part of it (flight.ts).
-   */
-  swing: Swing
+  /** It is on its way back to the canvas, rather than into the editor. */
+  closing?: boolean
 }
 
 /** A picture or frame flashing once to say "here": `n` tells one flash of the same thing from the next. */
@@ -33,8 +30,12 @@ export interface Pulse {
   still: boolean
 }
 
+/** The distance a throw at 1 px/ms travels, independent of animation speed. */
+const COAST = 220
 /** How long a pulse lasts, at normal speed. */
-const PULSE_MS = 1200
+export const PULSE_MS = 1200
+/** How long, in ms, the camera flies into a focus view, and out of it again. */
+const FOCUS_MS = 600
 /** How long, in ms, the zoom has to stay put after a step of a pinch or a wheel notch before it counts as settled. */
 export const ZOOM_REST = 120
 
@@ -51,6 +52,15 @@ export class View {
    * are passed straight by.
    */
   settledZoom = 1
+  /**
+   * What the camera has been put in place for: the folder of the project framed whole, and the card or frame brought
+   * into sight, as `useEditMode` names it. Kept here because other pages take the canvas's place: opened again, it
+   * leaves the camera where the person had it. Read when needed, so setting them emits nothing.
+   */
+  framed: string | null = null
+  brought: string | null = null
+  /** How the cards were last drawn, kept as the camera is: the canvas come back to looks as it was left. */
+  readonly tiers = new CardTiers()
   #settling: ReturnType<typeof setTimeout> | undefined
   /**
    * What stands over the canvas, read when needed, so setting it emits nothing. `bottomRight` is the room, in screen px
@@ -63,8 +73,13 @@ export class View {
   #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()
   #animation = 0
+  /**
+   * True while the listeners hear of a move that makes up for a world that changed its size: what keeps one size on
+   * screen is sized anew at once.
+   */
+  resized = false
   /** The zoom a run of wheel notches is heading for, and the screen point it keeps still. */
-  #zoomGoal: { z: number; at: Point } | null = null
+  #zoomGoal: { z: number; at: Point; drawn: number } | null = null
   /** Told whether the camera got where `fly` sent it, or another move took over first. */
   #landing: ((arrived: boolean) => void) | null = null
   /** Where the `glide` or `fly` under way is taking the camera, until it lands or another move takes over. */
@@ -102,44 +117,49 @@ export class View {
 
   /**
    * Puts the camera at `camera`. `zooming` says it is one step of a zoom the user is still making, such as a pinch, so
-   * the zoom settles only once the steps stop.
+   * the zoom settles only once the steps stop. `resized` says the world changed its size under the camera, which makes up
+   * for it (`resized`).
    */
-  setCamera(camera: Camera, { zooming = false } = {}): void {
+  setCamera(camera: Camera, { zooming = false, resized = false } = {}): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     this.camera = camera
     if (!zooming) this.#settle()
+    this.resized = resized
     this.#emit()
+    this.resized = false
   }
 
   /**
    * Zooms by `factor` about the screen point `at`, eased: each wheel notch moves the goal and the camera keeps closing
-   * in on it, so a run of notches is one smooth zoom instead of steps.
+   * in on it, so a run of notches is one smooth zoom instead of steps. The time since the last frame `drawn` counts on
+   * across notches: they come with a frame's start, so counted from the notch no time would pass before the frame.
    */
   zoomSmoothly(factor: number, at: Point): void {
-    const goal = { z: zoomBy(this.#zoomGoal?.z ?? this.camera.z, factor), at }
+    const before = this.#zoomGoal
+    const goal = { z: zoomBy(before?.z ?? this.camera.z, factor), at, drawn: before?.drawn ?? performance.now() }
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = goal
-    if (duration('glide', 1) === 0) {
+    const tau = duration('glide', 60)
+    if (!tau) {
       this.#zoomGoal = null
       this.camera = zoomAt(this.camera, at, goal.z / this.camera.z)
+      this.#settle()
       this.#emit()
       return
     }
-    let last = performance.now()
     const frame = (now: number) => {
-      // Covers about two thirds of what is left every 60 ms, whatever the frame rate.
-      const k = 1 - Math.exp(-(now - last) / 60)
-      last = now
+      const k = 1 - Math.exp(-Math.max(0, now - goal.drawn) / tau)
+      goal.drawn = now
       const z = this.camera.z + (goal.z - this.camera.z) * k
-      this.camera = zoomAt(this.camera, goal.at, z / this.camera.z)
-      if (Math.abs(goal.z - this.camera.z) / goal.z > 0.002 && this.#zoomGoal === goal) this.#animation = requestAnimationFrame(frame)
-      else {
+      const arrived = Math.abs(goal.z - z) / goal.z <= 0.002
+      this.camera = zoomAt(this.camera, goal.at, (arrived ? goal.z : z) / this.camera.z)
+      if (arrived) {
         this.#zoomGoal = null
         this.#settle()
-      }
+      } else this.#animation = requestAnimationFrame(frame)
       this.#emit()
     }
     this.#animation = requestAnimationFrame(frame)
@@ -149,17 +169,20 @@ export class View {
   coast(velocity: Point): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
-    if (duration('coast', 1) === 0) return
-    let v = velocity
-    let last = performance.now()
+    this.#zoomGoal = null
+    const tau = duration('coast', COAST)
+    if (!tau) return
+    const start = performance.now()
+    const { x, y } = this.camera
+    const distance = Math.hypot(velocity.x, velocity.y) * COAST
+    // Integrating from the release point avoids overshooting on a late frame.
     const frame = (now: number) => {
-      const dt = now - last
-      last = now
-      this.camera = { ...this.camera, x: this.camera.x + v.x * dt, y: this.camera.y + v.y * dt }
-      const keep = Math.exp(-dt / 220)
-      v = { x: v.x * keep, y: v.y * keep }
+      const left = Math.exp(-Math.max(0, now - start) / tau)
+      const arrived = left * distance < 0.1
+      const moved = arrived ? COAST : COAST * (1 - left)
+      this.camera = { ...this.camera, x: x + velocity.x * moved, y: y + velocity.y * moved }
+      if (!arrived) this.#animation = requestAnimationFrame(frame)
       this.#emit()
-      if (Math.hypot(v.x, v.y) > 0.02) this.#animation = requestAnimationFrame(frame)
     }
     this.#animation = requestAnimationFrame(frame)
   }
@@ -186,6 +209,12 @@ export class View {
   setOpen(open: Open | null): void {
     this.open = open
     this.#emit()
+  }
+
+  /** Has no picture open any more, at once, with the camera at `back` or else where the canvas's was behind the picture. */
+  leave(back = this.open?.back): void {
+    if (this.open) this.setOpen(null)
+    if (back) this.setCamera(back)
   }
 
   /** Moves the camera to `target` smoothly; an input during the move takes over from wherever it got to. */
@@ -220,25 +249,26 @@ export class View {
     // Every move of the camera starts by ending the one before, so a flight taken over is over.
     this.flight = 0
     this.#heading = null
+    if (this.open?.closing) this.open = { ...this.open, closing: false }
     const landing = this.#landing
     this.#landing = null
     landing?.(arrived)
   }
 
   /**
-   * Flies the camera into picture `node`'s focus view and tilts it there, as `swing` times it. The canvas hears that the
-   * picture is open a frame before the camera starts to move, so its 3D scene and cards are built while it still looks
-   * flat. `back` is the canvas's camera when the camera now is another, such as an edit's: see `Open.back`.
+   * Flies the camera into picture `node`'s focus view in `ms`. The canvas hears that the picture is open a frame before
+   * the camera starts to move, so its 3D scene and cards are built while it still looks flat. `back` is the canvas's
+   * camera when the camera now is another, such as an edit's: see `Open.back`.
    */
-  openFocus(node: string, swing: Swing, back?: Camera): void {
+  openFocus(node: string, ms = FOCUS_MS, back?: Camera): void {
     const again = this.open?.node === node ? this.open : null
     const start = again?.depth ?? 0
     const behind = back ?? again?.back
-    this.open = { node, depth: start, swing, ...(behind && { back: behind }) }
+    this.open = { node, depth: start, ...(behind && { back: behind }) }
     this.#emit()
     this.#tween(
-      (swing.fly + swing.tilt) * (1 - start),
-      swing,
+      ms * (1 - start),
+      true,
       () => start,
       (from, k) => {
         if (this.open) this.open = { ...this.open, depth: from + (1 - from) * k }
@@ -253,47 +283,47 @@ export class View {
   }
 
   /**
-   * Swings the camera back out of the open picture's focus view, onto the flat camera `onto` if given, else onto the
-   * canvas's camera behind it (`Open.back`), else staying where it is, in as long as it took to swing in unless `ms`
-   * says otherwise.
+   * Flies the camera back out of the open picture's focus view in `ms`, onto the camera `onto` if given, the editor's,
+   * else onto the canvas's camera behind it (`Open.back`), else staying where it is. The focus view hears that it is
+   * left for the canvas (`Open.closing`) before the camera starts to move, as the canvas hears that a picture opens. On
+   * its way there already, it carries on: each step of a pinch asks again, and eased in anew each time it would get
+   * nowhere until the fingers stopped.
    */
-  closeDepth(ms?: number, onto?: Camera): void {
-    if (!this.open) return
-    const { depth: start, swing } = this.open
+  closeDepth(ms = FOCUS_MS, onto?: Camera): void {
+    if (!this.open || (this.open.closing && !onto)) return
+    const { depth: start } = this.open
     const from = this.camera
     const to = onto ?? this.open.back
     this.#tween(
-      (ms ?? swing.fly + swing.tilt) * start,
-      swing,
+      ms * start,
+      true,
       () => start,
       (depth, k) => {
         if (this.open) this.open = { ...this.open, depth: depth * (1 - k) }
         if (to) this.camera = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, z: from.z + (to.z - from.z) * k }
       },
       () => {
+        if (to) this.camera = to
         this.open = null
       },
     )
+    // Said once the tween has ended the move before it, which takes this back.
+    this.open = { ...this.open, closing: !onto }
+    this.#emit()
   }
 
-  /**
-   * A `flight` takes the camera somewhere else; a plain glide is a nudge where it already is, however long it takes. A
-   * focus view's `Swing` runs evenly, as its parts are eased each on its own, and is a flight only while it flies.
-   */
-  #tween<T>(ms: number, flight: boolean | Swing, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
+  /** A `flight` takes the camera somewhere else; a plain glide is a nudge where it already is, however long it takes. */
+  #tween<T>(ms: number, flight: boolean, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     const from = init()
     const t0 = performance.now()
     const length = duration('glide', Math.max(0, ms))
-    const swing = typeof flight === 'boolean' ? null : flight
-    const flown = swing ? (length * swing.fly) / (swing.fly + swing.tilt) : 0
-    if (flight === true) this.flight = length
+    if (flight) this.flight = length
     const frame = (now: number) => {
       const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
-      step(from, swing ? t : ease(t))
-      if (swing) this.flight = flying(swing, this.open?.depth ?? 0) ? flown : 0
+      step(from, ease(t))
       if (t >= 1) {
         done?.()
         this.flight = 0

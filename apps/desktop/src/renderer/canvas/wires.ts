@@ -4,11 +4,12 @@
  * element stands for a wire and a pan or a drag renders nothing.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { PROMPT, roleName, sockets, type Socket } from '@picreation/kernel/shared/image'
+import { inputSlot, modelInputs, PROMPT, readImage, roleName, sockets, type Offering, type Socket } from '@picreation/kernel/shared/image'
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { OWN_PROMPT, type TextMode } from '@picreation/kernel/shared/text'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
-import { CARD_CHROME, intersects, slot } from './geometry'
+import { CARD_CHROME, draftRect, intersects, slot } from './geometry'
 import type { Tier } from './lod'
 
 /** A line as drawn: a real one between two pictures, or one that will feed the picture being drafted. */
@@ -25,15 +26,14 @@ export interface Line {
 }
 
 /**
- * The lines to draw: the document's, and the ones into the draft. A line to a picture in a folded frame ends at the
- * frame; a line within one is not drawn.
+ * The lines to draw: the document's, and the ones into `drafts`, the new picture being written and those being made. A
+ * line to a picture in a folded frame ends at the frame; a line within one is not drawn.
  */
 export function lines(
   doc: ProjectDocument,
   hidden: ReadonlyMap<string, string>,
   rectOf: (id: string) => Rect | null,
-  draft: Draft | null,
-  ghost: Rect | null,
+  drafts: readonly Draft[],
 ): Line[] {
   return [
     ...Object.values(doc.edges).flatMap((edge) => {
@@ -44,26 +44,57 @@ export function lines(
       const role = sockets.find((r) => r === edge.to.port)
       return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, ends, role, real: true }] : []
     }),
-    ...(draft && ghost
-      ? draft.inputs.flatMap((input) => {
-          const a = rectOf(input.from)
-          return a
-            ? [
-                {
-                  id: `draft-${input.from}`,
-                  from: input.from,
-                  to: '',
-                  a,
-                  b: ghost,
-                  ends: [input.from, ''] as const,
-                  role: input.role,
-                  real: false,
-                },
-              ]
-            : []
-        })
-      : []),
+    ...drafts.flatMap((draft) =>
+      draft.inputs.flatMap((input) => {
+        const a = rectOf(input.from)
+        return a
+          ? [
+              {
+                id: `draft-${input.from}`,
+                from: input.from,
+                to: '',
+                a,
+                b: draftRect(draft),
+                ends: [input.from, ''] as const,
+                role: input.role,
+                real: false,
+              },
+            ]
+          : []
+      }),
+    ),
   ]
+}
+
+/** Keep invalid lines on the canvas. Count pictures in document order, just as the request does. */
+export function invalidWires(doc: ProjectDocument, backend: Offering): ReadonlySet<string> {
+  const invalid = new Set<string>()
+  const known = new Set(backend.models.map((m) => m.id))
+  for (const [id, edges] of Object.entries(Object.groupBy(Object.values(doc.edges), (edge) => edge.to.node))) {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    if (!recipe || !known.has(recipe.model)) continue
+    const spec = modelInputs(backend, recipe.model, recipe.output)
+    const counts = new Map<Socket, number>()
+    let total = 0
+    for (const edge of edges ?? []) {
+      const role = sockets.find((r) => r === edge.to.port)
+      if (!role) continue
+      if (role === PROMPT) {
+        if (!spec.prompt) invalid.add(edge.id)
+        continue
+      }
+      total++
+      const slot = inputSlot(backend, recipe.model, spec, role)
+      if (!slot) {
+        invalid.add(edge.id)
+        continue
+      }
+      const count = (counts.get(slot.role) ?? 0) + 1
+      counts.set(slot.role, count)
+      if ((slot.max !== undefined && count > slot.max) || (spec.maxImages !== undefined && total > spec.maxImages)) invalid.add(edge.id)
+    }
+  }
+  return invalid
 }
 
 /** The pictures in each open frame, by frame. */
@@ -191,6 +222,23 @@ function sprung(t: number): number {
 
 /** What each input port is called, its role's one name everywhere; it shows the first character. */
 export const portName: Record<Socket, string> = { ...roleName, [PROMPT]: '文本' }
+
+/** What a picture does with what comes in at each port, in a few words: its tag, its lines' tags and the role menus say it. */
+export const portNote: Record<Socket, string> = {
+  reference: '取内容和风格',
+  init: '在这张上重绘',
+  control: '取轮廓和姿态',
+  first: '作为第一帧',
+  last: '作为最后一帧',
+  [PROMPT]: '加进提示词',
+}
+
+/** Where a text's line puts its words in the picture's prompt, as its menus say it. */
+export const joinName: Record<TextMode, string> = { before: '加在前面', after: '加在后面', replace: '替换' }
+
+/** A `{prompt}` in the text takes precedence over the line's order, except on old lines that use the snippet literally. */
+export const templateJoin = (mode: TextMode | undefined, words: string | undefined) =>
+  mode && words?.includes(OWN_PROMPT) ? `按 ${OWN_PROMPT} 插入` : undefined
 
 /**
  * The centre of a card's input port for `role`, on media `rect`, stacked down its left side: its three roles with the
@@ -576,6 +624,7 @@ export function readInputs(wired: string): Map<Socket, string[]> {
 
 /** A wire being dragged out of the output port of `from`: to world point `at`, or snapped to a port of `target`. */
 interface Drawing {
+  choose?: boolean
   from: string
   at: Point
   target: string | null
@@ -585,6 +634,7 @@ interface Drawing {
 
 /** What the wires are drawn from; the canvas hands over its own on every render. */
 export interface WireState {
+  invalid?: ReadonlySet<string>
   lines: readonly Line[]
   /** Where each node is drawn now, a dragged one included. */
   rectOf(id: string): Rect | null
@@ -626,6 +676,7 @@ export interface WireTokens {
   rest: string
   /** A wire being dragged that has not snapped to a port yet. */
   free: string
+  warning: string
 }
 
 /**
@@ -696,7 +747,10 @@ export class Wires {
     const near = (id: string) => id === this.card || selected.has(id)
     // One of them hovered keeps them showing as the pointer leaves the card for that wire, to pick it.
     const closed = bundles(lines, this.state.grids, rectOf).filter(
-      (b) => !b.lines.some((l) => near(l.from) || near(l.ends[0]) || near(l.to) || l.id === wire || l.id === this.hovered),
+      (b) =>
+        !b.lines.some(
+          (l) => this.state.invalid?.has(l.id) || near(l.from) || near(l.ends[0]) || near(l.to) || l.id === wire || l.id === this.hovered,
+        ),
     )
     const hidden = new Set(closed.flatMap((b) => b.lines.map((l) => l.id)))
     // Each wire between its ends as drawn now, and where it arrives: a port, or for a grid's one wire the frame's edge.
@@ -785,12 +839,16 @@ export class Wires {
     for (const { line, curve, cells = [line.to] } of drawn) {
       if (line.id === drawing?.rewire || !intersects(curveBox(curve), seen)) continue
       const lit = this.lit(line)
+      if (this.state.invalid?.has(line.id)) {
+        stroke(curve, tokens.warning, lit ? 2.5 : 1.5, [6, 5])
+        continue
+      }
       stroke(curve, `oklch(${lit ? tokens.lit : tokens.rest} ${roleHue[line.role]})`, lit ? 2.5 : 1.5, line.real ? [] : [6, 5])
       if (line.real && cells.some((id) => this.state.flowing.has(id)))
         stroke(curve, `oklch(${tokens.lit} ${roleHue[line.role]})`, 3, [0, FLOW], flow)
     }
     const from = drawing && this.state.rectOf(drawing.from)
-    const target = drawing?.target && this.state.rectOf(drawing.target)
+    const target = !drawing?.choose && drawing?.target && this.state.rectOf(drawing.target)
     this.springing = false
     if (!drawing || !from) {
       this.snap = null

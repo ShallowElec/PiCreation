@@ -36,14 +36,26 @@ export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCa
       if (!(await machines.forward(call, id))) await here(id)
     }
   const cancel = on('cancelDownload', (id) => queue.cancel(id))
+  const cancelSoon = on('cancelSoonDownload', (id) => queue.cancelSoon(id))
+  const undoCancelSoon = on('undoCancelSoonDownload', (id) => queue.undoCancelSoon(id))
   return {
     pauseDownload: on('pauseDownload', (id) => queue.pause(id)),
     resumeDownload: on('resumeDownload', (id) => queue.resume(id)),
     async cancelDownload(id, ctx) {
       // On a server, a person who does not manage it cancels only their own, which is on the worker; the rest is the owner's.
-      if (serverCancel && refusal(ctx.principal, 'admin')) return serverCancel(id, ctx.principal)
+      if (serverCancel && refusal(ctx.principal, 'admin')) return serverCancel('cancelDownload', id, ctx.principal)
       requireScope(ctx.principal, 'admin')
       return cancel(id)
+    },
+    async cancelSoonDownload(id, ctx) {
+      if (serverCancel && refusal(ctx.principal, 'admin')) return serverCancel('cancelSoonDownload', id, ctx.principal)
+      requireScope(ctx.principal, 'admin')
+      return cancelSoon(id)
+    },
+    async undoCancelSoonDownload(id, ctx) {
+      if (serverCancel && refusal(ctx.principal, 'admin')) return serverCancel('undoCancelSoonDownload', id, ctx.principal)
+      requireScope(ctx.principal, 'admin')
+      return undoCancelSoon(id)
     },
     downloadFirst: on('downloadFirst', (id) => queue.first(id)),
     async libraryDisk() {

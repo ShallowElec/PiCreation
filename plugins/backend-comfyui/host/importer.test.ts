@@ -46,6 +46,7 @@ async function backend(): Promise<ComfyBackend> {
     state: () => ({ items: [{ id: 'comfyui', kind: 'engine', name: 'ComfyUI', state: 'installed' }] }),
     url: () => started(),
     file: () => undefined,
+    ended: async () => undefined,
     nodes: {
       state: () => ({ packs: [], profile: 'p' }),
       add: async (ref) => void added.push(ref),
@@ -165,11 +166,77 @@ describe('a dropped ComfyUI workflow', () => {
         cfg: 7,
         width: 1024,
         height: 1024,
-        model: { backend: 'comfyui', id },
+        model: { backend: 'comfyui', id, name: id.slice(9, 17) },
       },
       refs: [{ kind: 'model', name: 'sd_xl_base_1.0' }],
     })
-    expect(comfy.catalog().models.find((m) => m.id === id)).toMatchObject({ name: `工作流 ${id.slice(9, 17)}`, note: '工作流' })
+    expect(comfy.catalog().models.find((m) => m.id === id)).toMatchObject({ name: id.slice(9, 17), note: '工作流' })
+  })
+
+  it('a picture ComfyUI made, dropped while ComfyUI cannot be reached, brings the values it was made with', async () => {
+    // The walkthrough's picture: Z-Image Turbo's template, whose subgraph takes the description from outside it. ComfyUI
+    // writes its JSON in ASCII, other characters escaped, as Python's json.dumps does.
+    const ascii = (json: unknown) =>
+      JSON.stringify(json).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    const workflow = ascii(fixture('editor/image_z_image_turbo'))
+    const made = ascii(fixture('editor/image_z_image_turbo.api'))
+    const url = fake.url
+    await fake.close()
+    started = async () => url
+    const comfy = await backend()
+    const file = join(await mkdtemp(join(tmpdir(), 'picreation-import-')), 'picture')
+    await writeFile(file, pngWith({ prompt: made, workflow }))
+    const read = await comfy.importWorkflow(file, 'image/png')
+    expect(read?.settings).toMatchObject({
+      prompt: expect.stringMatching(/^Latina female with thick wavy hair/),
+      seed: 0,
+      steps: 8,
+      cfg: 1,
+      width: 1024,
+      height: 1024,
+    })
+    fake = await fakeComfy()
+  })
+
+  it.each([
+    [
+      'the settings a run sets and what it keeps as it is',
+      TXT2IMG,
+      {
+        takes: ['prompt', 'negative', 'seed', 'steps', 'cfg', 'size'],
+        fixed: { model: 'sd_xl_base_1.0', sampler: 'dpmpp_2m', scheduler: 'karras' },
+      },
+    ],
+    [
+      'only the settings an App’s marked inputs are bound to',
+      {
+        ...TXT2IMG,
+        extra: {
+          linearData: {
+            inputs: [
+              [6, 'text'],
+              [3, 'denoise'],
+              [5, 'width'],
+            ],
+          },
+        },
+      },
+      { takes: ['prompt', 'size'] },
+    ],
+  ])('a dropped workflow is listed with %s', async (_, workflow, listed) => {
+    const comfy = await backend()
+    const read = await comfy.importWorkflow(await dropped(workflow), 'application/json')
+    expect(comfy.catalog().models.find((m) => m.id === read?.settings.model?.id)).toMatchObject(listed)
+  })
+
+  it.each([
+    ['its checkpoint', [4, 'ckpt_name'], { sampler: 'dpmpp_2m', scheduler: 'karras' }],
+    ['its sampler', [3, 'sampler_name'], { model: 'sd_xl_base_1.0', scheduler: 'karras' }],
+  ])('a dropped App that offers %s as a field does not list it as kept', async (_, input, fixed) => {
+    const comfy = await backend()
+    const app = { ...TXT2IMG, extra: { linearData: { inputs: [[6, 'text'], input] } } }
+    const read = await comfy.importWorkflow(await dropped(app), 'application/json')
+    expect(comfy.catalog().models.find((m) => m.id === read?.settings.model?.id)?.fixed).toEqual(fixed)
   })
 
   it('brings the values of an App’s marked inputs as its fields’ values', async () => {
@@ -390,6 +457,14 @@ describe('a dropped ComfyUI workflow', () => {
       state: 'available',
     })
     expect([asked, enqueued, added]).toEqual([[], [], []])
+  })
+
+  it('a picture’s workflow lacking a node pack is named as 工作流 once in what needs the pack', async () => {
+    const comfy = await backend()
+    const file = join(await mkdtemp(join(tmpdir(), 'picreation-import-')), 'picture')
+    await writeFile(file, pngWith({ workflow: JSON.stringify(LACKING) }))
+    const id = (await comfy.importWorkflow(file, 'image/png'))!.settings.model!.id
+    expect(comfy.library!.state().items.find((i) => i.kind === 'node')?.note).toBe(`工作流「${id.slice(9, 17)}」需要`)
   })
 
   it('a workflow ComfyUI cannot convert yet brings the values its core nodes were saved with', async () => {

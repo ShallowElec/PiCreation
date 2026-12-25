@@ -1,8 +1,8 @@
 /**
- * The shell for a window on a server: the clipboard, uploads and drags of the server's own pictures, the user's browser
- * for an https address, making an agent token there, and the way back to 本机, signing out of the server or not, as
- * fixed calls. A server's page is not the user's own code, so it gets nothing else of the desktop (`main/senders.ts`
- * refuses the rest to its origin as well).
+ * The shell for a window on a server: the clipboard, uploads and drags of the server's own pictures, saving its
+ * downloads on this computer, the user's browser for an https address, making an agent token there, and the way back
+ * to 本机, signing out of the server or not, as fixed calls. A server's page is not the user's own code, so it gets
+ * nothing else of the desktop (`main/senders.ts` refuses the rest to its origin as well).
  */
 import { contextBridge, ipcRenderer } from 'electron'
 import type { SHELL_VERSION, ServerShell, shellChannels } from '../shared/shell'
@@ -16,11 +16,28 @@ const channels = {
   paste: 'server:paste',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
+  saveDownload: 'server:save-download',
+  hasSaveFolder: 'server:has-save-folder',
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
+  save: 'page:save',
 } as const satisfies Partial<typeof shellChannels>
-const version = 2 satisfies typeof SHELL_VERSION
+const version = 5 satisfies typeof SHELL_VERSION
+
+/** Saves what the page holds, once the page said how. */
+let save = (): Promise<string[]> => Promise.resolve([])
+ipcRenderer.on(
+  channels.save,
+  ({ ports: [answer] }) =>
+    void save().then(
+      (left) => answer?.postMessage(left),
+      (error: unknown) => {
+        console.error('[leave] could not save:', error)
+        answer?.postMessage({ failed: String(error) })
+      },
+    ),
+)
 
 const shell: ServerShell = {
   version,
@@ -32,9 +49,14 @@ const shell: ServerShell = {
   paste: () => ipcRenderer.invoke(channels.paste),
   prefetch: (path, name) => ipcRenderer.invoke(channels.prefetch, path, name),
   dragOut: (path) => ipcRenderer.invoke(channels.dragOutFetched, path),
+  saveDownload: (path, again) => ipcRenderer.invoke(channels.saveDownload, path, again),
+  hasSaveFolder: () => ipcRenderer.invoke(channels.hasSaveFolder),
   backToLocal: () => ipcRenderer.invoke(channels.backToLocal),
   signOut: () => ipcRenderer.invoke(channels.signOut),
   createToken: (request) => ipcRenderer.invoke(channels.createServerToken, request),
+  onLeave: (given) => {
+    save = given
+  },
 }
 
 contextBridge.exposeInMainWorld('picreationShell', shell)

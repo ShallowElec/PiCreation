@@ -23,9 +23,18 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * `GenerateRequest.media`: `remove-background` cuts the subject out of a picture, onto transparency; `segment` makes a
  * mask (white is the object) of the object at `params.points`, each `{ x, y, include }` in the picture's pixels. Each
  * click of an object selection asks `segment` again with all the object's points, and the app keeps nothing between
- * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself;
+ * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself. With
+ * no points it does only that and answers with an empty mask: the app asks so before the first click, of a backend of the
+ * person's own machine that names no price, and a backend may refuse; `erase` takes a second file, a mask of the
+ * picture's size, white on what goes and black on the rest, and answers with the picture at the same size, what goes made
+ * up from what is round it: the app puts back only that, so the rest need not come back exact; `depth` answers with a
+ * picture of the same size in grays, each pixel the lighter the nearer it is, as a depth `control` takes it;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
- * video sound that fits it; `text-to-speech` speaks the prompt.
+ * video sound that fits it; `text-to-speech` speaks the prompt; `camera-angle` shows what is in a picture from where
+ * `params` says the camera stands: `azimuth`, degrees round it from its front by way of its right side (90),
+ * `elevation`, degrees above its eye level (−30 to 60), and `distance`, 1 for a medium shot, 0.6 for a close-up and 1.8
+ * for a wide one; the pictures in `references` show what that picture hides. It makes a picture of the proportions
+ * asked for, at the size the model draws.
  */
 export type KnownCapability =
   | 'text-to-image'
@@ -42,7 +51,10 @@ export type KnownCapability =
   | 'text-to-audio'
   | 'remove-background'
   | 'segment'
+  | 'erase'
+  | 'depth'
   | 'instruct-edit'
+  | 'camera-angle'
   | 'video-interpolate'
   | 'video-upscale'
   | 'video-to-audio'
@@ -105,6 +117,8 @@ export interface Limits {
   pixels?: { native: number; max: number }
   /** The longest side it can draw, in pixels. */
   side?: number
+  /** Its widths and heights are multiples of this; 16 unless it says. */
+  grid?: number
 }
 
 /**
@@ -120,6 +134,21 @@ export interface ModelField {
   group?: string
 }
 
+/** A recipe setting a model may take: the description, what must not appear, the seed, steps, CFG, size and a video's length. */
+export type ModelSetting = 'prompt' | 'negative' | 'seed' | 'steps' | 'cfg' | 'size' | 'duration'
+
+/**
+ * How a model that edits from words is shown a part of a picture: `fill` paints it over in `colour`, `outline` draws its
+ * edge in it. `words`, in the language the model reads best, say what the colour stands for and what to do there;
+ * `{prompt}` in them is what the person wrote.
+ */
+export interface SelectionWay {
+  as: 'fill' | 'outline'
+  /** As #rrggbb. */
+  colour: string
+  words: string
+}
+
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
   /**
@@ -131,21 +160,61 @@ export interface ModelChoice extends Choice {
   levels?: Record<string, QualityLevel>
   /** What it can do; left out, what the backend's catalog says. */
   capabilities?: Capability[]
+  /**
+   * For a model that takes no mask but edits a picture as words say (`instruct-edit`), how it is shown what to paint anew
+   * (`redraw`), what to take out (`erase`) and the margins of a picture made wider (`extend`). With `redraw` it counts as
+   * able to `inpaint`, with `erase` to `erase`: the app marks the picture, asks for an `instruct-edit` of it and puts back
+   * only what was asked for, so its backend never gets either task. A task its `capabilities` name it is asked for itself.
+   */
+  selection?: { redraw?: SelectionWay; erase?: SelectionWay; extend?: SelectionWay }
+  /** Picture inputs that share one list or a single source, or are required by a marked workflow. */
+  imageInputs?: {
+    mode?: 'references' | 'source'
+    maxImages?: number
+    /** The most reference pictures it takes, for a model that takes a source picture and a control picture besides them. */
+    maxReferences?: number
+    strength?: boolean
+    /** Exact number of images required by marked reference slots. */
+    references?: number
+    required?: ('init' | 'first' | 'last')[]
+  }
   limits?: Limits
   /** About how long one run takes, in seconds: the app shows progress from it when the backend reports none. */
   seconds?: number
   /** What a run usually costs, per tier, when the provider charges a known price. */
   prices?: Price[]
+  /** It runs on the processor alone, so a server that charges for the time on its GPU charges nothing for it. */
+  processorOnly?: true
   /** More fields of its own; a catalog with a field of a type `recipeFields` does not take is refused, naming it. */
   fields?: ModelField[]
   /**
+   * The recipe settings it takes, for a model that runs with only some, such as a workflow, which keeps its own sampler,
+   * scheduler, VAE and LoRAs: the app shows controls for these and its `fields`, and none for a sampler, scheduler, shift,
+   * VAE or LoRA. Left out, it takes all its backend offers.
+   */
+  takes?: ModelSetting[]
+  /** What such a model runs with that no setting changes, by the names its files and options have: shown, not set. */
+  fixed?: { model?: string; sampler?: string; scheduler?: string }
+  /**
+   * The engine's own editor opens it (`Backend.edit`), as ComfyUI's does a workflow in the editor's format and not a
+   * checkpoint, whose workflow is built in. Left out, the app does not offer to open it there.
+   */
+  opensInEngine?: true
+  /**
    * What it still needs before it can run, each a short phrase for the user such as 节点包 ComfyUI-KJNodes or 模型文件
    * umt5_xxl_fp8.safetensors. Absent or empty, nothing. The app counts each as a need on the cards that use the model,
-   * points to the 引擎与平台 for it, and runs nothing until it is gone. While it is not empty, `note` is no remark: the
+   * points to the 引擎与平台 for it, or to the 模型库 for a model that is a `file`, and runs nothing until it is gone. While it is not empty, `note` is no remark: the
    * app shows it as what is missing and where to get it, on each of those needs and as the whole reason a run is
    * refused, so a model that lists `lacking` words `note` that way, or leaves it out for the app's own words.
    */
   lacking?: string[]
+  /**
+   * Why this backend cannot run it here, whatever is downloaded, in one clause for the user such as 该模型需要 8 GB 显存 or
+   * a variant its engine does not know: the app shows it as 不支持 on the model and on the cards that use it, and refuses a
+   * run with it. Its `capabilities` are then none, so nothing picks it by itself, and another backend that offers it
+   * without this comes first.
+   */
+  unfit?: string
 }
 
 /**
@@ -169,12 +238,18 @@ export interface BackendCatalog {
   problem?: string
   /** It runs but finds no model, and that alone keeps it from being ready: `problem` says where to get one. */
   noModels?: true
-  /** What it is busy with that the user should know about, e.g. 正在识别模型文件 3/12. */
+  /**
+   * What it is busy with that the user should know about, e.g. 正在识别模型文件 3/12. A phase that passes by itself, such
+   * as starting its engine, goes here rather than in `problem`: while it is not ready and tells no problem, the app shows
+   * it as starting, not failed.
+   */
   busy?: string
   /** One sentence on what this backend is, for the models panel. */
   note?: string
   /** It runs at a provider over the network: runs cost money and need the plugin's credentials. */
   cloud?: boolean
+  /** The provider's own page of what the user's account asked it for, for a job the app cannot learn the end of. */
+  jobsUrl?: string
   models: ModelChoice[]
   /** What its models can do, unless a model says otherwise. */
   capabilities: Capability[]
@@ -186,13 +261,18 @@ export interface BackendCatalog {
   /** The control adapters `control` can use. */
   controls: ControlChoice[]
   /**
+   * Its engine reads neither what is see-through in a picture nor the way a photo's EXIF turns it, so the app hands it
+   * every picture upright and laid on white, but for a mask, which is so already.
+   */
+  plainInputs?: true
+  /**
    * The program that runs the models, such as ComfyUI v0.45.0, when the backend knows its version, and the address of
    * its own page, when it has one a browser opens.
    */
   engine?: { name: string; version: string; page?: string }
 }
 
-/** One run to make. Paths are absolute; input files are only read. */
+/** One run to make. Paths are absolute; input files are only read, and pictures among them stand upright. */
 export interface GenerateRequest {
   /** What to make. */
   kind: MediaKind
@@ -279,19 +359,28 @@ export interface Made {
   outputs: Output[]
   /** The seed used, when the backend has one. */
   seed?: number
-  /** What the run cost. */
+  /** What the run cost. Left out by `resume` when the provider does not say it: the app goes by what the job was sent at. */
   cost?: Cost
   /**
    * How long it held the GPU, in seconds, waiting for it not counted, when the app measured it: a run on a remote
    * machine, which is billed by the time.
    */
   gpuSeconds?: number
+  /**
+   * What the result did not follow of the request, for a run that worked all the same: one sentence for the user, such as
+   * 「ControlNet 没有生效：它可能不适用于这个模型」. It shows with the result, not as a failure, and only its first 200
+   * characters are kept.
+   */
+  note?: string
 }
 
 export interface Progress {
   /** The share done, 0–1. Left out when the backend cannot tell; the app then estimates it from the model's `seconds`. */
   fraction?: number
-  /** What it is doing, in words for the user, e.g. 加载模型, 排队中. */
+  /**
+   * What it is doing, in words for the user, e.g. 生成中. The run of an edit step shows the step's name instead, but for
+   * 排队中, 启动引擎, 加载模型 and 连接中断，正在重连, which say why nothing moves.
+   */
   phase?: string
   etaSeconds?: number
   /** The request's `preview` file was just rewritten. The app reads it at once, since the next preview replaces it. */
@@ -335,18 +424,39 @@ export type Credentials = Readonly<Record<string, string>>
 /** JSON, which is all the app keeps of a job. */
 export type JobState = string | number | boolean | null | JobState[] | { [key: string]: JobState }
 
+/** Where a submitted job stands: `failed` when it ended without a result, also one refused or cancelled. */
+export type JobStatus = 'running' | 'completed' | 'failed' | 'unknown'
+
 /** What a run gets besides its request. */
 export interface JobContext {
-  /** Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. */
+  /**
+   * Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. A cloud run has
+   * 15 s for that, and may still resolve with what the provider had made by then: it was paid for, so the app keeps it.
+   * With a `reason` named `Unwatched` the user cancelled nothing: the app stops watching, as when another project opens,
+   * and resumes the job later, so the backend lets a request half sent end and leaves the job running.
+   */
   readonly signal: CancelSignal
   readonly credentials: Credentials
   /** Report now and then, with or without a `fraction`. */
   progress(progress: Progress): void
   /**
    * Says the job now lives somewhere that outlives the app, such as a provider's queue, with what `resume` needs to
-   * find it again (its id, the endpoint). The app keeps the latest state until the job ends.
+   * find it again (its id, the endpoint). The app keeps the latest state until the job ends. It resolves once the app has
+   * written that down: wait for it before anything else is done with a job that costs money, or the app stopping
+   * meanwhile knows of no job, and may order another.
    */
-  submitted(state: JobState): void
+  submitted(state: JobState): void | Promise<void>
+  /**
+   * Called right before each request that may cost money leaves, once its inputs are ready, with what it is expected to
+   * cost. The request may be sent only once this resolves, as the app has then written it down; it rejects when the app
+   * cannot, or when the run was cancelled.
+   */
+  sending?(cost?: Cost): Promise<void>
+  /**
+   * The provider gave its final answer to the request last sent, and it makes nothing: refused, failed, or cancelled
+   * there. A lost connection, or a cancel the provider only accepted, is no such answer: the job may still cost money.
+   */
+  ended?(): void
 }
 
 /**
@@ -363,12 +473,23 @@ export interface PluginFix {
 /**
  * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
  * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
- * after the backend's `fixes`. Host code has no runtime import of this package, so a backend assigns the fields to an
- * Error: `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes })`.
+ * after the backend's `fixes`, and names the other programs that hold much of the GPU's memory. `memory_taken` is a run
+ * that did not start because too little was free for any size, so the app offers only to free memory. `expired` is for
+ * a job the provider did, and charges for, but whose result it no longer has: the app writes the cost down and waits
+ * for it no more. `unfetched` is for such a job whose result cannot be fetched, though the provider does not say that
+ * it is gone: the app writes the cost down and keeps the job, to fetch it when asked. `missing` is for a job the
+ * provider took and does not know any more, or took without saying what finds it again: the app keeps it, as one that may
+ * be charged for. `said` is what the engine
+ * or platform itself said, as it came: the message is one sentence for the person, and the app shows this behind 「详情」
+ * and writes it to the log, without the computer's paths and the user's keys. At most its last 4,000 characters are
+ * kept; leave out what the request held, such as the prompt. Host code has no runtime import of this package, so a
+ * backend assigns the fields to an Error:
+ * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
  */
 export interface RunError extends Error {
   code: string
   fixes?: PluginFix[]
+  said?: string
 }
 
 export interface Backend {
@@ -383,10 +504,12 @@ export interface Backend {
   /** Runs one request into `request.dir`. Rejects when `job.signal` aborts. */
   generate(request: GenerateRequest, job: JobContext): Promise<Made>
   /**
-   * Finishes a job `generate` submitted before the app stopped, from the state it handed over. A backend without it has
-   * such a request run again from the start.
+   * Finishes a job `generate` submitted before the app stopped, from the state it handed over. Only local backends
+   * may start it afresh when this method is unavailable.
    */
   resume?(request: GenerateRequest, state: JobState, job: JobContext): Promise<Made>
+  /** Asks the provider where the job `submitted` handed over as `state` stands, and changes nothing there. */
+  query?(state: JobState, credentials: Credentials): Promise<JobStatus>
   /** What is left on the account, when the provider tells; an answer also says the provider takes `credentials`. */
   balance?(credentials: Credentials): Promise<Cost>
   /**
@@ -401,7 +524,8 @@ export interface Backend {
   describe?(request: GenerateRequest): Promise<RequestDescription>
   /**
    * Puts what `request` would run into the engine's own editor, without running it, and resolves to the address of the
-   * page that shows it, which the app opens in a browser.
+   * page that shows it, which the app opens in a browser. The app offers it for the models that say it opens them
+   * (`ModelChoice.opensInEngine`).
    */
   edit?(request: GenerateRequest): Promise<{ url: string }>
 }

@@ -279,7 +279,10 @@ describe('context.ask at the facade', () => {
     await expect(api.call(caller, 'ask', [question])).rejects.toMatchObject({ code: 'invalid' })
   })
 
-  it('calls off its plugin’s questions when the process exits', async () => {
+  it.each<[string, (api: ReturnType<typeof pluginApi>, call: AbortController) => void]>([
+    ['the process exits', (api) => api.exited(caller.id)],
+    ['nobody waits any more for the call they are asked in', (_, call) => call.abort()],
+  ])('calls off its plugin’s questions when %s', async (_, end) => {
     let signal: AbortSignal | undefined
     const ask = (_: AskRequest, given: AbortSignal) =>
       new Promise<AskAnswer>((resolve) => {
@@ -287,9 +290,10 @@ describe('context.ask at the facade', () => {
         given.addEventListener('abort', () => resolve({ action: 'cancel' }))
       })
     const api = pluginApi(services({ ask }))
-    const answer = api.call(caller, 'ask', [QUESTION])
+    const call = new AbortController()
+    const answer = api.call({ ...caller, signal: call.signal }, 'ask', [QUESTION])
     await vi.waitFor(() => expect(signal).toBeDefined())
-    api.exited(caller.id)
+    end(api, call)
     await expect(answer).resolves.toBe(false)
   })
 })
@@ -479,7 +483,7 @@ describe('context.python at the facade', () => {
         name: 'Torch 运行环境',
         state: state(),
         previous: false,
-        ...(built && problem ? { problem } : {}),
+        ...(built && problem ? { problem, detail: 'hash mismatch for numpy' } : {}),
       },
     ]
     return {
@@ -511,6 +515,7 @@ describe('context.python at the facade', () => {
     await expect(api.call(runner, 'python.install', ['torch'])).rejects.toMatchObject({
       code: 'refused',
       message: expect.stringContaining('uv pip install 失败：哈希不符'),
+      detail: 'hash mismatch for numpy',
     })
   })
 

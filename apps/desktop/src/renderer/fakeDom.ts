@@ -7,7 +7,8 @@
  */
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, vi } from 'vitest'
+import { afterEach, vi, type Mock } from 'vitest'
+import type { api } from './bridge'
 
 /**
  * The roots the running test mounted, unmounted as it ends. One left mounted keeps rendering as its timers fire, and
@@ -21,8 +22,35 @@ afterEach(() => {
   mounted.clear()
 })
 
-/** The element `focus` was last called on. */
+// Nor does a frame come, unless the test brings its own: what follows its anchor from frame to frame, as an open menu
+// does, stays where it was first put. Stubbed as the module loads, so a test may move the camera, which cancels the
+// frame it waits for, before it mounts anything. A mount restores only a stub `unstubAllGlobals` removed, never one a
+// test supplied.
+function stubFrames(): void {
+  if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
+  if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  // Nor does a size ever change.
+  if (!('ResizeObserver' in globalThis))
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = () => undefined
+        disconnect = () => undefined
+      },
+    )
+}
+
+stubFrames()
+
+/** The element `focus` was last called on, until it is left with `blur`. */
 const keyboard: { focused: FakeNode | null } = { focused: null }
+
+/** Has React hear, at the root it listens on, that `node` was left. */
+function tellLeft(node: FakeNode): void {
+  let at = node
+  while (at.parentNode) at = at.parentNode
+  for (const listener of at.listeners['focusout'] ?? []) listener({ type: 'focusout', target: node, timeStamp: 0 })
+}
 
 class FakeNode {
   childNodes: FakeNode[] = []
@@ -45,6 +73,9 @@ class FakeNode {
   }
   get ownerDocument() {
     return document
+  }
+  get parentElement() {
+    return this.parentNode
   }
   get tagName() {
     return this.nodeName
@@ -75,6 +106,9 @@ class FakeNode {
   removeEventListener(type: string, listener: (event: object) => void) {
     this.listeners[type] = this.listeners[type]?.filter((l) => l !== listener) ?? []
   }
+  contains(node: FakeNode | null): boolean {
+    return !!node && (node === this || this.contains(node.parentNode))
+  }
   get children(): FakeNode[] {
     return this.childNodes.filter((n) => n.nodeType === 1)
   }
@@ -94,6 +128,8 @@ class FakeNode {
   getBoundingClientRect() {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
+  declare offsetHeight: number
+  declare offsetParent: object | null
   setPointerCapture = () => undefined
   hasPointerCapture = () => false
   releasePointerCapture = () => undefined
@@ -121,14 +157,47 @@ class FakeNode {
   focus = () => {
     keyboard.focused = this
   }
-  getContext = () => new Proxy({}, { get: () => () => undefined })
-  toBlob(done: (blob: Blob) => void) {
-    done(new Blob([], { type: 'image/png' }))
+  // A field left on Enter, which keeps what it holds as it hears it was left.
+  blur = () => {
+    if (keyboard.focused !== this) return
+    keyboard.focused = null
+    tellLeft(this)
   }
+  showModal = () => {
+    this.setAttribute('open', '')
+    this.focus()
+  }
+  close = () => this.removeAttribute('open')
+  // Nor is any text selected: a field that selects what it holds as it gets the keys, as a slider's value does, does not.
+  // Where the page puts a field's caret is kept.
+  select = () => undefined
+  value?: string
+  defaultValue?: string
+  caret?: number
+  get textLength() {
+    return (this.value ?? this.defaultValue ?? '').length
+  }
+  setSelectionRange = (at: number) => {
+    this.caret = at
+  }
+  // A canvas draws nothing, and what it shows is blank.
+  getContext = () => new Proxy({}, { get: (_, name) => (name === 'getImageData' ? blank : () => undefined) })
 }
+// Of every element at once, as a browser's are, so that a test can give all of them a size.
+Object.assign(FakeNode.prototype, { offsetHeight: 0, offsetParent: null })
+
+const blank = (_x: number, _y: number, width: number, height: number) => ({
+  data: new Uint8ClampedArray(width * height * 4),
+  width,
+  height,
+})
+
+/** The commands the page sent, without what tells the kernel which of them is which. */
+export const commandsOf = (execute: Mock<typeof api.execute>) => execute.mock.calls.map(([{ command, args }]) => ({ command, args }))
 
 /** `first` mounted on the fake DOM: rendered again with `show`, its text, and its buttons by the names they are read out by. */
 export function mount(first: ReactNode) {
+  stubFrames()
   // The body holds what opens in the window's top layer, such as a chip's menu, beside the page.
   const body = new FakeNode('BODY')
   keyboard.focused = null
@@ -138,7 +207,10 @@ export function mount(first: ReactNode) {
     body,
     // The root takes the custom properties a page sets on it, such as how tall the corner is; a query finds nothing.
     documentElement: new FakeNode('HTML'),
+    querySelector: () => null,
     querySelectorAll: () => [],
+    // No cookie, as in a page the gateway marked with none.
+    cookie: '',
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
     createElementNS: (_: string, tag: string) => new FakeNode(tag),
     createTextNode: (text: string) => new FakeNode('#text', text),
@@ -149,12 +221,15 @@ export function mount(first: ReactNode) {
   })
   // The page is a desktop's: wide and tall, motion not reduced, so no media query the page asks about matches.
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
+  // There is no layout, so nothing is ever told of a change.
+  const Observer = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  for (const observer of ['ResizeObserver', 'MutationObserver']) if (!(observer in globalThis)) vi.stubGlobal(observer, Observer)
   if (!('innerWidth' in globalThis)) vi.stubGlobal('innerWidth', 1600)
   if (!('innerHeight' in globalThis)) vi.stubGlobal('innerHeight', 900)
-  // Nor does a frame come, unless the test brings its own: what follows its anchor from frame to frame, as an open menu
-  // does, stays where it was first put.
-  if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
-  if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
   const page = new FakeNode('DIV')
   const root = createRoot(page as unknown as HTMLElement)
   mounted.add(root)
@@ -194,13 +269,15 @@ export function mount(first: ReactNode) {
       if (!target || !locked(target)) send({ type: 'click', target, timeStamp: 0 })
     })
   /**
-   * Sends event `type`, a pointer's for instance, with `init` to the element of class `name`, or else the one read out
-   * by `name`, as the page would; `own` is what the element has by then, as a video its length once its metadata loads.
+   * Sends event `type`, a pointer's for instance, with `init` to the element of class `at`, or else the one labelled
+   * `at` or the button that shows it, as the page would; `own` is what the element has by then, as a video its length once its metadata loads.
    */
-  const fire = (type: string, name: string, init: object = {}, own: object = {}) =>
+  const fire = (type: string, at: string, init: object = {}, own: object = {}) =>
     act(async () => {
       const target =
-        elements().find((n) => n.attrs.class?.split(' ').includes(name)) ?? elements().find((n) => n.attrs['aria-label'] === name)
+        elements().find((n) => n.attrs.class?.split(' ').includes(at)) ??
+        elements().find((n) => n.attrs['aria-label'] === at) ??
+        buttons().find((b) => name(b) === at)
       if (target) Object.assign(target, own)
       send({ type, target, timeStamp: 0, ...init })
     })
@@ -224,8 +301,33 @@ export function mount(first: ReactNode) {
       const { found, props } = field(name)
       if (!props.onChange) throw new Error(`No field to type in is read out as ${name}`)
       Object.assign(found, { value: text })
-      props.onChange({ type: 'change', target: found, currentTarget: found })
+      props.onChange({ type: 'change', target: found, currentTarget: found, nativeEvent: {} })
     })
+  /**
+   * Clicks into the field read out by `name` and types `text` letter by letter, through React itself, which `type` goes
+   * past: the event's `currentTarget` is gone once its handler returns, and `onSelect` hears where the caret went. Here React finds
+   * no `input` event as it loads, and so looks at the field as each key is let go, once it could attach itself to it.
+   */
+  const enter = async (name: string, text: string) => {
+    const { found } = field(name)
+    Object.assign(document, { activeElement: found })
+    Object.assign(found, { attachEvent: () => undefined, detachEvent: () => undefined })
+    const tells = (type: string) => act(async () => send({ type, target: found, timeStamp: 0 }))
+    Object.assign(found, { selectionStart: 0, selectionEnd: 0 })
+    for (const type of ['mousedown', 'focusin', 'mouseup']) await tells(type)
+    for (const letter of text) {
+      const value = valueOf(name) + letter
+      Object.assign(found, { value, selectionStart: value.length, selectionEnd: value.length })
+      await tells('keyup')
+    }
+    Object.assign(document, { activeElement: undefined })
+  }
+  /** What the field read out by `name`, or else the one with `name` as its hint, shows, as the page last set it. */
+  const valueOf = (name: string) => {
+    // A textarea React just made has its words as its default, which in a browser is its value until that is set.
+    const { value, defaultValue } = field(name).found as { value?: unknown; defaultValue?: unknown }
+    return String(value ?? defaultValue ?? '')
+  }
   /**
    * Presses `key` in the field read out by `name`, or else the one with `name` as its hint, as `type` types: to its
    * handler. Resolves to whether the handler kept the key from its browser default, such as typing a new line.
@@ -259,6 +361,13 @@ export function mount(first: ReactNode) {
       if (!target) throw new Error(`Nothing has the focus to hear ${key}`)
       send({ type: 'keydown', target, key, timeStamp: 0, preventDefault: () => undefined })
     })
+  /** What has the keyboard's focus, by the name it is read out by; undefined while nothing on the page has it. */
+  const focused = () => {
+    const { focused } = keyboard
+    return focused && elements().includes(focused) ? name(focused) : undefined
+  }
+  /** Where the page last put the caret in the field that has the keyboard's focus. */
+  const caret = () => keyboard.focused?.caret
   /** Sends `event` of `type` to what listens on the document, as a browser sends where the focus goes. */
   const tell = (type: string, event: object) =>
     act(async () => {
@@ -269,5 +378,25 @@ export function mount(first: ReactNode) {
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, headings, styleOf, text, click, fire, type, press, key, tell, settle, scrolled }
+  return {
+    show,
+    said,
+    links,
+    tagged,
+    headings,
+    styleOf,
+    text,
+    click,
+    fire,
+    type,
+    enter,
+    valueOf,
+    press,
+    key,
+    focused,
+    caret,
+    tell,
+    settle,
+    scrolled,
+  }
 }

@@ -1,13 +1,11 @@
-import type { BackendSummary, EnvInfo, PipelineInfo, Session } from '@picreation/kernel/shared/api'
-import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { ProjectDocument } from '@picreation/core'
+import type { PipelineInfo, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, PROMPT } from '@picreation/kernel/shared/image'
+import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
-import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { useToasts } from '../toast'
-import { OnServer } from '../ui/labels'
 import { PipelineView } from './PipelineView'
 
 // The page in a browser: its modules read the window and location at import. React checks the window for a focused
@@ -17,16 +15,8 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
-/** The desktop app's shell where a test sets one, the page being in a browser otherwise. */
-const desktop = vi.hoisted(() => ({ shell: undefined as Shell | undefined }))
-vi.mock(import('../shell'), async (real) => ({
-  ...(await real()),
-  get shell() {
-    return desktop.shell
-  },
-}))
 
-it('the 流程 of an imported picture says it has none, rather than reading one forever', async () => {
+it('the 提交内容 of an imported picture says it has none, rather than reading one forever', async () => {
   const params = { name: '导入', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 }
   const session = {
     document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
@@ -38,7 +28,7 @@ it('the 流程 of an imported picture says it has none, rather than reading one 
   }
   const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
-  expect(page.text()).toBe('导入的图片没有生成参数，也就没有流程。')
+  expect(page.text()).toBe('导入的图片没有生成参数，也就没有提交内容。')
 })
 
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
@@ -64,119 +54,139 @@ it.each([
   const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
   const text = page.text()
-  expect({ sampler: text.includes('采样器'), vae: text.includes('VAE'), seed: text.includes('种子') }).toEqual({
+  expect({
+    sampler: text.includes('采样器'),
+    vae: text.includes('VAE'),
+    seed: text.includes('种子'),
+    request: page.said().includes('原始请求'),
+  }).toEqual({
     sampler: taken,
     vae: taken,
     seed: true,
+    request: true,
   })
 })
 
-const OPEN = '在 ComfyUI 中打开'
-
-/**
- * The 流程 of a picture of a ComfyUI workflow, run by a backend that is `b` over one that edits and whose engine's page
- * is on its loopback, as a page `server` or not shows it, with the Python environments `envs`, the toasts showing and
- * what `window.open` was asked.
- */
-async function workflowFlow(b: Partial<BackendSummary>, server = false, envs: EnvInfo[] = []) {
-  const model = { id: 'workflow:flux.json', name: 'Flux', tiers: [''], capabilities: ['text-to-image'], backend: 'comfyui' }
-  const comfy = { id: 'comfyui', name: 'ComfyUI', plugin: 'picreation.backend-comfyui', ready: true, offers, edits: true }
-  const engine = { name: 'ComfyUI', version: '0.45.0', page: 'http://127.0.0.1:8188/' }
-  const backend = { models: [model], backends: [{ ...comfy, engine, ...b }], runsOn: {} }
+it('the 流程 names a single-source input and omits a redraw strength it will not submit', async () => {
+  const model = {
+    id: 'cloud:a:edit',
+    name: 'Edit',
+    tiers: [''],
+    capabilities: ['image-to-image', 'references'],
+    backend: 'a',
+    imageInputs: { mode: 'source' as const, maxImages: 1, strength: false },
+  }
+  const backend = { models: [model], backends: [{ id: 'a', offers }], runsOn: {} }
   const recipe = defaultRecipe({ model: model.id, tier: '', width: 512, height: 384, count: 1 }, backend, '灯塔')
-  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
   const session = {
-    document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    document: {
+      nodes: {
+        p: {
+          id: 'p',
+          type: IMAGE,
+          position: { x: 0, y: 0 },
+          params: { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} },
+        },
+        source: {
+          id: 'source',
+          type: IMAGE,
+          position: { x: 0, y: 0 },
+          params: { name: '人物底稿', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} },
+        },
+      },
+      edges: { e: { id: 'e', from: { node: 'source', port: 'image' }, to: { node: 'p', port: 'reference' } } },
+    },
     runs: [],
     backend,
-    envs,
     models: { models: [] },
     contributions: { entries: [] },
-    principal: { scopes: ['view', 'edit', 'run'] },
+    principal: { scopes: ['view', 'edit'] },
   }
-  const request = { ...recipe, kind: 'image', dir: '/run' }
-  vi.spyOn(api, 'pipeline').mockResolvedValue({ request, models: [], inputs: [], steps: [] } as unknown as PipelineInfo)
-  const opened = vi.fn()
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, open: opened })
-  const toasts: string[][] = [[]]
-  function Toasts() {
-    toasts[0] = useToasts().map((t) => t.text)
-    return null
-  }
-  const page = mount(
-    <OnServer value={server}>
-      <PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />
-      <Toasts />
-    </OnServer>,
-  )
+  const request = { ...recipe, model: 'edit', kind: 'image', dir: '/run', init: { asset: 'source', strength: 0.7 } }
+  vi.spyOn(api, 'pipeline').mockResolvedValue({
+    request,
+    models: [],
+    inputs: [{ node: 'source', role: 'reference' }],
+    steps: [],
+  } as unknown as PipelineInfo)
+  const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
-  return { page, opened, toasts: () => toasts[0] }
-}
-
-it('a page on the kernel’s machine opens the engine’s page once the workflow is in its list', async () => {
-  const edit = vi.spyOn(api, 'engineEdit').mockResolvedValue({ url: 'http://127.0.0.1:8188/' })
-  const { page, opened, toasts } = await workflowFlow({})
-  await page.click(OPEN)
-  expect({ edited: edit.mock.calls, opened: opened.mock.calls, told: toasts() }).toEqual({
-    edited: [['p']],
-    opened: [['http://127.0.0.1:8188/', '_blank', 'noopener']],
-    told: expect.arrayContaining(['已在 ComfyUI 中打开']),
-  })
+  expect({ source: page.text().includes('原图'), strength: page.text().includes('重绘幅度') }).toEqual({ source: true, strength: false })
 })
 
-const BUILT: EnvInfo[] = [{ plugin: 'picreation.backend-comfyui', id: 'comfyui', name: 'ComfyUI', state: 'ready', previous: false }]
-
-const LAN = { name: 'ComfyUI', version: '0.45.0', page: 'http://192.168.1.5:8188/' }
-
-it.each<[string, Partial<BackendSummary>, boolean, EnvInfo[], string, Shell?]>([
-  ['on a server', { machine: SERVER_MACHINE }, true, [], '仅本机：ComfyUI 在服务器上运行，这台设备打不开它的页面'],
-  ['for a remote machine’s engine', { machine: 'm1' }, false, [], '仅本机：ComfyUI 在远程机器上运行，这台设备打不开它的页面'],
+const feeding = { id: 'e', from: { node: 't', port: TEXT_OUT }, to: { node: 'p', port: PROMPT } }
+it.each<[string, boolean, (doc: ProjectDocument) => ProjectDocument]>([
   [
-    'for a remote machine’s engine not running',
-    { machine: 'm1', ready: false },
-    false,
-    [],
-    '仅本机：ComfyUI 在远程机器上运行，这台设备打不开它的页面',
+    'its words change',
+    true,
+    (doc) => ({ ...doc, nodes: { ...doc.nodes, t: { ...doc.nodes.t!, params: { name: '提示词片段 1', text: '油画' } } } }),
   ],
-  ['while the engine is not installed', { ready: false }, false, [], '未安装：需要「ComfyUI」'],
-  ['while the engine is not running', { ready: false }, false, BUILT, '未启动：「ComfyUI」没有运行'],
   [
-    'for a plain http page on another address, in the desktop app',
-    { engine: LAN },
-    false,
-    [],
-    '不支持：只能打开本机或 https 地址',
-    {} as Shell,
+    'its join changes',
+    true,
+    (doc) => ({ ...doc, nodes: { ...doc.nodes, p: { ...doc.nodes.p!, params: { ...doc.nodes.p!.params, textMode: 'before' } } } }),
   ],
-])('%s the button is greyed and opens nothing', async (_, b, server, envs, tip, shell) => {
-  desktop.shell = shell
-  const edit = vi.spyOn(api, 'engineEdit').mockResolvedValue({ url: 'http://127.0.0.1:8188/' })
-  const { page, opened } = await workflowFlow(b, server, envs)
-  await page.click(OPEN)
-  const button = page.tagged('button').find((a) => a['aria-label'] === OPEN)
-  expect({
-    tip: button?.['data-tip'],
-    greyed: button?.['aria-disabled'],
-    edited: edit.mock.calls.length,
-    opened: opened.mock.calls.length,
-  }).toEqual({
-    tip,
-    greyed: 'true',
-    edited: 0,
-    opened: 0,
+  ['it is connected', false, (doc) => ({ ...doc, edges: { e: feeding } })],
+])('the 流程 asks the kernel again once a snippet changes what the picture runs with: %s', async (_, fed, change) => {
+  const model = { id: 'cloud:a:flux-pro', name: 'M', tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
+  const backend = { models: [model], backends: [{ id: 'a', offers }], runsOn: {} }
+  const recipe = defaultRecipe({ model: model.id, tier: '', width: 512, height: 384, count: 1 }, backend, '灯塔')
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {}, textMode: 'after' }
+  const doc: ProjectDocument = {
+    nodes: {
+      p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+      t: { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } },
+    },
+    edges: fed ? { e: feeding } : {},
+  }
+  const session = {
+    document: doc,
+    runs: [],
+    backend,
+    models: { models: [] },
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'edit'] },
+  }
+  const request = { ...recipe, model: 'flux-pro', kind: 'image', dir: '/run' }
+  const pipeline = vi.spyOn(api, 'pipeline').mockResolvedValue({ request, models: [], inputs: [], steps: [] } as unknown as PipelineInfo)
+  pipeline.mockClear()
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const page = mount(<PipelineView store={store} id="p" />)
+  await page.settle()
+  await page.settle(() => store.set({ doc: change(store.state.doc) }))
+  expect(pipeline).toHaveBeenCalledTimes(2)
+})
+
+it('the 提交内容 of an older result made with other words of the snippet that still feeds the picture marks 提示词 as the snippet’s', async () => {
+  const model = { id: 'cloud:a:flux-pro', name: 'M', tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
+  const backend = { models: [model], backends: [{ id: 'a', offers }], runsOn: {} }
+  const recipe = (prompt: string) => defaultRecipe({ model: model.id, tier: '', width: 512, height: 384, count: 1 }, backend, prompt)
+  const result = (at: string, prompt: string) => ({
+    asset: `${at.repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: recipe(prompt), ownPrompt: '猫', inputs: [], seed: 7 },
   })
-})
-
-it('a backend without edit shows no button', async () => {
-  const { page } = await workflowFlow({ edits: undefined })
-  expect(page.said()).not.toContain(OPEN)
-})
-
-it('a failed edit shows its reason and opens nothing', async () => {
-  const reason = '不支持：这个工作流是 API 格式，ComfyUI 打不开'
-  vi.spyOn(api, 'engineEdit').mockRejectedValue(new Error(reason))
-  vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  const { page, opened, toasts } = await workflowFlow({})
-  await page.click(OPEN)
-  expect({ told: toasts(), opened: opened.mock.calls.length }).toEqual({ told: expect.arrayContaining([reason]), opened: 0 })
+  const results = [result('c', '猫，水彩'), result('d', '猫，油画')]
+  const params = { name: '猫', recipe: recipe('猫'), results, current: 0, size: 320, steps: [], outputs: {}, textMode: 'after' }
+  const session = {
+    document: {
+      nodes: {
+        p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+        t: { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '提示词片段 1', text: '油画' } },
+      },
+      edges: { e: feeding },
+    },
+    runs: [],
+    backend,
+    models: { models: [] },
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'edit'] },
+  }
+  const request = { ...recipe('猫，水彩'), model: 'flux-pro', kind: 'image', dir: '/run' }
+  vi.spyOn(api, 'pipeline').mockResolvedValue({ request, models: [], inputs: [], steps: [] } as unknown as PipelineInfo)
+  const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
+  await page.settle()
+  const chips = page.tagged('span').flatMap((a) => (a.class === 'focus-diff' ? [a['data-tip']] : []))
+  expect({ older: page.text().includes('这张结果的提交内容'), chips }).toEqual({ older: true, chips: ['提示词片段不同'] })
 })

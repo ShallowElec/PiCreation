@@ -8,10 +8,12 @@
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
+import { canStartFromPicture, kindOf, shownResult, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
-import { FocusBack } from '../chrome/TopClusters'
-import { ArrowBack, ArrowForward, Check, Export, Grid, Heart, IconButton, LikedOnly } from '../icons'
+import { FocusBack } from '../chrome/Header'
+import * as act from '../actions'
+import { ArrowBack, ArrowForward, Check, Export, Grid, Heart, IconButton, LikedOnly, Plus, Recipe, Trash } from '../icons'
+import { modelTitle, pickTier } from '../labels'
 import { duration } from '../motion'
 import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
@@ -42,6 +44,12 @@ export interface ReviewCommands {
   pick(): void
   export(): void
   show(item: ReviewItem): void
+  /** 删除这张: removes the result the keys are on from its picture. */
+  remove(): void
+  /** 做同款: back on the canvas, a new picture with the settings of the result the keys are on. */
+  same(): void
+  /** 用作参考: back on the canvas, that result shown on its picture, and a new picture with it as the reference. */
+  reference(): void
 }
 
 interface Props {
@@ -52,7 +60,7 @@ interface Props {
   /** Where each picture is on screen now, to fly from and back to. */
   from(id: string): Rect | null
   viewport: { w: number; h: number }
-  /** Where leaving goes back to: 画布, or 聚焦 when review was opened from a picture's focus view. */
+  /** Where leaving goes back to: 画布, or 编辑 when review was opened from a picture's page. */
   back: string
   /** Called once the pictures are back in their places. */
   onClosed(): void
@@ -95,7 +103,7 @@ function gridOf(aspects: number[], room: Rect): Rect[] {
   )
 }
 
-/** A button that says what it does, its key in its tip; `primary` for what review is for. */
+/** A button that says what it does, its key, if it has one, in its tip; `primary` for what review is for. */
 function TextButton({
   label,
   keys,
@@ -105,23 +113,45 @@ function TextButton({
   children,
 }: {
   label: string
-  keys: string
+  keys?: string
   primary?: boolean
   disabled: boolean
   onClick(): void
   children?: ReactNode
 }) {
+  const tip = keys ? `${label} ${keys}` : label
   return (
     <button
       className={`pill review-text${primary ? ' primary' : ''}`}
-      aria-label={`${label} ${keys}`}
-      data-tip={`${label} ${keys}`}
+      aria-label={tip}
+      data-tip={tip}
       disabled={disabled}
       onClick={onClick}
     >
       {children}
       {label}
     </button>
+  )
+}
+
+/**
+ * The settings a result was made with that tell results apart at a glance, a chip each: its model, size, 质量 where its
+ * model has more than one (`pickTier`) and seed, which a platform that draws its own tells none of.
+ */
+function MadeChips({ store, made }: { store: Store; made: NonNullable<Result['made']> }) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const { recipe } = made
+  const tier = pickTier(backend, recipe)
+  return (
+    <>
+      <Chip>{modelTitle(backend, library, recipe)}</Chip>
+      <Chip>
+        {recipe.width} × {recipe.height}
+      </Chip>
+      {tier && <Chip>{tier}</Chip>}
+      {made.seed !== undefined && <Chip>种子 {made.seed}</Chip>}
+    </>
   )
 }
 
@@ -141,6 +171,7 @@ function trace(elements: Iterable<HTMLElement>, flights: Animation[]) {
 export function ReviewView({ store, review, pictures, commands, from, viewport, back, onClosed }: Props) {
   const key = useKeyOf(store)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const backend = useStore(store, (s) => s.backend)
   const shown = shownOf(review, pictures)
   const current = currentOf(review, pictures)
   const ms = duration('glide', STEP_MS)
@@ -150,7 +181,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
     const made = p?.results[item.result]
     // The result the picture shows is drawn as the canvas draws it, after its edit steps.
     const r = p && made && (item.result === p.current ? shownResult(p) : made)
-    return p && made && r ? { name: p.name, r, liked: !!made.liked, seed: made.made?.seed, current: item.result === p.current } : null
+    return p && made && r ? { name: p.name, r, liked: !!made.liked, made: made.made, current: item.result === p.current } : null
   }
   const laid = (item: ReviewItem): Rect => {
     const d = drawn(item)
@@ -280,6 +311,10 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   }, [review.leaving])
 
   const shownLiked = !!(current && pictures(current.node)?.results[current.result]?.liked)
+  const shownPicture = current && pictures(current.node)
+  const removable = !!current && !!shownPicture && act.removable(shownPicture, current.result)
+  // A video's result is a clip, as its card's menu calls it.
+  const unit = current && shownPicture?.results[current.result]?.kind === 'video' ? '段' : '张'
   const picks = pickable(review, pictures)
   // The result its picture already shows is a state to read, not a button that does nothing.
   const isCurrent = !!current && pictures(current.node)?.current === current.result
@@ -365,7 +400,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           <span className="quiet-inline">
             {at} / {shown.length}
           </span>
-          {named?.seed !== undefined && <Chip>种子 {named.seed}</Chip>}
+          {named?.made && <MadeChips store={store} made={named.made} />}
         </span>
         <span className="review-actions">
           <IconButton label={`上一张 ${key('reviewPrevious')}`} disabled={shown.length < 2} onClick={commands.previous}>
@@ -387,6 +422,25 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           >
             <Export />
           </TextButton>
+          {mayEdit && (
+            <IconButton
+              label={removable || !current ? `删除这${unit} ${key('reviewRemove')}` : `只剩一${unit}结果，不能单独删除`}
+              disabled={!removable}
+              onClick={commands.remove}
+            >
+              <Trash />
+            </IconButton>
+          )}
+          {mayEdit && (
+            <TextButton label="做同款" disabled={!shownPicture?.recipe} onClick={commands.same}>
+              <Recipe />
+            </TextButton>
+          )}
+          {mayEdit && named && kindOf(named.r) === 'image' && canStartFromPicture(backend, 'image') && (
+            <TextButton label="用作参考" disabled={!current} onClick={commands.reference}>
+              <Plus />
+            </TextButton>
+          )}
           {mayEdit && (
             <span className="review-pick">
               {isCurrent ? (

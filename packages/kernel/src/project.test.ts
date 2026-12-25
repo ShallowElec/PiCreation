@@ -1,22 +1,81 @@
+import { createHash } from 'node:crypto'
+import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { stacked } from '@picreation/core'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { stacked, type ProjectDocument } from '@picreation/core'
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
-import { Project } from './project'
+import { fileSays } from './label/file'
+import { Project, writeAtomic } from './project'
+import { aiLabel, labelledPicture } from './shared/aiLabel'
+
+/** The file that is on another disk than the project, and what stops its copy from there once a part of it is written. */
+const far = vi.hoisted(() => ({ file: '', stop: undefined as AbortController | undefined }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>()
+  return {
+    ...fs,
+    rename: (async (from, to) => {
+      if (from === far.file) throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' })
+      await fs.rename(from, to)
+    }) as typeof fs.rename,
+    writeFile: (async (to, data, options) => {
+      if (far.stop) await fs.writeFile(to, 'a part')
+      far.stop?.abort()
+      await fs.writeFile(to, data, options)
+    }) as typeof fs.writeFile,
+  }
+})
 
 let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-project-'))
 })
 afterEach(async () => {
+  Object.assign(far, { file: '', stop: undefined })
   await rm(dir, { recursive: true, force: true })
 })
 
 /** Bytes the project takes for a PNG: the signature, then something that tells pictures apart. */
 const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
 const node = { id: 'n', type: 'image', position: { x: 1, y: 2 }, params: { name: '灯塔' } }
+const story = {
+  id: 'story/episode-1',
+  type: 'story',
+  position: { x: -10000, y: -10000 },
+  params: {
+    title: '潮汐来信',
+    script: '林遥按下播放键。',
+    shots: [
+      {
+        id: 'shot-2',
+        number: '2',
+        action: '渡轮亮灯',
+        people: '林遥',
+        scene: '防波堤',
+        sound: '船笛',
+        duration: '',
+        references: '',
+        source: '远处，渡轮的灯亮了。',
+        imageIds: ['picture'],
+      },
+      {
+        id: 'shot-1',
+        number: '1',
+        action: '按下播放键',
+        people: '林遥',
+        scene: '防波堤',
+        sound: '咔哒',
+        duration: '',
+        references: '',
+        source: '林遥按下播放键。',
+        imageIds: [],
+      },
+    ],
+  },
+}
 
 describe('Project', () => {
   it('creates a project in an empty folder and reopens what was saved', async () => {
@@ -27,12 +86,42 @@ describe('Project', () => {
     expect(reopened.document.nodes['n']).toEqual(node)
   })
 
+  it('reopens a hidden story node with its shot order and picture links', async () => {
+    const picture = { ...node, id: 'picture' }
+    await (await Project.open(dir, '海边', '0.1.0')).save({ nodes: { [story.id]: story, picture }, edges: {} })
+
+    const reopened = await Project.open(dir, 'ignored', '0.1.0')
+    const restored = reopened.document.nodes[story.id]
+    expect(restored).toEqual(story)
+    expect((restored?.params['shots'] as { id: string; imageIds: string[] }[]).map((shot) => [shot.id, shot.imageIds])).toEqual([
+      ['shot-2', ['picture']],
+      ['shot-1', []],
+    ])
+  })
+
   it('reopens each node with the stacking order it was saved with, and one saved without an order without one', async () => {
     const under = { ...node, id: 'u', order: -1 }
     await (await Project.open(dir, 'p', '0.1.0')).save({ nodes: { n: node, u: under }, edges: {} })
     const { nodes } = (await Project.open(dir, 'p', '0.1.0')).document
     expect(nodes).toEqual({ n: node, u: under })
     expect(stacked(nodes).map((n) => n.id)).toEqual(['u', 'n'])
+  })
+
+  it('writes only the newest document of those asked for while a save runs, and tells each once its own is in the file', async () => {
+    const project = await Project.open(dir, 'p', '0.1.0')
+    const written: number[] = []
+    const shade = (n: number) => ({
+      nodes: { n: { ...node, params: { n, toJSON: () => (written.push(n), { n }) } } } as unknown as ProjectDocument['nodes'],
+      edges: {},
+    })
+    const inFile = async () => JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')) as { document: ProjectDocument }
+    const first = project.save(shade(0))
+    // It is on its way once the call has returned.
+    await Promise.resolve()
+    const later = [1, 2, 3, 4].map((n) => project.save(shade(n)).then(inFile))
+    await first
+    expect((await Promise.all(later)).map((file) => file.document.nodes['n']?.params)).toEqual(Array(4).fill({ n: 4 }))
+    expect(written).toEqual([0, 4])
   })
 
   it('keeps saving after a save fails', async () => {
@@ -44,6 +133,18 @@ describe('Project', () => {
     await rm(join(dir, 'project.json'), { recursive: true })
     await project.save({ nodes: { n: node }, edges: {} })
     expect((await Project.open(dir, 'p', '0.1.0')).document.nodes['n']).toEqual(node)
+  })
+
+  it('leaves nothing of a file that could not be written', async () => {
+    await mkdir(join(dir, 'taken', 'by a folder'), { recursive: true })
+    await expect(writeAtomic(join(dir, 'taken'), 'a file')).rejects.toThrow()
+    expect(await readdir(dir)).toEqual(['taken'])
+  })
+
+  it('says in words that a project file is damaged, keeping what is wrong with it behind that', async () => {
+    await writeFile(join(dir, 'project.json'), '{"name": "灯塔')
+    const error = await Project.open(dir, 'p', '0.1.0').catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: 'refused', message: '项目文件已损坏，无法读取', cause: expect.any(SyntaxError) as unknown })
   })
 
   it('names the project file when it cannot be read, as when it is a folder', async () => {
@@ -63,6 +164,72 @@ describe('Project', () => {
   it('refuses bytes that are not a picture', async () => {
     const project = await Project.open(dir, 'p', '0.1.0')
     await expect(project.putAsset(new TextEncoder().encode('#!/bin/sh'))).rejects.toThrow('not a PNG')
+  })
+
+  describe('storing what a model made', async () => {
+    const photo = await sharp({ create: { width: 4, height: 3, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const label = (id: string) => aiLabel('PiCreation', id)
+    async function stored(bytes: Uint8Array) {
+      const warned: string[] = []
+      const project = await Project.open(dir, 'p', '0.1.0', (message) => warned.push(message))
+      const file = join(dir, 'made')
+      await writeFile(file, bytes)
+      const ids = [await project.putFile(file, label), await project.putFile(file, label)]
+      return { ids, path: project.assetPath(ids[0]!)!, warned }
+    }
+
+    it('writes its AI label, which names it by the hash it came with, and stores the same file once', async () => {
+      const { ids, path, warned } = await stored(photo)
+      expect(await fileSays(path)).toEqual({ label: label(createHash('sha256').update(photo).digest('hex').slice(0, 32)) })
+      expect(ids[1]).toBe(ids[0])
+      expect([await readdir(join(dir, 'assets')), warned]).toEqual([[ids[0]], []])
+    })
+
+    const chunk = (type: string) => Buffer.from(`${type}\x04\0\0\0data`, 'latin1')
+    const CUT_OFF = Buffer.from('\0\0\0\x0cftypisom\0\0\0\x20mdatwhat was', 'latin1')
+    it.each<[string, Uint8Array, string[]]>([
+      ['a file its platform labelled', await labelledPicture(photo, aiLabel('platform', '7')), []],
+      ['a sound with content credentials', Buffer.concat([Buffer.from('RIFF\x1c\0\0\0WAVE'), chunk('data'), chunk('C2PA')]), []],
+      ['a video cut off in the middle, which the log says', CUT_OFF, ['kept a file without its AI label: a damaged MP4']],
+    ])('keeps %s byte for byte', async (_, bytes, said) => {
+      const { path, warned } = await stored(bytes)
+      expect(Buffer.compare(await readFile(path), bytes)).toBe(0)
+      expect([...new Set(warned)]).toEqual(said)
+    })
+  })
+
+  describe('takes in a film', () => {
+    let project: Project
+    let film: string
+    const bytes = Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3, ...Array<number>(12).fill(7))
+    const held = async () => [await readdir(join(dir, 'assets')), (await readdir(dir)).includes('film.webm')]
+    beforeEach(async () => {
+      project = await Project.open(dir, 'p', '0.1.0')
+      film = join(dir, 'film.webm')
+      await writeFile(film, bytes)
+    })
+
+    it('without holding it twice', async () => {
+      const id = await project.takeFile(film, new AbortController().signal)
+      expect(await held()).toEqual([[id], false])
+    })
+
+    it('from another disk', async () => {
+      far.file = film
+      const id = await project.takeFile(film, new AbortController().signal)
+      expect(await readdir(join(dir, 'assets'))).toEqual([id])
+      expect(await readFile(project.assetPath(id)!)).toEqual(Buffer.from(bytes))
+    })
+
+    it.each(['before it is moved', 'while it is copied from another disk'])('leaving nothing of it when it is stopped %s', async (when) => {
+      const stop = new AbortController()
+      if (when === 'before it is moved') stop.abort()
+      else Object.assign(far, { file: film, stop })
+      await expect(project.takeFile(film, stop.signal)).rejects.toThrow('aborted')
+      expect(await held()).toEqual([[], true])
+    })
   })
 
   it.each(['../project.json', 'a.png', `${'0'.repeat(64)}.exe`])('gives no file for the id %j', async (id) => {

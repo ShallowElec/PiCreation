@@ -1,7 +1,7 @@
 /**
- * The app's log, opened from the row of icons in the corner, or from an engine's card with `source` its plugin: what
- * the engines and plugins say and what the kernel warns of, newest last. It follows new lines while the list is scrolled
- * to its end, and opening it marks the warnings and errors seen.
+ * The app's log, at the foot of 引擎与平台, or in an engine's card with `source` its plugin, which its filter starts at,
+ * as it does where an error opened it: what the engines and plugins say and what the app warns of, newest last. It
+ * follows new lines while the list is scrolled to its end, and opening it marks the errors seen.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LogEntry } from '@picreation/kernel/shared/api'
@@ -28,6 +28,8 @@ const shows = (levels: Levels, entry: LogEntry) =>
 const END_SLACK = 24
 
 const clock = (time: number) => new Date(time).toLocaleTimeString('zh-CN', { hour12: false })
+
+const APP_SOURCES: Partial<Record<string, string>> = { kernel: 'PiCreation', page: 'PiCreation 界面' }
 
 export function LogPanel({ store, source: only = '' }: { store: Store; source?: string }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
@@ -67,7 +69,8 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
     return stop
   }, [])
 
-  const nameOf = (id: string) => (id === 'kernel' ? 'PiCreation' : (plugins.find((p) => p.id === id)?.name ?? id))
+  // The app's two sources are the kernel's notes and the page's errors, such as a part of the canvas that failed to draw.
+  const nameOf = (id: string) => APP_SOURCES[id] ?? plugins.find((p) => p.id === id)?.name ?? id
   // PiCreation's own notes, such as a plugin started, are in English for the log's file, as is what any source logs at
   // `debug`; a page shows what the engines say, and what went wrong.
   const told = entries.filter((e) => e.level !== 'debug' && (e.source !== 'kernel' || e.level !== 'info'))
@@ -116,7 +119,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
   return (
     <>
       <div className="log-head">
-        <h3>引擎日志</h3>
+        <h3>日志</h3>
         <IconButton label={`复制 ${shown.length} 条`} small disabled={shown.length === 0} onClick={() => void copyShown()}>
           <Copy />
         </IconButton>

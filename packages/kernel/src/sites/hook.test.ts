@@ -61,13 +61,17 @@ async function hosted(source: string): Promise<{ host: PluginHost; said: string[
   const none = { backends: [], editSteps: [], exporters: [], importers: [], commands: [], agentTools: [], components: [] }
   host = new PluginHost({ ...plugin, ...none }, 'Hub', {
     catalog: () => {},
+    restarting: () => {},
     library: () => {},
     status: () => {},
     log: (from, _, line) => from === 'test.hub' && said.push(line),
+    ownFolders: () => [],
     shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
     api: async () => undefined,
     emit: () => {},
     exited: () => {},
+    silent: () => {},
+    heard: () => {},
   })
   const started = host
   await expect.poll(() => started.status().state, { timeout: 10_000 }).toBe('active')

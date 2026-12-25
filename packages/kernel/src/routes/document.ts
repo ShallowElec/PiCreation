@@ -7,12 +7,18 @@ import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
 import type { Principal } from '../shared/auth'
 import { readImage } from '../shared/image'
+import { because } from '../shared/reason'
 import { KernelError, type Handlers } from '../shared/rpc'
+import { cardsTakenOut } from '../shotCommands'
+import { told } from '../told'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
-export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
+export function documentRoutes(
+  parts: KernelParts,
+  takeNotice: () => Pick<Session, 'notice' | 'lostTasks'>,
+): Handlers<typeof documentCalls> {
   const {
     current,
     backends,
@@ -54,14 +60,17 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
           dir: scopes.includes('edit') ? s.project.dir : '',
           ...(ctx.principal?.projectOwner === undefined ? {} : { owner: ctx.principal.projectOwner }),
         },
+        documentId: s.documentId,
         document: s.bus.document,
         rev: s.bus.rev,
         history: s.history(actorOf(ctx.principal), account),
         saved: s.saved,
         backend: personal('backend', backends.info(OWNER, true), hearer),
         runs: s.runs.states(),
+        openRequests: s.openRequests(account),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
+        filmJob: s.films.job,
         settings: parts.settings(account),
         preferences: parts.preferences(account),
         plugins: hears('plugins') ? personal('plugins', plugins.info(), hearer) : { plugins: [], problems: [], allowsUnlisted: false },
@@ -74,7 +83,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         asks: hears('asks') ? personal('asks', asks.pending(), hearer) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? workspace.projectsOf(persons.get(account), root) : '' },
-        notice: takeNotice(),
+        ...takeNotice(),
         principal: { id, name, kind, scopes, ...(own === undefined ? {} : { account: own }), ...(root === undefined ? {} : { root }) },
         ...(parts.serverName === undefined
           ? {}
@@ -117,54 +126,80 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       }
       // A recipe set to a model the person brought in a file of theirs carries that file, as the card made of it does.
       const kept = withKeptSources(request, s.bus.document, (model) => parts.keptSource(model, account))
-      if (!(kept instanceof Promise)) return s.execute(kept, ctx.principal)
+      if (!(kept instanceof Promise)) {
+        const outcome = s.execute(kept, ctx.principal)
+        if (outcome.ok && request.command === 'film.save') {
+          // A writer may immediately close the project when this returns. The newest write has this edit too.
+          const failure = await s.written(s.bus.rev).then(
+            () => undefined,
+            (error: unknown) => told(because('项目未保存到磁盘', error), accountNeeded, ctx.principal?.scopes.includes('admin')),
+          )
+          if (failure) return { ok: false, code: 'unsaved', message: failure.message, detail: failure.detail, rev: outcome.rev }
+        }
+        return outcome
+      }
       const sent = await kept
       const now = current()
       if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }
       return s.execute(sent, ctx.principal)
     },
-    undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
+    undo: (baseRev, options, ctx) =>
+      undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),
     undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person, who spends of their own budget.
     run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
-    continueRuns: (nodes, ctx) => current().continueRuns(nodes, accountOf(ctx.principal)),
-    runSteps: async (node, until, ctx) => {
+    restartEngine: () => plugins.restartSilent(),
+    reconnect: (id, ctx) => current().reconnect(accountOf(ctx.principal), id),
+    checkRequest: (id, ctx) => current().checkRequest(accountOf(ctx.principal), id),
+    dismissRequest: (id, ctx) => current().dismissRequest(accountOf(ctx.principal), id),
+    saveRequests: () => current().saveRequests(),
+    continueRuns: async (nodes, said, ctx) => {
+      await spend.run({ ...said, ...originOf(ctx.principal), kind: 'held', nodes, client: ctx.client })
+    },
+    runSteps: async (node, until, options, ctx) => {
       await spend.run({
         ...originOf(ctx.principal),
         kind: 'steps',
         nodes: [node],
         client: ctx.client,
-        ...(until === undefined ? {} : { until }),
+        ...(until ? { until } : {}),
+        ...(options?.free ? { free: true } : {}),
+        ...(options?.again ? { again: true } : {}),
+        ...(options?.shown ? { shown: { [node]: options.shown } } : {}),
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
-    pipeline: (node, ctx) => current().pipeline(node, accountOf(ctx.principal)),
+    checkNew: (recipe, inputs, of, ctx) => current().checkNew(recipe, inputs, accountOf(ctx.principal), of),
+    pipeline: (node, result, ctx) => current().pipeline(node, accountOf(ctx.principal), result),
     engineEdit: (node, ctx) => {
       const s = current()
       return backends.edit(s.runJob(node, accountOf(ctx.principal)), (asset) => s.project.assetPath(asset))
     },
-    checkSteps: (node, ctx) => current().checkSteps(node, accountOf(ctx.principal)),
-    // Each click selects on the model the app picks for the task, which may charge for it, so it is a spend of the person's.
-    selectObject: (asset, points, ctx) =>
+    checkSteps: (node, options, ctx) => current().checkSteps(node, accountOf(ctx.principal), options),
+    // Each click selects on a model that may charge for it, so it is a spend of the person's.
+    selectObject: (asset, points, place, ctx) =>
       current().selectObject(
         asset,
         points,
         (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
         namedAccount(ctx.principal),
+        place,
       ),
+    depthMap: (asset, ctx) => current().depthMap(asset, namedAccount(ctx.principal)),
   }
 }
 
 /**
- * The pictures `request` deletes that someone other than the person `account` started (`startedBy`), with that
- * person's name. Deleting pictures is `node.delete`, the one command that deletes them by name.
+ * The pictures `request` deletes, or deletes results of, that someone other than the person `account` started
+ * (`startedBy`), with that person's name. Those are the commands that delete pictures by name, `node.delete` and
+ * `image.removeResults`, and those that take a shot's pictures out with it.
  */
 function othersPictures(doc: ProjectDocument, { command, args }: Request, account: string): { name: string; by: string }[] {
-  if (command !== 'node.delete') return []
-  const ids = (args as { ids?: unknown } | null)?.ids
+  const named = args as { ids?: unknown; id?: unknown } | null
+  const ids = command === 'node.delete' ? named?.ids : command === 'image.removeResults' ? [named?.id] : cardsTakenOut(doc, command, args)
   if (!Array.isArray(ids)) return []
   return ids.flatMap((id) => {
     const p = typeof id === 'string' ? readImage(doc.nodes[id]) : null

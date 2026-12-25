@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { inFull } from '../../../shared/failure'
 import type { ServersState } from '../../../shared/shell'
 import { expect, it, vi } from 'vitest'
 
@@ -13,6 +14,7 @@ vi.hoisted(() => {
 
 const { api } = await import('../../bridge')
 const { mount } = await import('../../fakeDom')
+const { servers } = await import('../../shell')
 const { Store } = await import('../../store')
 const { ServersPlace } = await import('./Servers')
 
@@ -59,6 +61,33 @@ it('读取主机指纹 waits for an SSH command greyed in place, saying what it 
   expect(reading).not.toHaveProperty('disabled')
   await shown.click('读取主机指纹')
   expect(scan).not.toHaveBeenCalled()
+})
+
+it('offers opening a server beside joining one: the command for a server already there, or a remote machine to add', async () => {
+  store.set({ place: { place: 'servers' } })
+  const shown = mount(<ServersPlace store={store} />)
+  await shown.settle()
+  await shown.click('开一台服务器')
+  expect(shown.text()).toContain('picreation-server serve --root ~/picreation-data')
+  await shown.click('添加机器')
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'add-machine', from: { place: 'servers' } })
+})
+
+it('says why a server cannot be added where it is added, and 详情 opens what the system said', async () => {
+  const detail = 'net::ERR_CONNECTION_REFUSED'
+  const add = vi.fn(() => Promise.reject(new Error(inFull(new Error('无法连接 https://gpu.example.com', { cause: new Error(detail) })))))
+  Object.assign(servers!, { add })
+  const shown = mount(<ServersPlace store={store} />)
+  await shown.settle()
+  await shown.click('通过网络')
+  await shown.type(
+    'https://服务器地址/i/…  或  https://服务器地址\n邀请码或配对码  123456\n桌面应用指纹  ABCD-…',
+    'https://gpu.example.com 123456',
+  )
+  await shown.click('连接')
+  expect([shown.text().includes('无法连接 https://gpu.example.com'), shown.text().includes(detail)]).toEqual([true, false])
+  await shown.click('详情')
+  expect(shown.text()).toContain(detail)
 })
 
 it('names 本机 once, with 当前 while the window is on it', async () => {

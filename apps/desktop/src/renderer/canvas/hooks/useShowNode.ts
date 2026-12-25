@@ -1,12 +1,60 @@
-import { useEffect } from 'react'
+import { readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import { cardOfShot } from '@picreation/kernel/shared/shots'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { named } from '../../actions'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Navigation } from '../navigation'
+import { NOTHING } from './useScene'
 
 /**
- * A row of the queue or a search hit asks for its picture or text: the camera flies there, a stop Back returns from,
- * and once it is, the node is selected and flashes, so the selection does not move the camera on again from wherever
- * the flight had got to.
+ * The canvas's selection. Other pages take the canvas's place, so it starts as what was selected when the canvas was
+ * left, of which `useScene` leaves out what is gone since. A shot chosen on such a page wins: the card it shows is
+ * selected, as 分镜's 定位 finds it, unless one of its cards still is, and a shot with no card leaves nothing selected. So
+ * does a node such a page asks for, which is selected once the camera is there: a card selected before would turn the
+ * camera back to itself on the way. What was selected as it was added stays so by the id the kernel gives it (`named`).
+ */
+export function useSelection(store: Store) {
+  const [held, setSelection] = useState<ReadonlySet<string>>(() => {
+    const { showNode, focusShot, selected, doc } = store.state
+    if (showNode) return NOTHING
+    const ofShot = (id: string) => readImage(doc.nodes[id])?.shotId === focusShot
+    if (!focusShot || [...selected].some(ofShot)) return selected
+    const card = cardOfShot(doc, focusShot)
+    return card === undefined ? NOTHING : new Set([card])
+  })
+  const added = useStore(store, (s) => s.added)
+  const selection = useMemo(() => named(held, added), [held, added])
+  useEffect(() => setSelection((now) => (now === held ? selection : now)), [held, selection])
+  return [selection, setSelection] as const
+}
+
+/**
+ * Keeps what is selected for what opens away from the canvas and for the canvas's next opening, and the one shot it is
+ * of, which is the one selected on the other pages. The shot chosen on such a page stays until something is selected
+ * here, since it may have no card yet.
+ */
+export function useKeepSelection(
+  store: Store,
+  selected: ReadonlySet<string>,
+  byId: ReadonlyMap<string, { p: Pick<ImageParams, 'shotId'> }>,
+): void {
+  const asked = useRef(store.state.focusShot)
+  const shots = new Set([...selected].map((id) => byId.get(id)?.p.shotId))
+  const shot = shots.size === 1 ? [...shots][0] : undefined
+  useLayoutEffect(() => {
+    if (selected.size > 0) asked.current = null
+    const focusShot = shot ?? asked.current
+    // A clip chosen in 剪辑 stays so with a card of its own shot, and while nothing is selected here.
+    const same = focusShot === store.state.focusShot && (shot !== undefined || selected.size === 0)
+    store.set({ selected, focusShot, focusClip: same ? store.state.focusClip : undefined })
+  }, [store, selected, shot])
+}
+
+/**
+ * A row of the queue or a search hit asks for its picture or text: whatever covers the canvas goes (`uncover`), as the
+ * queue is in the header, over that too, the camera flies there, a stop Back returns from, and once it is, the node is
+ * selected and flashes, so the selection does not move the camera on again from wherever the flight had got to.
  */
 export function useShowNode(o: {
   store: Store
@@ -14,10 +62,11 @@ export function useShowNode(o: {
   byId: ReadonlyMap<string, { rect: Rect }>
   cardById: ReadonlyMap<string, { rect: Rect }>
   setSelection: (ids: Set<string>) => void
+  uncover: () => void
   /** Whether the inspector is unfolded, so a picture selected on its own has it open. */
   inspectorShown: boolean
 }): void {
-  const { store, navigation, byId, cardById, setSelection, inspectorShown } = o
+  const { store, navigation, byId, cardById, setSelection, uncover, inspectorShown } = o
   const asked = useStore(store, (s) => s.showNode)
   useEffect(() => {
     if (!asked) return
@@ -27,6 +76,8 @@ export function useShowNode(o: {
     // has nothing to inspect, so it is shown in the whole window, even when a picture selected before has it open now.
     const inspector = inspectorShown && byId.has(asked)
     const arrived = () => setSelection(new Set([asked]))
-    if (rect) navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: asked, arrived, inspector })
-  }, [asked, store, byId, cardById, navigation, setSelection, inspectorShown])
+    if (!rect) return
+    uncover()
+    navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: asked, arrived, inspector })
+  }, [asked, store, byId, cardById, navigation, setSelection, uncover, inspectorShown])
 }

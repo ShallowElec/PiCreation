@@ -1,11 +1,12 @@
-import type { Actor } from '@picreation/core'
-import { mkdtemp, rm } from 'node:fs/promises'
+import type { Actor, ProjectDocument } from '@picreation/core'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { editStepContributionSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { APP_NODE_TYPES } from '../appManifest'
+import { FORMAT } from '../formats'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -14,18 +15,20 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
 import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
-import { readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
+import { NOTE, readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { undoAsking } from '../undo'
 import { Views } from '../views'
 import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
-import { editTools } from './edit'
+import { editTools, handleOf } from './edit'
+import { Handles } from './handles'
 import { registerReadTools } from './read'
-import { ToolRegistry, type CallerContext } from './registry'
+import { ToolRegistry, type CallerContext, type ToolContext } from './registry'
 import { LOCAL_LANE } from '../runs'
 
 const unused = () => {
@@ -34,12 +37,19 @@ const unused = () => {
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
+  unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
+  offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
-  steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
+  steps: { check: unused, run: unused, contribution: () => null, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
+  named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: unused,
   current: () => undefined,
   starting: () => false,
@@ -62,6 +72,8 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'local' },
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
+    { id: 'clip', name: 'Clip', tiers: ['high'], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
+    { id: 'wordless', name: 'Wordless', tiers: ['high'], takes: ['size'] },
     // A workflow of plugin acme.flow, whose author marked its length as an input.
     {
       id: 'flow',
@@ -74,7 +86,7 @@ const catalog: Offering = {
 }
 /** The backends as the read tools see them: the catalog's models, each with its backend. */
 const info: BackendInfo = {
-  models: catalog.models.map((m) => ({ ...m, backend: m.backend ?? 'local', capabilities: m.capabilities ?? [] })),
+  models: catalog.models.map((m) => ({ ...m, backend: m.backend ?? 'local', capabilities: m.capabilities ?? catalog.capabilities! })),
   runsOn: {},
   backends: [],
 }
@@ -85,6 +97,7 @@ const FLOW_FILE = { model: 'flow', plugin: 'acme.flow', asset: `${'f'.repeat(64)
 const steps: Contribution<'editSteps'>[] = [
   { id: 'upscale', name: '放大', settings: { factor: { type: 'number', title: '倍数', min: 1, max: 4 } }, defaults: { factor: 2 } },
   { id: 'adjust', name: '调色', settings: { brightness: { type: 'number', title: '亮度', min: -1, max: 1 } }, defaults: { brightness: 0 } },
+  { id: 'old', name: '旧调色', settings: { brightness: { type: 'number', title: '亮度' } }, defaults: { brightness: 0 }, retired: true },
 ].map(({ id, ...data }) => ({
   plugin: 'acme.steps',
   version: '1.0.0',
@@ -107,7 +120,8 @@ afterEach(async () => {
 })
 
 /** `server` makes it a server's kernel, which keeps each step under the person it was for. */
-async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
+async function setup(answer: AskAnswer['action'] = 'accept', server = false, document?: ProjectDocument) {
+  if (document) await writeFile(join(dir, 'project.json'), JSON.stringify({ version: FORMAT, name: 'p', document }))
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -119,6 +133,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
       llmSpent: () => undefined,
       spent: () => undefined,
       save: () => undefined,
+      openRequests: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
     () => `id${++ids}`,
@@ -160,7 +175,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
     async run(_args, ctx) {
       const outcome = ctx.session.bus.execute({
         command: 'node.create',
-        args: { type: 'note', position: { x: 0, y: 0 }, params: {} },
+        args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签 1', text: '' } },
         actor: ctx.actor,
         ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
         ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
@@ -205,7 +220,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.result as { id: string }
   }
-  return { call, user, views, shown, asked, placed }
+  return { call, user, views, shown, asked, placed, tools }
 }
 
 const doc = () => session.bus.document
@@ -342,7 +357,7 @@ describe('edit tools', () => {
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
   })
 
-  it('refuses to change the description of a picture a text feeds, as the picture is drawn from the text', async () => {
+  it('refuses to change the prompt of a picture whose text replaces it, as the picture is drawn from the text', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
     const [first] = pictureIds()
@@ -357,19 +372,74 @@ describe('edit tools', () => {
     expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('夜里的灯塔')
   })
 
-  it('adds a text that gives pictures their description by lines into their prompt ports, undone with the turn', async () => {
+  it('adds a text whose words go after pictures’ own prompts by lines into their prompt ports, undone with the turn', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
-    const added = await call('edit_texts', { texts: [{ create: '雪中灯塔', feeds: ['p1', 'p2'] }] })
-    expect(added.text).toBe('Added x1 "文本 1", the description of p1, p2.')
+    const added = await call('edit_texts', { texts: [{ create: '雪中', feeds: ['p1', 'p2'] }] })
+    expect(added.text).toBe('Added x1 "提示词片段 1", after the prompt of p1, p2.')
     const [text] = Object.values(doc().nodes).filter((n) => n.type === TEXT)
     expect(Object.values(doc().edges).map((e) => [e.from, e.to.port])).toEqual([
       [{ node: text!.id, port: TEXT_OUT }, PROMPT],
       [{ node: text!.id, port: TEXT_OUT }, PROMPT],
     ])
-    expect(pictureIds().map((id) => runRecipe(doc(), id, picture(id)!.recipe!).prompt)).toEqual(['雪中灯塔', '雪中灯塔'])
+    expect(pictureIds().map((id) => runRecipe(doc(), id, picture(id)!.recipe!).prompt)).toEqual(['灯塔，雪中', '海浪，雪中'])
     expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
     expect(doc()).toEqual({ nodes: {}, edges: {} })
+  })
+
+  it('changes the own words of a picture a text adds to, which the text’s words still join', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1'] }] })
+    await call('edit_recipes', { items: ['p1'], prompt: { set: '雪中灯塔' } })
+    const [first] = pictureIds()
+    expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('雪中灯塔，水彩')
+  })
+
+  it.each([
+    ['plain words', '油画', '雪中灯塔，油画，油画'],
+    ['words with $$ and $&', '$$ $&', '雪中灯塔，$$ $&，$$ $&'],
+  ])('replaces a phrase everywhere in a picture’s own prompt with %s, as written', async (_, words, prompt) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '雪中灯塔，水彩，水彩' }] })
+    await call('edit_recipes', { items: ['p1'], prompt: { replace: { find: '水彩', with: words } } })
+    expect(picture(pictureIds()[0]!)?.recipe?.prompt).toBe(prompt)
+  })
+
+  it('refuses to replace a phrase in the words a text joins to a picture’s prompt, naming the text to change instead', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩，柔和的光', feeds: ['p1'] }] })
+    const result = await call('edit_recipes', { items: ['p1'], prompt: { replace: { find: '水彩', with: '油画' } } })
+    expect([result.isError, result.text]).toEqual([
+      true,
+      '"水彩" is not in the own prompt of p1 but in the words the text x1 「提示词片段 1」 joins to it, which edit_recipes cannot change. ' +
+        'To change them in every picture x1 feeds, call edit_texts {"texts":[{"item":"x1","text":"…"}]}.',
+    ])
+  })
+
+  it('replaces a phrase in a picture’s own prompt that the words a text joins to it hold too, naming the text to change them in', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔，水彩' }] })
+    await call('edit_texts', { texts: [{ create: '水彩，柔和的光', feeds: ['p1'] }] })
+    const result = await call('edit_recipes', { items: ['p1'], prompt: { replace: { find: '水彩', with: '油画' } } })
+    expect(picture(pictureIds()[0]!)?.recipe?.prompt).toBe('灯塔，油画')
+    expect(result.text).toContain(
+      ' "水彩" is in the words the text x1 「提示词片段 1」 joins to it too, which edit_recipes left as they are: ' +
+        'to change them in every picture x1 feeds, call edit_texts {"texts":[{"item":"x1","text":"…"}]}.',
+    )
+  })
+
+  it('puts the words of a text before a picture’s own by connect’s join', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1'] }] })
+    const joined = await call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join: 'before' }] })
+    const [first] = pictureIds()
+    expect([joined.text, runRecipe(doc(), first!, picture(first!)!.recipe!).prompt]).toEqual([
+      'x1 feeds p1 as prompt, before its own.',
+      '水彩，灯塔',
+    ])
   })
 
   it('puts a text it adds left of the picture it feeds, its middle level with the picture’s by its own height', async () => {
@@ -393,8 +463,33 @@ describe('edit tools', () => {
     const [first] = pictureIds()
     expect([readText(text), runRecipe(doc(), first!, picture(first!)!.recipe!).prompt]).toEqual([
       { name: '天气', text: '雾中灯塔' },
-      '雾中灯塔',
+      '灯塔，雾中灯塔',
     ])
+  })
+
+  it('names a known text handle when its fields cannot be read', async () => {
+    const document: ProjectDocument = {
+      nodes: { broken: { id: 'broken', type: TEXT, position: { x: 0, y: 0 }, params: { name: '损坏的片段', text: 3 } } },
+      edges: {},
+    }
+    const { tools } = await setup('accept', false, document)
+    const editTexts = tools.find((tool) => tool.name === 'edit_texts')!
+    const handles = new Handles()
+    handles.of('x', 'broken')
+    handles.saw(['broken'], session.bus.rev)
+    const context: ToolContext = {
+      actor: 'agent:a',
+      signal: new AbortController().signal,
+      progress: () => undefined,
+      session,
+      handles,
+      grant: unused,
+      spend: unused,
+      startTask: unused,
+    }
+    await expect(editTexts.run({ texts: [{ item: 'broken', text: '雾中灯塔' }] }, context)).rejects.toMatchObject({
+      message: 'x1 is a text card whose fields cannot be read.',
+    })
   })
 
   it.each([
@@ -498,6 +593,12 @@ describe('edit tools', () => {
     ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图片参数无效'],
     ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
     ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
+    [
+      'a layout on a line that has none',
+      'connect',
+      { links: [{ from: 'p2', to: 'p1', role: 'init', layout: 'map' }] },
+      'only control lines have a layout',
+    ],
     ['a strength on a line that has none', 'connect', { links: [{ from: 'p2', to: 'p1', role: 'reference', strength: 0.5 }] }, 'has none'],
     [
       'a step setting out of range',
@@ -567,14 +668,14 @@ describe('edit tools', () => {
       'connect feeding a text',
       'connect',
       { links: [{ from: 'x2', to: 'p4', role: 'prompt' }] },
-      'x2 feeds p4 as prompt, replacing the prompt line from x1 into p4.',
+      'x2 feeds p4 as prompt, replacing the prompt line from x1 into p4, after its own.',
       ['p1>p4:init', 'p2>p4:reference', 'x2>p4:prompt'],
     ],
     [
       'edit_texts adding a text',
       'edit_texts',
       { texts: [{ create: '雾中灯塔', feeds: ['p4'] }] },
-      'Added x3 "文本 3", the description of p4, replacing the prompt line from x1 into p4.',
+      'Added x3 "提示词片段 3", after the prompt of p4, replacing the prompt line from x1 into p4.',
       ['p1>p4:init', 'p2>p4:reference', 'x3>p4:prompt'],
     ],
   ])('%s replaces the line in a socket that takes one, says which, and undoes as one step', async (_, tool, args, answer, after) => {
@@ -615,6 +716,266 @@ describe('edit tools', () => {
     ])
   })
 
+  it('has a layout it gives a picture, as it makes that or by a line after, taken for a photo', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪', inputs: [{ from: 'p1', role: 'control' }] }, { prompt: '雪' }] })
+    await call('connect', { links: [{ from: 'p1', to: 'p3', role: 'control' }] })
+    expect(Object.values(doc().edges).map((e) => e.to.port)).toEqual(['control', 'control'])
+    expect(pictureIds().map((id) => picture(id)?.recipe?.control.from)).toEqual([undefined, 'picture', 'picture'])
+  })
+
+  it('takes a layout for the depth map the agent says it is, as it makes the picture or by a line there', async () => {
+    const { call } = await setup()
+    const map = { from: 'p1', role: 'control', layout: 'map' }
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '雪' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪', inputs: [map] }] })
+    const from = () => pictureIds().map((id) => picture(id)?.recipe?.control.from)
+    const made = from()
+    await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] })
+    const drawn = from()
+    const said = await call('connect', { links: [{ ...map, to: 'p2' }] })
+    expect({ made, drawn, said: said.text, after: from() }).toEqual({
+      made: [undefined, undefined, undefined],
+      drawn: [undefined, 'picture', undefined],
+      said: 'p1 feeds p2 as control, as a depth map.',
+      after: [undefined, undefined, undefined],
+    })
+  })
+
+  const clip = { model: 'clip', output: 'video' }
+  it.each([
+    ['a video that starts on it shows that shot, under its name', clip, ['first'], { name: '镜头 3', shotId: 's3' }],
+    ['a video given a name shows that shot under the name', { ...clip, name: '夜航' }, ['first'], { name: '夜航', shotId: 's3' }],
+    ['a video that only ends on it is of no shot', clip, ['last'], { name: '夜' }],
+    ['a picture with it as reference is of no shot', {}, ['reference'], { name: '夜' }],
+    [
+      'a video then given 镜头 5 to start on, which its 首帧 keeps, shows that shot',
+      clip,
+      ['first', 'first'],
+      { name: '镜头 5', shotId: 's5' },
+    ],
+  ])('of what create_pictures feeds a shot’s picture, %s', async (_, fields, given, made) => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    user('node.setParams', { id: pictureIds()[0], params: { name: '镜头 3', shotId: 's3' } })
+    user('node.setParams', { id: pictureIds()[1], params: { name: '镜头 5', shotId: 's5' } })
+    for (const item of ['p1', 'p2']) await call('inspect_item', { item })
+    await call('create_pictures', {
+      pictures: [{ prompt: '夜', ...fields, inputs: given.map((role, i) => ({ from: `p${i + 1}`, role })) }],
+    })
+    const { name, shotId } = picture(pictureIds()[2]!)!
+    expect({ name, shotId }).toEqual(made)
+  })
+
+  /**
+   * The agent's tools on 第 1 集, whose storyboard has shot `s1`, with no number, and shot `s3`, numbered 3, and what
+   * canvas_view shows of it: selected, so that it is p1, picture `a`, for shot `shotId`, with LoRA `ink` and with picture `b`
+   * as its reference. With `later`, there is 第 2 集 too; with `action`, shot `s3` says that and `a` has no prompt of its own.
+   */
+  async function storyboarded(shotId = 's3', later = false, action = '') {
+    const blank = { action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    const story = {
+      title: '',
+      script: '',
+      shots: [
+        { ...blank, id: 's1', number: '' },
+        { ...blank, id: 's3', number: '3', action },
+      ],
+    }
+    const { film } = readFilm({})
+    const episodes = [{ ...film.episodes[0]!, story }, ...(later ? [emptyEpisode('e2', '第 2 集')] : [])]
+    const records = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }) => {
+      return [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }] as const
+    })
+    const of = defaultRecipe({ ...settings, height: 576 }, catalog, action ? '' : '灯塔')
+    const recipe = { ...of, loras: [{ id: 'ink', strength: 1 }], seed: 7 }
+    const card = { results: [], current: 0, size: 256, steps: [], outputs: {} }
+    const { call, views } = await setup('accept', false, {
+      nodes: {
+        ...Object.fromEntries(records),
+        a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { ...card, name: '镜头 3', shotId, recipe } },
+        b: { id: 'b', type: IMAGE, position: { x: 600, y: 0 }, params: { ...card, name: '参考', recipe: null } },
+      },
+      edges: { e: { id: 'e', from: { node: 'b', port: OUT }, to: { node: 'a', port: 'reference' } } },
+    })
+    views.report('tab', { ...view(0, 0), selection: ['a'] })
+    return { call, seen: (await call('canvas_view', {})).text }
+  }
+
+  it('inspect_item tells who goes along with a picture by its shot, and edit_recipes takes one off it and puts them back', async () => {
+    const { call } = await storyboarded()
+    const { film } = readFilm(doc().nodes)
+    const entity = (id: string, name: string, references: { asset: string; kind: 'image'; name: string }[]) => {
+      const revisions = [{ id: `${id}1`, created: 1, notes: '短发', avoid: '', variant: '', references }]
+      return { id, name, kind: 'character' as const, current: `${id}1`, revisions }
+    }
+    const [episode] = film.episodes
+    const shots = [{ id: 's3', references: ['lin', 'su'].map((id) => ({ entityId: id, revisionId: `${id}1` })) }]
+    const entities = [entity('lin', '林夏', [{ asset: `${'a'.repeat(64)}.png`, kind: 'image', name: '定妆' }]), entity('su', '苏晴', [])]
+    const args = filmEdit(film, { ...film, entities, episodes: [{ ...episode!, shots }] }, doc().nodes, 2)
+    expect(session.execute({ command: 'film.save', args }, undefined).ok).toBe(true)
+    const along = async () => /^Goes along .*$/m.exec((await call('inspect_item', { item: 'p1' })).text)?.[0]
+    const both =
+      'Goes along by the storyboard: 「林夏」 (character): description and 1 picture; 「苏晴」 (character): description only, as it has no picture.'
+    expect(await along()).toBe(both)
+    expect((await call('edit_recipes', { items: ['p1'], settings: { takeOff: ['林夏'] } })).text).toContain('p1: set settings')
+    expect(await along()).toBe('Goes along by the storyboard: 「苏晴」 (character): description only, as it has no picture.')
+    expect((await call('edit_recipes', { items: ['p1'], settings: { takeOff: ['林夏'] } })).text).toContain(
+      'No 「林夏」 goes along with p1',
+    )
+    await call('edit_recipes', { items: ['p1'], settings: 'shot' })
+    expect(await along()).toBe(both)
+  })
+
+  it.each([
+    [
+      'with its recipe and inputs, when given no others',
+      {},
+      { name: '镜头 3', recipe: { prompt: '夜里的灯塔', model: 'm1', height: 576, loras: [{ id: 'ink', strength: 1 }], seed: null } },
+      [['b', 'reference']],
+    ],
+    [
+      'with the name, model, seed and inputs given',
+      { name: '夜航', model: 'plain', seed: 5, inputs: [] },
+      { name: '夜航', recipe: { prompt: '夜里的灯塔', model: 'plain', height: 576, loras: [], seed: 5 } },
+      [],
+    ],
+  ])('variantOf adds another version of a shot’s picture, for that shot, %s', async (_, given, made, inputs) => {
+    const { call } = await storyboarded()
+    await call('create_pictures', { pictures: [{ prompt: '夜里的灯塔', variantOf: 'p1', ...given }] })
+    const variant = pictureIds().at(-1)!
+    expect(picture(variant)).toMatchObject({ shotId: 's3', from: 'a', ...made })
+    const lines = Object.values(doc().edges).filter((e) => e.to.node === variant)
+    expect(lines.map((e) => [e.from.node, e.to.port])).toEqual(inputs)
+  })
+
+  it.each([
+    ['after its own', '水彩，柔和的光', 'after', {}, '夜里的灯塔，水彩，柔和的光', 'p2 takes the words of text x1 「提示词片段 1」 too.'],
+    ['before its own', '水彩，柔和的光', 'before', {}, '水彩，柔和的光，夜里的灯塔', 'p2 takes the words of text x1'],
+    ['once written, on a text still empty', '', 'after', {}, '夜里的灯塔', 'p2 takes the words of text x1'],
+    [
+      'but not one that replaces them',
+      '水彩，柔和的光',
+      'replace',
+      {},
+      '夜里的灯塔',
+      'p2 goes without the words of text x1 「提示词片段 1」: they',
+    ],
+    [
+      'but not one whose words the agent wrote too',
+      '水彩，{prompt}，柔和的光',
+      'after',
+      { prompt: '水彩、夜里的灯塔, 柔和的光' },
+      '水彩、夜里的灯塔, 柔和的光',
+      'its prompt has them already.',
+    ],
+    ['but not one its model cannot take', '水彩，柔和的光', 'after', { model: 'wordless' }, '夜里的灯塔', '不接收提示词.'],
+  ])('a variant takes along a text that adds to the original’s words, %s', async (_, words, join, fields, prompt, said) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: words, feeds: ['p1'] }] })
+    await call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join }] })
+    const { text } = await call('create_pictures', { pictures: [{ prompt: '夜里的灯塔', variantOf: 'p1', ...fields }] })
+    const variant = pictureIds().at(-1)!
+    expect(runRecipe(doc(), variant, picture(variant)!.recipe!).prompt).toBe(prompt)
+    expect(text).toContain(said)
+  })
+
+  it.each<[string, Parameters<typeof storyboarded>, string]>([
+    ['by its number', ['s3'], 'shot 3'],
+    ['by its place where it has no number', ['s1'], 'shot 1'],
+    ['with its episode where there are several', ['s3', true], 'shot 3 of 「第 1 集」'],
+  ])('names the shot a picture is for %s, where an agent reads it and in the answer to variantOf', async (_, project, shot) => {
+    const { call, seen } = await storyboarded(...project)
+    const made = await call('create_pictures', { pictures: [{ prompt: '夜里的灯塔', variantOf: 'p1' }] })
+    const read = await call('inspect_item', { item: 'p3' })
+    expect(seen).toContain(`p1 「镜头 3」 · ${shot} · m1`)
+    expect(made.text).toContain(`p3 "镜头 3" for ${shot} (m1`)
+    expect(read.text).toContain(`p3 「镜头 3」 · ${shot} · at`)
+  })
+
+  it('tells that a picture follows its shot’s words, until edit_recipes changes them and again once it empties the prompt', async () => {
+    const { call, seen } = await storyboarded('s3', false, '船靠岸')
+    expect(seen).toContain("prompt (its shot's words): 船靠岸")
+    expect((await call('inspect_item', { item: 'p1' })).text).toContain("Its prompt follows its shot's words in the storyboard")
+    const changed = await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜里' } })
+    expect([picture('a')?.recipe?.prompt, changed.text]).toEqual([
+      '船靠岸，夜里',
+      expect.stringContaining("no longer follows its shot's words"),
+    ])
+    expect((await call('inspect_item', { item: 'p1' })).text).toContain('Its prompt is its own')
+    const emptied = await call('edit_recipes', { items: ['p1'], prompt: { set: '' } })
+    expect([picture('a')?.recipe?.prompt, emptied.text]).toEqual(['', expect.stringContaining("It follows its shot's words")])
+  })
+
+  it.each<[string, object, string]>([
+    ['a variant of its picture given no prompt', { variantOf: 'p1' }, ''],
+    ['a variant given the words the shot says', { variantOf: 'p1', prompt: '船靠岸' }, ''],
+    ['a video that starts on its picture', { ...clip, inputs: [{ from: 'p1', role: 'first' }] }, ''],
+    ['but not a variant given other words', { variantOf: 'p1', prompt: '夜航' }, '夜航'],
+  ])('what create_pictures makes for a shot follows its words: %s', async (_, given, prompt) => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const { text } = await call('create_pictures', { pictures: [given] })
+    expect(picture(pictureIds().at(-1)!)).toMatchObject({ shotId: 's3', recipe: { prompt } })
+    expect(text.includes('for shot 3, whose words it follows')).toBe(prompt === '')
+  })
+
+  it('has a variant of a card whose shot was taken out say what that said, until the shot is back', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const { film } = readFilm(doc().nodes)
+    const without = { ...film.episodes[0]!, story: { ...film.episodes[0]!.story, shots: [] } }
+    const save = (from: Film, to: Film) =>
+      session.bus.execute({ command: 'film.save', args: { ...filmEdit(from, to, doc().nodes, 1) }, actor: 'user' })
+    save(film, { ...film, episodes: [without] })
+    await call('inspect_item', { item: 'p1' })
+    await call('create_pictures', { pictures: [{ variantOf: 'p1' }, { variantOf: 'p1', prompt: '夜航' }] })
+    const prompts = () => pictureIds().flatMap((id) => (picture(id)?.from === 'a' ? [picture(id)?.recipe?.prompt] : []))
+    expect(prompts()).toEqual(['船靠岸', '夜航'])
+    save(readFilm(doc().nodes).film, film)
+    expect(prompts()).toEqual(['', '夜航'])
+  })
+
+  it('has a shot show the video create_pictures makes of its picture, however often it is asked, and no length typed for it', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const params = { results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }] }
+    session.bus.execute({ command: 'node.setParams', args: { id: 'a', params }, actor: 'system' })
+    await call('inspect_item', { item: 'p1' })
+    for (const item of ['p3', 'p4']) {
+      const { text } = await call('create_pictures', { pictures: [{ ...clip, inputs: [{ from: 'p1', role: 'first' }] }] })
+      expect(text).toContain(`Added ${item} "镜头 3" for shot 3, whose words it follows, which shows it from now on (clip, 1344×768, 3 s, `)
+      const [episode] = readFilm(doc().nodes).film.episodes
+      expect(episode!.shots).toEqual([{ id: 's3', references: [], card: pictureIds().at(-1) }])
+      expect(episode!.story.shots[1]).toMatchObject({ duration: '' })
+      expect(episode!.story.shots[1]).not.toHaveProperty('held')
+    }
+  })
+
+  it.each([
+    ['in the shape of the film', {}, { width: 1344, height: 768 }],
+    ['at the size asked for', { width: 720, height: 1280 }, { width: 720, height: 1280 }],
+  ])('create_pictures makes a shot’s video %s', async (_, size, made) => {
+    const { call } = await storyboarded()
+    await call('create_pictures', { pictures: [{ ...clip, ...size, inputs: [{ from: 'p1', role: 'first' }] }] })
+    expect(picture(pictureIds().at(-1)!)?.recipe).toMatchObject(made)
+  })
+
+  it.each([
+    ['one of no shot', {}],
+    ['a variant of an imported picture', { variantOf: 'p2' }],
+  ])('create_pictures asks for the prompt of %s and adds nothing', async (_, given) => {
+    const { call } = await storyboarded()
+    expect(await call('create_pictures', { pictures: [{ prompt: '灯塔' }, given] })).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('picture 2 needs a prompt'),
+    })
+    expect(pictureIds()).toHaveLength(2)
+  })
+
+  it('names no shot for a picture whose shot was deleted', async () => {
+    expect((await storyboarded('gone')).seen).toContain('p1 「镜头 3」 · m1')
+  })
+
   it('rewires a line to a new role and takes a line away', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
@@ -636,6 +997,19 @@ describe('edit tools', () => {
     ])
   })
 
+  it('changes a step of a retired kind, and adds none', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [id] = pictureIds()
+    const old = { id: 's', on: true, kind: 'acme.steps:old', version: 1, settings: { brightness: 0 } }
+    user('image.setSteps', { id, steps: [old] })
+    await call('find_items', {})
+    await call('edit_steps', { item: 'p1', ops: [{ change: 1, settings: { brightness: 0.5 } }] })
+    expect(picture(id!)?.steps).toEqual([{ ...old, settings: { brightness: 0.5 } }])
+    const added = await call('edit_steps', { item: 'p1', ops: [{ add: 'old' }] })
+    expect(added.text).toContain('No plugin offers the edit step old. Offered: acme.steps:upscale (放大), acme.steps:adjust (调色).')
+  })
+
   it('likes what each picture shows now', async () => {
     const { call, user } = await setup()
     const asset = `${'a'.repeat(64)}.png`
@@ -647,6 +1021,23 @@ describe('edit tools', () => {
     await call('find_items', {})
     expect(await call('set_liked', { items: ['p1'], liked: true })).toEqual({ text: 'Liked p1.' })
     expect(picture(id)?.results[0]?.liked).toBe(true)
+  })
+
+  it('names a note by the n handle the read tools give it, not by a picture’s', async () => {
+    const { user } = await setup()
+    const { id } = user('node.create', { type: NOTE, position: { x: 0, y: 0 }, params: { name: '便签 1', text: '客户要暖色' } })
+    // No edit tool takes a note, so its handle is asked for as a tool that came across one would.
+    expect(handleOf({ session, handles: new Handles() } as unknown as ToolContext, id)).toBe('n1')
+  })
+
+  it.each([
+    ['a text', TEXT, 'x1'],
+    ['a note', NOTE, 'n1'],
+    ['a frame', FRAME, 'f1'],
+  ])('names %s whose params fail to parse by the handle of its type, not by a picture’s', (_, type, named) => {
+    // Kept as it is in a project from an app that wrote its params otherwise.
+    const document = { nodes: { a: { id: 'a', type, position: { x: 0, y: 0 }, params: { name: 5 } } }, edges: {} }
+    expect(handleOf({ session: { bus: { document } }, handles: new Handles() } as unknown as ToolContext, 'a')).toBe(named)
   })
 
   it('gives an external agent a task whose changes, by any tool, undo as one step under its title', async () => {
@@ -661,7 +1052,7 @@ describe('edit tools', () => {
     expect(doc().nodes).toEqual({})
   })
 
-  it('refuses to connect to a picture someone changed since, and to change it after', async () => {
+  it('refuses to connect to a picture someone changed since, to change it after and to make another version of it', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
     const ids = pictureIds()
@@ -669,8 +1060,9 @@ describe('edit tools', () => {
     const results = [
       await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'reference' }] }),
       await call('edit_recipes', { items: ['p2'], prompt: { set: '暴风雨' } }),
+      await call('create_pictures', { pictures: [{ prompt: '暴风雨', variantOf: 'p2' }] }),
     ]
-    expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true])
+    expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true, true])
     expect([doc().edges, picture(ids[1]!)?.recipe?.prompt]).toEqual([{}, '人改的海浪'])
   })
 

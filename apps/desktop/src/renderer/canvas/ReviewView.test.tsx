@@ -39,10 +39,13 @@ const commands: ReviewCommands = {
   pick: nothing,
   export: nothing,
   show: nothing,
+  remove: nothing,
+  same: nothing,
+  reference: nothing,
 }
 
-/** Review `review` drawn for a page whose token holds `scopes`. */
-function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run']) {
+/** Review `review` of `of`'s pictures drawn for a page whose token holds `scopes`. */
+function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run'], of = pictures) {
   const store = new Store(
     {
       runs: [],
@@ -50,6 +53,8 @@ function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run']) {
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes },
+      backend: { models: [{ id: 'm', name: 'SDXL', backend: 'b', tiers: [''], capabilities: [] }], backends: [], runsOn: {} },
+      models: { models: [] },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -57,7 +62,7 @@ function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run']) {
     <ReviewView
       store={store}
       review={review}
-      pictures={pictures}
+      pictures={of}
       commands={commands}
       from={() => null}
       viewport={{ w: 1600, h: 1000 }}
@@ -68,6 +73,14 @@ function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run']) {
 }
 
 const opened = openReview(['p'], pictures)!
+
+it('review has no reference shortcut when no model can take a reference', () => {
+  expect(
+    reviewing(opened)
+      .said()
+      .some((s) => s.startsWith('用作参考')),
+  ).toBe(false)
+})
 
 it.each([
   ['a page that may edit', ['view', 'edit', 'run'], true],
@@ -98,4 +111,40 @@ it.each([
   expect(!!pick && !('disabled' in pick)).toBe(offered)
   // The text of the hint under the buttons, not of the state 当前 that stands in for the button.
   expect(page.text().includes('设为当前')).toBe(offered)
+})
+
+it('review names the shown result’s model, size and seed, which tell results apart', () => {
+  const recipe = { model: 'm', tier: '', width: 512, height: 384, seed: null, refs: [] }
+  const made = { ...picture, results: picture.results.map((r, i) => ({ ...r, made: { recipe, inputs: [], seed: 40 + i } })) }
+  const of = (id: string) => (id === 'p' ? (made as unknown as ImageParams) : undefined)
+  const text = reviewing(openReview(['p'], of)!, undefined, of).text()
+  expect(['SDXL', '512 × 384', '种子 41'].filter((said) => text.includes(said))).toEqual(['SDXL', '512 × 384', '种子 41'])
+})
+
+/** Picture 灯塔 as `p`, and as `q` with only its first result. */
+const withSingle = (id: string) =>
+  id === 'p' ? picture : id === 'q' ? { ...picture, results: picture.results.slice(0, 1), current: 0 } : undefined
+
+it.each([
+  ['one of three is offered', ['p'], '删除这张', 'offered'],
+  ['its picture’s only one is greyed, saying why', ['q', 'p'], '只剩一张结果，不能单独删除', 'greyed'],
+])('review’s 删除这张 on %s', (_, ids, label, state) => {
+  const button = reviewing(openReview(ids, withSingle)!, undefined, withSingle)
+    .tagged('button')
+    .find((attrs) => attrs['aria-label']?.startsWith(label))
+  expect(button ? ('disabled' in button ? 'greyed' : 'offered') : 'missing').toBe(state)
+})
+
+/** Picture 灯塔 as `p` with three video clips, and as `q` with only its first. */
+const clips = (id: string) => {
+  const shown = withSingle(id)
+  return shown && ({ ...shown, results: shown.results.map((r) => ({ ...r, kind: 'video' })) } as unknown as ImageParams)
+}
+
+it.each([
+  ['one of three', ['p'], '删除这段'],
+  ['its picture’s only one, greyed', ['q', 'p'], '只剩一段结果，不能单独删除'],
+])('review’s remove button on a video clip, %s, calls it a clip', (_, ids, label) => {
+  const said = reviewing(openReview(ids, clips)!, undefined, clips).said()
+  expect(said.some((name) => name.startsWith(label))).toBe(true)
 })

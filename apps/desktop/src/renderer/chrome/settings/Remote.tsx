@@ -10,7 +10,9 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Copy, IconButton, Revoke } from '../../icons'
+import { jump } from '../../places/places'
 import { pickPath, shell } from '../../shell'
+import type { Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip, Stat, Unavailable } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
@@ -60,8 +62,11 @@ export function When({
   )
 }
 
-export function Remote() {
-  return shell ? <RemoteSettings security={shell.security} /> : <InTheDesktopApp />
+/** Whose access it is: the person's own other devices, on their account and keys; a team has a server of its own. */
+const OWN_DEVICES = '你自己的其他设备打开访问地址、输入配对码即可进入这个画布，用的是你的账号和密钥。'
+
+export function Remote({ store }: { store: Store }) {
+  return shell ? <RemoteSettings store={store} security={shell.security} /> : <InTheDesktopApp />
 }
 
 /**
@@ -72,7 +77,7 @@ function InTheDesktopApp() {
   return (
     <>
       <Group title="远程访问">
-        <Row label="允许其他设备访问" note="开启后，同一网络中的设备打开访问地址，输入配对码即可进入画布。">
+        <Row label="允许其他设备访问" note={`开启后，${OWN_DEVICES}`}>
           <Unavailable look="ui-switch" label="允许其他设备访问" why="在桌面应用里开启">
             <span className="ui-switch-thumb" />
           </Unavailable>
@@ -89,7 +94,7 @@ function InTheDesktopApp() {
   )
 }
 
-function RemoteSettings({ security }: { security: Security }) {
+function RemoteSettings({ store, security }: { store: Store; security: Security }) {
   const [state, setState] = useState<RemoteState | null>(null)
   // Counts the answers, so the port field shows the served port again after a refused or cancelled change.
   const [answers, setAnswers] = useState(0)
@@ -127,8 +132,13 @@ function RemoteSettings({ security }: { security: Security }) {
   return (
     <>
       <Group title="远程访问">
-        <Row label="允许其他设备访问" note="开启后，同一网络中的设备打开下面的地址，输入配对码即可进入画布。开启前会再次确认。">
+        <Row label="允许其他设备访问" note={`开启后，${OWN_DEVICES}开启前会再次确认。`}>
           <Switch checked={state.enabled} label="允许其他设备访问" onChange={(enabled) => change({ enabled })} />
+        </Row>
+        <Row label="和同事一起用" note="同事各用自己的账号和密钥，在「服务器」里开放。">
+          <button className="link" onClick={() => jump(store, { place: 'servers' })}>
+            打开服务器
+          </button>
         </Row>
         <Row label="端口" note="1024–65535">
           <PortInput key={answers} value={state.port} label="端口" onChange={(port) => change({ port })} />
@@ -191,7 +201,7 @@ function RemoteSettings({ security }: { security: Security }) {
                       className="link bad"
                       onClick={() => {
                         setRevoking(null)
-                        void api.revokeDevice(d.id).then(refresh, act.failed)
+                        void api.revokeDevice(d.id).catch(act.failed).then(refresh)
                       }}
                     >
                       确认撤销

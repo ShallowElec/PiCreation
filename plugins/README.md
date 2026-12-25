@@ -8,6 +8,7 @@ Each folder here is one plugin, built in with the app. A new plugin is a pull re
 
 - `manifest.json`: `id` (`publisher.name`), `version`, `name`, `description` (one or two sentences in Chinese on what it does), `license`, `engines`, and `host`, `ui` and `contributes` as the plugin needs them. `ui` is the plugin's page module, which the kernel serves as [ARCHITECTURE.md](../ARCHITECTURE.md#processes) says. `license` is an SPDX expression such as `Apache-2.0`. A plugin under another licence than the repository's (Apache-2.0, [LICENSE](../LICENSE)) also carries that licence's text in a `LICENSE` file.
 - `host/index.ts` when the plugin has host code: it exports `activate(context)`, and of the workspace's packages it imports only `@picreation/plugin-api` (and `@picreation/starry` for UI).
+- When a run fails, one Chinese sentence as the error's message that names what is wrong (the node, the model's file, the LoRA), and the engine's own words, untouched, as `said` (plugin-api's `RunError`), never the prompt or other parts of the request. What the plugin does not recognise it says in general and leaves to `said`, rather than guess at the cause.
 - `package.json` and `tsconfig.json` when it has code, so it has types and tests like any package of the workspace.
 - `README.md` when what it does is not plain from its manifest.
 - A line in [.github/CODEOWNERS](../.github/CODEOWNERS) naming the plugin's owner, who reviews its changes.

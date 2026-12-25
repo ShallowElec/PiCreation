@@ -3,6 +3,7 @@
  * `../views.ts`; the page's is `renderer/canvas/viewReport.ts`.
  */
 import { z } from 'zod'
+import { openedSchema } from './film'
 
 const finite = z.number().refine(Number.isFinite)
 
@@ -17,6 +18,8 @@ export const clientViewSchema = z.strictObject({
   selection: z.array(z.string()),
   /** The picture open in depth. */
   open: z.string().optional(),
+  /** The episode and the cuts open, whichever workspace the page shows. */
+  film: openedSchema.optional(),
   /** Whether the page's window has the keyboard focus. */
   focused: z.boolean(),
 })

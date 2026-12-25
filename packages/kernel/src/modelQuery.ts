@@ -60,15 +60,21 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     const has = (c: Choice) => c.id === id || entryOf(c, h.entries)?.id === id
     const models = info.models.filter((m) => m.id === id)
     const withAddOns = info.backends.filter((b) => [...b.offers.loras, ...b.offers.vaes, ...b.offers.controls].some(has))
+    const short = models.every((m) => m.unfit !== undefined || m.lacking?.length) ? models.find((m) => m.unfit === undefined) : undefined
+    const what = short?.lacking ?? []
     return {
       runsOn: unique([...models.map((m) => m.backend), ...withAddOns.map((b) => b.id)]),
       capabilities: unique(models.flatMap((m) => m.capabilities)),
+      ...(models[0]?.unfit !== undefined && models.every((m) => m.unfit !== undefined) ? { unfit: models[0].unfit } : {}),
+      ...(what.length ? { lacking: { count: what.length, why: short?.note ?? `缺少 ${what.join('、')}` } } : {}),
     }
   }
   // Which family a text encoder or a VAE is for cannot be told from its tensors, so one of the kind counts unless it
   // names another family: a VAE's family is known only where a plugin or the person said it.
   const holds = (part: Part, family: string | undefined) =>
-    h.entries.some((e) => e.kind === part && (part === 'text-encoder' || !e.architecture || e.architecture === family))
+    h.entries.some(
+      (e) => e.kind === part && !h.about(e.id).incomplete && (part === 'text-encoder' || !e.architecture || e.architecture === family),
+    )
   // Only the backends that run the model: another's part may not load with it. Which family a part is for, a backend's
   // library does not say.
   const offers = (part: Part, runsOn: string[]): MissingPart['offers'] =>

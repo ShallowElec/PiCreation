@@ -8,6 +8,7 @@
  */
 import type { GatewayFile } from '../gateway/halt'
 import type { MachineProbe, MachineServer } from '../shared/calls/machines'
+import { because } from '../shared/reason'
 import { workerFileSchema, type WorkerFile } from '../worker'
 import { sendFile, ssh, SshError, type Connection } from './command'
 
@@ -279,7 +280,7 @@ async function nodeRuns(remote: Remote, node: string, installing?: (systemPackag
   for (let tried = false; ; tried = true) {
     const facts = new Map((await remote.sh(NODE_RUNS, [node])).split('\n').map((line) => line.split('\t', 2) as [string, string]))
     const failed = facts.get('failed')
-    if (failed !== undefined) throw new Error(`Node 在这台机器上运行不了：${failed}`)
+    if (failed !== undefined) throw new Error('Node 在这台机器上运行不了', { cause: failed })
     const library = facts.get('library')
     if (library === undefined) return
     const manager = facts.get('manager') ?? ''
@@ -288,16 +289,14 @@ async function nodeRuns(remote: Remote, node: string, installing?: (systemPackag
     if (!known || !manager) throw new Error(`缺少系统库 ${library}：请在机器上装好它后重试`)
     const name = manager === 'apt-get' ? known.apt : known.rpm
     const command = `${as === 'root' ? '' : 'sudo '}${manager === 'apt-get' ? 'apt' : manager} install ${name}`
-    const refused = `缺少系统库 ${library}：请在机器上运行 ${command} 后重试`
-    if (tried || !as) throw new Error(refused)
+    const itself = `请在机器上运行 ${command} 后重试`
+    if (tried || !as) throw new Error(`缺少系统库 ${library}：${itself}`)
     installing?.(name)
     try {
       await remote.sh(INSTALL_PACKAGE, [manager, name, as])
     } catch (error) {
       if (error instanceof SshError && error.kind !== 'other') throw error
-      throw new Error(`${refused}（自动安装没有成功：${error instanceof Error ? error.message.trim() : String(error)}）`, {
-        cause: error,
-      })
+      throw new Error(`缺少系统库 ${library}，自动安装没有成功：${itself}`, { cause: error })
     }
   }
 }
@@ -394,7 +393,7 @@ export async function install(
   progress.step?.('node')
   const node = async (url?: string) => (await remote.sh(INSTALL_NODE, [dataDir, options.nodeSha256, ...(url ? [url] : [])])).trim()
   let installed = await node()
-  const failures: string[] = []
+  const failures: unknown[] = []
   for (const url of options.nodeUrls) {
     if (installed) break
     progress.source?.(url)
@@ -403,10 +402,10 @@ export async function install(
     } catch (error) {
       // ssh's own failure is the machine's, not the source's: the next source would fail the same way.
       if (error instanceof SshError && error.kind !== 'other') throw error
-      failures.push(error instanceof Error ? error.message : String(error))
+      failures.push(error)
     }
   }
-  if (!installed) throw new Error(failures.join('\n') || 'no source to fetch Node from')
+  if (!installed) throw because('无法在这台机器上安装 Node', new AggregateError(failures, 'no source gave Node'))
   await nodeRuns(remote, installed, (name) => progress.systemPackage?.(name))
   progress.step?.('bundle')
   return { node: installed, worker: await putBundle(remote, dataDir, bundle, progress.sent) }
@@ -416,7 +415,7 @@ export async function install(
  * Whether a pid runs (a zombie does not; no pid neither, which would read /proc//stat, the system's); the pid in a
  * worker folder's `worker.json`; and whether that pid is the worker of the folder, its argv holding `--data <folder>`.
  * A worker.json outlives a worker that crashed, and a container that restarted counts its pids from 1 again, so the pid
- * alone may by now be someone else's process.
+ * alone may by now be someone else's process. `nap` is the pause between two looks at one of them.
  */
 const PROCESSES = `
 running() {
@@ -440,6 +439,11 @@ has() {
   }
 }
 worker() { has "$(pid "$1")" --data "$1"; }
+# Sleeps a fifth of a second and counts the fifths in \`waited\`; POSIX promises whole seconds only, so 1 s where the
+# machine's sleep refuses a fraction.
+nap() {
+  if sleep 0.2 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 5)); fi
+}
 # Whether a server runs on root $1: the run.sh started for it, which starts its gateway again after an update or a
 # crash, or the gateway itself, however it was started.
 serving() {
@@ -487,9 +491,8 @@ waited=0
 until [ -s "$data/worker.json" ]; do
   if ! running "$started"; then echo "it exited before it was ready:" >&2; tail -n 20 "$data/worker.log" >&2; exit 1; fi
   # The kernel starts its plugins before it listens: seconds, on a slow disk tens of them.
-  waited=$((waited + 1))
-  if [ "$waited" -gt 120 ]; then echo "not ready after 120 s, see $data/worker.log" >&2; exit 1; fi
-  sleep 1
+  if [ "$waited" -ge $((120 * 5)) ]; then echo "not ready after 120 s, see $data/worker.log" >&2; exit 1; fi
+  nap
 done
 cat "$data/worker.json"
 `
@@ -521,9 +524,8 @@ if worker "$data"; then
   kill -TERM "$p"
   waited=0
   while running "$p"; do
-    waited=$((waited + 1))
-    if [ "$waited" -gt "$grace" ]; then kill -s KILL -- "-$p" 2>/dev/null || true; break; fi
-    sleep 1
+    if [ "$waited" -ge $((grace * 5)) ]; then kill -s KILL -- "-$p" 2>/dev/null || true; break; fi
+    nap
   done
 fi
 rm -f "$data/worker.json"
@@ -635,7 +637,7 @@ undo() {
   tail -n 20 "$root/serve.log" >&2
   kill -TERM -- "-$started" 2>/dev/null || true
   waited=0
-  while running "$started" && [ "$waited" -lt 30 ]; do waited=$((waited + 1)); sleep 1; done
+  while running "$started" && [ "$waited" -lt $((30 * 5)) ]; do nap; done
   kill -s KILL -- "-$started" 2>/dev/null || true
   if [ -n "$wrote" ]; then rm -f "$root/worker/gateway.json"; fi
   if [ -n "$made" ]; then rm -f "$root/worker"; fi
@@ -647,9 +649,8 @@ until worker "$root/worker"; do
   # run.sh starts a gateway that exited again 5 s later, which would only fail the same way.
   if ! running "$started" || grep -q 'exited with' "$root/serve.log"; then undo 'the server exited before it was ready'; fi
   # The gateway makes its certificate, then the worker starts its plugins: seconds, on a slow disk tens of them.
-  waited=$((waited + 1))
-  if [ "$waited" -gt 180 ]; then undo 'the server was not ready after 180 s'; fi
-  sleep 1
+  if [ "$waited" -ge $((180 * 5)) ]; then undo 'the server was not ready after 180 s'; fi
+  nap
 done
 `
 
@@ -665,7 +666,7 @@ end() {
   has "$1" "$2" "$3" || return 0
   kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || true
   waited=0
-  while running "$1" && [ "$waited" -lt 30 ]; do waited=$((waited + 1)); sleep 1; done
+  while running "$1" && [ "$waited" -lt $((30 * 5)) ]; do nap; done
   kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || true
 }
 end "$(cat "$root/serve.pid" 2>/dev/null || true)" --root "$root"

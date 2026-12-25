@@ -6,69 +6,84 @@
  * ‹ or I folds it to a tab on the edge, and it stays folded for every selection until opened again. It reads the backend
  * and the project only while something is selected, and checks a run only while it holds the run button.
  */
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import {
   fitChange,
   freshness,
+  currentInputs,
   inputEdges,
+  inputName,
+  isPictureAsset,
   isStale,
   money,
   offersFor,
+  olderMade,
   placesOf,
+  PROMPT,
+  promptOf,
   promptSource,
   runRecipe,
+  shownAsset,
   readImage,
   roleName,
-  stepChain,
-  stillOf,
   takes,
   type ImageParams,
   type Recipe,
   type Result,
+  type Socket,
+  type Taken,
 } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import type { Cell } from '@picreation/kernel/shared/sweep'
-import { readText } from '@picreation/kernel/shared/text'
+import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
+import { api } from '../bridge'
 import type { ModelPick } from '../actions'
-import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
-import { modelTitle, tierName, vaeName } from '../labels'
-import { placeAt } from '../places/places'
-import { useEditSteps, useKeyOf } from '../registry'
+import { ColabLeft, Problem, useColab } from '../chrome/settings/Machines'
+import { ChevronDown, Close, Copy, Film, Frame, Models, Picture, Plugin } from '../icons'
+import { bestTier, lacksTier, modelTitle, toTier, vaeName } from '../labels'
+import { jump, placeAt } from '../places/places'
+import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { Switch } from '../ui/inputs'
 import { CountBadge, Stat } from '../ui/labels'
 import {
   BusyRun,
   choosePlace,
+  FullWords,
   hasPlace,
   ModelChip,
   modelNameOf,
   NoPlace,
   PlaceChip,
+  placeStop,
   PromptField,
-  PromptFrom,
+  PromptWith,
   ResultsStrip,
   RunAll,
   RunGo,
   runOrFix,
   RunSummary,
+  TierChip,
   useNeeding,
   Value,
   type CardActions,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
-import { differences, diffLine } from './differences'
-import { StepInspector, StepList } from './EditLayer'
+import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
+import { StateRow } from './StateRow'
+import { useCast } from './hooks/useCast'
 import { useFailure, useRunStep } from './hooks/useCheck'
-import type { FocusCard } from './focus'
 import { pluginFields, PluginFieldRows, type PluginFields } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
 import type { CardTiers } from './lod'
-import { ModelMenu, placeName, recipeRows, runBlocker } from './ModelPicker'
+import { ModelMenu, placeName, recipeRows } from './ModelPicker'
 import {
   CompareMenu,
   CountItems,
@@ -85,25 +100,19 @@ import {
   SizeItems,
   startsInText,
   statusOf,
-  TierItems,
   Triggers,
   useQueuePlace,
+  useRefusedPick,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
 
-/**
- * What the inspector shows: the one picture selected, several pictures, the one frame selected with its pictures, an
- * input or older result chosen in a picture's focus view, or an edit step of a picture, chosen in its focus view or
- * while it is edited. A plugin's card in the focus view shows itself.
- */
+/** What the inspector shows: the one picture selected, several pictures, or the one frame selected with its pictures. */
 export type Inspected =
   | { kind: 'picture'; id: string }
   /** Several cards selected, the pictures among them `ids`; `label` counts them all, texts too (「已选 3 项」). */
   | { kind: 'pictures'; ids: string[]; label: string }
   | { kind: 'frame'; id: string; name: string; members: string[] }
-  | { kind: 'focus'; id: string; card: Extract<FocusCard, { kind: 'input' | 'text' | 'result' }> }
-  | { kind: 'step'; id: string; step: string }
 
 interface Props {
   store: Store
@@ -115,16 +124,11 @@ interface Props {
   picks: Record<string, ModelPick[]>
   setPicks(id: string, also: ModelPick[]): void
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
-  sweep(id: string, cells: Cell[], title: string): void
-  /**
-   * The header's × (取消选择). Without it the panel has no ×: in the editor the × could only fold the panel, which its
-   * fold control already does, and two controls for one thing read as two different things.
-   */
-  deselect?(): void
-  /** The picture is open in its focus view, whose picture holds its run button (FocusScene.tsx). */
-  focused?: boolean
-  /** Opens the picture in the editor at its step `step`; from a focus view, flattening it. */
-  editStep?(step: string): void
+  sweep(id: string, cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]): void
+  /** The header's × (取消选择). */
+  deselect(): void
+  /** Opens the picture's page at its state `step`. */
+  editStep?(step: string | null): void
 }
 
 export function Inspector(props: Props) {
@@ -150,17 +154,14 @@ export function Inspector(props: Props) {
         <span>{name}</span>
       </button>
     )
-  // The panel stays as the selection changes, so it slides in once; what it holds is new for each selection.
+  // The panel stays as the selection changes, so it slides in once; what it holds is new for each selection, so each
+  // opens at its top, not where the last one was scrolled to.
   return (
     <aside className="inspector" aria-label="参数面板">
       {inspected.kind === 'picture' ? (
         <PictureInspector key={inspected.id} {...props} id={inspected.id} />
       ) : inspected.kind === 'pictures' ? (
         <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} label={inspected.label} />
-      ) : inspected.kind === 'focus' ? (
-        <FocusInspector {...props} id={inspected.id} card={inspected.card} />
-      ) : inspected.kind === 'step' ? (
-        <StepSection {...props} id={inspected.id} step={inspected.step} />
       ) : (
         <FrameInspector key={inspected.id} {...props} frame={inspected} />
       )}
@@ -183,8 +184,7 @@ function Panel({
   name: ReactNode
   /** A state or a count after the name. */
   mark?: ReactNode
-  /** The header's ×, when the panel has one (`Props.deselect`). */
-  deselect: (() => void) | undefined
+  deselect(): void
   foot?: ReactNode
   children?: ReactNode
 }) {
@@ -203,11 +203,9 @@ function Panel({
         >
           <ChevronDown />
         </button>
-        {deselect && (
-          <button className="card2d-icon" aria-label="取消选择 Esc" data-tip="取消选择 Esc" onClick={deselect}>
-            <Close />
-          </button>
-        )}
+        <button className="card2d-icon" aria-label="取消选择 Esc" data-tip="取消选择 Esc" onClick={deselect}>
+          <Close />
+        </button>
       </header>
       {children && <div className="inspector-body">{children}</div>}
       {foot && <footer className="inspector-foot">{foot}</footer>}
@@ -216,24 +214,28 @@ function Panel({
 }
 
 /**
- * A section that folds under its name, after `icon` if given, and stays folded for every selection; `locked` for a page
- * that may not edit it.
+ * A section that folds under its name, after `icon` if given, and stays folded for every selection, as this device
+ * keeps it, or as `open` says and sets in its place; `locked` for a page that may not edit it.
  */
 function Section({
   store,
   name,
   icon,
   locked = false,
+  open,
   children,
 }: {
   store: Store
   name: string
   icon?: ReactNode
   locked?: boolean
+  open?: readonly [boolean, (open: boolean) => void]
   children: ReactNode
 }) {
-  const folded = useStore(store, (s) => s.foldedSections.includes(name))
+  const kept = useStore(store, (s) => s.foldedSections.includes(name))
+  const folded = open ? !open[0] : kept
   const toggle = () => {
+    if (open) return open[1](folded)
     const all = store.state.foldedSections
     store.set({ foldedSections: folded ? all.filter((n) => n !== name) : [...all, name] })
   }
@@ -271,11 +273,14 @@ export function openSweep(store: Store, id: string): void {
   })
 }
 
-function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep, focused }: Props & { id: string }) {
+function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep }: Props & { id: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
   const backend = useStore(store, (s) => s.backend)
+  const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const own = useDetailBodies(store, id)
@@ -286,7 +291,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
   // The foot's 缺 N 项 menu, which a run of the description's Enter opens while the recipe lacks something, and the run key
   // while the foot holds the picture's run button.
-  const needing = useNeeding(store, [id], !(tier === 'full' || focused))
+  const needing = useNeeding(store, [id], tier !== 'full')
   const sweeping = useStore(store, (s) => s.sweeping === id)
   const queue = useQueuePlace(store, id)
   const model = useStore(store, (s) => modelNameOf(s, id))
@@ -297,7 +302,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const { recipe } = p
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
-  const blocked = recipe ? runBlocker(backend, recipe.model) : null
+  const blocked = recipe ? placeStop({ backend, plugins, envs, principal }, recipe) : null
   // A result that no longer matches says why here as well as on its card's badge.
   const status =
     blocked && !busy
@@ -310,12 +315,12 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
   const made = p.results[p.current]?.made?.provenance
-  // The card holds the run button only in full, and the picture in its focus view; elsewhere the inspector does, so the
-  // selection keeps exactly one. The foot says what a run takes and lacks either way.
+  // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one. The
+  // foot says what a run takes and lacks either way.
   const foot =
     recipe &&
     mayRun &&
-    (tier === 'full' || focused ? (
+    (tier === 'full' ? (
       <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} needing={needing} />
     ) : busy ? (
       // Worded, in the run button's place: a bare stop sign in the foot reads as the panel's own close button.
@@ -332,7 +337,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
             )}
           </span>
         )}
-        <BusyRun store={store} id={id} run={run} actions={actions} worded />
+        <BusyRun store={store} id={id} run={run} actions={actions} />
       </>
     ) : (
       <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} needing={needing} />
@@ -341,7 +346,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     <Panel
       store={store}
       icon={video ? <Film /> : <Picture />}
-      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => void act.rename(id, name)} />}
+      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => act.rename(store, id, name)} />}
       deselect={deselect}
       foot={foot}
     >
@@ -353,15 +358,19 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
             run={run}
             className="bar-status"
             model={model}
-            {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
+            {...(mayRun ? { onFix: (i, said) => actions.fix(id, i, said) } : {})}
           />
         </Section>
       )}
+      {recipe?.output === 'image' && <ColabRun key={id} store={store} id={id} run={run} />}
       {p.results.length > 0 && (
         <Section store={store} name="结果">
-          <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
-          <MadeStats store={store} made={p.results[p.current]?.made} seed />
+          <ResultsStrip store={store} id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
+          <MadeStats store={store} made={p.results[p.current]?.made} />
         </Section>
+      )}
+      {recipe && p.current < p.results.length - 1 && (
+        <OlderSettings key={p.results[p.current]?.asset} store={store} id={id} p={p} recipe={recipe} mayEdit={mayEdit} />
       )}
       {recipe && own && (
         <RecipeSections
@@ -371,26 +380,149 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           lastSeed={p.results[p.current]?.made?.seed}
           bodies={own.bodies}
           vae={own.vae}
-          others={others}
-          setOthers={(also) => setPicks(id, also)}
+          lackedVae={own.lackedVae}
           choosing={choosing}
-          sweeping={[sweeping, (on) => store.set({ sweeping: on ? id : null })]}
           go={mayRun ? go : undefined}
-          sweep={(cells, title) => sweep(id, cells, title)}
+          compare={
+            <CompareSection
+              store={store}
+              id={id}
+              recipe={recipe}
+              others={others}
+              setOthers={(also) => setPicks(id, also)}
+              sweeping={[sweeping, (on) => store.set({ sweeping: on ? id : null })]}
+              sweep={(...grid) => sweep(id, ...grid)}
+              locked={!mayEdit}
+            />
+          }
           locked={!mayEdit}
         />
       )}
-      {(p.results.length > 0 || p.steps.length > 0) && (
-        <Section store={store} name="编辑步骤" locked={!mayEdit}>
-          <StepList store={store} id={id} open={editStep} />
-        </Section>
-      )}
+      {(p.results.length > 0 || stepsOf(p).length > 0) && <StateRow store={store} id={id} open={editStep} />}
       {sections.map((entry) => (
         <Section key={contributionId(entry)} store={store} name={entry.data.title}>
           <SectionBody store={store} id={id} entry={entry} />
         </Section>
       ))}
     </Panel>
+  )
+}
+
+/** A confirmed, single-image Colab job. This bypasses local model availability but never bypasses the owner-only kernel check. */
+function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnType<Store['state']['runs']['get']> }) {
+  const doc = useStore(store, (s) => s.doc)
+  const localOwner = useStore(store, (s) => s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
+  const { colab, setColab } = useColab(store)
+  const [asset, setAsset] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ id: string; asset: string; prompt: string; seed: number } | null>(null)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<Worded | null>(null)
+  const choices = useMemo(() => {
+    const linked = currentInputs(doc, id).flatMap((input) => (input.asset && isPictureAsset(input.asset) ? [input.asset] : []))
+    const shown = Object.keys(doc.nodes).flatMap((node) => {
+      const value = shownAsset(doc, node)
+      return value && isPictureAsset(value) ? [value] : []
+    })
+    return [...new Set([...linked, ...shown])]
+  }, [doc, id])
+  useEffect(() => {
+    setAsset((chosen) => (chosen && choices.includes(chosen) ? chosen : (choices[0] ?? null)))
+  }, [choices])
+  const active = run !== undefined && run.state !== 'failed' && onColab(run)
+  if (!localOwner) return null
+  const request = () => {
+    if (!asset) return
+    setSending(true)
+    setError(null)
+    void api
+      .colabPreview(id, asset)
+      .then(
+        (next) => setPreview(next),
+        (reason: unknown) => setError(act.wordsOf(reason)),
+      )
+      .finally(() => setSending(false))
+  }
+  const generate = () => {
+    if (!preview) return
+    setSending(true)
+    setError(null)
+    void api
+      .colabGenerate(preview.id)
+      .then(
+        () => {
+          setPreview(null)
+        },
+        (reason: unknown) => {
+          setPreview(null)
+          setError(act.wordsOf(reason))
+        },
+      )
+      .finally(() => setSending(false))
+  }
+  const available = colab?.available && colab.added && !colab.busy && !colab.blocked
+  if (!active && !preview && !colab?.added && !colab?.pending.length) return null
+  return (
+    <Section store={store} name="Google Colab">
+      {active && run ? (
+        <div className="inspector-stats">
+          <Stat label={run.state === 'queued' ? '排队中' : '生成中'}>
+            {run.state === 'running' ? `${Math.round(run.progress * 100)}%` : '等待中'}
+          </Stat>
+          {run.state === 'running' && run.phase && <Stat label="状态">{run.phase}</Stat>}
+          <button className="link" onClick={() => act.stopRun(store, id)}>
+            取消
+          </button>
+        </div>
+      ) : preview ? (
+        <div className="machine-part">
+          <img className="result-thumb" src={thumbUrl(preview.asset)} alt="底图预览" />
+          <div className="inspector-stats">
+            <Stat label="模型">Hugging Face · Stable Diffusion 1.5</Stat>
+            <Stat label="算力">T4 · 512 × 512</Stat>
+            <Stat label="底图">1 张</Stat>
+          </div>
+          <Stat label="提示词">{preview.prompt}</Stat>
+          <div className="inspector-stats">
+            <Stat label="种子" mono>
+              {preview.seed}
+            </Stat>
+            <Stat label="采样">DPM++ 2M · 20 步 · 强度 0.6 · CFG 7.5</Stat>
+          </div>
+          <p className="quiet">确认后申请 T4，可能消耗计算单元。</p>
+          <div className="machine-remove">
+            <button className="link" disabled={sending} onClick={() => setPreview(null)}>
+              返回
+            </button>
+            <button className="pill primary" disabled={sending} onClick={generate}>
+              确认并生成
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="machine-part">
+          {asset && <img className="result-thumb" src={thumbUrl(asset)} alt="已选底图" />}
+          {choices.length > 1 ? (
+            <select aria-label="Colab 底图" value={asset ?? ''} onChange={(event) => setAsset(event.target.value)}>
+              {choices.map((value, index) => (
+                <option key={value} value={value}>
+                  图片 {index + 1}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {!asset && <p className="quiet">先在项目中选择一张图片。</p>}
+          <Problem why={error} />
+          <Problem why={colab?.unread} />
+          {colab?.pending.map((gpu) => (
+            <ColabLeft key={gpu.id} gpu={gpu} onStatus={setColab} />
+          ))}
+          <button className="link" disabled={!asset || !available || sending} onClick={request}>
+            {error ? '重试' : '用 Google Colab 生成'}
+          </button>
+          {!available && !colab?.blocked && <p className="quiet">请先在「远程机器」添加 Colab，或等待当前任务结束。</p>}
+        </div>
+      )}
+    </Section>
   )
 }
 
@@ -413,24 +545,49 @@ function modelFieldsOf(backend: BackendInfo, recipe: Recipe): PluginFields | nul
 }
 
 /**
- * The sections of a picture's recipe: 提示词, 模型设置, 输入, 采样, LoRA, 输出, the model's own fields under its name, 对比与网格,
- * then the plugins' fields. `bodies`
- * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
- * that may run.
+ * What a model that keeps them runs with (`ModelChoice.fixed`), such as a workflow's checkpoint, sampler and scheduler:
+ * each a label over its value, to read, as no setting changes them.
  */
-function RecipeSections({
+function Fixed({ fixed }: { fixed: NonNullable<ModelChoice['fixed']> }) {
+  return (
+    <div className="inspector-stats">
+      {fixed.model && <Stat label="大模型">{fixed.model}</Stat>}
+      {fixed.sampler && (
+        <Stat label="采样器" mono>
+          {fixed.sampler}
+        </Stat>
+      )}
+      {fixed.scheduler && (
+        <Stat label="调度器" mono>
+          {fixed.scheduler}
+        </Stat>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The sections of a picture's recipe: 提示词, 模型设置, 输入, LoRA, 输出, 高级, the model's own fields under its name, 对比与网格,
+ * then the plugins' fields, each setting only where its model takes it (`takes`), as a workflow takes only those it
+ * maps, and says what it keeps in 模型设置 instead (Fixed). 高级 holds the sampler's settings, the seed and the VAE, which
+ * a first picture needs none of: it starts folded, and stays as the person last left it, wherever they sign in
+ * (`Preferences.advanced`); a model that takes none of them has no 高级, and a VAE the recipe names that no file here
+ * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`, `vae` and `lackedVae` are its detail cards'
+ * settings by layer, its VAE field and whether that field is such a VAE (useDetailBodies); `go` runs it, as Enter in its
+ * description does, on a page that may run. `compare` is 对比与网格; without it, as on the page of one picture, which
+ * makes no others beside it, all after 模型设置 waits folded under 更多参数.
+ */
+export function RecipeSections({
   store,
   id,
   recipe,
   lastSeed,
   bodies,
   vae,
-  others,
-  setOthers,
+  lackedVae,
   choosing,
-  sweeping,
   go,
-  sweep,
+  compare,
   locked,
 }: {
   store: Store
@@ -439,12 +596,10 @@ function RecipeSections({
   lastSeed: number | undefined
   bodies: ReactNode[]
   vae: ReactNode
-  others: ModelPick[]
-  setOthers(others: ModelPick[]): void
+  lackedVae: boolean
   choosing: readonly [boolean, (open: boolean) => void]
-  sweeping: readonly [boolean, (on: boolean) => void]
   go: (() => void) | undefined
-  sweep(cells: Cell[], title: string): void
+  compare?: ReactNode
   locked: boolean
 }) {
   const doc = useStore(store, (s) => s.doc)
@@ -455,54 +610,81 @@ function RecipeSections({
   // The model chooser, open while a port the model cannot take asks for another model (chooseModel).
   const modelChosen = useStore(store, (s) => s.choosingModel === id)
   const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? id : null })] as const
-  const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
+  const set = (patch: Partial<Recipe>, was?: Partial<Recipe>) => act.setRecipe(store, id, patch, was)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
+  const tierFailed = useStore(store, (s) => {
+    const run = s.runs.get(id)
+    return run?.state === 'failed' && run.kind === 'generate' && run.code === 'incompatible_tier'
+  })
   const model = backend.models.find((m) => m.id === recipe.model)
+  const offTier = lacksTier(model, recipe.tier)
+  // The way out of a 质量 the model has none of, or that its engine refused.
+  const better = model && (offTier || tierFailed) ? bestTier(model) : undefined
   const offers = offersFor(backend, recipe.model)
+  const taken = takes(backend, recipe)
   const fields = modelFieldsOf(backend, recipe)
-  const setField = (id: string, value: FieldValue) => {
+  const setField = (id: string, value: FieldValue, was?: FieldValue) => {
     const field = fields?.fields.find((f) => f.id === id)
-    if (fields && field) set(fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value))
+    if (!fields || !field) return
+    const having = (value: FieldValue) => fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value)
+    set(having(value), was === undefined ? undefined : having(was))
   }
   const outputs = outputsOf(backend, recipe)
-  const roles = inputEdges(doc, id).map((e) => e.role)
-  // A text that gives the picture its description takes the place of its own, which stays under it.
-  const from = promptSource(doc, id)?.edge
+  // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
+  const source = promptSource(doc, id)
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
-  // The form opened from the card's menu or the command is at the panel's foot, out of sight under the sections above it.
-  const grid = useRef<HTMLSpanElement>(null)
-  const swept = sweeping[0]
-  useEffect(() => {
-    if (swept) grid.current?.scrollIntoView({ block: 'start' })
-  }, [swept])
-  return (
+  const prompted = taken.prompt || !!source
+  const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
+  const advanced = useStore(store, (s) => s.preferences.advanced)
+  const { text } = promptOf(doc, id, recipe)
+  const cast = useCast(store, id)
+  const sent = runRecipe(doc, id, recipe)
+  const own = (
     <>
-      <Section store={store} name="提示词" locked={locked}>
-        {from ? (
-          <PromptFrom store={store} from={from.from.node} {...(locked ? {} : { unlink: () => void act.disconnect(store, from.id) })} />
-        ) : (
-          <>
-            <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
-            <Triggers
-              words={recipeTriggers(offers.loras, library, recipe.loras)}
-              prompt={recipe.prompt}
-              latestPrompt={() => act.latestPrompt(store, id)}
-              setPrompt={(prompt) => set({ prompt })}
-            />
-          </>
-        )}
-        {field(
-          '反向提示词',
-          <Text
-            className="card2d-field"
-            value={recipe.negative}
-            placeholder="例如：文字、水印"
-            onCommit={(negative) => set({ negative })}
-          />,
-        )}
-      </Section>
+      <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
+      <Triggers words={recipeTriggers(offers.loras, library, recipe.loras)} prompt={text} setPrompt={(prompt) => set({ prompt })} />
+    </>
+  )
+  const first = (
+    <>
+      {(prompted || taken.negative) && (
+        <Section store={store} name="提示词" locked={locked}>
+          {prompted &&
+            (source ? (
+              <PromptWith
+                store={store}
+                target={id}
+                onMode={locked ? undefined : (mode) => act.joinText(store, id, mode)}
+                from={source.edge.from.node}
+                mode={source.mode}
+                prompt={text}
+                settings={cast}
+                own={own}
+                stacked
+                invalid={taken.prompt ? undefined : '当前工作流不接收提示词'}
+                {...(locked ? {} : { unlink: () => void act.disconnect(store, source.edge.id) })}
+              />
+            ) : (
+              <>
+                {own}
+                {sent.prompt !== text && <FullWords label="完整提示词" text={sent.prompt} />}
+              </>
+            ))}
+          {taken.negative &&
+            field(
+              '反向提示词',
+              <Text
+                className="card2d-field"
+                value={recipe.negative}
+                placeholder="例如：文字、水印"
+                onCommit={(negative, was) => set({ negative }, { negative: was })}
+              />,
+            )}
+          {taken.negative && sent.negative !== recipe.negative && <FullWords label="完整反向提示词" text={sent.negative} />}
+        </Section>
+      )}
       <Section store={store} name="模型设置" locked={locked}>
         {outputs.length > 1 &&
           field(
@@ -517,44 +699,40 @@ function RecipeSections({
           hasPlace(backend, recipe.model) ? (
             <PlaceChip store={store} recipe={recipe} node={id} choosing={choosing} />
           ) : (
-            <NoPlace store={store} />
+            <NoPlace store={store} recipe={recipe} />
           ),
         )}
-        {model &&
-          model.tiers.length > 1 &&
-          field(
-            '质量',
-            <Chip label={<Value>{tierName(recipe.tier, model)}</Value>} title="质量">
-              {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
-            </Chip>,
-          )}
-        {vae}
+        {model && (model.tiers.length > 1 || offTier) && field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
+        {model && better !== undefined && better !== recipe.tier && !locked && (
+          <button className="link" onClick={() => set({ tier: better })}>
+            {toTier(better, model)}
+          </button>
+        )}
+        {lackedVae && vae}
+        {model?.fixed && <Fixed fixed={model.fixed} />}
       </Section>
+    </>
+  )
+  const rest = (
+    <>
       <Section store={store} name="输入" locked={locked}>
         {bodies[4]}
       </Section>
-      <Section store={store} name="采样" locked={locked}>
-        {bodies[1]}
-        {field(
-          '种子',
-          <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
-            {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
-          </Chip>,
-        )}
-      </Section>
-      {/* Only where it applies: a recipe without LoRA, for a model that is offered none, has nothing to set there. */}
-      {(recipe.loras.length > 0 || offers.loras.length > 0) && (
+      {/* Only where it applies: a recipe without LoRA, for a model that is offered none, has nothing to set there; one
+          that names a LoRA no file here answers to shows it, to take it out. */}
+      {((taken.loras && (recipe.loras.length > 0 || offers.loras.length > 0)) || lackedLoras) && (
         <Section store={store} name="LoRA" locked={locked}>
           {bodies[2]}
         </Section>
       )}
       <Section store={store} name="输出" locked={locked}>
-        {field(
-          '比例',
-          <Chip label={shapeOf(recipe.width, recipe.height)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
-            {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
-          </Chip>,
-        )}
+        {taken.size &&
+          field(
+            '比例',
+            <Chip label={shapeOf(recipe.width, recipe.height)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
+              {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
+            </Chip>,
+          )}
         {field(
           '数量',
           <Chip label={`${recipe.count} ${unit}`} title="数量">
@@ -562,6 +740,7 @@ function RecipeSections({
           </Chip>,
         )}
         {video &&
+          taken.duration &&
           field(
             '时长',
             <Chip label={`${recipe.duration} 秒`} title="视频时长">
@@ -569,6 +748,7 @@ function RecipeSections({
             </Chip>,
           )}
         {video &&
+          taken.duration &&
           field(
             '帧率',
             <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
@@ -576,167 +756,167 @@ function RecipeSections({
             </Chip>,
           )}
       </Section>
+      {(taken.sampler || taken.steps || taken.cfg || taken.seed || (taken.vae && !lackedVae)) && (
+        <Section store={store} name="高级" locked={locked} open={[advanced, (on) => act.savePreferences(store, { advanced: on })]}>
+          {bodies[1]}
+          {taken.seed &&
+            field(
+              '种子',
+              <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
+                {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
+              </Chip>,
+            )}
+          {!lackedVae && vae}
+        </Section>
+      )}
       {fields && (
         <Section store={store} name={fields.name} locked={locked}>
           <PluginFieldRows group={fields} set={setField} />
         </Section>
       )}
-      <Section store={store} name="对比与网格" locked={locked}>
-        {field(
-          '对比',
-          <Chip label={others.length ? `另用 ${others.length} 个模型` : '不对比'} title="同时用其他模型生成">
-            {() => (
-              <CompareMenu
-                backend={backend}
-                recipe={recipe}
-                roles={roles}
-                also={others}
-                toggle={(pick) =>
-                  setOthers(
-                    others.some((o) => o.model === pick.model && o.tier === pick.tier)
-                      ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
-                      : [...others, pick],
-                  )
-                }
-              />
-            )}
-          </Chip>,
-        )}
-        <span className="chip-wrap" ref={grid}>
-          <button
-            className="chip"
-            aria-expanded={sweeping[0]}
-            aria-description="按参数取值生成网格"
-            data-tip="按参数取值生成网格"
-            onClick={() => sweeping[1](!sweeping[0])}
-          >
-            <Value>参数网格</Value>
-          </button>
-        </span>
-        {/* A sweep of a picture a text gives its description varies the text's description, which each cell then holds as its own. */}
-        {sweeping[0] && (
-          <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
-        )}
-      </Section>
+      {compare}
       {pluginFields(entries, recipe.plugins, plugins).map((group) => (
         <Section key={group.plugin} store={store} name={group.name} icon={<Plugin />} locked={locked}>
           <PluginFieldRows
             group={group}
-            set={(key, value) => set({ plugins: { ...recipe.plugins, [group.plugin]: { ...group.values, [key]: value } } })}
+            set={(key, value, was) => {
+              const having = (value: FieldValue) => ({ plugins: { ...recipe.plugins, [group.plugin]: { ...group.values, [key]: value } } })
+              set(having(value), was === undefined ? undefined : having(was))
+            }}
           />
         </Section>
       ))}
     </>
   )
-}
-
-/**
- * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; the text it takes its
- * description from, with its name, its words to write, which every picture it feeds is drawn from, and the way to take
- * its line away; or an older result, with the whole recipe it was made with, what differs from the current result
- * marked, and the way to make it the current one again or to take its recipe.
- */
-function FocusInspector({ store, id, card, deselect }: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
-  const node = useStore(store, (s) => s.doc.nodes[id])
-  const source = useStore(store, (s) => (card.kind === 'result' ? undefined : s.doc.nodes[card.from]))
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const own = useDetailBodies(store, id)
-  const p = useMemo(() => readImage(node), [node])
-  if (!p) return null
-  if (card.kind === 'text') {
-    const text = readText(source)
+  if (compare)
     return (
-      text && (
-        <Panel
-          store={store}
-          icon={<TextGlyph />}
-          name={<Rename name={text.name} mayEdit={mayEdit} rename={(name) => void act.rename(card.from, name)} />}
-          deselect={deselect}
-          foot={
-            mayEdit && (
-              <button className="chip quiet" data-tip="断开文本" onClick={() => void act.disconnect(store, card.edge)}>
-                <Unlink />
-                断开
-              </button>
-            )
-          }
-        >
-          <Section store={store} name="文本" locked={!mayEdit}>
-            <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(store, card.from, words)} />
-          </Section>
-        </Panel>
-      )
+      <>
+        {first}
+        {rest}
+      </>
     )
-  }
-  if (card.kind === 'input')
-    return (
-      <Panel store={store} icon={<Picture />} name={`${roleName[card.role]}：${readImage(source)?.name ?? '未命名'}`} deselect={deselect}>
-        {own && (
-          <Section store={store} name="输入" locked={!mayEdit}>
-            {own.bodies[4]}
-          </Section>
-        )}
-      </Panel>
-    )
-  const r = p.results[card.index]
-  if (!r) return null
-  const { made } = r
-  const still = stillOf(r)
   return (
-    <Panel
-      store={store}
-      icon={<Clock />}
-      name={`历史：第 ${card.index + 1} ${r.kind === 'video' ? '段' : '张'}`}
-      deselect={deselect}
-      foot={
-        mayEdit && (
-          <>
-            <button className="inspector-use primary" onClick={() => void act.setCurrent(id, card.index)}>
-              <Pick />
-              设为当前
-            </button>
-            {made && (
-              <button className="inspector-use" onClick={() => void act.setRecipe(store, id, made.recipe)}>
-                <Copy />
-                套用参数
-              </button>
-            )}
-          </>
-        )
-      }
-    >
-      <Section store={store} name="结果">
-        {still && <img className="inspector-still" src={thumbUrl(still, 512)} alt="" draggable={false} />}
-        <MadeStats store={store} made={made} />
-      </Section>
-      {made && <MadeWith store={store} p={p} result={r} />}
-    </Panel>
+    <>
+      {first}
+      <details className="step-more">
+        <summary>
+          更多参数
+          <ChevronDown />
+        </summary>
+        {rest}
+      </details>
+    </>
   )
 }
 
 /**
- * How a result was made, each a label over its value: its seed when `seed` is set and it has one, how long it took and
- * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported. A history card leaves the seed
- * to its 生成参数, which marks it when it differs.
+ * How a result was made, each a label over its value: its seed when it has one, how long it took and
+ * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported. Under them, what it did not
+ * follow of its request.
  */
-function MadeStats({ store, made, seed = false }: { store: Store; made: Result['made']; seed?: boolean }) {
+function CompareSection({
+  store,
+  id,
+  recipe,
+  others,
+  setOthers,
+  sweeping,
+  sweep,
+  locked,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  others: ModelPick[]
+  setOthers(others: ModelPick[]): void
+  sweeping: readonly [boolean, (on: boolean) => void]
+  sweep(cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]): void
+  locked: boolean
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
+  // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
+  const refused = useRefusedPick(store, id, others)
+  const roles = inputEdges(doc, id).map((e) => e.role)
+  // The form opened from the card's menu or the command is at the panel's foot, out of sight under the sections above it.
+  const grid = useRef<HTMLSpanElement>(null)
+  const swept = sweeping[0]
+  useEffect(() => {
+    if (swept) grid.current?.scrollIntoView({ block: 'start' })
+  }, [swept])
+  return (
+    <Section store={store} name="对比与网格" locked={locked}>
+      <Field label="对比">
+        <Chip
+          label={others.length ? `另用 ${others.length} 个模型` : '不对比'}
+          title="同时用其他模型生成"
+          warn={!!refused}
+          pulse={refused?.n}
+        >
+          {() => (
+            <CompareMenu
+              backend={backend}
+              envs={envs}
+              recipe={recipe}
+              roles={promptSource(doc, id) ? [...roles, PROMPT] : roles}
+              also={others}
+              refused={refused}
+              toggle={(pick) =>
+                setOthers(
+                  others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                    ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                    : [...others, pick],
+                )
+              }
+            />
+          )}
+        </Chip>
+      </Field>
+      <span className="chip-wrap" ref={grid}>
+        <button
+          className="chip"
+          aria-expanded={sweeping[0]}
+          aria-description="按参数取值生成网格"
+          data-tip="按参数取值生成网格"
+          onClick={() => sweeping[1](!sweeping[0])}
+        >
+          <Value>参数网格</Value>
+        </button>
+      </span>
+      {/* A sweep of a picture a text feeds varies the prompt it runs with, which a cell it changes then holds as its own. */}
+      {sweeping[0] && (
+        <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
+      )}
+    </Section>
+  )
+}
+
+/**
+ * How a result was made, each a label over its value: its seed when it has one, how long it took and
+ * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported.
+ */
+function MadeStats({ store, made }: { store: Store; made: Result['made'] }) {
   const backend = useStore(store, (s) => s.backend)
   return (
-    <div className="inspector-stats">
-      {made ? (
-        <>
-          {seed && made.seed !== undefined && (
-            <Stat label="种子" mono>
-              {made.seed}
-            </Stat>
-          )}
-          {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
-          <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '未标价'}</Stat>
-        </>
-      ) : (
-        <Stat label="来源">导入</Stat>
-      )}
-    </div>
+    <>
+      <div className="inspector-stats">
+        {made ? (
+          <>
+            {made.seed !== undefined && (
+              <Stat label="种子" mono>
+                {made.seed}
+              </Stat>
+            )}
+            {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
+            <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '价格未知'}</Stat>
+          </>
+        ) : (
+          <Stat label="来源">导入</Stat>
+        )}
+      </div>
+      {made?.note && <p className="quiet">{made.note}</p>}
+    </>
   )
 }
 
@@ -750,27 +930,59 @@ function madeFree(info: BackendInfo, made: NonNullable<Result['made']>): boolean
   return at ? !at.cloud && !at.billed : runsFree(info, [made.recipe.model])
 }
 
+/** Result differences follow the fields taken by the model that made the result. */
+const TAKEN_AS: Partial<Record<string, keyof Taken>> = {
+  prompt: 'prompt',
+  negative: 'negative',
+  seed: 'seed',
+  size: 'size',
+  steps: 'steps',
+  cfg: 'cfg',
+  duration: 'duration',
+  fps: 'duration',
+  sampler: 'sampler',
+  scheduler: 'sampler',
+  shift: 'sampler',
+  vae: 'vae',
+  loras: 'loras',
+}
+
 /**
- * The recipe older result `result` of picture `p` was made with, to read, not to change: each field it was made with
- * differently from the current result marked, with its value then and now on hover.
+ * The recipe result `result` of picture `id`, `p`, was made with, to read, not to change: each field it was made with
+ * differently than the picture's own recipe `own` marked, with its value then and now on hover, as 用这张的参数
+ * (`children`) sets it (`resultDifferences`): with the seed as set, random or fixed, the picture's own prompt, and the
+ * prompt marked as the text's where only the words of a text that feeds it make it differ. Only the settings its model
+ * took show and are marked, as the recipe's sections show only those its model takes: a workflow takes only what it maps.
  */
-function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: Result }) {
+function MadeWith({ store, id, result, own, children }: { store: Store; id: string; result: Result; own: Recipe; children: ReactNode }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
+  const { entries } = useStore(store, (s) => s.contributions)
   const made = result.made
   if (!made) return null
   const { recipe } = made
-  const nodeName = (n: string) => readImage(doc.nodes[n])?.name ?? '未命名'
-  const now = p.results[p.current]
-  // Either result may have recorded the name of a VAE neither its backend nor the library knows any longer.
-  const recorded = [...(made.provenance?.models ?? []), ...(now?.made?.provenance?.models ?? [])]
-  const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, recorded, r.vae)
-  const diffs = differences(result, now, {
-    model: (r) => modelTitle(backend, library, r),
+  const nodeName = (n: string) => inputName(doc, n)
+  // The result may have recorded the name of a VAE neither its backend nor the library knows any longer.
+  const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, made.provenance?.models ?? [], r.vae)
+  // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
+  const taken = takes(backend, recipe)
+  const took = (field: string) => {
+    const as = TAKEN_AS[field]
+    if (as) return taken[as]
+    // A value set for another model's own field is that model's (`currentValues`); a plugin's field goes with any model.
+    const [, plugin, key] = /^plugins (\S+) (.+)$/.exec(field) ?? []
+    if (plugin === undefined || key === undefined) return true
+    const of = recipe.modelFields?.[plugin]?.[key]?.model ?? own.modelFields?.[plugin]?.[key]?.model
+    return of === undefined || of === recipe.model
+  }
+  const names = {
+    model: (r: Recipe) => modelTitle(backend, library, r),
     vae: vaeOf,
     node: nodeName,
-  })
+    field: recipeFieldOf(backend.models, entries),
+  }
+  const diffs = resultDifferences(doc, id, result, own, names).filter((d) => took(d.field))
   const row = (key: string, label: string, fields: readonly string[], value: ReactNode, wide = false) => {
     const marked = diffs.filter((d) => fields.includes(d.field))
     return (
@@ -786,64 +998,91 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
   const at = made.provenance?.backend.id
   const sampling = ['sampler', 'scheduler', 'vae', 'steps', 'cfg'] as const
   const samplingName = { sampler: '采样器', scheduler: '调度器', vae: 'VAE', steps: '步数', cfg: 'CFG' }
-  // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
-  const taken = takes(backend, recipe)
-  const used = sampling.filter((f) => (f === 'vae' ? taken.vae : f === 'steps' ? taken.steps : taken.sampler))
+  const used = sampling.filter(took)
   // The settings without a row of their own say what differs in a row each, with their value then.
   const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (
-    <Section store={store} name="生成参数">
+    <Section store={store} name="这张的参数">
       <div className="inspector-recipe">
-        {row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
+        {taken.prompt && row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
         {row('model', '模型', ['model'], modelTitle(backend, library, recipe), true)}
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
-        {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
-        {/* A platform that draws its own seed tells none: a number here would not make the picture again. */}
-        {made.seed !== undefined && row('seed', '种子', ['seed'], made.seed)}
+        {taken.size && row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
+        {/* As set: the seed drawn is the 结果 section's. */}
+        {taken.seed && row('seed', '种子', ['seed'], recipe.seed ?? '随机')}
         {used.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
-        {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
+        {[...new Map(made.inputs.map((i) => [`${i.node} ${i.role}`, i])).values()].map((i) =>
+          row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)),
+        )}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>
+      {children}
     </Section>
   )
 }
 
 /**
- * Edit step `step` of picture `id`: its settings, the way to turn it on or off, and, in a focus view, to edit it, which
- * flattens the view into the editor.
+ * The settings of the older result picture `id` shows while they are not what it runs now (`olderMade`), marked where
+ * they differ from its own recipe, and, on a page that may edit, 用这张的参数, which makes them its recipe in one undo
+ * step and greys once nothing it sets differs. That ends `olderMade`, but the section stays until another result is
+ * shown (the caller keys it by the result), so nothing moves up under the pointer that clicked it.
  */
-function StepSection({ store, id, step, deselect, editStep }: Props & { id: string; step: string }) {
-  const node = useStore(store, (s) => s.doc.nodes[id])
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const kinds = useEditSteps(store)
-  const p = useMemo(() => readImage(node), [node])
-  const link = p && stepChain(p).find((l) => l.step.id === step)
-  if (!p || !link) return null
-  const on = link.step.on
+export function OlderSettings({
+  store,
+  id,
+  p,
+  recipe,
+  mayEdit,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  recipe: Recipe
+  mayEdit: boolean
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const [restored, setRestored] = useState(false)
+  const result = p.results[p.current]
+  const made = result?.made
+  if (!result || !made || !(restored || olderMade(doc, id))) return null
   return (
-    <Panel store={store} icon={<Pencil />} name={kinds.get(link.step.kind)?.data.name ?? link.step.kind} deselect={deselect}>
-      <Section store={store} name="编辑步骤" locked={!mayEdit}>
-        <Field label="启用">
-          <Switch
-            checked={on}
-            label="启用这一步"
-            onChange={(checked) =>
-              void act.setSteps(
-                store,
-                id,
-                p.steps.map((s) => (s.id === step ? { ...s, on: checked } : s)),
-              )
-            }
-          />
-        </Field>
-        {editStep && (
-          <button className="chip" onClick={() => editStep(step)}>
-            编辑这一步
-          </button>
-        )}
-        <StepInspector store={store} id={id} step={step} />
-      </Section>
-    </Panel>
+    <MadeWith store={store} id={id} result={result} own={recipe}>
+      {mayEdit && <UseSettings store={store} id={id} made={made} used={() => setRestored(true)} />}
+    </MadeWith>
+  )
+}
+
+/**
+ * 用这张的参数: gives picture `id` back the recipe result `made` of it was made with, in one undo step, setting only what
+ * differs (`settingsPatch`), and greyed once nothing it would set differs, as when only an input or a text's words do,
+ * which its tip names.
+ */
+function UseSettings({ store, id, made, used }: { store: Store; id: string; made: NonNullable<Result['made']>; used(): void }) {
+  const doc = useStore(store, (s) => s.doc)
+  const patch = settingsPatch(doc, id, made)
+  const cast = castPatch(doc, id, made)
+  const sets = Object.keys(patch).length > 0 || !!cast
+  return (
+    <button
+      className="inspector-use"
+      disabled={!sets}
+      data-tip={
+        sets
+          ? undefined
+          : inputsDiffer(doc, id, made)
+            ? '输入不同，需在画布上调整'
+            : snippetDifference(doc, id, made)
+              ? '参数相同，差异在提示词片段'
+              : '已是这张的参数'
+      }
+      onClick={() => {
+        used()
+        void act.takeBack(store, id, patch, cast)
+      }}
+    >
+      <Copy />
+      用这张的参数
+    </button>
   )
 }
 
@@ -901,7 +1140,7 @@ function SharedFields({
   const shared = same((r) => r.model)
   const model = shared ? backend.models.find((m) => m.id === first.model) : undefined
   const set = (patch: Partial<Recipe>) =>
-    void act.setRecipes(
+    act.setRecipes(
       store,
       recipes.map(({ id, recipe }) => ({ id, recipe: fitChange(recipe, patch, backend) })),
     )
@@ -910,10 +1149,15 @@ function SharedFields({
   const outputs = new Set(recipes.map(({ recipe }) => recipe.output))
   const unit = outputs.size > 1 ? '' : outputs.has('video') ? ' 段' : ' 张'
   // A model picked must take every role any of them is fed in.
-  const roles = [...new Set(recipes.flatMap(({ id }) => inputEdges(doc, id).map((e) => e.role)))]
+  const roleSet = new Set<Socket>()
+  for (const { id } of recipes) {
+    for (const { role } of inputEdges(doc, id)) roleSet.add(role as Socket)
+    if (promptSource(doc, id)) roleSet.add(PROMPT)
+  }
+  const roles = [...roleSet]
   const toEngine = (close: () => void) => (plugin: string) => {
     close()
-    store.set({ place: placeAt('engine', plugin) })
+    jump(store, placeAt('engine', plugin))
   }
   return (
     <>
@@ -944,11 +1188,9 @@ function SharedFields({
               <PlaceChip store={store} recipe={first} />
             </Field>
           )}
-          {model && model.tiers.length > 1 && (
+          {model && (model.tiers.length > 1 || recipes.some(({ recipe }) => lacksTier(model, recipe.tier))) && (
             <Field label="质量">
-              <Chip label={<Value>{tiered ? tierName(first.tier, model) : MIXED}</Value>} title="质量">
-                {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
-              </Chip>
+              <TierChip model={model} recipe={first} mixed={tiered ? undefined : MIXED} set={set} />
             </Field>
           )}
         </Section>
@@ -977,7 +1219,7 @@ function FrameInspector({ store, frame, deselect, actions }: Props & { frame: Ex
     <Panel
       store={store}
       icon={<Frame />}
-      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => void act.setFrame(frame.id, { name })} />}
+      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => act.setFrame(store, frame.id, { name })} />}
       mark={<CountBadge count={frame.members.length} />}
       deselect={deselect}
       foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} actions={actions} />}

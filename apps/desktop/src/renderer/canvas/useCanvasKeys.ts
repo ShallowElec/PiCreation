@@ -6,22 +6,27 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
-import { isPressable, isTyping } from '../keys'
+import { holdsWords, isPressable, isSlider, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
+import { goTo } from '../pages'
+import { openPanel } from '../panels'
+import { openPlace } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import type { Store } from '../store'
+import { holds, type Store } from '../store'
+import { toast } from '../toast'
+import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
 import { copy, transfer } from './clipboard'
+import { pickOf } from './editPage'
+import type { EditPage } from './hooks/useEditPage'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
 import { cancelGesture } from './gesture'
 import { incoming } from './incoming'
 import { openSweep } from './Inspector'
-import { resizeBrush } from './MaskTool'
-import type { LibraryState } from './library/Library'
-import { HISTORY, INPUTS } from './focus'
+import { resizeBrush, type MaskMode } from './MaskTool'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
 import type { ReviewCommands } from './ReviewView'
@@ -33,10 +38,8 @@ export interface CanvasKeys {
   comparing: boolean
   drafting: boolean
   editing: boolean
-  /** The open picture's depth view stands in for the canvas, so only its own keys and undo work there. */
-  depth: boolean
-  /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
-  library: boolean
+  /** The tool in hand on the picture's page works at once: Enter ends it, whichever button was pressed last. */
+  instant: boolean
   /** A stack is reviewed over the canvas, which steps back: only review's keys work. */
   reviewing: boolean
   /** What a binding's `when` is tested against (registry.ts `whenContext`). */
@@ -48,19 +51,26 @@ export interface CanvasKeys {
   /** Runs a plugin's command by its global id. */
   runCommand(id: string): void
   leaveDraft(): void
-  /** Cancels what the edit tool in hand is doing, a drag or a lasso, say (`cancelGesture`); false when it was doing nothing. */
+  /**
+   * Ends the innermost thing on the picture's page: what the tool in hand is doing, a drag or a lasso, say
+   * (`cancelGesture`), a card chosen in the 3D view, or the tool; false with none of them.
+   */
   dropTool(): boolean
   exitEdit(): void
   closeReview(): void
-  closeDepth(): void
-  leaveLibrary(): void
   /** Folds the agent's prompt line, the last thing opened over the canvas; false when it was not open. */
   closeLine(): boolean
   deselect(): void
   /** Copies or cuts the selection; not called while a field or the settings have the keys, or text is selected. */
   copy(e: ClipboardEvent, cut: boolean): void
-  paste(e: ClipboardEvent): void
+  paste(e: ClipboardEvent, pointer?: Pick<PointerEvent, 'clientX' | 'clientY'>): void
 }
+
+/**
+ * Gives the keys' focus to the picture being edited once its tool is put away: left on the tool's button, a ring would
+ * show it as if it were still in hand.
+ */
+const toPicture = () => document.querySelector<HTMLElement>('.canvas.editing .node[tabindex]')?.focus({ preventScroll: true })
 
 /**
  * The canvas's keys, from the merged key table, and its clipboard. Typing in a field keeps its keys, except Escape. Returns whether
@@ -74,27 +84,40 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     latest.current = keys
   })
   useEffect(() => {
+    /** The button last pressed with the pointer, which keeps the focus from then on. */
+    let pressed: EventTarget | undefined
+    const press = (e: PointerEvent) => {
+      pressed = e.composedPath().find(isPressable)
+    }
     const down = (e: KeyboardEvent) => {
       const k = latest.current
       // A place, a card or the comparison holds the keys while it shows.
-      if (covered() || k.comparing) return
       const binding = matchKey(e, k.context, k.keymap)
       const app = binding?.plugin === APP
+      // Preferences is the desktop-wide chord, including while a field or 浏览结果 has the rest of the canvas keys.
+      const settings = app && binding.command === 'settings'
+      // A modal owns every key, while 浏览结果 only owns canvas keys: the normal desktop preferences chord remains there.
+      if (e.defaultPrevented || covered() || (k.comparing && !settings)) return
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
         if (k.reviewing) k.closeReview()
         else if (k.drafting) k.leaveDraft()
         else if (k.editing) {
-          if (!k.dropTool()) k.exitEdit()
-        } else if (k.depth) k.closeDepth()
-        else if (k.library) k.leaveLibrary()
-        else if (!k.closeLine()) k.deselect()
+          // From a field with words in it, the first only leaves the field, as in the panels of the other pages (modal.ts).
+          if (holdsWords(e.target)) (e.target as HTMLElement).blur()
+          else if (!k.dropTool()) k.exitEdit()
+        } else if (!k.closeLine()) k.deselect()
         return
       }
-      if (isTyping(e.target)) return
+      const submit = app && k.editing && binding.command === 'run'
+      if (isTyping(e.target) && !settings && !submit) return
+      if (isSlider(e.target) && /^(Arrow|Page|Home|End)/.test(e.key)) return
       // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
-      // well would do two things at once.
-      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target)) return
+      // well would do two things at once. In a tool that works at once, on the button last pressed with the pointer, that
+      // would do the last thing again, as turning the picture once more: there Enter is 完成, as that button says. A button
+      // the keys went to is there to be pressed.
+      const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
+      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target) && !ends) return
       if (e.code === 'Space') {
         space.current = true
         root.current?.classList.add('panning')
@@ -126,15 +149,29 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     const onCut = (e: ClipboardEvent) => {
       if (copying(e)) latest.current.copy(e, true)
     }
-    const onPaste = (e: ClipboardEvent) => {
-      if (ours(e)) latest.current.paste(e)
+    // The floating project bar is outside the canvas in the DOM. Crossing it must not send a paste to the centre.
+    let pointer: Pick<PointerEvent, 'clientX' | 'clientY'> | undefined
+    const move = ({ clientX, clientY }: PointerEvent) => {
+      pointer = { clientX, clientY }
     }
+    const leave = (e: PointerEvent) => {
+      if (e.relatedTarget === null) pointer = undefined
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      if (ours(e)) latest.current.paste(e, pointer)
+    }
+    window.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerout', leave, true)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('paste', onPaste)
     window.addEventListener('copy', onCopy)
     window.addEventListener('cut', onCut)
     return () => {
+      window.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerout', leave, true)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
       window.removeEventListener('paste', onPaste)
@@ -151,15 +188,11 @@ interface KeyTargets {
   view: View
   doc: ProjectDocument
   scene: Scene
-  projects: LibraryState
   edgeSelected: string | null
   setEdgeSelected(id: string | null): void
   setSelection(ids: ReadonlySet<string>): void
-  /**
-   * The focus view, while one is open: choose group `i`, step `by` through the chosen group's cards (from group `start`
-   * with none chosen), and take the card chosen.
-   */
-  focus: { group(i: number): void; step(by: -1 | 1, start: number): void; use(): void } | null
+  /** What the keys do in the 3D view, while one is open (`focusKeysOf`). */
+  focus: { pick(i: number): void; use(): void; putDown(): boolean } | null
   runPicture(id: string): void
   /** What runs the new picture being written, as its 生成 button does; null without one. */
   draftRun: RefObject<(() => void) | null>
@@ -169,12 +202,14 @@ interface KeyTargets {
   /** Opens picture `id` to edit; false when no step can edit it. */
   edit(id: string): boolean
   variant(id: string): void
-  /** Chooses the step before (-1) or after (1) the one chosen on the edited picture's timeline. */
+  /** Looks at the state before (-1) or after (1) the one looked at on the picture's page. */
   chooseStepBy(by: -1 | 1): void
   /** Moves the edited picture's chosen step one place earlier (-1) or later (1). */
   moveStep(by: -1 | 1): void
-  /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
-  holdCompare(held: boolean): void
+  page: EditPage | null
+  fitEdit(): void
+  /** Presses the picture panel's bright button. */
+  pressBright(): void
   compare(): void
   /** Reviews the results of the pictures `ids`, in that order, and drives the review once open. */
   review: ReviewCommands & { open(ids: string[]): void }
@@ -182,18 +217,17 @@ interface KeyTargets {
   tidy(): void
   navigation: Navigation
   center(): Point
-  /** Where the pointer is over the canvas, on screen; pasted things land there. */
-  pointer: RefObject<Point | null>
+  local(e: Pick<PointerEvent, 'clientX' | 'clientY'>): Point
   /** Where the paste the shell makes for a menu's 粘贴 lands, on the canvas; the next paste event takes it. */
   menuPaste: RefObject<Point | null>
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
-type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'closeDepth' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
+type KeyHandler = 'instant' | 'handlers' | 'runCommand' | 'dropTool' | 'closeLine' | 'deselect' | 'copy' | 'paste'
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
-  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
+  const { store, view, doc, scene, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
   const { selected, solo, byId, frameById, membersOfFrame, items, cards } = scene
   /** Shows the selected card's result `by` places on from the one it shows, stopping at either end. */
   const stepResult = (by: number) => {
@@ -202,46 +236,56 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     const next = p.current + by
     if (next >= 0 && next < p.results.length) void act.setCurrent(solo, next)
   }
+  /** Kept from the words of the tool it takes in hand, which take the keys and would otherwise get the letter. */
+  const mark = (e: KeyboardEvent, mode: MaskMode) => {
+    e.preventDefault()
+    t.page?.do.markWith(mode)
+  }
+  const instant = !!t.page && (t.page.instant || t.page.once) && t.page.hand !== null
   return {
+    instant,
     handlers: {
-      undo: () => void act.undo(),
-      redo: () => void act.redo(),
+      undo: () => void act.undo(store),
+      redo: () => void act.redo(store),
       // The digit's place on the keyboard: that is what the binding matched.
-      layer: (e) => focus?.group(Number(e.code.at(-1)) - 1),
-      layerDown: () => focus?.step(1, INPUTS),
-      layerUp: () => focus?.step(-1, INPUTS),
-      focusPrevious: () => focus?.step(-1, HISTORY),
-      focusNext: () => focus?.step(1, HISTORY),
+      focusCard: (e) => focus?.pick(Number(e.code.at(-1)) - 1),
       focusUse: () => focus?.use(),
-      runOpen: () => view.open && t.runPicture(view.open.node),
       previousStep: () => t.chooseStepBy(-1),
       nextStep: () => t.chooseStepBy(1),
+      // Enter only ends what costs nothing: a run is asked for by ⌘/Ctrl+Enter or its button.
+      putToolAway: (e) => {
+        if (!instant || !t.page?.do.putAway()) return
+        // Kept from the button that has the focus, which would be pressed as well.
+        e.preventDefault()
+        toPicture()
+      },
       stepEarlier: () => t.moveStep(-1),
       stepLater: () => t.moveStep(1),
       compareStep: (e) => {
-        // Held keys repeat; the hold began with the first press and ends when the key comes up, or the window loses the
-        // keys and with them the release.
-        if (e.repeat) return
-        t.holdCompare(true)
-        const up = (u: KeyboardEvent) => u.code === e.code && release()
-        const release = () => {
-          window.removeEventListener('keyup', up)
-          window.removeEventListener('blur', release)
-          t.holdCompare(false)
+        // Held keys repeat; the press began with the first and ends when the key comes up, or the window loses the keys
+        // and with them the release.
+        if (e.repeat || !t.page?.comparable) return
+        const release = t.page.do.compare(e.timeStamp)
+        const end = (u: Event) => {
+          if ('code' in u && u.code !== e.code) return
+          window.removeEventListener('keyup', end)
+          window.removeEventListener('blur', end)
+          release(u.type === 'keyup' ? u.timeStamp : undefined)
         }
-        window.addEventListener('keyup', up)
-        window.addEventListener('blur', release)
+        window.addEventListener('keyup', end)
+        window.addEventListener('blur', end)
       },
-      maskBrush: () => store.set({ pickTool: { tool: 'brush' } }),
-      maskLasso: () => store.set({ pickTool: { tool: 'lasso' } }),
-      maskObject: () => store.set({ pickTool: { tool: 'object' } }),
+      maskBrush: (e) => mark(e, 'brush'),
+      maskLasso: (e) => mark(e, 'lasso'),
+      maskObject: (e) => mark(e, 'object'),
       brushSmaller: () => resizeBrush(-1),
       brushLarger: () => resizeBrush(1),
       remove: () => {
         if (edgeSelected) void act.disconnect(store, edgeSelected).then(() => setEdgeSelected(null))
-        else if (selected.size) void act.remove([...selected])
+        else if (selected.size) void act.removeCards(store, [...selected])
       },
       run: () => {
+        if (t.page) return t.pressBright()
         // The new picture being written is the one in hand, whatever was selected before it.
         if (t.draftRun.current) t.draftRun.current()
         else if (solo) t.runPicture(solo)
@@ -263,6 +307,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       reviewLike: () => t.review.like(),
       reviewLikedOnly: () => t.review.likedOnly(),
       reviewPick: () => t.review.pick(),
+      reviewRemove: () => t.review.remove(),
       reviewExport: () => t.review.export(),
       onlyLiked: () => store.set({ onlyLiked: !store.state.onlyLiked }),
       like: () => {
@@ -276,8 +321,9 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       previousResult: () => stepResult(-1),
       nextResult: () => stepResult(1),
-      export: () => openDelivery(store, 'export', [...selected]),
-      variant: () => solo && t.variant(solo),
+      // On a picture's page, the state it looks at, as its button does.
+      export: () => openDelivery(store, 'export', t.page ? { picks: pickOf(t.page.node, t.page.doc, t.page.at.card) } : [...selected]),
+      variant: (e) => solo && !e.repeat && t.variant(solo),
       sweep: () => solo && byId.get(solo)?.p.recipe && openSweep(store, solo),
       group: () => t.group(),
       ungroup: () => {
@@ -287,7 +333,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       toFront: () => selected.size && void act.reorder([...selected], 'front'),
       toBack: () => selected.size && void act.reorder([...selected], 'back'),
       selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
-      fitAll: () => navigation.fitAll(),
+      fitAll: () => (t.page ? t.fitEdit() : navigation.fitAll()),
       fitSelection: () => navigation.fitSelection(),
       nextGroup: () => navigation.group(1),
       previousGroup: () => navigation.group(-1),
@@ -313,28 +359,34 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         e.preventDefault()
         store.set({ openAdd: true })
       },
-      selectTool: () => store.set({ tool: 'select' }),
+      selectTool: () => {
+        if (t.page?.do.putAway()) toPicture()
+        store.set({ tool: 'select' })
+      },
       panTool: () => store.set({ tool: 'pan' }),
-      inspector: () => store.set({ inspectorFolded: !store.state.inspectorFolded }),
+      inspector: () => {
+        const { edited, inspectorFolded } = store.state
+        if (edited) openPanel(store, 'right', inspectorFolded)
+        else store.set({ inspectorFolded: !inspectorFolded })
+      },
       // Kept from the editor, which would otherwise get the letter; not again while editing, which would lose the step.
       editPicture: (e) => {
-        if (!solo || store.state.focus.edit) return
+        if (!solo || (store.state.focus.edit && !store.state.focus.depth)) return
         if (t.edit(solo)) e.preventDefault()
       },
       zoomReset: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / view.heading.z)),
       zoomIn: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
       zoomOut: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
-      library: () => store.set({ library: !store.state.library }),
-      openIsland: () => {
-        const island = projects.islands.find((i) => i.project.dir === projects.selected)
-        if (island) projects.open(island)
-      },
+      library: () => goTo(store, { home: true }),
+      settings: () => openPlace(store, 'settings'),
     },
-    runCommand: act.runPluginCommand,
-    // A tool merely in hand is part of the step chosen in the editor, not a level of its own: Escape leaves the editor.
-    dropTool: cancelGesture,
-    closeDepth: () => view.closeDepth(),
-    leaveLibrary: () => store.set({ library: false }),
+    runCommand: (id) => void act.runPluginCommand(id),
+    dropTool: () => {
+      if (cancelGesture() || focus?.putDown()) return true
+      if (!t.page?.do.putAway()) return false
+      toPicture()
+      return true
+    },
     closeLine: () => {
       if (!store.state.agentLine) return false
       store.set({ agentLine: false })
@@ -346,7 +398,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     },
     // The cards go to the system clipboard (`transfer`), so a copy can be pasted into another project.
     copy: (e, cut) => {
-      if (view.open || projects.shown) return
+      if (view.open) return
       const copied = copy(doc, selected, stepFieldsOf(store.state.contributions.entries))
       if (!copied || !e.clipboardData) return
       e.preventDefault()
@@ -358,7 +410,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, words).catch(act.failed)
       if (cut) void act.remove(copied.nodes.map((n) => n.key))
     },
-    paste: (e) => {
+    paste: (e, pointer) => {
       const menu = t.menuPaste.current
       t.menuPaste.current = null
       const data = e.clipboardData
@@ -366,7 +418,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       const what = incoming([...data.files], (type) => data.getData(type))
       if (!what) return
       e.preventDefault()
-      t.bring.bringIn(what, menu ?? (t.pointer.current ? toWorld(view.camera, t.pointer.current) : center()))
+      // A project file comes in as a project of its own and leaves this one as it is, so a page that may open projects
+      // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
+      // words; one that may do neither is told it only looks, as for anything else.
+      if (holds(store.state, 'edit') || (what.kind === 'project' && holds(store.state, 'own')))
+        t.bring.bringIn(what, menu ?? (pointer ? toWorld(view.camera, t.local(pointer)) : center()))
+      else toast(ASK_TO_EDIT)
     },
   }
 }

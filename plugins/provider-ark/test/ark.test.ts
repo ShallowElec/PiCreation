@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { fakeProvider, inputPicture, mp4, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
 import definition from '../provider.json' with { type: 'json' }
+import { hooks } from '../host/index.ts'
 import image from './fixtures/image.json' with { type: 'json' }
 import overdue from './fixtures/overdue.json' with { type: 'json' }
 import rateLimit from './fixtures/rate-limit.json' with { type: 'json' }
@@ -25,11 +26,20 @@ const seedance = { kind: 'video' as const, model: 'doubao-seedance-2-0-260128', 
 let fake: FakeProvider
 const ark = async (routes: Routes) => {
   fake = await fakeProvider(routes)
-  return createProvider(definition, {}, fake)
+  return createProvider(definition, hooks, fake)
 }
 afterEach(() => fake?.close())
 
 describe('Volcengine Ark', () => {
+  it('reports that Seedream takes references without redraw strength', async () => {
+    const backend = await ark({})
+    expect(backend.catalog().models.find((m) => m.id === 'doubao-seedream-5-0-flash-260915')?.imageInputs).toEqual({
+      mode: 'references',
+      maxImages: 10,
+      strength: false,
+    })
+  })
+
   it('makes a Seedream picture from references sent as data URLs, at its price', async () => {
     const backend = await ark({ [images]: { json: image } })
     const [a, b] = [await inputPicture(), await inputPicture()]
@@ -46,6 +56,27 @@ describe('Volcengine Ark', () => {
     })
     expect(made).toMatchObject({ outputs: [{ kind: 'image' }], cost: { amount: 0.12, currency: 'CNY' } })
   })
+
+  it('explains an item error when Ark returns no picture', async () => {
+    const backend = await ark({ [images]: { json: { data: [{ error: { code: 'InternalError' } }] } } })
+    await expect(runOn(backend, { model: 'doubao-seedream-5-0-flash-260915' })).rejects.toThrow(
+      '平台未返回图片：方舟未能生成图片，请修改提示词或稍后重试',
+    )
+  })
+
+  it('keeps a usable picture when Ark also reports an item error', async () => {
+    const backend = await ark({ [images]: { json: { data: [image.data[0], { error: { code: 'InternalError' } }] } } })
+    const { made } = await runOn(backend, { model: 'doubao-seedream-5-0-flash-260915' })
+    expect(made.outputs).toHaveLength(1)
+  })
+
+  it.each([{ data: null }, { data: { error: { code: 'InternalError' } } }])(
+    'lets the kit describe a malformed item list: %j',
+    async (reply) => {
+      const backend = await ark({ [images]: { json: reply } })
+      await expect(runOn(backend, { model: 'doubao-seedream-5-0-flash-260915' })).rejects.toThrow('平台没有返回结果')
+    },
+  )
 
   it('makes a Seedance video from a first frame as a task, and records the tokens it used', async () => {
     const backend = await ark(tasks)
@@ -90,18 +121,23 @@ describe('Volcengine Ark', () => {
     await expect(runOn(backend, seedance)).rejects.toThrow(message)
   })
 
-  it('cancels a task at Ark when the run is called off', async () => {
+  // Ark takes a DELETE of a finished task as the wish to delete its video.
+  it.each([
+    ['cancels a task still in Ark’s queue', { ...queued, status: 'cancelled' }, ['POST', 'GET', 'GET', 'DELETE', 'GET']],
+    ['fetches a video finished by then rather than delete it', succeeded, ['POST', 'GET', 'GET', 'GET']],
+  ])('%s when the run is called off', async (_, now, methods) => {
     const abort = new AbortController()
+    const looks = now === succeeded ? [queued, now] : [queued, queued, now]
     const backend = await ark({
       ...tasks,
       [task]: () => {
         abort.abort(new Error('cancelled'))
-        return { json: queued }
+        return { json: looks.length > 1 ? looks.shift() : looks[0] }
       },
       [`DELETE ${api}/contents/generations/tasks/${created.id}`]: { json: {} },
     })
-    await expect(runOn(backend, seedance, { signal: abort.signal })).rejects.toThrow('cancelled')
-    expect(fake.received.at(-1)?.method).toBe('DELETE')
+    await runOn(backend, seedance, { signal: abort.signal }).catch(() => undefined)
+    expect(fake.received.map((r) => r.method)).toEqual(methods)
   })
 
   it('asks the model list of Ark, which spends nothing, whether it takes a key, and hears a refusal', async () => {

@@ -48,6 +48,17 @@ button:disabled {
   opacity: 0.4;
 }
 
+/* Only read out: what the eye sees from the rest of the page. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The app's links look the same whether they are buttons or anchors: an anchor's underline would set it apart. Where a
    part underlines its links, it does so on hover. */
 a.link {
@@ -85,17 +96,46 @@ a.link {
 
 /* While a picture is made on this machine's GPU nothing loops: each frame of a loop is GPU time the run loses. */
 :root.gpu-busy .star.busy,
-:root.gpu-busy .first-run-star .halo,
 :root.gpu-busy .minimap-map .running {
   animation: none;
 }
 
-/* Behind the stage, still while it slides (places/Stage.tsx): one sky for the canvas and the places. */
+/* Behind the stage, still while it slides (places/Stage.tsx): one backdrop and, when chosen, its sky. */
+.backdrop,
 .sky {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
+  pointer-events: none;
+}
+
+.backdrop,
+.backdrop-preview {
+  width: 100%;
+  height: 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.backdrop-preview {
+  position: relative;
+  overflow: hidden;
+}
+
+.backdrop-preview-stars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.backdrop-sky {
+  background:
+    radial-gradient(120% 90% at 8% 0%, oklch(0.28 0.06 255 / 0.72), transparent 62%),
+    radial-gradient(100% 110% at 92% 100%, oklch(0.2 0.06 290 / 0.54), transparent 68%), #07101c;
 }
 
 .world {
@@ -182,7 +222,7 @@ a.link {
 }
 
 /*
- * The canvas is a 3D scene only while a picture is open in focus or the camera swings in or out of it. Flat, the scene
+ * The canvas is a 3D scene only while a picture is open in focus or the camera flies in or out of it. Flat, the scene
  * made every picture a layer of its own, and its perspective kept the compositor from drawing only what is on screen:
  * after a zoom in it drew whole layers many times the window's size at once.
  */
@@ -324,6 +364,20 @@ a.link {
   opacity: 1;
 }
 
+/* A chip flashed to say "here", as 对比 when a model picked there is why a run was refused, glows round it once. */
+.chip-wrap > .pulse {
+  position: absolute;
+  inset: -3px;
+  border-radius: 11px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--sr-star),
+    0 0 16px 3px oklch(0.975 0.014 85 / 0.45);
+  opacity: 0;
+  animation-name: pulse;
+  animation-timing-function: ease-out;
+}
+
 @keyframes pulse {
   20% {
     opacity: 1;
@@ -342,6 +396,52 @@ a.link {
   align-items: center;
   gap: 6px 10px;
   min-width: 0;
+}
+
+/* What the engine said opens on a line of its own, and the chips stay where they were as it does. */
+.library-foot:has(> .said),
+.run-status:has(> .said) {
+  flex-wrap: wrap;
+}
+
+.said {
+  display: contents;
+}
+
+/* Under a sentence in a column, 详情 is as wide as its word. */
+.said > .chip {
+  width: fit-content;
+}
+
+.said-box {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.said-text {
+  max-height: 120px;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--sr-t2);
+  font:
+    11.5px/1.5 ui-monospace,
+    Menlo,
+    Consolas,
+    'Noto Sans Mono CJK SC',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
 }
 
 /* A run under way: its progress bar takes the room its time left and its cost leave. */
@@ -382,7 +482,7 @@ a.link {
 /*
  * Whatever its drawn size, a button takes the pointer over at least 40×40, so a small one is still easy to hit. The area
  * reaches past the button, so a neighbour needs 6px of room beside a 34px button and 14px beside a small one, or the
- * later one takes clicks meant for the other. A static button is not this box's containing block: see `.mask-modes`.
+ * later one takes clicks meant for the other. A static button is not this box's containing block.
  */
 .icon-button::before {
   content: '';
@@ -416,6 +516,17 @@ a.link {
 .icon-button.small svg {
   width: 14px;
   height: 14px;
+}
+
+/* An action that starts a task carries its name beside its icon (`IconButton`'s `name`), so it is found without a tip. */
+.icon-button.named {
+  display: inline-flex;
+  gap: 5px;
+  width: auto;
+  padding: 0 11px 0 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 /*
@@ -470,13 +581,6 @@ a.link {
 }
 
 /* ---- the recipe bar ---- */
-
-.bar-anchor {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-}
 
 /* As wide as its picture on screen and a margin either side, within what its rows need and what still reads as a bar. */
 .bar {
@@ -758,6 +862,12 @@ a.link {
   color: var(--sr-star);
 }
 
+/* A model picked in 对比 that a run was refused for; its tip says what to do. */
+.menu-item.needs-words,
+.menu-item.needs-words .menu-check {
+  color: var(--sr-warn);
+}
+
 /* The model picker: groups of one row per model, set apart by space alone. */
 .menu-group {
   display: flex;
@@ -870,6 +980,10 @@ a.link {
   padding: 4px 10px 6px;
 }
 
+.picker-empty .link {
+  margin-left: 8px;
+}
+
 .picker-more {
   align-self: flex-start;
   margin: 6px 10px 2px;
@@ -945,6 +1059,20 @@ a.link {
 
 .menu input.number {
   margin: 4px 6px 2px;
+}
+
+/* 自定义 under the size chip's shapes: its name, then the width and the height, on one line. */
+.menu-custom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 4px 10px;
+  color: var(--sr-t2);
+}
+
+.menu-custom input.number {
+  width: 64px;
+  margin: 0;
 }
 
 .input-row img {
@@ -1060,12 +1188,86 @@ input.rename {
   accent-color: var(--sr-star);
 }
 
+/* One with 0 between its ends, whose own track would fill from the left end: it fills from 0, which a notch marks. It has
+   the browser's own measures, as the sliders beside it, and stays the browser's where the track cannot be drawn. The
+   thumb is 16 px wide, so its middle goes from 8 px in to 8 px before the other end. */
+@supports selector(::-webkit-slider-runnable-track) {
+  .slider input.signed {
+    --middle: calc(8px + var(--zero) * (100% - 16px));
+    --thumb: calc(8px + var(--at) * (100% - 16px));
+    --from: min(var(--middle), var(--thumb));
+    --to: max(var(--middle), var(--thumb));
+
+    appearance: none;
+    height: 16px;
+    margin: 2px;
+    background: linear-gradient(var(--sr-t3) 0 0) var(--middle) 50% / 2px 14px no-repeat;
+  }
+
+  .slider input.signed::-webkit-slider-runnable-track {
+    box-sizing: border-box;
+    height: 8px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background:
+      linear-gradient(to right, #3b3b3b var(--from), var(--sr-star) 0 var(--to), #3b3b3b 0) padding-box,
+      linear-gradient(to right, #858585 var(--from), var(--sr-star) 0 var(--to), #858585 0) padding-box border-box;
+  }
+
+  .slider input.signed::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--sr-star);
+  }
+
+  .slider input.signed:disabled {
+    opacity: 0.5;
+  }
+}
+
 .num {
   min-width: 2.6em;
   text-align: right;
   font-variant-numeric: tabular-nums;
   color: var(--sr-t2);
   font-size: 12.5px;
+}
+
+/* A slider's value, a field to type in that reads as its number until it has the keys. */
+input.num {
+  box-sizing: content-box;
+  width: 3.2em;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+input.num:hover,
+input.num:focus {
+  background: var(--sr-s2);
+}
+
+/* What the ends of a slider's track mean, under it; the value beside the track keeps its width clear of them. */
+.slider-ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  padding-right: 43px;
+  color: var(--sr-t4);
+  font-size: 11px;
+}
+
+/* Under a field in a column that spaces its rows apart, it keeps to the track it is about. */
+.input-item > .slider-ends {
+  margin-top: -8px;
 }
 
 input.number {
@@ -1147,6 +1349,18 @@ input.number {
   white-space: nowrap;
 }
 
+/* A LoRA or VAE the recipe names that no file here answers to: greyed in its place, its weight read, not set. */
+.lora-row.missing .lora-name {
+  color: var(--sr-t4);
+}
+
+.lora-missing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t4);
+}
+
 .input-row {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) auto auto;
@@ -1162,10 +1376,36 @@ input.number {
 }
 
 /* An input in the inspector: its row, then how strongly its role steers the picture. */
+.input-cast {
+  display: flex;
+  gap: 4px;
+}
+
 .input-item {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* The depth map read from a layout input, in the picture's shape from the start, so nothing moves as it comes. */
+.depth-map {
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  height: 120px;
+  max-width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--sr-s2);
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.depth-map img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* A role as a tag, and a role's chip that changes it, in the role's colour as its line is. */
@@ -1299,6 +1539,20 @@ input.number {
   color: var(--sr-err);
 }
 
+/* Over the stages of an older result: which result they are, and what it was made with differently from the picture. */
+.flow-older {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.flow-older .focus-diffs {
+  margin: 0;
+}
+
 .thumb-empty {
   display: inline-block;
   background: var(--sr-s3);
@@ -1354,7 +1608,7 @@ input.number {
 
 .corner {
   position: fixed;
-  left: 12px;
+  left: 14px;
   bottom: 16px;
   z-index: 10;
   display: flex;
@@ -1415,10 +1669,12 @@ input.number {
   animation: none;
 }
 
-/* The icons come out of the star one after another, and go back into it. */
+/* The icons come out of the star one after another, and go back into it. Taller than the star, they reach past it above
+   and below, so it keeps its place 16 px from the edge whether they show or not. */
 .unfold {
   display: flex;
   gap: 6px;
+  margin-block: -9px;
   pointer-events: none;
 }
 
@@ -1444,6 +1700,18 @@ input.number {
 
 .unfold .icon-button:disabled {
   color: var(--sr-t4);
+}
+
+/* A place's name goes under its icon, so the open row reads without a tip for each. */
+.unfold .icon-button.named {
+  display: inline-grid;
+  gap: 3px;
+  align-content: center;
+  min-width: 52px;
+  height: 50px;
+  padding: 0 6px;
+  border-radius: 14px;
+  font-size: 11px;
 }
 
 /* The search unfolds its field in the row, beside its icon; what it finds opens above the row, as a panel does. */
@@ -1921,11 +2189,17 @@ input.number {
 }
 
 /* A picture's name stays on one line, cut short where it is long, so each row keeps its shape. */
-.flyout .run > .link {
+.flyout .run > :is(.link, .run-gone) {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* The name of a picture deleted since its run ended: words where its link was, as there is nothing left to show. */
+.flyout .run-gone {
+  font-size: 12px;
+  color: var(--sr-t4);
 }
 
 .flyout .run button {
@@ -1972,8 +2246,36 @@ input.number {
   min-width: 0;
 }
 
-.flyout .run .ui-meter {
+.flyout .run :is(.ui-meter, .run-room) {
   grid-column: 1 / -1;
+}
+
+/* Under its run's line, over the whole row. */
+.flyout .run .said {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-items: start;
+  gap: 6px;
+}
+
+.flyout .run .said-box {
+  width: 100%;
+}
+
+/* What is known of an open request takes a full row rather than squeezing its state. */
+.flyout .run-request-text {
+  grid-column: 1 / -1;
+  color: var(--sr-t3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/*
+ * The meter's line kept while the run has no meter, as tall as its track (`.ui-meter-track`): a row whose run starts
+ * grows by nothing, so the rows under it stay put.
+ */
+.flyout .run .run-room {
+  height: 8px;
 }
 
 .flyout .link {
@@ -2387,11 +2689,13 @@ input.number {
 
 /* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
 .toast-detail {
+  display: block;
   flex-basis: 100%;
   margin-top: 6px;
   color: var(--sr-t3);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+  white-space: pre-line;
   user-select: text;
 }
 
@@ -2456,9 +2760,15 @@ input.number {
   margin-top: 24px;
 }
 
-.models-bar .ui-search {
+.models-search {
+  display: flex;
   flex: 1 1 260px;
   max-width: 420px;
+}
+
+.models-search > .ui-search {
+  flex: 1;
+  max-width: none;
 }
 
 .models-disk {
@@ -2481,14 +2791,19 @@ input.number {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* The facets stay in view beside a long list, under the place's heading. */
+/* The facets stay in view beside a long list, under the place's heading, and scroll on their own where they are taller
+   than the place, which stops above the star's row: their foot is never out of reach under it. */
 .model-facets {
   position: sticky;
-  top: 112px;
+  top: var(--head);
   align-self: start;
   display: flex;
   flex-direction: column;
   gap: 20px;
+  max-height: calc(100cqh - var(--head) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .model-facet {
@@ -2697,6 +3012,20 @@ input.number {
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Beside the name it marks, the size kept at the far end. */
+.model-favourite {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin: 0 auto 0 -8px;
+  color: var(--sr-t2);
+}
+
+.model-favourite svg {
+  width: 14px;
+  height: 14px;
 }
 
 .model-size {
@@ -2942,16 +3271,9 @@ input.number {
   scroll-margin-top: 124px;
 }
 
-/*
- * 可下载, brought to the top by 浏览推荐模型, below the place's heading as the fold above is. At least the rest of the
- * window tall, or the page, ending under a short list, could not scroll it that far.
- */
+/* 可下载, at the top of 获取模型, where 浏览推荐模型 brings it below the place's heading. */
 .models-offered {
-  scroll-margin-top: 124px;
-}
-
-.models-offered:not(:empty) {
-  min-height: calc(100cqh - 124px);
+  scroll-margin-top: calc(var(--head) + 12px);
 }
 
 .models-fold {
@@ -3042,26 +3364,38 @@ input.number {
   transform: translateX(-100%);
 }
 
+/* The page itself stops above Corners so no content can pass through its row. This matching, non-interactive layer
+   travels with the stage and carries its shade through that reserved bottom area, rather than exposing the canvas. */
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  translate: 100% 0;
+  background: oklch(from var(--sr-void) l c h / 0.82);
+  pointer-events: none;
+}
+
 /* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
    (.corner: 20 px up, as tall as Corners measures it, the marks on its icons a little above), so the page stops short of
-   that band and nothing on it passes under the row, a billing pill taller than the star included. The sky shows through
-   it, a little dimmer, as through the canvas. */
+   that band and nothing on it passes under the row, a billing pill taller than the star included. The backdrop stays
+   readable behind it, even when it is a bright image or colour. */
 .place {
   position: absolute;
   inset: 0 0 calc(20px + var(--corner-height, 44px) + 20px);
-  /* Its height, which its inset sets, is what a stretch of a page fills (cqh), as .models-offered. */
+  /* Its height, which its inset sets, is what a part of a page that keeps within it measures by (cqh), as .model-facets. */
   container-type: size;
   translate: 100% 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  background: oklch(from var(--sr-void) l c h / 0.4);
   user-select: text;
   font-size: 14px;
   --measure: 1100px;
   --nav: 200px;
   /* As wide in every place, so the heading and Esc 回到画布 stay put moving from one place to another. */
   --column: 1100px;
+  /* How far below the page's top what stays in view as the page scrolls keeps, clear of the heading over it. */
+  --head: 112px;
 }
 
 .place:focus {
@@ -3084,6 +3418,7 @@ input.number {
   top: 0;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 24px;
@@ -3147,11 +3482,102 @@ input.number {
 /* The section list stays in view beside a long page, under the heading. */
 .place-nav {
   position: sticky;
-  top: 112px;
+  top: var(--head);
   align-self: start;
   display: flex;
   flex-direction: column;
   gap: 22px;
+}
+
+/* A laptop's height, such as 1280×800: the heading takes less of it, and the 模型库 leaves out each tab's intro and the
+   gaps above its toolbar and cards, so two rows of cards show under them. */
+@media (max-height: 860px) {
+  .place {
+    --head: 76px;
+  }
+
+  .place-head {
+    padding: 20px 0 12px;
+  }
+
+  .place[data-place='models'] .settings-head {
+    display: none;
+  }
+
+  .models-bar {
+    margin-top: 0;
+  }
+
+  .models-main {
+    margin-top: 16px;
+  }
+}
+
+/* Room on a place's heading line for a page's own tools (places/stepIn.ts): what goes there lays out in that line. */
+.place-tools {
+  display: contents;
+}
+
+/*
+ * The 模型库's toolbar on the place's heading line, where a short window wide enough puts it (narrow.ts, Models.tsx),
+ * between the tabs and the way back: its search folded to an icon until it is used, its storage bar a meter alone, its
+ * figures in its tip, and its actions under ⋯. At 1280×800 the line leaves about 577 px beside the title, three tabs and
+ * Esc, and the bar takes 362 px folded, 427 px while a scan shows, and with its search open up to 593 px, which the
+ * search gives way to down to 120 px.
+ */
+.place-head .models-bar {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-self: center;
+  min-width: 0;
+}
+
+.place-head .models-search {
+  flex: 0 1 200px;
+  min-width: 120px;
+}
+
+.place-head .models-search.folded {
+  flex: none;
+  min-width: 0;
+}
+
+/* Folded, the search is a round icon button as the others are, and still the field: a click, Tab or a key press
+   focuses it, which unfolds it. */
+.models-search.folded .ui-search {
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--sr-t2);
+  cursor: pointer;
+}
+
+.models-search.folded .ui-search:hover {
+  background: oklch(0.975 0.014 85 / 0.1);
+  color: var(--sr-t1);
+}
+
+.models-search.folded input {
+  flex: 0 0 0;
+  width: 0;
+  padding: 0;
+}
+
+.place-head .models-disk {
+  margin-left: 0;
+}
+
+.place-head .models-disk:not(.alone) {
+  flex-basis: 64px;
+}
+
+.place-head .models-disk .ui-meter-head {
+  display: none;
 }
 
 .place-nav-group {
@@ -3227,7 +3653,8 @@ input.number {
 }
 
 /* A setting a search chose stays lit until another section or search is chosen. */
-.pref[data-found] {
+.pref[data-found],
+.library-item[data-found] {
   border-radius: 12px;
   background: oklch(0.86 0.12 85 / 0.09);
 }
@@ -3461,6 +3888,95 @@ input.number {
   min-width: 0;
   margin-left: auto;
   font-size: 14px;
+}
+
+/* The appearance row keeps its preview and controls together, while each stays useful on a narrow settings page. */
+.pref.canvas-background {
+  align-items: stretch;
+}
+
+.canvas-background .pref-control {
+  flex: 1 1 30rem;
+}
+
+.background-control {
+  display: grid;
+  grid-template-columns: 245px minmax(14rem, 1fr);
+  align-items: center;
+  gap: 12px 18px;
+  width: 100%;
+}
+
+.backdrop-preview {
+  grid-row: span 3;
+  height: 126px;
+  border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 42%);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.background-control-sky .backdrop-preview {
+  grid-row: span 2;
+}
+
+.place .background-control .choice {
+  justify-content: flex-start;
+}
+
+.background-color,
+.background-brightness,
+.background-image-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+
+.background-image-actions {
+  justify-self: start;
+}
+
+.background-image-actions button {
+  padding: 6px 10px;
+  border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 25%);
+  border-radius: 7px;
+  color: var(--sr-t2);
+}
+
+.background-image-actions button:hover {
+  border-color: var(--sr-star);
+  color: var(--sr-t1);
+}
+
+.background-color input {
+  width: 34px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--sr-line-hi);
+  border-radius: 6px;
+  background: var(--sr-field);
+}
+
+.background-brightness input {
+  width: min(12rem, 36vw);
+  accent-color: var(--sr-star);
+}
+
+.background-brightness output {
+  min-width: 3.1em;
+  color: var(--sr-t2);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 620px) {
+  .background-control {
+    grid-template-columns: 1fr;
+  }
+
+  .backdrop-preview {
+    grid-row: auto;
+  }
 }
 
 .place .choice {
@@ -4014,8 +4530,30 @@ input.number {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 14px;
   margin-top: auto;
+}
+
+/* What the engine is for and when to pick it, as its plugin says (`description`). */
+.engine-about {
+  margin: 0;
+  color: var(--sr-t3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* A card's action: its icon with its name, as an icon alone leaves it to be guessed. */
+.engine-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.engine-action svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
 }
 
 .engine-update {
@@ -4050,10 +4588,22 @@ input.number {
   font-size: 12px;
 }
 
-/* A card unfolded to its log or its builds takes the whole row, so the lines and the rows read at the page's width. A
-   platform's own fields, such as BFL's region, are part of its card as it always is, and leave it in its cell. */
-.engine-grid > :has(.engine-log, .engine-details:not(.platform-fields)) {
+/* A card unfolded to its builds takes the whole row, so the rows read at the page's width. A platform's own fields,
+   such as BFL's region, are part of its card as it always is, and leave it in its cell, and so does its log, which
+   would otherwise move every card after it as it opens and closes. */
+.engine-grid > :has(.engine-details:not(.platform-fields)) {
   grid-column: 1 / -1;
+}
+
+/* What the way here led to, such as the engine a workflow needs, is lit while the place is open for it, as a setting a
+   search chose is. */
+.engine-grid > [data-found] > .engine-card {
+  background: oklch(0.86 0.12 85 / 0.09);
+}
+
+.engine-log[data-found] {
+  border-radius: 12px;
+  background: oklch(0.86 0.12 85 / 0.09);
 }
 
 /* The engine's own log, unfolded in its card: as tall as its lines up to enough to read a run, short enough to keep the
@@ -4069,6 +4619,15 @@ input.number {
   flex: 1;
   margin: 0;
   font-size: 13px;
+}
+
+/* In a card's cell a line takes two rows, its time and source over its words, which the narrow cell leaves room for. */
+.engine-card .log-line {
+  grid-template-columns: 8ch 1fr;
+}
+
+.engine-card .log-message {
+  grid-column: 1 / -1;
 }
 
 /* A platform's own fields, such as BFL's region, line up with its key row above them, in the card's own inset. */
@@ -4137,6 +4696,11 @@ input.number {
 }
 
 /* ---- 远程机器 in 引擎与平台: a card per machine, laid out as an engine's, and the tile that adds one ---- */
+
+/* Brought to the top on leaving 添加机器: below the place's heading, which stays over the page (as .models-offered). */
+.engines-machines {
+  scroll-margin-top: 124px;
+}
 
 .machines-title {
   display: flex;
@@ -4234,6 +4798,10 @@ input.number {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.plugin-page-title > .said > .said-box {
+  align-self: stretch;
 }
 
 /* An error with a long path or a loader's message: it breaks anywhere and shows four lines, the rest in its tip. */
@@ -4409,7 +4977,7 @@ input.number {
   white-space: nowrap;
 }
 
-.billing-pill-main .ui-stat-value.ui-mono {
+.billing-pill-main .ui-stat-value.ui-digits {
   font-size: 13px;
 }
 
@@ -4429,8 +4997,8 @@ input.number {
   box-shadow: 0 0 0 4px var(--sr-ok-soft);
 }
 
-/* The server's state has no button at its end, so it is as wide on the right as on the left. */
-.server-status {
+/* A pill without a button at its end, as the server's state, is as wide on the right as on the left. */
+.billing-pill:not(:has(> .icon-button)) {
   padding-right: 14px;
 }
 
@@ -5018,178 +5586,6 @@ input.number {
   box-shadow: 0 0 8px var(--sr-star);
 }
 
-/* ---- the library: each project an island in the sky above the open one (canvas/library/) ---- */
-
-.canvas.in-library {
-  cursor: default;
-}
-
-.island {
-  position: absolute;
-  left: 0;
-  top: 0;
-  cursor: pointer;
-}
-
-/* The card the miniature lies on: a little larger than its pictures, by the same few pixels at any zoom. */
-.island::before {
-  content: '';
-  position: absolute;
-  inset: calc(-12px * var(--inv));
-  border-radius: calc(14px * var(--inv));
-  background: oklch(0.975 0.014 85 / 0.05);
-  transition:
-    background var(--sr-medium),
-    box-shadow var(--sr-medium);
-}
-
-.island:hover::before,
-.island.open::before {
-  background: oklch(0.975 0.014 85 / 0.08);
-}
-
-.island.selected::before {
-  background: oklch(0.975 0.014 85 / 0.12);
-  box-shadow: 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.22);
-}
-
-/* A recent project whose folder is gone: hollow, a soft light inside where its pictures were. */
-.island.missing {
-  cursor: default;
-}
-
-.island.missing::before {
-  background: none;
-  box-shadow: inset 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.1);
-}
-
-/* The project being made, until its page loads. */
-.island.ghost {
-  pointer-events: none;
-}
-
-/* The tile that makes a new project where the next island goes: an empty card with a plus at one size on screen. */
-.new-island::before {
-  background: oklch(0.975 0.014 85 / 0.025);
-}
-
-.new-island-mark {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: var(--sr-t3);
-}
-
-.new-island-mark svg {
-  width: 28px;
-  height: 28px;
-  transform: scale(var(--inv));
-}
-
-.new-island:hover .new-island-mark {
-  color: var(--sr-t1);
-}
-
-/* Under the project being made it is not seen, but still takes the second click of a double-click (Library.tsx). */
-.new-island:disabled {
-  opacity: 0;
-  cursor: default;
-}
-
-.island-picture {
-  position: absolute;
-  display: block;
-  border-radius: calc(3px * var(--inv));
-  object-fit: cover;
-  background: var(--sr-s2);
-}
-
-/* Name and date at one size on screen, however far the camera is. */
-.island-label {
-  position: absolute;
-  left: calc(-12px * var(--inv));
-  top: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 20px 0 0 2px;
-  transform: scale(var(--inv));
-  transform-origin: 0 0;
-  font-size: 13px;
-  white-space: nowrap;
-  /* Drawn at one size on screen, the label is no wider than its card is there: zoomed out, its name ellipsizes rather
-     than running into the next island's. */
-  max-width: calc((100% + 24px * var(--inv)) / var(--inv));
-  overflow: hidden;
-}
-
-.island-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-}
-
-.island-line > * {
-  flex: none;
-}
-
-/* Too narrow for all of it, the caption gives way first, then the name: a label reading only 「当前项目」 no longer says
-   which project it is, but one reading 「6」 for 「6 张」 says a wrong count. Shrinking goes by these weights, so the name
-   starts only once the caption is nearly gone, and keeps its first character; the count keeps its size. */
-.island-line > .island-name {
-  flex: 0 1 auto;
-  min-width: 1.5em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.island-line > .quiet,
-.island-line > .bad {
-  flex: 0 1000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Whose a shared project is and what one may do in it, whole on a line under the name: they tell two projects of one
-   name apart, so they are never cut; in a card too narrow for both side by side, they go one under the other. */
-.island-shared {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.island-name {
-  font-weight: 500;
-  color: var(--sr-t1);
-}
-
-input.island-name {
-  font-size: 13px;
-}
-
-/* The selected island's bar, below its name and lined up with its card (ProjectBar.tsx), slides out of it as a drawer would. */
-.project-bar {
-  animation: project-bar-out var(--sr-medium) var(--sr-drift) both;
-}
-
-@keyframes project-bar-out {
-  from {
-    transform: translateY(-12px);
-    clip-path: inset(0 0 100% 0 round 16px);
-  }
-  to {
-    clip-path: inset(0 0 0 0 round 16px);
-  }
-}
-
-:root[data-motion='off'] .project-bar {
-  animation: none;
-}
-
 /* What an imported project lacks, above the ✦ until it is closed. */
 .import-notice h3 {
   display: flex;
@@ -5280,6 +5676,30 @@ input.island-name {
   color: var(--sr-t2);
   white-space: nowrap;
   cursor: default;
+}
+
+/*
+ * A parameter grid's heads (canvas/gridHeads.ts), in its frame's margins: each column's over it, each row's beside it,
+ * turned to read upwards; the pointer goes through them to the frame.
+ */
+.grid-head {
+  position: absolute;
+  top: 20px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translate(-50%, -50%);
+  color: var(--sr-t3);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.grid-head.row {
+  left: 20px;
+  transform: translate(-50%, -50%) rotate(-90deg);
 }
 
 input.frame-name {
@@ -5526,7 +5946,6 @@ input.frame-name {
 .canvas.editing .node:not(.selected),
 .canvas.editing .edge-chip,
 .canvas.editing .frame,
-.canvas.editing .bar-anchor,
 .canvas.editing .minimap,
 .canvas.editing .zoom-cluster {
   opacity: 0;
@@ -5535,392 +5954,72 @@ input.frame-name {
 }
 
 .canvas.editing .node.selected .card {
-  box-shadow: 0 30px 90px oklch(0.04 0.006 60 / 0.8);
+  border-radius: calc(3px * var(--inv));
+  box-shadow: none;
 }
 
-.edit-bar {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  padding-bottom: 20px;
-  pointer-events: none;
-  animation: edit-rise var(--sr-slow) var(--sr-drift) both;
-}
-
-/*
- * The room the timeline keeps on each side, which it shares out evenly while it fits, so it stays under the middle of
- * the window, as the edited picture does, whatever is beside it. The right keeps `--edit-room`, which the inspector
- * beside the editor widens (canvas2d.css); a long timeline then grows leftward.
- */
-.edit-bar::before,
-.edit-bar::after {
-  content: '';
-  flex: 1 1 0;
-  min-width: 110px;
-}
-
-.edit-bar::after {
-  min-width: var(--edit-room, 110px);
-}
-
-.edit-bar > * {
-  pointer-events: auto;
-}
-
-/* The timeline is the focus view's 编辑 row laid flat along the bottom: it rises into place, a move without a fade. */
-@keyframes edit-rise {
-  from {
-    translate: 0 40px;
-  }
-}
-
-:root[data-motion='off'] .edit-bar {
-  animation: none;
-}
-
-/* The steps, left to right along the bottom: what the picture was made as, then each edit. It is as wide as they are. */
-.timeline {
-  position: relative;
-  flex: 0 1 auto;
-  min-width: 0;
-  height: 116px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 18px 0 10px;
-  border-radius: 22px;
-  background: oklch(0.17 0.008 64 / 0.9);
-  backdrop-filter: blur(18px);
-  box-shadow: var(--sr-float);
-}
-
-/* Only the steps scroll: the buttons beside them keep their size however many steps there are, the run button round. */
-.timeline > :not(.timeline-steps) {
-  flex: none;
-}
-
-.timeline-steps {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  height: 100%;
-  padding-top: 16px;
-  overflow-x: auto;
-}
-
-.timeline-back {
-  font-size: 22px;
-  line-height: 1;
-}
-
-.step-card {
-  position: relative;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  margin-left: 30px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-}
-
-.step-card.base {
-  margin-left: 14px;
-  cursor: pointer;
-}
-
-/* The short line from the step before. */
-.step-link {
-  position: absolute;
-  left: -30px;
-  top: 32px;
-  width: 30px;
-  height: 2px;
-  background: oklch(0.8 0.11 var(--hue, 85) / 0.5);
-}
-
-.step-face {
-  position: relative;
-  width: 88px;
-  height: 64px;
-  padding: 0;
-  border: 0;
-  border-radius: 12px;
-  overflow: hidden;
-  background: oklch(0.24 0.04 var(--hue, 85) / 0.7);
-  cursor: pointer;
-}
-
-.step-card.base img,
-.step-face img,
-.step-empty {
-  display: block;
-  width: 88px;
-  height: 64px;
-  border-radius: 12px;
-  object-fit: cover;
-}
-
-.step-card.base .step-empty {
-  background: var(--sr-s2);
-}
-
-.step-face img.stale {
-  filter: brightness(0.5) saturate(0.4);
-}
-
-.step-card.on .step-face,
-.step-card.base.on img {
-  box-shadow:
-    0 0 0 2px oklch(0.8 0.11 var(--hue, 85)),
-    0 0 24px oklch(0.8 0.11 var(--hue, 85) / 0.45);
-}
-
-.step-card.off .step-face {
-  opacity: 0.4;
-}
-
-.step-state {
-  position: absolute;
-  inset: auto 6px 6px auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: oklch(0.13 0.007 62 / 0.85);
-  color: var(--sr-t2);
-  font-size: 11px;
-}
-
-.step-name {
-  font-size: 12px;
-  color: oklch(0.86 0.05 var(--hue, 85));
-  white-space: nowrap;
-}
-
-.step-card.base .step-name {
-  color: var(--sr-t3);
-}
-
-/* A step whose plugin is missing has no colour of its own: grey, so it reads as a gap, not as a step that ran. */
-.step-card.missing .step-link {
-  background: var(--sr-s3);
-}
-
-.step-card.missing .step-face {
-  background: var(--sr-s2);
-}
-
-.step-card.missing .step-name {
-  color: var(--sr-t3);
-}
-
-.step-card.missing.on .step-face {
-  box-shadow: 0 0 0 2px var(--sr-t3);
-}
-
-/* Move, turn off and remove, shown on hover above the card. */
-.step-tools {
-  position: absolute;
-  top: -14px;
-  left: 50%;
-  translate: -50% 0;
-  display: flex;
-  gap: 2px;
-  padding: 2px 4px;
-  border-radius: 999px;
-  background: oklch(0.22 0.01 64 / 0.95);
-  box-shadow: var(--sr-float);
-  opacity: 0;
-  transition: opacity var(--sr-quick);
-}
-
-.step-card:hover .step-tools,
-.step-card.on .step-tools {
-  opacity: 1;
-}
-
-.step-tools .icon-button {
-  width: 20px;
-  height: 20px;
-  color: var(--sr-t3);
-}
-
-.step-tools .icon-button svg {
-  width: 12px;
-  height: 12px;
-}
-
-.step-tools .icon-button:hover {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-}
-
-/* 后移 is 前移's chevron turned over. */
-.step-later svg {
-  rotate: 180deg;
-}
-
-/* Dragging a card: the others slide aside into their new places, and the card follows the pointer above them. */
-.timeline-steps.dragging .step-card {
-  transition: transform var(--sr-medium) var(--sr-drift);
-}
-
-.timeline-steps.dragging .step-card.lifted {
-  z-index: 1;
-  transition: none;
-}
-
-.step-card.lifted .step-face {
-  cursor: grabbing;
-  box-shadow: var(--sr-float);
-}
-
-:root[data-motion='off'] .timeline-steps.dragging .step-card {
-  transition: none;
-}
-
-.timeline > .chip-wrap {
-  margin-left: 6px;
-}
-
-.timeline > .chip-wrap > .chip {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  font-size: 20px;
-}
-
-/* The chosen step's settings: beside the picture, above the timeline, in the step's colour. */
-.step-panel {
-  /* One inline padding for its body and its foot, so their contents line up. */
-  --step-inline: 24px;
-  position: absolute;
-  right: 24px;
-  bottom: 156px;
-  width: 340px;
-  max-height: calc(100% - 200px);
-  display: flex;
-  flex-direction: column;
-  border-radius: 22px;
-  background: radial-gradient(120% 60% at 0% 0%, oklch(0.4 0.08 var(--hue) / 0.35), transparent 60%), var(--panel);
-  box-shadow: 0 40px 90px oklch(0.06 0.008 60 / 0.6);
-}
-
-/* It takes the focus only so ←/→ reach its variants; a click on it is not a field to mark. */
-.step-panel:focus {
+/* It has the keys' focus once its tool is put away: there is nothing else on the page a ring round it would tell it from. */
+.canvas.editing .node {
   outline: none;
 }
 
-/* The variants of the step's last run; the one shown is ringed in the step's colour, as its card is. */
-.step-variants {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.step-variants button {
-  width: 60px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 9px;
-  overflow: hidden;
-  background: none;
-  opacity: 0.6;
-  cursor: pointer;
-  transition: opacity var(--sr-quick);
-}
-
-.step-variants button:hover,
-.step-variants button.on {
-  opacity: 1;
-}
-
-.step-variants button.on {
-  box-shadow:
-    0 0 0 2px oklch(0.8 0.11 var(--hue)),
-    0 0 16px oklch(0.8 0.11 var(--hue) / 0.45);
-}
-
-.step-variants img,
-.step-variants .step-empty {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 0;
-  object-fit: cover;
-}
-
-.step-panel h3 {
-  margin: 0;
-  padding: 22px 24px 4px;
-  font-size: 17px;
-  font-weight: 600;
-  color: oklch(0.95 0.04 var(--hue));
-}
-
-.step-panel.missing {
-  background: var(--panel);
-}
-
-.step-panel.missing h3 {
-  color: var(--sr-t2);
-}
-
-.step-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  /* The scrollbar coming and going would narrow the body, and its rows of choices would wrap. */
-  scrollbar-gutter: stable;
-  padding: 12px var(--step-inline) 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-/*
- * What a run of the step makes, who runs it and what it costs, each under its name. A row of them tall even before the
- * step's check says them, so what is below does not move as they come in.
- */
-.step-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  min-height: 40px;
-}
-
-.step-body .quiet {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
-.step-body .links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-}
-
-.step-body .link {
-  color: var(--sr-star);
-  font-size: 12.5px;
-}
-
-/* A row of chips, such as an extension's presets. */
-.step-row {
+/* What a tool still needs on this machine (FirstUse.tsx): how much it downloads, then how far that has got. */
+.first-use {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+  color: var(--sr-t2);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
-/* An extension's presets put their tips under them: above, a greyed preset's why would cover the 下 field. */
-.pad-presets {
-  --tip-side: below;
+/*
+ * The tool's name, why a download stopped and how far it is each take a line of their own; the rest shares one where it
+ * fits.
+ */
+.first-use :is(strong, .bad, .first-use-bar) {
+  flex-basis: 100%;
+}
+
+.first-use-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.first-use strong {
+  color: var(--sr-t1);
+}
+
+.first-use .ui-meter {
+  flex: 1;
+}
+
+.first-use .icon-button {
+  margin-left: auto;
+}
+
+/* On the card's own ground the quiet button would read as words. */
+.first-use .edit-action.quiet {
+  background: var(--sr-s4);
+}
+
+.first-use .edit-action.quiet:hover {
+  background: var(--sr-s5);
+}
+
+/* 详情 stands with the buttons, and what it opens under all of them. */
+.first-use .said-box {
+  order: 1;
+}
+
+.first-use .link {
+  color: var(--sr-t2);
+  font-size: 12.5px;
 }
 
 /* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
@@ -5929,31 +6028,6 @@ input.frame-name {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-/* A chip on a row of its own, such as a trim's 重置, is as wide as its word. */
-.step-body > .chip {
-  align-self: flex-start;
-}
-
-/* A crop's ratios, with 对调横竖 under them, as wide as its icon and name. */
-.crop-ratios {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.crop-turn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* Its own icon; the badge's, when it cannot be used, keeps the badge's size. */
-.crop-turn > svg {
-  width: 14px;
-  height: 14px;
 }
 
 .pad-grid {
@@ -5980,78 +6054,6 @@ input.frame-name {
   box-sizing: border-box;
 }
 
-/* Text in a step's settings, in the panel's own dark field rather than the system's white box. */
-.step-body textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--sr-s2);
-  color: var(--sr-t1);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  resize: none;
-  outline: none;
-}
-
-.step-body textarea::placeholder {
-  color: var(--sr-t4);
-}
-
-/* Its status and 运行到这一步 stay at the panel's bottom while the body above scrolls. */
-.step-foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px var(--step-inline) 20px;
-}
-
-.step-foot .chip[aria-disabled='true'] {
-  opacity: 0.45;
-  cursor: default;
-}
-
-/*
- * A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own, which
- * its last three words joined by no-break spaces also keep (EditLayer.tsx keepEnd); filled line by line, not balanced,
- * which broke 「显存不足：」 off on a line of its own.
- */
-.step-foot .bar-status {
-  text-wrap: pretty;
-}
-
-.step-foot .bar-status.settled {
-  color: var(--sr-t2);
-}
-
-/* A model to mend takes a way or two beside 运行到这一步: the reason has a line of its own above them, and each of them
-   keeps its words on one line, where three columns side by side wrapped all three into a narrow stack. */
-.step-foot.mending {
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.step-foot.mending .bar-status {
-  flex: 1 0 100%;
-}
-
-.step-foot.mending :is(.link, .chip) {
-  white-space: nowrap;
-}
-
-.step-foot.mending .chip {
-  margin-left: auto;
-}
-
-/* A run on the step, in its status's place: how far it has got, before its stop button. */
-.step-foot .ui-meter {
-  flex: 1;
-}
-
 /* The tools, on the picture in world units. */
 .edit-tool {
   position: absolute;
@@ -6060,7 +6062,8 @@ input.frame-name {
   transform-origin: 0 0;
 }
 
-/* The mask over the picture in the step's colour; the lasso being drawn, a thin line on top. */
+/* The mask over the picture, tinted with one white line round it, or the line alone while it cannot be changed
+   (MaskTool.tsx `MaskLook`); the lasso being drawn on top. */
 .mask-tool {
   cursor: crosshair;
 }
@@ -6069,23 +6072,25 @@ input.frame-name {
   cursor: cell;
 }
 
+.mask-tool.loading {
+  cursor: progress;
+}
+
 .mask-paint {
   display: block;
   width: 100%;
   height: 100%;
-  opacity: 0.55;
-  mix-blend-mode: screen;
-  filter: sepia(1) hue-rotate(250deg) saturate(3);
-  border-radius: calc(10px * min(1, var(--inv) * 2));
 }
 
-/* The mask with its tool put down: the same tint, faint, so the picture under it reads as it is. */
+.mask-paint,
 .mask-tint {
+  filter: url('#mask-look');
+  border-radius: calc(3px * var(--inv));
+}
+
+.mask-tint {
+  filter: url('#mask-look-line');
   pointer-events: none;
-  opacity: 0.22;
-  mix-blend-mode: screen;
-  filter: sepia(1) hue-rotate(250deg) saturate(3);
-  border-radius: calc(10px * min(1, var(--inv) * 2));
 }
 
 .mask-lasso {
@@ -6098,27 +6103,44 @@ input.frame-name {
 }
 
 .mask-lasso polygon {
-  fill: oklch(0.8 0.12 305 / 0.18);
-  stroke: oklch(0.92 0.06 305);
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
+  fill: oklch(0.62 0.25 322 / 0.24);
+  stroke: #fff;
+  stroke-width: 1.7;
+}
+
+.mask-lasso .under {
+  fill: none;
+  stroke: #0009;
+  stroke-width: 3.4;
 }
 
 /* Taking away: red, the colour of what is lost, so a subtracting lasso or brush reads as such before it is let go. */
-.mask-lasso.erase polygon {
-  fill: oklch(0.65 0.2 25 / 0.16);
-  stroke: oklch(0.78 0.15 25);
+.mask-lasso.erase .line {
+  fill: oklch(0.65 0.2 25 / 0.2);
 }
 
-.brush-outline {
-  fill: none;
-  stroke: oklch(0.97 0.01 85 / 0.9);
-  stroke-width: 1.5;
+/* The brush, as large as its stroke: a white ring in a dark one, so it shows on any ground. With − it takes away. */
+.mask-ring {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 0 calc(1.5px * var(--inv)) #fff,
+    0 0 0 calc(1px * var(--inv)) #0009;
+  pointer-events: none;
+  translate: -50% -50%;
 }
 
-.mask-lasso.erase .brush-outline {
-  stroke: oklch(0.72 0.19 25);
-  stroke-dasharray: 4 3;
+.mask-ring.less::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(10px * var(--inv));
+  height: calc(1.5px * var(--inv));
+  background: #fff;
+  box-shadow: 0 0 0 calc(1px * var(--inv)) #0009;
+  translate: -50% -50%;
 }
 
 /* An object's clicks, at a fixed size on screen whatever the zoom: + adds, − takes away. */
@@ -6143,35 +6165,6 @@ input.frame-name {
   background: oklch(0.6 0.2 25);
 }
 
-.mask-modes {
-  position: relative;
-  display: flex;
-}
-
-.mask-modes .icon-button:disabled {
-  opacity: 0.38;
-  cursor: default;
-}
-
-/*
- * Each hint opens from the row's left edge rather than over its own button, so the panel's scrolling body cuts off
- * none of them, nor scrolls sideways for one that would reach past its right edge. A static button's hit area would
- * then cover the whole row, so these take theirs from their own box: 40×40 and drawn at 34, side by side with no gap.
- */
-.mask-modes .icon-button {
-  position: static;
-  box-sizing: border-box;
-  width: 40px;
-  height: 40px;
-  margin: -3px 0;
-  padding: 3px;
-  background-clip: content-box;
-}
-
-.mask-modes .icon-button::before {
-  content: none;
-}
-
 .pad-handles {
   pointer-events: none;
 }
@@ -6179,31 +6172,29 @@ input.frame-name {
 .pad-area {
   position: absolute;
   background: repeating-linear-gradient(
-    45deg,
-    oklch(0.6 0.1 205 / 0.22) 0 calc(10px * var(--inv)),
-    oklch(0.6 0.1 205 / 0.06) 0 calc(20px * var(--inv))
+    135deg,
+    oklch(0.975 0.014 85 / 0.045) 0 calc(7px * var(--inv)),
+    transparent 0 calc(14px * var(--inv))
   );
 }
 
 .pad-outline {
   position: absolute;
-  border-radius: calc(12px * var(--inv));
-  outline: calc(1.5px * var(--inv)) dashed oklch(0.8 0.11 205 / 0.8);
+  outline: calc(1.5px * var(--inv)) dashed var(--sr-t2);
 }
 
 .pad-handle {
   position: absolute;
   pointer-events: auto;
-  background: oklch(0.8 0.11 205);
-  border-radius: 999px;
-  box-shadow: 0 0 calc(12px * var(--inv)) oklch(0.8 0.11 205 / 0.7);
+  background: var(--sr-star);
+  border-radius: calc(3px * var(--inv));
 }
 
 .pad-handle.left,
 .pad-handle.right {
   top: 50%;
-  width: calc(8px * var(--inv));
-  height: calc(56px * var(--inv));
+  width: calc(5px * var(--inv));
+  height: calc(34px * var(--inv));
   translate: -50% -50%;
   cursor: ew-resize;
 }
@@ -6215,8 +6206,8 @@ input.frame-name {
 .pad-handle.top,
 .pad-handle.bottom {
   left: 50%;
-  width: calc(56px * var(--inv));
-  height: calc(8px * var(--inv));
+  width: calc(34px * var(--inv));
+  height: calc(5px * var(--inv));
   translate: -50% -50%;
   cursor: ns-resize;
 }
@@ -6239,13 +6230,24 @@ input.frame-name {
 
 .crop-shade > div {
   position: absolute;
-  box-shadow: 0 0 0 100vmax oklch(0.08 0.006 60 / 0.6);
+  box-shadow: 0 0 0 100vmax oklch(0.1 0.006 60 / 0.66);
 }
 
 .crop-keep {
   position: absolute;
   cursor: move;
-  outline: calc(1.5px * var(--inv)) solid oklch(0.85 0.1 22);
+  outline: calc(1.5px * var(--inv)) solid var(--sr-star);
+}
+
+/* Its thirds. */
+.crop-keep::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  --third:
+    transparent calc(100% / 3 - 0.5px * var(--inv)), #fff5 0 calc(100% / 3 + 0.5px * var(--inv)),
+    transparent 0 calc(200% / 3 - 0.5px * var(--inv)), #fff5 0 calc(200% / 3 + 0.5px * var(--inv)), transparent 0;
+  background: linear-gradient(90deg, var(--third)), linear-gradient(var(--third));
 }
 
 /* A handle on each corner and side, the same size at any zoom. */
@@ -6255,8 +6257,17 @@ input.frame-name {
   height: calc(12px * var(--inv));
   translate: -50% -50%;
   border-radius: calc(3px * var(--inv));
-  background: oklch(0.85 0.1 22);
-  box-shadow: 0 0 calc(8px * var(--inv)) oklch(0.08 0.006 60 / 0.6);
+  background: var(--sr-star);
+}
+
+.crop-handle:is(.n, .s) {
+  width: calc(34px * var(--inv));
+  height: calc(5px * var(--inv));
+}
+
+.crop-handle:is(.w, .e) {
+  width: calc(5px * var(--inv));
+  height: calc(34px * var(--inv));
 }
 
 .crop-handle:is(.nw, .n, .ne) {
@@ -6345,22 +6356,6 @@ input.frame-name {
   transform: translate(-50%, calc(-100% - 8px));
 }
 
-/* Which side of the step the picture shows while held up to compare, over its top, readable over any picture. */
-.edit-held {
-  position: absolute;
-  top: 72px;
-  left: 50%;
-  translate: -50% 0;
-}
-
-.edit-held .ui-chip {
-  padding: 4px 14px;
-  background: var(--panel);
-  color: var(--sr-t1);
-  font-size: 13px;
-  box-shadow: var(--sr-float);
-}
-
 /* The trim range on the video's scrubber: only the handles and the play button take the pointer, so the scrubber still seeks. */
 .trim-bar {
   pointer-events: none;
@@ -6438,6 +6433,42 @@ input.frame-name {
   position: fixed;
   z-index: 100;
   pointer-events: none;
+}
+
+/* What is not saved, asked about before another project opens. */
+.leave-question {
+  margin: auto;
+  width: min(440px, calc(100vw - 32px));
+  padding: 22px 24px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--sr-t2);
+  box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
+  font-size: 14px;
+}
+
+.leave-question::backdrop {
+  background: oklch(0.08 0.006 60 / 0.55);
+}
+
+.leave-question h2 {
+  margin: 0 0 10px;
+  color: var(--sr-t1);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.leave-question p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.leave-question > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }
 
 /* ---- the file browser: paths picked without a native dialog, over everything, settings included ---- */
@@ -6707,6 +6738,15 @@ p.offline {
   animation: toast-in 360ms var(--sr-drift);
 }
 
+/* Under the header while it shows, and on 剧本, 分镜 and 剪辑 under the page's own head too, whose buttons it would cover. */
+.stage:not(.away):has(.frame-header) ~ p.offline {
+  top: 60px;
+}
+
+.stage:not(.away):has(:is(.story-workspace, .film-workspace)) ~ p.offline {
+  top: 118px;
+}
+
 p.offline button {
   padding: 3px 12px;
   border-radius: 999px;
@@ -6757,13 +6797,11 @@ p.offline button {
 .canvas.comparing .node,
 .canvas.comparing .edge-chip,
 .canvas.comparing .frame,
-.canvas.comparing .bar-anchor,
 .canvas.comparing .minimap,
 .canvas.comparing .zoom-cluster,
 .canvas.reviewing .node,
 .canvas.reviewing .edge-chip,
 .canvas.reviewing .frame,
-.canvas.reviewing .bar-anchor,
 .canvas.reviewing .minimap,
 .canvas.reviewing .zoom-cluster,
 .canvas.reviewing .focus-scene {
@@ -7046,16 +7084,24 @@ p.offline button {
   transition: opacity var(--sr-medium);
 }
 
+/* The name, the count and the settings that tell results apart wrap in a narrow window rather than run off its edges. */
 .review-label {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
   gap: 10px;
+  max-width: calc(100vw - 32px);
   font-variant-numeric: tabular-nums;
 }
 
 .review-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  max-width: calc(100vw - 32px);
 }
 
 /*
@@ -7095,469 +7141,81 @@ p.offline button {
   opacity: 0;
 }
 
-/* ---- the first run: three ways to start, each under its star, in the middle of the empty canvas ---- */
-
-/*
- * Clear of the tool rail on both sides, so it stays centred. It takes the wheel and its scroll bar where it is taller
- * than the window has room for (useWheel.ts); a press in its gaps still reaches the canvas it is drawn in, so a
- * double-click beside its cards makes a picture there.
- */
-.first-run {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: min(1180px, calc(100% - 144px));
-  max-height: calc(100% - 120px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 24px;
-  animation: first-run-in var(--sr-gentle) var(--sr-drift) backwards;
-  transition-property: transform;
-  transition-timing-function: var(--sr-drift);
-}
-
-@keyframes first-run-in {
-  from {
-    transform: translate(-50%, -46%);
-  }
-}
-
-/* Done: the stars rise out of the window with the camera into the sky above, shrinking to its stars' size. */
-.first-run.leaving {
-  transform: translate(-50%, -160vh) scale(0.2);
-}
-
-/* The share card the settings search opens on a canvas still empty comes up where the map stands: the map steps aside
-   while it shows, and comes back as it closes, as it was. */
-body:has(.deliver-card) .first-run {
-  visibility: hidden;
-}
-
-.first-run-head {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  text-align: center;
-}
-
-.first-run-head h2 {
-  margin: 0;
-  font-size: 28px;
-  font-weight: 500;
-  color: var(--sr-t1);
-}
-
-.first-run-head p {
+/* The one action that installs the engine most of the files brought in run on (EngineForImported): why, then 安装
+   with what it downloads, a step quieter. */
+.engine-offer {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 12px;
-  margin: 0;
-  font-size: 14px;
-  color: var(--sr-t3);
-}
-
-.first-run-paths {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 28px;
-  width: 100%;
-}
-
-/* A way alone, as a member's cloud, keeps a card's width in the middle rather than a band across the window. */
-.first-run-paths > :only-child {
-  justify-self: center;
-  width: 100%;
-  max-width: 420px;
-  box-sizing: border-box;
-}
-
-.first-run-path {
-  display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 24px 22px;
-  border-radius: 20px;
-  background: oklch(0.975 0.014 85 / 0.04);
-  transition: background var(--sr-slow);
+  gap: 8px 12px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--sr-t2);
 }
 
-.first-run-path.lit {
-  background: oklch(0.975 0.014 85 / 0.08);
-  box-shadow: 0 0 80px oklch(0.975 0.014 85 / 0.08);
-}
-
-/* The way to take on this machine stands out from the others until it is lit, when the lit glow wins. */
-.first-run-path.recommended:not(.lit) {
-  background: oklch(0.975 0.014 85 / 0.07);
-  box-shadow: inset 0 0 0 1px oklch(0.975 0.014 85 / 0.16);
-}
-
-.first-run-path h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
-  color: var(--sr-t1);
-}
-
-.first-run-line {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.6;
-  text-align: center;
-  color: var(--sr-t3);
-}
-
-.first-run-star path {
-  fill: oklch(0.975 0.014 85 / 0.3);
-  transition: fill var(--sr-slow);
-}
-
-.first-run-star .halo {
-  fill: oklch(0.975 0.014 85 / 0.08);
-  animation: first-run-breathe 2.4s ease-in-out infinite;
-}
-
-.lit .first-run-star path {
-  fill: var(--sr-star);
-  filter: drop-shadow(0 0 6px oklch(0.975 0.014 85 / 0.8));
-}
-
-.lit .first-run-star .halo {
-  animation: none;
-  fill: oklch(0.975 0.014 85 / 0.14);
-}
-
-@keyframes first-run-breathe {
-  50% {
-    fill: oklch(0.975 0.014 85 / 0.2);
-  }
-}
-
-:root[data-motion='off'] .first-run-star .halo {
-  animation: none;
-}
-
-.first-run-rows,
-.first-run-parts {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.first-run-row,
-.first-run-parts li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 8px 14px;
-  border-radius: 12px;
-  background: oklch(1 0 0 / 0.05);
-  font-size: 14px;
-  color: var(--sr-t1);
-}
-
-.first-run-platform {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-/*
- * A row with a key field, a state, two buttons and the key page's link holds more than a narrow card has room for: the
- * field keeps room to paste into, and the buttons and the link go on together to a second line.
- */
-.first-run-platform .first-run-row {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.first-run-platform .first-run-key {
-  min-width: 6em;
-}
-
-/*
- * A refused key's field that opened by itself has only the state beside it, 获取密钥 being on the line under the row:
- * it gives up room before the state would go to a second line, though never so much that its grey hint 粘贴新的密钥 is
- * cut, and grows back into what is left. The row never wraps: a long platform name such as Google Gemini gives way
- * instead, ellipsized, while one of four characters such as 火山方舟 stays whole at three ways a row.
- */
-.first-run-platform.self-opened .first-run-row {
-  flex-wrap: nowrap;
-}
-
-.first-run-platform.self-opened .first-run-row > .first-run-name {
-  flex: 0 1 auto;
-  min-width: 3em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.first-run-platform.self-opened .first-run-key {
-  min-width: 7.5em;
-}
-
-/*
- * The icon buttons' own round hit areas already space their icons, so they sit close: a saved key's row, its state, two
- * icons and 获取密钥 stays on one line in the cloud way's card at three cards a row.
- */
-.first-run-row-end {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: auto;
-}
-
-/* Text links have no hit-area padding of their own: 确认清除 and 取消 keep a link's usual 10px apart, not one string. */
-.first-run-row-end > .link + .link {
-  margin-left: 8px;
-}
-
-button.first-run-row {
-  width: 100%;
-  font: inherit;
-  text-align: left;
-}
-
-/*
- * A way is two lines: its model's name and size, then its engine, memory and licence. On one line the chips took the
- * room a narrow card has, cutting names that differ only at their ends, as SDXL ones do, and pushing the size out.
- */
-button.first-run-plan {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-}
-
-.first-run-plan-head {
-  display: flex;
+.engine-offer .pill {
+  display: inline-flex;
   align-items: baseline;
-  gap: 10px;
-}
-
-.first-run-plan-head > .first-run-name {
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The size ends the name's line, so the rows' sizes line up, 15.5 GB never broken over two. */
-.first-run-plan-head > .ui-mono {
-  flex: none;
-  margin-left: auto;
-  white-space: nowrap;
-}
-
-.first-run-plan-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.first-run-plan[aria-checked='true'] {
-  background: oklch(0.975 0.014 85 / 0.12);
-}
-
-.first-run-name {
-  flex: 1;
-  min-width: 0;
-}
-
-.first-run-row > .first-run-name {
-  flex: 0 0 auto;
-  min-width: 64px;
-}
-
-.first-run-find {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.first-run-path-text {
-  overflow: hidden;
-  font-size: 11.5px;
-  color: var(--sr-t3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.first-run-key {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.first-run-key input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 0;
-  border: none;
-  background: transparent;
-  color: var(--sr-t1);
-  font: inherit;
-  outline: none;
-}
-
-/* The field has no box of its own: the row it is typed in takes the focus ring. */
-.first-run-row:has(.first-run-key input:focus-visible) {
-  outline: 1.5px solid var(--sr-star);
-  outline-offset: 2px;
-}
-
-.first-run-chips,
-.first-run-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
   gap: 8px;
 }
 
-/* Centred as the card's other lines are: 共 alone in the first of three columns sat off to the left. */
-.first-run-stats {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 28px;
-  width: 100%;
+.engine-offer .ui-mono {
+  opacity: 0.7;
+  font-size: 12px;
 }
 
-.first-run-stats > .ui-stat {
-  align-items: center;
+/* The ways to start in a run button's menu (firstRun/start.tsx), as the empty canvas offers them (canvas2d.css). */
+.menu.start-menu {
+  width: min(620px, calc(100vw - 28px));
+  padding: 10px;
 }
 
-.first-run-go {
-  width: 100%;
-  min-height: 44px;
-}
-
-.first-run-go:disabled {
-  opacity: 0.5;
-}
-
-.first-run-more {
+/* A plain button: an action with its word, white (`primary`) where it is the one to take next. */
+.btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-}
-
-/* One row per folder, in columns, so that the labels, paths and meters line up. */
-.first-run-folders {
-  display: grid;
-  grid-template-columns: auto minmax(0, 260px) 200px auto;
-  align-items: center;
-  gap: 10px 20px;
-  padding: 14px 22px;
-  border-radius: 16px;
-  background: oklch(0.975 0.014 85 / 0.04);
-}
-
-.first-run-folder-path {
-  overflow: hidden;
-  color: var(--sr-t2);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A narrow window has no room for a row's four columns: each folder's disk goes on a line of its own under it. */
-@media (width < 900px) {
-  .first-run-folders {
-    box-sizing: border-box;
-    width: 100%;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-auto-flow: row dense;
-  }
-
-  .first-run-folder-disk {
-    grid-column: 1 / -1;
-  }
-}
-
-/* In the app's palette, as everywhere else, not the browser's blue; a row's link keeps to one line. */
-.first-run .link {
-  color: var(--sr-star);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.first-run .link:hover {
-  text-decoration: underline;
-}
-
-/* 确认清除 in the colour of what it undoes, and its 取消 as quiet as the row's other words. */
-.first-run .link.bad {
-  color: var(--sr-err);
-}
-
-.first-run .link.quiet-link {
-  color: var(--sr-t3);
-}
-
-.first-run-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-}
-
-.first-run-sample {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-radius: 16px;
-  background: oklch(0.975 0.014 85 / 0.04);
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 13.5px;
-  transition: background var(--sr-slow);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--sr-quick);
 }
 
-.first-run-sample:hover:not(:disabled) {
-  background: oklch(0.975 0.014 85 / 0.08);
+.btn svg {
+  width: 15px;
+  height: 15px;
 }
 
-.first-run-note {
-  margin: 0;
-  font-size: 12.5px;
-  text-align: center;
-  color: var(--sr-t4);
-  /*
-   * Lines of even length, so a sentence a little wider than the card leaves no word alone on its last line: Chromium's
-   * pretty leaves a two-character one in Chinese, which has no spaces to weigh.
-   */
-  text-wrap: balance;
+.btn.small {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
 }
 
-/* Under a platform's row, a line tall even while it says nothing: the map would shift as a reason came and went. */
-.first-run-reason {
-  min-height: 1lh;
+.btn:hover:not(:disabled),
+.btn[aria-expanded='true'] {
+  background: var(--sr-s3);
 }
 
-.first-run-note.error {
-  color: var(--sr-err);
+.btn.primary {
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+  font-weight: 600;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--sr-star);
+  filter: brightness(1.04);
+}
+
+:root[data-motion='off'] .btn {
+  transition: none;
 }
 
 .pill {
@@ -7849,6 +7507,16 @@ button.first-run-plan {
   align-self: flex-start;
 }
 
+/* A link copied that only opens here: said in the warning's colour, with what can be sent instead beside it. */
+.deliver-warn > span:first-child {
+  color: var(--sr-warn);
+}
+
+.deliver-warn .links {
+  display: flex;
+  gap: 16px;
+}
+
 /*
  * Held at the foot of the card while what is above it scrolls, so its buttons never scroll away; over the card's bottom
  * padding, in the card's colour, so nothing scrolls by under them.
@@ -8056,6 +7724,36 @@ button.first-run-plan {
   transition: none;
 }
 
+/* A model from the library stays under the pointer. Its shape is a placement decision, not the drifting file preview. */
+.drop-glow.model-drop {
+  /* Hover lifts the occupied card, but the reason a drop is refused must stay above it. */
+  z-index: 4;
+  border: calc(1px * var(--inv)) solid oklch(0.84 0.035 190 / 0.88);
+  background: oklch(0.84 0.035 190 / 0.06);
+  box-shadow: none;
+  transition: none;
+  animation: none;
+}
+
+.drop-glow.model-drop.invalid {
+  border-color: oklch(0.65 0.22 25 / 0.98);
+  background: oklch(0.65 0.22 25 / 0.13);
+}
+
+.drop-reason {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, calc(-100% - 12px * var(--inv)));
+  padding: calc(4px * var(--inv)) calc(9px * var(--inv));
+  border-radius: calc(12px * var(--inv));
+  color: oklch(0.85 0.12 25);
+  background: oklch(0.2 0.04 25);
+  font-size: calc(12px * var(--inv));
+  line-height: calc(16px * var(--inv));
+  white-space: nowrap;
+}
+
 /* ---- a narrow window: a place has room for one column; below 900 px too the inspector is a sheet (canvas2d.css) ---- */
 
 @media (width < 900px) {
@@ -8104,10 +7802,13 @@ button.first-run-plan {
     gap: 20px;
   }
 
+  /* Above the models, all of them, scrolling with the page. */
   .model-facets {
     position: static;
     flex-flow: row wrap;
     gap: 12px 20px;
+    max-height: none;
+    overflow: visible;
   }
 
   .models-disk {
@@ -8138,6 +7839,12 @@ button.first-run-plan {
     height: 44px;
   }
 
+  /* One with its name grows to fit it, still at least as big as a finger needs. */
+  .selection-bar .icon-button.named,
+  .unfold .icon-button.named {
+    width: auto;
+  }
+
   .corner {
     right: calc(env(safe-area-inset-right) + 12px);
     /* The agent's line takes the rest of the strip beside the star. */
@@ -8154,6 +7861,7 @@ button.first-run-plan {
     flex: 1;
     flex-wrap: wrap-reverse;
     min-width: 0;
+    margin-block: 0;
   }
 
   .unfold > * {

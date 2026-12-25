@@ -6,11 +6,17 @@
  * Each step up has one back down, for going back to an older app: only the newer app knows both formats, so it takes
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
-import { equal } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
+import { APP } from './shared/aiLabel'
+import { filmTypeNames } from './shared/film'
+import { IMAGE, promptOf, readImage, settingsFor, stepChain } from './shared/image'
+import { withAvoided, withSettings } from './shared/shotWords'
+import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
+import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 4
+export const FORMAT = 6
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -23,14 +29,14 @@ export interface RawProject {
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Applies `change` to the params of every image node. */
-function mapParams(file: Json, change: (params: Json) => Json): Json {
+/** Applies `change` to the params of every image node, given with the node's id. */
+function mapParams(file: Json, change: (params: Json, id: string) => Json): Json {
   const document = isObject(file['document']) ? file['document'] : {}
   const nodes = isObject(document['nodes']) ? document['nodes'] : {}
   const changed = Object.fromEntries(
     Object.entries(nodes).map(([id, node]) =>
       isObject(node) && node['type'] === 'image' && isObject(node['params'])
-        ? [id, { ...node, params: change(node['params']) }]
+        ? [id, { ...node, params: change(node['params'], id) }]
         : [id, node],
     ),
   )
@@ -75,6 +81,42 @@ const steps: Record<number, (file: Json) => Json> = {
   2: (file) => ({ ...file, version: 3 }),
   // Format 4 has no edit step kinds of its own: the four it had are the steps of the built-in plugin steps-basic.
   3: (file) => ({ ...mapParams(file, stepsTo4), version: 4 }),
+  // Format 5 lets the line from a text join the picture's own prompt (`textMode`), which every result made from format 5
+  // on keeps beside its recipe (`made.ownPrompt`) unless the text's words took its place, and adds notes. A picture with
+  // no mode takes the text's words as they stand, as every line did in format 4, so no picture changes; the new number
+  // keeps an older app from opening, and saving away, a project with either.
+  4: (file) => ({ ...file, version: 5 }),
+  // Format 6 adds a film's records (shared/film.ts): scripts, storyboards, cuts and what they are made of. The new number
+  // keeps an older app, which knows none of them, from opening the project and showing each as a card it cannot read.
+  // An output says since format 6 who made something new in it (`made.producer`), and those before are given it here.
+  5: (file) => ({ ...mapParams(file, (params) => mapOutputs(params, producedTo6)), version: 6 }),
+}
+
+/** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
+function mapOutputs(params: Json, change: (made: Json) => Json): Json {
+  const { outputs } = params
+  if (!isObject(outputs)) return params
+  const changed = Object.entries(outputs).map(([id, o]) => [id, isObject(o) && isObject(o['made']) ? { ...o, made: change(o['made']) } : o])
+  return { ...params, outputs: Object.fromEntries(changed) }
+}
+
+/**
+ * The steps of format 5 that make nothing new: they crop, turn, cut out or shorten what is there. For any other the app
+ * counts as who made it, since its output does not tell whether a platform did: a file a model made must not go out as if
+ * none had, and a step of a plugin not known here may well have used one. An upscale at strength 0 only enlarges.
+ */
+const NOTHING_NEW = new Set([
+  'picreation.steps-basic:adjust',
+  'picreation.steps-basic:crop',
+  'picreation.steps-basic:tone',
+  'picreation.steps-video:trim',
+  'picreation.step-background:remove-background',
+])
+
+function producedTo6(made: Json): Json {
+  const step = isObject(made['step']) ? made['step'] : {}
+  const enlarged = step['kind'] === 'picreation.steps-basic:upscale' && isObject(step['settings']) && step['settings']['strength'] === 0
+  return enlarged || NOTHING_NEW.has(step['kind'] as string) ? made : { ...made, producer: APP }
 }
 
 /** A picture's steps and outputs as format 4 holds them (see shared/stepMigration.ts). */
@@ -174,8 +216,129 @@ function to1(file: Json): { file: Json; lost: string[] } {
   return { file: { ...mapParams(file, (params) => mapRecipes(params, recipeTo1)), version: 1 }, lost: lost() }
 }
 
+/**
+ * Format 5 → 4: in format 4 a text's line gives the picture the text's words as they stand, so a line that joins them
+ * with the picture's own prompt, before or after it or where they say `{prompt}`, goes, the joined words written into
+ * that prompt, which keeps every picture drawn from the same words. Notes go, as format 4 has no type for them. A
+ * result's `made.ownPrompt` stays: format 4 reads past it.
+ */
+function to4(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const document = isObject(file['document']) ? file['document'] : {}
+  const nodes = isObject(document['nodes']) ? document['nodes'] : {}
+  const paramsOf = (id: unknown, type: string): Json | undefined => {
+    const node = typeof id === 'string' ? nodes[id] : undefined
+    return isObject(node) && node['type'] === type && isObject(node['params']) ? node['params'] : undefined
+  }
+  // The words a line joins to each picture's prompt, and how; those lines go.
+  const joins = new Map<string, { words: string; mode: TextMode | undefined }>()
+  const edges = Object.entries(isObject(document['edges']) ? document['edges'] : {}).filter(([, edge]) => {
+    if (!isObject(edge) || !isObject(edge['from']) || !isObject(edge['to']) || edge['to']['port'] !== 'prompt') return true
+    const words = paramsOf(edge['from']['node'], TEXT)?.['text']
+    const stored = paramsOf(edge['to']['node'], 'image')?.['textMode']
+    const mode = TEXT_MODES.find((m) => m === stored)
+    if (typeof words !== 'string' || replacesOwn(words, mode)) return true
+    joins.set(edge['to']['node'] as string, { words, mode })
+    lose('条和图片提示词拼接的连线')
+    return false
+  })
+  const pictures = mapParams(file, (params, id) => {
+    const { textMode: _mode, ...rest } = params
+    const join = joins.get(id)
+    const recipe = rest['recipe']
+    return join && isObject(recipe) && typeof recipe['prompt'] === 'string'
+      ? { ...rest, recipe: { ...recipe, prompt: composePrompt(recipe['prompt'], join.words, join.mode) } }
+      : rest
+  })
+  const changed = pictures['document'] as Json
+  const kept = Object.entries(changed['nodes'] as Json).filter(([, node]) => {
+    if (!isObject(node) || node['type'] !== NOTE) return true
+    lose('张便签')
+    return false
+  })
+  const without = { ...changed, nodes: Object.fromEntries(kept), edges: Object.fromEntries(edges) }
+  return { file: { ...pictures, version: 4, document: without }, lost: lost() }
+}
+
+/** The measure words of the film records that do not take 个. */
+const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条', export: '条' }
+
+/**
+ * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one, and so does who made an
+ * output, which its file says itself since format 6. A picture that followed a shot has the shot's words as its own
+ * prompt then, and any picture what its settings look like, which keeps it what it would be made from but for the pictures
+ * of those, and none says when it came to its shot or that its prompt was
+ * once the shot's. A layout input is a control map there, so one that is a picture would be followed as it is.
+ */
+function to5(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const maps = mapParams(file, (params) =>
+    mapRecipes(params, (recipe) => {
+      if (!isObject(recipe['control'])) return recipe
+      const { from, ...control } = recipe['control']
+      if (from === 'picture') lose('组参数的构图输入图片')
+      return { ...recipe, control }
+    }),
+  )
+  const document = maps['document'] as Json
+  const typeOf = (node: unknown) => FILM_TYPES.find((type) => isObject(node) && node['type'] === type)
+  const entries = Object.entries(document['nodes'] as Json)
+  for (const type of FILM_TYPES)
+    for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
+  const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
+  const written = mapParams(maps, ({ shotSince: _since, lastWords: _last, cast: _cast, castOut: _out, ...params }, id) => {
+    const recipe = readImage(film.nodes[id])?.recipe
+    const settings = recipe ? settingsFor(film, id, recipe) : []
+    const { text, follows } = promptOf(film, id)
+    const says = follows || settings.length
+    const words = says && recipe && { prompt: withSettings(text, settings), negative: withAvoided(recipe.negative, settings) }
+    const own = words ? { ...params, recipe: { ...(params['recipe'] as Json), ...words } } : params
+    return mapOutputs(stepsTo5(own, lose), ({ producer: _producer, ...made }) => made)
+  })
+  const { nodes, ...rest } = written['document'] as Json
+  const kept = Object.fromEntries(Object.entries(nodes as Json).filter(([, node]) => !typeOf(node)))
+  return { file: { ...maps, version: 5, document: { ...rest, nodes: kept } }, lost: lost() }
+}
+
+/**
+ * A picture's edit steps as format 5 holds them: of all the results a step has, those of the run the one in use is of,
+ * which an older app takes for the step's, and nothing of what a tool was set to and did not run (`Step.draft`).
+ */
+function stepsTo5(params: Json, lose: (what: string) => void): Json {
+  const p = readImage({ id: '', type: IMAGE, position: { x: 0, y: 0 }, params })
+  const inUse = new Map(p ? stepChain(p).map((l) => [l.step.id, l.used]) : [])
+  const madeAt = (v: unknown) => (isObject(v) && isObject(v['made']) ? v['made']['at'] : undefined)
+  const oneRun = (id: string, output: unknown): unknown => {
+    if (!isObject(output) || !isObject(output['made']) || !Array.isArray(output['variants'])) return output
+    const { variants, ...named } = output
+    const used = inUse.get(id)
+    const chosen = variants.find((v) => used && isObject(v) && v['asset'] === used.asset && madeAt(v) === used.made.at) ?? named
+    const at = madeAt(chosen)
+    const run = (variants as unknown[]).flatMap((v) => {
+      if (!isObject(v) || !isObject(v['made'])) return [v]
+      const { made: _made, ...result } = v
+      const { seed } = v['made']
+      if (madeAt(v) === at) return [seed === undefined ? result : { ...result, seed }]
+      lose('个编辑步骤的旧结果')
+      return []
+    })
+    return run.length > 1 ? { ...(chosen as Json), variants: run } : chosen
+  }
+  const ran = (step: unknown): unknown[] => {
+    if (!isObject(step) || step['draft'] === undefined) return [step]
+    lose('个还没运行的编辑')
+    return []
+  }
+  const { outputs, steps } = params
+  return {
+    ...params,
+    ...(isObject(outputs) ? { outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, oneRun(id, o)])) } : {}),
+    ...(Array.isArray(steps) ? { steps: steps.flatMap(ran) } : {}),
+  }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
-const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 3: to3, 2: to2, 1: to1 }
+const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 5: to5, 4: to4, 3: to3, 2: to2, 1: to1 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {

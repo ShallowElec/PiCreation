@@ -3,9 +3,9 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, type Recipe } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
 import { View } from '../canvas/view'
-import { placeAt } from '../places/places'
+import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { ImportNotice, READ_MS } from './ImportNotice'
 
@@ -29,6 +29,7 @@ vi.hoisted(() => {
   vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => frames.push(draw))
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 const nextFrame = () => frames.splice(0).forEach((draw) => draw(0))
 // Nothing is laid out, so whether the notice covers what it must not hide is what a test says.
 const covering = vi.hoisted(() => ({ now: false }))
@@ -113,7 +114,7 @@ it('names each missing model on one line with one action, which puts the default
   expect(page.said()).toEqual(['关闭', '换成默认模型'])
   await page.click('换成默认模型')
   const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'mine' }) })
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }])
 })
 
 const ROOM = 'm-aaaaaaaaaa'
@@ -162,9 +163,9 @@ it('offers to run a model only a remote machine holds there before 换成默认�
   const said = page.said()
   await page.click('改到 机房 运行')
   const taken = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'sdxl-base' }) })
-  expect({ said, sent: execute.mock.calls, ran: runOn.mock.calls }).toEqual({
+  expect({ said, sent: commandsOf(execute), ran: runOn.mock.calls }).toEqual({
     said: ['关闭', '改到 机房 运行', '换成默认模型'],
-    sent: [[{ command: 'image.setRecipes', args: { items: [taken('a'), taken('b')] } }]],
+    sent: [{ command: 'image.setRecipes', args: { items: [taken('a'), taken('b')] } }],
     ran: [['sdxl-base', `gpu@${ROOM}`]],
   })
 })
@@ -192,10 +193,10 @@ it.each([
     const said = page.said()
     await page.click(`移除这个 ${label}`)
     const items = ['a', 'b', 'c'].map((id) => ({ id, recipe: removed }))
-    expect({ said, links: page.links(), sent: execute.mock.calls }).toEqual({
+    expect({ said, links: page.links(), sent: commandsOf(execute) }).toEqual({
       said: ['关闭', `移除这个 ${label}`],
       links: [],
-      sent: [[{ command: 'image.setRecipes', args: { items } }]],
+      sent: [{ command: 'image.setRecipes', args: { items } }],
     })
   },
 )
@@ -206,7 +207,10 @@ it('greys 换成默认模型 as 未安装 when nothing here can run a picture, a
   await page.settle()
   const said = page.said()
   await page.click('去引擎与平台')
-  expect({ said, place: store.state.place }).toEqual({ said: ['关闭', '换成默认模型未安装', '去引擎与平台'], place: placeAt('engine') })
+  expect({ said, place: store.state.place }).toEqual({
+    said: ['关闭', '换成默认模型未安装', '去引擎与平台'],
+    place: { ...placeAt('engine'), from: CANVAS },
+  })
 })
 
 it.each([
@@ -229,7 +233,7 @@ it.each([
   expect(close.mock.calls.length > 0).toBe(closed)
 })
 
-it('an import notice closes once read after its last missing model is swapped from under the pointer, which never leaves it', async () => {
+it('an import notice whose last missing model is swapped from under the pointer closes once read after the pointer leaves', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const close = vi.fn()
   const store = sample(['mine'])
@@ -237,14 +241,15 @@ it('an import notice closes once read after its last missing model is swapped fr
   try {
     const page = mount(<ImportNotice view={new View()} store={store} report={report} close={close} />)
     await page.settle()
-    // The page says where the pointer is: off the notice once the line it was on is gone.
-    await page.fire('pointerover', 'import-notice', {}, { matches: () => false })
+    await page.fire('pointerover', 'import-notice')
     await page.click('换成默认模型')
     const swapped = Object.values(store.state.doc.nodes).map((n) => {
       const r = n.params['recipe'] as Recipe
       return [n.id, { ...n, params: { ...n.params, recipe: { ...r, model: 'mine' } } }]
     })
     await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: Object.fromEntries(swapped) } }))
+    // The pointer comes onto something else. What it was on is gone, so no `pointerout`, by which React tells of a leave.
+    await page.tell('pointerover', {})
     await page.settle(() => vi.advanceTimersByTime(READ_MS))
   } finally {
     vi.useRealTimers()

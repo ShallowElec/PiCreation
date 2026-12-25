@@ -1,0 +1,39 @@
+# Copy outside the repository, replace the values, then chmod 600 the copy.
+# The REST secret must match the file referenced by `service.mjs init --turn-secret-file`.
+listening-port=3478
+tls-listening-port=5349
+min-port=49160
+max-port=49200
+realm=REPLACE_WITH_DOMAIN
+# Docker bridge NAT needs a stable mapping. Set both values to TURN_CONTAINER_IP
+# from compose.env, and set the first value to the host's public IPv4 address.
+relay-ip=REPLACE_WITH_TURN_CONTAINER_IP
+external-ip=REPLACE_WITH_PUBLIC_IPV4/REPLACE_WITH_TURN_CONTAINER_IP
+fingerprint
+lt-cred-mech
+use-auth-secret
+static-auth-secret=REPLACE_WITH_A_RANDOM_SECRET
+user-quota=1
+total-quota=32
+max-bps=1048576
+bps-capacity=16777216
+no-loopback-peers
+no-multicast-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+stale-nonce=600
+no-tlsv1
+no-tlsv1_1
+cert=/tls/fullchain.pem
+pkey=/tls/privkey.pem
+no-cli
+no-software-attribute
+log-file=stdout
+pidfile=/tmp/turnserver.pid
+simple-log
+log-min-level=warning

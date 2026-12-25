@@ -14,6 +14,7 @@ import type { ServerInfo } from '../shared/api'
 import { SERVER_MACHINE, type KeyProtection, type MachineCap, type MachineInfo, type MachinesState } from '../shared/calls/machines'
 import type { PersonPlugin } from '../shared/calls/worker'
 import type { DownloadGroup } from '../shared/models'
+import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
 import { Unreachable } from './client'
@@ -105,7 +106,7 @@ export class Machines {
     // Not awaited, as the spend gate may wait for the person's answer about a billed machine; one refused stays disconnected.
     for (const machine of await this.#load())
       machine.connect().catch((error: unknown) => {
-        this.#d.log(`machine ${machine.id} was not connected: ${error instanceof Error ? error.message : String(error)}`)
+        this.#d.log(`machine ${machine.id} was not connected: ${messageOf(error)}`)
       })
     this.#tell()
   }
@@ -269,7 +270,10 @@ export class Machines {
    * Makes `call`, a call on download `id`, on the worker of the machine that has that download; false when none has,
    * as for a download of this machine's.
    */
-  async forward(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<boolean> {
+  async forward(
+    call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'cancelSoonDownload' | 'undoCancelSoonDownload' | 'downloadFirst',
+    id: string,
+  ): Promise<boolean> {
     const machine = this.#on ? [...this.#machines.values()].find((m) => m.downloads.some((d) => d.id === id)) : undefined
     if (!machine) return false
     await machine.downloadCall(call, id)
@@ -314,18 +318,24 @@ export class Machines {
     await this.#save()
     await added.connect().catch((error: unknown) => {
       if (!(error instanceof KernelError)) throw error
-      this.#d.log(`machine ${id} was added and not connected: ${error.message}`)
+      this.#d.log(`machine ${id} was added and not connected: ${messageOf(error)}`)
     })
     return added.info()
   }
 
+  /** Charges what the machines owe, for a project just opened: what stood for no project in particular goes to the open one. */
+  async settleOwed(): Promise<void> {
+    await Promise.all([...this.#machines.values()].map((machine) => machine.settleOwed()))
+  }
+
   /**
-   * Removes a machine, ending the runs on it (`Machine.hide`); what it could not tell the worker is dropped with it, and
-   * so are the host keys pinned for it, as no machine has its id again.
+   * Removes a machine, ending the runs on it (`Machine.hide`), and charges what it still owes; what it could not tell the
+   * worker is dropped with it, and so are the host keys pinned for it, as no machine has its id again.
    */
   async remove(id: string): Promise<void> {
     const machine = this.#get(id)
     await machine.hide('远程机器已移除', true)
+    await machine.settleOwed()
     this.#machines.delete(id)
     this.#tell()
     await this.#save()

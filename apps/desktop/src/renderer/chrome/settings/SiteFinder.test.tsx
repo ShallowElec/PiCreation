@@ -107,7 +107,7 @@ it('shows the files of a pasted model page and queues the one clicked', async ()
   const downloadModel = vi.spyOn(api, 'downloadModel').mockResolvedValue({ queued: ['d1'], already: [] })
   const found = await act.sites.look('https://civitai.com/models/4201')
   expect(siteOffer).toHaveBeenCalledWith('https://civitai.com/models/4201')
-  if (!('offer' in found)) throw new Error(found.problem)
+  if (!('offer' in found)) throw new Error(found.problem.message)
   const onPick = (choice: Choice) => void act.sites.download(found.offer, choice)
   const html = renderToStaticMarkup(<OfferFiles offer={found.offer} onPick={onPick} />)
   for (const part of ['Realistic Vision', 'realistic-vision', '整个文件夹', '2 个文件', '3.4 GB', '2.1 GB', '已入库'])
@@ -162,7 +162,7 @@ it.each<[string, () => Promise<SiteStep>, string]>([
   vi.spyOn(api, 'siteOffer').mockImplementation(answer)
   vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
   const found = await act.sites.look('https://example.com/models/1')
-  expect('problem' in found && found.problem).toContain(said)
+  expect('problem' in found && found.problem.message).toContain(said)
 })
 
 it('names the site whose window downloads the model of a capture page', async () => {

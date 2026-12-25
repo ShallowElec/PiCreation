@@ -1,27 +1,29 @@
 /**
  * The picture being edited on its own (EditLayer.tsx), drawn as the picture alone, filling the editor, where the cards
- * (NodeCard.tsx) draw every other: the state its timeline shows, alone, with no older result peeking out behind the
- * stage. A video shows its poster until the picture is hovered or selected, then plays muted, with a scrubber along its
- * bottom and its length in the corner. Its pieces (the video, the decoded source, the pulse) are the cards' too.
+ * (NodeCard.tsx) draw every other: the state looked at, alone, with no older result peeking out behind it. A video shows
+ * its poster until the picture is hovered or selected, then plays muted, with a scrubber along its bottom and its length
+ * in the corner. Its pieces (the video, the decoded source, the pulse) are the cards' too.
  */
 import type { NodeRecord } from '@picreation/core'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, previewUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { shownResult, type ImageParams, type Socket } from '@picreation/kernel/shared/image'
+import { resultsOf } from '@picreation/kernel/shared/steps'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { duration } from '../motion'
 import type { Rect } from './camera'
 import type { Frame } from './EditLayer'
 import type { Lod } from './lod'
-import { runLook } from './runLook'
+import type { SaidCost } from './prices'
+import type { RunningState } from './stepState'
 import type { Pulse } from './view'
 
 export interface NodeActions {
   run(id: string): void
   cancel(id: string): void
-  /** Makes fix `index` of those the picture's failed run lists, and runs it again. */
-  fix(id: string, index: number): void
+  /** Makes fix `index` of those the picture's failed run lists, and runs it again at what its button `said` that costs. */
+  fix(id: string, index: number, said?: SaidCost): void
 }
 
 /**
@@ -31,11 +33,14 @@ export interface NodeActions {
  */
 export function seeThrough(p: ImageParams, asset: string | undefined): boolean {
   if (!asset?.endsWith('.png')) return false
-  return Object.values(p.outputs).some((o) => o.asset === asset && o.made.step.settings['background'] === 'transparent')
+  return Object.values(p.outputs).some((o) =>
+    resultsOf(o).some((r) => r.asset === asset && r.made.step.settings['background'] === 'transparent'),
+  )
 }
 
 /** A line being dragged onto this picture: the socket it would land on, and why each one cannot be taken. */
 export interface DropZones {
+  choose?: boolean
   zone: Socket
   blockers: Record<Socket, string | null>
 }
@@ -44,7 +49,10 @@ interface Props {
   node: NodeRecord
   p: ImageParams
   rect: Rect
-  run: RunState | undefined
+  /** The run that makes what it shows. */
+  run: RunningState | undefined
+  /** The state of it looked at, by its step; null for the picture as made. */
+  state: string | null
   selected: boolean
   /**
    * The camera's zoom as of when it last settled, roughly: a picture loads the narrowest thumbnail as wide as it is on
@@ -53,7 +61,7 @@ interface Props {
   zoom: number
   /** How much of it is drawn for its size on screen. It is being worked on, so never less than `thumb` (lodOf's `held`). */
   lod: Lod
-  /** Edited on its own: the state of the picture its timeline shows, instead of what its edit steps make of it. */
+  /** Edited on its own: the state of the picture looked at, instead of what its edit steps make of it. */
   show?: Frame | undefined
   /** A picture is being made on this machine's GPU: the veil's noise stands still. */
   quiet: boolean
@@ -65,12 +73,11 @@ interface Props {
   agent: boolean
 }
 
-/**
- * While edit steps run, the picture they read stays in view, dimmed to this, under a veil thinned to `STEP_VEIL`: the
- * person is editing that picture, where a picture being made has nothing to show until it comes.
- */
-const STEP_DIM = 0.55
+/** While edit steps run, their noise veil stays thin enough for the picture they read to remain clear. */
 const STEP_VEIL = 0.35
+
+/** How much of the veil is left over the `n`th preview of the picture being made. */
+const thinned = (n: number): number => 0.25 + 0.55 * 0.75 ** (n - 1)
 
 /** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
 const CLIP_STILL_BELOW = 360
@@ -159,6 +166,8 @@ export function Clip({
         onPointerMove={(e) => seeking && seek(e)}
         onPointerUp={() => setSeeking(false)}
         onPointerCancel={() => setSeeking(false)}
+        // The click a drag along it ends in only seeks: over a focus view's picture it would choose the picture.
+        onClick={(e) => e.stopPropagation()}
       >
         <span className="scrub-done" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
       </div>
@@ -169,13 +178,13 @@ export function Clip({
 /**
  * `url`, the address of picture `asset` at some size. Another size of the same picture takes its place only once it is
  * decoded, and the size before stays shown until then: swapping at once would blank the picture while the new size
- * loads, and then decode it inside a frame.
+ * loads, and then decode it inside a frame. So does the first size that of `first`, where the page has the picture already.
  */
-export function useDecodedSrc(asset: string | undefined, url: string | undefined): string | undefined {
-  const [shown, setShown] = useState({ asset, url })
+export function useDecodedSrc(asset: string | undefined, url: string | undefined, first = url): string | undefined {
+  const [shown, setShown] = useState({ asset, url: first })
   // Another picture, such as a new result, shows at once: the veil develops it from the element as it is.
   const same = shown.asset === asset
-  if (!same) setShown({ asset, url })
+  if (!same) setShown({ asset, url: first })
   useEffect(() => {
     if (!same || !url || url === shown.url) return
     let wanted = true
@@ -190,10 +199,10 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
       wanted = false
     }
   }, [same, asset, url, shown.url])
-  return same ? shown.url : url
+  return same ? shown.url : first
 }
 
-function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
+function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
   // Edited on its own, a picture is looked at closely and shows its full file.
   const thumb = show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
@@ -202,20 +211,50 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   // What the picture's <img> shows: its result, unless a video plays it in Clip instead.
   const still = clip ? undefined : result?.asset
   const stillSrc = useDecodedSrc(still, still && src(still))
-  const look = run && runLook(run)
-  const busy = look === 'running' || look === 'queued'
-  // What the picture shows while its steps run is what the next step reads: those done so far are stored as they end.
-  const stepping = busy && run?.kind === 'steps'
-  const preview = run?.state === 'running' ? run.preview : undefined
+  const busy = run !== undefined
+  // A step being made shows what it reads, or made last.
+  const stepping = !!run?.step
+  const turn = show?.turn
+  const quarterTurn = !!turn && Math.abs(turn.rotate) % 180 === 90
+  // A quarter turn needs a box whose sides are swapped before it turns: otherwise the browser stretches it to its
+  // turned box. Flip comes after the turn, as CropTool describes it.
+  const stillStyle: CSSProperties | undefined =
+    turn && (turn.rotate || turn.flip)
+      ? {
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          width: quarterTurn ? `${(show.height / show.width) * 100}%` : '100%',
+          height: quarterTurn ? `${(show.width / show.height) * 100}%` : '100%',
+          transform: `translate(-50%, -50%)${turn.flip ? ' scaleX(-1)' : ''} rotate(${turn.rotate}deg)`,
+        }
+      : busy && !stepping
+        ? { visibility: 'hidden' }
+        : undefined
+  const veilStyle: CSSProperties | undefined =
+    stepping && show?.mask
+      ? {
+          maskImage: `url(${assetUrl(show.mask)})`,
+          maskMode: 'luminance',
+          maskSize: '100% 100%',
+          maskRepeat: 'no-repeat',
+          WebkitMaskImage: `url(${assetUrl(show.mask)})`,
+          WebkitMaskSize: '100% 100%',
+          WebkitMaskRepeat: 'no-repeat',
+        }
+      : undefined
+  const preview = run?.preview
   const [hovered, setHovered] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
   const veil = useRef<NoiseVeil | null>(null)
-  const seen = useRef<{ asset?: string; busy: boolean }>({ asset: result?.asset, busy })
+  const seen = useRef({ asset: result?.asset, busy, state })
   const [veiled, setVeiled] = useState(busy || !result)
   const quietRef = useRef(quiet)
   quietRef.current = quiet
   const steppingRef = useRef(stepping)
   steppingRef.current = stepping
+  const previewRef = useRef(preview)
+  previewRef.current = preview
 
   // A veil lives only while it is needed. Reusing one after hiding it left it blank under GPU compositing, so each
   // covering gets a fresh canvas.
@@ -227,6 +266,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
     if (quietRef.current) veil.current.freeze()
     veil.current.cover()
     if (steppingRef.current) veil.current.thin(STEP_VEIL, 0)
+    if (previewRef.current) veil.current.thin(thinned(previewRef.current), 0)
   }, [])
 
   useEffect(() => {
@@ -237,19 +277,20 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   // The picture is covered in star-noise while it is made and develops out of it when it arrives.
   useEffect(() => {
     const before = seen.current
-    seen.current = { asset: result?.asset, busy }
+    seen.current = { asset: result?.asset, busy, state }
     if (busy || !result) setVeiled(true)
-    else if (before.busy && before.asset !== result.asset && veil.current)
+    // Another state looked at was not made just now.
+    else if (before.busy && before.state === state && before.asset !== result.asset && veil.current)
       void veil.current.develop(imgRef.current, duration('develop', 1800)).then(() => {
         // A new run may have started while the picture developed; its veil stays.
         if (!seen.current.busy) setVeiled(false)
       })
     else setVeiled(false)
-  }, [busy, result])
+  }, [busy, result, state])
 
   // Each preview thins the veil a little more, so the picture comes out of the noise as it is made.
   useEffect(() => {
-    if (preview) veil.current?.thin(0.25 + 0.55 * 0.75 ** (preview - 1), duration('develop', 600))
+    if (preview) veil.current?.thin(thinned(preview), duration('develop', 600))
   }, [preview])
 
   const currentLiked = !!p.results[p.current]?.liked
@@ -259,10 +300,12 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
     height: rect.h,
   } as CSSProperties
 
-  // Out of date or not, the picture edited shows at full strength: its timeline says which steps are not made yet.
+  // Out of date or not, the picture edited shows at full strength: its row of states says which are not made yet.
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${look === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
     'data-node': node.id,
+    // Takes the keys' focus from a tool put away (`toPicture`).
+    tabIndex: -1,
     style,
     onPointerEnter: () => setHovered(true),
     onPointerLeave: () => setHovered(false),
@@ -275,7 +318,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
           {/* Hidden while the veil covers it: with GPU compositing the picture can otherwise draw over the veil. */}
           {clip ? (
             <Clip
-              // Another video, such as another step's chosen on the timeline, plays from its own start.
+              // Another video, such as another step's, plays from its own start.
               key={clip.asset}
               result={clip}
               name={p.name}
@@ -288,11 +331,11 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
             stillSrc && (
               <img
                 ref={imgRef}
-                className={stepping ? 'step-input' : undefined}
+                className={turn && (turn.rotate || turn.flip) ? 'turned' : undefined}
                 src={stillSrc}
                 alt={p.name}
                 draggable={false}
-                style={stepping ? { opacity: STEP_DIM } : busy ? { visibility: 'hidden' } : undefined}
+                style={stillStyle}
               />
             )
           )}
@@ -305,7 +348,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
               style={{ position: 'absolute', inset: 0 }}
             />
           )}
-          {veiled && <canvas ref={veilRef} className="veil" aria-hidden="true" />}
+          {veiled && <canvas ref={veilRef} className="veil" style={veilStyle} aria-hidden="true" />}
         </div>
       </div>
       {ring}

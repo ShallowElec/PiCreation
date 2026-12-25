@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadRequest, JobContext, JobState, ModelEntry, PluginContext, Progress } from '@picreation/plugin-api'
 import { inputPicture, mp4, png, requestFor } from '@picreation/provider-kit/testing'
-import { fakeComfy, playsOut, type FakeComfy } from '../test/fakeComfy.ts'
+import { fakeComfy, playsOut, type FakeComfy, type Queued } from '../test/fakeComfy.ts'
 import { ComfyBackend, type Runner } from './index.ts'
 import type { Listed, NodePack, PackRef } from './nodes.ts'
 import type { Graph } from './workflows.ts'
@@ -70,6 +70,15 @@ const fieldOf = (model: string, node: string, input: string) =>
   `${createHash('sha256').update(model).digest('hex').slice(0, 8)}.${node}.${input}`
 
 const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolder: '', type: 'temp' }] } }
+
+/**
+ * What the catalog says of a run of an SDXL text-to-image workflow: the settings its sampler, text nodes and empty latent
+ * hold, and the checkpoint, sampler and scheduler it keeps.
+ */
+const SDXL_RUN = {
+  takes: ['prompt', 'negative', 'seed', 'steps', 'cfg', 'size'],
+  fixed: { model: 'sd_xl_base_1.0', sampler: 'dpmpp_2m', scheduler: 'karras' },
+}
 
 const backendOn = async (url: string | undefined, workflows: string[] = [], managed?: Runner, freeWaitMs?: number) => {
   const backend = new ComfyBackend(
@@ -143,6 +152,7 @@ const ownComfy = (nodes = packsOn().nodes, address = () => fake.url) => {
     },
     nodes,
     file: (folder, name) => (folder === 'checkpoints' && name.startsWith('SD15/') ? `/library/${name}` : undefined),
+    ended: async () => undefined,
     onChange: () => () => {},
     download: () => {},
     cancel: () => {},
@@ -231,6 +241,8 @@ describe('the ComfyUI backend', () => {
       note: '工作流',
       tiers: [],
       capabilities: ['text-to-image'],
+      ...SDXL_RUN,
+      opensInEngine: true,
     })
     await backend.generate(await requestFor({ model: 'workflow:Lighthouse.json', steps: 12 }), job().context)
     expect(fake.queued[0]!.graph['3']!.inputs).toMatchObject({ seed: 7, steps: 12, sampler_name: 'dpmpp_2m', model: ['4', 0] })
@@ -340,7 +352,10 @@ describe('the ComfyUI backend', () => {
     }
     const backend = await backendOn(fake.url)
     const model = 'workflow:saved/Angles.app.json'
-    expect(backend.catalog().models.find((m) => m.id === model)?.capabilities).toEqual(['text-to-image', 'references'])
+    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({
+      capabilities: ['text-to-image', 'references'],
+      imageInputs: { references: 2 },
+    })
     const { body } = await backend.describe(await requestFor({ model, references: ['/pictures/front.png', '/pictures/back.png'] }))
     expect([(body as Graph)['1']!.inputs['image'], (body as Graph)['300']!.inputs['image']]).toEqual([
       'picreation/front.png',
@@ -355,6 +370,7 @@ describe('the ComfyUI backend', () => {
     fake.nodes = { ...fake.nodes, ...(fixture('editor/object_info') as object) }
     fake.saved['Angles.app.json'] = fixture('editor/template_qwen_multiangle.app')
     const backend = await backendOn(fake.url)
+    expect(backend.catalog().models.find((m) => m.id === 'workflow:saved/Angles.app.json')?.imageInputs).toEqual({ references: 1 })
     const request = await requestFor({ model: 'workflow:saved/Angles.app.json', references })
     expect(await backend.check(request)).toEqual({ ok: false, reason })
     await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
@@ -394,6 +410,7 @@ describe('the ComfyUI backend', () => {
       [fieldOf(model, '3', 'denoise'), 'number'],
       [fieldOf(model, '4', 'ckpt_name'), 'choice'],
     ])
+    expect(backend.catalog().models.find((choice) => choice.id === model)?.imageInputs).toBeUndefined()
     const values = { [fieldOf(model, '3', 'denoise')]: 0.6, [fieldOf(model, '4', 'ckpt_name')]: 'v1-5-pruned-emaonly.safetensors' }
     await backend.generate(await requestFor({ model, plugins: { 'picreation.comfyui': values } }), job().context)
     const graph = fake.queued[0]!.graph
@@ -485,6 +502,23 @@ describe('the ComfyUI backend', () => {
     expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
   })
 
+  it.each([
+    ['a workflow file in its own format', 'workflow:Lighthouse.json', true],
+    ['an App saved in it', 'workflow:saved/Lighthouse.app.json', true],
+    ['an API-format workflow file', 'workflow:flux.json', undefined],
+    ['a checkpoint, whose workflow is built in', 'v1-5-pruned-emaonly.safetensors', undefined],
+  ])('the catalog says whether ComfyUI’s editor opens %s', async (_, model, opens) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.app.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'Lighthouse.json'), JSON.stringify(editor))
+    await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
+    const backend = await backendOn(fake.url, [folder])
+    const listed = backend.catalog().models.find((m) => m.id === model)
+    expect(listed && { opens: listed.opensInEngine }).toEqual({ opens })
+  })
+
   it('says it cannot reach a ComfyUI that is not running', async () => {
     const url = fake.url
     await fake.close()
@@ -522,7 +556,10 @@ describe('the ComfyUI backend', () => {
   ])('%s', async (_, managed, outcome, queued) => {
     fake.play = playsOut(fake, OUTPUT)
     const backend = await backendOn(undefined, [], ownComfy().managed)
-    const state = { prompt: 'p-9', client: 'c-9', server: 'http://127.0.0.1:9', managed, seed: 4 }
+    // Nothing listens where it was kept.
+    const stopped = await fakeComfy()
+    await stopped.close()
+    const state = { prompt: 'p-9', client: 'c-9', server: stopped.url, managed, seed: 4 }
     const resumed = backend.resume(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), state, { ...job().context, credentials: {} })
     expect(
       await resumed.then(
@@ -631,24 +668,96 @@ describe('the ComfyUI backend', () => {
     expect(made.outputs).toMatchObject([{ width: 40, height: 30 }])
   })
 
-  it('reports why ComfyUI failed a workflow', async () => {
-    fake.play = playsOut(
-      fake,
-      {},
-      {
-        status_str: 'error',
-        messages: [['execution_error', { node_type: 'CheckpointLoaderSimple', exception_message: 'out of memory\n' }]],
-      },
-    )
+  it('names the node that failed, with its words beside it and nothing of what it was given', async () => {
+    // An `execution_error` as handle_execution_error of ComfyUI 0.45.0's execution.py keeps it in the history.
+    const failed = {
+      node_id: '3',
+      node_type: 'KSampler',
+      executed: ['4'],
+      exception_message: 'mat1 and mat2 shapes cannot be multiplied (77x2048 and 768x320)\n',
+      exception_type: 'RuntimeError',
+      traceback: ['  File "/comfy/execution.py", line 525, in execute\n'],
+      current_inputs: { text: ['a lighthouse at dusk'] },
+      current_outputs: ['4'],
+    }
+    fake.play = playsOut(fake, {}, { status_str: 'error', messages: [['execution_error', failed]] })
     const backend = await backendOn(fake.url)
-    await expect(backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)).rejects.toThrow(
-      'ComfyUI 运行失败（CheckpointLoaderSimple）：out of memory',
-    )
+    await expect(backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)).rejects.toMatchObject({
+      message: 'ComfyUI 的节点「KSampler」出错，没有完成这次生成',
+      said: 'KSampler (3): RuntimeError: mat1 and mat2 shapes cannot be multiplied (77x2048 and 768x320)',
+    })
+  })
+
+  it('goes on with a workflow after the connection dropped, and says so meanwhile', async () => {
+    fake.play = (queued) => {
+      fake.queue.queue_running = [[1, queued.prompt]]
+      fake.drop(queued.client)
+    }
+    // It ends once it is listened to again: by then the queue has been asked for the second time.
+    const ends = ({ prompt, client }: Queued) => {
+      fake.history[prompt] = { outputs: OUTPUT, status: { status_str: 'success', messages: [] } }
+      fake.send(client, { type: 'executing', data: { node: null, prompt_id: prompt } })
+    }
+    let asked = 0
+    fake.before = (r) => {
+      if (r.path === '/queue' && ++asked === 2) setImmediate(() => ends(fake.queued[0]!))
+    }
+    const backend = await backendOn(fake.url)
+    const { context, progress } = job()
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), context)
+    await expect(run).resolves.toMatchObject({ outputs: [{ width: 96, height: 64 }] })
+    expect(fake.queued).toHaveLength(1)
+    // Neither hung while it is lost, nor waiting for its turn once it is found running.
+    expect(progress.map((p) => p.phase)).toEqual(['排队中', '连接中断，正在重连', '排队中', '生成中', '取回结果'])
+  })
+
+  // As the app says a program ended, with its last lines (processes.ts), which are Python's own.
+  it.each([
+    [
+      '显卡驱动版本过低，请更新驱动后重启 ComfyUI',
+      'RuntimeError: The NVIDIA driver on your system is too old (found version 11040). Please update your GPU driver',
+    ],
+    ['ComfyUI 无法启动，请在「引擎与平台」中检查', "ModuleNotFoundError: No module named 'torchsde'"],
+  ])('says 「%s」 of its own ComfyUI that does not start', async (message, line) => {
+    const said = `ComfyUI 已退出（代码 1）\nTraceback (most recent call last):\n${line}`
+    const { managed } = ownComfy(undefined, () => {
+      throw new Error(said)
+    })
+    const backend = await backendOn(undefined, [], managed)
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...job().context, credentials: {} })
+    await expect(run).rejects.toMatchObject({ message, code: 'comfy_start', said })
+  })
+
+  it.each([
+    ['ComfyUI 意外退出，可能是内存不足，请关闭占用内存的程序后重试', 'exited', 'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）'],
+    ['ComfyUI 在生成途中停止了，请重试', 'comfy_stopped', 'ComfyUI 已退出（代码 1）\nFatal Python error: Segmentation fault'],
+  ])('says 「%s」 of its own ComfyUI that ends in a run, with how it ended', async (message, code, said) => {
+    fake.play = () => fake.close()
+    const { managed } = ownComfy()
+    const backend = await backendOn(undefined, [], { ...managed, ended: async () => said })
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...job().context, credentials: {} })
+    await expect(run).rejects.toMatchObject({ message, code, said })
+  })
+
+  it.each([
+    ['stopped', 'ComfyUI 在生成途中停止了，请重试', () => fake.close()],
+    [
+      'started again without it',
+      'ComfyUI 中没有找到这次生成，可能重新启动过或清空了队列，请重试',
+      ({ client }: Queued) => fake.drop(client),
+    ],
+  ])('says so when the ComfyUI running a workflow has %s', async (_, reason, ends) => {
+    fake.play = ends
+    const backend = await backendOn(fake.url)
+    await expect(backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)).rejects.toThrow(reason)
   })
 
   it('takes a cancelled run off the queue and interrupts it, and no one else’s', async () => {
     const cancel = new AbortController()
-    fake.play = ({ prompt, client }) => fake.send(client, { type: 'execution_start', data: { prompt_id: prompt } })
+    fake.play = ({ prompt, client }) => {
+      fake.queue.queue_running = [[1, prompt]]
+      fake.send(client, { type: 'execution_start', data: { prompt_id: prompt } })
+    }
     const backend = await backendOn(fake.url)
     const { context } = job(cancel.signal)
     const running = { ...context, progress: (p: Progress) => p.phase === '生成中' && cancel.abort(new Error('cancelled')) }
@@ -704,7 +813,7 @@ describe('the ComfyUI backend', () => {
 
   it.each([
     ['makes its picture', 'success', 'made'],
-    ['fails', 'error', 'ComfyUI 运行失败'],
+    ['fails', 'error', '没有完成这次生成'],
   ])('has its turn on the GPU only while a workflow runs, also when it %s', async (_, status, outcome) => {
     fake.play = playsOut(fake, OUTPUT, { status_str: status, messages: [] })
     const backend = await backendOn(fake.url)
@@ -1028,7 +1137,17 @@ describe('the templates ComfyUI serves', () => {
     serving(['SDXL/sd_xl_base_1.0.safetensors'])
     const backend = await backendOn(fake.url)
     const templates = backend.catalog().models.filter((m) => m.id.startsWith('template:'))
-    expect(templates).toEqual([{ id: MODEL, name: 'SDXL 文生图', note: 'ComfyUI 模板', tiers: [], capabilities: ['text-to-image'] }])
+    expect(templates).toEqual([
+      {
+        id: MODEL,
+        name: 'SDXL 文生图',
+        note: 'ComfyUI 模板',
+        tiers: [],
+        capabilities: ['text-to-image'],
+        ...SDXL_RUN,
+        opensInEngine: true,
+      },
+    ])
   })
 
   it('lists what a template lacks on its model, each node pack and each model file', async () => {
@@ -1138,7 +1257,7 @@ describe('the templates ComfyUI serves', () => {
         .map((m) => m.id),
     ).toEqual([MODEL])
     expect(logs.find((l) => l.includes('image_broken'))).toMatch(
-      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 出错（状态码 500）/,
+      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 出错，没有完成请求/,
     )
   })
 

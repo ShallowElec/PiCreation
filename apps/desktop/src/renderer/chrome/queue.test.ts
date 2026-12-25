@@ -42,11 +42,11 @@ it.each<[string, RunState[], string]>([
   ['nothing going', [{ node: 'local', state: 'failed', kind: 'generate', message: '坏了' }], '无'],
   ['only runs here', [{ node: 'local', state: 'queued', kind: 'generate' }], '免费'],
   ['a priced run', [{ node: 'cloud', state: 'queued', kind: 'generate', cost: yuan }], '约 ¥0.40'],
-  ['an unpriced platform run', [{ node: 'cloud', state: 'queued', kind: 'generate' }], '未标价'],
+  ['an unpriced platform run', [{ node: 'cloud', state: 'queued', kind: 'generate' }], '价格未知'],
   [
     'a run on a machine paid for by the time',
     [{ node: 'rented', state: 'running', kind: 'generate', progress: 0.5, machine: 'm' }],
-    '未标价',
+    '价格未知',
   ],
   [
     'a priced run and one on a machine paid for by the time',
@@ -54,7 +54,13 @@ it.each<[string, RunState[], string]>([
       { node: 'cloud', state: 'queued', kind: 'generate', cost: yuan },
       { node: 'rented', state: 'queued', kind: 'generate' },
     ],
-    '约 ¥0.40 + 未标价',
+    '约 ¥0.40 + 价格未知',
+  ],
+  ['edit steps that cost nothing on a platform’s picture', [{ node: 'cloud', state: 'running', kind: 'steps', progress: 0 }], '免费'],
+  [
+    'edit steps nobody knows the price of on a picture made here',
+    [{ node: 'local', state: 'running', kind: 'steps', progress: 0, unpriced: true }],
+    '价格未知',
   ],
 ])('the queue’s total to come, with %s, names only what is known of it', (_, runs, says) => {
   expect(comingText(runs, nodes, backend)).toBe(says)

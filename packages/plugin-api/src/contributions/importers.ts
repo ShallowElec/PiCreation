@@ -19,6 +19,11 @@ export const importers = defineKind({
         mime: z.array(z.string().regex(/^[a-z]+\/[a-z0-9.+-]+$/, 'a file type such as image/png')).min(1),
         /** Lower is asked first; importers without one are asked after those with one. */
         order: z.number().optional(),
+        /**
+         * Whether reading a file keeps or lists something of it, such as its workflow as a model. The app reads files in
+         * the background only through importers that say `false`; one that does not say counts as keeping.
+         */
+        keeps: z.boolean().optional(),
       }),
     )
     .refine(uniqueIds, 'each importer needs an id of its own'),
@@ -60,13 +65,19 @@ export interface ImportedSettings {
   /**
    * The model it was made with as a backend lists it, such as a workflow the importer's own plugin keeps: the recipe's
    * model when that backend lists it now. Else, for a picture, the model goes by `refs` as another tool's does; a file
-   * without one, such as the workflow itself, keeps it, shown as lacking until that backend lists it. Reading the same
-   * file again names the same model: the app has the importer read a project's file again where that backend does not
-   * list the model, as on another computer.
+   * without one, such as the workflow itself, keeps it, shown as lacking until that backend lists it, by `name`
+   * meanwhile, as its id means nothing to a person. A recipe that keeps the model takes none of `refs`, as the model
+   * brings its own, such as a workflow's checkpoint and LoRAs. Reading the same file again names the same model: the app
+   * has the importer read a project's file again where that backend does not list the model, as on another computer.
    */
-  model?: { backend: string; id: string }
+  model?: { backend: string; id: string; name?: string }
   /** Values of the importer's plugin's own fields, which become the recipe's `plugins[<that plugin's id>]`. */
   plugins?: Record<string, JobState>
+  /**
+   * What the file sets that no setting here takes, each as the tool names it, such as A1111's `Clip skip`: the app says
+   * they were not read.
+   */
+  unread?: string[]
 }
 
 /**

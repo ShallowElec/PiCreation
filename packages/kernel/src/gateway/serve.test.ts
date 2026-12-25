@@ -1,15 +1,25 @@
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { request, ServerResponse } from 'node:http'
-import { connect, createServer, type Socket } from 'node:net'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { request, ServerResponse, type IncomingMessage } from 'node:http'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { FORMAT } from '../formats'
+import type { Busy } from '../kernel'
 import { takeLock } from '../lock'
+import { KeptRuns } from '../keptRuns'
+import { Shares } from '../shares'
+import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
+
+/** While set, what happens as the gateway next looks into a trash, before it knows what is there. */
+const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null } => ({ meanwhile: null }))
+/** While set, what each write of the file named waits for, and how many do. */
+const saving = vi.hoisted((): { file: string; held: Promise<void> | null; waiting: number } => ({ file: '', held: null, waiting: 0 }))
 
 // A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
 // renames its temporary files and deletes others while the gateway walks a person's folder.
@@ -17,11 +27,22 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   const vanish = async (path: unknown) => {
     if (String(path).endsWith('.vanishing')) await fs.rm(String(path), { recursive: true })
+    const { meanwhile } = trashing
+    if (!meanwhile || !String(path).endsWith('.trash')) return
+    trashing.meanwhile = null
+    await meanwhile()
   }
   return {
     ...fs,
     lstat: (async (path: string, ...rest: []) => (await vanish(path), fs.lstat(path, ...rest))) as typeof fs.lstat,
     readdir: (async (path: string, ...rest: []) => (await vanish(path), fs.readdir(path, ...rest))) as typeof fs.readdir,
+    writeFile: (async (path: string, ...rest: [string]) => {
+      if (saving.held && String(path).includes(`/${saving.file}.`)) {
+        saving.waiting++
+        await saving.held
+      }
+      return fs.writeFile(path, ...rest)
+    }) as typeof fs.writeFile,
   }
 })
 
@@ -31,6 +52,7 @@ const MINUTE = 60_000
 
 let root = ''
 let printed: string[] = []
+let logged: string[] = []
 /** The free and total bytes of the disk the gateway sees. */
 let space = { free: 500e9, total: 1000e9 }
 /** While set, the gateway's next look at the disk says it has begun and waits for `held`. */
@@ -41,6 +63,7 @@ const running: Gateway[] = []
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-gateway-'))
   printed = []
+  logged = []
   ahead = 0
   space = { free: 500e9, total: 1000e9 }
   diskHeld = null
@@ -73,7 +96,7 @@ async function start({ newOwnerInvite = false, maxProjects = 8, pluginCatalog = 
       return space
     },
     print: (line) => printed.push(line),
-    log: () => undefined,
+    log: (line) => logged.push(line),
   })
   running.push(gateway)
   return gateway
@@ -99,12 +122,32 @@ const redeem = (link: string, code: string, headers: Record<string, string> = { 
     body: new URLSearchParams([...[...code].map((digit) => ['code', digit]), ['name', '书房的电脑']]),
   })
 
+/** Writes lock `file` as a version before the marks would for process `pid`, which nothing tells from a later one of it. */
+async function unmarkedLock(file: string, pid: number): Promise<void> {
+  const unlock = await takeLock(file)
+  const text = await readFile(file, 'utf8')
+  await unlock()
+  await writeFile(file, text.replace(/^\d+/, String(pid)).replace(/^(\d+) .*$/m, '$1'))
+}
+
 const accounts = async () => (JSON.parse(await readFile(join(root, 'accounts.json'), 'utf8')) as { accounts: unknown[] }).accounts
 
 describe('the gateway', () => {
   it('answers /hello without a device', async () => {
     const { url } = await start()
     expect(await (await fetch(new URL('hello', url))).json()).toMatchObject({ server: true, name: '测试服务器' })
+  })
+
+  it('names the lock to delete when another program may have the pid of the one before it', async () => {
+    const lock = join(root, '.lock')
+    await unmarkedLock(lock, process.ppid)
+    await expect(start()).rejects.toThrow(`（pid ${process.ppid}）可能正在使用 ${root}。确认没有别的服务器在运行后，删除 ${lock}`)
+  })
+
+  it('leaves a folder another computer may run a server on, as its disk may be shared, and names the lock to delete', async () => {
+    const lock = join(root, '.lock')
+    await writeFile(lock, '104\nstudio-id\n0 server\nstudio\n')
+    await expect(start()).rejects.toThrow(`「studio」上的 PiCreation 服务器可能正在使用 ${root}。确认没有别的服务器在运行后，删除 ${lock}`)
   })
 
   it('makes the owner and an invite on its first start, and neither when started again', async () => {
@@ -128,6 +171,18 @@ describe('the gateway', () => {
     const home = await fetch(url, { headers: { cookie: cookie.split(';')[0]!, accept: 'text/html' }, redirect: 'manual' })
     expect(home.headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
     expect((await redeem(link, code)).status).toBe(404)
+  })
+
+  it('sends a device that redeemed an invite on to its first project, with the cookie that has its page say it joined', async () => {
+    const { url } = await start()
+    const { link, code } = await ownerInvite()
+    const answer = await redeem(link, code)
+    const home = await get(url, answer.headers.get('location')!, answer.headers.get('set-cookie')!.split(';')[0]!)
+    expect([answer.headers.get('location'), home.headers.get('location'), home.headers.get('set-cookie')]).toEqual([
+      '/?joined',
+      expect.stringMatching(/^\/p\/[0-9a-f]{16}\/$/),
+      'picreation-joined=1; SameSite=Lax; Path=/; Max-Age=60',
+    ])
   })
 
   it('voids an invite at the fifth wrong code', async () => {
@@ -217,12 +272,18 @@ async function serverWith(count: number, maxProjects = 8, also: string[] = []): 
     return { id, name: `项目${id}`, owner, folder, members: [] }
   })
   await writeFile(join(root, 'projects.json'), JSON.stringify({ projects }))
-  await Promise.all(projects.map(({ folder }) => mkdir(join(root, folder), { recursive: true })))
+  for (const { folder, name } of projects) {
+    await mkdir(join(root, folder), { recursive: true })
+    await writeFile(join(root, folder, 'project.json'), JSON.stringify({ version: FORMAT, name, document: { nodes: {}, edges: {} } }))
+  }
   return { url: (await start({ maxProjects })).url, cookie, ids }
 }
 
 const get = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
   fetch(new URL(path, url), { headers: { cookie, ...headers }, redirect: 'manual' })
+
+const post = (url: string, path: string, cookie: string, body = '') =>
+  fetch(new URL(path, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body })
 
 /** What the kernel of a project heard of a request, once it is ready to answer. */
 const echoed = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
@@ -241,6 +302,16 @@ const opened = (url: string, id: string, cookie: string) => echoed(url, `/p/${id
 
 const shutDown = (id: string) => existsSync(join(root, 'kernels', id, 'shut-down'))
 
+/** Has project `id`'s kernel report what it has under way. */
+async function reportBusy(url: string, id: string, cookie: string, busy: Partial<Busy>): Promise<void> {
+  const told = await fetch(new URL(`/p/${id}/busy`, url), {
+    method: 'POST',
+    headers: { cookie, 'x-picreation-client': 'tab-1' },
+    body: JSON.stringify({ runs: 0, turns: 0, films: 0, exports: [], unsaved: false, ...busy }),
+  })
+  expect(told.status).toBe(204)
+}
+
 describe("the gateway's projects", () => {
   it("makes the owner's first project on their first visit, and sends them to it each time", async () => {
     const { url } = await start()
@@ -250,7 +321,7 @@ describe("the gateway's projects", () => {
     const { projects } = JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string; folder: string }[] }
     expect(projects).toHaveLength(1)
     expect(homes).toEqual([`/p/${projects[0]!.id}/`, `/p/${projects[0]!.id}/`])
-    expect(existsSync(join(root, projects[0]!.folder))).toBe(true)
+    expect(existsSync(join(root, projects[0]!.folder, 'project.json'))).toBe(true)
   })
 
   it('runs a kernel for each project, which the tabs of that project reach', async () => {
@@ -333,16 +404,15 @@ describe("the gateway's projects", () => {
     expect(await refused.text()).toContain('服务器正忙：稍后再试')
   })
 
-  it('keeps a kernel up while it has a run under way', async () => {
+  it.each([
+    ['a run', { runs: 1 }],
+    ['a film export', { films: 1 }],
+    ['the export of a project', { exports: ['/srv/海报'] }],
+  ])('keeps a kernel up while it has %s under way', async (_, busy) => {
     const { url, cookie, ids } = await serverWith(2, 1)
     const [a, b] = ids as [string, string]
     await opened(url, a, cookie)
-    const busy = await fetch(new URL(`/p/${a}/busy`, url), {
-      method: 'POST',
-      headers: { cookie, 'x-picreation-client': 'tab-1' },
-      body: JSON.stringify({ runs: 1, turns: 0 }),
-    })
-    expect(busy.status).toBe(204)
+    await reportBusy(url, a, cookie, busy)
     ahead += 20 * MINUTE
     expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙：稍后再试')
     expect(shutDown(a)).toBe(false)
@@ -357,6 +427,23 @@ describe("the gateway's projects", () => {
     ahead += MINUTE
     vi.advanceTimersByTime(MINUTE)
     await vi.waitFor(() => expect(shutDown(ids[0]!)).toBe(true))
+  })
+
+  it('stops a kernel whose last changes could not be saved 10 minutes later than another, as the log says', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { url, cookie, ids } = await serverWith(2, 1)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await reportBusy(url, a, cookie, { unsaved: true })
+    const lost = expect.stringContaining(`project ${a} has changes that could not be saved`)
+    ahead += 19 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙：稍后再试')
+    expect(logged).not.toContainEqual(lost)
+    ahead += 7 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    expect(logged).toContainEqual(lost)
+    await vi.waitFor(() => expect(shutDown(a)).toBe(true))
   })
 
   it('stops an idle kernel after the idle minutes the owner saved, over those it was started with', async () => {
@@ -426,10 +513,69 @@ describe("the gateway's projects", () => {
     expect(shutDown(a)).toBe(false)
   })
 
+  it.skipIf(process.platform === 'win32')('ends the programs a kernel leaves running as it crashes', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    let program: Socket | undefined
+    const programs = createServer((socket) => (program = socket.resume())).listen(0, '127.0.0.1')
+    onTestFinished(() => {
+      programs.close()
+      program?.destroy()
+    })
+    await vi.waitFor(() => expect(programs.listening).toBe(true))
+    await post(url, `/p/${ids[0]}/program`, cookie, String((programs.address() as AddressInfo).port))
+    await vi.waitFor(() => expect(program).toBeDefined(), { timeout: 4_000 })
+    await post(url, `/p/${ids[0]}/crash`, cookie)
+    await vi.waitFor(() => expect(program!.destroyed).toBe(true))
+  })
+
+  it('starts a kernel that ended by itself again under the open pages, three times in ten minutes', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const path = `/p/${ids[0]}/`
+    await opened(url, ids[0]!, cookie)
+    const crash = () => post(url, `${path}crash`, cookie)
+    for (let i = 0; i < 3; i++) {
+      await crash()
+      // Asked for as an open page does, which starts no kernel.
+      await echoed(url, path, cookie)
+    }
+    await crash()
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie)).json()).toMatchObject({ code: 'paused' }))
+    ahead += 10 * MINUTE
+    await opened(url, ids[0]!, cookie)
+    await crash()
+    await echoed(url, path, cookie)
+  })
+
+  it('pauses a project whose kernel ended and does not start again, and opening it says why', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const path = `/p/${ids[0]}/`
+    await opened(url, ids[0]!, cookie)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
+    await post(url, `${path}crash`, cookie)
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie)).json()).toMatchObject({ code: 'paused' }), { timeout: 4_000 })
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie, PAGE)).text()).toContain('找不到显卡驱动'), { timeout: 4_000 })
+  })
+
+  it('says at once that the system could not begin a kernel, and starts it on 重试', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const node = process.execPath
+    onTestFinished(() => void (process.execPath = node))
+    process.execPath = '/nowhere/node'
+    await vi.waitFor(
+      async () => expect(await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()).toContain('服务器暂时无法启动这个项目'),
+      { timeout: 4_000 },
+    )
+    process.execPath = node
+    await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)
+    await opened(url, ids[0]!, cookie)
+  })
+
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
-    const release = await takeLock(join(root, 'kernels', a, '.lock'), false)
+    const release = await takeLock(join(root, 'kernels', a, '.lock'))
     expect((await get(url, `/p/${a}/`, cookie, PAGE)).status).toBe(503)
     // A kernel started after it is up by now, so one started without waiting would have found the lock and failed.
     await opened(url, b, cookie)
@@ -438,9 +584,20 @@ describe("the gateway's projects", () => {
     await echoed(url, `/p/${a}/`, cookie)
   })
 
-  it("shows why a project's kernel did not start, and starts it again on 重试", async () => {
+  it('tells in words that a kernel went over a request, with what the system said beside them', async () => {
     const { url, cookie, ids } = await serverWith(1)
-    vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
+    await opened(url, ids[0]!, cookie)
+    const res = await post(url, `/p/${ids[0]}/crash`, cookie)
+    const said = { error: '这个项目没有响应：连接已断开', code: 'unavailable', detail: 'socket hang up' }
+    expect([res.status, await res.json()]).toEqual([502, said])
+  })
+
+  it.each([
+    ['', '找不到显卡驱动：/srv/app/driver.so', '找不到显卡驱动：driver.so'],
+    [', but not in the system’s words', "Error: Cannot find module '/srv/app/kernel/dist/cli.js'", '项目已停止运行（1）'],
+  ])("shows why a project's kernel did not start%s, and starts it again on 重试", async (_, printed, why) => {
+    const { url, cookie, ids } = await serverWith(1)
+    vi.stubEnv('FAKE_KERNEL_FAIL', printed)
     const failed = await vi.waitFor(
       async () => {
         const text = await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()
@@ -449,7 +606,8 @@ describe("the gateway's projects", () => {
       },
       { timeout: 4_000, interval: 50 },
     )
-    expect(failed).toContain('找不到显卡驱动')
+    expect(failed).toContain(why)
+    expect(failed).not.toContain('/srv/app')
     vi.unstubAllEnvs()
     expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)).status).toBe(303)
     await opened(url, ids[0]!, cookie)
@@ -475,8 +633,55 @@ const heard = async (id: string) =>
 
 const ownerId = async () => ((await accounts()) as { id: string }[])[0]!.id
 
+describe('the turn to export a film', () => {
+  /** Two projects that have a film to export: `a`, whose turn it is, and `b`, which waits for `next`. */
+  async function exporting() {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    for (const id of [a, b]) {
+      await opened(url, id, cookie)
+      await reportBusy(url, id, cookie, { films: 1 })
+    }
+    expect(await ask(url, a, cookie, { op: 'filmTurn' })).toEqual({ value: null })
+    const next = ask(url, b, cookie, { op: 'filmTurn' })
+    // A kernel's asks reach the gateway in order.
+    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    return { url, cookie, a, b, next }
+  }
+
+  it.each([
+    ['has no film job under way', (url: string, id: string, cookie: string) => reportBusy(url, id, cookie, { runs: 1 })],
+    ['crashed', (url: string, id: string, cookie: string) => post(url, `/p/${id}/crash`, cookie)],
+  ])('is the next project’s once the kernel before it %s', async (_, ends) => {
+    const { url, cookie, a, next } = await exporting()
+    let given = false
+    void next.then(() => (given = true))
+    await ask(url, a, cookie, { op: 'person', account: await ownerId() })
+    expect(given).toBe(false)
+    await ends(url, a, cookie)
+    expect(await next).toEqual({ value: null })
+  })
+
+  it('is given to nobody once the server stops for an update, which waits for the film under way', async () => {
+    const { url, cookie, a, b, next } = await exporting()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let finished = false
+    void running[0]!.finishJobs(true).then(() => (finished = true))
+    expect((await next).error?.message).toBe('服务器正在更新，请稍后重试')
+    await reportBusy(url, b, cookie, {})
+    await vi.waitFor(async () => expect(await workerCalls()).toContainEqual({ name: 'jobsList', args: [] }))
+    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    expect(finished).toBe(false)
+    await reportBusy(url, a, cookie, {})
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(MINUTE)
+      expect(finished).toBe(true)
+    })
+  })
+})
+
 describe("a server's people and their projects", () => {
-  it('keeps both fields two kernels patch of one person at once, and tells every kernel', async () => {
+  it('keeps each field and preference two kernels patch of one person at once, and tells every kernel', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
     const owner = await ownerId()
@@ -485,15 +690,81 @@ describe("a server's people and their projects", () => {
     const settings = { model: 'xl', tier: 'fast', width: 1024, height: 1024, count: 1 }
     await Promise.all([
       ask(url, a, cookie, { op: 'patch', account: owner, patch: { runsOn: { xl: 'comfyui' } } }),
-      ask(url, b, cookie, { op: 'patch', account: owner, patch: { settings } }),
+      ask(url, b, cookie, { op: 'patch', account: owner, patch: { settings, preferences: { sky: true } } }),
+      ask(url, a, cookie, { op: 'patch', account: owner, patch: { preferences: { taskModels: {} } } }),
     ])
     const kept = JSON.parse(await readFile(join(root, 'people', owner, 'prefs.json'), 'utf8')) as Record<string, unknown>
-    expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings })
+    expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings, preferences: { sky: true, taskModels: {} } })
     // The gateway tells a kernel over IPC and answers the patch without waiting, so the kernel may write the second
     // person after both answers are back.
     await expect
       .poll(async () => (await heard(a)).filter((m) => m['type'] === 'person').at(-1))
       .toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
+  })
+
+  it('keeps what a person had when a patch of it cannot be written', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const account = await ownerId()
+    await opened(url, ids[0]!, cookie)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: true } } })
+    // A folder where the file goes, which no write can replace.
+    const file = join(root, 'people', account, 'prefs.json')
+    await rm(file)
+    await mkdir(file)
+    const { error } = await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: false } } })
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'person', account })
+    expect({ refused: error !== undefined, value }).toMatchObject({ refused: true, value: { preferences: { sky: true } } })
+  })
+
+  it.each([
+    [
+      'the project whose page was opened last is remembered',
+      'prefs.json',
+      (url: string, cookie: string, id: string) => opened(url, id, cookie),
+      async (id: string) => {
+        const home = join(root, 'people', await ownerId())
+        const { lastProject } = JSON.parse(await readFile(join(home, 'prefs.json'), 'utf8')) as Person
+        return lastProject === join(home, 'projects', `项目${id}`)
+      },
+    ],
+    [
+      'the member a page invited is written down, though the page is gone',
+      'accounts.json',
+      async (url: string, cookie: string) => void callGateway(url, cookie, 'members.invite', '小红').catch(() => undefined),
+      async () => (await readFile(join(root, 'accounts.json'), 'utf8')).includes('小红'),
+    ],
+  ])('lets go of its folder only once %s', async (_, file, ask, written) => {
+    const { url, cookie, ids } = await serverWith(1)
+    const release = holdWrites(file)
+    await ask(url, cookie, ids[0]!)
+    await vi.waitFor(() => expect(saving.waiting).toBe(1))
+    // The page may be answered before the worker has started.
+    const { pid } = await vi.waitFor(
+      async () => JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number },
+      { timeout: 4_000, interval: 50 },
+    )
+    const closing = stop(running[0]!)
+    // The worker is the last to go: from then on only the write is waited for.
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), { timeout: 4_000, interval: 50 })
+    const held = existsSync(join(root, '.lock'))
+    release()
+    await closing
+    expect([held, await written(ids[0]!)]).toEqual([true, true])
+  })
+
+  it('lets go of its folder though a write never ends, and logs it', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    holdWrites('prefs.json')
+    await opened(url, ids[0]!, cookie)
+    const { setTimeout } = globalThis
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
+      setTimeout(fn, ms === 10_000 ? 10 : ms)) as typeof setTimeout)
+    onTestFinished(() => void vi.restoreAllMocks())
+    await stop(running[0]!)
+    expect([existsSync(join(root, '.lock')), logged.at(-1)]).toEqual([
+      false,
+      'stopped before everything was written: a file did not take it in time',
+    ])
   })
 
   it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
@@ -506,6 +777,43 @@ describe("a server's people and their projects", () => {
     expect((await get(again.url, '/', cookie)).headers.get('location')).toBe(`/p/${ids[0]}/`)
   })
 
+  it.each([
+    ['the one opened last is gone', [0], '', 2],
+    ['so is the newest', [0, 2], '', 1],
+    ['the folder of the one opened last holds no project', [0], 'project.json', 2],
+  ])('sends the person on to the newest of their projects that is there when %s', async (_, gone, what, to) => {
+    const { url, cookie, ids } = await serverWith(3)
+    await opened(url, ids[0]!, cookie)
+    const home = join(root, 'people', await ownerId())
+    await vi.waitFor(async () => expect(await readFile(join(home, 'prefs.json'), 'utf8')).toContain(`项目${ids[0]}`))
+    for (const i of gone) await rm(join(home, 'projects', `项目${ids[i]}`, what), { recursive: true })
+    expect((await get(url, '/', cookie)).headers.get('location')).toBe(`/p/${ids[to]}/`)
+  })
+
+  it('makes the person a new project when the folder of their only one is gone, beside its place', async () => {
+    const { url, cookie } = await serverWith(0, 8, ['projects/未命名项目'])
+    const projects = join(root, 'people', await ownerId(), 'projects')
+    await rm(join(projects, '未命名项目'), { recursive: true })
+    expect((await get(url, '/', cookie)).headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
+    expect(await readdir(projects)).toEqual(['未命名项目 2'])
+  })
+
+  it.each([
+    ['open a folder that is not there', { op: 'open' }, '没有', '', '找不到文件夹「没有」'],
+    ['open their project whose folder is gone', { op: 'open' }, 'projects/作品', '', '找不到文件夹「作品」'],
+    ['rename their project whose folder is gone', { op: 'rename', name: '海报' }, 'projects/作品', '', '找不到文件夹「作品」'],
+    ['open their project whose file is gone', { op: 'open' }, 'projects/作品', 'project.json', '这个文件夹里没有项目'],
+    ['rename their project whose file is gone', { op: 'rename', name: '海报' }, 'projects/作品', 'project.json', '这个文件夹里没有项目'],
+  ])('refuses to %s, and makes nothing there', async (_, asked, folder, what, message) => {
+    const { url, cookie, ids } = await serverWith(1, 8, ['projects/作品'])
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const dir = join(root, 'people', owner, folder)
+    await rm(join(dir, what), { recursive: true, force: true })
+    const { error } = await ask(url, ids[0]!, cookie, { ...asked, account: owner, dir })
+    expect([error, existsSync(join(dir, 'project.json'))]).toEqual([{ code: 'not-found', message }, false])
+  })
+
   it('makes a new project for a kernel, whose page opens a kernel of its own on it', async () => {
     const { url, cookie, ids } = await serverWith(1)
     await opened(url, ids[0]!, cookie)
@@ -514,6 +822,54 @@ describe("a server's people and their projects", () => {
     expect(id).not.toBe(ids[0])
     const { heard: there } = await opened(url, id, cookie)
     expect(there.project).toBe(join(root, 'people', await ownerId(), 'projects', '未命名项目'))
+  })
+
+  it.each([
+    ['make a new project', () => ({ op: 'create' })],
+    ['bring back a trashed one', (batch: string) => ({ op: 'restore', batch })],
+  ])('refuses to %s while the projects folder the person chose is gone, and does not make it', async (_, asked) => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const account = await ownerId()
+    const home = join(root, 'people', account)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir: join(home, 'projects', `项目${b}`) })
+    await ask(url, a, cookie, { op: 'patch', account, patch: { projects: join(home, '作品') } })
+    const { error } = await ask(url, a, cookie, { ...asked((value as { batch: string }).batch), account })
+    expect([error, existsSync(join(home, '作品'))]).toEqual([{ code: 'folder-gone', message: '找不到项目文件夹「作品」' }, false])
+  })
+
+  it('sends a person whose projects folder is gone with all their projects to a new one in the app’s own folder', async () => {
+    const { url, cookie, ids } = await serverWith(0, 8, ['作品/海报'])
+    await opened(url, ids[0]!, cookie)
+    const account = await ownerId()
+    const home = join(root, 'people', account)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { projects: join(home, '作品') } })
+    await rm(join(home, '作品'), { recursive: true })
+    expect((await get(url, '/', cookie)).headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
+    expect([await readdir(join(home, 'projects')), existsSync(join(home, '作品'))]).toEqual([['未命名项目'], false])
+  })
+
+  it('renames a project whose lock was left by a kernel in a container since made anew', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    await opened(url, ids[0]!, cookie)
+    const dir = await folderOf(ids[1]!)
+    await writeFile(join(dir, '.lock'), '1\nold-container\n0\nold-container\n')
+    expect(await ask(url, ids[0]!, cookie, { op: 'rename', account: await ownerId(), dir, name: '海报' })).toEqual({ value: null })
+    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ name: '海报' })
+  })
+
+  it('neither renames nor deletes a project a laptop may have open on a folder both share', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const account = await ownerId()
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'create', account })
+    const dir = await folderOf((value as { navigate: string }).navigate.split('/')[2]!)
+    await writeFile(join(dir, '.lock'), '104\nlaptop-id\n0 kernel\n笔记本\n')
+    const refused = { error: { code: 'refused', message: '「笔记本」可能正在使用这个项目' } }
+    expect(await ask(url, ids[0]!, cookie, { op: 'rename', account, dir, name: '海报' })).toEqual(refused)
+    expect(await ask(url, ids[0]!, cookie, { op: 'removeEmpty', account, dir })).toEqual(refused)
+    expect(existsSync(join(dir, 'project.json'))).toBe(true)
   })
 
   it("refuses to open a folder outside the person's own", async () => {
@@ -547,6 +903,31 @@ describe("a server's people and their projects", () => {
     await ask(url, a, cookie, { op: 'restore', account: await ownerId(), batch: (value as { batch: string }).batch })
     expect(existsSync(join(projects, `项目${b}`))).toBe(true)
     await opened(url, b, cookie)
+  })
+
+  it.each<[string, string, number, boolean?]>([
+    ['trash', 'its own kernel', 1],
+    ['trash', 'its own kernel, from a moment after the ask,', 1, true],
+    ['trash', 'the kernel of another', 0],
+    ['forget', 'its own kernel', 1],
+  ])('refuses to %s a project while %s exports it, which stopping that or moving the folder would cut off', async (op, _, by, late) => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await opened(url, b, cookie)
+    const account = await ownerId()
+    const dir = await realpath(join(root, 'people', account, 'projects', `项目${b}`))
+    const begins = async () => {
+      await reportBusy(url, ids[by]!, cookie, { exports: [dir] })
+      // A kernel's reports and asks reach the gateway in order.
+      await ask(url, ids[by]!, cookie, { op: 'person', account })
+    }
+    if (late) trashing.meanwhile = begins
+    else await begins()
+    const { error } = await ask(url, a, cookie, { op, account, dir })
+    expect([error, existsSync(dir), shutDown(b)]).toEqual([{ code: 'refused', message: '请等待导出完成' }, true, false])
+    // Still on the list, it opens as before.
+    expect((await get(url, `/p/${b}/`, cookie, PAGE)).status).toBe(200)
   })
 
   it('trashes a project asked to be trashed twice at once only once, and brings it back', async () => {
@@ -603,6 +984,7 @@ describe("a server's people and their projects", () => {
     const owner = await ownerId()
     const home = join(root, 'people', owner)
     const dir = join(home, ...(since === 'elsewhere' ? [] : ['projects']), '未命名项目')
+    if (since === 'elsewhere') await mkdir(dir)
     const { value } = await ask(
       url,
       a,
@@ -623,6 +1005,75 @@ describe("a server's people and their projects", () => {
     expect([existsSync(dir), listed.includes(dir), (await get(url, `/p/${id}/`, cookie, PAGE)).status !== 404]).toEqual([kept, kept, kept])
   })
 
+  it('has a project follow its folder, with its address, its people, its share links and its place among theirs', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const red = await member(url, cookie, '小红')
+    const [owner, redId] = ((await accounts()) as { id: string }[]).map((person) => person.id) as [string, string]
+    await callGateway(url, cookie, 'projects.share', b, redId, 'edit')
+    const from = join(root, 'people', owner, 'projects', `项目${b}`)
+    const to = join(root, 'people', owner, '海边')
+    const kept = async () => {
+      const shares = new Shares(join(root, 'kernels', b, 'shares'), () => undefined)
+      await shares.load()
+      return shares
+    }
+    const picture = { name: '灯塔', asset: `${'a'.repeat(64)}.png`, width: 40, height: 30 }
+    const share = await (await kept()).create(from, '作品', [picture])
+    const recent = async () => (JSON.parse(await readFile(join(root, 'people', redId, 'prefs.json'), 'utf8')) as Person).recentProjects
+    await opened(url, b, red)
+    await vi.waitFor(async () => expect(await recent()).toEqual([from]))
+    await opened(url, a, cookie)
+    await rename(from, to)
+
+    const { value } = await ask(url, a, cookie, { op: 'open', account: owner, dir: to, missing: from })
+    expect(value).toEqual({ navigate: `/p/${b}/` })
+    expect(await readFile(join(root, 'kernels', b, 'shut-down'), 'utf8')).toBe('阿明 重新定位了这个项目')
+    expect((await opened(url, b, red)).heard.project).toBe(to)
+    expect((await kept()).list(to).map(({ id }) => id)).toEqual([share.id])
+    expect(await recent()).toEqual([to])
+  })
+
+  it('has the share links and the runs of a project follow it as it is restored under another name', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const owner = await ownerId()
+    const from = join(root, 'people', owner, 'projects', `项目${b}`)
+    const data = join(root, 'kernels', b)
+    const kept = async (project: string) => {
+      const shares = new Shares(join(data, 'shares'), () => undefined)
+      await shares.load()
+      return { shares, runs: await KeptRuns.open(KeptRuns.fileOf(data, project), (error) => expect.fail(String(error))) }
+    }
+    const failure = { node: 'a', kind: 'generate' as const, message: '显存不足' }
+    await mkdir(join(data, 'runs'), { recursive: true })
+    const before = await kept(from)
+    const share = await before.shares.create(from, '作品', [])
+    await before.runs.fail([failure])
+    const { value } = await ask(url, a, cookie, { op: 'trash', account: owner, dir: from })
+    await mkdir(from)
+    await ask(url, a, cookie, { op: 'restore', account: owner, batch: (value as { batch: string }).batch })
+    const to = `${from} 2`
+    const { shares, runs } = await kept(to)
+    expect([existsSync(join(to, 'project.json')), shares.list(to), runs.failures()]).toEqual([true, [share], [failure]])
+  })
+
+  it.each([
+    ['opens another project of theirs, picked by mistake, as itself', 0, false, 0],
+    ['opens it where it was once it is back there', 1, true, 2],
+  ])('asked to open one whose folder is gone in another folder %s, and keeps both', async (_, given, back, to) => {
+    const { url, cookie, ids } = await serverWith(3)
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const at = (i: number) => join(root, 'people', owner, 'projects', `项目${ids[i]}`)
+    if (!back) await rm(at(2), { recursive: true })
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: at(given), missing: at(2) })
+    expect(value).toEqual({ navigate: `/p/${ids[to]}/` })
+    const listed = ((await ask(url, ids[0]!, cookie, { op: 'list', account: owner })).value as { dir: string }[]).map((p) => p.dir)
+    expect(listed).toEqual([at(0), at(1), at(2)])
+  })
+
   it('takes a project removed from the list off the index, leaving its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
@@ -630,7 +1081,9 @@ describe("a server's people and their projects", () => {
     const owner = await ownerId()
     const projects = join(root, 'people', owner, 'projects')
     expect(await ask(url, a, cookie, { op: 'forget', account: owner, dir: join(projects, `项目${b}`) })).toEqual({ value: null })
-    expect(await ask(url, a, cookie, { op: 'list', account: owner })).toEqual({ value: [{ dir: join(projects, `项目${a}`) }] })
+    expect(await ask(url, a, cookie, { op: 'list', account: owner })).toEqual({
+      value: [{ dir: join(projects, `项目${a}`), name: `项目${a}` }],
+    })
     expect(existsSync(join(projects, `项目${b}`))).toBe(true)
   })
 
@@ -639,14 +1092,17 @@ describe("a server's people and their projects", () => {
     await opened(url, ids[0]!, cookie)
     const owner = await ownerId()
     const home = join(root, 'people', owner)
+    await mkdir(join(home, '作品'))
     await ask(url, ids[0]!, cookie, { op: 'patch', account: owner, patch: { projects: join(home, '作品') } })
     await ask(url, ids[0]!, cookie, { op: 'create', account: owner })
+    await mkdir(join(home, '别处'))
     await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: join(home, '别处') })
     expect((await ask(url, ids[0]!, cookie, { op: 'list', account: owner })).value).toEqual([
-      { dir: join(home, 'projects', `项目${ids[0]}`), elsewhere: true },
-      { dir: join(home, '作品', '未命名项目') },
-      { dir: join(home, '别处'), elsewhere: true },
+      { dir: join(home, 'projects', `项目${ids[0]}`), name: `项目${ids[0]}`, elsewhere: true },
+      { dir: join(home, '作品', '未命名项目'), name: '未命名项目' },
+      { dir: join(home, '别处'), name: '别处', elsewhere: true },
     ])
+    expect(existsSync(join(home, '别处', 'project.json'))).toBe(true)
   })
 })
 
@@ -682,6 +1138,7 @@ async function gatewayEvents(url: string, cookie: string, headers: Record<string
   let text = ''
   return {
     passed: '',
+    close: () => reader.cancel(),
     async next<T>(channel: string): Promise<T> {
       for (;;) {
         const found = new RegExp(`event: ${channel}\\ndata: (.*)\\n\\n`).exec(text)
@@ -740,6 +1197,39 @@ async function extension(url: string, cookie: string): Promise<{ token: string; 
   return { token: ((await (await paired).json()) as { token: string }).token, home }
 }
 
+/** Has the writes of `file` wait until what it answers is called. */
+function holdWrites(file: string): () => void {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  Object.assign(saving, { file, held: promise, waiting: 0 })
+  onTestFinished(() => {
+    saving.held = null
+    resolve()
+  })
+  return resolve
+}
+
+/**
+ * A POST to `path` as `cookie`'s, whose body is yet to come once the gateway took it. What sends the body answers with
+ * the status it got, or `cut` where the gateway ended it.
+ */
+async function heldBack(url: string, path: string, cookie: string): Promise<(body: string) => Promise<number | 'cut' | undefined>> {
+  const call = request(new URL(path, url), {
+    method: 'POST',
+    headers: { cookie, 'x-picreation-client': 'tab-1', expect: '100-continue' },
+  })
+  const answered = (once(call, 'response') as Promise<[IncomingMessage]>).then(
+    ([answer]) => answer.resume().statusCode,
+    () => 'cut' as const,
+  )
+  call.flushHeaders()
+  // The gateway asks for the body as it takes the request, whose person it looks up at once.
+  await once(call, 'continue')
+  return (body) => {
+    call.end(body)
+    return answered
+  }
+}
+
 /** The sites call `name` of the extension holding `token`, with `args`. */
 const sitesCall = (url: string, token: string, name: string, args: unknown[] = []) =>
   fetch(new URL(`/rpc/${name}`, url), {
@@ -773,17 +1263,37 @@ describe("a server's members and their devices", () => {
     expect([red?.invited, red?.devices.length]).toEqual([undefined, 1])
   })
 
-  it('lists each person as online while a page of theirs is open, with what their folder holds', async () => {
+  it('tells the owner a new member is online as soon as their page opens, with what their folder holds', async () => {
     const { url, cookie: owner } = await signedInOwner()
+    const events = await gatewayEvents(url, owner)
     const cookie = await member(url, owner, '小红')
     const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
     await writeFile(join(root, 'people', id, 'picture.png'), Buffer.alloc(1234))
     const listed = async () =>
       ((await callGateway(url, owner, 'members.list')).body as { id: string; online: boolean; disk: number }[]).find((m) => m.id === id)
     expect(await listed()).toMatchObject({ online: false, disk: 1234 })
-    const stream = (await fetch(new URL('/gateway/events', url), { headers: { cookie } })).body!.getReader()
+    await events.next('members')
+    await events.next('members')
+    const memberEvents = await gatewayEvents(url, cookie)
+    const changed = await events.next<{ id: string; online: boolean }[]>('members')
+    expect(changed.find((m) => m.id === id)).toMatchObject({ online: true })
     expect(await listed()).toMatchObject({ online: true })
-    await stream.cancel()
+    await memberEvents.close()
+    const left = await events.next<{ id: string; online: boolean }[]>('members')
+    expect(left.find((m) => m.id === id)).toMatchObject({ online: false })
+  })
+
+  it('tells an owner when a member who opened first leaves', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const cookie = await member(url, owner, '小红')
+    const id = ((await accounts()) as { id: string; name: string }[]).find((account) => account.name === '小红')!.id
+    const memberEvents = await gatewayEvents(url, cookie)
+    const ownerEvents = await gatewayEvents(url, owner)
+    const joined = await ownerEvents.next<{ id: string; online: boolean }[]>('members')
+    expect(joined.find((account) => account.id === id)).toMatchObject({ online: true })
+    await memberEvents.close()
+    const left = await ownerEvents.next<{ id: string; online: boolean }[]>('members')
+    expect(left.find((account) => account.id === id)).toMatchObject({ online: false })
   })
 
   it('lists what a person’s folder holds a minute after it last did, as their pictures add to it', async () => {
@@ -834,6 +1344,13 @@ describe("a server's members and their devices", () => {
     }
   })
 
+  it('answers a device that removes itself, and lets it in no more', async () => {
+    const { url, cookie } = await signedInOwner()
+    const [own] = (await callGateway(url, cookie, 'devices.list')).body as { id: string }[]
+    expect((await callGateway(url, cookie, 'devices.remove', own!.id)).status).toBe(200)
+    expect((await callGateway(url, cookie, 'me')).status).toBe(401)
+  })
+
   it("never lets one person list, remove or let in another's devices", async () => {
     const { url, cookie: a } = await signedInOwner()
     const b = await member(url, a, '小红')
@@ -880,22 +1397,47 @@ describe("a server's members and their devices", () => {
     expect([answer.ok, ((await callGateway(url, cookie, 'devices.list')).body as unknown[]).length]).toEqual([false, 1])
   })
 
-  it.each([
-    ['a browser whose device the owner removed is told so, and pairs again', 'cookie', '此设备已被移除', ['/join', '重新配对']],
+  /** How the owner signs out the member's device, of the member's two devices or of their one (`last`). */
+  type SignOut = 'removeDevice' | 'last' | 'members.disable' | 'members.delete'
+
+  it.each<[string, 'cookie' | 'bearer' | undefined, SignOut, string, string[] | undefined]>([
+    [
+      'a browser whose device the owner removed is told so, and pairs again',
+      'cookie',
+      'removeDevice',
+      '此设备已被移除',
+      ['/join', '重新配对'],
+    ],
     [
       'a desktop window whose device the owner removed is told so, offered no pairing, which it cannot do',
       'bearer',
+      'removeDevice',
       '此设备已被移除',
       undefined,
     ],
-    ['a browser that never signed in needs an invite', undefined, '需要邀请', ['/join', '我已有账号']],
-  ])('a page at / without a device: %s', async (_, carried, title, link) => {
+    [
+      'a browser whose last device the owner removed is told to ask the owner, with no device left to pair it',
+      'cookie',
+      'last',
+      '此设备已被移除',
+      undefined,
+    ],
+    ['a member the owner disabled is told so', 'cookie', 'members.disable', '你的账号已被所有者停用', undefined],
+    ['a member the owner deleted is told so', 'cookie', 'members.delete', '你的账号已被所有者删除', undefined],
+    ['a browser that never signed in needs an invite', undefined, 'removeDevice', '需要邀请', ['/join', '我已有账号']],
+  ])('a page at / without a device: %s', async (_, carried, signOut, title, link) => {
     const { url, cookie: owner } = await signedInOwner()
     let cookie = ''
     if (carried) {
       cookie = await member(url, owner, '小红')
       const [device] = (await callGateway(url, cookie, 'devices.list')).body as { id: string }[]
-      await callGateway(url, owner, 'members.removeDevice', device!.id)
+      const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
+      if (signOut === 'removeDevice') {
+        const { path, code } = (await callGateway(url, owner, 'members.reinvite', id)).body as { path: string; code: string }
+        await redeem(new URL(path, url).href, code)
+      }
+      if (signOut === 'removeDevice' || signOut === 'last') await callGateway(url, owner, 'members.removeDevice', device!.id)
+      else await callGateway(url, owner, signOut, id)
     }
     const bearer = carried === 'bearer' && { authorization: `Bearer ${cookie.split('=')[1]}` }
     const page = await get(url, '/', bearer ? '' : cookie, { ...PAGE, ...bearer })
@@ -987,7 +1529,7 @@ describe("a server's members and their devices", () => {
     // Which the member's kernel on the server keeps as a request for the owner to approve.
     ['a member', 'downloadModel', 200],
     ['a member', 'captureDownload', 403],
-    // A model page read, as their page reads one in 发现, whose download is then such a request.
+    // A model page read, as their page reads one in 获取模型, whose download is then such a request.
     ['a member', 'siteStep', 200],
     ['a member', 'siteOffer', 200],
     ['a member', 'siteRules', 200],
@@ -1090,7 +1632,7 @@ describe('share links and the disk', () => {
     // The floor is 2 GiB, whatever the disk's size.
     space = { free: 2 * 2 ** 30 - 1, total: 1000e9 }
     const refused = await upload()
-    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
     expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({
       free: 2 * 2 ** 30 - 1,
       total: 1000e9,
@@ -1147,12 +1689,13 @@ describe('uploads in parts', () => {
     const id = 'c'.repeat(32)
     expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
     const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
-    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
   })
 
   it.each([
     ['project file', 'projects/import', 65, '项目文件超过 4 GB'],
     ['picture', 'assets', 65, '图片超过 4 GB'],
+    ['media file', 'media', 65, '媒体文件超过 4 GB'],
     ['plugin archive', 'plugin-archive', 5, '插件包超过 256 MB'],
   ])('refuses a %s of more parts than the kernel takes as it refuses one sent whole', async (_, to, count, error) => {
     const { url, cookie } = await signedInOwner()
@@ -1215,13 +1758,28 @@ const workerCalls = async () =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { name: string; args: unknown[] })
 
+/** Has the worker say `data` on its event stream, as of `type`. */
+async function workerSays(type: string, data: unknown): Promise<void> {
+  const { port, token } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { port: number; token: string }
+  const told = await fetch(`http://127.0.0.1:${port}/emit`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ type, data }),
+  })
+  expect(told.status).toBe(204)
+}
+
 describe("the server's worker", () => {
-  it('runs its worker never to shut the machine down without gateway.json, and to keep the disk above its floor', async () => {
+  it('runs its worker never to shut the machine down without gateway.json', async () => {
     await start()
-    const args = await workerArgs()
-    expect(args).toContain('--no-halt')
-    // The disk's floor, 2 GiB.
-    expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
+    expect(await workerArgs()).toContain('--no-halt')
+  })
+
+  it("has its worker and each project's kernel keep 2 GiB of the disk free", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const { heard } = await opened(url, ids[0]!, cookie)
+    for (const args of [await workerArgs(), (heard as unknown as { args: string[] }).args])
+      expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
   })
 
   it("runs its worker and each project's kernel on the plugin catalog it is given", async () => {
@@ -1300,17 +1858,29 @@ describe("the server's worker", () => {
     const [id] = ids as [string]
     await opened(url, id, cookie)
     ahead += 11 * MINUTE
-    const { port, token } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { port: number; token: string }
-    const told = await fetch(`http://127.0.0.1:${port}/emit`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}` },
-      body: JSON.stringify({ type: 'pluginsChanged', data: null }),
-    })
+    await workerSays('pluginsChanged', null)
 
-    expect(told.status).toBe(204)
     await vi.waitFor(() => expect(shutDown(id)).toBe(true))
     // A call that starts no kernel reaches one: it was started again.
     await echoed(url, `/p/${id}/rpc/session`, cookie)
+  })
+
+  it('keeps the machine on while a project exports a film, which the worker knows nothing of', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await mkdir(join(root, 'worker'), { recursive: true })
+    await writeFile(join(root, 'worker', 'gateway.json'), JSON.stringify({ haltAllowed: true, idleMinutes: 15 }))
+    const { url, cookie, ids } = await serverWith(1)
+    const [id] = ids as [string]
+    await opened(url, id, cookie)
+    await reportBusy(url, id, cookie, { films: 1 })
+    await workerSays('idle', { since: Date.now(), shutdownAt: Date.now() + 15 * MINUTE })
+    ahead += 10 * MINUTE
+
+    await vi.waitFor(async () => {
+      // The gateway may hear the worker only after a look or two at what goes on.
+      vi.advanceTimersByTime(MINUTE)
+      expect(await workerCalls()).toContainEqual({ name: 'idleKeep', args: [expect.any(Number)] })
+    })
   })
 
   it('closes the queue, tells every kernel the machine shuts down, and asks the worker to, once past the cost cap', async () => {
@@ -1328,6 +1898,7 @@ describe("the server's worker", () => {
         expect(await heard(id)).toContainEqual({ type: 'server-closing', at: expect.any(Number), reason: 'cap' }),
       )
       expect((await workerCalls()).map((call) => call.name)).toEqual(expect.arrayContaining(['idleSettings', 'queueClose', 'idleShutdown']))
+      expect((await ask(url, id, cookie, { op: 'filmTurn' })).error?.message).toBe('服务器即将关闭，不再接受新任务')
     } finally {
       delete process.env['FAKE_WORKER_UP_MS']
     }
@@ -1346,12 +1917,12 @@ describe('disabling and deleting a member', () => {
   const indexed = async () =>
     (JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string }[] }).projects.map((p) => p.id)
 
-  it('signs a disabled member out and has the worker and every running project kernel cancel what they have under way', async () => {
+  it('signs a disabled member out, telling their page why, and has the worker and every running project kernel cancel what they have under way', async () => {
     const { url, owner, cookie, id } = await withMember()
     const home = (await get(url, '/', owner)).headers.get('location')!
     await echoed(url, home, owner, PAGE)
     expect((await callGateway(url, owner, 'members.disable', id)).status).toBe(200)
-    expect((await callGateway(url, cookie, 'me')).status).toBe(401)
+    expect(await callGateway(url, cookie, 'me')).toMatchObject({ status: 401, body: { signedOut: 'disabled' } })
     expect(await workerCalls()).toContainEqual({ name: 'cancelAccount', args: [id] })
     // The kernels are told without an answer, so what a kernel heard is read once it has written it.
     const project = /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]!
@@ -1368,6 +1939,29 @@ describe('disabling and deleting a member', () => {
     expect(person).not.toHaveProperty('serverOwner')
     await callGateway(url, owner, 'members.disable', id)
     expect((await sitesCall(url, token, 'downloadModel')).status).toBe(401)
+  })
+
+  it.each([
+    ['once they are disabled', false],
+    ['as they are being disabled, before their devices are signed out,', true],
+  ])('passes on no call of a member’s extension %s while their project’s kernel starts', async (_, midway) => {
+    const { url: before, owner, cookie, id, project } = await withMember()
+    const { token } = await extension(before, cookie)
+    await stop(running[0]!)
+    const { url } = await start()
+    // The kernel waits for its folder's lock before it starts.
+    const release = await takeLock(join(root, 'kernels', project, '.lock'))
+    const answer = sitesCall(url, token, 'downloadModel')
+    await vi.waitFor(async () =>
+      expect(await (await get(url, `/p/${project}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }),
+    )
+    const write = midway ? holdWrites('accounts.json') : undefined
+    const disabled = callGateway(url, owner, 'members.disable', id)
+    await (write ? vi.waitUntil(() => saving.waiting === 1) : disabled)
+    await release()
+    const { status } = await answer
+    write?.()
+    expect([status, (await disabled).status]).toEqual([401, 200])
   })
 
   it('tells the owner’s pages of a disabled member once, not once more for each device signed out', async () => {
@@ -1477,6 +2071,23 @@ describe('sharing a project', () => {
     expect((await get(url, `/p/${project}/rpc/session`, cookie)).status).toBe(404)
   })
 
+  it('tells the person a project is shared with, by its id, name and owner, on their streams, and no one else', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    const other = await member(url, owner, '小刚')
+    const otherId = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小刚')!.id
+    const [told, owners, others] = await Promise.all([gatewayEvents(url, cookie), gatewayEvents(url, owner), gatewayEvents(url, other)])
+    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
+    // What each stream hears next shows what it heard before: 小刚 his own share, to edit; the owner a member added.
+    await callGateway(url, owner, 'projects.share', project, otherId, 'edit')
+    await callGateway(url, owner, 'members.invite', '小丽')
+    await owners.next('members')
+    expect([await told.next('projectShared'), await others.next('projectShared'), owners.passed.includes('projectShared')]).toEqual([
+      { id: project, name: expect.any(String), owner: '阿明', role: 'view' },
+      { id: project, name: expect.any(String), owner: '阿明', role: 'edit' },
+      false,
+    ])
+  })
+
   it("names the project's people to its kernel's client of the worker as it is shared", async () => {
     const { url, owner, project, ownerId, memberId } = await ownerAndMember()
     await opened(url, project, owner)
@@ -1485,20 +2096,27 @@ describe('sharing a project', () => {
   })
 
   it.each(['view', 'edit'] as const)(
-    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read",
+    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read, and in its owner's as shared",
     async (role) => {
-      const { url, owner, cookie, project, memberId } = await ownerAndMember()
+      const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
       await callGateway(url, owner, 'projects.share', project, memberId, role)
       const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
       const { heard: echo } = await opened(url, own, cookie)
       const folder = await folderOf(project)
       expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
       const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
-      expect(value).toContainEqual({ dir: folder, owner: '阿明', role })
+      expect(value).toContainEqual({ dir: folder, name: '未命名项目', owner: '阿明', role })
+      await opened(url, project, owner)
+      expect(await ask(url, project, owner, { op: 'list', account: ownerId })).toEqual({
+        value: [{ dir: folder, name: '未命名项目', shared: true }],
+      })
     },
   )
 
-  it('refuses an upload of someone the project stopped being shared with while the disk was looked at', async () => {
+  it.each([
+    ['the project stopped being shared with', 'projects.unshare', 404],
+    ['the owner disabled', 'members.disable', 401],
+  ] as const)('refuses an upload of someone %s while the disk was looked at', async (_, call, status) => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
     await opened(url, project, cookie)
@@ -1512,9 +2130,109 @@ describe('sharing a project', () => {
       body: 'png',
     })
     await looking
-    await callGateway(url, owner, 'projects.unshare', project, memberId)
+    const of = call === 'members.disable' ? [memberId] : [project, memberId]
+    expect((await callGateway(url, owner, call, ...of)).status).toBe(200)
     release()
-    expect((await upload).status).toBe(404)
+    expect((await upload).status).toBe(status)
+  })
+
+  it('counts someone who gave up an upload while the disk was looked at as online no longer', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    const [looking, looked] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    diskHeld = { begun: looking.resolve, held: looked.promise }
+    const givenUp = new AbortController()
+    const upload = fetch(new URL(`/p/${project}/assets`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: 'png',
+      signal: givenUp.signal,
+    })
+    await looking.promise
+    givenUp.abort()
+    await expect(upload).rejects.toThrow()
+    // Answered by when the gateway heard that the upload's connection closed, which was before.
+    await callGateway(url, owner, 'me')
+    looked.resolve()
+    await vi.waitFor(async () => {
+      const members = (await callGateway(url, owner, 'members.list')).body as { id: string; online: boolean }[]
+      expect(members.find((m) => m.id === memberId)?.online).toBe(false)
+    })
+  })
+
+  it.each([
+    ['ends a call to the project once it is no longer shared with them', 'shared', 'rpc/execute', 'edit', 'unshared', 'cut'],
+    ['ends an upload to the project once it is no longer shared with them', 'shared', 'assets', 'edit', 'unshared', 'cut'],
+    ['ends a call to the project once they may only view it', 'shared', 'rpc/execute', 'edit', 'view', 'cut'],
+    ['ends an upload to the project once they may only view it', 'shared', 'assets', 'edit', 'view', 'cut'],
+    ['lets a call to the project go on once they may edit it', 'shared', 'rpc/execute', 'view', 'edit', 200],
+    ['ends a call to their own project, which could read the one unshared', 'own', 'rpc/listProjects', 'view', 'unshared', 'cut'],
+    ['lets an upload to their own project go on as another is unshared', 'own', 'assets', 'view', 'unshared', 200],
+    ['lets a call to their own project go on as they may only view another', 'own', 'rpc/listProjects', 'edit', 'view', 200],
+    ['ends a call to their own project once they are disabled', 'own', 'rpc/listProjects', 'view', 'disabled', 'cut'],
+    ['ends an upload to their own project once they are disabled', 'own', 'assets', 'view', 'disabled', 'cut'],
+  ] as const)('%s, of someone who has yet to send its body', async (_, where, path, from, to, ends) => {
+    const { url, owner, project } = await ownerAndMember()
+    const c = await another(url, owner, '小蓝')
+    await callGateway(url, owner, 'projects.share', project, c.id, from)
+    const at = where === 'own' ? c.project : project
+    await opened(url, at, c.cookie)
+    const send = await heldBack(url, `/p/${at}/${path}`, c.cookie)
+    // Sent as early as it can be: the change is made, and not written down yet.
+    const [file, name, ...args] = {
+      unshared: ['projects.json', 'projects.unshare', project, c.id] as const,
+      disabled: ['accounts.json', 'members.disable', c.id] as const,
+      view: ['projects.json', 'projects.share', project, c.id, to] as const,
+      edit: ['projects.json', 'projects.share', project, c.id, to] as const,
+    }[to]
+    const write = holdWrites(file)
+    const change = callGateway(url, owner, name, ...args)
+    await vi.waitFor(() => expect(saving.waiting).toBe(1))
+    const sent = await send('[]')
+    write()
+    expect([sent, (await change).status]).toEqual([ends, 200])
+  })
+
+  it.each([
+    ['it is no longer shared with them', 'edit', 'projects.unshare', []],
+    ['they may only view it', 'edit', 'projects.share', ['view']],
+    ['they may edit it, which would not hear what they are asked', 'view', 'projects.share', ['edit']],
+  ])('opens no event stream of someone with their rights from before %s', async (_, from, name, role) => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, from)
+    await opened(url, project, owner)
+    const stream = get(url, `/p/${project}/events?late`, cookie).then(
+      (answer) => answer.status,
+      () => 'cut',
+    )
+    await vi.waitFor(async () => expect(await heard(project)).toContainEqual({ type: 'late' }))
+    expect((await callGateway(url, owner, name, project, memberId, ...role)).status).toBe(200)
+    expect(await stream).toBe('cut')
+  })
+
+  it('leaves an event stream that is open to its kernel, which says why it ends', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    const stream = await get(url, `/p/${project}/events`, cookie)
+    await callGateway(url, owner, 'projects.unshare', project, memberId)
+    const members = (await callGateway(url, owner, 'members.list')).body as { id: string; online: boolean }[]
+    expect(members.find((m) => m.id === memberId)?.online).toBe(true)
+    // Held until here: Node closes the connection of an answer nobody holds any more, once it collects it.
+    await stream.body!.cancel()
+  })
+
+  it('lets a call that runs go on to its end, though the project is no longer shared with who made it', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    const release = holdWrites(`${memberId}/prefs.json`)
+    const running = ask(url, project, cookie, { op: 'patch', account: memberId, patch: { preferences: { sky: true } } })
+    await vi.waitFor(() => expect(saving.waiting).toBe(1))
+    expect((await callGateway(url, owner, 'projects.unshare', project, memberId)).status).toBe(200)
+    release()
+    expect(await running).toMatchObject({ value: { preferences: { sky: true } } })
   })
 
   it('shuts a disabled member out of a project shared with them, shares it again once they are back, and drops it when they are deleted', async () => {
@@ -1551,6 +2269,15 @@ describe('sharing a project', () => {
       }
     ).projects
 
+  it('runs no call of a member who was disabled before its body came', async () => {
+    const { url, owner, ownerId } = await ownerAndMember()
+    const c = await another(url, owner, '小蓝')
+    const send = await heldBack(url, '/gateway/rpc/projects.share', c.cookie)
+    expect((await callGateway(url, owner, 'members.disable', c.id)).status).toBe(200)
+    expect(await send(JSON.stringify([c.project, ownerId, 'edit']))).toBe(401)
+    expect((await entries()).find((project) => project.id === c.project)?.members).toEqual([])
+  })
+
   it('deletes a member and tells the others even when the worker cannot be told for one project they were on', async () => {
     const { url, owner, project, memberId } = await ownerAndMember()
     const c = await another(url, owner, '小蓝')
@@ -1570,6 +2297,19 @@ describe('sharing a project', () => {
     expect(named.at(-1)?.args[1]).toEqual([c.id])
   })
 
+  it('tells a project’s kernel that a member who was deleted may not open it any more', async () => {
+    const { url, owner, project, ownerId, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [memberId] } })
+    await callGateway(url, owner, 'members.delete', memberId)
+    // The gateway ended their pages itself as it signed their devices out, and tells the kernel without waiting for it.
+    await vi.waitFor(async () =>
+      expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) }),
+    )
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [] } })
+  })
+
   it('does not bring a deleted member back onto a project when the member whose archive held it is restored', async () => {
     const { url, owner, memberId } = await ownerAndMember()
     const c = await another(url, owner, '小蓝')
@@ -1578,6 +2318,47 @@ describe('sharing a project', () => {
     await callGateway(url, owner, 'members.delete', memberId)
     expect((await callGateway(url, owner, 'members.restore', c.id)).status).toBe(200)
     expect((await entries()).find((p) => p.id === c.project)?.members).toEqual([])
+  })
+
+  it('says that another process may have the folder of a kernel, and to the server’s owner alone which lock to delete', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    const lock = join(root, 'kernels', project, '.lock')
+    await unmarkedLock(lock, process.ppid)
+    const shown = async (as: string) => (await get(url, `/p/${project}/`, as, PAGE)).text()
+    const failed = await vi.waitFor(
+      async () => {
+        ahead += 40_000
+        const page = await shown(owner)
+        if (!page.includes('无法打开项目')) throw new Error('still waiting')
+        return page
+      },
+      { timeout: 4_000 },
+    )
+    const why = `另一个进程（pid ${process.ppid}）可能正在使用这个项目`
+    expect(failed).toContain(`${why}。确认它不是 PiCreation 后，删除 ${lock}`)
+    expect(logged.join('\n')).toContain(lock)
+    const theirs = await shown(cookie)
+    expect(theirs).toContain(why)
+    expect(theirs).not.toContain(root)
+  })
+
+  it('tells the server’s owner alone what a kernel that did not start says someone there can do about it', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    vi.stubEnv('FAKE_KERNEL_FAIL', '「笔记本」可能正在使用这个项目')
+    vi.stubEnv('FAKE_KERNEL_REMEDY', '删除 /srv/海边/.lock')
+    onTestFinished(() => void vi.unstubAllEnvs())
+    const shown = async (as: string) => (await get(url, `/p/${project}/`, as, PAGE)).text()
+    const failed = await vi.waitFor(async () => {
+      const page = await shown(owner)
+      if (!page.includes('无法打开项目')) throw new Error('still starting')
+      return page
+    }, 4_000)
+    expect(failed).toContain('「笔记本」可能正在使用这个项目。删除 /srv/海边/.lock')
+    const theirs = await shown(cookie)
+    expect(theirs).toContain('「笔记本」可能正在使用这个项目')
+    expect(theirs).not.toContain('/srv')
   })
 
   it('lets only the owner share a project, rename or trash it', async () => {
@@ -1772,7 +2553,7 @@ describe("a person's agent tokens", () => {
     const { url, cookie, desktop, own } = people
     const { token, info } = await agentOf(url, desktop)
     // The kernel waits for its folder's lock before it starts.
-    const release = await takeLock(join(root, 'kernels', own, '.lock'), false)
+    const release = await takeLock(join(root, 'kernels', own, '.lock'))
     const answer = mcp(url, own, { authorization: `Bearer ${token}` })
     await vi.waitFor(async () => expect(await (await get(url, `/p/${own}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }))
     expect((await callGateway(url, people[by], call, of === 'token' ? info.id : people.memberId)).status).toBe(200)

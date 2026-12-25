@@ -42,9 +42,10 @@ import type {
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
+import { startFailure, stopFailure, type Failure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
-import { marksOf, picturesLacking, type Marks } from './marks.ts'
+import { imageInputsOf, marksOf, picturesLacking, type Marks } from './marks.ts'
 import type { Nodes } from './nodes.ts'
 import { stepsOf } from './packSteps.ts'
 import { downloadOf, lacking, libraryKindOf, listedFiles, relocate, templatesOf, type ModelFile, type Template } from './templates.ts'
@@ -52,8 +53,11 @@ import {
   builtIn,
   capabilitiesOf,
   fill,
+  fixedOf,
   frameLacking,
   isGraph,
+  SETTINGS,
+  takesOf,
   usesOf,
   valuesIn,
   whyNotOffered,
@@ -179,6 +183,8 @@ type Kept = Queued & { server: string; managed: boolean; seed: number }
 export type Runner = Library & {
   url(idle: boolean): Promise<string | null>
   file(folder: string, name: string): string | undefined
+  /** Why it went down, once it stopped answering; undefined when it was stopped on request. */
+  ended(): Promise<string | undefined>
   nodes: Pick<Nodes, 'state' | 'add' | 'remove' | 'find' | 'listing'>
 }
 
@@ -246,6 +252,8 @@ export class ComfyBackend implements Backend {
   #base = DEFAULT_URL
   /** Bumped by every refresh, so a slower earlier one does not overwrite a later one. */
   #refreshes = 0
+  /** The newest refresh, which every one it replaced settles with. */
+  #newest: Promise<void> = Promise.resolve()
   /** Runs under way, so the plugin's own ComfyUI is never restarted under one. */
   #runs = 0
   /** The ComfyUI the last run used, which holds the models it loaded until asked to free them. */
@@ -334,6 +342,10 @@ export class ComfyBackend implements Backend {
       ...(offers ? this.#workflows : []).flatMap((w) => {
         // One that cannot be converted never runs, so nothing set up would make it.
         const lacking = w.unsupported ? [] : this.#lacks(w, this.#needs)
+        // A run sets only what `fill` writes, which for one not converted yet may be any of it.
+        const takes = w.graph ? takesOf(w.graph, w.marks) : [...SETTINGS]
+        const fixed = w.graph && fixedOf(w.graph, w.marks)
+        const imageInputs = w.graph && w.marks ? imageInputsOf(w.marks, w.graph) : undefined
         return w.capabilities
           ? [
               {
@@ -344,13 +356,18 @@ export class ComfyBackend implements Backend {
                 ...(lacking.length ? { lacking } : {}),
                 tiers: [],
                 capabilities: w.capabilities,
+                ...(imageInputs ? { imageInputs } : {}),
                 ...(w.marks?.fields.length ? { fields: w.marks.fields.map((f) => f.field) } : {}),
+                takes,
+                ...(fixed && Object.keys(fixed).length ? { fixed } : {}),
+                // What `edit` opens: the editor's own format, or an App ComfyUI lists already.
+                ...(w.editor || w.saved ? { opensInEngine: true as const } : {}),
               },
             ]
           : []
       }),
     ]
-    const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在插件设置中添加工作流文件夹'
+    const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在「插件」中添加「工作流文件夹」'
     return {
       ready: !this.#problem && models.length > 0,
       ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty, noModels: true }),
@@ -382,9 +399,17 @@ export class ComfyBackend implements Backend {
     return managed ? { url: managed, managed: true } : { url: DEFAULT_URL, managed: false }
   }
 
-  /** Asks ComfyUI what it offers and reads the workflow folders again; tells listeners when that changed. */
-  async refresh(): Promise<void> {
-    const refresh = ++this.#refreshes
+  /**
+   * Asks ComfyUI what it offers and reads the workflow folders again; tells listeners when that changed. One that a newer
+   * refresh replaced settles once that one has applied what it read, so whoever waits on it, as a save of the address
+   * does, finds the catalog of the address saved last.
+   */
+  refresh(): Promise<void> {
+    this.#newest = this.#refresh(++this.#refreshes)
+    return this.#newest
+  }
+
+  async #refresh(refresh: number): Promise<void> {
     const saved = this.#host.credentials.get('url')
     let comfy = this.#comfy(saved || DEFAULT_URL)
     let offers: Offers | null = null
@@ -414,7 +439,7 @@ export class ComfyBackend implements Backend {
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
       if (!saved && this.#runner?.state().items.every((i) => i.state === 'available'))
-        problem = '未找到 ComfyUI：在「引擎与平台」中安装，或在插件设置中填写地址'
+        problem = '未找到 ComfyUI：在「引擎与平台」中安装，或填写「ComfyUI 地址」'
     }
     const files = [...(await this.#readWorkflows()), ...(offers ? await this.#savedApps(comfy) : [])]
     const templates = offers ? await this.#templatesOf(comfy) : []
@@ -440,7 +465,7 @@ export class ComfyBackend implements Backend {
       const classes = [...new Set([...loaded.map((f) => f.loader), ...chosen.map((f) => f.type)])]
       loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
     }
-    if (refresh !== this.#refreshes) return
+    if (refresh !== this.#refreshes) return this.#newest
     this.#update(() => {
       this.#base = comfy.base
       this.#offers = offers
@@ -882,10 +907,12 @@ export class ComfyBackend implements Backend {
 
   /**
    * The settings of the workflow the dropped file `file` of type `mime` is or carries, on that workflow as a model of its
-   * own, kept first (see importer.ts); null when it carries none. The catalog lists it before this answers, so a card made
-   * from it is not shown lacking its model meanwhile, without waiting on ComfyUI, which may still be starting. Its values
-   * are read from it as converted, at its marked inputs; one that cannot be converted yet, as ComfyUI is not reached or
-   * lacks its nodes, is read at its core nodes. Nothing it lacks is installed or downloaded from here.
+   * own, kept first (see importer.ts) and named as kept; null when it carries none. The catalog lists it before this
+   * answers, so a card made from it is not shown lacking its model meanwhile, without waiting on ComfyUI, which may still
+   * be starting. Its values are read at its marked inputs from the graph that made the picture it came in, else from it as
+   * converted; one that cannot be converted yet, as ComfyUI is not reached or lacks its nodes, is read at its core nodes.
+   * `refs` name the checkpoint and LoRAs it runs with (`refsIn`), which a picture goes by where no ComfyUI lists its
+   * workflow; a card on the workflow takes none of them. Nothing it lacks is installed or downloaded from here.
    */
   async importWorkflow(file: string, mime: string): Promise<{ settings: ImportedSettings; refs: ModelRef[] } | null> {
     const found = await carried(file, mime)
@@ -901,11 +928,13 @@ export class ComfyBackend implements Backend {
     // The values are this file's, which the one kept may differ from in what a run fills in; converted as the kept one was.
     const made = workflow?.graph && isEditor(found.json) && this.#needs ? toApi(found.json, this.#needs.info) : undefined
     const converted = made && !('problem' in made) ? (made as Graph) : undefined
-    const graph = isGraph(found.json) ? found.json : (converted ?? rough(found.json))
+    // The graph a picture was made with has ComfyUI's own execution ids, which marks name, as a conversion does.
+    const exact = found.ran ?? converted
+    const graph = isGraph(found.json) ? found.json : (exact ?? rough(found.json))
     // Marks name the inputs of the workflow as converted, which a rough reading has not.
-    const { fields, ...values } = valuesIn(graph, converted && workflow?.marks)
+    const { fields, ...values } = valuesIn(graph, exact && workflow?.marks)
     const plugins = fields && Object.keys(fields).length ? { plugins: fields } : {}
-    return { settings: { prompt: '', ...values, model: { backend: this.id, id }, ...plugins }, refs: refsIn(graph) }
+    return { settings: { prompt: '', ...values, model: { backend: this.id, id, name: kept.name }, ...plugins }, refs: refsIn(graph) }
   }
 
   /**
@@ -957,7 +986,7 @@ export class ComfyBackend implements Backend {
     if (workflow) return workflow
     if (model.startsWith(SAVED)) throw new Error('找不到这个工作流：ComfyUI 里已没有保存它')
     if (DROPPED.test(model)) throw new Error('找不到这个工作流：拖入的工作流已被移除')
-    if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
+    if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在「插件」的「工作流文件夹」中')
     if (model.startsWith(TEMPLATE)) throw new Error('找不到这个模板：ComfyUI 已不提供它')
     return undefined
   }
@@ -1108,13 +1137,19 @@ export class ComfyBackend implements Backend {
     this.#runs++
     try {
       return await this.#make(r, job, kept)
+    } catch (error) {
+      const gone = ['comfy_stopped', 'comfy_unreachable'].includes((error as Partial<Failure>).code ?? '')
+      const ended = gone && !job.credentials['url'] ? await this.#runner?.ended() : undefined
+      throw ended === undefined ? error : stopFailure(error as Error, ended)
     } finally {
       this.#runs--
     }
   }
 
   async #make(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
-    const address = await this.#address(job.credentials['url'], this.#runs === 1)
+    const address = await this.#address(job.credentials['url'], this.#runs === 1).catch((error: unknown) => {
+      throw startFailure(error)
+    })
     const follow = { signal: job.signal, progress: job.progress, ...(r.preview ? { preview: r.preview } : {}) }
     const seed = kept?.seed ?? r.seed ?? randomInt(2 ** 32)
     let comfy = this.#comfy(kept?.server ?? address.url)
@@ -1139,12 +1174,13 @@ export class ComfyBackend implements Backend {
       images = kept && !gone ? await comfy.resume(kept, follow) : null
       if (!images) {
         comfy = this.#comfy(address.url)
+        const upload = (file: string) => comfy.upload(file, job.signal)
         const graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame, references }) => ({
-          ...(init ? { image: await comfy.upload(init.path) } : {}),
-          ...(mask ? { mask: await comfy.upload(mask) } : {}),
-          ...(firstFrame ? { first: await comfy.upload(firstFrame) } : {}),
-          ...(lastFrame ? { last: await comfy.upload(lastFrame) } : {}),
-          ...(references?.length ? { references: await Promise.all(references.map((file) => comfy.upload(file))) } : {}),
+          ...(init ? { image: await upload(init.path) } : {}),
+          ...(mask ? { mask: await upload(mask) } : {}),
+          ...(firstFrame ? { first: await upload(firstFrame) } : {}),
+          ...(lastFrame ? { last: await upload(lastFrame) } : {}),
+          ...(references?.length ? { references: await Promise.all(references.map(upload)) } : {}),
         }))
         images = await comfy.run(graph, follow, (queued) =>
           job.submitted({ ...queued, server: address.url, managed: address.managed, seed }),
@@ -1168,7 +1204,7 @@ export class ComfyBackend implements Backend {
         continue
       }
       const file = join(r.dir, `${i + 1}-${basename(image.filename)}`)
-      await comfy.download(image, file)
+      await comfy.download(image, file, job)
       if (mime) {
         const poster = await this.#poster(file, job.signal)
         outputs.push({ kind: 'video', file, mime, width: r.width, height: r.height, duration: r.duration!, fps: r.fps!, ...poster })
@@ -1227,7 +1263,7 @@ export function activate(context: PluginContext): void {
   )
   context.backends.register(backend)
   context.importers.register('comfyui-workflow', { read: (file, mime) => backend.importWorkflow(file, mime) })
-  context.credentials.onChange(() => void backend.refresh())
+  context.credentials.onChange(() => backend.refresh())
   context.settings.onChange(() => void backend.refresh())
   // A template's model file that landed in the library is no longer lacking.
   context.models.onChange(() => void backend.refresh())

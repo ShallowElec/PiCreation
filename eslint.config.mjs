@@ -172,6 +172,11 @@ export default tseslint.config(
           selector: "JSXOpeningElement[name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
           message: 'Use data-tip, or Unavailable for a control that cannot be used, instead of a native title tooltip.',
         },
+        // React runs an updater as late as the next render, when the event is over and its currentTarget null.
+        {
+          selector: "CallExpression[callee.name=/^set[A-Z]/] > :function MemberExpression[property.name='currentTarget']",
+          message: 'Read it from currentTarget before the setter: it is null by the time the updater runs.',
+        },
       ],
     },
   },

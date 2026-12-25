@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authorize, install, probe, removeBundles, start, status, stop } from './bootstrap'
+import { authorize, install, probe, removeBundles, serveStart, start, status, stop } from './bootstrap'
 import { run } from './command'
 import { alive, fakeMachine, type FAKES } from './testMachine'
 
@@ -178,7 +178,14 @@ describe('install', () => {
   it('refuses Node whose sha256 is not the one asked for, and leaves nothing behind', async () => {
     const { remote, dataDir, options } = await setUp()
 
-    await expect(install(remote, { ...options, nodeSha256: '0'.repeat(64) })).rejects.toThrow(/gave no archive with sha256 0{64}/)
+    await expect(install(remote, { ...options, nodeSha256: '0'.repeat(64) })).rejects.toMatchObject({
+      message: '无法在这台机器上安装 Node',
+      cause: {
+        errors: expect.arrayContaining([
+          expect.objectContaining({ message: expect.stringMatching(/gave no archive with sha256 0{64}/) as unknown }),
+        ]) as unknown,
+      },
+    })
     expect(await readdir(join(dataDir, 'node'))).toEqual([])
   })
 
@@ -304,4 +311,48 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
 
     await expect(start(remote, data, failing)).rejects.toThrow(/no GPU driver/)
   })
+
+  /** A command that writes its pid in `<root>/pid`, then runs on whatever TERM says; a worker once `ready` wrote its file. */
+  const deaf = (flag: string, ready = ':') => [
+    'sh',
+    '-c',
+    `echo $$ > "$3"; trap '' TERM; ${ready}; while :; do sleep 300; done`,
+    'deaf',
+    flag,
+    data,
+    join(root, 'pid'),
+  ]
+  const neverReady = () => expect(start(remote, data, deaf('--data'))).rejects.toThrow('not ready after 120 s')
+  const neverServes = () => expect(serveStart(remote, data, deaf('--root'), { workerData: '' })).rejects.toThrow('not ready after 180 s')
+  const neverStops = async () => {
+    await start(remote, data, deaf('--data', WRITE_WORKER_FILE))
+    await writeFile(join(root, 'naps'), '')
+    await stop(remote, data)
+  }
+  it.each([
+    ['120 s for a worker to be ready', 'whole seconds only', neverReady, 120, '1'],
+    ['180 s for a server to be ready and 30 s for it to stop', 'whole seconds only', neverServes, 210, '1'],
+    ['30 s for a worker to stop', 'whole seconds only', neverStops, 30, '1'],
+    ['30 s for a worker to stop', 'fractions', neverStops, 150, '0.2'],
+  ])(
+    'waits %s where sleep takes %s',
+    async (_, takes, wait, times, nap) => {
+      const sleep = join(root, 'bin', 'sleep')
+      const real = await readlink(sleep)
+      await rm(sleep)
+      // Writes down each pause of the scripts and makes none; the 300 s are the deaf process's own.
+      const refuse = takes === 'fractions' ? '' : '*.*) exit 1 ;;'
+      const naps = join(root, 'naps')
+      await writeFile(sleep, `#!/bin/sh\ncase $1 in 300) exec ${real} 300 ;; ${refuse} esac\necho "$1" >> "${naps}"\n`, { mode: 0o755 })
+      try {
+        await wait()
+
+        expect((await readFile(naps, 'utf8')).trim().split('\n')).toEqual(Array<string>(times).fill(nap))
+      } finally {
+        await run('kill', ['-KILL', '--', `-${(await readFile(join(root, 'pid'), 'utf8')).trim()}`])
+      }
+      // Up to 210 looks at the machine, each some eight processes: seconds on a busy computer.
+    },
+    30_000,
+  )
 })

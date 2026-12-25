@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises'
 import type { ModelEntry, SiteLookup } from '@picreation/plugin-api'
 import { writeAtomic } from '../project'
 import { autoV2, type LibraryEntry, type ModelsState, type ModelUpdate } from '../shared/models'
+import { because, messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { lookupStep, type Found } from './kit'
 import type { SiteReader } from './reader'
@@ -139,7 +140,7 @@ export class SiteUpdates {
     const { sites, library, log, changed } = this.#options
     const entries = await sites.sites()
     const next: Record<string, ModelUpdate> = {}
-    const failed: { site: string; reason: string }[] = []
+    const failed: { site: string; error: unknown }[] = []
     for (const model of library.list()) {
       const { siteId, ref } = model.source
       const entry = entries.find((s) => s.rule.id === siteId)
@@ -150,9 +151,8 @@ export class SiteUpdates {
       try {
         found = await this.#find(entry, lookup, { ref })
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        log(`could not ask ${entry.rule.name} for a newer version of ${model.card.name}: ${reason}`)
-        failed.push({ site: entry.rule.name, reason })
+        log(`could not ask ${entry.rule.name} for a newer version of ${model.card.name}: ${messageOf(error)}`)
+        failed.push({ site: entry.rule.name, error })
         const before = this.#updates[model.id]
         if (before) next[model.id] = before
         continue
@@ -169,7 +169,7 @@ export class SiteUpdates {
     const [first] = failed
     if (!first) return
     const names = [...new Set(failed.map((f) => f.site))].join('、')
-    throw new KernelError('unavailable', `无法向 ${names} 检查 ${failed.length} 个模型的新版本：${first.reason}`)
+    throw because(`无法向 ${names} 检查 ${failed.length} 个模型的新版本`, first.error, 'unavailable')
   }
 
   async #find(entry: SiteEntry, lookup: SiteLookup, given: Record<string, unknown>): Promise<Found | null> {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DownloadInfo, ModelKind } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpError } from './download'
 import { Downloads, requestSchema, within, type QueueEvents } from './downloads'
 import { compile, type MirrorSettings } from './net/mirrors'
 import { Net, type Progress, type Served } from './net/service'
@@ -108,7 +109,12 @@ const mirrorRules = () =>
  * empty, and a way to wait until its list says something; `served` collects who served each finished download,
  * `deleted` each done file a cancel deleted. `hashed` stands for the model library's hashes.
  */
-async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, kept?: string, hashed?: QueueEvents['hashed']) {
+async function open(
+  settings: MirrorSettings = { mirrors: 'off', picks: {} },
+  kept?: string,
+  hashed?: QueueEvents['hashed'],
+  now?: () => number,
+) {
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
   const served: (Served | undefined)[] = []
   const deleted: string[] = []
@@ -133,12 +139,12 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, ke
       deleted: (file) => deleted.push(file),
       kept: (folder) => folder === kept,
       ...(hashed ? { hashed } : {}),
-      error: (message) => {
-        throw new Error(message)
+      error: (what, error) => {
+        throw new Error(what, { cause: error })
       },
     },
     net,
-    { chunk: CHUNK },
+    { chunk: CHUNK, ...(now ? { now } : {}) },
   )
   queues.push(queue)
   await queue.load()
@@ -187,6 +193,111 @@ describe('Downloads', () => {
     queue.resume(id)
     await queue.finished(id)
     expect(await readFile(join(dir, 'vae.safetensors'))).toEqual(content)
+  })
+
+  it('keeps a running download’s partial file when its cancellation is undone before it settles', async () => {
+    hold = true
+    const { queue, until } = await open()
+    const id = queue.add('test', request('undo.safetensors'))
+    await until((list) => list[0]!.bytes >= CHUNK)
+    await queue.cancelSoon(id)
+    await until((list) => list[0]!.state === 'paused')
+    await expect(stat(join(dir, 'undo.safetensors.part'))).resolves.toBeDefined()
+    queue.undoCancelSoon(id)
+    release()
+    await queue.finished(id)
+    expect(await readFile(join(dir, 'undo.safetensors'))).toEqual(content)
+  })
+
+  it.each([
+    ['before its cancellation becomes final', false],
+    ['after its cancellation becomes final', true],
+  ])('waits for a grace-cancelled transfer to settle before a later shared request resumes it %s', async (_, final) => {
+    let starts = 0
+    let settleFirst!: () => void
+    const download = (_: unknown, signal: AbortSignal) =>
+      new Promise<Served>((_, reject) => {
+        starts += 1
+        if (starts === 1) signal.addEventListener('abort', () => (settleFirst = () => reject(new Error('stopped'))))
+        else signal.addEventListener('abort', () => reject(new Error('stopped')))
+      })
+    const queue = new Downloads(
+      join(dir, 'downloads.json'),
+      {
+        changed() {},
+        finished: async () => {},
+        error: (what, error) => {
+          throw new Error(what, { cause: error })
+        },
+      },
+      { download },
+    )
+    queues.push(queue)
+    await queue.load()
+    const first = queue.add('one', { ...request('late.safetensors'), group: { id: 'first', name: 'First' } })
+    await vi.waitFor(() => expect(starts).toBe(1))
+    await queue.cancelSoon(first)
+    expect(queue.add('two', { ...request('late.safetensors'), group: { id: 'second', name: 'Second' } })).toBe(first)
+    expect(starts).toBe(1)
+    if (final) await queue.cancel(first)
+    settleFirst()
+    await vi.waitFor(() => expect(starts).toBe(2))
+  })
+
+  it('cancels a queued download when its cancellation grace expires', async () => {
+    vi.useFakeTimers()
+    try {
+      const { queue } = await open()
+      queue.limit(0)
+      const id = queue.add('test', request('expires.safetensors'))
+      await writeFile(join(dir, 'expires.safetensors.part'), 'partial')
+      await queue.cancelSoon(id)
+      expect(queue.list()[0]!.state).toBe('paused')
+      await vi.advanceTimersByTimeAsync(8_000)
+      await expect(queue.finished(id)).rejects.toThrow()
+      expect(queue.list()[0]!.state).toBe('cancelled')
+      await expect(stat(join(dir, 'expires.safetensors.part'))).rejects.toThrow()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels an expired grace after restarting without resuming its partial download', async () => {
+    let now = 1_000_000
+    hold = true
+    const first = await open(undefined, undefined, undefined, () => now)
+    const id = first.queue.add('test', request('restart.safetensors'))
+    await first.until((list) => list[0]!.bytes >= CHUNK)
+    await first.queue.cancelSoon(id)
+    await first.queue.close()
+    now += 8_000
+    const second = await open(undefined, undefined, undefined, () => now)
+    await expect(second.queue.finished(id)).rejects.toThrow()
+    expect(second.queue.list()[0]!.state).toBe('cancelled')
+    await expect(stat(join(dir, 'restart.safetensors.part'))).rejects.toThrow()
+    expect(seen.filter((request) => request.range === '8-15')).toHaveLength(1)
+  })
+
+  it('lets a shared file continue for the other download when the first grace expires', async () => {
+    const first = { id: 'first', name: 'First' }
+    const second = { id: 'second', name: 'Second' }
+    let queue!: Downloads
+    let id!: string
+    vi.useFakeTimers()
+    try {
+      ;({ queue } = await open())
+      queue.limit(0)
+      id = queue.add('one', { ...request('shared.safetensors'), group: first })
+      expect(queue.add('two', { ...request('shared.safetensors'), group: second })).toBe(id)
+      await queue.cancelSoon(id)
+      await vi.advanceTimersByTimeAsync(8_000)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(queue.groups(dir)).toMatchObject([{ name: 'Second', state: 'queued' }])
+    } finally {
+      vi.useRealTimers()
+    }
+    queue.limit(1)
+    await queue.finished(id)
   })
 
   it('keeps the bytes of the chunks under way when paused, so the resumed download fetches none of them again', async () => {
@@ -598,6 +709,7 @@ describe('Downloads as pages see them', () => {
     const other = queue.add('test', { ...request('base'), group: second })
     await queue.cancel(own)
     release()
+    await until((list) => list.some((d) => d.id === own && d.state === 'cancelled'))
     await Promise.all([queue.finished(shared), queue.finished(other)])
     expect(await readFile(join(dir, 'encoder'))).toEqual(content)
     expect(queue.groups(dir).map((g) => [g.name, g.state, g.parts.map((p) => p.name)])).toEqual([
@@ -649,15 +761,17 @@ describe('Downloads as pages see them', () => {
     ])
   })
 
-  it('tries a download whose bytes failed their checksum again from another source', async () => {
+  it.each<[string, (queue: Downloads, id: string) => string]>([
+    ['resumed', (queue, id) => (queue.resume(id), id)],
+    ['asked for anew', (queue) => queue.add('test', request('model.safetensors', { sha256 }))],
+  ])('tries a download whose bytes failed their checksum again from another source when it is %s', async (_, again) => {
     corrupt = true
     const { queue } = await open(viaMirror)
     const id = queue.add('test', request('model.safetensors', { sha256 }))
     await expect(queue.finished(id)).rejects.toThrow('校验失败')
     expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: '镜像', problem: expect.stringContaining('校验失败') })
     seen = []
-    queue.resume(id)
-    await queue.finished(id)
+    await queue.finished(again(queue, id))
     expect(await readFile(join(dir, 'model.safetensors'))).toEqual(content)
     expect(seen.every((s) => !s.url.startsWith('/mirror/'))).toBe(true)
   })
@@ -672,7 +786,7 @@ describe('Downloads as pages see them', () => {
       if (!failed) {
         failed = true
         progress({ bytes: CHUNK, total: content.length, source: { id: 'site', name: 'Site' } })
-        return Promise.reject(new Error('HTTP 404'))
+        return Promise.reject(new HttpError(404, { url: base }))
       }
       // Until stopped, which the queue may do before it gets here.
       return new Promise<never>((_, reject) => {
@@ -697,25 +811,48 @@ describe('Downloads as pages see them', () => {
 
   const errno = (message: string, code: string) => Object.assign(new Error(message), { code })
 
-  it.each<[string, Error, string]>([
-    ['an HTTP status a source answered', new Error('HTTP 404'), '下载源上没有这个文件：换源重试'],
-    ['a full disk', errno('ENOSPC: no space left on device, write', 'ENOSPC'), '磁盘空间不足，腾出空间后重试'],
+  it.each<[string, Error, string, string?]>([
+    [
+      'an HTTP status a source answered',
+      new HttpError(404, { url: 'https://a.test/f' }),
+      '下载源上没有这个文件：换源重试',
+      'HTTP 404 from a.test',
+    ],
+    [
+      'a refusal, which a login may mend',
+      new HttpError(403, { url: 'https://a.test/f' }),
+      '下载源拒绝访问：先在网站上登录或填写访问令牌',
+      'HTTP 403 from a.test',
+    ],
+    [
+      'a full disk',
+      errno("ENOSPC: no space left on device, open '/home/ann/models/f'", 'ENOSPC'),
+      '磁盘空间不足，腾出空间后重试',
+      "ENOSPC: no space left on device, open 'f'",
+    ],
     [
       'a connection that broke off',
       new TypeError('fetch failed', { cause: errno('read ECONNRESET', 'ECONNRESET') }),
       '无法连接下载源：检查网络或代理后重试',
+      'fetch failed: read ECONNRESET',
     ],
     ['the downloader’s own sentence', new Error('下载地址跳转次数太多'), '下载地址跳转次数太多'],
-    ['anything else, after what it is', new Error('boom'), '下载失败（boom）'],
-  ])('says why a download failed in a sentence: %s', async (_, error, problem) => {
-    const download = () => Promise.reject(error)
-    const events = { changed() {}, finished: async () => {}, error() {} }
-    const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
-    queues.push(queue)
-    await queue.load()
-    await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow(problem)
-    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
-  })
+    ['anything else', new Error('boom'), '下载失败，请重试', 'boom'],
+  ])(
+    'says why a download failed in a sentence, with what it came in, and tells the log the error itself: %s',
+    async (_, error, problem, detail) => {
+      const download = () => Promise.reject(error)
+      const failed = vi.fn()
+      const events = { changed() {}, finished: async () => {}, error() {}, failed }
+      const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
+      queues.push(queue)
+      await queue.load()
+      await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow(problem)
+      expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
+      expect(queue.list()[0]?.detail).toBe(detail)
+      expect(failed).toHaveBeenCalledWith(expect.any(String), error)
+    },
+  )
 
   it('fails a download whose folder cannot take it now, saying why, before fetching anything', async () => {
     const download = vi.fn()

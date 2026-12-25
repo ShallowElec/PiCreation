@@ -3,13 +3,15 @@
  * device asking to join, and the server's disk (`@picreation/kernel/shared/gateway`). They are at the server's root,
  * which the page at `/p/<project>/` reaches as `../../gateway/…`. Only a page on a server (`session().server`) uses it.
  */
-import { GATEWAY_CALLS, type GatewayChannel, type GatewayEvents, type JoinInfo } from '@picreation/kernel/shared/gateway'
+import { GATEWAY_CALLS, JOINED_COOKIE, type GatewayChannel, type GatewayEvents, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { answer, client } from './bridge'
 import { stayed } from './modal'
-import { placeAt } from './places/places'
+import { jump, placeAt } from './places/places'
+import { loadPage } from './reload'
 import type { Store } from './store'
 import { keep, toast } from './toast'
+import { saveToOpen } from './unsaved'
 
 export const gateway = Object.fromEntries(
   Object.keys(GATEWAY_CALLS).map((name) => [
@@ -60,9 +62,16 @@ export function onGatewayOpen(listener: () => void): () => void {
 /**
  * Keeps in `store` what the gateway tells this page: the server's disk, and the devices asking to join the person's
  * account, each until it is answered on any page of theirs or stops waiting. An agent token made on another device of
- * theirs is said at once, with the way to it, as one they did not make is someone else holding their account.
+ * theirs is said at once, with the way to it, as one they did not make is someone else holding their account. A device
+ * that just signed in is told once that it joined, as the gateway marks its first page (`JOINED_COOKIE`). A project
+ * shared with them is said at once too, with the way to it.
  */
 export function followGateway(store: Store): void {
+  const { server } = store.state
+  if (server && document.cookie.split(/;\s*/).includes(`${JOINED_COOKIE}=1`)) {
+    document.cookie = `${JOINED_COOKIE}=; Path=/; Max-Age=0`
+    toast(`已加入「${server.name}」`)
+  }
   const without = (id: string) => store.set({ joins: store.state.joins.filter((j) => j.id !== id) })
   const asked = (join: JoinInfo) => {
     store.set({ joins: [...store.state.joins.filter((j) => j.id !== join.id), join] })
@@ -79,10 +88,17 @@ export function followGateway(store: Store): void {
         label: '查看',
         // A page that shows something once, such as a token just made, is not left by it.
         run: () => {
-          if (!stayed()) store.set({ place: placeAt('external-agents') })
+          if (!stayed()) jump(store, placeAt('external-agents'))
         },
       }),
     ),
+  )
+  // A project shared with the person turns up on their project page without a word otherwise; 打开 goes to its page.
+  onGateway('projectShared', ({ id, name, owner }) =>
+    toast(`${owner} 共享了项目「${name}」`, 10_000, {
+      label: '打开',
+      run: () => void saveToOpen().then((goes) => goes && loadPage(`../${id}/`)),
+    }),
   )
   // Each time the stream (re)opens, take again what it may have told while it was down. A join answered meanwhile
   // stays until it lapses: the gateway has no call that lists the joins still waiting. The lapse timers above do not

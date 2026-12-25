@@ -2,6 +2,20 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { SHELL_VERSION, shellChannels, type Shell, type UpdateState } from '../shared/shell'
 
+/** Saves what the page holds, once the page said how. */
+let save = (): Promise<string[]> => Promise.resolve([])
+ipcRenderer.on(
+  shellChannels.save,
+  ({ ports: [answer] }) =>
+    void save().then(
+      (left) => answer?.postMessage(left),
+      (error: unknown) => {
+        console.error('[leave] could not save:', error)
+        answer?.postMessage({ failed: String(error) })
+      },
+    ),
+)
+
 const shell: Shell = {
   version: SHELL_VERSION,
   kernel: 'local',
@@ -9,6 +23,7 @@ const shell: Shell = {
   pickPath: (kind, title, extensions) => ipcRenderer.invoke(shellChannels.pickPath, kind, title, extensions),
   pickPaths: (kind, title) => ipcRenderer.invoke(shellChannels.pickPaths, kind, title),
   reveal: (path) => ipcRenderer.invoke(shellChannels.reveal, path),
+  saveSkill: (skill) => ipcRenderer.invoke(shellChannels.saveSkill, skill),
   copyImage: (png, text, html) => ipcRenderer.invoke(shellChannels.copyImage, png, text, html),
   dragOut: (project, asset, name) => ipcRenderer.invoke(shellChannels.dragOut, project, asset, name),
   updates: () => ipcRenderer.invoke(shellChannels.updates),
@@ -27,6 +42,11 @@ const shell: Shell = {
   clearSiteSession: (site) => ipcRenderer.invoke(shellChannels.clearSiteSession, site),
   localPort: () => ipcRenderer.invoke(shellChannels.localPort),
   setLocalPort: (port) => ipcRenderer.invoke(shellChannels.setLocalPort, port),
+  deviceBackground: (account) => ipcRenderer.invoke(shellChannels.deviceBackground, account),
+  saveDeviceBackground: (account, background) => ipcRenderer.invoke(shellChannels.saveDeviceBackground, account, background),
+  onLeave: (given) => {
+    save = given
+  },
   security: {
     remote: () => ipcRenderer.invoke(shellChannels.remote),
     setRemote: (change) => ipcRenderer.invoke(shellChannels.setRemote, change),
@@ -34,6 +54,7 @@ const shell: Shell = {
     setLanShare: (enabled) => ipcRenderer.invoke(shellChannels.setLanShare, enabled),
     pair: (request) => ipcRenderer.invoke(shellChannels.pair, request),
     createToken: (request) => ipcRenderer.invoke(shellChannels.createToken, request),
+    installAgent: (request) => ipcRenderer.invoke(shellChannels.installAgent, request),
   },
   servers: {
     list: () => ipcRenderer.invoke(shellChannels.servers),

@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { resolve, join } from 'node:path'
 import type { AssetFile } from '../assetUsage'
 import { accountOf, namedAccount, refusal } from '../auth'
 import { embeddedRecipe, textRecipe } from '../embedded'
@@ -7,16 +7,20 @@ import { fetchPicture } from '../fetchPicture'
 import { jailed } from '../jail'
 import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
-import { Project, sourceId } from '../project'
+import { Project, PROJECT_FILE, parseProjectFile, sourceId } from '../project'
+import type { RawProject } from '../formats'
+import { readFilm } from '../shared/film'
+import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
-import { defaultRecipe, type Recipe } from '../shared/image'
+import { defaultRecipe, readImage, type Recipe } from '../shared/image'
+import { isFull, messageOf } from '../shared/reason'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { mediaOf } from '../shared/shots'
+import { asBroughtIn } from '../upright'
 
 /** The file type of a stored picture, by its extension. */
 const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const total = (files: AssetFile[]) => ({ count: files.length, bytes: files.reduce((sum, f) => sum + f.bytes, 0) })
 
@@ -63,7 +67,7 @@ export function assetsRoutes({
   }
 
   return {
-    importUrl: async (url) => current().project.putAsset(await fetchPicture(url)),
+    importUrl: async (url) => current().project.putAsset(await asBroughtIn(await fetchPicture(url))),
     async pictureInfo(asset, ctx) {
       const path = current().project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -101,6 +105,25 @@ export function assetsRoutes({
       }
       return { ...found, recipe: applyRefs(found.recipe, backends.info(accountOf(ctx.principal)), library.list()) }
     },
+    async projectMedia(key, ctx) {
+      const source = (await projects.list(accountOf(ctx.principal))).find((p) => p.key === key && !p.owner && !p.missing && !p.problem)
+      if (!source) throw new KernelError('not-found', '找不到项目')
+      const path = await jailed(ctx.principal, join(source.dir, PROJECT_FILE), true)
+      const doc = source.open ? current().bus.document : parseProjectFile(JSON.parse(await readFile(path, 'utf8')) as RawProject).document
+      const items = new Map<string, FilmSource>()
+      const add = ({ nodeId: _, ...value }: FilmSource) => {
+        if (!items.has(value.asset)) items.set(value.asset, value)
+      }
+      const { film } = readFilm(doc.nodes)
+      for (const m of film.materials) add(m.source)
+      for (const e of film.episodes) for (const f of e.exports) add(f.video)
+      for (const node of Object.values(doc.nodes)) {
+        const p = readImage(node)
+        if (!p) continue
+        for (const r of p.results) add(mediaOf(p.name, r))
+      }
+      return [...items.values()]
+    },
     async adoptAssets(assets, ctx) {
       const s = current()
       const here = await Project.assetsIn(s.project.dir)
@@ -115,6 +138,8 @@ export function assetsRoutes({
           const put = id.endsWith('.json') ? s.project.putSource(await readFile(at, 'utf8')) : s.project.putFile(at)
           return (await put) === id
         } catch (error) {
+          // No copy fits on a full disk, and the file is there all the same.
+          if (isFull(error)) throw error
           // Another project may hold a good copy; the id is missing only when none does.
           warn(`could not take ${file} for a pasted picture: ${messageOf(error)}`)
           return false
@@ -156,6 +181,27 @@ export function assetsRoutes({
 export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Promise<string> {
   return async (bytes) => {
     if (!(bytes instanceof Uint8Array)) throw new KernelError('invalid', 'expected the picture as bytes')
-    return current().project.putAsset(bytes)
+    return current().project.putAsset(await asBroughtIn(bytes))
+  }
+}
+
+/** Large uploads belong to the session that accepted their first byte, even if another project opens. */
+export function importMedia({ current, temp }: KernelParts) {
+  return async (body: AsyncIterable<Uint8Array>): Promise<string> => {
+    const session = current()
+    const dir = await mkdtemp(join(temp, 'picreation-media-'))
+    try {
+      const file = join(dir, 'upload')
+      await writeFile(file, body, { mode: 0o600 })
+      if (session !== current()) throw new KernelError('conflict', '项目已切换')
+      const asset = await session.project.putFile(file).catch((error: unknown) => {
+        if (error instanceof Error && error.message === '引擎返回的文件格式无法打开') throw new KernelError('invalid', '不支持的媒体格式')
+        throw error
+      })
+      if (session !== current()) throw new KernelError('conflict', '项目已切换')
+      return asset
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 }

@@ -1,5 +1,6 @@
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { AddPanel, ContextMenu, PANEL, panelSpot } from './AddPanel'
@@ -15,7 +16,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const FIELD = '搜索节点、模型、步骤、命令'
+const FIELD = '搜索卡片、模型、步骤、命令'
 
 /** A page that may edit an empty project with one plugin's edit step and nothing that runs, `recentAdds` added last. */
 function page(recentAdds: string[] = []) {
@@ -28,11 +29,70 @@ function page(recentAdds: string[] = []) {
     backend: { models: [], backends: [], runsOn: {} },
     contributions: { entries },
     downloads: { downloads: [] },
+    envs: [],
+    settings: { model: '', tier: '', width: 512, height: 512, count: 1 },
+    models: { models: [] },
+    gpu: { devices: [] },
     preferences: { keys: {}, recentAdds },
     principal: { scopes: ['view', 'edit', 'run'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
+
+it('a first frame is offered at a compatible second location and opens no draft until the user chooses it', async () => {
+  const store = page()
+  const model = { id: 'v', name: 'Motion', tiers: [''] }
+  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  store.set({
+    backend: {
+      models: [
+        { ...model, backend: 'local', capabilities: ['text-to-video'] },
+        { ...model, backend: 'web', capabilities: ['image-to-video'] },
+      ],
+      backends: [
+        { id: 'local', name: '本机引擎', ready: true, offers },
+        { id: 'web', name: '视频平台', ready: true, billed: true, offers },
+      ],
+      runsOn: {},
+    } as unknown as Session['backend'],
+  })
+  const pick = vi.fn()
+  const runOn = vi.spyOn(api, 'runOn').mockImplementation(async (id, where) => {
+    store.set({ backend: { ...store.state.backend, runsOn: { [id]: where } } })
+  })
+  try {
+    const shown = mount(
+      <AddPanel
+        store={store}
+        from={{ from: 'output', node: 'p', category: 'video' }}
+        at={{ x: 600, y: 300 }}
+        room={{ x: 0, y: 0, w: 1440, h: 900 }}
+        solo={null}
+        canEdit={() => true}
+        close={() => undefined}
+        pick={pick}
+      />,
+    )
+    expect(shown.text()).toContain('视频平台')
+    expect(shown.text()).toContain('价格未知')
+    await shown.click('Motion · 首帧')
+    expect(shown.said()).toContain('视频平台')
+    expect(shown.said()).not.toContain('本机引擎')
+    expect(shown.text()).toContain('价格未知')
+    expect(shown.text()).not.toContain('免费')
+    await shown.click('返回')
+    expect(runOn).not.toHaveBeenCalled()
+    expect(pick).not.toHaveBeenCalled()
+    await shown.click('Motion · 首帧')
+    await shown.click('视频平台')
+    expect(runOn.mock.calls).toEqual([['v', 'web']])
+    expect(pick).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video', role: 'first' } }),
+    )
+  } finally {
+    runOn.mockRestore()
+  }
+})
 
 function panel(recentAdds?: string[]) {
   const picked: string[] = []
@@ -77,8 +137,8 @@ it('the Enter that adds a row types nothing into the description of the picture 
 })
 
 it('最近 lists what the preferences kept as added last, as after a restart', () => {
-  // 新建画框 heads the list under 最近, before the 节点 it is otherwise among.
-  expect(panel(['node:frame']).text()).toContain('最近新建画框节点')
+  // 新建画框 heads the list under 最近, before the 卡片 it is otherwise among.
+  expect(panel(['node:frame']).text()).toContain('最近新建画框卡片')
 })
 
 it('Tab completes the query to the row the arrows are on', async () => {
@@ -205,6 +265,91 @@ it('a wire let go near the room’s right edge opens the preview off the wire en
   const px = (name: string, side: string) => parseFloat(String(shown.styleOf(name)?.[side]))
   const preview = { x: px('add-panel', 'left') + px('add-about', 'left'), y: px('add-panel', 'top'), w: 260, h: 460 }
   expect({ shown: !Number.isNaN(preview.x), onEnd: intersects(preview, { ...at, w: 1, h: 1 }) }).toEqual({ shown: true, onEnd: false })
+})
+
+type Box = readonly [x: number, y: number, w: number, h: number]
+const rectOf = ([x, y, w, h]: Box) => ({ x, y, w, h })
+const ROOM: Box = [64, 56, 1180, 836]
+
+/**
+ * The add panel 图生视频 asks with, from box `by`, for the card drawn at `source`, as a browser lays it out, `tall` px tall
+ * until it is told to be another height.
+ */
+function asked(source: Box, by: Box, room = ROOM, tall = 300) {
+  const shown = mount(null)
+  let height = tall
+  // The fake DOM's elements have no size.
+  const element = Object.getPrototypeOf(document.body) as object
+  Object.defineProperty(element, 'offsetHeight', { configurable: true, get: () => height })
+  onTestFinished(() => void Reflect.deleteProperty(element, 'offsetHeight'))
+  shown.show(
+    <AddPanel
+      store={page()}
+      from={{ from: 'output', node: 'p', category: 'video' }}
+      at={{ x: source[0] + source[2], y: source[1] }}
+      by={rectOf(by)}
+      room={rectOf(room)}
+      source={rectOf(source)}
+      solo={null}
+      canEdit={() => true}
+      close={() => undefined}
+      pick={() => undefined}
+    />,
+  )
+  const at = () => ['left', 'top'].map((side) => parseFloat(String(shown.styleOf('add-panel')?.[side])))
+  return { ...shown, at, grow: (to: number) => (height = to) }
+}
+
+// Each card as drawn with its controls, and the button of its toolbar, or the point right-clicked, that asked.
+it.each<[string, [number, number], ...Parameters<typeof asked>]>([
+  ['under its button, of a toolbar below the card', [560, 452], [400, 70, 372, 330], [560, 416, 96, 28]],
+  ['over its button, of a toolbar above the card', [560, 168], [400, 520, 372, 330], [560, 476, 96, 28]],
+  ['beside the card, with too little room over its button', [780, 360], [400, 368, 372, 330], [560, 324, 96, 28]],
+  ['beside the card, on the side nearer the right-click', [132, 458], [480, 300, 372, 330], [520, 450, 0, 0]],
+  ['beside its button, of a toolbar wider than the card', [468, 424], [836, 471, 186, 194], [816, 427, 87, 28], [64, 56, 1032, 836], 460],
+  ['under its button, on a card with no room beside it', [600, 100], [100, 60, 1100, 820], [600, 64, 96, 28]],
+  ['over its button by the window’s foot, on a card with no room beside it', [600, 408], [100, -300, 1100, 1000], [600, 716, 96, 28]],
+  ['at a phone’s right edge, whose room is narrower than it', [42, 448], [80, 200, 240, 200], [100, 412, 96, 28], [64, 56, 326, 700]],
+])('the add panel 图生视频 asks with opens %s', (_, at, ...from) => {
+  expect(asked(...from).at()).toEqual(at)
+})
+
+it('the add panel stands still as a search shortens its list', async () => {
+  const shown = asked([400, 520, 372, 330], [560, 476, 96, 28])
+  const before = shown.at()
+  shown.grow(120)
+  await shown.type('搜索模型', '没有这个')
+  expect(shown.at()).toEqual(before)
+})
+
+it('Escape that closes the add panel gives the focus back to the button that asked for it', async () => {
+  const heard = vi.fn()
+  let button: HTMLButtonElement | null = null
+  const screen = (panel: boolean) => (
+    <>
+      <button ref={(el) => void (button = el)} onKeyDown={(e) => heard(e.key)} />
+      {panel && (
+        <AddPanel
+          store={page()}
+          from={{ from: 'output', node: 'p', category: 'video' }}
+          at={{ x: 600, y: 300 }}
+          room={{ x: 0, y: 0, w: 1440, h: 900 }}
+          solo={null}
+          canEdit={() => true}
+          close={() => undefined}
+          pick={() => undefined}
+        />
+      )}
+    </>
+  )
+  const shown = mount(screen(false))
+  // The fake DOM does not tell what has the focus.
+  Object.assign(document, { activeElement: button })
+  shown.show(screen(true))
+  await shown.key('Escape')
+  shown.show(screen(false))
+  await shown.key('Enter')
+  expect(heard.mock.calls).toEqual([['Enter']])
 })
 
 it('a right-click menu does what its entry says once, and closes', async () => {

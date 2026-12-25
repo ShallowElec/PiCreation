@@ -3,7 +3,8 @@
  * - PiCreation's own (`write.ts`): the `picreation` JSON in a PNG's text or in XMP as `picreation:recipe`.
  * - A1111 and Forge: the `parameters` text (the description, `Negative prompt: …`, then `Steps: …, Sampler: …` on the
  *   last line), in a PNG's text, in a JPEG's or WebP's EXIF UserComment, or as XMP `dc:description`. `Model hash`,
- *   `VAE hash` and `Lora hashes` name the files, and `<lora:name:weight>` in the description the LoRAs.
+ *   `VAE hash` and `Lora hashes` name the files, and `<lora:name:weight>` in the description the LoRAs. Its other keys
+ *   that set how the picture is made, such as `Clip skip`, are named as unread.
  * - ComfyUI: the API graph as `prompt` JSON in a PNG's text, or else the editor's `workflow` JSON. The first sampler
  *   node's settings are taken, and its inputs followed back to the descriptions, the model, its LoRA loaders and the size.
  * - InvokeAI 3 and later: the flat `invokeai_metadata` JSON in a PNG's text.
@@ -33,6 +34,10 @@ function hashed(hash: string | undefined): Pick<ModelRef, 'sha256' | 'autov2' | 
   return hex.length === 64 ? { sha256: hex } : hex.length === 10 ? { autov2: hex } : hex.length === 12 ? { autov3: hex } : {}
 }
 
+/** What comes after the first `mark` in `text`, and what comes before it; nothing when it is not there. */
+const after = (text: string, mark: string) => (text.includes(mark) ? text.slice(text.indexOf(mark) + mark.length) : '')
+const before = (text: string, mark: string) => text.slice(0, Math.max(0, text.indexOf(mark)))
+
 const unxml = (text: string) =>
   text
     .replace(/&lt;/g, '<')
@@ -54,6 +59,8 @@ interface Blocks {
  * is far smaller.
  */
 export const INFLATED_TEXT_LIMIT = 16 * 1024 * 1024
+/** How long XMP or the text of A1111 may be: no tool writes more, and what is longer is passed over. */
+export const LONGEST_TEXT = 1024 * 1024
 
 /**
  * A PNG's text chunks (tEXt and zTXt are Latin-1, iTXt UTF-8; the last two may be deflated), its XMP, which is an
@@ -182,9 +189,10 @@ export function textsOf(file: Buffer, mime: string): Map<string, string> {
       : mime === 'image/webp'
         ? webpBlocks(file)
         : { texts: new Map<string, string>() }
-  const own = xmp.match(/<picreation:recipe>([\s\S]*?)<\/picreation:recipe>/)?.[1]
+  const packet = xmp.length > LONGEST_TEXT ? '' : xmp
+  const own = before(after(packet, '<picreation:recipe>'), '</picreation:recipe>')
   if (own && !texts.has('picreation')) texts.set('picreation', unxml(own))
-  const description = xmp.match(/<dc:description>[\s\S]*?<rdf:li[^>]*>([\s\S]*?)<\/rdf:li>/)?.[1]
+  const description = before(after(after(after(packet, '<dc:description>'), '<rdf:li'), '>'), '</rdf:li>')
   if (description && !texts.has('parameters')) texts.set('parameters', unxml(description))
   const comment = exif && userComment(exif)
   if (comment && !texts.has('parameters')) texts.set('parameters', comment)
@@ -219,15 +227,39 @@ function samplerId(name: string): { sampler: string; scheduler?: string } {
 /** A schedule as backends name it: `Karras` is `karras`, `SGM Uniform` is `sgm_uniform`. */
 const scheduleId = (name: string) => name.toLowerCase().replace(/\s+/g, '_')
 
+/** A1111's keys a recipe takes; `Schedule type` and the hashes go with the sampler and the files they name. */
+const READ = new Set([
+  'Steps',
+  'Sampler',
+  'Schedule type',
+  'CFG scale',
+  'Shift',
+  'Seed',
+  'Size',
+  'Model',
+  'Model id',
+  'Model hash',
+  'VAE',
+  'VAE hash',
+  'Lora hashes',
+])
+/**
+ * A1111's keys that set nothing a picture is made with: the WebUI's version, the styles the description was built from,
+ * and the hashes of files the description names, such as its embeddings, which come along with its words.
+ */
+const ABOUT = new Set(['Version', 'Template', 'Negative Template', 'TI hashes', 'Hashes'])
+
+// What reads a text of a picture begins only where what it looks for can begin. A pattern that begins anew at each sign of a
+// long run looks through the rest of the run each time, which takes minutes in half a megabyte.
 /** A1111's `key: value` pairs; a value with commas in it is quoted. */
-const PAIR = /\s*(\w[\w \-/]+):\s*("(?:\\.|[^\\"])+"|[^,]*)(?:,|$)/g
+const PAIR = /(?<![\w \-/])\s?[ \-/]*(\w[\w \-/]+):\s*("(?:\\.|[^\\"])+"|[^,]*)(?:,|$)/g
 /** A LoRA in an A1111 description: `<lora:name>`, `<lora:name:weight>`, or with a second weight for the text encoder. */
-const LORA_TAG = /<lora:([^:>]+)(?::(-?[\d.]+))?(?::[^>]*)?>/g
+const LORA_TAG = /<lora:([^:<>]+)(?::(-?[\d.]+))?(?::[^<>]*)?>/g
 
 /** The `parameters` text of A1111 and Forge, which PiCreation writes too; null when its last line is not theirs. */
 function a1111(texts: Map<string, string>): ImportedRecipe | null {
-  const text = texts.get('parameters')
-  const lines = text?.trim().split(/\r?\n/) ?? []
+  const text = texts.get('parameters') ?? ''
+  const lines = text.length > LONGEST_TEXT ? [] : text.trim().split(/\r?\n/)
   const last = lines.at(-1) ?? ''
   if (!/^Steps: \d/.test(last) && !/, Steps: \d/.test(last)) return null
   const pairs = new Map(
@@ -254,9 +286,9 @@ function a1111(texts: Map<string, string>): ImportedRecipe | null {
     // The tags only say which LoRAs ran; left in, a backend would read them as words.
     prompt: described
       .replace(LORA_TAG, '')
-      .replace(/[ \t]*,[ \t]*(,[ \t]*)+/g, ', ')
       .replace(/[ \t]{2,}/g, ' ')
-      .replace(/^[\s,]+|[\s,]+$/g, ''),
+      .replace(/[ \t]?,[ \t]?(,[ \t]?)+/g, ', ')
+      .replace(/^[\s,]+|(?<![\s,])[\s,]+$/g, ''),
     negative: at < 0 ? '' : rest.slice(at).replace(/^\n?Negative prompt:\s*/, ''),
     steps: number('Steps'),
     cfg: number('CFG scale'),
@@ -267,6 +299,8 @@ function a1111(texts: Map<string, string>): ImportedRecipe | null {
     ...(named ? { sampler: named.sampler } : {}),
     ...(scheduler ? { scheduler } : {}),
   }
+  const unread = [...pairs.keys()].filter((key) => key && !READ.has(key) && !ABOUT.has(key))
+  if (unread.length) settings.unread = unread
   const refs: ModelRef[] = []
   const model = pairs.get('Model id') ?? pairs.get('Model')
   if (model) refs.push({ kind: 'model', name: model, ...hashed(pairs.get('Model hash')) })

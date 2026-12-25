@@ -1,0 +1,28 @@
+{$COLLAB_DOMAIN} {
+  encode zstd gzip
+  request_body {
+    max_size 64KB
+  }
+  header {
+    -Server
+    Cache-Control "no-store"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "no-referrer"
+  }
+  reverse_proxy signal:8787 {
+    header_up -X-Forwarded-For
+    header_up -X-Forwarded-Host
+    header_up -X-Forwarded-Proto
+  }
+  log {
+    output stdout
+    format filter {
+      wrap json
+      fields {
+        request>headers delete
+        request>uri delete
+        request>remote_ip delete
+      }
+    }
+  }
+}

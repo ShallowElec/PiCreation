@@ -3,14 +3,16 @@
  * for a model from no site, 从网站识别, which shows what a site found before anything is changed; and its page there.
  */
 import type { LibraryEntry, ModelUpdate } from '@picreation/kernel/shared/models'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { SiteOffer } from '@picreation/kernel/shared/sites'
 import { useState } from 'react'
 import * as act from '../../actions'
+import { Said } from '../../said'
 import { Status } from '../../ui/labels'
 import { OfferFiles } from './SiteFinder'
 
 /** What the row shows below the links: a site being asked, the files to update from, what was found, or why not. */
-type Shown = 'asking' | { pick: SiteOffer } | { found: SiteOffer } | { problem: string } | null
+type Shown = 'asking' | { pick: SiteOffer } | { found: SiteOffer } | { problem: Worded } | null
 
 export function ModelSiteInfo({ model, update }: { model: LibraryEntry; update?: ModelUpdate | undefined }) {
   const [shown, setShown] = useState<Shown>(null)
@@ -19,7 +21,7 @@ export function ModelSiteInfo({ model, update }: { model: LibraryEntry; update?:
     setShown('asking')
     void asked.then((answer) => setShown(then(answer)))
   }
-  const refusedOrDone = (refused: string | undefined): Shown => (refused ? { problem: refused } : null)
+  const refusedOrDone = (refused: Worded | undefined): Shown => (refused ? { problem: refused } : null)
   // A folder has no hash to be found by, and a model from a site is already known there.
   const identifiable = !source.siteId && model.format !== 'folder'
   if (!update && !identifiable && !source.page) return null
@@ -54,7 +56,12 @@ export function ModelSiteInfo({ model, update }: { model: LibraryEntry; update?:
         )}
       </span>
       {shown === 'asking' && <small>正在询问网站…</small>}
-      {shown && shown !== 'asking' && 'problem' in shown && <small className="bad">{shown.problem}</small>}
+      {shown && shown !== 'asking' && 'problem' in shown && (
+        <>
+          <small className="bad">{shown.problem.message}</small>
+          <Said text={shown.problem.detail} />
+        </>
+      )}
       {shown && shown !== 'asking' && 'pick' in shown && (
         <OfferFiles offer={shown.pick} onPick={(choice) => ask(act.sites.download(shown.pick, choice), refusedOrDone)} />
       )}

@@ -45,7 +45,7 @@ const shift = (by: Point | undefined) => (by && (by.x || by.y) ? `${by.x}px ${by
  * React draws everything where the document has it (`restOf`). Each frame of a glide moves what is away from there by
  * setting its CSS `translate`, which React never sets, and takes it back once it arrives: rendering the canvas every
  * frame of a drag cost more than the frame has. What draws the wires to it, outside the world, hears of each such frame
- * through `moved`.
+ * through `moved`. The picture `edited` on its page does not glide: the camera keeps it where it shows (`useEditMode`).
  */
 export function usePositionGlide(
   view: View,
@@ -53,6 +53,7 @@ export function usePositionGlide(
   boxes: Boxes,
   world: RefObject<HTMLElement | null>,
   moved?: () => void,
+  edited: string | null = null,
 ): PositionGlide {
   const { byId, frameById, cardById } = boxes
   /** Where a drag just left each picture and frame while the document catches up. */
@@ -165,18 +166,24 @@ export function usePositionGlide(
       ...[...frameById].map(([id, f]): [string, Rect] => [id, f.box]),
       ...[...cardById].map(([id, c]): [string, Rect] => [id, c.rect]),
     ]
+    if (edited !== null) shown.current.delete(edited)
+    let started = false
     for (const [id, rect] of all) {
       now.set(id, { x: rect.x, y: rect.y })
       const was = before.get(id)
-      if (was && (was.x !== rect.x || was.y !== rect.y) && !pending.current.has(id) && !shown.current.has(id)) shown.current.set(id, was)
+      if (id === edited || !was || (was.x === rect.x && was.y === rect.y) || pending.current.has(id) || shown.current.has(id)) continue
+      shown.current.set(id, was)
+      started = true
     }
     pending.current.clear()
     drawnBefore.current = now
-    if (!shown.current.size) return
+    // What glides already was drawn as `away` by this render, and its frames go on to where it is due now. Another render
+    // for it would never end where each lays the pictures out anew.
+    if (!started) return
     // Rendered again before the browser paints, so what glides out of view is still drawn (`away`) on its way.
     redraw()
     glide()
-  }, [byId, frameById, cardById, glide])
+  }, [byId, frameById, cardById, glide, edited])
   // After every render: what React has just drawn where the document has it is shifted to where it is drawn now, before
   // the browser paints it.
   useLayoutEffect(paint)

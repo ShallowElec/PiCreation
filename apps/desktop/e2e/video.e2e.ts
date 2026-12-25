@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, hoverWire, launch, makePicture, newHome, node, test, unfoldPlaces } from './app'
+import { aimInput, draftAt, hoverWire, launch, makeAt, makePicture, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
 const MORE = '更多设置'
@@ -21,9 +21,12 @@ test('makes a short video from a picture connected as its first frame, plays and
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1440)
     // Left of the inspector, which the one selected opens along the right edge.
-    await makePicture(window, [0.18, 0.45], '海边的灯塔')
+    await makePicture(window, [0.18, 0.25], '海边的灯塔')
     const picture = node(window, '海边的灯塔')
     await expect(picture).toBeVisible()
+    await makePicture(window, [0.18, 0.75], '日落')
+    const alternate = node(window, '日落')
+    await expect(alternate).toBeVisible()
 
     // A new picture that makes a video, from its description alone.
     await draftAt(window, [0.6, 0.45])
@@ -32,26 +35,41 @@ test('makes a short video from a picture connected as its first frame, plays and
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥1.00')
     const clip = window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })
     await expect(clip).toBeVisible()
     // Made, the video is selected: its settings and what a run costs are in the inspector.
     const inspector = window.getByRole('complementary', { name: '参数面板' })
     await expect(inspector.locator('.run-estimate')).toHaveText(/¥1\.00/)
 
-    // The picture as its first frame: a line dropped level with the middle of the video lands on that socket.
+    // The picture as its first frame: a dragged line exposes the named frame target instead of an idle socket.
+    await expect(clip.locator('.port2d:not(.connected)')).toHaveCount(0)
     await picture.hover()
     await picture.locator('.card2d-out').hover()
     await window.mouse.down()
-    await clip.hover()
-    await expect(clip.locator('.port2d.target .port2d-tag')).toHaveText('首帧')
+    await aimInput(window, clip, 'first')
+    await expect(clip.locator('.drop-zone.target .drop-zone-name')).toHaveText('作为首帧')
     await window.mouse.up()
     // The line is made, as the first frame, before the status is read, so a failure tells a lost drop from a status that
     // did not follow.
     await hoverWire(window, picture, clip)
     await expect(window.locator('.edge-chip')).toHaveText('首帧')
+    // A second first frame never overwrites the existing one on drop: it names the replacement and waits for an answer.
+    await alternate.hover()
+    await alternate.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await aimInput(window, clip, 'first')
+    await expect(clip.locator('.drop-zone.target .drop-zone-name')).toHaveText('替换首帧')
+    await window.mouse.up()
+    const replace = window.locator('.menu[role="menu"]')
+    await expect(replace.getByRole('menuitem', { name: '替换首帧' })).toBeVisible()
+    await expect(replace.getByRole('menuitem', { name: '取消' })).toBeVisible()
+    await replace.getByRole('menuitem', { name: '取消' }).click()
+    await expect(clip.locator('.card2d-input-thumb')).toHaveAttribute('alt', '海边的灯塔')
     // Out of date: the card says it was changed, and the run key makes it again.
     await expect(clip.locator('.card2d-tag.warn')).toHaveText('已改动')
+    // Checked anew with its first frame; a run asked for before its price shows stops to name it.
+    await expect(inspector.locator('.run-estimate')).toHaveText(/¥1\.00/)
     await window.keyboard.press('Control+Enter')
     await expect(inspector.getByRole('button', { name: /^第 \d 段/ })).toHaveCount(2)
     await expect(clip.locator('.card2d-tag', { hasText: '¥' })).toHaveText('¥1.00')
@@ -67,8 +85,8 @@ test('makes a short video from a picture connected as its first frame, plays and
     await window.mouse.up()
 
     await window.keyboard.press('Control+e')
-    const card = window.getByRole('dialog', { name: '导出图片' })
-    await card.getByRole('button', { name: '导出到文件夹…' }).click()
+    const card = window.getByRole('dialog', { name: '导出视频' })
+    await card.getByRole('button', { name: '保存…' }).click()
     await expect(card.getByRole('status')).toContainText('已保存 1 个文件')
     expect(readdirSync(folder)).toEqual(['海浪.mp4'])
     // Copied as it is: the asset's name is the hash of its bytes.
@@ -101,15 +119,13 @@ test('interpolating a video doubles its frame rate', async () => {
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.4)
+    await draftAt(window, [0.5, 0.4])
     const draft = window.locator('.draft-card')
     await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥1.00')
     const video = window.locator('.node video[aria-label="海浪"]')
     await expect(video).toHaveAttribute('src', /^assets\//)
     const made = (await video.getAttribute('src')) ?? ''
@@ -119,13 +135,23 @@ test('interpolating a video doubles its frame rate', async () => {
     const clip = window.locator('.node')
     await clip.click()
     await window.keyboard.press('e')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '补帧' }).click()
-    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
+    const edit = window.locator('.edit-page')
+    await expect(edit).toBeVisible()
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('原图')
+    await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '补帧' }).click()
+    await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '补帧' }).click()
+    await expect(edit.getByRole('list', { name: '编辑步骤' }).getByRole('button', { name: '补帧 2 倍', exact: true })).toHaveAttribute(
+      'aria-current',
+      'true',
+      TWO_RUNS,
+    )
+    await expect(edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '补帧', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+      TWO_RUNS,
+    )
     await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await expect(edit).toHaveCount(0)
     await clip.click()
     await expect(video).toHaveAttribute('src', /^assets\//)
     await expect(video).not.toHaveAttribute('src', made)
@@ -164,7 +190,7 @@ test('asks before a new video that would take the project past its budget with a
       await window.getByRole('menuitemradio', { name: '视频' }).click()
       await draft.locator('.card2d-field').click()
       await window.keyboard.type(prompt)
-      await window.keyboard.press('Enter')
+      await makeAt(window, '¥1.00')
     }
 
     // ¥1.00 of the ¥1.50 starts without asking; a question would hold the video back.
@@ -190,8 +216,7 @@ test('weighs a video made with a second priced model against the budget as a who
   try {
     const window = await app.firstWindow()
     await setBudget(window, '1.5')
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
+    await draftAt(window, [0.3, 0.15])
     const draft = window.locator('.draft-card')
     await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
@@ -202,7 +227,7 @@ test('weighs a video made with a second priced model against the budget as a who
     await window.keyboard.type('海浪')
 
     // Each video alone, ¥1.00, is within the ¥1.50; the two together are not.
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥2.00')
     const card = window.getByRole('alertdialog', { name: '生成后会超出预算' })
     await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
     await card.getByRole('button', { name: '取消' }).click()

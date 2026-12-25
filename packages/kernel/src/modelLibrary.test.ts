@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -14,6 +14,7 @@ import { libraryModels } from './modelQuery'
 import type * as Classify from './classify'
 import { ROLES, type Principal } from './shared/auth'
 import type { LibraryEntry, ModelState, ModelsPage } from './shared/models'
+import { gguf } from './testing'
 
 /** While set, a scan opening a file waits on it, which lets a test act while a scan is under way. */
 const reading = vi.hoisted(() => ({ wait: undefined as ((path: string) => Promise<void>) | undefined }))
@@ -26,11 +27,15 @@ vi.mock('./classify', async (actual) => {
 })
 
 let dir: string
+/** The libraries a test opened, which may still be hashing when it ends. */
+let opened: ModelLibrary[] = []
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-library-'))
 })
 afterEach(async () => {
   reading.wait = undefined
+  await Promise.all(opened.map((library) => library.close()))
+  opened = []
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -66,6 +71,7 @@ async function open(index = withBasic(), pending?: (folder: string) => boolean):
     index,
     pending,
   )
+  opened.push(library)
   await mkdir(join(dir, 'data'), { recursive: true })
   await library.load()
   await library.idle()
@@ -83,6 +89,14 @@ describe('ModelLibrary', () => {
     await library.idle()
     expect(library.list()).toMatchObject([{ path: lora, kind: 'lora', architecture: 'sd1', downloaded: false, card: { name: 'film' } }])
     expect(await readdir(join(dir, 'data'))).toEqual(['library.json'])
+  })
+
+  it('answers how many models an import brought in, none for a folder imported again', async () => {
+    await safetensors(join(dir, 'mine/loras/film.safetensors'), LORA)
+    await safetensors(join(dir, 'mine/loras/grain.safetensors'), LORA)
+    await writeFile(join(dir, 'mine/notes.txt'), 'not a model')
+    const library = await open()
+    expect([await library.import([join(dir, 'mine')]), await library.import([join(dir, 'mine')])]).toEqual([2, 0])
   })
 
   it('lists a model file that is a link, as every file of the Hugging Face cache is, with the size it leads to', async () => {
@@ -500,6 +514,41 @@ describe('ModelLibrary', () => {
     expect(library.list()).toMatchObject([{ id: `sha256:${group}`, path: folder }])
   })
 
+  describe('a model in ONNX, a folder of its graph and weights', () => {
+    const RULE = { kind: 'other', architecture: 'sam-onnx', folder: ['sam.onnx', 'encoder.onnx_data'] } as const
+    /** The model's files in the folder `sam` of `into`. */
+    async function onnx(into: string): Promise<string[]> {
+      const folder = join(dir, into, 'sam')
+      await mkdir(folder, { recursive: true })
+      return Promise.all(RULE.folder.map(async (name) => (await writeFile(join(folder, name), name), join(folder, name))))
+    }
+
+    it('is known by the bytes of both, wherever it is, and a graph on its own is not listed', async () => {
+      await onnx('mine')
+      await onnx('theirs')
+      await writeFile(join(dir, 'mine/loose.onnx'), 'graph')
+      const library = await open()
+      library.classify({ ...RULE, folder: [...RULE.folder] })
+      await library.import([join(dir, 'mine'), join(dir, 'theirs')])
+      await library.idle()
+      expect(library.list()).toMatchObject([
+        { id: expect.stringMatching(/^sha256:/), path: join(dir, 'mine/sam'), copies: [join(dir, 'theirs/sam')], architecture: 'sam-onnx' },
+      ])
+    })
+
+    it('is whole once the app has downloaded it, not a pipeline without its weights', async () => {
+      const library = await open()
+      library.classify({ ...RULE, folder: [...RULE.folder] })
+      for (const file of await onnx('data/models')) await library.downloaded(file, { site: 'Hub' })
+      await library.idle()
+      expect(library.about(library.list()[0]!.id).incomplete).toBeUndefined()
+    })
+
+    it('is not what a pipeline with a component in ONNX and no weights is', () => {
+      expect(folderIdentity([{ path: 'model_index.json' }, { path: 'unet/model.onnx', sha256: 'a'.repeat(64) }])).toBeUndefined()
+    })
+  })
+
   it('says an imported folder is being identified until its weights are hashed', async () => {
     await pipeline(join(dir, 'mine/pipe'))
     const library = await open()
@@ -569,6 +618,69 @@ describe('ModelLibrary', () => {
     expect(library.about(entry.id)).toMatchObject({ favourite: true })
     await expect(library.move([id(second)], join(dir, 'mine'))).rejects.toMatchObject({ code: 'conflict' })
     expect((await readFile(moved, 'latin1')).slice(-1)).toBe('a')
+  })
+
+  describe('with a file that is not whole', () => {
+    const film = () => join(dir, 'data/models/film.safetensors')
+    const cut = async () => (await safetensors(film(), LORA), await truncate(film(), (await stat(film())).size - 1))
+    const quantised = async (bytes: Buffer) => (
+      await mkdir(join(dir, 'data/models'), { recursive: true }),
+      await writeFile(join(dir, 'data/models/film.gguf'), bytes)
+    )
+
+    it.each([
+      ['a safetensors file cut short', cut],
+      ['a GGUF file cut short', () => quantised(gguf({}, { 'img_in.weight': [4, 64] }, true).subarray(0, -1))],
+      ['a web page saved under a model’s name', () => quantised(Buffer.from('<!doctype html><title>Sign in</title>'))],
+    ])('shows %s as incomplete, and gives no plugin it', async (_, write) => {
+      await write()
+      const library = await open()
+      expect(library.state().models.map((m) => library.about(m.id).incomplete)).toEqual([true])
+      expect(library.list()).toEqual([])
+    })
+
+    it('gives plugins the file once all of it is there', async () => {
+      await cut()
+      const library = await open()
+      await safetensors(film(), LORA)
+      await library.rescan()
+      expect(library.list()).toMatchObject([{ path: film(), kind: 'lora' }])
+      expect(library.about(library.list()[0]!.id)).not.toHaveProperty('incomplete')
+    })
+
+    it('asks whether a file is whole that an earlier version of the app kept without asking', async () => {
+      await cut()
+      const { size, mtimeMs: modified } = await stat(film())
+      const known = { [film()]: { size, modified, kind: 'lora', format: 'safetensors', sha256: 'a'.repeat(64) } }
+      await writeFile(join(dir, 'data/library.json'), JSON.stringify({ known }))
+      expect((await open()).list()).toEqual([])
+    })
+
+    // Only another user than root is kept from reading a file by its mode, and only elsewhere than on Windows.
+    describe.skipIf(!process.getuid?.())('or that cannot be read', () => {
+      it('lists the file and the others all the same, and says what it is once the app is opened again', async () => {
+        const grain = await safetensors(join(dir, 'data/models/grain.safetensors'), LORA)
+        await safetensors(film(), LORA, 'locked')
+        await chmod(film(), 0)
+        const library = await open()
+        expect(library.list().map((m) => [m.path, m.kind])).toEqual([
+          [film(), 'other'],
+          [grain, 'lora'],
+        ])
+        expect(library.state().models.filter((m) => library.about(m.id).incomplete)).toEqual([])
+        await library.close()
+        await chmod(film(), 0o644)
+        expect((await open()).list().map((m) => m.kind)).toEqual(['lora', 'lora'])
+      })
+
+      it('keeps what it knew of the file', async () => {
+        await safetensors(film(), LORA)
+        const library = await open()
+        await chmod(film(), 0)
+        await library.refresh([library.list()[0]!.id])
+        expect(library.list()).toMatchObject([{ path: film(), kind: 'lora' }])
+      })
+    })
   })
 
   it('takes what a plugin says a file is over what it worked out, and keeps it across restarts', async () => {
@@ -716,6 +828,15 @@ describe('the 模型库 query', () => {
     expect(models[0]!.missing?.map((m) => m.kind) ?? []).toEqual(lacks)
   })
 
+  it('counts no file cut short as a part a model lacks', async () => {
+    await safetensors(join(dir, 'data/models/flux.safetensors'), FLUX)
+    await safetensors(join(dir, 'data/models/t5.safetensors'), T5)
+    const vae = await safetensors(join(dir, 'data/models/ae.safetensors'), VAE)
+    await truncate(vae, (await stat(vae)).size - 1)
+    const { models } = await (await start()).queryModels({})
+    expect(Object.fromEntries(models.map((m) => [m.name, m.state]))).toEqual({ ae: 'incomplete', flux: 'partial', t5: 'ready' })
+  })
+
   it.each([
     [
       'only configs, which make it no model of its own but a bundle of configs',
@@ -762,7 +883,7 @@ describe('the 模型库 query', () => {
 
   it('takes the type the person set over what the file was worked out to be', async () => {
     await mkdir(join(dir, 'data/models'), { recursive: true })
-    await writeFile(join(dir, 'data/models/mystery.gguf'), 'quantised weights')
+    await writeFile(join(dir, 'data/models/mystery.gguf'), gguf({}))
     const k = await start()
     const [found] = (await k.queryModels({})).models
     expect(found).toMatchObject({ kind: 'other', state: 'unrecognised' })

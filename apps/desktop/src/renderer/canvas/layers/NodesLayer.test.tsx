@@ -3,19 +3,23 @@ import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
+import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createText, type Arriving } from '../../actions'
+import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { Store, useStore } from '../../store'
 import { cardRect } from '../geometry'
 import { sourcesFor } from '../hooks/usePortPick'
-import { CardTiers } from '../lod'
+import { useScene } from '../hooks/useScene'
+import { useSelection } from '../hooks/useShowNode'
 import { View } from '../view'
 import { NodesLayer, type Picture } from './NodesLayer'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, devicePixelRatio: 1 })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, devicePixelRatio: 1, addEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   // Moving the camera ends any glide under way, which Node has no frames for.
@@ -69,6 +73,7 @@ function layer(
     {
       document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
       rev: 0,
+      history: {},
       runs: [],
       preferences: {},
       principal: { id: 'me', scopes: ['view', 'edit', 'run'] },
@@ -84,13 +89,13 @@ function layer(
   const view = new View()
   const none = () => undefined
   /** The layer as drawn at `zoom`, with its thumbnails sized for `settledZoom` and `solo` selected on its own. */
-  const scene = (zoom = 1, settledZoom = 1, solo: string | null = null) => (
+  const scene = (zoom = 1, settledZoom = 1, solo: string | null = null, arriving: Arriving[] = []) => (
     <NodesLayer
       store={store}
       view={view}
-      tiers={new CardTiers()}
       doc={store.state.doc}
-      runs={new Map()}
+      run={undefined}
+      state={null}
       backend={{ models: [], backends: [], runsOn: {} } as unknown as BackendInfo}
       items={pictures}
       cards={cards}
@@ -108,6 +113,7 @@ function layer(
       link={null}
       picking={picking && { node: 'n1', sources: sourcesFor(store.state.doc, { node: 'n1', role: picking }, store.state.backend) }}
       dropping={null}
+      arriving={arriving}
       quiet={false}
       pulsed={null}
       found={null}
@@ -115,13 +121,71 @@ function layer(
     />
   )
   const page = mount(scene())
-  return { page, view, scene, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
+  return { store, page, view, scene, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
 }
 
 it('draws a picture as a card at a tier', async () => {
   const { page, tier } = layer()
   await page.settle()
   expect(tier()).toBe('full')
+})
+
+const arriving: Arriving = { key: 'k', name: '雨夜', rect: { x: 0, y: 0, w: 320, h: 160 }, src: 'blob:1' }
+it('a file being brought in shows its picture at once, and says so once that takes a while', async () => {
+  const { page, scene } = layer()
+  page.show(scene(1, 1, null, [arriving]))
+  const [shown, early] = [page.tagged('img').some((i) => i.src === 'blob:1'), page.text().includes('正在导入')]
+  await page.settle(() => vi.advanceTimersByTime(300))
+  expect([shown, early, page.text().includes('正在导入')]).toEqual([true, false, true])
+})
+
+it.each<[string, NonNullable<Arriving['notMade']>, boolean]>([
+  ['may be asked for again', { message: '磁盘空间不足', retry: () => undefined }, true],
+  ['is none for the canvas', { message: '不是 ComfyUI 工作流' }, false],
+])('a file that did not come in and %s says why on its card, which can be closed', async (_, notMade, again) => {
+  const { store, page, scene } = layer()
+  store.set({ arriving: [{ ...arriving, notMade }] })
+  page.show(scene(1, 1, null, [...store.state.arriving]))
+  expect([page.text().includes(notMade.message), page.text().includes('重试')]).toEqual([true, again])
+  await page.fire('click', '关闭')
+  expect(store.state.arriving).toEqual([])
+})
+
+it('a text just added is written in before the kernel has made it, and its field goes on as it does', async () => {
+  const { store, view, page, scene } = layer()
+  const answer = Promise.withResolvers<never>()
+  const execute = vi.spyOn(api, 'execute').mockReturnValue(answer.promise)
+  let select: (ids: ReadonlySet<string>) => void = () => undefined
+  /** The canvas as far as its selection and its cards go. */
+  function Board() {
+    const [selection, setSelection] = useSelection(store)
+    const added = useStore(store, (s) => s.added)
+    const { doc, cards, cardById, selected } = useScene(
+      useStore(store, (s) => s.doc),
+      null,
+      selection,
+      view,
+      new Map(),
+      added,
+    )
+    select = setSelection
+    const drawn = { doc, cards, selected, rectOf: (id: string) => cardById.get(id)?.rect ?? null }
+    return <NodesLayer {...(scene().props as ComponentProps<typeof NodesLayer>)} items={[]} {...drawn} />
+  }
+  page.show(<Board />)
+  await page.settle(() => {
+    const text = createText(store, { x: 2000, y: 0 })
+    select(new Set([text]))
+    store.set({ writeText: text })
+  })
+  const hint = '写下可复用的提示词'
+  await page.type(hint, '雾中')
+  const { type, position, params } = execute.mock.calls[0]![0].args as Omit<NodeRecord, 'id'>
+  const changes = [{ table: 'nodes' as const, id: 't', after: { id: 't', type, position, params } }]
+  await page.settle(() => store.update({ broadcast: { rev: 1, actor: 'user', command: 'node.create', changes }, history: {} }))
+  await page.settle(() => answer.resolve({ ok: true, result: { id: 't' }, rev: 1 } as never))
+  const card = page.tagged('div').find((d) => d['data-node'] === 't')
+  expect([card?.class?.split(' ').includes('selected'), page.valueOf(hint), page.focused()]).toEqual([true, '雾中', ''])
 })
 
 it('draws the picture being edited whole and at full strength, though it is out of date', async () => {
@@ -184,6 +248,21 @@ it('a card changes its tier only once the zoom has stood still for 120 ms', asyn
   expect(tier()).toBe('compact')
 })
 
+it('a canvas come back to from another page draws its cards as it left them, near a bound between two tiers too', async () => {
+  const { page, view, scene, tier } = layer()
+  await page.settle()
+  // 320 world px at 31 % is 99 px on screen, where a card that was compact stays so and one first drawn there is a block.
+  for (const z of [0.4, 0.31]) {
+    await page.settle(() => view.setCamera({ x: 0, y: 0, z }, { zooming: true }))
+    await page.settle(() => vi.advanceTimersByTime(120))
+  }
+  const left = tier()
+  page.show(null)
+  page.show(scene())
+  await page.settle()
+  expect([left, tier()]).toEqual(['compact', 'compact'])
+})
+
 it('decodes the full file of a picture selected on its own, ahead of it opening in focus', async () => {
   const decoded: string[] = []
   vi.stubGlobal(
@@ -226,4 +305,20 @@ it('draws what someone else has selected with their dashed outline and name, and
     tags: 2,
     text: expect.stringContaining('阿明'),
   })
+})
+
+it.each([
+  ['over its note while the two lie as the board laid them', 1, ['note', 'n1']],
+  ['under its note once somebody brought that to the front', 5, ['n1', 'note']],
+])('draws the card of a shot %s', (_, order, want) => {
+  const card = { ...IMPORTED, order: 0, params: { ...IMPORTED.params, shotId: 's1' } }
+  const note = {
+    id: 'note',
+    type: 'note',
+    order,
+    position: { ...IMPORTED.position, y: 240 },
+    params: { name: '镜头 1', text: '来源：她回头' },
+  }
+  const { page } = layer(card, false, [note])
+  expect(page.tagged('div').flatMap((d) => (d['data-node'] ? [d['data-node']] : []))).toEqual(want)
 })

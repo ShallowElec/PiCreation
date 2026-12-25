@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "fal",
   "note": "fal.ai 云端：FLUX 图片模型与 Kling、MiniMax H3 Max 视频模型，按用量计费。",
+  "jobsUrl": "https://fal.ai/dashboard",
   "baseUrl": "https://queue.fal.run",
   "auth": { "header": "Authorization", "value": "Key {{credentials.apiKey}}" },
   "currency": "USD",
@@ -36,6 +37,7 @@
       "seconds": 15,
       "price": [{ "amount": 0.04 }],
       "params": { "endpoint": "fal-ai/flux-pro/kontext", "ratio": true },
+      "imageInputs": { "mode": "source", "maxImages": 1, "strength": false },
       "uses": { "image-to-image": { "operation": "image" }, "references": { "operation": "image" } }
     },
     {
@@ -104,6 +106,14 @@
       "seconds": 5,
       "unpriced": true,
       "uses": { "segment": { "operation": "segment" } }
+    },
+    {
+      "id": "fal-ai/object-removal/mask",
+      "name": "Object Removal",
+      "note": "擦除选中的东西并补上背景",
+      "seconds": 10,
+      "price": [{ "amount": 0.024, "per": "run" }],
+      "uses": { "erase": { "operation": "erase" } }
     },
     {
       "id": "fal-ai/rife/video",
@@ -264,6 +274,30 @@
       "result": { "url": "{{job.response}}" },
       "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
       "outputs": { "list": "image", "url": "url", "mime": "content_type", "width": "width", "height": "height" }
+    },
+    "erase": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": {
+          "image_url": "{{media.0.url}}",
+          "mask_url": "{{media.1.url}}",
+          "model": "best_quality",
+          "mask_expansion": 0
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 1,
+        "max": 5,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "images[]", "url": "url", "mime": "content_type", "width": "width", "height": "height" }
     },
     "interpolate": {
       "submit": {

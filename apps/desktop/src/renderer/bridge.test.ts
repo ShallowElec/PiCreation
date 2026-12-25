@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { UPLOAD_PART } from '@picreation/kernel/shared/gateway'
+import type * as bridge from './bridge'
 import { api, start, uploadPluginArchive, uploadProject } from './bridge'
 
 afterEach(() => {
@@ -23,18 +24,52 @@ it('carries a page’s call to a plugin to the kernel’s pluginCall', async () 
   expect(fetch.mock.calls[0]?.[1].body).toBe('["test.ui","add",[2,3]]')
 })
 
+it('fails a call with the kernel’s sentence, and what the system said beside it', async () => {
+  const answer = {
+    error: '无法移动项目：这个位置只能读，不能写入',
+    code: 'unavailable',
+    detail: "EROFS: read-only file system, rename '/a'",
+  }
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(answer, { status: 503 })))
+  await expect(api.session()).rejects.toMatchObject({ message: answer.error, code: answer.code, detail: answer.detail })
+})
+
 /** Where a page served at `/p/x/` sends `address`: the browser resolves it against the page's base. */
 const underBase = (address: string) => new URL(address, 'http://kernel/p/x/').pathname
 
-it.each([
-  ['a call', () => api.session(), '/p/x/rpc/session'],
-  ['a picture upload', () => api.importImage(new Uint8Array([1])), '/p/x/assets'],
-  ['a project upload', () => uploadProject(new Blob(['zip'])), '/p/x/projects/import'],
-])('sends %s to the kernel under the page’s base', async (_, send, path) => {
+const REQUESTS: [string, (page: Pick<typeof bridge, 'api' | 'uploadProject'>) => Promise<unknown>, string][] = [
+  ['a call', ({ api }) => api.session(), '/p/x/rpc/session'],
+  ['a picture upload', ({ api }) => api.importImage(new Uint8Array([1])), '/p/x/assets'],
+  ['a media upload', ({ api }) => api.importMedia(new Blob(['media'])), '/p/x/media'],
+  ['a project upload', ({ uploadProject }) => uploadProject(new Blob(['zip'])), '/p/x/projects/import'],
+]
+
+it.each(REQUESTS)('sends %s to the kernel under the page’s base', async (_, send, path) => {
   const fetch = vi.fn((_url: string, _init?: RequestInit) => Promise.resolve(Response.json({ id: 'a', upload: 'u' })))
   vi.stubGlobal('fetch', fetch)
-  await send()
+  await send({ api, uploadProject })
   expect(underBase(fetch.mock.calls[0]?.[0] ?? '')).toBe(path)
+})
+
+it.each(REQUESTS)('refuses %s of a page that stands still, as a paused project does, and sends nothing', async (_, send) => {
+  vi.resetModules()
+  const bridge = await import('./bridge')
+  const fetch = vi.fn(() => Promise.resolve(Response.json({})))
+  vi.stubGlobal('fetch', fetch)
+  bridge.standStill()
+  await expect(send(bridge)).rejects.toMatchObject({ code: 'unavailable', message: '这个项目已暂停：重新打开页面' })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each(REQUESTS)('refuses %s that waited for a kernel gone once the page stands still, and never sends it', async (_, send, path) => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const refused = expect(send(bridge)).rejects.toMatchObject({ code: 'unavailable', message: '这个项目已暂停：重新打开页面' })
+  await vi.advanceTimersByTimeAsync(4000)
+  bridge.standStill()
+  up()
+  opened.at(-1)?.['open']?.()
+  await refused
+  expect(asked.filter((call) => underBase(call.split(' ')[0]!) === path)).toEqual([])
 })
 
 it('checks the protocol and opens the event stream under the page’s base', async () => {
@@ -59,8 +94,8 @@ it('checks the protocol and opens the event stream under the page’s base', asy
 const STARTING = { error: '正在准备这个项目', code: 'unavailable' }
 
 /**
- * A started page whose event stream dropped, after which the server answers every call `said` with `status`: the
- * streams the page opened, by their listeners, and the connection states it told.
+ * A started page whose event stream dropped, after which the server answers every call `said` with `status` until it is
+ * `up` again: the streams the page opened, by their listeners, the connection states it told, and what it asked for.
  */
 async function dropped(status: number, said: object) {
   vi.resetModules()
@@ -69,7 +104,11 @@ async function dropped(status: number, said: object) {
   // Signed out, the device still has `hello` answered by a desktop's kernel, which answers it to anyone.
   const refused = (url: string) => down && (url !== 'hello' || status !== 401)
   const answer = (url: string) => (refused(url) ? Response.json(said, { status }) : Response.json({ protocol: PROTOCOL }))
-  vi.stubGlobal('fetch', (url: string) => Promise.resolve(answer(url)))
+  const asked: string[] = []
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    asked.push(`${url} ${init?.body as string}`)
+    return Promise.resolve(answer(url))
+  })
   const opened: Record<string, () => void>[] = []
   vi.stubGlobal(
     'EventSource',
@@ -86,22 +125,143 @@ async function dropped(status: number, said: object) {
     },
   )
   const states: string[] = []
-  bridge.onConnection((state) => states.push(state))
+  bridge.onConnection((state, why) => states.push(state === 'signedOut' ? `${state}:${why}` : state))
   await bridge.start()
   vi.useFakeTimers()
   down = true
   opened[0]?.['error']?.()
-  return { bridge, opened, states }
+  return { bridge, opened, states, asked, up: () => (down = false) }
 }
 
 it.each([
   ['paused, and stops trying', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
   ['lost, and tries again while the kernel starts', 503, STARTING, ['offline'], 2],
-  ['the device is signed out, and stops trying', 401, { error: '还没有登录', code: 'forbidden' }, ['offline', 'signedOut'], 1],
+  ['the device is signed out, and stops trying', 401, { error: '还没有登录', code: 'forbidden' }, ['offline', 'signedOut:unsaid'], 1],
+  [
+    'the device’s account is disabled, saying so, and stops trying',
+    401,
+    { error: '联系所有者重新邀请。', code: 'forbidden', signedOut: 'disabled' },
+    ['offline', 'signedOut:disabled'],
+    1,
+  ],
 ])('when the event stream drops and the server answers %s', async (_, status, said, heard, streams) => {
   const { opened, states } = await dropped(status, said)
   await vi.advanceTimersByTimeAsync(1000)
   expect([states, opened.length]).toEqual([heard, streams])
+})
+
+it('sends what was asked for while the kernel was gone once it is back, one time', async () => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const calls = () => asked.filter((call) => call === 'rpc/newProject []').length
+  // Pressed again, as nothing happens at first: each press is answered.
+  const sent = [bridge.api.newProject(), bridge.api.newProject(), bridge.api.newProject()]
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(calls()).toBe(0)
+  up()
+  opened.at(-1)?.['open']?.()
+  await Promise.all(sent)
+  expect(calls()).toBe(1)
+  await bridge.api.newProject()
+  expect(calls()).toBe(2)
+})
+
+it('leaves what was changed and changed back meanwhile as it was last', async () => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const sent = ['a', 'b', 'a', 'a'].map((id) => bridge.api.openProject(id))
+  await vi.advanceTimersByTimeAsync(4000)
+  up()
+  opened.at(-1)?.['open']?.()
+  await Promise.all(sent)
+  expect(asked.filter((url) => url.startsWith('rpc/openProject'))).toEqual(['a', 'b', 'a'].map((id) => `rpc/openProject ["${id}"]`))
+})
+
+it.each<[string, ('undo' | 'redo' | 'newProject')[]]>([
+  ['撤销 three times', ['undo', 'undo', 'undo']],
+  ['撤销, 重做 and 撤销', ['undo', 'redo', 'undo']],
+  ['the same again after 撤销', ['newProject', 'undo', 'newProject']],
+])('sends each of %s asked for while the kernel was gone, in turn', async (_, names) => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const before = asked.length
+  const sent = names.map((name) => (name === 'newProject' ? bridge.api.newProject() : bridge.api[name](1)))
+  await vi.advanceTimersByTimeAsync(4000)
+  up()
+  opened.at(-1)?.['open']?.()
+  await Promise.all(sent)
+  const calls = asked.slice(before).filter((call) => call.startsWith('rpc/'))
+  expect(calls.map((call) => /^rpc\/(\w+)/.exec(call)?.[1])).toEqual(names)
+})
+
+it.each([
+  ['at once when the kernel answers all the same', 200, {}, 0],
+  ['at once when a server paused the project', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, 0],
+  ['after 15 s when the kernel is still gone', 503, STARTING, 15_000],
+])('sends a call made after the event stream dropped %s', async (_, status, said, after) => {
+  const { bridge } = await dropped(status, said)
+  const from = Date.now()
+  const waited = bridge.api
+    .newProject()
+    .catch(() => undefined)
+    .then(() => Date.now() - from)
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(await waited).toBe(after)
+})
+
+it.each<[string, (page: typeof api) => Promise<unknown>, string]>([
+  ['生成', (api) => api.run(['p']), '未连接，未生成'],
+  ['重试 with a fix', (api) => api.applyFix('p', 0), '未连接，未生成'],
+  ['继续', (api) => api.continueRuns(['p']), '未连接，未生成'],
+  ['a run on Colab', (api) => api.colabGenerate('preview'), '未连接，未生成'],
+  ['运行', (api) => api.runSteps('p'), '未连接，未运行'],
+  ['a plugin’s command', (api) => api.runPluginCommand('a.b'), '未连接，未运行'],
+  ['words to the agent', (api) => api.agentPrompt('画灯塔'), '未连接，未发送'],
+  ['a yes to a price', (api) => api.answerAsk('ask', { action: 'accept', values: {} }), '未连接，未发送'],
+  ['a click on an object', (api) => api.selectObject('a.png', []), '未连接，未选择'],
+])('refuses %s asked for while the kernel is gone, and does not send it once that is back', async (_, spend, message) => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const before = asked.length
+  await expect(spend(bridge.api)).rejects.toMatchObject({ code: 'unavailable', message })
+  await vi.advanceTimersByTimeAsync(4000)
+  up()
+  opened.at(-1)?.['open']?.()
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(asked.slice(before).filter((call) => call.startsWith('rpc/'))).toEqual([])
+})
+
+it.each([
+  ['is sent anew once the kernel is back', false, 2],
+  ['is not sent again once a newer one took its place', true, 1],
+])('a mask the stream dropped under, whose upload is never answered, %s', async (_, isOld, sent) => {
+  const { bridge, opened, up } = await dropped(503, STARTING)
+  up()
+  await vi.advanceTimersByTimeAsync(1000)
+  opened.at(-1)?.['open']?.()
+  await vi.advanceTimersByTimeAsync(0)
+  let uploads = 0
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url !== 'assets') return Promise.resolve(Response.json({ protocol: PROTOCOL }))
+    if (++uploads > 1) return Promise.resolve(Response.json({ id: 'mask.png' }))
+    return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error)))
+  })
+  const newer = new AbortController()
+  const stored = bridge.api.storePicture(new Uint8Array([1]), newer.signal).catch((error: Error) => error.name)
+  await vi.advanceTimersByTimeAsync(0)
+  if (isOld) newer.abort()
+  opened.at(-1)?.['error']?.()
+  await vi.advanceTimersByTimeAsync(1000)
+  opened.at(-1)?.['open']?.()
+  expect([await stored, uploads]).toEqual([isOld ? 'AbortError' : 'mask.png', sent])
+})
+
+it('sends a mask painted while the kernel was gone once that is back, however long it was gone', async () => {
+  const { bridge, asked, up } = await dropped(503, STARTING)
+  const uploads = () => asked.filter((call) => call.startsWith('assets ')).length
+  const stored = bridge.api.storePicture(new Uint8Array([1]), new AbortController().signal)
+  await vi.advanceTimersByTimeAsync(60_000)
+  const meanwhile = uploads()
+  up()
+  await vi.advanceTimersByTimeAsync(20_000)
+  await stored
+  expect([meanwhile, uploads()]).toEqual([0, 1])
 })
 
 it('opens the dropped event stream again at once when asked to, not after the wait', async () => {
@@ -152,6 +312,18 @@ const partOf = (url: string) =>
 /** A request cut off: the connection lost, or a proxy answering in the gateway's place. */
 const lostConnection = () => Promise.reject(new TypeError('network error'))
 const timedOut = () => Promise.resolve(new Response('<html>A timeout occurred</html>', { status: 524 }))
+
+it.each<[string, () => Promise<Response>, number]>([
+  ['the kernel refuses at once', () => Promise.resolve(Response.json(STARTING, { status: 503 })), 0],
+  ['that gets no answer after a second, by when a page that was being left is gone', lostConnection, 1000],
+])('fails a call %s', async (_, answer, after) => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', answer)
+  const asked = Date.now()
+  const failed = api.newProject().catch(() => Date.now() - asked)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(await failed).toBe(after)
+})
 
 it.each([
   [
@@ -232,4 +404,36 @@ it('hears the rest of a POST event stream when a listener throws or a payload do
   await vi.waitFor(() => expect(heard).toEqual([{ entries: [1] }, { entries: [2] }]))
   // A stream an earlier test's page opened may report here too, so which kinds, not how many.
   expect(new Set(reported.map((error) => (error as Error).constructor.name))).toEqual(new Set(['Error', 'SyntaxError']))
+})
+
+it('distinguishes a kernel error message from a lost event stream while saving', async () => {
+  vi.resetModules()
+  const bridge = await import('./bridge')
+  const reported = vi.fn()
+  vi.stubGlobal('reportError', reported)
+  vi.stubGlobal('fetch', async () => Response.json({ protocol: PROTOCOL }))
+  const stream = new EventTarget()
+  const close = vi.fn()
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener = stream.addEventListener.bind(stream)
+      close = close
+      constructor() {
+        queueMicrotask(() => stream.dispatchEvent(new Event('open')))
+      }
+    },
+  )
+  const messages: string[] = []
+  const connections: string[] = []
+  bridge.api.on('error', (message) => messages.push(message))
+  await bridge.start()
+  bridge.onConnection((state) => connections.push(state))
+  vi.useFakeTimers()
+  stream.dispatchEvent(new MessageEvent('error', { data: JSON.stringify('无法保存') }))
+  expect(messages).toEqual(['无法保存'])
+  expect(close).not.toHaveBeenCalled()
+  stream.dispatchEvent(new Event('error'))
+  expect(connections).toEqual(['offline'])
+  expect(reported).not.toHaveBeenCalled()
 })

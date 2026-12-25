@@ -1,24 +1,30 @@
 /**
- * What the library's project bar does to a project, and bringing a project file in. A step that can be taken back says
- * so in a toast with 撤销; a failure is the caller's to show.
+ * What a project's menu does to it, and bringing a project file in. A step that can be taken back says so in a toast with
+ * 撤销; a failure is the caller's to show.
  *
  * Opening a project loads the page anew with it when the kernel hears `project`; on a server, where each project has a
  * page of its own, the kernel answers that page's address instead (`Navigation`), and this page goes there.
  */
 import type { ImportReport, Navigation, ProjectSummary } from '@picreation/kernel/shared/api'
-import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
-import { api, uploadProject } from '../bridge'
+import { BUNDLE_EXTENSION, EXPORTING_NOW } from '@picreation/kernel/shared/calls/bundle'
+import { KernelError } from '@picreation/kernel/shared/rpc'
+import { api, randomId, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
+import { dropHomeProject, homeOrganizationKey } from '../home/home'
+import { loadPage } from '../reload'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
-import { reloadAfter, type Store } from '../store'
-import { toast } from '../toast'
-import { failed } from './commands'
+import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
+import { keep as keepToast, toast } from '../toast'
+import { saveAll, saveToOpen } from '../unsaved'
+import { wordsOf } from '../../shared/failure'
+import { allSaved, failed, Stays } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
+type Named = Pick<ProjectSummary, 'dir' | 'name'>
 
 /** How long a toast with a button stays: long enough to read it and reach the button. */
-const ACTION_MS = 8000
+export const ACTION_MS = 8000
 
 /** Where the report of an import waits, across the reload, for the page of the project it opened. */
 const IMPORTED = 'picreation.imported'
@@ -32,30 +38,62 @@ function keep(report: ImportReport): void {
   }
 }
 
-/** The projects taken off the list whose 撤销 is still offered, each taking itself off at once when called. */
-const forgetting = new Set<() => Promise<void>>()
+/**
+ * What is done at once before another project opens from this page, as the page that then loads would undo or lose it: a
+ * project still waiting out its 撤销 comes off the list, a new picture being written is kept (`beforeOpening`), and a
+ * browser has the file it asked for.
+ */
+const unfinished = new Set<() => Promise<void>>()
 
-/** Takes off the list at once every project still waiting out its 撤销: the page about to load would list them again. */
-const forgetNow = () => Promise.all([...forgetting].map((now) => now()))
+const finishNow = () => Promise.all([...unfinished].map((finish) => finish()))
 
-/** Goes to the page of the project a server answered, if it did. */
-function go(answer: Navigation | null): void {
-  if (answer) location.assign(answer.navigate)
+/** Has this page ready for another project to open, with nothing left that only it knows of but what the person gives up. */
+async function readyToOpen(): Promise<void> {
+  if (!(await saveToOpen())) throw new Stays()
+  await finishNow()
+}
+
+/** Has every way from this page to another project wait for `finish` first, until what it returns is called. */
+export function beforeOpening(finish: () => Promise<void>): () => void {
+  unfinished.add(finish)
+  return () => void unfinished.delete(finish)
+}
+
+/** Goes to the page of the project a server answered, if it did, with what was typed until then saved. */
+async function go(answer: Navigation | null): Promise<void> {
+  if (!answer) return
+  await saveAll()
+  loadPage(answer.navigate)
 }
 
 /**
- * Imports a project file and waits for it, keeping its report for the page that then loads anew with the project. The
- * projects still waiting out their 撤销 come off the list first, as that page would list them again.
+ * Opens the first project of `dirs` that opens, which one another copy of the app has open does not, else a new one.
+ * None does while the one to remove cannot be left (`unavailable`), as the person was just asked.
+ */
+async function openAny(dirs: readonly string[]): Promise<Navigation | null> {
+  for (const dir of dirs)
+    try {
+      return await api.openProject(dir)
+    } catch (error) {
+      if (error instanceof KernelError && error.code === 'unavailable') throw error
+      console.warn(`[projects] could not open ${dir} in place of the project to remove:`, error)
+    }
+  return api.newProject()
+}
+
+/**
+ * Imports a project file and waits for it, keeping its report for the page that then loads anew with the project, once
+ * what this page has unfinished is done.
  */
 async function opened(importing: () => Promise<ImportReport>): Promise<void> {
-  await forgetNow()
+  await readyToOpen()
   const imported = importing().then((report) => {
     keep(report)
     return report
   })
   reloadAfter(imported)
   const { navigate } = await imported
-  go(navigate === undefined ? null : { navigate })
+  await go(navigate === undefined ? null : { navigate })
 }
 
 /** Imports a project file, one dropped on the page or one on the kernel's machine. */
@@ -80,17 +118,75 @@ export function importedReport(): ImportReport | null {
   return report
 }
 
+/** A project this window has the kernel export into a folder, by a `job` of its own (`exportProject`). */
+interface Exporting {
+  job: string
+  folder: string
+  dir: string
+  name: string
+}
+
+/** Where a window keeps those under way, for the page that loads next. */
+const EXPORTING = 'picreation.exporting'
+const underExport = () => JSON.parse(sessionStorage.getItem(EXPORTING) ?? '[]') as Exporting[]
+
+/**
+ * Has the kernel export as `asked`, or go on with it if a page asked before, and says how that ended. A page that goes
+ * meanwhile, however it is loaded anew, never hears (`bridge.ts`), so the export is the next page's to hear.
+ */
+async function exported(asked: Exporting): Promise<void> {
+  const keepWith = (...now: Exporting[]) =>
+    sessionStorage.setItem(EXPORTING, JSON.stringify([...underExport().filter(({ job }) => job !== asked.job), ...now]))
+  keepWith(asked)
+  const { name, ...given } = asked
+  try {
+    const { path } = await api.exportProject(given)
+    if (path) toast(`已导出「${name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
+  } catch (error) {
+    console.error(error)
+    // Stays until closed: who takes the project for exported may delete it.
+    const { message, detail } = wordsOf(error)
+    keepToast(toast(`导出「${name}」失败：${message}`, ACTION_MS, undefined, detail))
+  } finally {
+    keepWith()
+  }
+}
+
+/** Hears out the exports the page before this one asked for. */
+export function hearExports(): void {
+  for (const asked of underExport()) void exported(asked)
+}
+
 export const projects = {
-  /** Opens the project in `dir`. */
   async open(dir: string): Promise<void> {
-    await forgetNow()
-    go(await api.openProject(dir))
+    await readyToOpen()
+    await go(await api.openProject(dir))
+  },
+
+  /**
+   * Opens the listed project `gone`, whose folder is gone, in `dir`, where the person says it is now. `followed` hears
+   * how it is listed there, for what the page keeps about it by its key, before the page that then loads anew reads
+   * that; not when the kernel opened another project instead (`openProject`).
+   */
+  async locate(gone: string, dir: string, followed: (now: ProjectSummary) => void): Promise<void> {
+    await readyToOpen()
+    const locating = (async () => {
+      const before = new Set((await api.listProjects()).map((p) => p.dir))
+      const answer = await api.openProject(dir, gone)
+      const listed = await api.listProjects()
+      // On a server this page's own project stays the open one.
+      const now = listed.find((p) => (answer ? !before.has(p.dir) : p.open))
+      if (now && !listed.some((p) => p.dir === gone)) followed(now)
+      return answer
+    })()
+    reloadAfter(locating)
+    await go(await locating)
   },
 
   /** Opens a new project. */
   async create(): Promise<void> {
-    await forgetNow()
-    go(await api.newProject())
+    await readyToOpen()
+    await go(await api.newProject())
   },
 
   async rename(store: Store, p: Listed, name: string): Promise<void> {
@@ -98,24 +194,56 @@ export const projects = {
     if (p.open) store.set({ project: { ...store.state.project, name } })
   },
 
-  /** The desktop app asks for a folder to write the file into; a browser downloads it. */
-  async export(p: Listed): Promise<void> {
+  /**
+   * The desktop app asks for a folder to write the file into; a browser downloads it. The open project is exported with
+   * what was just made here in it, such as a stroke still being stored.
+   */
+  async export({ dir, name, open }: Listed): Promise<void> {
+    const ready = () => (open ? allSaved('导出') : Promise.resolve(true))
     if (!shell) {
-      const { download: url } = await api.exportProject({ dir: p.dir })
-      if (url) download(url)
-      return
+      const fetched = ready().then(async (all) => {
+        const { download: url } = all ? await api.exportProject({ dir }) : {}
+        if (url) download(url)
+      })
+      // Where it fails nothing opens either, once: the next page would not show why.
+      return fetched.finally(beforeOpening(() => fetched))
     }
     const folder = await shell.pickPath('folder', '导出到哪个文件夹')
-    if (!folder) return
-    const { path } = await api.exportProject({ folder, dir: p.dir })
-    if (path) toast(`已导出「${p.name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
+    if (folder && (await ready())) await exported({ job: randomId(), folder, dir, name })
   },
 
-  /** Moves the project to the trash; `listed` lists the projects again, after the move and after 撤销. */
-  async trash(p: Listed, listed: () => void): Promise<void> {
+  /**
+   * Deletes the open project, or takes it off the list, which only one that is not open can be: the kernel opens the
+   * first of `others`, the folders of other projects, that opens, else a new one, and the page that loads for that one
+   * removes this one (`State.toRemove`).
+   */
+  async removeOpen(project: ToRemove, others: readonly string[]): Promise<void> {
+    // As the kernel would refuse once another had opened in its place, for nothing.
+    if (!project.forget && underExport().some(({ dir }) => dir === project.dir)) throw new Error(EXPORTING_NOW)
+    // Deleted, it takes what is not saved along.
+    await (project.forget ? readyToOpen() : finishNow())
+    const leaving = openAny(others).then((answer) => {
+      removeNext(project)
+      return answer
+    })
+    reloadAfter(leaving)
+    await go(await leaving)
+  },
+
+  /**
+   * Moves the project to the trash, what this browser keeps by its folder going with it, as a new project may get that;
+   * `listed` lists the projects again, after the move and after 撤销.
+   */
+  async trash(store: Store, p: Named & Pick<ProjectSummary, 'key'>, listed: () => void): Promise<void> {
     const { batch } = await api.trashProject(p.dir)
+    const { principal, server } = store.state
+    const dropped = [dropStart(store.state, p.dir), dropHomeProject(homeOrganizationKey(principal, server), p)]
     listed()
-    toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(listed, failed) })
+    const restored = () => {
+      for (const putBack of dropped) putBack()
+      listed()
+    }
+    toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(restored, failed) })
   },
 
   /**
@@ -124,30 +252,34 @@ export const projects = {
    * so until then the library only hides it. `hidden(false)` shows it again after 撤销 or a failure; `listed` lists the
    * projects once it is off.
    */
-  forget(p: Listed, hidden: (on: boolean) => void, listed: () => void): void {
+  forget(p: Named, hidden: (on: boolean) => void, listed: () => void): void {
     hidden(true)
     const now = () => {
       clearTimeout(later)
-      forgetting.delete(now)
+      unfinished.delete(now)
       return api.forgetProject(p.dir).then(listed, (error: unknown) => {
         hidden(false)
         failed(error)
       })
     }
     const later = setTimeout(() => void now(), ACTION_MS)
-    forgetting.add(now)
+    unfinished.add(now)
     toast(`已从列表移除「${p.name}」`, ACTION_MS, {
       label: '撤销',
       run: () => {
         clearTimeout(later)
-        forgetting.delete(now)
+        unfinished.delete(now)
         hidden(false)
       },
     })
   },
 
-  /** Moves the open project's unused files to its trash; `counted` counts them again, after the move and after 撤销. */
+  /**
+   * Moves the open project's unused files to its trash, once those of what was just made here are known to be used;
+   * `counted` counts them again, after the move and after 撤销.
+   */
   async clean(counted: () => void): Promise<void> {
+    if (!(await allSaved('清理'))) return
     const { batch, count, bytes: size } = await api.cleanUnused()
     counted()
     if (!batch) {
@@ -162,8 +294,8 @@ export const projects = {
 
   importFile: (file: File): Promise<void> => importFrom({ file }),
 
-  /** Opens the sample board the app came with as a new project. */
-  openSampleBoard: (): Promise<void> => opened(() => api.openSampleBoard()),
+  /** Opens the sample board the app came with as a new project; with `keep` the open one stays though nothing is in it. */
+  openSampleBoard: (keep: boolean): Promise<void> => opened(() => api.openSampleBoard(keep)),
 
   /**
    * Asks for a project file on the kernel's machine and imports it; a desktop window on a server asks for one on this

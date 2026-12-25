@@ -150,12 +150,33 @@ it('a fit of a card in a narrow window, whose inspector is a sheet over the bott
   expect({ z: Number(z.toFixed(3)), clear: y + card.h * z <= 330 }).toEqual({ z: Number((165 / 420).toFixed(3)), clear: true })
 })
 
+it('a fit whose padding a short window cuts short shows what it goes to right of the tool rail, its ports too', () => {
+  const { view, nav } = setup()
+  // 240 px high: the padding is cut to a quarter of that, 60 px, which would leave the card's left under the rail.
+  view.viewport = { w: 1000, h: 240 }
+  const wide = { x: 0, y: 0, w: 1600, h: 200 }
+  nav.goTo(wide)
+  expect(view.camera.x + wide.x * view.camera.z).toBeGreaterThanOrEqual(96)
+})
+
 it('a fit shows what it goes to right of a panel open at the left edge', () => {
   const { view, nav } = setup()
   view.insets.left = 460
   nav.goTo(A)
   const z = view.camera.z
   expect({ left: view.camera.x + A.x * z, right: view.camera.x + (A.x + A.w) * z }).toEqual({ left: 580, right: 880 })
+})
+
+it('a fit of everything shows the whole of a frame that reaches past its cards', async () => {
+  const { view, nav } = setup()
+  const frame = { x: -200, y: -200, w: 1400, h: 900 }
+  nav.places = { all: () => [A], selected: () => [], groups: () => [frame] }
+  nav.fitAll()
+  await vi.advanceTimersByTimeAsync(0)
+  // The frame's edges on screen, in the 1000 × 800 window.
+  const { x, y, z } = view.camera
+  const [left, top, right, foot] = [x + frame.x * z, y + frame.y * z, x + (frame.x + frame.w) * z, y + (frame.y + frame.h) * z]
+  expect(left >= 0 && top >= 0 && right <= 1000 && foot <= 800).toBe(true)
 })
 
 it('a text grown 100 px past the room’s foot moves the camera up by 100, at the same zoom', () => {
@@ -351,16 +372,10 @@ describe('camera history', () => {
     expect(backs).toBe(HISTORY_LIMIT - 1)
   })
 
-  it('records nothing while the library shows, and starts again for another project', () => {
-    const { view, nav } = setup()
+  it('starts again for another project', () => {
+    const { nav } = setup()
     nav.goTo(A)
     nav.goTo(B)
-    nav.setScope(null)
-    view.move({ x: 9000, y: 9000, z: 0.1 })
-    vi.advanceTimersByTime(SETTLE_MS)
-    nav.back()
-    expect(view.camera).toEqual({ x: 9000, y: 9000, z: 0.1 })
-    nav.setScope('project')
     expect(nav.canBack).toBe(true)
     nav.setScope('another')
     expect([nav.canBack, nav.canForward]).toEqual([false, false])

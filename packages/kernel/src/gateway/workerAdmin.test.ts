@@ -48,6 +48,10 @@ it('makes the call an owner’s page asks of the worker through the kernel it fo
 
 it.each<[string, () => { project: string; ask: WorkerAsk }]>([
   ['a member’s request', () => ({ project: 'a', ask: worker(admin.open('a', MEMBER, false).id, 'setGpuRate', [null]) })],
+  [
+    'a member’s request to restart an engine',
+    () => ({ project: 'a', ask: worker(admin.open('a', MEMBER, false).id, 'jobsRestartEngine') }),
+  ],
   ['a request never forwarded', () => ({ project: 'a', ask: worker('made-up', 'setGpuRate', [null]) })],
   [
     'an owner’s request already answered',

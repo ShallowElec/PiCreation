@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('in a window narrower than 900 px the inspector is a sheet along the bottom, and ✦ stands above it', async () => {
   const app = await launch()
@@ -20,15 +20,15 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(760 * 0.55, 0)
     const [star, panel] = [await window.locator('.corner .star').boundingBox(), await sheet.boundingBox()]
     expect(star && panel && star.y + star.height <= panel.y).toBe(true)
-    // Editing shows no sheet, so the timeline keeps to the bottom edge instead of standing where the sheet would be.
+    // Editing takes the whole page. Its own panel and state row replace the canvas sheet.
     const picture = node(window, '雾中灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.click()
     await window.keyboard.press('e')
-    await expect(sheet).toHaveCount(0)
-    const timeline = window.locator('.timeline')
-    await expect(timeline).toBeVisible()
-    await expect.poll(async () => (await timeline.boundingBox())?.y).toBeGreaterThan(760 * 0.55)
+    const edit = window.locator('.edit-page')
+    await expect(edit).toBeVisible()
+    await expect(edit.getByRole('complementary', { name: '编辑面板' })).toBeVisible()
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -48,8 +48,8 @@ test('in an 800 × 640 page with the sheet open, the rail fits between the proje
     const sheet = window.getByRole('complementary', { name: '参数面板' })
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(640 * 0.55, 0)
     const box = (selector: string) => window.locator(selector).boundingBox()
-    const [rail, bar, star, panel] = await Promise.all([box('.rail'), box('.project-cluster'), box('.corner .star'), sheet.boundingBox()])
-    if (!rail || !bar || !star || !panel) throw new Error('the rail, the project bar, ✦ or the sheet is missing')
+    const [rail, bar, star, panel] = await Promise.all([box('.rail'), box('.frame-header'), box('.corner .star'), sheet.boundingBox()])
+    if (!rail || !bar || !star || !panel) throw new Error('the rail, the header, ✦ or the sheet is missing')
     expect(rail.y).toBeGreaterThanOrEqual(bar.y + bar.height)
     expect(rail.y + rail.height).toBeLessThanOrEqual(star.y)
     expect(star.y + star.height).toBeLessThanOrEqual(panel.y)
@@ -147,7 +147,7 @@ test('a card’s model menu beside the inspector shows whole, over the inspector
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
-    // Its right edge near the inspector, which takes the right of the window: the menu, beside the card, is over it.
+    // Its right edge near the inspector, which takes the right of the window: the menu, opening at its chip, is over it.
     await makePicture(window, [0.55, 0.3], '雾中灯塔')
     const model = node(window, '雾中灯塔').locator('[data-tip^="模型："]')
     await model.click()
@@ -173,9 +173,8 @@ test('an edit step’s model menu opens whole beside the step’s settings, and 
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.click()
     await window.keyboard.press('e')
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '指令编辑' }).click()
-    await window.locator('[data-tip^="模型：自动"]').click()
+    const panel = window.getByRole('complementary', { name: '编辑面板' })
+    await panel.locator('[data-tip^="模型：自动"]').click()
     await expect(window.locator('.menu')).toBeVisible()
     expect(await drawnWhole(window)).toBe(true)
     const row = window.locator('.menu .picker-row[aria-label]:not([aria-disabled])').first()
@@ -197,12 +196,14 @@ test('the inspector of a picture with an input and a text for its prompt does no
     const lighthouse = node(window, '雾中灯塔')
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
-    await cabin.locator('[data-port-in="prompt"]').click()
-    await window.getByRole('button', { name: '新建文本' }).click()
-    await expect(window.locator('.card2d.text')).toContainText('海边的小屋')
+    await cabin.getByRole('button', { name: '引入提示词片段' }).click()
+    await window.getByRole('button', { name: '新建提示词片段' }).click()
+    // The new snippet's field takes the keys; left, the drag below types nothing into it.
+    await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
+    await window.keyboard.press('Escape')
     await lighthouse.locator('.card2d-out').hover()
     await window.mouse.down()
-    await cabin.locator('[data-port-in="reference"]').hover()
+    await aimInput(window, cabin, 'reference')
     await window.mouse.up()
     await cabin.locator('.card2d-media').click()
     const body = window.locator('.inspector .inspector-body')

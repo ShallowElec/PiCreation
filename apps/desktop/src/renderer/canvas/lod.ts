@@ -4,6 +4,7 @@
  * out, then its port, veil and status line, until it is a single coloured dot.
  */
 import { CARD_CHROME, CARD_GAP } from '@picreation/kernel/shared/layout'
+import type { Rect } from './camera'
 
 /**
  * - `full`: everything.
@@ -31,6 +32,9 @@ const NAME_HEIGHT = 22
  * allows; further out it shrinks with the world instead of covering the cards above.
  */
 export const frameNameScale = (zoom: number): number => Math.min(1 / zoom, NAME_ROOM / NAME_HEIGHT)
+
+/** The box a frame takes on the canvas around its own `box`: with its name over it, at any zoom. */
+export const frameFootprint = (box: Rect): Rect => ({ ...box, y: box.y - NAME_ROOM, h: box.h + NAME_ROOM })
 
 /**
  * The level a picture `screenWidth` CSS pixels wide is drawn at. A `held` picture (selected, open, being dragged, or

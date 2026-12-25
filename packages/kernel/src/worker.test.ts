@@ -9,7 +9,7 @@ import { homedir, tmpdir, uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
-import type { CheckResult, Choice, ModelEntry } from '@picreation/plugin-api'
+import type { CheckResult, Choice, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
 import { useProxy } from './download'
@@ -19,6 +19,7 @@ import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { WorkerClient } from './machines/client'
 import { extract } from './extract'
+import { FORMAT } from './formats'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import {
@@ -38,6 +39,7 @@ import type { ModelDownloadResult, SiteOffer, SiteStep } from './shared/sites'
 import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
 import { KernelError, type CallContext } from './shared/rpc'
+import { weights } from './testing'
 import {
   ACCOUNT_HEADER,
   itemOffered,
@@ -330,6 +332,7 @@ it.each([
   'idleShutdown',
   'workerState',
   'cancelAccount',
+  'jobsRestartEngine',
   'downloadsApprove',
   'clientAdd',
   'clientRevoke',
@@ -453,6 +456,22 @@ it('tells the asker that the admin cancelled their download, and names no one on
     expect(view.downloads.find((d) => d.id === owners)).toMatchObject({ name: 'owners' })
     expect(view.downloads.find((d) => d.id === owners)?.account).toBeUndefined()
     await call(TOKEN, 'cancelDownload', owners)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+  }
+})
+
+it('does not let a member restore a download the admin cancelled', async () => {
+  const alice = await kernelClient(['alice'])
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    const id = await call<string>(alice, 'downloadsStart', { ...DOWNLOAD, file: 'admin-cancelled.safetensors' }, ALICE)
+    await call(TOKEN, 'cancelSoonDownload', id)
+    await expect(call(alice, 'undoCancelSoonDownload', id)).rejects.toMatchObject({ code: 'not-found' })
+    await call(TOKEN, 'undoCancelSoonDownload', id)
+    await call(alice, 'cancelSoonDownload', id)
+    await call(alice, 'undoCancelSoonDownload', id)
+    await call(TOKEN, 'cancelDownload', id)
   } finally {
     await call(TOKEN, 'downloadsAnyone', false)
   }
@@ -639,7 +658,7 @@ it('takes no new job, nor a download a kernel client asks for, while its disk is
     const { client, token } = await clients.add('kernel', '项目')
     await clients.setAccounts(client.id, ['alice'])
     const asClient = { principal: clients.verify(token) ?? undefined }
-    const refused = { code: 'refused', message: '服务器磁盘空间不足' }
+    const refused = { code: 'refused', message: '服务器磁盘空间不足，请所有者腾出空间' }
     await expect(full.dispatch('jobsSubmit', ['fake', request, 'full', ALICE], asClient)).rejects.toMatchObject(refused)
     await expect(full.dispatch('jobsSubmit', ['fake', request, 'full'], {})).rejects.toMatchObject(refused)
     await expect(full.dispatch('downloadsStart', [DOWNLOAD, ALICE], asClient)).rejects.toMatchObject(refused)
@@ -683,7 +702,8 @@ it.each([
 async function pathsWorker(
   data: string,
   failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
-  flow: Pick<Choice, 'id' | 'formerIds'> = { id: `workflow:${data}/flows/a.json` },
+  flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly'> = { id: `workflow:${data}/flows/a.json` },
+  state: { ready: boolean; busy?: string } = { ready: true },
 ): Promise<{ kernel: Kernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
   await mkdir(join(plugins, 'paths'), { recursive: true })
@@ -704,7 +724,7 @@ async function pathsWorker(
     export function activate(context) {
       context.backends.register({
         id: 'paths',
-        catalog: () => ({ ready: true, models: [{ ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }],
+        catalog: () => ({ ...${JSON.stringify(state)}, models: [{ ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }],
           capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: false, reason: ${said} }),
@@ -714,7 +734,7 @@ async function pathsWorker(
         },
         generate: async (request, job) => {
           job.progress({ phase: ${JSON.stringify(`loading ${join(homedir(), 'flows', 'a.json')}`)} })
-          throw new Error(${said})
+          throw Object.assign(new Error(${said}), { said: 'raw: ' + ${said} })
         },
       })
     }`,
@@ -735,6 +755,17 @@ async function pathsWorker(
   })
   return { kernel, flow: listed.models.find((m) => m.backend === 'paths')?.id ?? '' }
 }
+
+it('tells a check that its engine is still starting, apart from one that cannot run it', async () => {
+  const data = join(dir, 'starts')
+  const { kernel } = await pathsWorker(data, undefined, undefined, { ready: false, busy: '正在加载模型' })
+  try {
+    const checked = await kernel.dispatch('backendCheck', ['paths', { ...request, model: 'any' }], {})
+    expect(checked).toEqual({ ok: false, reason: '正在加载模型', starting: true })
+  } finally {
+    await kernel.close()
+  }
+})
 
 it('lists a workflow under the same id of no path when started again on its data folder', async () => {
   const data = join(dir, 'named')
@@ -1562,6 +1593,26 @@ it('tells a kernel client a job’s phase with the worker’s files by their nam
   }
 })
 
+it('runs a job of a model it lists as on the processor alone while another holds the GPU', async () => {
+  const data = join(dir, 'beside')
+  await mkdir(join(dir, 'plugins-beside'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins-beside', 'fake-backend'))
+  const { kernel, flow } = await pathsWorker(data, undefined, { id: `workflow:${data}/sam.onnx`, processorOnly: true })
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const submit = async (backend: string, asked: JobRequest) =>
+      ((await kernel.dispatch('jobsSubmit', [backend, asked, backend], {})) as { job: string }).job
+    const picture = await submit('fake', { ...request, steps: 100_000 })
+    const click = await submit('paths', { ...request, model: flow })
+    expect((await events(click, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)).toMatchObject({ type: 'failed' })
+    expect(((await kernel.dispatch('jobsList', [], {})) as JobList).queue).toMatchObject([{ id: picture, state: 'running' }])
+    await kernel.dispatch('jobsCancel', [picture], {})
+  } finally {
+    await served.close()
+    await kernel.close()
+  }
+})
+
 it.each<[string, (plugin: string, temp: string) => string]>([
   ['its plugin’s folder', (plugin) => plugin],
   ['its temp folder', (_, temp) => temp],
@@ -1578,7 +1629,7 @@ it.each<[string, (plugin: string, temp: string) => string]>([
   try {
     const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'k'], {})) as { job: string }
     const ended = (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)
-    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>' })
+    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>', detail: 'raw: cannot list <folder>' })
   } finally {
     if (before === undefined) delete process.env.TMPDIR
     else process.env.TMPDIR = before
@@ -1747,6 +1798,36 @@ it('lists what a model still lacks to its client without the worker’s paths', 
   expect(listed.models[0]?.lacking).toEqual(['模型文件 umt5_xxl_fp8.safetensors', '节点包 ComfyUI-KJNodes'])
 })
 
+it('lists why a backend cannot run, what it is busy with and its other words to its client without the worker’s paths', () => {
+  // A file in its data folder, one in a folder it does not know, and the data folder itself.
+  const said = '找不到 /srv/worker/engines/v1/main.py 和 /opt/x/y.bin，数据文件夹 /srv/worker'
+  const choice = { id: 'v', name: 'v', note: said }
+  const offers = { vaes: [choice], loras: [choice], controls: [{ ...choice, kinds: ['depth'] }], samplers: [], schedulers: [] }
+  const info = {
+    models: [{ id: 'm', name: 'm', tiers: [], backend: 'failed', capabilities: [], note: said }],
+    runsOn: {},
+    backends: [
+      {
+        id: 'failed',
+        name: 'failed',
+        plugin: 'p',
+        ready: false,
+        problem: said,
+        key: { state: 'invalid', reason: said },
+        library: {
+          items: [{ id: 'v1', kind: 'engine', name: 'v1', state: 'failed', problem: said, detail: said, note: said, tip: said }],
+          problem: said,
+          unsupported: said,
+        },
+        offers,
+      },
+      { id: 'busy', name: 'busy', plugin: 'p', ready: false, busy: said, offers: { ...offers, vaes: [], loras: [], controls: [] } },
+    ],
+  } satisfies BackendInfo
+  const listed = listedByWorker(info, [], (text) => withoutPaths(text, ['/srv/worker']))
+  expect(listed).toEqual(JSON.parse(JSON.stringify(info).replaceAll(said, '找不到 main.py 和 y.bin，数据文件夹 <folder>')))
+})
+
 it.each(['/', '/s/share?k=key', '/mcp', '/thumbs/64/a.png'])('serves nothing at %s', async (path) => {
   expect((await fetch(`${base}${path}`, { headers: bearer })).status).toBe(404)
 })
@@ -1783,7 +1864,7 @@ it('logs a machine connecting as news, which leaves the count of unseen warnings
   }
 })
 
-it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan', async () => {
+it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan, no 素材库', async () => {
   const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   // A model the kernel would list from its own folder, were it to look through it.
   await mkdir(join(other, 'data', 'models'), { recursive: true })
@@ -1803,11 +1884,13 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
       ['machinesRename', ['server', '我的']],
       ['machinesAdd', [{ name: '机房', transport: { kind: 'direct', url: base, token: 't' }, billed: false }]],
       ['componentCheck', []],
+      ['openMaterials', []],
     ] as const)
       await expect(kernel.dispatch(name, args, {})).rejects.toMatchObject({ code: 'unavailable' })
     expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
     expect((await kernel.session()).components).toEqual([])
-    await expect(stat(join(other, 'data', 'machines.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    for (const name of ['machines.json', 'materials'])
+      await expect(stat(join(other, 'data', name))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
     await kernel.close()
     await rm(other, { recursive: true, force: true })
@@ -1821,9 +1904,13 @@ it('tells the pages of a kernel on the server when its gateway says the machine 
     () => undefined,
     (listener) => listeners.push(listener),
   )
+  const project = join(other, 'projects', '海边')
+  await mkdir(project, { recursive: true })
+  await writeFile(join(project, 'project.json'), JSON.stringify({ version: FORMAT, name: '海边', document: { nodes: {}, edges: {} } }))
   const kernel = await createKernel({
     dataDir: join(other, 'data'),
     projectsDir: join(other, 'projects'),
+    project,
     version: '1.2.3',
     principalHeader: true,
     gateway,
@@ -2488,7 +2575,7 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
 it('names the engines an owner’s page finds the worker’s models by as the page lists them, and finds a model by one of them', async () => {
   const elsewhere = await mkdtemp(join(dir, 'models-'))
   const file = join(elsewhere, 'named.safetensors')
-  await writeFile(file, 'weights run on the server')
+  await writeFile(file, weights('run on the server'))
   // Backend `runner` of plugin `test.runner`, which runs that file.
   const runner = `export function activate(context) {
     context.backends.register({
@@ -2569,7 +2656,7 @@ it(
     })
     const data = join(root, 'worker')
     await mkdir(join(data, 'models'), { recursive: true })
-    await writeFile(join(data, 'models', 'owned.safetensors'), 'the owner’s weights')
+    await writeFile(join(data, 'models', 'owned.safetensors'), weights('the owner’s'))
     const owned = await createKernel({
       dataDir: data,
       worker: true,
@@ -2788,7 +2875,6 @@ const SERVER_FIRST_RUN: FirstRunInfo = {
   ],
   found: [],
   disk: { path: '/srv/picreation/worker/models', freeBytes: 1, totalBytes: 2 },
-  projectsDisk: { freeBytes: 1, totalBytes: 2 },
   sampleBoard: false,
 }
 
@@ -2815,18 +2901,13 @@ it('answers an owner’s first run on a server with its worker’s GPU and plans
   try {
     const owner = (await kernel.dispatch('firstRun', [], gateway.as(OWNER_PAGE))) as FirstRunInfo
     const member = (await kernel.dispatch('firstRun', [], { principal: MEMBER_PAGE })) as FirstRunInfo
-    // Where the pictures go and the sample are the project kernel's own.
+    // The sample is the project kernel's own.
     expect(owner).toMatchObject({
       gpu: SERVER_FIRST_RUN.gpu,
       plans: SERVER_FIRST_RUN.plans,
       disk: SERVER_FIRST_RUN.disk,
       sampleBoard: true,
     })
-    // Free space moves between two reads of a live disk, so the disk is told by its size, which the worker's is not.
-    expect([owner.projectsDisk?.totalBytes, owner.projectsDisk?.totalBytes === SERVER_FIRST_RUN.projectsDisk?.totalBytes]).toEqual([
-      member.projectsDisk?.totalBytes,
-      false,
-    ])
     expect([member.gpu, member.plans, member.sampleBoard]).toEqual([undefined, [], true])
   } finally {
     await kernel.close()

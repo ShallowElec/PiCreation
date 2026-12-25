@@ -8,12 +8,13 @@ import type { ImportedRecipe, JobState, ModelChoice } from '@picreation/plugin-a
 
 export const FLOW = 'fake-flow'
 
-/** A model with one field of each type a model's field can be. */
+/** A model with one field of each type a model's field can be, which the pretend engine's page opens (`edit`). */
 export const FLOW_MODEL: ModelChoice = {
   id: FLOW,
   name: '演示工作流',
   tiers: ['standard'],
   capabilities: ['text-to-image'],
+  opensInEngine: true,
   fields: [
     {
       id: 'style',

@@ -10,7 +10,7 @@ import { frameBox, membersOf, readFrame, type Box, type FrameParams } from '../s
 import { nodeRect, readImage, shownResult, sockets, stillOf, type ImageParams, type Socket } from '../shared/image'
 import { cardRect } from '../shared/layout'
 import { roleHue } from '../shared/roles'
-import { readText, type TextParams } from '../shared/text'
+import { readNote, readText, type TextParams } from '../shared/text'
 import { steppedWidth, type ThumbWidth } from '../shared/thumbs'
 import type { ClientView } from '../shared/view'
 
@@ -28,9 +28,10 @@ const webp = async (image: Sharp): Promise<AgentPicture> => ({
   data: (await image.webp({ quality: 80 }).toBuffer()).toString('base64'),
 })
 
-/** The picture at `path` as a WebP of at most `max` pixels on its longest side, never enlarged. */
+/** The picture at `path` as it shows, as a WebP of at most `max` pixels on its longest side, never enlarged. */
 export async function downscale(path: string, max = MAX_SIDE): Promise<AgentPicture> {
-  return webp((await loadSharp())(path).resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true }))
+  const image = (await loadSharp())(path).autoOrient()
+  return webp(image.resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true }))
 }
 
 export interface ScenePicture {
@@ -42,6 +43,7 @@ export interface ScenePicture {
   hidden?: string
 }
 
+/** A text, or a note, which holds the same. */
 export interface SceneText {
   id: string
   t: TextParams
@@ -57,18 +59,29 @@ export interface SceneFrame {
   members: string[]
 }
 
-/** The pictures, texts and frames of `doc` where the page draws them. Nodes that only a plugin draws have no box here. */
-export function sceneOf(doc: ProjectDocument): { pictures: ScenePicture[]; texts: SceneText[]; frames: SceneFrame[] } {
+/**
+ * The pictures, texts, notes and frames of `doc` where the page draws them. Nodes that only a plugin draws have no box
+ * here.
+ */
+export function sceneOf(doc: ProjectDocument): {
+  pictures: ScenePicture[]
+  texts: SceneText[]
+  notes: SceneText[]
+  frames: SceneFrame[]
+} {
   const pictures = Object.values(doc.nodes).flatMap((node) => {
     const p = readImage(node)
     return p ? [{ id: node.id, node, p, rect: nodeRect(node, p) }] : []
   })
-  const texts = Object.values(doc.nodes).flatMap((node) => {
-    const t = readText(node)
-    return t ? [{ id: node.id, t, rect: cardRect(node) }] : []
-  })
-  // A text folds into a collapsed frame as a picture does, as on the page.
-  const rects = new Map([...pictures, ...texts].map((s) => [s.id, s.rect]))
+  const cards = (read: typeof readText) =>
+    Object.values(doc.nodes).flatMap((node) => {
+      const t = read(node)
+      return t ? [{ id: node.id, t, rect: cardRect(node) }] : []
+    })
+  const texts = cards(readText)
+  const notes = cards(readNote)
+  // A text or a note folds into a collapsed frame as a picture does, as on the page.
+  const rects = new Map([...pictures, ...texts, ...notes].map((s) => [s.id, s.rect]))
   const frames = Object.values(doc.nodes).flatMap((node) => {
     const f = readFrame(node)
     return f ? [{ id: node.id, f, box: frameBox(node, f), members: membersOf(doc, node.id, (n) => rects.get(n.id) ?? null) }] : []
@@ -78,7 +91,7 @@ export function sceneOf(doc: ProjectDocument): { pictures: ScenePicture[]; texts
     const hidden = folded.get(s.id)
     return hidden === undefined ? s : { ...s, hidden }
   }
-  return { pictures: pictures.map(fold), texts: texts.map(fold), frames }
+  return { pictures: pictures.map(fold), texts: texts.map(fold), notes: notes.map(fold), frames }
 }
 
 /** An oklch colour in sRGB hex, since the SVG renderer does not read oklch. */
@@ -124,9 +137,9 @@ const svg = (width: number, height: number, body: string[]): OverlayOptions => (
 /**
  * What the page `view` is looking at, drawn from `doc` as a WebP of at most 1024 pixels on its longest side and never
  * more than the page's own pixels: each picture's thumbnail (from `thumbnail`) at its place, frames as named outlines,
- * texts as cards with their names and the start of their words, lines in their roles' colours, the selection with a
- * light contour, and each picture's and text's handle (`label`) in its corner, so a model can tie what it sees to the
- * records it reads.
+ * texts and notes as cards with their names and the start of their words, lines in their roles' colours, the selection
+ * with a light contour, and each picture's, text's and note's handle (`label`) in its corner, so a model can tie what it
+ * sees to the records it reads.
  */
 export async function composeView(
   doc: ProjectDocument,
@@ -143,9 +156,9 @@ export async function composeView(
   const at = (r: Box): Box => ({ x: (r.x - vx) * scale, y: (r.y - vy) * scale, w: r.w * scale, h: r.h * scale })
   const box = (r: Box) => `x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"`
 
-  const { pictures, texts, frames } = sceneOf(doc)
+  const { pictures, texts, notes, frames } = sceneOf(doc)
   const shown = pictures.flatMap((s) => (s.hidden === undefined ? [{ ...s, r: at(s.rect) }] : []))
-  const cards = texts.flatMap((s) => (s.hidden === undefined ? [{ ...s, r: at(s.rect) }] : []))
+  const cards = [...texts, ...notes].flatMap((s) => (s.hidden === undefined ? [{ ...s, r: at(s.rect) }] : []))
   const rects = new Map([...shown, ...cards].map((s) => [s.id, s.r]))
   const below: string[] = []
   const above: string[] = []

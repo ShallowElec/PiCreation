@@ -1,7 +1,7 @@
 /** Calls that open, name, place, list and trash projects, say which app version ran before, and save what the user likes. */
 import { z } from 'zod'
-import type { Install, Navigation, ProjectSummary } from '../api'
-import { preferencesSchema, settingsSchema } from '../prefs'
+import type { Install, MovedProject, Navigation, ProjectSummary } from '../api'
+import { preferencesPatchSchema, settingsSchema } from '../prefs'
 import { absolutePath, call, type CallTable } from '../rpc'
 
 /**
@@ -10,20 +10,39 @@ import { absolutePath, call, type CallTable } from '../rpc'
  */
 export const TRASH_BATCH = /^([^/\\]+)-(\d{14})(?:-\d+)?$/
 
+export const NEW_PROJECT = '未命名项目'
+
+/** A name a new project is given, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
+export const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
+
 export const projectCalls = {
   /** Opens a new project; pages hear `project` and load it, or on a server the page goes to the address answered. */
   newProject: call('own').returns<Navigation | null>(),
   /**
-   * Opens the project in `dir`, making one there when it has none; pages hear `project` and load it, or on a server the
-   * page goes to the address answered.
+   * Opens the project in `dir`, making one there when the folder holds none and is not on the list, and refuses a
+   * folder that is not there; pages hear `project` and load it, or on a server the page goes to the address answered.
+   * `missing` is the listed project whose folder is gone and which the person says is in `dir` now: `dir` has to hold
+   * a project, and the list, the project's share links, the people it is shared with and the runs kept for it follow it
+   * there. When it is back where it was, that is opened instead; and when `dir` is another project of the list, that
+   * one is opened and `missing` stays listed.
    */
-  openProject: call('own', absolutePath('项目文件夹')).returns<Navigation | null>(),
+  openProject: call('own', absolutePath('项目文件夹'), absolutePath('项目文件夹').optional()).returns<Navigation | null>(),
   /** Renames the project in `dir`, the open one without it. */
   renameProject: call('own', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
-  /** Makes new projects in `dir` from now on; returns it. */
+  /**
+   * Makes new projects in `dir` from now on; returns it. Whatever would put a project in it while it is gone is refused
+   * with `folder-gone`: only the app's own projects folder is made.
+   */
   moveProjects: call('own', absolutePath('项目位置')).returns<string>(),
+  /**
+   * Moves the projects in `dirs` into `folder`, each under its own folder name or one free there, and answers where each
+   * went; the open project and one another kernel has open stay where they are. Not on a server.
+   */
+  relocateProjects: call('own', z.array(absolutePath('项目文件夹')).min(1), absolutePath('项目位置')).returns<MovedProject[]>(),
   /** Every project in the projects folder and every one opened from elsewhere, those opened last first. */
   listProjects: call('own').returns<ProjectSummary[]>(),
+  /** The folders of the projects in `folder`, as the projects folder's are found: in the one it was before, say. */
+  projectsIn: call('own', absolutePath('项目位置')).returns<string[]>(),
   /** Moves a project in the projects folder, not the open one, to its trash; `batch` brings it back. */
   trashProject: call('own', absolutePath('项目文件夹')).returns<{ batch: string }>(),
   /** Moves a trashed project back, under another name when its own was taken since. */
@@ -32,6 +51,11 @@ export const projectCalls = {
   forgetProject: call('own', absolutePath('项目文件夹')).returns(),
   /** The app version run before this one, with the project format it wrote; null when no other ran here. */
   installs: call('view').returns<Install | null>(),
-  saveSettings: call('own', settingsSchema).returns(),
-  savePreferences: call('own', preferencesSchema).returns(),
+  /** Changes the defaults for new pictures named and leaves the others as they are, as `savePreferences` does. */
+  saveSettings: call('own', settingsSchema.partial()).returns(),
+  /**
+   * Changes the preferences named and leaves the others as they are, of `taskModels` the tasks named, null for one taken
+   * back; the person's pages hear all of them on `person`, and again as they were when they could not be kept.
+   */
+  savePreferences: call('own', preferencesPatchSchema).returns(),
 } satisfies CallTable

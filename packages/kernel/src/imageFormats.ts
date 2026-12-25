@@ -1,16 +1,17 @@
 /**
  * The kernel's side of the `exporters` and `importers` contributions: writing a picture's recipe into its file through
- * the first exporter of a plugin turned on that takes the file's type, and reading it back through the importers that
- * take it (the built-in ones are `plugins/formats-basic`). Writers and readers run in their plugin's process and
- * exchange files by path; the kernel only picks them and puts a written file in place. A file brought in without a
- * picture, such as a workflow, is read the same way, from a copy the kernel writes for each importer. On a server, the
- * importers of the plugins only its worker runs, such as an engine's workflow reader, take their turn in the same order,
- * reading the file on the worker (`RemoteImporter`).
+ * the first exporter of a plugin turned on that takes the file's type, giving it as text other tools read for the
+ * clipboard, and reading it back through the importers that take it (the built-in ones are `plugins/formats-basic`).
+ * Writers and readers run in their plugin's process and exchange files by path; the kernel only picks them and puts a
+ * written file in place. A file brought in without a picture, such as a workflow, is read the same way, from a copy the
+ * kernel writes for each importer. On a server, the importers of the plugins only its worker runs, such as an engine's
+ * workflow reader, take their turn in the same order, reading the file on the worker (`RemoteImporter`).
  */
 import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { ExportMeta } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
+import { fileSays, labelFile } from './label/file'
 import type { RequestFolders } from './requestFolders'
 import type { Contribution } from './shared/api'
 import type { Account, ServerImporter } from './shared/calls/worker'
@@ -34,13 +35,15 @@ export type ImporterVia = (importer: { plugin: string; id: string }, file: strin
  * Which importers `read` asks and how: those of `plugin` alone, `via` another way, for `account`. The importers elsewhere
  * are asked only for a person named, or `via`: what they read they keep, which only someone who may change the project
  * may cause. With `rejects`, a read that no importer answered, where one failed, rejects with the first failure instead
- * of answering null, for a caller that tries again later rather than does without a recipe.
+ * of answering null, for a caller that tries again later rather than does without a recipe. With `keepsNothing`, only
+ * those that declare they keep nothing of what they read are asked, for a file nobody has brought in to make from.
  */
 export interface ReadOptions {
   plugin?: string
   account?: Account
   via?: ImporterVia
   rejects?: boolean
+  keepsNothing?: boolean
 }
 
 /**
@@ -74,6 +77,8 @@ interface Asked {
   id: string
   name: string
   order: number
+  /** Whether it may keep or list something of the file; true unless it declares otherwise. */
+  keeps: boolean
   remote?: RemoteImporter
 }
 
@@ -179,16 +184,18 @@ export class ImageFormats {
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
     reading: (plugin: string, ask: (file: string) => Promise<unknown>) => Promise<unknown>,
-    { plugin: of, account, via, rejects }: ReadOptions,
+    { plugin: of, account, via, rejects, keepsNothing }: ReadOptions,
   ): Promise<{ value: T; by: string } | null> {
     const here: Asked[] = this.#d.contributions
       .list('importers', { enabled: true })
       .filter((i) => i.data.mime.includes(mime))
-      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.data.name, order: i.data.order ?? Infinity }))
+      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.data.name, order: i.data.order ?? Infinity, keeps: i.data.keeps ?? true }))
     const elsewhere: Asked[] = (account || via ? (this.#d.remote?.() ?? []) : [])
       .filter((i) => i.mime.includes(mime))
-      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.name, order: i.order ?? Infinity, remote: i }))
-    const importers = [...here, ...elsewhere].filter((i) => of === undefined || i.plugin === of).sort((a, b) => a.order - b.order || 0)
+      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.name, order: i.order ?? Infinity, keeps: true, remote: i }))
+    const importers = [...here, ...elsewhere]
+      .filter((i) => (of === undefined || i.plugin === of) && !(keepsNothing && i.keeps))
+      .sort((a, b) => a.order - b.order || 0)
     const failures: unknown[] = []
     for (const importer of importers) {
       const ask = (file: string) =>
@@ -210,6 +217,26 @@ export class ImageFormats {
     return null
   }
 
+  /**
+   * The recipe in `meta` as text other tools read, such as A1111's `parameters`: the first text the exporters of the
+   * plugins turned on give, asked in their order; null when none gives one, as an exporter without text gives none. One
+   * that fails is passed over, as a copy of the settings still goes without its text; the log says why.
+   */
+  async text(meta: ExportMeta): Promise<string | null> {
+    for (const exporter of this.#d.contributions.list('exporters', { enabled: true })) {
+      try {
+        const text = await this.#d.invoke(exporter.plugin, `exporter:${exporter.id}`, 'text', [meta])
+        if (text !== null && typeof text !== 'string') throw new Error('its text is not a string')
+        if (text) return text
+      } catch (error) {
+        this.#d.warn(
+          `exporter ${exporter.id} of ${exporter.plugin} gave no text: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+    return null
+  }
+
   /** `bytes`, a picture of type `mime`, with `meta` inside; the same bytes when no exporter takes the type. */
   async embed(bytes: Uint8Array, mime: string, meta: ExportMeta): Promise<Uint8Array> {
     const exporter = this.#exporterFor(mime)
@@ -225,7 +252,8 @@ export class ImageFormats {
 
   /**
    * Runs `exporter` in a folder of its plugin's calls, as its plugin may read and write no other: `put` writes the
-   * picture there, and `take` takes what the exporter wrote before the folder goes.
+   * picture there, and `take` takes what the exporter wrote before the folder goes. An AI label the exporter lost is put
+   * back first, as any plugin may bring an exporter.
    */
   async #through<T>(
     exporter: Contribution<'exporters'>,
@@ -240,7 +268,11 @@ export class ImageFormats {
       const written = join(dir, 'embedded')
       await put(picture)
       await this.#d.invoke(exporter.plugin, `exporter:${exporter.id}`, 'embed', [picture, written, mime, meta])
-      return await take(written)
+      const { label } = await fileSays(picture)
+      if (label === undefined || (await fileSays(written)).label !== undefined) return await take(written)
+      const labelled = join(dir, 'labelled')
+      await labelFile(written, labelled, label)
+      return await take(labelled)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

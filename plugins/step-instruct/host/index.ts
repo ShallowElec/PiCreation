@@ -1,8 +1,8 @@
 /**
  * The edit step 指令编辑: a model that edits from an instruction changes the picture as the user's words say. The
  * app's redraw in instruct mode gives the model the region as its reference picture, at a size the model draws, and
- * blends what comes back through the painted mask, so outside it the picture stays exactly as it was; with no mask,
- * the whole picture is the model's.
+ * puts back what of the answer was asked for: with most models only what is inside the mask, and the rest stays exactly as
+ * it was; a model that is shown selections may also change what is round it. With no mask, the whole picture is the model's.
  */
 import { join } from 'node:path'
 import type { Bitmap, EditStepRunner, PluginContext, StepCall } from '@picreation/plugin-api'

@@ -33,3 +33,15 @@ it('names a job’s model from the library and cancels another person’s runnin
   await page.click('取消任务')
   expect(calls).toHaveBeenCalledWith('jobsCancel', ['j1'])
 })
+
+it('offers to restart the engine of a cancelled job that has not stopped, in place of cancelling it again', async () => {
+  const account = { id: 'b'.repeat(16), name: '小红' }
+  const list: JobList = { jobs: [], queue: [{ id: 'j1', account, kind: 'image', model: 'm', state: 'running', unanswered: true }] }
+  const calls = vi.spyOn(api, 'serverWorker').mockImplementation((name) => Promise.resolve(name === 'jobsList' ? list : undefined))
+  const session = { runs: [], principal: { scopes: ['admin'] }, backend: { models: [], backends: [] }, models: { models: [] } }
+  const page = mount(<Queue store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  await page.settle()
+  expect([page.text().includes('引擎还没有停止'), page.said().includes('取消任务')]).toEqual([true, false])
+  await page.click('重新启动引擎')
+  expect(calls).toHaveBeenCalledWith('jobsRestartEngine', [])
+})

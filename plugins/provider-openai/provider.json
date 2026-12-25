@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "openai",
   "note": "OpenAI 云端：GPT Image 生成与编辑图片，可按蒙版局部重绘，按用量计费。",
+  "jobsUrl": "https://platform.openai.com/usage",
   "baseUrl": "https://api.openai.com/v1",
   "auth": { "header": "Authorization", "value": "Bearer {{credentials.apiKey}}" },
   "currency": "USD",
@@ -9,6 +10,7 @@
     {
       "id": "gpt-image-2.6-flare",
       "name": "GPT Image 2.6 Flare",
+      "imageInputs": { "mode": "references", "maxImages": 16, "strength": false },
       "note": "生成速度快",
       "tiers": ["high", "medium", "low"],
       "seconds": 30,
@@ -38,6 +40,7 @@
     {
       "id": "gpt-image-2.6-sunburst",
       "name": "GPT Image 2.6 Sunburst",
+      "imageInputs": { "mode": "references", "maxImages": 16, "strength": false },
       "note": "适合精确编辑",
       "tiers": ["high", "medium", "low"],
       "seconds": 45,

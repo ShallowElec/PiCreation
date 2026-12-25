@@ -9,6 +9,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { ACCOUNT_HEADER, type Account } from '../shared/calls/worker'
+import { DISK_FULL, NO_ROOM, saying } from '../shared/reason'
 import { KernelError, STATUS, type ErrorCode } from '../shared/rpc'
 
 /**
@@ -35,30 +36,39 @@ const CODES = new Map(Object.entries(STATUS).map(([code, status]) => [status, co
 
 /**
  * What the worker answered a request it refused: the kernel's error by its code, or else by the status; a wrong token
- * (401) is one it will refuse again. An answer that is no kernel's JSON, such as a proxy's page, has its status only.
+ * (401) is one it will refuse again. An answer that is no kernel's JSON, such as a proxy's page, has its status only. A
+ * worker cannot say whose disk is full, which `diskFull` does.
  */
-async function refusal(res: Response): Promise<KernelError> {
-  const answered = (res.headers.get('content-type')?.includes('json') ? await res.json() : {}) as { error?: unknown; code?: unknown }
+async function refusal(res: Response, diskFull: () => string): Promise<KernelError> {
+  const answered = (res.headers.get('content-type')?.includes('json') ? await res.json() : {}) as {
+    error?: unknown
+    code?: unknown
+    detail?: unknown
+  }
   const code =
     typeof answered.code === 'string'
       ? (answered.code as ErrorCode)
       : (CODES.get(res.status) ?? (res.status === 401 ? 'forbidden' : 'internal'))
-  return new KernelError(code, typeof answered.error === 'string' ? answered.error : `远程机器出错（状态码 ${res.status}）`)
+  const said = typeof answered.error === 'string' ? answered.error : `远程机器出错（状态码 ${res.status}）`
+  return new KernelError(code, said.replace(NO_ROOM, diskFull()), {
+    detail: typeof answered.detail === 'string' ? answered.detail : undefined,
+  })
 }
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class WorkerClient {
   readonly #base: string
   readonly #auth: { authorization: string }
   /** Aborts, with an `Unreachable`, when the connection this client is for ends: what it still waits for then fails. */
   readonly #connection: AbortSignal
+  readonly #diskFull: () => string
   #heardAt = 0
 
-  constructor(baseUrl: string, token: string, connection: AbortSignal) {
+  /** `diskFull` is what a person hears when the worker's disk is full; without it the worker is a server's. */
+  constructor(baseUrl: string, token: string, connection: AbortSignal, diskFull = () => DISK_FULL) {
     this.#base = baseUrl
     this.#auth = { authorization: `Bearer ${token}` }
     this.#connection = connection
+    this.#diskFull = diskFull
   }
 
   /** When the worker was last heard from, an answer or a stream's bytes, keepalives included; 0 before it was. */
@@ -75,7 +85,7 @@ export class WorkerClient {
   #failure(signal: AbortSignal, error: unknown, what: string): unknown {
     if (signal.aborted) return signal.reason
     if (error instanceof Unreachable || error instanceof KernelError) return error
-    return new Unreachable(`${what}：${message(error)}`, { cause: error })
+    return new Unreachable(saying(what, error), { cause: error })
   }
 
   /** `fetch` of `path`, with what failed to reach the worker as `Unreachable` and a refusal as `KernelError`. */
@@ -87,7 +97,7 @@ export class WorkerClient {
       throw this.#failure(init.signal, error, '连不上远程机器')
     }
     this.#heardAt = Date.now()
-    if (!res.ok) throw await refusal(res)
+    if (!res.ok) throw await refusal(res, this.#diskFull)
     return res
   }
 

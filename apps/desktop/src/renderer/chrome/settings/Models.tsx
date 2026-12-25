@@ -16,11 +16,14 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import type { BackendInfo, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
+import { createPortal } from 'react-dom'
+import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
-import { money } from '@picreation/kernel/shared/image'
+import { canMake, capabilitiesOf, money, runnableModels } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import {
+  againFrom,
   LIBRARY_FAMILIES,
   MODEL_FORMATS,
   type Facet,
@@ -31,28 +34,43 @@ import {
   type ModelsPage,
   sourceOf,
 } from '@picreation/kernel/shared/models'
-import { keyAction, localStart, modelStanding, unreached, type ModelStanding, type Standing } from '@picreation/kernel/shared/standing'
+import {
+  engineBuilds,
+  engineState,
+  keyAction,
+  localStart,
+  modelStanding,
+  recommends,
+  unreached,
+  type ModelStanding,
+  type Standing,
+} from '@picreation/kernel/shared/standing'
 import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
-import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
-import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, Trash, Updates } from '../../icons'
-import { isEnter } from '../../keys'
+import { EDITOR_TYPE, MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
+import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
+import { isEnter, isTyping } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
-import { CANVAS, placeAt, type Where } from '../../places/places'
+import { useShortWide } from '../../narrow'
+import { CANVAS, jump, placeAt, type Where } from '../../places/places'
+import { PlaceToolsContext } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
+import { Said } from '../../said'
 import { holds, useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
 import { ASKED, useAsked } from './SiteFinder'
+import { engineInstall } from './Engine'
+import { machineCard } from './MachineBilling'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
-import { bytes, Group, Row } from './primitives'
+import { bytes, Foot, Group, Row } from './primitives'
 
 export const KINDS: Record<ModelKind, string> = {
   model: '大模型',
@@ -66,8 +84,12 @@ export const KINDS: Record<ModelKind, string> = {
   other: '其他',
 }
 
-/** The models the backends recommend, at the foot of the 模型 tab, which the place scrolls to when it opens there. */
-export const OFFERED: Where = { ...placeAt('models'), setting: 'offered' }
+/** A loaded transparent pixel used to keep Chromium's native drag preview out of the canvas landing preview. */
+const TRANSPARENT_PIXEL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
+
+/** The models the backends recommend, at the top of 获取模型, which the place scrolls to when it opens there. */
+export const OFFERED: Where = { ...placeAt('sites'), setting: 'offered' }
 
 /**
  * Whether the page may change the library: its machine's owner may. A member of a server sees the server's models,
@@ -92,10 +114,10 @@ const VIDEO_CAPABILITIES = new Set(['text-to-video', 'image-to-video', 'last-fra
 
 const SOURCES: Record<string, string> = { downloaded: '应用下载', imported: '已导入', shared: '共用文件夹', cloud: '云端' }
 
-const STATES: Record<ModelState, { tone: Tone; label: string }> = {
+const STATES: Record<ModelState, { tone: Tone; label: string; tip?: string }> = {
   ready: { tone: 'ok', label: '可用' },
   partial: { tone: 'warn', label: '缺配件' },
-  incomplete: { tone: 'warn', label: '不完整' },
+  incomplete: { tone: 'warn', label: '不完整', tip: '文件不完整：重新下载或复制后可用' },
   downloading: { tone: 'info', label: '下载中' },
   identifying: { tone: 'info', label: '识别中' },
   update: { tone: 'accent', label: '可更新' },
@@ -109,6 +131,7 @@ const BLOCKED_TONES: Record<Extract<Standing, keyof typeof BLOCKED>, Tone> = {
   key: 'neutral',
   invalidKey: 'neutral',
   disconnected: 'warn',
+  unsupported: 'neutral',
 }
 type Blocked = keyof typeof BLOCKED_TONES
 const isBlocked = (state: Standing): state is Blocked => state in BLOCKED_TONES
@@ -119,10 +142,11 @@ const stateLook = (state: Standing): { tone: Tone; label: string } =>
 
 /**
  * How a model stands (`modelStanding`), as its card, its row and its details show it: a platform's model that can run
- * says 云端, and a blocked one says why in its tip.
+ * says 云端, a blocked one says why in its tip, and one its engine lacks things for counts them, as the model picker does.
  */
 function look(m: LibraryModel, { state, why }: ModelStanding): { tone: Tone; label: string; tip?: string } {
   if (isBlocked(state)) return { ...stateLook(state), tip: blockedTip(state, why) }
+  if (state === 'partial' && m.lacking) return { ...STATES.partial, label: `缺 ${m.lacking.count} 项`, tip: m.lacking.why }
   return m.source === 'cloud' ? { tone: 'ok', label: '云端' } : STATES[state]
 }
 
@@ -166,6 +190,7 @@ const SHOWN_STATES: Standing[] = [
   'key',
   'invalidKey',
   'disconnected',
+  'unsupported',
 ]
 
 const PARTS = { vae: 'VAE', 'text-encoder': '文本编码器' }
@@ -198,8 +223,29 @@ interface Names {
   envs: readonly EnvInfo[]
   /** The page is a server's, where this kernel's own machine is the server. */
   server?: boolean
+  /**
+   * The person's own projects with the ids their recipes name models by, as the 模型库 lists them; absent until the
+   * kernel has said.
+   */
+  uses?: readonly ProjectModels[]
 }
 type Facets = ModelSearch['facets']
+
+/** The names of the person's own projects whose recipes name any of `models`. */
+function projectsUsing(models: readonly LibraryModel[], uses: readonly ProjectModels[] = []): string[] {
+  const ids = new Set(models.map((m) => m.id))
+  return uses.filter((p) => p.refs.some((r) => ids.has(r))).map((p) => p.name)
+}
+
+/** How many projects a confirm names before it counts the rest. */
+const NAMED_PROJECTS = 3
+
+/** 「海报」「封面」, or 「海报」「封面」「草稿」等 5 个项目 past three. */
+const projectList = (names: readonly string[]) =>
+  names
+    .slice(0, NAMED_PROJECTS)
+    .map((n) => `「${n}」`)
+    .join('') + (names.length > NAMED_PROJECTS ? `等 ${names.length} 个项目` : '')
 
 /** The cards' and the list's rows: each one's height with the gap under it, and a card's narrowest width. */
 const GRID = { row: 276, min: 232, gap: 16 }
@@ -235,11 +281,18 @@ const sizeOrPrice = (m: LibraryModel) => {
   return p ? pricePer(p) : m.source === 'cloud' ? undefined : bytes(m.size)
 }
 
-/** What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, or a file not ready. */
+/** The states of a file that is no model yet, or no more. */
+const NOT_READY = new Set<ModelState>(['downloading', 'incomplete', 'unrecognised'])
+
+/**
+ * What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, a file not ready, or a model
+ * that makes no picture or video by itself, as one that only edits, which would draft with another model.
+ */
 export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | null {
   const kind = m.kind === 'video' ? 'model' : m.kind
-  if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || m.state === 'downloading' || m.state === 'unrecognised') return null
+  if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || NOT_READY.has(m.state)) return null
   const runs = info.models.find((c) => c.id === m.id)
+  if (runs && kind === 'model' && !canMake(info, m.id, 'image') && !canMake(info, m.id, 'video')) return null
   const sha256 = m.entry?.sha256
   return {
     ref: { kind, name: m.name, ...(sha256 ? { sha256 } : {}), ...(m.architecture ? { family: m.architecture } : {}) },
@@ -247,16 +300,24 @@ export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | nu
   }
 }
 
+const EDITS = ['instruct-edit', 'camera-angle', 'inpaint', 'outpaint', 'upscale', 'remove-background']
+
+/** Whether `m` edits pictures and makes none by itself, which the canvas says when it is dragged there. */
+const onlyEdits = (m: LibraryModel, info: BackendInfo): boolean =>
+  !NOT_READY.has(m.state) && !draggedOf(m, info) && capabilitiesOf(info, m.id).some((c) => EDITS.includes(c))
+
 /**
  * The model's chips: what kind it is, a licence that keeps it from commercial use, its family and what it can make. The
  * licence comes before the chips a card may have too many of to show.
  */
-function Chips({ model: m, families }: { model: LibraryModel; families: Names['families'] }) {
+function Chips({ model: m, names: { families, uses } }: { model: LibraryModel; names: Pick<Names, 'families' | 'uses'> }) {
   const licence = m.entry?.card.licence
+  const used = projectsUsing([m], uses).length
   return (
     <span className="model-chips">
       {m.kind !== 'model' && <Chip tone={m.kind === 'video' ? 'video' : 'neutral'}>{KINDS[m.kind]}</Chip>}
       {licence && NON_COMMERCIAL.test(licence) && <Chip tone="danger">非商用许可</Chip>}
+      {used > 0 && <Chip tone="accent">用于 {used} 个项目</Chip>}
       {m.architecture && <Chip>{families.get(m.architecture) ?? m.architecture}</Chip>}
       {m.capabilities.flatMap((c) => {
         const name = capabilityName(c)
@@ -311,9 +372,20 @@ function PlatformFix({
   )
 }
 
+/** The way on for a file that is not whole any more: downloading it again from where the app got it. */
+function DownloadAgain({ model }: { model: LibraryModel }) {
+  if (!useContext(Manages)) return <OwnerOnly look="link">重新下载</OwnerOnly>
+  return (
+    <button type="button" className="link" onClick={() => void act.models.downloadAgain(model.id)}>
+      重新下载
+    </button>
+  )
+}
+
 /**
  * The platforms or the installed engines that run it; where nothing installed can, the way to install an engine, its
- * whole name in the tip where the row cuts it short; and for a platform's model none can run, the way on.
+ * whole name in the tip where the row cuts it short; and for a platform's model none can run, or a file that is not
+ * whole, the way on.
  */
 function RunsOn({
   model,
@@ -335,6 +407,13 @@ function RunsOn({
       </button>
     )
   }
+  if (state === 'incomplete' && model.entry && againFrom(model.entry)) return <DownloadAgain model={model} />
+  if (state === 'disconnected' && at?.machineOffline && at.machine !== undefined && at.machine !== SERVER_MACHINE)
+    return (
+      <button type="button" className="link" onClick={() => onEngines(at.plugin, at.machine)}>
+        去远程机器
+      </button>
+    )
   if (model.source !== 'cloud')
     return runs.map((b) => (
       <Chip key={b.id} tone={b.ready ? 'ok' : 'neutral'}>
@@ -380,9 +459,10 @@ const fetchable = (model: LibraryModel) => model.missing?.[0]?.offers[0] !== und
 
 /**
  * Whether the model's one action is the part it lacks: not while no engine here runs it, as the engine comes first and
- * the part does nothing without one.
+ * the part does nothing without one, nor where the model does not run here at all.
  */
-const filling = (model: LibraryModel, standing: ModelStanding) => model.missing?.[0] !== undefined && standing.state !== 'uninstalled'
+const filling = (model: LibraryModel, { state }: ModelStanding) =>
+  model.missing?.[0] !== undefined && state !== 'uninstalled' && state !== 'unsupported'
 
 /** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
 function Fill({ model }: { model: LibraryModel }) {
@@ -392,7 +472,7 @@ function Fill({ model }: { model: LibraryModel }) {
   if (!part) return null
   const offer = part.offers[0]
   if (!offer) return <Chip tone="warn">缺 {PARTS[part.kind]}</Chip>
-  // A member's download of what the server's engine offers is theirs to ask for, as a model found in 发现 is.
+  // A member's download of what the server's engine offers is theirs to ask for, as a model found in 获取模型 is.
   const fill = () => void (manages ? act.library.download(offer.item, offer.backend) : act.library.request(offer.item, offer.backend, asks))
   return (
     <button type="button" className="model-fill" {...(!manages && asks && { 'data-tip': ASKED, 'aria-description': ASKED })} onClick={fill}>
@@ -415,10 +495,10 @@ interface Pickable {
   names: Names
   selected: boolean
   onSelect(): void
-  /** Starts dragging the model onto the canvas; absent for one that drafts nothing. */
+  /** Starts dragging the model onto the canvas; absent for one that neither drafts there nor is refused by a reason. */
   onDragStart?: (e: DragEvent) => void
   /** Opens 引擎与平台, at the card of the plugin given, for a model nothing installed here runs. */
-  onEngines(plugin?: string): void
+  onEngines(plugin?: string, machine?: string): void
 }
 
 /** The ring that selects a card or a row, so the keyboard reaches what a click on the card does. */
@@ -465,10 +545,15 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
             <span className="model-name" data-tip={model.name} aria-description={model.name}>
               {model.name}
             </span>
+            {model.favourite && (
+              <span className="model-favourite" role="img" aria-label="已收藏" data-tip="已收藏">
+                <Heart filled />
+              </span>
+            )}
             <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
           </div>
           <Progress model={model} />
-          <Chips model={model} families={names.families} />
+          <Chips model={model} names={names} />
           <span className="model-runs">
             {fill && <Fill model={model} />}
             {!(fill && fetchable(model)) && (
@@ -500,8 +585,13 @@ export function ModelLine({ model, names, selected, onSelect, onDragStart, onEng
       {isBlocked(standing.state) ? <Standing model={model} standing={standing} /> : <StatusDot tone={tone} label={label} />}
       <span className="model-name" data-tip={model.name} aria-description={model.name}>
         {model.name}
+        {model.favourite && (
+          <span className="model-favourite" role="img" aria-label="已收藏" data-tip="已收藏">
+            <Heart filled />
+          </span>
+        )}
       </span>
-      <Chips model={model} families={names.families} />
+      <Chips model={model} names={names} />
       <span className="model-runs">
         {filling(model, standing) ? (
           <Fill model={model} />
@@ -616,15 +706,7 @@ function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, ce
   return rows
 }
 
-type Result = { page: ModelsPage; offset: number } | { error: string } | null
-
-/**
- * Brings `el` to the top of the window, under the place's heading (its `scroll-margin`). 可下载 starts at a mark of no
- * height, which the middle of the window would leave at its foot, with the models under it out of sight.
- */
-const toTop = (el: HTMLElement | null) => {
-  el?.scrollIntoView({ block: 'start' })
-}
+type Result = { page: ModelsPage; offset: number } | { error: Worded } | null
 
 /** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
 export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
@@ -633,8 +715,20 @@ export const familyNames = (entries: readonly Contribution[]): Names['families']
     ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
   ])
 
-/** The names of the backends and of the families, the remote machines while they are on, the backends and the envs. */
+/**
+ * The names of the backends and of the families, the remote machines while they are on, the backends and the envs, and
+ * the person's projects with the models they use, asked again whenever the library changes.
+ */
 function useNames(store: Store): Names {
+  const library = useStore(store, (s) => s.models)
+  const [uses, setUses] = useState<readonly ProjectModels[]>()
+  useEffect(() => {
+    let current = true
+    api.projectModels().then((answer) => current && setUses(answer), act.failed)
+    return () => {
+      current = false
+    }
+  }, [library])
   const backends = useStore(store, (s) => s.backend.backends)
   const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
@@ -651,19 +745,38 @@ function useNames(store: Store): Names {
       info: { backends },
       envs,
       server,
+      ...(uses && { uses }),
     }),
-    [backends, envs, entries, machines, server],
+    [backends, envs, entries, machines, server, uses],
+  )
+}
+
+/** What the page may do with the library: change it (`Manages`), and on a member's page whether a download asks (`Asks`). */
+function Rights({ store, children }: { store: Store; children: ReactNode }) {
+  return (
+    <Manages.Provider value={useStore(store, (s) => holds(s, 'admin'))}>
+      <Asks.Provider value={useStore(store, (s) => s.serverState?.view?.anyone !== true)}>{children}</Asks.Provider>
+    </Manages.Provider>
   )
 }
 
 /** The 模型 tab, whose controls that change the library a page that may not change it shows greyed (`Manages`). */
 export function Models({ store }: { store: Store }) {
   return (
-    <Manages.Provider value={useStore(store, (s) => holds(s, 'admin'))}>
-      <Asks.Provider value={useStore(store, (s) => s.serverState?.view?.anyone !== true)}>
-        <ModelsTab store={store} />
-      </Asks.Provider>
-    </Manages.Provider>
+    <Rights store={store}>
+      <ModelsTab store={store} />
+    </Rights>
+  )
+}
+
+/** 可下载, at the top of 获取模型, which 浏览推荐模型 and 下载推荐模型 lead to (`OFFERED`). */
+export function OfferedModels({ store }: { store: Store }) {
+  return (
+    <Rights store={store}>
+      <div className="models-offered" data-setting={OFFERED.setting}>
+        <Offered store={store} />
+      </div>
+    </Rights>
   )
 }
 
@@ -680,6 +793,28 @@ function ModelsTab({ store }: { store: Store }) {
   // Each selected model as last seen, so the bar works on the selection itself and not on the page in view.
   const [selected, setSelected] = useState<ReadonlyMap<string, LibraryModel>>(new Map())
   const [checking, setChecking] = useState(false)
+  // In a short window wide enough the bar goes on the place's heading line, where its search folds to an icon until it
+  // is used and its actions go under ⋯, so two rows of cards show under it at 1280×800.
+  const head = useContext(PlaceToolsContext)
+  const inHead = useShortWide() ? head : null
+  const [searching, setSearching] = useState(false)
+  const searchField = useRef<HTMLInputElement>(null)
+  const folded = inHead !== null && !searching && text === ''
+  // Typing on the page searches, as a list that narrows as it is typed in does: the field unfolds and takes the focus
+  // while the key is down, so the browser types the key into it. A character only, not a shortcut, and not while a
+  // field has the keys or a menu or a question over the place holds them.
+  useEffect(() => {
+    if (!inHead) return
+    const key = (e: KeyboardEvent) => {
+      const typing = (e.key.length === 1 && e.key !== ' ') || e.key === 'Process'
+      if (!typing || e.ctrlKey || e.metaKey || e.altKey || (e.isComposing && e.key !== 'Process') || isTyping(e.target)) return
+      if (!ownsKeys('place') && !ownsKeys('selection')) return
+      setSearching(true)
+      searchField.current?.focus()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [inHead])
   const [unrecognised, setUnrecognised] = useState(false)
   // Counts the times 未识别 in the column was clicked, each of which brings the fold into view once it has opened.
   const [revealed, setRevealed] = useState(0)
@@ -687,8 +822,8 @@ function ModelsTab({ store }: { store: Store }) {
   const [result, setResult] = useState<Result>(null)
   const layout = view === 'grid' ? GRID : LIST
   const listRef = useRef<HTMLDivElement>(null)
-  const offeredRef = useRef<HTMLDivElement>(null)
   const unrecognisedRef = useRef<HTMLElement>(null)
+  const dragImage = useRef<HTMLImageElement>(null)
   const total = result && 'page' in result ? result.page.total : 0
   const filtered = text.trim() !== '' || Object.keys(facets).length > 0
   // Nothing in the library: the empty state offers every way in, so the grid does not hold its import card alone.
@@ -709,7 +844,7 @@ function ModelsTab({ store }: { store: Store }) {
     let current = true
     act.models.query({ ...query, offset, limit: 2 * CHUNK }).then(
       (page) => current && setResult({ page, offset }),
-      (error: unknown) => current && setResult({ error: act.reason(error) }),
+      (error: unknown) => current && setResult({ error: act.wordsOf(error) }),
     )
     return () => {
       current = false
@@ -781,28 +916,23 @@ function ModelsTab({ store }: { store: Store }) {
     setText(place.search)
     setSelected(new Map())
   }, [place])
-  const onEngines = (plugin?: string) => store.set({ place: placeAt('engine', plugin) })
+  const onEngines = (plugin?: string, machine?: string) =>
+    jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
-    if (!dragged) return undefined
+    if (!dragged && !onlyEdits(m, backend)) return undefined
     return (e: DragEvent) => {
-      e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
-      e.dataTransfer.setData('text/plain', m.name)
+      if (dragged) {
+        e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
+        e.dataTransfer.setData('text/plain', m.name)
+      } else e.dataTransfer.setData(EDITOR_TYPE, m.name)
       e.dataTransfer.effectAllowed = 'copy'
+      // The canvas draws the landing preview, so its transparent pixel replaces Chromium's copy of this model card.
+      if (dragImage.current) e.dataTransfer.setDragImage(dragImage.current, 0, 0)
       // The canvas is off the window while the place shows: it slides back under the pointer to take the drop.
       store.set({ place: CANVAS })
     }
   }
-
-  // A place asked for at 可下载 brings it into view as it opens, before the library's first page has given the grid its
-  // height; so it is brought there again once the page is in, and not after, as the person may have scrolled. A page
-  // still sliding in is left to the place, which moves on to 可下载 once it has landed (places/Stage.tsx).
-  const loaded = result !== null
-  useLayoutEffect(() => {
-    const asked = store.state.place
-    const sliding = offeredRef.current?.closest('.place-pages.sliding')
-    if (loaded && !sliding && asked.place === OFFERED.place && asked.setting === OFFERED.setting) toTop(offeredRef.current)
-  }, [loaded, store])
 
   const page = result && 'page' in result ? result : null
   const shownRows = Math.ceil(cells / rows.columns)
@@ -818,71 +948,145 @@ function ModelsTab({ store }: { store: Store }) {
     return view === 'grid' ? <ModelTile key={m.id} {...props} /> : <ModelLine key={m.id} {...props} />
   }
 
+  const updatable = manages && library.models.some((m) => m.source.siteId)
+  const checkUpdates = () => {
+    setChecking(true)
+    void act.sites.checkUpdates().finally(() => setChecking(false))
+  }
+  const ownersOnly = { disabled: blockedTip('owner', OWNERS_LIBRARY), badge: BLOCKED.owner }
+  const bar = (
+    <div className="models-bar">
+      <span
+        className={folded ? 'models-search folded' : 'models-search'}
+        data-tip={folded ? '搜索模型' : undefined}
+        onFocus={() => setSearching(true)}
+        onBlur={() => setSearching(false)}
+      >
+        <SearchField ref={searchField} label="搜索模型" placeholder="名字、触发词、备注" value={text} onChange={search} />
+      </span>
+      <Choice
+        value={view}
+        options={[
+          { value: 'grid', label: '网格' },
+          { value: 'list', label: '列表' },
+        ]}
+        onChange={(v) => act.savePreferences(store, { modelsView: v as 'grid' | 'list' })}
+      />
+      <MenuChip label={SORTS[sort]} title="排序">
+        {(close) =>
+          Object.entries(SORTS).map(([value, label]) => (
+            <MenuItem
+              key={value}
+              picked={value === sort}
+              onPick={() => {
+                close()
+                act.savePreferences(store, { modelsSort: value as ModelSearch['sort'] })
+              }}
+            >
+              {label}
+            </MenuItem>
+          ))
+        }
+      </MenuChip>
+      {inHead ? (
+        <IconMenu label="更多" icon={<More />}>
+          {(close) => {
+            const closing = (run: () => void) => () => {
+              close()
+              run()
+            }
+            return (
+              <>
+                <MenuAction
+                  icon={<Check />}
+                  label="全选"
+                  {...(total === 0 && { disabled: '没有可选的模型' })}
+                  onPick={closing(() => void selectAll())}
+                />
+                <MenuAction
+                  icon={<FolderOpen />}
+                  label="导入文件夹"
+                  {...(!manages && ownersOnly)}
+                  onPick={closing(() => void act.models.importPaths('folder'))}
+                />
+                <MenuAction
+                  icon={<Import />}
+                  label="导入模型文件"
+                  {...(!manages && ownersOnly)}
+                  onPick={closing(() => void act.models.importPaths('file'))}
+                />
+                <MenuAction
+                  icon={<Again />}
+                  label="重新扫描模型文件夹"
+                  {...(manages ? library.busy && { disabled: '正在扫描模型文件夹' } : ownersOnly)}
+                  onPick={closing(() => void act.models.rescan(true))}
+                />
+                {updatable && (
+                  <MenuAction
+                    icon={<Updates />}
+                    label="检查更新"
+                    {...(checking && { disabled: '正在检查更新' })}
+                    onPick={closing(checkUpdates)}
+                  />
+                )}
+              </>
+            )
+          }}
+        </IconMenu>
+      ) : (
+        <>
+          <IconButton label="全选" disabled={total === 0} onClick={() => void selectAll()}>
+            <Check />
+          </IconButton>
+          {manages ? (
+            <>
+              <IconButton label="导入文件夹" name="导入文件夹" onClick={() => void act.models.importPaths('folder')}>
+                <Plus />
+              </IconButton>
+              <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
+                <Import />
+              </IconButton>
+              <IconButton label="重新扫描模型文件夹" disabled={library.busy} onClick={() => void act.models.rescan(true)}>
+                <Again />
+              </IconButton>
+            </>
+          ) : (
+            <>
+              <OwnerOnly look="icon-button named" label="导入文件夹">
+                <Plus />
+                <span className="button-name">导入文件夹</span>
+              </OwnerOnly>
+              <OwnerOnly look="icon-button" label="导入模型文件">
+                <Import />
+              </OwnerOnly>
+              <OwnerOnly look="icon-button" label="重新扫描模型文件夹">
+                <Again />
+              </OwnerOnly>
+            </>
+          )}
+          {updatable && (
+            <IconButton label={checking ? '正在检查更新' : '检查更新'} disabled={checking} onClick={checkUpdates}>
+              <Updates />
+            </IconButton>
+          )}
+        </>
+      )}
+      {library.busy && <Status tone="info">扫描中</Status>}
+      {page && manages && <Disk page={page.page} />}
+    </div>
+  )
+
   return (
     <div className="models">
-      <div className="models-bar">
-        <SearchField label="搜索模型" placeholder="名字、触发词、备注" value={text} onChange={search} />
-        <Choice
-          value={view}
-          options={[
-            { value: 'grid', label: '网格' },
-            { value: 'list', label: '列表' },
-          ]}
-          onChange={(v) => act.savePreferences(store, { modelsView: v as 'grid' | 'list' })}
-        />
-        <MenuChip label={SORTS[sort]} title="排序">
-          {(close) =>
-            Object.entries(SORTS).map(([value, label]) => (
-              <MenuItem
-                key={value}
-                picked={value === sort}
-                onPick={() => {
-                  close()
-                  act.savePreferences(store, { modelsSort: value as ModelSearch['sort'] })
-                }}
-              >
-                {label}
-              </MenuItem>
-            ))
-          }
-        </MenuChip>
-        <IconButton label="全选" disabled={total === 0} onClick={() => void selectAll()}>
-          <Check />
-        </IconButton>
-        {manages ? (
-          <>
-            <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
-              <Import />
-            </IconButton>
-            <IconButton label="重新扫描模型文件夹" disabled={library.busy} onClick={() => void act.models.rescan(true)}>
-              <Again />
-            </IconButton>
-          </>
-        ) : (
-          <>
-            <OwnerOnly look="icon-button" label="导入模型文件">
-              <Import />
-            </OwnerOnly>
-            <OwnerOnly look="icon-button" label="重新扫描模型文件夹">
-              <Again />
-            </OwnerOnly>
-          </>
-        )}
-        {manages && library.models.some((m) => m.source.siteId) && (
-          <IconButton
-            label={checking ? '检查更新中' : '检查更新'}
-            disabled={checking}
-            onClick={() => {
-              setChecking(true)
-              void act.sites.checkUpdates().finally(() => setChecking(false))
-            }}
-          >
-            <Updates />
-          </IconButton>
-        )}
-        {library.busy && <Status tone="info">扫描中</Status>}
-        {page && manages && <Disk page={page.page} />}
-      </div>
+      <img
+        ref={dragImage}
+        src={TRANSPARENT_PIXEL}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        style={{ position: 'fixed', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
+      />
+      {inHead ? createPortal(bar, inHead) : bar}
       {/* An empty library has nothing to narrow: its ways in take the whole width. */}
       <div className={empty ? 'models-main no-facets' : 'models-main'}>
         {page && !empty && (
@@ -900,14 +1104,18 @@ function ModelsTab({ store }: { store: Store }) {
         <div className="models-results">
           {result === null && <p className="models-note">正在读取模型库…</p>}
           {result && 'error' in result && (
-            <p className="models-note bad">
-              {result.error}
-              <button className="link" onClick={() => setTries(tries + 1)}>
-                重试
-              </button>
-            </p>
+            <>
+              <p className="models-note bad">
+                {result.error.message}
+                <button className="link" onClick={() => setTries(tries + 1)}>
+                  重试
+                </button>
+              </p>
+              <Said text={result.error.detail} />
+            </>
           )}
-          {empty && <EmptyLibrary store={store} onOffered={() => toTop(offeredRef.current)} />}
+          {empty && <EmptyLibrary store={store} onOffered={() => jump(store, OFFERED)} />}
+          {manages && !empty && <EngineForImported store={store} />}
           {page && total === 0 && filtered && (
             <p className="models-note">
               没有符合条件的模型。
@@ -940,6 +1148,7 @@ function ModelsTab({ store }: { store: Store }) {
               store={store}
               models={[...selected.values()]}
               machines={[...names.machines.values()]}
+              uses={names.uses}
               onChanged={() => setTries((t) => t + 1)}
               onClear={() => setSelected(new Map())}
             />
@@ -957,10 +1166,6 @@ function ModelsTab({ store }: { store: Store }) {
           )}
           {manages && <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />}
           {manages && <Held store={store} />}
-          {/* The recommended models, which 浏览推荐模型 brings to the top of the window. */}
-          <div ref={offeredRef} className="models-offered" data-setting={OFFERED.setting}>
-            <Offered store={store} />
-          </div>
         </div>
       </div>
     </div>
@@ -979,7 +1184,8 @@ function Disk({ page }: { page: ModelsPage }) {
   const kinds = Object.entries(page.disk.kinds) as [ModelKind, number][]
   const total = kinds.reduce((sum, [, n]) => sum + n, 0)
   if (!total || !disk) return null
-  const tip = `下载位置所在磁盘共 ${bytes(disk.total)}`
+  // The figures are said here too: on the place's heading line the bar shows alone (shell.css).
+  const tip = `占用 ${bytes(total)}，下载位置所在磁盘共 ${bytes(disk.total)}`
   if (total < disk.total * SEEN_SHARE)
     return (
       <span className="models-disk alone" data-tip={tip}>
@@ -1003,10 +1209,15 @@ function Disk({ page }: { page: ModelsPage }) {
 
 /**
  * Whether a backend can run on its machine: a build of its engine is installed there, or its plugin recommends one for
- * that machine's GPU, which it does for none that cannot run there (MOSS's CUDA builds without an NVIDIA GPU).
+ * that machine's GPU, which it does for none that cannot run there (MOSS's CUDA builds without an NVIDIA GPU). One that
+ * has no builds, as its engine is a Python environment, can unless its plugin says otherwise; one that could not list
+ * its builds is not one of them.
  */
-const runsThere = (b: BackendInfo['backends'][number]) =>
-  b.library?.items.some((i) => i.kind === 'engine' && (i.recommended || i.state === 'installed' || i.state === 'update')) ?? false
+const runsThere = (b: BackendInfo['backends'][number]) => {
+  const builds = engineBuilds(b)
+  if (!builds.length) return !b.library?.problem && !b.library?.unsupported
+  return builds.some((i) => i.recommended || i.state === 'installed' || i.state === 'update')
+}
 
 /**
  * Whether item `i` of backend `b`'s library is a model its catalog lists with no file, which the library's list
@@ -1025,8 +1236,8 @@ const offeredItems = (b: BackendInfo['backends'][number], models: BackendInfo['m
   runsThere(b) ? (b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node' && !heldBy(b, models, i)) ?? []) : []
 
 /**
- * An empty library, and the ways in: the models the backends recommend, further down the page; a folder of models
- * imported where it is; and each other tool's models folder found on this machine, shared where it is.
+ * An empty library, and the ways in: the models the backends recommend, in 获取模型; a folder of models imported where
+ * it is; and each other tool's models folder found on this machine, shared where it is.
  */
 function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void }) {
   const found = useStore(store, (s) => s.models.found)
@@ -1035,7 +1246,7 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
   const manages = useContext(Manages)
   if (!manages)
     return (
-      <Empty title="服务器上还没有模型" text="在「发现」中找到模型后请求下载，所有者批准后加入模型库。">
+      <Empty title="服务器上还没有模型" text="在「获取模型」中找到模型后请求下载，所有者批准后加入模型库。">
         <OwnerOnly look="pill">导入文件夹</OwnerOnly>
       </Empty>
     )
@@ -1068,6 +1279,36 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
   )
 }
 
+/**
+ * While no engine here can generate, the engine not installed that lists the most of the model files brought in: one
+ * action installs it for all of them, with what it downloads. Of engines that list as many, the one recommended for
+ * this machine comes first. None while an engine here can, or none lists a file.
+ */
+export function EngineForImported({ store }: { store: Store }) {
+  const info = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
+  const engines = new Set(info.backends.filter((b) => !b.cloud).map((b) => b.id))
+  if (runnableModels(info).some((m) => engines.has(m.backend))) return null
+  const offers = info.backends.flatMap((b) => {
+    const own = envs.filter((e) => e.plugin === b.plugin)
+    const fetch = !b.cloud && b.machine === undefined && engineState(b, own) === 'absent' ? engineInstall(b, own) : null
+    const count = info.models.filter((m) => m.backend === b.id && m.file !== undefined).length
+    return fetch && count > 0 ? [{ b, fetch, count, first: recommends(b, own) }] : []
+  })
+  const [best] = offers.sort((x, y) => y.count - x.count || Number(y.first) - Number(x.first))
+  if (!best) return null
+  const name = best.b.ownName ?? best.b.name
+  return (
+    <p className="engine-offer">
+      这 {best.count} 个模型可用 {name} 运行
+      <button className="pill" onClick={best.fetch.install}>
+        <span>安装 {name}</span>
+        {best.fetch.bytes > 0 && <span className="ui-mono">{bytes(best.fetch.bytes)}</span>}
+      </button>
+    </p>
+  )
+}
+
 /** The last cell: bringing in a folder of models where it is. */
 const ImportCell = ({ view }: { view: 'grid' | 'list' }) => (
   <button
@@ -1095,12 +1336,14 @@ function SelectionBar({
   store,
   models,
   machines,
+  uses,
   onChanged,
   onClear,
 }: {
   store: Store
   models: LibraryModel[]
   machines: MachineInfo[]
+  uses: Names['uses']
   onChanged(): void
   onClear(): void
 }) {
@@ -1114,6 +1357,7 @@ function SelectionBar({
   const files = models.filter((m) => m.source !== 'cloud')
   const local = files.map((m) => m.id)
   const cloud = models.length - files.length
+  const using = projectsUsing(files, uses)
   const own = folders.find((f) => f.own)?.path
   // Deleting a model the app downloaded deletes its files anyway: the switch would change nothing.
   const downloaded = own !== undefined && files.every((m) => m.locations.every((p) => within(p, own)))
@@ -1142,6 +1386,7 @@ function SelectionBar({
                 ? `删除选中的 ${local.length} 个模型？文件会被删除。`
                 : `删除选中的 ${local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。`}
               {cloud > 0 && `选中的 ${cloud} 个云端模型不受影响。`}
+              {using.length > 0 && `${projectList(using)}仍在使用，删除后其中的图会缺少模型。`}
             </span>
             {!downloaded && (
               <label className="models-switch">
@@ -1423,13 +1668,13 @@ function Unrecognised({
   onToggle(): void
 }) {
   const library = useStore(store, (s) => s.models)
-  const [models, setModels] = useState<LibraryModel[] | { error: string } | null>(null)
+  const [models, setModels] = useState<LibraryModel[] | { error: Worded } | null>(null)
   useEffect(() => {
     if (!open) return
     let current = true
     act.models.query({ text, facets: { state: ['unrecognised'] }, limit: 1000 }).then(
       (page) => current && setModels(page.models),
-      (error: unknown) => current && setModels({ error: act.reason(error) }),
+      (error: unknown) => current && setModels({ error: act.wordsOf(error) }),
     )
     return () => {
       current = false
@@ -1446,7 +1691,12 @@ function Unrecognised({
         <div className="ui-card models-unrecognised-body">
           <p>无法识别这些文件。选择种类和基础模型后即可列出。</p>
           {models === null && <p>正在读取…</p>}
-          {models && 'error' in models && <p className="bad">{models.error}</p>}
+          {models && 'error' in models && (
+            <>
+              <p className="bad">{models.error.message}</p>
+              <Said text={models.error.detail} />
+            </>
+          )}
           {Array.isArray(models) && models.map((m) => <TypeForm key={m.id} model={m} families={families} />)}
         </div>
       )}
@@ -1555,6 +1805,11 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
             </li>
           ))}
       </ul>
+      <Foot>
+        <button className="link" onClick={() => void act.models.importPaths('folder')}>
+          导入文件夹
+        </button>
+      </Foot>
     </Group>
   )
 }
@@ -1613,8 +1868,8 @@ export function Offered({ store }: { store: Store }) {
   const remote = on ? (machines?.machines ?? []) : []
   const models = useStore(store, (s) => s.backend.models)
   const offers = backends.map((b) => ({ b, items: offeredItems(b, models) })).filter(({ items }) => items.length > 0)
-  // 推荐 goes only to the model of the start recommended on the backend's machine, as the first-run map offers it; what
-  // a plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
+  // 推荐 goes only to the model of the start recommended on the backend's machine, as the empty canvas offers it; what a
+  // plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
   const startOf = (b: (typeof backends)[number]) => {
     const start = localStart(backends, envs, b.machine)
     return start?.backend.id === b.id ? start.model?.id : undefined
@@ -1660,13 +1915,13 @@ export function Offered({ store }: { store: Store }) {
 function NewPicture({ store, model, standing }: { store: Store; model: LibraryModel; standing: ModelStanding }) {
   const backend = useStore(store, (s) => s.backend)
   const dragged = draggedOf(model, backend)
-  if (!dragged) return null
-  if (isBlocked(standing.state))
+  if (isBlocked(standing.state) && (dragged || standing.state === 'unsupported'))
     return (
       <Unavailable look="pill primary" reason={standing.state} {...(standing.why ? { why: standing.why } : {})}>
         新建图片
       </Unavailable>
     )
+  if (!dragged) return null
   return (
     <button className="pill primary" onClick={() => store.set({ place: CANVAS, draftModel: dragged })}>
       新建图片
@@ -1689,12 +1944,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
       <span className="models-about-head">
         <h3>{model.name}</h3>
         <Standing model={model} standing={standing} />
-        <PlatformFix
-          model={model}
-          standing={standing}
-          info={{ backends }}
-          onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })}
-        />
+        <PlatformFix model={model} standing={standing} info={{ backends }} onEngines={(plugin) => jump(store, placeAt('engine', plugin))} />
       </span>
       {model.platforms?.map(({ backend, prices = [], seconds }) => {
         const platform = backends.find((b) => b.id === backend)
@@ -1710,7 +1960,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
                 </Stat>
               ))
             ) : (
-              <Stat label="价格">未标价</Stat>
+              <Stat label="价格">价格未知</Stat>
             )}
             {seconds !== undefined && (
               <Stat label="用时" mono>
@@ -1718,14 +1968,14 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
               </Stat>
             )}
             {platform && (
-              <button className="link" onClick={() => store.set({ place: placeAt('engine', platform.plugin) })}>
+              <button className="link" onClick={() => jump(store, placeAt('engine', platform.plugin))}>
                 查看「{platform.name}」的密钥和花费
               </button>
             )}
           </span>
         )
       })}
-      <Chips model={model} families={families} />
+      <Chips model={model} names={{ families }} />
       <NewPicture store={store} model={model} standing={standing} />
     </div>
   )
@@ -1738,7 +1988,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
 function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const [editing, setEditing] = useState(false)
   const updates = useStore(store, (s) => s.models.updates)
-  const backends = useStore(store, (s) => s.backend.backends)
+  const { backends, models } = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
   const names = { backends: new Map(backends.map((b) => [b.id, b.name])), info: { backends } }
@@ -1759,10 +2009,22 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
               model={model}
               standing={standing}
               names={names}
-              onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })}
+              onEngines={(plugin, machine) => jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))}
             />
           </span>
         </Stat>
+        {models
+          .filter((m) => m.id === model.id && m.note && !m.lacking?.length && m.unfit === undefined)
+          .map((m) => (
+            // What the engine takes the file for, whose kind the person may have to correct.
+            <Stat key={m.backend} label={names.backends.get(m.backend) ?? m.backend}>
+              <span className="model-chips">
+                {m.note?.split(' · ').map((part) => (
+                  <Chip key={part}>{part}</Chip>
+                ))}
+              </span>
+            </Stat>
+          ))}
       </span>
       <ul className="models-files" aria-label="文件">
         {model.locations.map((path) => (
@@ -1772,7 +2034,7 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
           </li>
         ))}
       </ul>
-      <Chips model={model} families={families} />
+      <Chips model={model} names={{ families }} />
       {model.entry && <ModelSiteInfo model={model.entry} update={updates?.[model.id]} />}
       <span className="models-about-actions">
         <NewPicture store={store} model={model} standing={standing} />

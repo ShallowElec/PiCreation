@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Contribution, PluginInfo } from '@picreation/kernel/shared/api'
-import { resolveNodeType, type NodeTypeView } from './nodeTypes'
+import { onCanvas, resolveNodeType, type NodeTypeView } from './nodeTypes'
 
 const declared = (plugin: string, id: string, name: string, enabled = true): Contribution<'nodeTypes'> => ({
   plugin,
@@ -54,4 +54,8 @@ describe('resolveNodeType', () => {
   ])('shows %s as what it is', (_, type, contributions, plugins, expected) => {
     expect(resolveNodeType(type, contributions, plugins)).toEqual(expected)
   })
+})
+
+it('keeps the records of the film and saved views out of canvas selection', () => {
+  expect(['story', 'cut', 'entity', 'view', 'image', 'note', 'unknown'].filter(onCanvas)).toEqual(['image', 'note', 'unknown'])
 })

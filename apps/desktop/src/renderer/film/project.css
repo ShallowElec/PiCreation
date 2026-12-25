@@ -1,0 +1,95 @@
+.film-tool,
+.film-save-issue button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px;
+  min-height: 30px;
+  border-radius: 6px;
+  color: var(--sr-t2);
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.film-tool svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.film-tool b {
+  color: var(--sr-star);
+  font-variant-numeric: tabular-nums;
+}
+.film-tool:is(:hover, [aria-pressed='true']),
+.film-save-issue button:hover {
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+}
+.film-save-issue {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 280;
+  display: grid;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 32px));
+  max-height: 50vh;
+  overflow: auto;
+  font-size: 13px;
+  color: var(--sr-t2);
+  background: var(--sr-s1);
+  padding: 7px 15px;
+  box-shadow: 0 8px 30px #0009;
+  border-radius: 10px;
+}
+/* As a lost connection's line (`p.offline`), it covers no button of a page's own head, and stands under that line. */
+.stage:has(:is(.story-workspace, .film-workspace)) ~ .film-save-issue {
+  top: 118px;
+}
+.film-save-issue:has(~ p.offline) {
+  margin-top: 46px;
+}
+/* The header leads here. */
+.film-save-issue:focus {
+  outline: 2px solid var(--sr-star);
+}
+.film-save-says {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sr-star);
+}
+/* What the system said opens on a line of its own. */
+.film-save-says:has(> .said) {
+  flex-wrap: wrap;
+}
+.film-save-says > span {
+  flex: 1;
+}
+.film-save-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.film-save-choice > span {
+  grid-column: 1 / -1;
+}
+.film-save-issue .film-save-choice button {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 2px;
+  padding: 6px 9px;
+  background: var(--sr-s2);
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.film-save-issue .film-save-choice button:hover {
+  background: var(--sr-s3);
+}
+.film-save-choice small {
+  color: var(--sr-t3);
+}

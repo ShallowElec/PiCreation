@@ -1,25 +1,52 @@
 /**
  * Pictures on the clipboard: what ⌘C puts there and ⌘V reads back, so a copy survives switching projects. Other apps
  * get the prompts as plain text; the cards travel as JSON inside the HTML beside it (`transfer`), as design tools keep
- * their own data there, so a text field pasted into gets words and never the data. The connections among the copied pictures go with them; connections to pictures left behind do not, so a
- * picture copied without the text that gives it its description carries that description in its own recipe instead.
+ * their own data there, so a text field pasted into gets words and never the data. The connections among the copied
+ * pictures go with them; connections to pictures left behind do not, so a picture copied without the text that feeds
+ * its prompt carries the words it is made from in its own recipe instead, and one that follows a shot of a film carries
+ * what the shot says beside it (`settledIn`).
  * The text can be pasted anywhere, so it names no path: its models by hash or name (`pathFreeChanges`), and not the
  * project it was copied from, whose files a paste finds by their hashes among the person's projects.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
-import { ASSET_ID, PROMPT, promptSource, readImage, runRecipe, type Offering } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import {
+  ASSET_ID,
+  PROMPT,
+  promptOf,
+  promptSource,
+  readImage,
+  runRecipe,
+  settingsFor,
+  storedTextMode,
+  type Offering,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
+import { settingsNamed, shotAt, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
+import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
+import { stepsOf } from '@picreation/kernel/shared/steps'
+import { composePrompt, readText, readWords } from '@picreation/kernel/shared/text'
 import type { Point, Rect } from './camera'
 import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
 export interface Copied {
   kind: 'picreation/pictures'
-  nodes: { key: string; type: string; position: Point; params: Record<string, unknown> }[]
+  /** `words`: what the shot that the picture follows says, its prompt where its shot is not; `settings`: those it goes by. */
+  nodes: {
+    key: string
+    type: string
+    position: Point
+    params: Record<string, unknown>
+    words?: string
+    settings?: readonly ShotSetting[]
+  }[]
   edges: { from: string; to: string; port: string; fromPort: string }[]
 }
 
-/** The cards of `ids` as copied, `fields` giving each edit step kind's settings. */
+/**
+ * The cards of `ids` as copied, `fields` giving each edit step kind's settings. What a person's tool is set to and did not
+ * run (`Step.draft`) stays with the card it is on.
+ */
 export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFields): Copied | null {
   const chosen = new Set([...ids].filter((id) => doc.nodes[id]))
   if (chosen.size === 0) return null
@@ -28,17 +55,50 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
     nodes: [...chosen].flatMap((id) => {
       const node = doc.nodes[id]
       if (!node) return []
-      const p = readImage(node)
-      if (!p) return [{ key: id, type: node.type, position: node.position, params: node.params }]
+      const read = readImage(node)
+      if (!read) return [{ key: id, type: node.type, position: node.position, params: node.params }]
+      const p = { ...read, steps: stepsOf(read) }
       const source = promptSource(doc, id)
-      const drawn = p.recipe && source && !chosen.has(source.edge.from.node) ? { ...p, recipe: runRecipe(doc, id, p.recipe) } : p
-      const params = { ...node.params, ...(drawn === p ? {} : { recipe: drawn.recipe }), ...pathFreeChanges(drawn, fields) }
-      return [{ key: id, type: node.type, position: node.position, params }]
+      const drawn = p.recipe && source && !chosen.has(source.edge.from.node) ? { ...p, recipe: runRecipe(doc, id, p.recipe, []) } : p
+      const params = {
+        ...node.params,
+        ...(drawn === p ? {} : { recipe: drawn.recipe }),
+        ...(p.steps.length === read.steps.length ? {} : { steps: p.steps }),
+        ...pathFreeChanges(drawn, fields),
+      }
+      const { text, follows } = promptOf(doc, id, drawn.recipe)
+      const settings = drawn.recipe ? settingsFor(doc, id, drawn.recipe) : []
+      const beside = { ...(follows && { words: text }), ...(settings.length && { settings }) }
+      return [{ key: id, type: node.type, position: node.position, params, ...beside }]
     }),
     edges: Object.values(doc.edges)
       .filter((e) => chosen.has(e.from.node) && chosen.has(e.to.node))
       .map((e) => ({ from: e.from.node, to: e.to.node, port: e.to.port, fromPort: e.from.port })),
   }
+}
+
+/**
+ * The copied cards as they go into `doc`: one of a shot goes on following it where `doc` has the shot, and elsewhere, as
+ * in another project, is of no shot and has what the shot said as its own prompt. The settings it went by stay its
+ * own where `doc` has them, and elsewhere it says of them what they look like.
+ */
+export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Copied['nodes'][number], 'words' | 'settings'>[] {
+  return nodes.map(({ words, settings = [], ...node }) => {
+    const { shotId, shotSince: _since, lastWords: _last, ...params } = node.params
+    if (typeof shotId === 'string' && shotAt(doc.nodes, shotId)) return { ...node, params: { ...params, shotId } }
+    if (typeof shotId !== 'string' && !settings.length) return node
+    const { cast: _cast, castOut: _out, ...rest } = params
+    const here = settingsNamed(doc.nodes, settings)
+    const gone = settings.filter(({ entityId }) => !here.some((one) => one.entityId === entityId))
+    const recipe = params.recipe as Recipe | null
+    if (!recipe) return { ...node, params: rest }
+    const prompt = withSettings(words ?? recipe.prompt, gone)
+    const cast = here.map(({ entityId, revisionId }) => ({ entityId, revisionId }))
+    return {
+      ...node,
+      params: { ...rest, recipe: { ...recipe, prompt, negative: withAvoided(recipe.negative, gone) }, ...(cast.length && { cast }) },
+    }
+  })
 }
 
 /**
@@ -58,19 +118,43 @@ const DATA = 'data-picreation-pictures'
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /**
- * What goes on the clipboard for `copied`: its prompts, once each, as plain text, and the cards in HTML around them. A
- * picture whose description comes from a copied text gives none of its own: the text's words are the ones it is drawn
- * from.
+ * What goes on the clipboard for `copied`: its prompts and notes, once each, as plain text, and the cards in HTML around
+ * them. A picture a copied text feeds gives the words it is drawn from, its own joined with the text's.
  */
 export function transfer(copied: Copied): { text: string; html: string } {
-  const described = new Set(copied.edges.flatMap((e) => (e.port === PROMPT ? [e.to] : [])))
-  const prompts = copied.nodes.flatMap((n) => {
-    const node = { id: n.key, type: n.type, position: n.position, params: n.params as never }
-    const words = readText(node)?.text ?? (described.has(n.key) ? '' : (readImage(node)?.recipe?.prompt ?? ''))
+  const shots = new Map(copied.nodes.map((n) => [n.key, n.words]))
+  const nodes = new Map(copied.nodes.map((n) => [n.key, { id: n.key, type: n.type, position: n.position, params: n.params as never }]))
+  const fed = new Map(copied.edges.flatMap((e) => (e.port === PROMPT ? [[e.to, e.from] as const] : [])))
+  const prompts = [...nodes.values()].flatMap((node) => {
+    const own = shots.get(node.id) ?? readImage(node)?.recipe?.prompt ?? ''
+    const text = readText(nodes.get(fed.get(node.id) ?? ''))
+    const words = readWords(node)?.text ?? (text ? composePrompt(own, text.text, storedTextMode(node)) : own)
     return words.trim() ? [words.trim()] : []
   })
   const text = [...new Set(prompts)].join('\n\n')
   return { text, html: `<span ${DATA}="${encodeURIComponent(JSON.stringify(copied))}">${escapeHtml(text)}</span>` }
+}
+
+/** The HTML attribute that holds a recipe file 复制参数 copied, as URI-encoded JSON, as `DATA` holds copied cards. */
+const RECIPES = 'data-picreation-recipes'
+
+/**
+ * What 复制参数 puts on the clipboard: `text`, the settings as other tools read them (`recipeText`), as plain text, and
+ * the recipe file `json` in HTML around it, which a paste here reads back (`readRecipes`) rather than the text.
+ */
+export function recipesTransfer(json: string, text: string): { text: string; html: string } {
+  return { text, html: `<span ${RECIPES}="${encodeURIComponent(json)}">${escapeHtml(text)}</span>` }
+}
+
+/** The recipe file in the clipboard's HTML, as `recipesTransfer` put it there; '' when there is none. */
+export function readRecipes(html: string): string {
+  const found = new RegExp(`${RECIPES}="([^"]*)"`).exec(html)?.[1]
+  if (!found) return ''
+  try {
+    return decodeURIComponent(found)
+  } catch {
+    return '' // mangled on the way: no recipe file to paste
+  }
 }
 
 /**
@@ -110,10 +194,13 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
 type Media = { asset?: unknown; poster?: unknown }
 /** A recipe as a copied card may hold it, naming the workflow file its model came from. */
 type Sourced = { source?: { asset?: unknown } }
+/** An edit step's call as a copied card may hold it, whose settings may name files; and a result a step made with one. */
+type Called = { settings?: Record<string, unknown> }
+type Stepped = Media & { made?: { step?: Called } }
 
 /**
  * Every file the copied pictures refer to, so they can be brought over from another project: their pictures and the
- * workflow file a recipe's model came from, the card's own or the one a result was made with, which 套用参数 sends back.
+ * workflow file a recipe's model came from, the card's own or the one a result was made with, which 用这张的参数 sends back.
  */
 export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
@@ -132,14 +219,14 @@ export function assetsOf(copied: Copied): string[] {
       if (r.made?.recipe?.source) add(r.made.recipe.source)
     }
     if (recipe?.source) add(recipe.source)
-    // Edit steps keep files of their own: each step's output and every variant its run made, which can be chosen as the
-    // output later, and those their settings name, such as a painted mask.
-    const { outputs = {}, steps = [] } = n.params as {
-      outputs?: Record<string, { asset?: unknown; poster?: unknown; variants?: { asset?: unknown; poster?: unknown }[] }>
-      steps?: { settings?: Record<string, unknown> }[]
-    }
-    for (const o of Object.values(outputs)) for (const m of [o, ...(o.variants ?? [])]) add(m)
-    for (const st of steps) for (const v of Object.values(st.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
+    // Edit steps keep files of their own: every result each step has, any of which can be chosen later, and those the
+    // settings name, such as a painted mask: the step's own, and the ones each result was made with, which choosing it
+    // brings back.
+    const { outputs = {}, steps = [] } = n.params as { outputs?: Record<string, Stepped & { variants?: Stepped[] }>; steps?: Called[] }
+    const made = Object.values(outputs).flatMap((o) => [o, ...(o.variants ?? [])])
+    made.forEach(add)
+    for (const st of [...steps, ...made.map((r) => r.made?.step)])
+      for (const v of Object.values(st?.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   return [...found]
 }
@@ -147,7 +234,7 @@ export function assetsOf(copied: Copied): string[] {
 /**
  * `copied` with no recipe naming a workflow file of `missing`, which no project had to bring over: the card then lacks
  * its model, as an imported recipe may, where the kernel would refuse a paste naming a file the project does not hold.
- * A result's recipe loses it too, so 套用参数 on it is not refused, and the result stays as fresh as the card's recipe.
+ * A result's recipe loses it too, so 用这张的参数 on it is not refused, and the result stays as fresh as the card's recipe.
  */
 export function withoutSources(copied: Copied, missing: readonly string[]): Copied {
   const strip = <R extends Sourced | null | undefined>(recipe: R): R => {

@@ -92,13 +92,21 @@ function make(
     started?: (child: ChildProcess) => void
     changed?: (list: EnvInfo[]) => void
     warn?: (message: string) => void
+    /** What brings the app's Python and uv, there at once unless given. */
+    brings?: (what: 'python' | 'uv') => Promise<void>
   } = {},
 ) {
   const envs = new PythonEnvs({
     root: join(home, 'envs'),
     cache: join(home, 'uv-cache'),
-    python: async () => ({ path: python, version: options.version ?? '3.12.7' }),
-    uv: async () => 'uv',
+    python: async () => {
+      await options.brings?.('python')
+      return { path: python, version: options.version ?? '3.12.7' }
+    },
+    uv: async () => {
+      await options.brings?.('uv')
+      return 'uv'
+    },
     net: {
       env: async () => ({ HTTPS_PROXY: 'http://proxy:8080' }),
       mirrors: async (index) => (index === PYPI && options.mirrors ? [...options.mirrors, PYPI] : [index]),
@@ -190,7 +198,7 @@ it.each([
   await declare()
   await expect(ask(envs)).rejects.toMatchObject({
     code: 'unavailable',
-    message: expect.stringMatching(/^运行环境「Diffusers 运行环境」没有装好：uv pip 失败/) as unknown,
+    message: expect.stringMatching(/^运行环境「Diffusers 运行环境」没有装好：下载源暂时出错/) as unknown,
   })
   expect(state(envs)).toBe('failed')
 })
@@ -324,6 +332,41 @@ it('leaves no environment behind when an install is cancelled', async () => {
   await installing
   expect(state(envs)).toBe('absent')
   expect(await readdir(join(home, 'envs', PLUGIN))).toEqual([])
+})
+
+it.each(['python', 'uv'] as const)(
+  'ends an install that is cancelled while %s is still being fetched, and starts anew when asked',
+  async (what) => {
+    let waits!: () => void
+    const waiting = new Promise<void>((resolve) => (waits = resolve))
+    let fetched = false
+    const { envs, declare } = make({
+      brings: (asked) => {
+        if (asked !== what || fetched) return Promise.resolve()
+        waits()
+        return new Promise<void>(() => {})
+      },
+    })
+    await declare()
+    const first = envs.install(PLUGIN, 'diffusers')
+    await waiting
+    envs.cancel(PLUGIN, 'diffusers')
+    fetched = true
+    const again = envs.install(PLUGIN, 'diffusers')
+    await first
+    await again
+    expect(state(envs)).toBe('ready')
+  },
+)
+
+it('says why an install failed in a sentence, with what uv said beside it and in the log', async () => {
+  const warned: string[] = []
+  const { envs, declare } = make({ fail: [PYPI], warn: (message) => warned.push(message) })
+  await declare()
+  await envs.install(PLUGIN, 'diffusers').catch(() => undefined)
+  const detail = `error: Failed to fetch: \`${PYPI}\`\nCaused by: HTTP status server error (502 Bad Gateway)`
+  expect(envs.list()[0]).toMatchObject({ state: 'failed', problem: '下载源暂时出错：稍后重试或换源', detail })
+  expect(warned).toEqual([`Python environment ${PLUGIN}/diffusers did not install: ${detail}`])
 })
 
 it('stops the install under way and the repair asked for after it when it closes, leaving no uv running and no directory', async () => {

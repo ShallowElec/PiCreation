@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ExportMeta } from '@picreation/plugin-api'
+import sharp from 'sharp'
 import { ImageFormats } from './imageFormats'
 import { RequestFolders } from './requestFolders'
+import { aiLabel, labelledPicture, pictureLabel } from './shared/aiLabel'
 import type { Contribution } from './shared/api'
 
 let requests: RequestFolders
@@ -82,6 +84,20 @@ describe('ImageFormats', () => {
     expect(calls).toEqual([])
   })
 
+  it('puts back the AI label an exporter lost', async () => {
+    const plain = await sharp({ create: { width: 4, height: 3, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const f = new ImageFormats({
+      contributions: { list: () => [exporter('a.png', 'png-text', ['image/png'])] as never },
+      invoke: (_plugin, _target, _method, [, to]) => writeFile(to as string, plain),
+      warn: () => {},
+      requests,
+    })
+    const label = aiLabel('PiCreation', '7')
+    expect(await pictureLabel(await f.embed(await labelledPicture(plain, label), 'image/png', meta))).toBe(label)
+  })
+
   it('leaves the file as it was, and nothing beside it, when the exporter fails midway', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'picreation-formats-'))
     try {
@@ -101,6 +117,54 @@ describe('ImageFormats', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('the recipe as text other tools read', () => {
+  it.each<[string, [id: string, answer: string | null | Error, enabled?: boolean][], string | null, string[]]>([
+    [
+      'past one that gives none, as one without the method does',
+      [
+        ['plain', null],
+        ['a1111', 'Steps: 30'],
+      ],
+      'Steps: 30',
+      [],
+    ],
+    [
+      'past one of a plugin turned off',
+      [
+        ['off', 'Off: 1', false],
+        ['a1111', 'Steps: 30'],
+      ],
+      'Steps: 30',
+      [],
+    ],
+    [
+      'past one that fails, which the log names',
+      [
+        ['broken', new Error('crashed')],
+        ['a1111', 'Steps: 30'],
+      ],
+      'Steps: 30',
+      ['exporter broken of p gave no text: crashed'],
+    ],
+    ['none when none gives one', [['plain', null]], null, []],
+  ])('is the first text the exporters give, in their order: %s', async (_, answers, text, warned) => {
+    const entries = answers.map(([id, , enabled]) => exporter('p', id, ['image/png'], enabled))
+    const warnings: string[] = []
+    const f = new ImageFormats({
+      contributions: { list: (_kind, o) => entries.filter((e) => o?.enabled === undefined || e.enabled === o.enabled) as never },
+      invoke: async (_plugin, target, method) => {
+        if (method !== 'text') throw new Error(`asked ${method}`)
+        const answer = answers.find(([id]) => `exporter:${id}` === target)?.[1] ?? null
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+      warn: (message) => warnings.push(message),
+      requests,
+    })
+    expect({ text: await f.text(meta), warnings }).toEqual({ text, warnings: warned })
   })
 })
 
@@ -171,6 +235,19 @@ describe('reading the recipe in a picture', () => {
     const r = readers([importer('p', 'a', ['image/png'], 1), importer('q', 'b', ['image/png'], 2)], { a: 'a', b: 'b' })
     expect(await r.f.read('/pictures/a.png', 'image/png', use, { plugin: 'q' })).toEqual({ value: 'b', by: '读取 b' })
     expect(r.asked).toEqual(['b'])
+  })
+
+  it('asks only the importers that say they keep nothing, for a file read in the background', async () => {
+    const declaring = (id: string, order: number, keeps?: boolean): Contribution<'importers'> => ({
+      ...importer('p', id, ['image/png']),
+      data: { name: `读取 ${id}`, mime: ['image/png'], order, ...(keeps === undefined ? {} : { keeps }) },
+    })
+    const r = readers([declaring('keeps', 1, true), declaring('silent', 2), declaring('reads', 3, false)], {
+      keeps: 'a',
+      silent: 'b',
+      reads: null,
+    })
+    expect([await r.f.read('/pictures/a.png', 'image/png', use, { keepsNothing: true }), r.asked]).toEqual([null, ['reads']])
   })
 
   it('passes over an importer that fails, and says so in the log', async () => {

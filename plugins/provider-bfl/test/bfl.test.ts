@@ -42,8 +42,9 @@ describe('Black Forest Labs', () => {
     const state = { operation: 'flux', job: { id: submit.id, polling: submit.polling_url } }
     const { made } = await runOn(backend, { model: 'flux-pro-1.1' }, { state })
     expect(fake.received.map((r) => r.method)).toEqual(['GET', 'GET', 'GET'])
-    // Without a cost in the kept state, the estimate stands in.
-    expect(made.cost).toEqual({ amount: 0.04, currency: 'USD' })
+    // Without a cost in the kept state none is said, and the app goes by the price the job was sent at.
+    expect(made.outputs).toHaveLength(1)
+    expect(made.cost).toBeUndefined()
   })
 
   it('sends Fill the picture and the mask as base64, white where it draws again', async () => {
@@ -69,6 +70,23 @@ describe('Black Forest Labs', () => {
       ...size,
       output_format: 'png',
     })
+  })
+
+  it('refuses a second source picture for Kontext before it checks or submits a paid run', async () => {
+    const backend = await bfl({})
+    expect(backend.catalog().models.find((m) => m.id === 'flux-kontext-pro')?.imageInputs).toEqual({
+      mode: 'source',
+      maxImages: 1,
+      strength: false,
+    })
+    const references = [await inputPicture(), await inputPicture()]
+    const request = await requestFor({ model: 'flux-kontext-pro', references })
+    await expect(backend.check!(request, {})).resolves.toEqual({ ok: false, reason: '「FLUX.1 Kontext [pro]」最多接收 1 张图片' })
+    const init = await inputPicture()
+    const mixed = await requestFor({ model: 'flux-kontext-pro', init: { path: init, strength: 1 }, references: [references[0]!] })
+    await expect(backend.check!(mixed, {})).resolves.toEqual({ ok: false, reason: '「FLUX.1 Kontext [pro]」最多接收 1 张图片' })
+    await expect(runOn(backend, { model: 'flux-kontext-pro', references })).rejects.toThrow('「FLUX.1 Kontext [pro]」最多接收 1 张图片')
+    expect(fake.received).toEqual([])
   })
 
   it.each([
@@ -103,6 +121,13 @@ describe('Black Forest Labs', () => {
   ])('reports %s', async (_, routes, message) => {
     const backend = await bfl({ ...job('flux-pro-1.1'), ...routes })
     await expect(runOn(backend, { model: 'flux-pro-1.1' })).rejects.toThrow(message)
+  })
+
+  it('does not take a job Black Forest Labs no longer finds to have cost nothing', async () => {
+    const backend = await bfl({ ...job('flux-pro-1.1'), [poll]: { json: { id: submit.id, status: 'Task not found', result: null } } })
+    const heard: string[] = []
+    await expect(runOn(backend, { model: 'flux-pro-1.1' }, { heard })).rejects.toMatchObject({ code: 'missing' })
+    expect(heard).toEqual(['sending', 'submitted'])
   })
 
   it('tells the balance in dollars from the credits left', async () => {

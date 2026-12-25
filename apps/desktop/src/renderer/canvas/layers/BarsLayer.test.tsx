@@ -35,7 +35,12 @@ const p = readImage(node)
 if (!p) throw new Error('not a picture')
 const picture: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
 
-/** Picture `n1` on the canvas, with a new picture drafted beside it if `drafting`; `gestures` is the press going on. */
+const draft = { at: { x: 400, y: 0 }, recipe, inputs: [] }
+
+/**
+ * Picture `n1` on the canvas, with a new picture drafted beside it if `drafting`, which `ask` has the kernel asked for;
+ * `gestures` is the press going on.
+ */
 function scene(drafting: boolean, gestures: { state?: GestureState } = {}) {
   const store = new Store(
     {
@@ -55,12 +60,13 @@ function scene(drafting: boolean, gestures: { state?: GestureState } = {}) {
     { state: 'idle' },
   )
   const none = () => undefined
-  const ghost = { x: 400, y: 0, w: 320, h: 240 }
-  const Scene = () => (
+  const Scene = ({ asked = false }) => (
     <BarsLayer
       store={store}
-      draft={drafting ? { at: { x: ghost.x, y: ghost.y }, recipe, inputs: [] } : null}
-      ghost={drafting ? ghost : null}
+      draft={drafting && !asked ? draft : null}
+      making={asked ? [draft] : []}
+      drop={null}
+      takes={null}
       changeDraft={none}
       finishDraft={none}
       cancelDraft={none}
@@ -70,7 +76,8 @@ function scene(drafting: boolean, gestures: { state?: GestureState } = {}) {
       gestures={(gestures.state = useGesture())}
     />
   )
-  return mount(<Scene />)
+  const page = mount(<Scene />)
+  return { ...page, ask: () => page.show(<Scene asked />) }
 }
 
 it.each([
@@ -80,6 +87,17 @@ it.each([
   const page = scene(drafting)
   await page.settle()
   expect(page.styleOf('draft-card') !== undefined).toBe(drafting)
+})
+
+it('the card of a new picture stays the one it was, not drawn anew, as the kernel is asked for it', async () => {
+  const page = scene(true)
+  await page.settle()
+  const field = '描述你想要的画面，回车生成'
+  // Known by what is in its field, which another card would not have.
+  await page.type(field, '雾中灯塔')
+  await page.settle(() => page.ask())
+  expect(page.styleOf('making-card')).toBeDefined()
+  expect(page.valueOf(field)).toBe('雾中灯塔')
 })
 
 it('draws the guides a dragged picture lines up with as they change, and none once it is let go', () => {

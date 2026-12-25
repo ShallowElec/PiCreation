@@ -1,5 +1,7 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitRecipe, nodeRect, PROMPT, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, storedTextMode, withLayout, type Role } from '@picreation/kernel/shared/image'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
+import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
@@ -7,24 +9,27 @@ import { useKeyOf, useMenu } from '../../registry'
 import { serverShell } from '../../shell'
 import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
-import { roleOn, type AddFrom, type AddRow } from '../addRows'
+import { type AddFrom, type AddRow } from '../addRows'
 import { toWorld, type Point, type Rect } from '../camera'
 import { cardRect, clearSpot, seenIn } from '../geometry'
 import { cardActions, lined, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
-import { newStep } from '../EditLayer'
+import { inputRoleChoices } from '../EdgeChip'
+import { kindName } from '../editPage'
+import type { PictureAsked } from '../../store'
 import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
 import type { CanvasKeys } from '../useCanvasKeys'
 import type { View } from '../view'
-import { portName } from '../wires'
+import { joinName, templateJoin } from '../wires'
 import type { BringIn } from './useBringIn'
 import type { DraftState } from './useDraft'
+import { useActionsCheck } from './useCheck'
 import type { Scene } from './useScene'
 
 /** What is open over the canvas, at `at` on its screen: the add panel, or the right-click menu of a card or a wire. */
 export type Opened =
-  /** `world` is where what it adds goes. */
-  | { kind: 'add'; at: Point; world: Point; from: AddFrom }
+  /** `world` is where what it adds goes, and `by` the box on screen of what asked for it, which it opens at instead. */
+  | { kind: 'add'; at: Point; world: Point; from: AddFrom; by?: Rect }
   | { kind: 'card'; at: Point; node: string }
   | { kind: 'wire'; at: Point; edge: string }
 
@@ -40,10 +45,9 @@ interface Adding {
   setEdgeSelected(id: string | null): void
   startDraft: DraftState['startDraft']
   bring: Pick<BringIn, 'bringIn' | 'inView'>
-  enterEdit(id: string): void
-  chooseStep(step: string): void
-  /** What picture `id` can be made to do, as its toolbar does it. */
-  verbs(id: string): PictureVerbs
+  openPicture(asked: PictureAsked): void
+  /** What picture `id` can be made to do, as its toolbar does it, or its right-click menu at `menu` on screen. */
+  verbs(id: string, menu?: Point): PictureVerbs
   /** What several pictures selected can be made to do, as the selection bar does it. */
   several: SelectionVerbs
   keys: Pick<CanvasKeys, 'handlers' | 'runCommand'>
@@ -105,9 +109,10 @@ export function useAdding(a: Adding) {
   const plugins = useMenu(store, 'context')
   const keyOf = useKeyOf(store)
   const pasteBlocked = usePasteBlocker()
+  const check = useActionsCheck(store, opened?.kind === 'card' && scene.selected.size === 1 ? opened.node : undefined)
 
-  /** Opens the add panel at `at` on screen, adding at `world`, or where `at` is when not given. */
-  const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at)) => setOpened({ kind: 'add', at, world, from })
+  /** Opens the add panel at `at` on screen, or by `by`, adding at `world`, or where `at` is when not given. */
+  const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at), by?: Rect) => setOpened({ kind: 'add', at, world, from, by })
 
   /** A right-click let go at `at` on screen, on `target`. */
   const context = (at: Point, target: Element) => {
@@ -137,8 +142,8 @@ export function useAdding(a: Adding) {
     })
   }
 
-  /** Does what row `row` of the panel open `o` does; a wire let go on empty canvas feeds what it adds in `role`. */
-  const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow, role: Role) => {
+  /** Does what row `row` of the panel open `o` does; the row determines the input for a wire dropped on empty canvas. */
+  const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow) => {
     close()
     if (row.section !== 'top' && row.section !== 'pictures') {
       const recent = store.state.preferences.recentAdds
@@ -152,11 +157,18 @@ export function useAdding(a: Adding) {
     const placed = (id: string | null, at: Point, size: { w: number; h: number }) =>
       id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, [id]) : undefined
     if (action.do === 'picture') {
-      const recipe = action.model
-        ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)
+      // The panel 图生视频 opens sets its picture in motion whichever input is picked; a wire let go says no such thing.
+      const moves = from.from === 'output' && from.category === 'video' ? from.node : undefined
+      const { doc, backend } = store.state
+      const shot = moves === undefined ? undefined : readImage(doc.nodes[moves])?.shotId
+      const fresh = action.model
+        ? shotRecipe(doc, shot, fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, backend), backend)
         : undefined
-      const inputs = from.from === 'output' ? [{ from: from.node, role: roleOn(action.output, role) }] : []
-      startDraft(world, inputs, recipe, from.from === 'input' ? { node: from.node, role: from.role } : undefined)
+      const recipe = fresh && action.role === 'control' ? withLayout(fresh) : fresh
+      // Rows reached from an output name their exact input. Never turn a chosen image role into a video's first frame.
+      const inputs = from.from === 'output' && action.role ? [{ from: from.node, role: action.role }] : []
+      const of = from.from === 'input' ? { feeds: { node: from.node, role: from.role } } : moves === undefined ? undefined : { moves }
+      startDraft(world, inputs, recipe, of)
     } else if (action.do === 'frame') {
       // As big as a picture, with room round it, for pictures to be put in: clear of the cards, which it would take in.
       const size = { w: act.NODE_SIZE, h: act.NODE_SIZE }
@@ -166,12 +178,10 @@ export function useAdding(a: Adding) {
         await placed(frame, middle, size)
         if (frame) setSelection(new Set([frame]))
       })
-    } else if (action.do === 'text') {
-      void act.createText(store, world, inView()).then((id) => {
-        if (!id) return
-        setSelection(new Set([id]))
-        store.set({ writeText: id })
-      })
+    } else if (action.do === 'text' || action.do === 'note') {
+      const words = (action.do === 'text' ? act.createText : act.createNote)(store, world, inView())
+      setSelection(new Set([words]))
+      store.set({ writeText: words })
     } else if (action.do === 'import') {
       // From an empty port, what is imported feeds it, as a file dropped on the port does.
       const into = from.from === 'input' ? { node: from.node, zone: from.role } : undefined
@@ -188,13 +198,7 @@ export function useAdding(a: Adding) {
         if (id) setSelection(new Set([id]))
       })
     } else if (action.do === 'step') {
-      const p = readImage(store.state.doc.nodes[action.node])
-      const step = newStep(action.step)
-      if (p)
-        void act.setSteps(store, action.node, [...p.steps, step]).then(() => {
-          a.enterEdit(action.node)
-          a.chooseStep(step.id)
-        })
+      a.openPicture({ node: action.node, tool: kindName(action.step) })
     } else if (action.do === 'command') {
       // The app's commands run as their keys do; none listed reads which key it was.
       const handler = action.app ? Object.entries(keys.handlers).find(([id]) => id === action.id)?.[1] : undefined
@@ -206,7 +210,8 @@ export function useAdding(a: Adding) {
       if (node && p) navigation.goTo(nodeRect(node, p), { pulse: action.node })
     } else if (action.do === 'connect') {
       if (from.from === 'input') void act.connect(store, action.node, from.node, from.role)
-    } else if (action.do === 'paste') pasteAt(world)
+    } else if (action.do === 'story') store.set({ workspace: 'script', storyAt: world })
+    else if (action.do === 'paste') pasteAt(world)
     else keys.handlers.selectAll(new KeyboardEvent('keydown'))
   }
 
@@ -225,14 +230,16 @@ export function useAdding(a: Adding) {
    */
   const cardEntries = (node: string): (MenuEntry | 'line')[] => {
     const ids = [...scene.selected]
-    const entry = ({ label, hint, disabled, run, drag }: CardAction): MenuEntry => ({
+    const entry = ({ label, hint, disabled, badge, choices, run, drag }: CardAction): MenuEntry => ({
       label,
       ...(hint ? { hint } : {}),
       ...(disabled ? { disabled } : {}),
+      ...(badge ? { badge } : {}),
       ...(drag ? { drag } : {}),
+      ...(choices ? { choices } : {}),
       run: () => run(null),
     })
-    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node) : null, keyOf, a.several)
+    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node, opened?.at) : null, keyOf, a.several, check)
     const paste: MenuEntry = {
       label: '粘贴',
       hint: `${MOD}V`,
@@ -243,11 +250,14 @@ export function useAdding(a: Adding) {
     return [
       ...own.flatMap((x): (MenuEntry | 'line')[] => (x === 'line' ? ['line'] : x)),
       ...(plugins.length ? ['line' as const] : []),
-      ...plugins.map((c) => ({ label: c.data.title, run: () => act.runPluginCommand(contributionId(c)) })),
+      ...plugins.map((c) => ({ label: c.data.title, run: () => void act.runPluginCommand(contributionId(c)) })),
     ]
   }
 
-  /** The entries of wire `edge`'s right-click menu: the roles its picture takes, then 断开; a text's line has only 断开. */
+  /**
+   * The entries of wire `edge`'s right-click menu: the roles its picture takes, or for a text's line where its words go
+   * in the picture's prompt, then 断开.
+   */
   const wireEntries = (edge: string): (MenuEntry | 'line')[] => {
     const e = store.state.doc.edges[edge]
     const recipe = e && readImage(store.state.doc.nodes[e.to.node])?.recipe
@@ -257,12 +267,24 @@ export function useAdding(a: Adding) {
       hint: keyOf('remove'),
       run: () => void act.disconnect(store, edge).then(() => a.setEdgeSelected(null)),
     }
-    if (e.to.port === PROMPT) return [cut]
+    if (e.to.port === PROMPT) {
+      const mode = storedTextMode(store.state.doc.nodes[e.to.node])
+      if (templateJoin(mode, readText(store.state.doc.nodes[e.from.node])?.text)) return [cut]
+      return [
+        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === (mode ?? 'replace'), run: () => act.joinText(store, e.to.node, m) })),
+        'line',
+        cut,
+      ]
+    }
+    const roles = recipe ? modelInputs(store.state.backend, recipe.model, recipe.output).images.map((input) => input.role) : []
     return [
-      ...rolesFor(recipe?.output ?? 'image').map((r) => ({
-        label: portName[r],
-        picked: r === e.to.port,
-        run: () => void act.rewire(store, edge, e.to.node, r),
+      ...inputRoleChoices(store, edge, e.to.node, e.to.port as Role, roles).map(({ role, name, picked, taken }) => ({
+        label: name,
+        picked,
+        ...(taken ? { disabled: taken } : {}),
+        run: () => {
+          if (!picked && !taken) void act.rewire(store, edge, e.to.node, role)
+        },
       })),
       'line',
       cut,

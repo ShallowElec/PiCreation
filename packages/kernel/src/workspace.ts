@@ -2,11 +2,11 @@
  * Where projects live and what the app remembers between launches: the last project and the defaults for new
  * pictures. Everything is under one home folder, which tests point somewhere temporary with PICREATION_HOME.
  */
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Install } from './shared/api'
-import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema } from './shared/prefs'
+import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema, withPreferences, type PreferencesPatch } from './shared/prefs'
 import { writeAtomic } from './project'
 
 /** What is a person's own (see `PersonStore`): the owner's at the top of the file, anyone else's under `people`. */
@@ -14,7 +14,10 @@ export const personSchema = z.object({
   lastProject: z.string().optional(),
   /** The projects opened last, most recent first; see projects.ts. */
   recentProjects: z.array(z.string()).optional(),
-  settings: settingsSchema.optional(),
+  /** What each of `recentProjects` is called, by folder, as last read: one that is gone can no longer say. */
+  projectNames: z.record(z.string(), z.string()).optional(),
+  /** The defaults for new pictures the person chose; those not chosen are the app's (`defaultSettings`). */
+  settings: settingsSchema.partial().optional(),
   /** The backend each model runs on, as the person chose it, by model id. */
   runsOn: z.record(z.string(), z.string()).optional(),
   // Partial, so preferences saved before a new one existed still load; the defaults fill the rest. A minimap saved as
@@ -33,8 +36,25 @@ export const personSchema = z.object({
   favourites: z.array(z.string()).optional(),
 })
 export type Person = z.infer<typeof personSchema>
+export type PersonPatch = Omit<Partial<Person>, 'preferences'> & { preferences?: PreferencesPatch }
+
+/**
+ * `person` with what `patch` names, of the preferences and the defaults for new pictures only the keys it has, as another
+ * page may have changed the rest.
+ */
+export const patched = (person: Person, { preferences, settings, ...patch }: PersonPatch): Person => ({
+  ...person,
+  ...patch,
+  ...(settings ? { settings: { ...person.settings, ...settings } } : {}),
+  ...(preferences ? { preferences: withPreferences(person.preferences ?? {}, preferences) } : {}),
+})
 
 const prefsSchema = personSchema.extend({
+  /** The local owner opted into the personal Colab CLI. No account secrets belong here. */
+  colab: z
+    .object({ name: z.string().min(1).max(80) })
+    .nullable()
+    .optional(),
   /** How each backend that is not left to `notify` takes newer engine builds, by backend id. */
   engineUpdates: z.record(z.string(), updatePolicySchema).optional(),
   /** The preferences that are the machine's, not a person's, though every person's page shows them among theirs. */
@@ -60,11 +80,6 @@ function machineMoved(prefs: Prefs): Prefs {
   return { ...prefs, preferences: own, machine: { ...moved, ...prefs.machine } }
 }
 
-export const NEW_PROJECT = '未命名项目'
-
-/** A name a new project is given, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
-export const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
-
 /** How many app versions `installs` remembers. */
 const INSTALLS_KEPT = 10
 
@@ -79,11 +94,14 @@ export function recordInstall(installs: Install[], install: Install): Install[] 
 export class Workspace {
   /** Holds the projects made from the app. */
   projects: string
+  /** The app's own projects folder, where they go until the person chooses another; the only one the app makes. */
+  readonly own: string
   readonly #prefsFile: string
   #saving: Promise<void> = Promise.resolve()
 
   constructor(projects: string, prefsFile: string) {
     this.projects = projects
+    this.own = projects
     this.#prefsFile = prefsFile
   }
 
@@ -121,26 +139,18 @@ export class Workspace {
   }
 
   /**
-   * The projects folder of the person whose state is `person`: the one they chose, else, for a person on a server, the
-   * one in their own folder `root`, where the gateway makes their new projects, else this kernel's. A server's kernel
-   * has its project owner's as its own, which is no one else's to make projects in.
+   * The projects folder of the person whose state is `person`: for a person on a server the one they chose, else the one
+   * in their own folder `root`, where the gateway makes their new projects; else this kernel's, which is the one its
+   * person chose while that is there. A server's kernel has its project owner's as its own, which is no one else's to
+   * make projects in.
    */
   projectsOf(person: Pick<Person, 'projects'>, root: string | undefined): string {
-    return person.projects ?? (root === undefined ? this.projects : join(root, 'projects'))
+    return root === undefined ? this.projects : (person.projects ?? this.ownOf(root))
   }
 
-  /** A folder name in `folder`, the projects folder unless given, that nothing uses yet: `base`, `base 2`, … */
-  async freeName(base: string, folder = this.projects): Promise<string> {
-    const taken = new Set(
-      await readdir(folder).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return []
-        throw error
-      }),
-    )
-    for (let n = 1; ; n++) {
-      const name = n === 1 ? base : `${base} ${n}`
-      if (!taken.has(name)) return name
-    }
+  /** The app's own projects folder for that person, which their projects go into until they choose another. */
+  ownOf(root: string | undefined): string {
+    return root === undefined ? this.own : join(root, 'projects')
   }
 
   dirOf(name: string): string {

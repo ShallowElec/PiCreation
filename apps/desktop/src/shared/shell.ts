@@ -19,7 +19,8 @@ export type UpdateState =
   | { state: 'downloading'; version: string; percent: number }
   /** Downloaded, waiting for the user to restart into it; `rollback` when it is the older version being gone back to. */
   | { state: 'ready'; version: string; rollback: boolean }
-  | { state: 'error'; message: string }
+  /** `message` says what failed, a check, a download or an install, and `detail` is what the system said of it. */
+  | { state: 'error'; message: string; detail?: string }
   /** Rolled back to `version`, which the app stays on, looking for nothing, until the user resumes updates. */
   | { state: 'pinned'; version: string }
 
@@ -51,11 +52,60 @@ export interface LocalPort {
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
 export type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
+/** The coding agents the desktop app installs PiCreation into, each by its own name. */
+export const AGENT_CLIENTS = { codex: 'Codex', 'claude-code': 'Claude Code' } as const
+
+export type AgentClient = keyof typeof AGENT_CLIENTS
+
+/** The skills the app ships to agents, by the names of their folders. */
+export const AGENT_SKILLS = ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity'] as const
+
+export type AgentSkill = (typeof AGENT_SKILLS)[number]
+
+/**
+ * What the token an install makes for `client` may do. The token takes the agent's name and works until it is revoked;
+ * the page never sees it.
+ */
+export type AgentInstallRequest = { client: AgentClient } & Pick<AgentTokenRequest, 'scopes' | 'limits'>
+
+/**
+ * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `manual`, its servers
+ * are written so that only the person can add one; `occupied`, something else has a skill's name there; `unreadable`, it
+ * is not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app cannot write it.
+ */
+export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'link' | 'busy' | 'denied'
+
+/**
+ * How an install ended, of a skill alone too: in place, `kept` naming the skills that are not as the app put them, which
+ * stay as they are, and `unrevoked` when the token it had before could not be revoked; or with nothing changed, `path`
+ * being what stopped it, from the home folder's `~` on when it is in there.
+ */
+export type AgentInstallResult =
+  | { state: 'installed'; kept: string[]; unrevoked?: true }
+  | { state: 'cancelled' }
+  | { state: 'conflict'; kind: AgentConflict; path: string }
+
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 2
+export const SHELL_VERSION = 5
+
+/** The largest raster file a device-only canvas background may keep. */
+export const DEVICE_BACKGROUND_IMAGE_LIMIT = 10 * 1024 * 1024
 
 /** The shell version that added `ServerShell.createToken`: a server's page may be newer than the desktop app it opens in. */
 export const SERVER_TOKENS_VERSION = 2
+
+/** The shell version that added `ServerShell.saveDownload` and `hasSaveFolder`. */
+export const SERVER_SAVES_VERSION = 3
+
+/** The shell version that added `onLeave`. */
+export const LEAVE_VERSION = 5
+
+/**
+ * Has the app call `save` before the page goes, as the app quits or its window closes or moves. It saves what the page
+ * holds and resolves with what it could not, each with why, which the person is then asked about natively. They are asked
+ * too about a page that fails to, or does not answer within 5 s, but not what it holds (`main/leaveGuard.ts`).
+ */
+type OnLeave = (save: () => Promise<string[]>) => void
 
 /**
  * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, it speaks
@@ -63,7 +113,7 @@ export const SERVER_TOKENS_VERSION = 2
  */
 export type ServerProblem =
   | { kind: 'certificate'; pinned: string; presented: string }
-  | { kind: 'unreachable'; message: string }
+  | { kind: 'unreachable'; message: string; detail?: string }
   | { kind: 'protocol'; message: string }
   | { kind: 'signed-out'; message: string }
 
@@ -116,7 +166,10 @@ export interface SshLogin {
 export interface Servers {
   list(): Promise<ServersState>
   status(id: string): Promise<ServerStatus>
-  /** Moves the window to server `id`, or with null to 本机; the next start opens there too. */
+  /**
+   * Moves the window to server `id`, or with null to 本机; the next start opens there too. Asks first while a task of
+   * Google Colab holds a GPU, which a server's pages do not show, and leaves the window where it is when the person stays.
+   */
   choose(id: string | null): Promise<void>
   /**
    * Signs this desktop in with a pasted invite: its link, code and fingerprint, or for pairing a person's own new
@@ -164,6 +217,18 @@ export interface ServerShell {
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
   dragOut(path: string): Promise<void>
   /**
+   * Fetches download `path` (a project's `<base>export/<id>/<name>`, as `prepareDownload` answers, of a type an export
+   * makes) from the server and saves it on this computer under the last part of its name there, made safe for the
+   * system. Each save uses up a click or key press of the person's in the window, as `paste` does (`main/pasteGate.ts`):
+   * with `again` and within seconds of it, into the folder one was saved into last from this server, never over a file
+   * there (「名字 (2).png」); else, within minutes of it, where the user chooses in the system's save dialog, which starts
+   * in that folder and whose folder becomes the one saved into last; refused otherwise. The name it went under; null
+   * when cancelled.
+   */
+  saveDownload(path: string, again: boolean): Promise<string | null>
+  /** Whether a download from this server was saved on this computer before; the folder stays on this computer. */
+  hasSaveFolder(): Promise<boolean>
+  /**
    * Moves the window back to 本机, which the next start opens too. With `signOut`, it is all a server's page reaches of
    * the servers: which others there are, and who the user is on them, is none of its business.
    */
@@ -180,6 +245,7 @@ export interface ServerShell {
    * projects; null when the user cancels.
    */
   createToken(request: AgentTokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp } | null>
+  onLeave: OnLeave
 }
 
 export interface Shell {
@@ -192,6 +258,8 @@ export interface Shell {
   pickPaths(kind: 'file' | 'folder', title: string): Promise<string[]>
   /** Opens a folder in the file manager; a file is shown selected in its folder, never opened. */
   reveal(path: string): Promise<void>
+  /** Saves the whole folder of `skill` into a folder the user picks, for an agent they set up by hand. */
+  saveSkill(skill: AgentSkill): Promise<AgentInstallResult>
   /** Puts a PNG on the system clipboard as a picture, with `text` and `html` beside it for what pastes words. */
   copyImage(png: Uint8Array, text: string, html: string): Promise<void>
   /**
@@ -225,6 +293,11 @@ export interface Shell {
   localPort(): Promise<LocalPort>
   /** Sets the loopback port the kernel listens on from the next launch; refused outside 1024 to 65535. */
   setLocalPort(port: number): Promise<LocalPort>
+  /** The current device's per-account canvas background, kept outside the local kernel's origin-scoped browser storage. */
+  deviceBackground(account: string): Promise<DeviceBackground | null>
+  /** Replaces this device's per-account canvas background; an omitted image keeps its remembered file. */
+  saveDeviceBackground(account: string, background: DeviceBackground): Promise<void>
+  onLeave: OnLeave
   /**
    * Who may reach the kernel and which installed plugins run, through its admin channel, which no page can call. Each
    * call that lets more in first asks the user in a native dialog, which no script can answer; cancelled, it changes
@@ -244,14 +317,29 @@ export interface Shell {
      * the user cancels.
      */
     createToken(request: AgentTokenRequest): Promise<{ token: string; mcp?: McpLaunch } | null>
+    /**
+     * Installs PiCreation into a coding agent on this computer: its skills, and its MCP connection with a token made for
+     * it, in place of the one installed there before. Never starts the agent.
+     */
+    installAgent(request: AgentInstallRequest): Promise<AgentInstallResult>
   }
   servers: Servers
+}
+
+/** Settings and an optional image for one device's canvas, which never enter a project or server preference. */
+export interface DeviceBackground {
+  kind: 'solid' | 'image' | 'sky'
+  color: string
+  brightness: number
+  /** Undefined preserves the native image; null removes it. */
+  image?: { type: string; bytes: Uint8Array } | null
 }
 
 export const shellChannels = {
   pickPath: 'shell:pick',
   pickPaths: 'shell:pick-many',
   reveal: 'shell:reveal',
+  saveSkill: 'shell:save-skill',
   copyImage: 'shell:copy-image',
   dragOut: 'shell:drag-out',
   updates: 'updates:get',
@@ -266,12 +354,15 @@ export const shellChannels = {
   clearSiteSession: 'site:clear',
   localPort: 'kernel:local-port',
   setLocalPort: 'kernel:set-local-port',
+  deviceBackground: 'device-background:get',
+  saveDeviceBackground: 'device-background:save',
   remote: 'security:remote',
   setRemote: 'security:set-remote',
   lanShare: 'security:lan-share',
   setLanShare: 'security:set-lan-share',
   pair: 'security:pair',
   createToken: 'security:create-token',
+  installAgent: 'security:install-agent',
   servers: 'servers:list',
   serverStatus: 'servers:status',
   chooseServer: 'servers:choose',
@@ -285,7 +376,10 @@ export const shellChannels = {
   paste: 'server:paste',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
+  saveDownload: 'server:save-download',
+  hasSaveFolder: 'server:has-save-folder',
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
+  save: 'page:save',
 } as const

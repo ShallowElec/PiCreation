@@ -1,0 +1,210 @@
+/* What is selected in the cut, in the page's side panel, which spaces its sections. */
+.film-inspector {
+  display: contents;
+  font-size: 12px;
+}
+
+.film-inspector-section {
+  margin: 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.07);
+}
+
+.film-inspector-section h3 {
+  margin: 0 0 8px;
+  color: var(--sr-t3, #827b73);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.film-inspector-name {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.film-inspector-note,
+.film-inspector-warning,
+.film-inspector-error,
+.film-inspector-timing {
+  margin: 7px 0 0;
+  line-height: 1.45;
+}
+
+.film-inspector-note {
+  color: var(--sr-t3, #827b73);
+}
+.film-inspector-timing {
+  color: var(--sr-t2, #bbb4aa);
+  font-variant-numeric: tabular-nums;
+}
+.film-inspector-warning {
+  color: var(--sr-star, #e6bd67);
+}
+.film-inspector-error {
+  color: #f0a18e;
+}
+
+.film-inspector-link {
+  margin-top: 7px;
+  padding: 0;
+  border: 0;
+  color: var(--sr-star, #e6bd67);
+  background: transparent;
+  font: inherit;
+}
+
+.film-inspector-field {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 29px;
+  color: var(--sr-t2, #bbb4aa);
+}
+.film-inspector-field > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.film-inspector-field > span small {
+  color: var(--sr-t3, #827b73);
+  font-size: 10px;
+}
+
+.film-inspector-field > input,
+.film-inspector-field > select,
+.film-inspector-section > textarea {
+  min-width: 0;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 4px;
+  padding: 4px 6px;
+  color: var(--sr-t1, #f2ede5);
+  background: var(--sr-s2, #211b17);
+  font: inherit;
+}
+
+.film-inspector-section > textarea {
+  width: 100%;
+  min-height: 64px;
+  box-sizing: border-box;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.film-inspector-field > input:focus,
+.film-inspector-field > select:focus,
+.film-inspector-section > textarea:focus {
+  outline: 1px solid var(--sr-star, #e6bd67);
+  border-color: var(--sr-star, #e6bd67);
+}
+
+.film-inspector-field > input:is(:disabled, [aria-disabled='true']),
+.film-inspector-field > select:disabled,
+.film-inspector-section > textarea[readonly] {
+  opacity: 0.5;
+}
+
+.film-inspector-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.film-inspector-grid .film-inspector-field {
+  grid-template-columns: 1fr;
+  gap: 3px;
+}
+
+.film-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.film-inspector-actions button {
+  min-height: 25px;
+  padding: 0 7px;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 4px;
+  color: var(--sr-t2, #bbb4aa);
+  background: transparent;
+  font: inherit;
+}
+
+.film-inspector-actions button:hover:not(:disabled) {
+  color: var(--sr-t1, #f2ede5);
+  background: var(--sr-s3, #302925);
+}
+.film-inspector-actions button:disabled {
+  opacity: 0.4;
+}
+.film-inspector-actions .film-inspector-danger {
+  color: #eaa18c;
+}
+
+.film-inspector-import {
+  min-height: 25px;
+  padding: 0 7px;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 4px;
+  color: var(--sr-t2, #bbb4aa);
+  cursor: pointer;
+  line-height: 25px;
+}
+.film-inspector-import:hover {
+  color: var(--sr-t1, #f2ede5);
+  background: var(--sr-s3, #302925);
+}
+.film-inspector-import:has(input:disabled) {
+  cursor: default;
+  opacity: 0.4;
+}
+.film-inspector-import input {
+  display: none;
+}
+.film-inspector-import-result > p {
+  margin: 8px 0 0;
+  color: var(--sr-t2, #bbb4aa);
+}
+.film-inspector-cues {
+  max-height: 280px;
+  overflow: auto;
+  margin-top: 5px;
+}
+.film-inspector-cues label {
+  display: grid;
+  gap: 3px;
+  margin-block: 7px;
+  color: var(--sr-t2, #bbb4aa);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.film-inspector .film-inspector-cues textarea {
+  min-height: 32px;
+  height: 34px;
+  font-size: 14px;
+}
+
+.film-inspector-transcribe-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 25px;
+  color: var(--sr-t3, #827b73);
+}
+.film-inspector-transcribe-language select {
+  min-height: 25px;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 4px;
+  color: var(--sr-t2, #bbb4aa);
+  background: var(--sr-s2, #211b17);
+  font: inherit;
+}
+
+.film-inspector-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sr-t2, #bbb4aa);
+}

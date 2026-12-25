@@ -72,16 +72,35 @@ describe('NodeTypes', () => {
   })
 
   it.each([
-    ['a line from a port the picture has not', 'image', 'frame', '图片没有插口 frame'],
-    ['a line to a port the picture has not', 'image', 'image', '图片没有插口 image'],
-  ])('refuses %s', (_, fromPort, toPort, reason) => {
-    const doc = { nodes: { a: node('image', picture), b: node('image', picture) }, edges: {} }
+    ['a line from a port the picture has not', 'image', 'image', 'frame', '图片没有插口 frame'],
+    ['a line to a port the picture has not', 'image', 'image', 'image', '图片没有插口 image'],
+    ['a line from a note into a prompt, as a note feeds nothing', 'note', 'text', 'prompt', '便签没有插口 text'],
+  ])('refuses %s', (_, from, fromPort, toPort, reason) => {
+    const words = { name: '便签 1', text: '客户要暖色' }
+    const doc = { nodes: { a: node(from, from === 'note' ? words : picture), b: node('image', picture) }, edges: {} }
     const change: Change = {
       table: 'edges',
       id: 'e',
       after: { id: 'e', from: { node: 'a', port: fromPort }, to: { node: 'b', port: toPort } },
     }
     expect(types().check([change], doc)).toBe(reason)
+  })
+
+  it.each([
+    ['a script under a card’s id, as a paste makes', node('story', { title: '', script: '孤立的草稿', shots: [] })],
+    ['a picture under a script’s id', { ...node('image', picture), id: 'story/episode-1' }],
+    ['a cut under a script’s id', { ...node('cut', {}), id: 'story/episode-1' }],
+  ])('refuses %s, as a film record’s id says what it is', (_, after) => {
+    expect(types().check([{ table: 'nodes', id: after.id, after }], { nodes: { [after.id]: after }, edges: {} })).toBe(
+      `记录标识无效：${after.id}`,
+    )
+  })
+
+  it('refuses a storyboard with two shots of one id, but takes shots with nothing written yet', () => {
+    const blank = { number: '', action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    const story = (...ids: string[]) => node('story', { title: '', script: '', shots: ids.map((id) => ({ id, ...blank })) })
+    expect(types().validate(story('wave', 'wave'))).toContain('镜头 ID 重复')
+    expect(types().validate(story('wave', 'lamp'))).toBeNull()
   })
 
   it('lets a node its type would refuse be moved, so a damaged one can still be moved out of the way', () => {

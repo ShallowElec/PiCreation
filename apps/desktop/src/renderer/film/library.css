@@ -1,0 +1,448 @@
+.film-library {
+  width: 300px;
+  min-width: 300px;
+  height: 100%;
+  overflow: auto;
+  background: var(--sr-s1, #181411);
+  border-left: 1px solid oklch(0.975 0.014 85 / 0.09);
+  color: var(--sr-t1, #f2ede5);
+  font-size: 13px;
+  outline: none;
+}
+/* Managed, it takes the page under the header, and its end clears the star. */
+.film-library.expanded {
+  position: fixed;
+  inset: 48px 0 0;
+  z-index: 8;
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  padding: 0 28px 64px 64px;
+}
+/* The canvas's tools stand over its side panels, and have nothing to do on this page. */
+#root:has(.film-library.expanded) .rail {
+  visibility: hidden;
+}
+.film-library-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: var(--sr-s1, #181411);
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.09);
+}
+.film-library-head nav {
+  display: flex;
+  margin-right: auto;
+  gap: 2px;
+}
+.film-library button,
+.film-library input,
+.film-library select,
+.film-library textarea {
+  font: inherit;
+  color: inherit;
+}
+.film-library button {
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 7px;
+  background: transparent;
+  cursor: pointer;
+}
+.film-library button:hover:not(.card2d-run),
+.film-library button[aria-pressed='true'] {
+  background: var(--sr-s3, #302925);
+}
+.film-library button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.film-library-section {
+  display: grid;
+  gap: 9px;
+  padding: 10px;
+}
+.film-library input,
+.film-library select,
+.film-library textarea {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 5px;
+  padding: 6px 7px;
+  background: var(--sr-s0, #110e0b);
+}
+.film-library textarea {
+  min-height: 54px;
+  resize: vertical;
+}
+.film-library-filters,
+.film-library-import,
+.film-library-new {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 5px;
+}
+.film-library-import label {
+  display: grid;
+  place-items: center;
+  border: 1px dashed oklch(0.975 0.014 85 / 0.18);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.film-library-import-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  color: var(--sr-t2, #bbb4aa);
+  background: oklch(0.975 0.014 85 / 0.05);
+  line-height: 1.4;
+}
+.film-library-import-status button {
+  margin-left: auto;
+  color: var(--sr-star, #e6bd67);
+}
+.film-library-import input[type='file'] {
+  display: none;
+}
+.film-library-canvas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 7px;
+  color: var(--sr-t2, #bbb4aa);
+}
+.film-library-canvas > span {
+  grid-column: 1 / -1;
+}
+.film-library-canvas-media {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px;
+  border-radius: 5px;
+  background: oklch(0.975 0.014 85 / 0.035);
+}
+.film-library-canvas-media .film-library-thumb,
+.film-library-canvas-media .film-library-audio {
+  aspect-ratio: 16 / 9;
+}
+.film-library-canvas-media b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.film-library-canvas-media small {
+  color: var(--sr-t3, #827b73);
+}
+.film-library-projects {
+  display: grid;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.08);
+}
+.film-library-projects label {
+  display: grid;
+  gap: 4px;
+  color: var(--sr-t2, #bbb4aa);
+}
+.film-library-project-media {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+.film-library-project-media img {
+  width: 38px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 3px;
+  background: var(--sr-s0, #110e0b);
+}
+.film-library-list {
+  display: grid;
+  gap: 7px;
+}
+.film-library-materials {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.film-library-material,
+.film-library-entity {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 7px;
+  background: oklch(0.975 0.014 85 / 0.035);
+}
+.film-library-material {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  overflow: hidden;
+}
+.film-library-material.located {
+  box-shadow: inset 2px 0 0 var(--sr-star, #e6bd67);
+}
+.film-library-thumb,
+.film-library-audio {
+  grid-column: 1 / -1;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 4px;
+  background: var(--sr-s0, #110e0b);
+  object-fit: cover;
+  overflow: hidden;
+}
+.film-library-thumb {
+  display: block;
+}
+.film-library-audio {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  color: var(--sr-t3, #827b73);
+}
+.film-library-audio audio {
+  width: calc(100% - 12px);
+  height: 28px;
+}
+.film-library-material div,
+.film-library-entity header {
+  display: grid;
+  gap: 2px;
+}
+.film-library-material-info {
+  min-width: 0;
+}
+.film-library-material-info b,
+.film-library-material-info small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.film-library-material > button {
+  color: var(--sr-star, #e6bd67);
+}
+.film-library-material-edit {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.film-library-material-actions,
+.film-library-material-remove {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.film-library-material-actions button:last-child {
+  margin-left: auto;
+  color: var(--sr-t3, #827b73);
+}
+.film-library-material-remove {
+  padding: 5px;
+  border-radius: 4px;
+  color: var(--sr-t2, #bbb4aa);
+  background: oklch(0.76 0.13 75 / 0.12);
+}
+.film-library.expanded .film-library-section {
+  max-width: 1200px;
+}
+.film-library.expanded .film-library-materials {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+.film-library small {
+  color: var(--sr-t3, #827b73);
+}
+.film-library-entity header {
+  grid-template-columns: 1fr auto auto;
+  align-items: baseline;
+}
+.film-library-entity em {
+  color: var(--sr-star, #e6bd67);
+  font-style: normal;
+  font-size: 11px;
+}
+.film-library-frozen {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.film-library-frozen div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.film-library-frozen button {
+  flex: none;
+  margin-left: auto;
+  color: var(--sr-star, #e6bd67);
+}
+.film-library-frozen small,
+.film-entity-ref span:first-of-type {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+/* Why it stays as it is, which is read to its end. */
+.film-library-frozen small + small {
+  white-space: normal;
+}
+.film-entity-ref {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+}
+.film-entity-ref img {
+  width: 44px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.film-entity-ref audio {
+  max-width: 52%;
+  height: 30px;
+}
+.film-entity-available summary {
+  cursor: pointer;
+  padding: 6px 2px;
+  color: var(--sr-t2, #bbb4aa);
+}
+.film-library-assignment {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.film-library-assignment span {
+  margin-right: auto;
+  color: var(--sr-t2, #bbb4aa);
+}
+.film-library-empty {
+  padding: 16px 4px;
+  text-align: center;
+  color: var(--sr-t3, #827b73);
+}
+.film-library-empty p {
+  margin: 0;
+}
+.film-library-empty label {
+  display: inline-block;
+  margin-top: 7px;
+  padding: 5px 7px;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 5px;
+  color: var(--sr-star, #e6bd67);
+  cursor: pointer;
+}
+
+.setting-picture {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.setting-picture-notes {
+  height: 28px;
+  min-width: 220px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font-size: 12.5px;
+}
+.setting-picture-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.setting-picture-ways > button,
+.setting-picture-ways > label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.setting-picture-ways > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.setting-picture-ways input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.setting-picture-ways > label:focus-within {
+  outline: 2px solid var(--sr-star);
+}
+.setting-picture-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  /* The rows keep their height and scroll: a square of the button's own would let them shrink over one another. */
+  grid-auto-rows: max-content;
+  gap: 5px;
+  max-height: 236px;
+  overflow-y: auto;
+}
+.setting-picture-choices button {
+  height: auto;
+  padding: 0;
+  border-radius: 6px;
+}
+.setting-picture-choices img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: inherit;
+  object-fit: contain;
+}
+.setting-picture-problem {
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+.board-lacking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+}
+.board-shell > .film-library-naming,
+.board-shell > .board-lacking {
+  margin-bottom: 14px;
+}
+.film-library-naming {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t1);
+  font-size: 12.5px;
+}
+.film-library-naming span {
+  flex: 1 0 max-content;
+}

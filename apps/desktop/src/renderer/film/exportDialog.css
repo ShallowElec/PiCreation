@@ -1,0 +1,283 @@
+.film-export-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--sr-void, #110e0b) 74%, transparent);
+}
+.film-export-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(900px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 32px));
+  overflow: hidden;
+  border: 1px solid var(--sr-line, #2f2c29);
+  border-radius: 12px;
+  background: var(--sr-s0, #181411);
+  color: var(--sr-t1, #f4efe7);
+  box-shadow: 0 20px 64px #0008;
+}
+/* One record alone, as wide as it is beside the options. */
+.film-export-dialog:has(> .film-export-result) {
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(560px, calc(100vw - 32px));
+}
+.film-export-dialog > .film-export-result {
+  overflow: auto;
+}
+.film-export-dialog > header,
+.film-export-dialog > footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  background: var(--sr-s1, #1c1815);
+}
+.film-export-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.film-export-dialog > header > div,
+.film-export-result-head > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.film-export-result .deliver-done {
+  padding: 0;
+}
+/* What a film or a caption file comes to, each figure under its name. */
+.film-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-size: 12px;
+}
+.film-export-record-label {
+  color: var(--sr-t3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.film-export-dialog header > button {
+  margin-left: auto;
+}
+.film-export-body {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.75fr) minmax(0, 1.25fr);
+  min-height: 0;
+  overflow: auto;
+}
+.film-export-options {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 16px;
+  border-right: 1px solid var(--sr-line, #2f2c29);
+}
+.film-export-choice {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.film-export-choice legend {
+  margin-bottom: 7px;
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+.film-export-choice div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.film-export-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--sr-s2, #24201c);
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+.film-export-choice input {
+  accent-color: var(--sr-star);
+}
+.film-export-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* In line with the legends above it, which the browser moves in by as much. */
+  padding-left: 2px;
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+.film-export-note,
+.film-export-warning,
+.film-export-ok,
+.film-export-errors {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.film-export-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--sr-warn, #d8aa55);
+}
+.film-export-ok {
+  color: var(--sr-ok, #9dc28d);
+}
+.film-export-errors {
+  display: grid;
+  gap: 5px;
+  color: var(--sr-err, #e2887f);
+}
+.film-export-errors button {
+  padding: 5px 0;
+  color: inherit;
+  text-align: left;
+}
+.film-export-dialog :is(.film-export-errors, .film-export-warnings) button > span {
+  margin-left: 8px;
+  text-decoration: underline;
+}
+.film-export-errors button:disabled {
+  cursor: default;
+}
+.film-export-warnings {
+  display: grid;
+  gap: 5px;
+}
+.film-export-warnings button {
+  padding: 0;
+  color: var(--sr-warn, #d8aa55);
+  text-align: left;
+}
+.film-export-warnings button:disabled {
+  cursor: default;
+}
+.film-export-result {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+}
+.film-export-preflight {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+}
+.film-export-preflight-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.film-export-preflight-head strong,
+.film-export-preflight-head small {
+  display: block;
+}
+.film-export-preflight-head small {
+  color: var(--sr-t3);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.film-export-preflight-head > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+.film-export-preview-strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(74px, 1fr);
+  gap: 5px;
+  min-height: 64px;
+  overflow: hidden;
+}
+.film-export-preview-strip img,
+.film-export-preview-strip span {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--sr-s2, #24201c);
+}
+.film-export-preview-strip span {
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  box-sizing: border-box;
+  color: var(--sr-t3);
+  font-size: 11px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.film-export-result > video {
+  display: block;
+  width: 100%;
+  max-height: 270px;
+  background: #000;
+}
+.film-export-result-head,
+.film-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.film-export-result-head {
+  justify-content: space-between;
+}
+.film-export-actions {
+  flex-wrap: wrap;
+}
+.film-export-stills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.film-export-stills img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #000;
+}
+.film-export-dialog footer > span {
+  flex: 1;
+}
+.film-export-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+.film-export-history select {
+  min-width: 0;
+  max-width: 260px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--sr-s2, #24201c);
+  color: inherit;
+}
+@media (max-width: 700px) {
+  .film-export-body {
+    grid-template-columns: 1fr;
+  }
+  .film-export-options {
+    border-right: 0;
+    border-bottom: 1px solid var(--sr-line, #2f2c29);
+  }
+}

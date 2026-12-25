@@ -5,10 +5,19 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { devices, expect, type Locator, type Page } from '@playwright/test'
-import { makePicture, newHome, node, personToken, startKernel, test, TWO_RUNS, unfoldPlaces } from './app'
+import sharp from 'sharp'
+import { makePicture, newHome, node, openCurrentProject, personToken, startKernel, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
+
+async function pixelsAt(png: Buffer, points: readonly [number, number][]): Promise<number[][]> {
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  return points.map(([x, y]) => {
+    const start = (Math.floor(y) * info.width + Math.floor(x)) * info.channels
+    return [...data.subarray(start, start + info.channels)]
+  })
+}
 
 /** The name the browser reaches the kernel by over the network: not a loopback name, so plain HTTP to it is not secure. */
 const NETWORK_NAME = 'picreation.test'
@@ -33,6 +42,7 @@ async function open(page: Page, { overNetwork = false } = {}): Promise<{ home: s
   const address = new URL(url)
   if (overNetwork) address.hostname = NETWORK_NAME
   await page.goto(address.href)
+  await openCurrentProject(page)
   return {
     home,
     origin: address.origin,
@@ -75,14 +85,71 @@ test('in a browser, the page the kernel serves makes a picture where the user do
   }
 })
 
-test('in a browser, the sky stays in the window behind a place, one sky for the canvas and the places', async ({ page }) => {
+test('in a browser, the sky stays in the window behind a place, whose shade has no bottom seam', async ({ page }) => {
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
     await unfoldPlaces(page)
     await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '外观与动画', exact: true }).click()
+    await page.getByRole('radio', { name: '星空', exact: true }).click()
     await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
     await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
+    await page.getByRole('radio', { name: '纯色', exact: true }).click()
+    await page.getByLabel('背景颜色', { exact: true }).fill('#ffffff')
+    await expect(page.locator('.backdrop.backdrop-solid')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+    const place = (await page.locator('.place').boundingBox())!
+    const shot = await page.screenshot({ scale: 'css' })
+    const x = page.viewportSize()!.width - 48
+    const [above, below] = await pixelsAt(shot, [
+      [x, place.y + place.height - 12],
+      [x, page.viewportSize()!.height - 12],
+    ])
+    expect(above).toEqual(below)
+  } finally {
+    await close()
+  }
+})
+
+test('in a browser, a chosen background image previews, persists after reload, and can be removed', async ({ page }) => {
+  const { close } = await open(page)
+  const openBackground = async () => {
+    await page.locator('.canvas').waitFor()
+    await unfoldPlaces(page)
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '外观与动画', exact: true }).click()
+    return page.locator('.pref.canvas-background')
+  }
+  try {
+    const background = await openBackground()
+    await expect(background.getByRole('radio', { name: '纯色', exact: true })).toHaveAttribute('aria-checked', 'true')
+    const selected = page.waitForEvent('filechooser')
+    await background.getByRole('radio', { name: '图片', exact: true }).click()
+    await (await selected).setFiles({ name: 'night.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') })
+    await expect(background.getByRole('radio', { name: '图片', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(background.locator('.backdrop-preview.backdrop-image')).toBeVisible()
+    const backdrop = page.locator('.backdrop.backdrop-image')
+    await expect(backdrop).toBeVisible()
+    await expect(backdrop).toHaveCSS('background-image', /blob:/)
+    const brightness = background.getByRole('slider', { name: '背景亮度', exact: true })
+    await brightness.focus()
+    await brightness.fill('71')
+    await brightness.press('ArrowRight')
+    await expect(brightness).toHaveValue('72')
+    await expect(background.locator('.background-brightness output')).toHaveText('72%')
+    await expect(backdrop).toHaveCSS('filter', 'brightness(0.72)')
+
+    await page.reload()
+    await openCurrentProject(page)
+    const reloaded = await openBackground()
+    await expect(reloaded.getByRole('radio', { name: '图片', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(reloaded.locator('.backdrop-preview.backdrop-image')).toBeVisible()
+    await expect(reloaded.getByRole('slider', { name: '背景亮度', exact: true })).toHaveValue('72')
+    await expect(page.locator('.backdrop.backdrop-image')).toHaveCSS('background-image', /blob:/)
+    await expect(page.locator('.backdrop.backdrop-image')).toHaveCSS('filter', 'brightness(0.72)')
+    await reloaded.getByRole('button', { name: '移除图片', exact: true }).click()
+    await expect(reloaded.getByRole('radio', { name: '纯色', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('.backdrop.backdrop-solid')).toBeVisible()
   } finally {
     await close()
   }
@@ -92,8 +159,9 @@ test('in a browser, opening a project picks its folder in the file browser, whic
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    await page.getByRole('button', { name: '打开其他位置的项目…' }).click()
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await page.getByRole('button', { name: '打开', exact: true }).click()
+    await page.getByRole('menuitem', { name: '打开文件夹…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
     await expect(files.getByRole('option', { name: /未命名项目/ })).toBeVisible()
     await expect(page.getByRole('button', { name: '在文件夹中显示' })).toHaveCount(0)
@@ -108,7 +176,7 @@ test('in a browser, the project menu’s greyed 在文件夹中显示 says why b
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '项目菜单' }).click()
+    await page.locator('button.header-project').click()
     const reveal = page.getByRole('button', { name: '在文件夹中显示' })
     const above = reveal.locator('xpath=preceding-sibling::*[1]')
     await reveal.hover()
@@ -129,8 +197,9 @@ test('in a browser, a long chosen folder path ellipsizes in the file browser and
     const long = join(home, 'a-folder-whose-name-alone-runs-to-sixty-characters-in-length')
     mkdirSync(long)
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    await page.getByRole('button', { name: '打开其他位置的项目…' }).click()
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await page.getByRole('button', { name: '打开', exact: true }).click()
+    await page.getByRole('menuitem', { name: '打开文件夹…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
     await files.getByRole('button', { name: '输入路径' }).click()
     await files.getByRole('textbox', { name: '路径' }).fill(long)
@@ -146,7 +215,7 @@ test('in a browser, a long chosen folder path ellipsizes in the file browser and
   }
 })
 
-test('a shared project’s island keeps whose it is and 仅查看 whole inside its card, however long its name', async ({ page }) => {
+test('a shared project’s card keeps whose it is and 仅查看 whole inside it, however long its name', async ({ page }) => {
   const { close } = await open(page)
   try {
     // The projects as a server lists them to a member, another person's shared to view only: this kernel has no
@@ -157,12 +226,11 @@ test('a shared project’s island keeps whose it is and 仅查看 whole inside i
       await route.fulfill({ json: shared })
     })
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    const island = page.locator('.island').filter({ hasText: 'xycloud' })
-    await expect(island).toBeVisible()
-    // The island's own box is its card: its label hangs below it.
-    const card = await island.boundingBox()
-    const chips = island.locator('.island-label .ui-chip').filter({ hasText: /^(xycloud|仅查看)$/ })
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    const shown = page.locator('.home-card').filter({ hasText: 'xycloud' })
+    await expect(shown).toBeVisible()
+    const card = await shown.boundingBox()
+    const chips = shown.locator('.ui-chip').filter({ hasText: /^(xycloud|仅查看)$/ })
     await expect(chips).toHaveCount(2)
     for (const chip of await chips.all()) {
       const cut = await chip.evaluate((e) => e.scrollWidth > e.clientWidth)
@@ -213,7 +281,7 @@ test('one picture exported in the browser downloads as its own image file, and t
     await expect(node(page, '雾中灯塔')).toBeVisible()
     await page.keyboard.press('Control+e')
     const card = page.getByRole('dialog', { name: '导出图片' })
-    const [download] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: '下载图片' }).click()])
+    const [download] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: '下载', exact: true }).click()])
     expect(download.suggestedFilename()).toBe('雾中灯塔.png')
     await expect(card.getByRole('status')).toContainText('已开始下载')
   } finally {
@@ -285,7 +353,7 @@ test('a failure in the system’s words shows in Chinese over the card it came f
     const card = page.getByRole('dialog', { name: '导出图片' })
     const raw = "ENOENT: no such file or directory, open '/no/such/雾中灯塔.png'"
     await page.route('**/rpc/prepareDownload', (route) => route.fulfill({ status: 500, json: { error: raw, code: 'internal' } }))
-    await card.getByRole('button', { name: '下载图片' }).click()
+    await card.getByRole('button', { name: '下载', exact: true }).click()
     const toast = page.locator('.toasts p')
     await expect(toast).toContainText('找不到要用的文件或文件夹')
     await expect(toast).not.toContainText('ENOENT')
@@ -324,11 +392,9 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
 
       await unfoldPlaces(viewer)
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
-      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|引擎日志|所有项目/ })).toHaveCount(0)
+      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|^项目$/ })).toHaveCount(0)
 
-      // Nothing new starts where a viewer double-clicks, and a picture dropped in is refused, saying why.
-      await viewer.mouse.dblclick(1300, 800)
-      await expect(viewer.locator('.draft-card')).toHaveCount(0)
+      // A picture dropped in is refused, saying how to get to edit, and nothing new starts where a viewer double-clicks.
       const dataTransfer = await viewer.evaluateHandle((png) => {
         const data = new DataTransfer()
         data.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], 'dot.png', { type: 'image/png' }))
@@ -336,7 +402,9 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
       }, PNG)
       await viewer.locator('.canvas').dispatchEvent('dragover', { dataTransfer, clientX: 1300, clientY: 800 })
       await viewer.locator('.canvas').dispatchEvent('drop', { dataTransfer, clientX: 1300, clientY: 800 })
-      await expect(viewer.getByRole('status')).toContainText('只读访问')
+      await expect(viewer.getByRole('status')).toContainText('仅查看：向所有者申请编辑')
+      await viewer.mouse.dblclick(1300, 800)
+      await expect(viewer.locator('.draft-card')).toHaveCount(0)
     } finally {
       await viewer.close()
     }
@@ -547,8 +615,8 @@ test.describe('on a touch screen', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.touchscreen.tap(1200, 300)
-      await page.touchscreen.tap(1200, 300)
+      // Chrome takes two taps for a double tap within 300 ms, and a page just opened may answer the first later than that.
+      await Promise.all([page.touchscreen.tap(1200, 300), page.touchscreen.tap(1200, 300)])
       await expect(page.locator('.draft-card .card2d-field')).toBeFocused()
       await page.keyboard.type('雾中灯塔')
       await page.keyboard.press('Enter')
@@ -599,7 +667,7 @@ test.describe('on a phone', () => {
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       const sheet = page.getByRole('complementary', { name: '参数面板' })
       // The 3D view is on, as it is by default, and the phone shows the settings in the sheet all the same.
-      await expect(sheet.getByRole('button', { name: '采样', exact: true })).toBeVisible()
+      await expect(sheet.getByRole('button', { name: '高级', exact: true })).toBeVisible()
       await page.keyboard.press('Enter')
       await expect(page.locator('.focus-scene.open')).toHaveCount(0)
       await expect(sheet).toBeVisible()

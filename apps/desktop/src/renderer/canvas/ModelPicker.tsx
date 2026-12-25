@@ -9,37 +9,43 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState, type PluginInfo } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import {
   canMake,
   fitRecipe,
-  modelBlocker,
+  inputIssue,
   placeOf,
   placesOf,
   readImage,
   stillOf,
   type Recipe,
-  type Role,
+  type Socket,
 } from '@picreation/kernel/shared/image'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { isFile } from '@picreation/kernel/shared/readiness'
 import {
+  engineState,
+  disconnectedMachine,
   keyAction,
   keyed,
   keyReason,
   modelUnreached,
   placeBlocker as standing,
   placesBlocker,
+  unfitWhy,
   unreached,
   type Blocker,
 } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { Again, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
-import { capabilityTags, familyName, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
-import { useStore, type Store } from '../store'
+import { capabilityTags, FAMILIES, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
+import { holds, useStore, type State, type Store } from '../store'
+import { jump, placeAt, type Where } from '../places/places'
 import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, Stat, StateBadge } from '../ui/labels'
@@ -49,26 +55,36 @@ import { Meter } from '../ui/meters'
  * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), what a blocked run
  * button says in its estimate's place (`label`), and what fixes it: a credential to fill in, an engine or platform to
  * set up, another backend, or another model or value of the recipe, or the default model in its place, which the run
- * button's menu offers (`swap`), as for a workflow its server's owner declined; or nothing the person does, as for one
- * that waits for the owner (`wait`).
+ * button's menu offers (`swap`), as for a workflow its server's owner declined, or the highest 质量 of the model, for
+ * one it has none of (`tier`), offered there too; or nothing the person does, as for one that waits for the owner
+ * (`wait`).
  */
 export interface PlaceBlocker {
   reason: string
   label: string
-  fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'wait'
+  fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'tier' | 'wait'
   /** The plugin whose credential or engine it is. */
   plugin?: string
+  /**
+   * For a workflow whose engine is not there to run it (`engineBlocker`), that engine's state and the clause that names
+   * it: only that engine runs the workflow, so its card is the one way forward, never a start on another (`startsFrom`).
+   */
+  engine?: { state: 'disconnected' | 'uninstalled' | 'stopped'; why: string }
+  /** For a workflow whose engine is on a remote machine (`engineBlocker`), that machine, whose card is the way forward. */
+  machine?: string
 }
 
 const CHOOSE = '选择位置'
 
 const FIX: Record<Blocker['state'], PlaceBlocker['fix']> = {
+  disconnected: 'engine',
   uninstalled: 'engine',
   stopped: 'engine',
   key: 'key',
   elsewhere: 'choose',
   pending: 'wait',
   denied: 'swap',
+  unsupported: 'model',
 }
 
 /** Why `model` cannot run on `backend` now (`standing`'s `placeBlocker`), as a run button and its tip say it; null when it can. */
@@ -82,6 +98,7 @@ function placeBlocker(info: BackendInfo, envs: readonly EnvInfo[], model: string
     label: BLOCKED[state],
     fix: FIX[b.state],
     ...(b.plugin === undefined ? {} : { plugin: b.plugin }),
+    ...(b.machine === undefined ? {} : { machine: b.machine }),
   }
 }
 
@@ -103,14 +120,91 @@ function unreachedTip(info: BackendInfo, backend: string): string | undefined {
 /**
  * Why a recipe of `model` cannot run now for where it runs: no backend chosen while several offer it, or only a billed
  * one does (`resolvePlace`), or the chosen one cannot run it. Null when it can, and when no backend offers the model,
- * which the recipe's readiness explains: a place once chosen for it gives nothing to choose among.
+ * which the recipe's readiness explains: a place once chosen for it gives nothing to choose among. `envs`, the page's
+ * Python environments, tell an engine of its machine being installed, or not installed, from one not running, as the
+ * model picker says it; whether a run is blocked, and its fix, do not depend on them, so a caller asking only that
+ * leaves them out.
  */
-export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | null {
+export function runBlocker(info: BackendInfo, model: string, envs: readonly EnvInfo[] = []): PlaceBlocker | null {
   if (!model || info.starting || !placesOf(info, model).length) return null
   const at = placeOf(info, model)
-  // Its callers do not read the Python environments, so an engine built on them that is not running reads 未启动.
-  if (at !== undefined) return placeBlocker(info, [], model, at)
+  if (at !== undefined) {
+    const offered = info.models.filter((m) => m.id === model)
+    const unfit = offered.find((m) => m.backend === at)?.unfit
+    // Chosen to run where it does not fit, one that another place can run asks for that place, not for another model.
+    if (unfit !== undefined && offered.some((m) => m.unfit === undefined))
+      return { reason: unfitWhy(unfit, true), label: CHOOSE, fix: 'choose' }
+    return placeBlocker(info, envs, model, at)
+  }
   return { reason: '未选择运行位置', label: CHOOSE, fix: 'choose' }
+}
+
+/**
+ * Where the engine of `plugin` is seen to, and what a link there says: its card in 引擎与平台, or, once the plugin is off
+ * after its crashes, its page in 插件, the only place it is started again from.
+ */
+export const engineAt = (plugins: readonly PluginInfo[], plugin: string | undefined): { label: string; at: Where } =>
+  plugins.some((p) => p.id === plugin && p.state === 'struck')
+    ? { label: '去插件', at: placeAt('plugins', plugin) }
+    : { label: '去引擎与平台', at: placeAt('engine', plugin) }
+
+/** What the owner does to an engine in each state a workflow's badge says (`engineBlocker`), as a member is told. */
+const OWNER_DOES = { disconnected: '连接', uninstalled: '安装', stopped: '启动' } as const
+
+function engineWay(manages: boolean, machine: string | undefined, plugin: string): Pick<PlaceBlocker, 'fix' | 'machine' | 'plugin'> {
+  if (!manages) return { fix: 'wait' }
+  return machine === undefined ? { fix: 'engine', plugin } : { fix: 'engine', machine }
+}
+
+/**
+ * Why a workflow cannot run while the engine it was made for does not offer it, as a ComfyUI workflow dropped before
+ * ComfyUI runs here: nothing runs the recipe's model, and the recipe names it by that engine's backend (`ModelRef`'s
+ * `backend`), so the badge says the engine's state and the tip names the engine, 「未连接：这个工作流需要 ComfyUI」. It is
+ * 未连接 where its plugin keeps an address the person gave, as for a ComfyUI of their own, or the engine has nothing to
+ * install; 未安装 where it is not installed yet; 未启动 where it is and does not run. While it is under way, it says what
+ * it is doing as its card does, in `placeBlocker`'s words: 「未安装：「ComfyUI」正在安装」 while it installs, a Python
+ * environment it is built on included, and 「未启动：「ComfyUI」正在启动」 while it starts, busy starting its engine
+ * included. One whose plugin is off after its crashes says so, as its way is the plugin's page (`engineAt`). An engine on
+ * a remote machine is there as its machine is, so it is never 未安装 here: it reads 未启动, its
+ * name naming the machine, 「未启动：这个工作流需要 ComfyUI（工作站）」, or 「未启动：「ComfyUI（工作站）」正在安装」 while a
+ * build of it downloads there, as `placeBlocker` says, and its way is the machine's card, not the card of this
+ * machine's engine of the same plugin. A page that does not manage the engines (`admin`), as a member's on a
+ * server, has nothing to go to: its badge says the same, and its tip, unless the engine is under way, that the owner
+ * sees to it, 「未安装：这个工作流需要 ComfyUI，请所有者安装」. Null for any other recipe, while the engine runs, when
+ * what the workflow lacks there is its readiness's to say, and while the backends are still found, when nothing tells
+ * yet whether one runs it.
+ */
+export function engineBlocker(
+  state: Pick<State, 'backend' | 'plugins' | 'envs' | 'principal'>,
+  recipe: Pick<Recipe, 'model' | 'refs'>,
+): PlaceBlocker | null {
+  const info = state.backend
+  if (!recipe.model || placesOf(info, recipe.model).length) return null
+  const ref = recipe.refs.find((r) => r.kind === 'model' && r.name === recipe.model && r.backend !== undefined)
+  const b = ref && info.backends.find((x) => x.id === ref.backend)
+  if (!b || b.cloud || b.ready || (info.starting && !b.machineOffline)) return null
+  // The remote machine it is on; none for one on the page's own machine, the server's own engines on a server's page.
+  const machine = b.machine === SERVER_MACHINE ? undefined : b.machine
+  const manages = holds(state, 'admin')
+  if (b.machineOffline) {
+    const engine = { state: 'disconnected' as const, why: disconnectedMachine(b) }
+    return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...engineWay(manages, machine, b.plugin), engine }
+  }
+  const plugin = state.plugins.plugins.find((p) => p.id === b.plugin)
+  const addressed = plugin?.credentials.some((c) => c.type === 'text' && c.saved)
+  // The page's Python environments are its own machine's, as 引擎与平台 reads them.
+  const now = engineState(b, machine === undefined ? state.envs.filter((e) => e.plugin === b.plugin) : [])
+  const settled =
+    machine !== undefined ? 'stopped' : addressed || now === 'unset' ? 'disconnected' : now === 'absent' ? 'uninstalled' : 'stopped'
+  const engine: NonNullable<PlaceBlocker['engine']> =
+    machine === undefined && plugin?.state === 'struck'
+      ? { state: 'stopped', why: `「${b.name}」多次崩溃，已停止运行${manages ? '' : '，请所有者启动'}` }
+      : now === 'starting'
+        ? { state: 'stopped', why: `「${b.name}」正在启动` }
+        : now === 'installing'
+          ? { state: machine === undefined ? 'uninstalled' : 'stopped', why: `「${b.name}」正在安装` }
+          : { state: settled, why: `这个工作流需要 ${b.name}${manages ? '' : `，请所有者${OWNER_DOES[settled]}`}` }
+  return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...engineWay(manages, machine, b.plugin), engine }
 }
 
 /** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */
@@ -137,47 +231,49 @@ export function placeName(info: Pick<BackendInfo, 'backends'>, backend: string):
 interface Row {
   model: BackendModel
   places: string[]
-  /** Why it cannot take the recipe's inputs (`modelBlocker`); null when it can. Where it runs is `rowBlocker`'s. */
-  refused: string | null
+  /** What has to be repaired after choosing this model. It warns, without making the model unpickable. */
+  inputIssue: string | null
   /** Picking it would drop the recipe's LoRAs, which its backend does not offer for it. */
   drops: boolean
 }
 
 /**
  * Why a row's model cannot run now, as a state of the app's set and why, with the plugin whose engine or key it is;
- * `lacking` when its backend lists things it still lacks, `why` being the first.
+ * `lacking` when its backend lists things it still lacks, `why` being the first, or, for a file, whose parts no engine
+ * is set up with, all of them and where to get them.
  */
 interface RowBlocker {
-  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'pending' | 'denied' | 'lacking'
+  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'pending' | 'denied' | 'disconnected' | 'lacking'
   why: string
   plugin?: string
+  machine?: string
 }
 
 /**
- * Why `row`'s model cannot run now: it cannot take the recipe's inputs, or where it runs or, not settled yet, every
- * backend that offers it cannot run it (`placesBlocker`), or its backend lists things it still lacks, set up in that
- * engine; null when it can. `envs` tell an engine not installed from one not running.
+ * Why `row`'s model cannot run now: where it runs or, not settled yet, every backend that offers it cannot run it
+ * (`placesBlocker`), or its backend lists things it still lacks, set up in that engine; null when it can. A model
+ * whose inputs need repair remains selectable, so people can switch first and repair the preserved lines afterwards.
  */
 function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowBlocker | null {
-  if (row.refused) return { state: 'unsupported', why: row.refused }
   const b = placesBlocker(info, envs, row.model.id)
   // A key the platform refused reads as its card says it, 密钥无效, not as one never given.
   if (b) return { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.refused ? 'invalidKey' : b.state }
   const [first] = row.model.lacking ?? []
   if (first === undefined) return null
+  if (isFile(row.model) && row.model.note) return { state: 'lacking', why: row.model.note }
   const plugin = info.backends.find((x) => x.id === row.model.backend)?.plugin
-  return { state: 'lacking', why: first, ...(plugin === undefined ? {} : { plugin }) }
+  return { state: 'lacking', why: `缺少：${first}`, ...(plugin === undefined ? {} : { plugin }) }
 }
 
 /** The models that can make what `recipe` makes, each once, as `info` lists them: its entry where it runs first. */
-export function recipeRows(info: BackendInfo, recipe: Recipe, roles: readonly Role[]): Row[] {
+export function recipeRows(info: BackendInfo, recipe: Recipe, roles: readonly Socket[]): Row[] {
   const seen = new Set<string>()
   return info.models.flatMap((model) => {
     if (seen.has(model.id) || !canMake(info, model.id, recipe.output)) return []
     seen.add(model.id)
     // The same fitting a pick does, so the row says exactly when picking it drops a LoRA.
     const drops = fitRecipe({ ...recipe, model: model.id }, info).loras.length < recipe.loras.length
-    return [{ model, places: placesOf(info, model.id), refused: modelBlocker(info, model.id, roles), drops }]
+    return [{ model, places: placesOf(info, model.id), inputIssue: inputIssue(info, model.id, recipe.output, roles), drops }]
   })
 }
 
@@ -187,19 +283,18 @@ export function taskRows(info: BackendInfo, task: string): Row[] {
   return info.models.flatMap((model) => {
     if (seen.has(model.id) || !model.capabilities.includes(task)) return []
     seen.add(model.id)
-    return [{ model, places: placesOf(info, model.id), refused: null, drops: false }]
+    return [{ model, places: placesOf(info, model.id), inputIssue: null, drops: false }]
   })
 }
 
-const VIDEO = '视频'
-
 /**
  * The group a model is listed under: 视频 for one that makes videos, else its base-model family, else 云端 for a
- * platform's, as a platform names none.
+ * platform's, as a platform names none. What a plugin's own model goes by, as LaMa does, is a name of no family.
  */
 function groupOf(info: BackendInfo, m: BackendModel): string {
-  if (m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')) return VIDEO
-  if (m.family) return familyName(m.family)
+  if (m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')) return '视频'
+  const family = FAMILIES[m.family ?? '']
+  if (family) return family
   return placeName(info, m.backend).cloud ? '云端' : '其他'
 }
 
@@ -226,7 +321,8 @@ const RECENT = 4
  * The model picker: a search field, where Enter takes the first match, then 最近 and 收藏, then every model of `listed`
  * by its group, each group under its name while there are several; with `auto`, 自动 before them, which leaves the
  * model to the backend that runs. `pick` takes a model that can run, or '' for 自动; `onKeys` opens what fixes one
- * that cannot, its plugin's engine or platform. `envs` tell an engine not installed from one not running.
+ * that cannot, its plugin's engine or platform, or with '' 引擎与平台 itself, which a list with none that can run
+ * offers as its one way on. `envs` tell an engine not installed from one not running.
  */
 function ModelPicker({
   doc,
@@ -237,6 +333,7 @@ function ModelPicker({
   auto,
   pick,
   onKeys,
+  onMachine,
 }: {
   doc: ProjectDocument
   info: BackendInfo
@@ -246,6 +343,7 @@ function ModelPicker({
   auto: boolean
   pick(model: string): void
   onKeys(plugin: string): void
+  onMachine(machine: string): void
 }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
@@ -318,15 +416,26 @@ function ModelPicker({
               thumb={thumb(r.model.id)}
               pick={pick}
               onKeys={onKeys}
+              onMachine={onMachine}
             />
           ))}
         </div>
       ))}
       {words && !hits.length && <p className="picker-empty">没有找到「{query.trim()}」</p>}
-      {hidden > 0 && !words && (
-        <button className="link picker-more" onClick={() => setAll(true)}>
-          显示不可用的 {hidden} 个
-        </button>
+      {!words && !auto && shown.length === 0 ? (
+        <p className="picker-empty">
+          还没有能生成的模型
+          <button className="link" onClick={() => onKeys('')}>
+            去引擎与平台
+          </button>
+        </p>
+      ) : (
+        hidden > 0 &&
+        !words && (
+          <button className="link picker-more" onClick={() => setAll(true)}>
+            显示不可用的 {hidden} 个
+          </button>
+        )
       )}
     </div>
   )
@@ -341,6 +450,7 @@ const BLOCKED_ICON: Record<Exclude<RowBlocker['state'], 'lacking'>, ReactNode> =
   invalidKey: <Key />,
   pending: <Clock />,
   denied: <Lock />,
+  disconnected: <Link />,
 }
 
 /**
@@ -355,6 +465,7 @@ function ModelRow({
   thumb,
   pick,
   onKeys,
+  onMachine,
 }: {
   info: BackendInfo
   row: Row
@@ -363,9 +474,10 @@ function ModelRow({
   thumb: string | undefined
   pick(model: string): void
   onKeys(plugin: string): void
+  onMachine(machine: string): void
 }) {
-  const { model, places, drops } = row
-  const tip = !blocker ? undefined : blocker.state === 'lacking' ? `缺少：${blocker.why}` : blockedTip(blocker.state, blocker.why)
+  const { model, places, drops, inputIssue } = row
+  const tip = !blocker ? model.note : blocker.state === 'lacking' ? blocker.why : blockedTip(blocker.state, blocker.why)
   // A platform the last check did not reach may answer now, so its model stays a choice that says it may not.
   const away = blocker ? undefined : modelUnreached(info, model.id)
   // A place whose key is missing or refused runs nothing, so it is no place to count.
@@ -395,11 +507,16 @@ function ModelRow({
         <span className="picker-name">{model.name}</span>
         <span className="picker-chips">
           {capabilityTags(model.capabilities).map((tag) => (
-            <Chip key={tag} tone={tag === VIDEO ? 'video' : 'neutral'}>
+            <Chip key={tag} tone={tag.includes('视频') || tag === '首尾帧' ? 'video' : 'neutral'}>
               {tag}
             </Chip>
           ))}
           {drops && <Chip tone="warn">LoRA 不适用</Chip>}
+          {inputIssue && (
+            <Chip tone="warn" tip={inputIssue}>
+              输入需调整
+            </Chip>
+          )}
         </span>
       </span>
       {blocker?.state === 'lacking' ? (
@@ -422,7 +539,18 @@ function ModelRow({
     </button>
   )
   const plugin = blocker?.plugin
-  if (!blocker || plugin === undefined) return button
+  if (!blocker) return button
+  const machine = blocker.machine
+  if (machine !== undefined)
+    return (
+      <div className="picker-fix">
+        {button}
+        <button className="link" onClick={() => onMachine(machine)}>
+          去引擎与平台
+        </button>
+      </div>
+    )
+  if (plugin === undefined) return button
   const platform = info.backends.find((b) => b.plugin === plugin && places.includes(b.id))
   return (
     <div className="picker-fix">
@@ -453,6 +581,7 @@ export function PlaceChooser({
   refs = [],
   tier,
   ask,
+  places,
   choose,
   onKeys,
 }: {
@@ -469,13 +598,15 @@ export function PlaceChooser({
   tier: string
   /** The first time: the chooser says it asks once. */
   ask: boolean
+  /** When adding from a picture, only locations that accept the requested use. */
+  places?: readonly string[]
   choose(backend: string): void
   onKeys(plugin: string): void
 }) {
   const envs = useStore(store, (s) => s.envs)
   const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
   const at = placeOf(info, model)
-  const entries = placesOf(info, model).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
+  const entries = (places ?? placesOf(info, model)).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
   const name = modelTitle(info, library, { model, refs })
   // The kernel checks a picture only where it runs now, so another place's time is what it declares or took before.
   const check = useCheck(store, node, [])?.[0]?.result
@@ -497,7 +628,11 @@ export function PlaceChooser({
   return (
     <div className="places">
       <div className="menu-head">选择「{name}」的运行位置</div>
-      {ask && <p className="places-note">第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。</p>}
+      {ask && (
+        <p className="places-note">
+          {places ? '记住本次选择，可在「运行于」更改。' : '第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。'}
+        </p>
+      )}
       {entries.map((m) => {
         const { name: where, cloud } = placeName(info, m.backend)
         const id = machineOf(m.backend)
@@ -509,7 +644,10 @@ export function PlaceChooser({
         const tip = away ?? blocker?.reason ?? unreachedTip(info, m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
         // A machine's rate is its chip; one not heard of yet may have one.
-        const cost = price ? priceText(price) : cloud ? '未标价' : id === undefined || (machine && !machine.rate) ? '免费' : undefined
+        let cost: string | undefined
+        if (price) cost = price.amount ? priceText(price) : '免费'
+        else if (!machine?.rate && (cloud || platform?.billed)) cost = '价格未知'
+        else if (id === undefined || (machine && !machine.rate)) cost = '免费'
         const s = seconds.get(m.backend)
         const size = entryOf(m, library)?.size
         const vram = id === undefined ? gpu.devices[0]?.totalBytes : machine?.gpus?.[0]?.totalBytes
@@ -638,6 +776,10 @@ export function ModelMenu({
         else close()
       }}
       onKeys={onKeys}
+      onMachine={(machine) => {
+        close()
+        jump(store, machineCard(machine))
+      }}
     />
   )
 }

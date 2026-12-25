@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { OWNER } from './auth'
@@ -17,6 +17,7 @@ import { Logs } from './logs'
 import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
 import { PluginCatalog, type CatalogEntry } from './pluginCatalog'
+import { ENGINE_GRACE_MS } from './pluginHost'
 import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
@@ -51,7 +52,7 @@ const CRASHES_ON_CHECK = `export function activate(context) {
     catalog: () => ${CATALOG},
     onCatalog: () => {},
     check: () => process.exit(3),
-    generate: async (request, job) => ({ generated: job.credentials }),
+    generate: async (request, job) => ({ outputs: [], generated: job.credentials }),
   })
 }`
 
@@ -67,8 +68,8 @@ const WAITS_FOR_MODELS = `export function activate(context) {
     catalog: () => ${CATALOG},
     onCatalog: () => {},
     check: (request) => (request.wait ? changed({ ok: true, pid: process.pid }) : { ok: true, pid: process.pid }),
-    generate: () => changed({ pid: process.pid }),
-    resume: async (request, state, job) => ({ resumed: state, credentials: job.credentials }),
+    generate: () => changed({ outputs: [], pid: process.pid }),
+    resume: async (request, state, job) => ({ outputs: [], resumed: state, credentials: job.credentials }),
     library: {
       state: () => ({ items: [] }),
       onChange: () => () => {},
@@ -82,6 +83,12 @@ const WAITS_FOR_MODELS = `export function activate(context) {
 }`
 
 const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MODELS }
+
+/** Backend `a`, whose plugin takes a while to stop, as one finishing what it was doing would. */
+const STOPS_SLOWLY = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, generate: async () => ({}) })
+}
+export function deactivate() { return new Promise((resolve) => setTimeout(resolve, 300)) }`
 
 /**
  * Plugin `test.cloud` declares backend `cloud`, which says it runs at a cloud provider, and a secret `apiKey`; `held`
@@ -183,7 +190,13 @@ async function start(
                   ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
                   : name === 'families'
                     ? { modelFamilies: [{ id: 'test-family', name: '测试家族', kind: 'image' }] }
-                    : {},
+                    : name === 'step'
+                      ? {
+                          editSteps: [
+                            { id: 'cut', name: '抠图', hue: 10, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} },
+                          ],
+                        }
+                      : {},
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -216,6 +229,7 @@ async function start(
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
     project: () => join(dir, 'projects', 'p'),
+    ownFolders: () => [dir],
     requests,
     vault: { load: async () => ({}), save: async () => {} },
     prefs,
@@ -238,9 +252,10 @@ async function start(
       invoke: () => Promise.reject(new Error('not used')),
       backends,
       codec,
-      assetPath: () => null,
+      assetPath: async () => null,
       requests,
       spend: { run: () => Promise.reject(new Error('not used')) },
+      failure: (error) => error,
     }),
     processes: new ProcessSupervisor({
       log: (source, level, message) => logs.add(source, level, message),
@@ -269,6 +284,7 @@ async function start(
     agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),
+    silent: () => {},
     catalog,
     ...options,
   })
@@ -314,6 +330,220 @@ const REQUEST = {} as GenerateRequest
 const pidOf = async (calls: BackendCalls) => ((await calls.check('b', REQUEST, {})) as unknown as { pid: number }).pid
 
 describe('PluginManager', () => {
+  it.each([
+    [0.5, 0.5],
+    ['0.5', 0.5],
+    [-1, undefined],
+    [true, undefined],
+    [[0.5], undefined],
+    ['', undefined],
+  ])('takes a cost of %j a backend of its own answers with as %s', async (amount, read) => {
+    const cost = JSON.stringify({ amount, currency: 'USD' })
+    const source = `export const activate = (context) =>
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, generate: async () => ({ outputs: [], cost: ${cost} }) })`
+    const { calls } = await start({ a: source })
+    const call = { credentials: {}, signal: new AbortController().signal, progress: vi.fn(), submitted: vi.fn() }
+    expect((await calls.generate('a', REQUEST, call)).cost?.amount).toBe(read)
+  })
+
+  it('keeps documented and provider-specific backend reply fields after validating them', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({
+    id: 'a',
+    catalog: () => ${CATALOG},
+    onCatalog: () => {},
+    check: () => ({ ok: true, seconds: 3, cost: { amount: 0.5, currency: 'USD', platform: 'moss' }, tier: 'standard' }),
+    generate: async (_, job) => {
+      job.progress({ fraction: 0.25, phase: '排队中', provider: 'moss' })
+      job.submitted({ id: 'job-1', provider: 'moss' })
+      return {
+        outputs: [{ kind: 'image', file: '/tmp/result.png', mime: 'image/png', width: 1, height: 1, source: 'remote' }],
+        seed: 0,
+        cost: { amount: 0.5, currency: 'USD', platform: 'moss' },
+        provider: 'moss',
+      }
+    },
+  })
+}`
+    const { calls } = await start({ a: source })
+    expect(await calls.check('a', REQUEST, {})).toEqual({
+      ok: true,
+      seconds: 3,
+      cost: { amount: 0.5, currency: 'USD', platform: 'moss' },
+      tier: 'standard',
+    })
+    const progress = vi.fn()
+    const submitted = vi.fn()
+    await expect(
+      calls.generate('a', REQUEST, { credentials: {}, signal: new AbortController().signal, progress, submitted }),
+    ).resolves.toEqual({
+      outputs: [{ kind: 'image', file: '/tmp/result.png', mime: 'image/png', width: 1, height: 1, source: 'remote' }],
+      seed: 0,
+      cost: { amount: 0.5, currency: 'USD', platform: 'moss' },
+      provider: 'moss',
+    })
+    expect(progress).toHaveBeenCalledWith({ fraction: 0.25, phase: '排队中', provider: 'moss' })
+    expect(submitted).toHaveBeenCalledWith({ id: 'job-1', provider: 'moss' })
+  })
+
+  it.each([{ seconds: -1 }, { cost: { amount: -0.3, currency: 'USD' } }, { cost: { amount: 1, currency: '' } }])(
+    'refuses an impossible estimate %j before it reaches the budget',
+    async (estimate) => {
+      const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
+    check: () => (${JSON.stringify({ ok: true, ...estimate })}), generate: async () => ({ outputs: [] }) })
+}`
+      const { calls } = await start({ a: source })
+      await expect(calls.check('a', REQUEST, {})).rejects.toThrow('引擎检查返回的数据无效')
+    },
+  )
+
+  it('does not submit a paid request again if the replacement cloud plugin has no resume handler', async () => {
+    const { calls } = await start({ a: CRASHES_ON_CHECK.replace(CATALOG, `({ ...${CATALOG}, cloud: true })`) })
+    await expect(
+      calls.generate('a', REQUEST, {
+        credentials: {},
+        signal: new AbortController().signal,
+        progress: () => {},
+        submitted: () => {},
+        state: { id: 'j1' },
+      }),
+    ).rejects.toThrow('请先到平台查看原任务')
+  })
+
+  it('lets a paid request leave once the app kept it, and asks the plugin where its job stands by the state it gave', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
+    generate: async (_, job) => {
+      await job.sending({ amount: 0.6, currency: 'USD' })
+      job.submitted({ resume: 'token' })
+      return { outputs: [] }
+    },
+    query: async (state, credentials) => state.resume === 'token' && credentials.key === 'key1' ? 'completed' : 'unknown',
+  })
+}`
+    const { calls } = await start({ a: source })
+    const told: unknown[] = []
+    await calls.generate('a', REQUEST, {
+      credentials: {},
+      signal: new AbortController().signal,
+      progress: () => {},
+      paid: {
+        sending: async (cost) => {
+          await Promise.resolve()
+          told.push(cost)
+        },
+        ended: () => {},
+      },
+      submitted: (state) => void told.push(state),
+    })
+    expect(told).toEqual([{ amount: 0.6, currency: 'USD' }, { resume: 'token' }])
+    await expect(calls.query?.('a', { resume: 'token' }, { key: 'key1' })).resolves.toBe('completed')
+  })
+
+  it('refuses a malformed backend check reply before it reaches scheduling', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, check: () => ({ ok: 'yes' }), generate: async () => ({ outputs: [] }) })
+}`
+    const { calls } = await start({ a: source })
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('引擎检查返回的数据无效')
+  })
+
+  it.each([
+    ['generate', undefined, '生成结果'],
+    ['resume', { id: 'job-1' }, '恢复任务'],
+  ])('refuses a malformed backend %s reply', async (_, state, part) => {
+    const source = `export function activate(context) {
+  context.backends.register({
+    id: 'a',
+    catalog: () => ${CATALOG},
+    onCatalog: () => {},
+    generate: async () => ({ outputs: [{ kind: 'image', file: 3, mime: 'image/png', width: 1, height: 1 }] }),
+    resume: async () => ({ outputs: [{ kind: 'image', file: 3, mime: 'image/png', width: 1, height: 1 }] }),
+  })
+}`
+    const { calls } = await start({ a: source })
+    await expect(
+      calls.generate('a', REQUEST, {
+        credentials: {},
+        signal: new AbortController().signal,
+        progress: () => {},
+        submitted: () => {},
+        ...(state === undefined ? {} : { state }),
+      }),
+    ).rejects.toThrow(`引擎${part}返回的数据无效`)
+  })
+
+  it('hands on what a result did not follow without the paths it names and cut short, as the result keeps it', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
+    generate: async () => ({ outputs: [], note: '没有用上 /home/ann/secret/pose.png '.repeat(100) }),
+  })
+}`
+    const { calls } = await start({ a: source })
+    const context = { credentials: {}, signal: new AbortController().signal, progress: () => {}, submitted: () => {} }
+    await expect(calls.generate('a', REQUEST, context)).resolves.toMatchObject({
+      note: '没有用上 pose.png '.repeat(100).slice(0, 200),
+    })
+  })
+
+  it('keeps what a plugin made, and the job it named, without the fields that are not what they should be', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
+    generate: async (_, job) => {
+      job.submitted({ id: 'paid', expires: undefined })
+      const outputs = [{ kind: 'image', file: 'made.png', mime: 'image/png', width: 20, height: 20 }]
+      return { outputs, seed: null, cost: { amount: -1, currency: 'USD' }, gpuSeconds: 'long' }
+    },
+  })
+}`
+    const { calls } = await start({ a: source })
+    const submitted = vi.fn()
+    const signal = new AbortController().signal
+    const made = await calls.generate('a', REQUEST, { credentials: {}, signal, progress: () => {}, submitted })
+    expect(made).toEqual({ outputs: [{ kind: 'image', file: 'made.png', mime: 'image/png', width: 20, height: 20 }] })
+    expect(submitted.mock.calls).toStrictEqual([[{ id: 'paid' }]])
+  })
+
+  it('does not discard a valid paid output or its job state over a broken progress update', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
+    generate: async (_, job) => {
+      job.progress({ fraction: 101 })
+      job.submitted({ id: 'paid' })
+      return { outputs: [{ kind: 'image', file: 'made.png', mime: 'image/png', width: 20, height: 20 }] }
+    },
+  })
+}`
+    const { calls } = await start({ a: source })
+    const progress = vi.fn()
+    const submitted = vi.fn()
+    const made = await calls.generate('a', REQUEST, { credentials: {}, signal: new AbortController().signal, progress, submitted })
+    expect(made.outputs).toHaveLength(1)
+    expect(submitted).toHaveBeenCalledWith({ id: 'paid' })
+    expect(progress).not.toHaveBeenCalled()
+  })
+
+  it('refuses malformed progress without passing it to the run', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({
+    id: 'a',
+    catalog: () => ${CATALOG},
+    onCatalog: () => {},
+    generate: async (_, job) => {
+      job.progress({ fraction: 'half' })
+      return { outputs: [] }
+    },
+  })
+}`
+    const { calls } = await start({ a: source })
+    const progress = vi.fn()
+    await expect(
+      calls.generate('a', REQUEST, { credentials: {}, signal: new AbortController().signal, progress, submitted: () => {} }),
+    ).rejects.toThrow('引擎进度返回的数据无效')
+    expect(progress).not.toHaveBeenCalled()
+  })
+
   it('turning one plugin off keeps another plugin’s process, and the call it is running', async () => {
     const { plugins, calls } = await start()
     const pid = await pidOf(calls)
@@ -322,7 +552,7 @@ describe('PluginManager', () => {
     await plugins.enable('test.a', false)
     expect(states()).toEqual({ 'test.a': 'off', 'test.b': 'active' })
     plugins.models(join(dir, 'models'), [])
-    expect(await running).toEqual({ pid })
+    expect(await running).toEqual({ outputs: [], pid })
     expect(await pidOf(calls)).toBe(pid)
   })
 
@@ -332,7 +562,7 @@ describe('PluginManager', () => {
       60 * 60_000,
       (calls) =>
         calls.generate('b', REQUEST, { credentials: {}, signal: new AbortController().signal, progress: () => {}, submitted: () => {} }),
-      (pid) => ({ pid }),
+      (pid) => ({ outputs: [], pid }),
     ],
     ['library use', 60 * 60_000, (calls) => calls.libraryCall('b', 'use', ['engine']), () => undefined],
     [
@@ -352,8 +582,8 @@ describe('PluginManager', () => {
   })
 
   it.each([
-    ['b', 'resume with that state', { resumed: { id: 'j1' }, credentials: { key: 'k' } }],
-    ['a', 'generate, since it has no resume', { generated: { key: 'k' } }],
+    ['b', 'resume with that state', { outputs: [], resumed: { id: 'j1' }, credentials: { key: 'k' } }],
+    ['a', 'generate, since it has no resume', { outputs: [], generated: { key: 'k' } }],
   ])('a generate call with the state of a job handed over reaches backend %s’s %s', async (backend, _, made) => {
     const { calls } = await start()
     const call: Call = {
@@ -370,12 +600,57 @@ describe('PluginManager', () => {
     const { calls } = await start()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const pid = await pidOf(calls)
-    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('插件进程意外退出，正在重启')
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('「a」意外退出，会自动重新启动，可以再试一次')
     expect(states()).toEqual({ 'test.a': 'crashed', 'test.b': 'active' })
     expect(plugins?.info().plugins.find((p) => p.id === 'test.a')?.restartIn).toBe(1_000)
     vi.advanceTimersByTime(1_000)
     await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
     expect(await pidOf(calls)).toBe(pid)
+  })
+
+  /** What `backends` tells of backend `a`. */
+  const backendA = (backends: Backends) => backends.info(OWNER).backends.find((b) => b.id === 'a')
+
+  it('a backend whose plugin crashed reads as starting until the plugin, started again, reports it', async () => {
+    const { backends, calls } = await start()
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('「a」意外退出，会自动重新启动，可以再试一次')
+    expect(backendA(backends)).toMatchObject({ ready: false, starting: true })
+    vi.advanceTimersByTime(1_000)
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    expect(backendA(backends)?.starting).toBeUndefined()
+  })
+
+  it('a backend whose plugin is started afresh reads as starting until the new process reports it', async () => {
+    const { plugins, backends } = await start()
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    await plugins.enable('test.a', true)
+    expect(backendA(backends)).toMatchObject({ ready: false, starting: true })
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+  })
+
+  it.each<[string, (plugins: PluginManager, catalog: PluginCatalog) => Promise<unknown>]>([
+    ['started afresh', (plugins) => plugins.enable('test.a', true)],
+    [
+      'updated',
+      async (plugins, catalog) => {
+        const newer = join(dir, 'src', 'a')
+        await cp(join(dir, 'plugins', 'a'), newer, { recursive: true })
+        const manifest = JSON.parse(await readFile(join(newer, 'manifest.json'), 'utf8')) as Record<string, unknown>
+        await writeFile(join(newer, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0' }))
+        await publish([newer])
+        await catalog.refresh()
+        return plugins.updatePlugin('test.a')
+      },
+    ],
+  ])('a backend whose plugin is %s reads as starting while its old process stops, not as gone', async (_, restart) => {
+    const { plugins, backends, catalog } = await start({ a: STOPS_SLOWLY }, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    const restarted = restart(plugins, catalog)
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(false)
+    expect(backendA(backends)).toMatchObject({ starting: true })
+    await restarted
   })
 
   /** Starts plugin `test.proc`'s program, and answers its pid. */
@@ -401,6 +676,77 @@ describe('PluginManager', () => {
     expect(alive(pid)).toBe(false)
   })
 
+  it('restarts a plugin that does not answer a cancel once, however often the person presses, and no other', async () => {
+    const deaf = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, check: () => ({ ok: true, pid: process.pid }), generate: () => new Promise(() => {}) })
+}`
+    const silent = vi.fn()
+    const { plugins, calls, backends } = await start({ a: deaf, b: WAITS_FOR_MODELS }, { silent })
+    const pids = async () => [((await calls.check('a', REQUEST, {})) as unknown as { pid: number }).pid, await pidOf(calls)]
+    const before = await pids()
+    await plugins.restartSilent()
+    expect(await pids()).toEqual(before)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const stop = new AbortController()
+    const none = { credentials: {}, progress: () => {}, submitted: () => {} }
+    const run = expect(calls.generate('a', REQUEST, { ...none, signal: stop.signal })).rejects.toThrow('cancelled')
+    stop.abort(new Error('cancelled'))
+    vi.advanceTimersByTime(ENGINE_GRACE_MS)
+    vi.useRealTimers()
+    expect(silent.mock.calls).toEqual([[stop.signal.reason]])
+    // Somebody else's, whom nobody asked.
+    const other = calls.generate('a', REQUEST, { ...none, signal: new AbortController().signal })
+    const told = expect(other).rejects.toThrow('引擎已重新启动，这次运行中断了')
+    const restarted = vi.spyOn(backends, 'restarting')
+    await Promise.all([plugins.restartSilent(), plugins.restartSilent()])
+    // One restart tells it as the old process stops and as the new one starts.
+    expect(restarted.mock.calls).toEqual([['a'], ['a']])
+    await Promise.all([run, told])
+    await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
+    const after = await pids()
+    expect([after[0] !== before[0], after[1] === before[1]]).toEqual([true, true])
+  })
+
+  it('restarts an engine that works on after a cancel together with the edit step that waits for it, not before it falls silent', async () => {
+    // It reports each time it is checked.
+    const works = `let report = () => {}
+export function activate(context) {
+  const generate = (_, job) => new Promise(() => (report = () => job.progress({ fraction: 0.5 })))
+  const check = () => (report(), { ok: true, pid: process.pid })
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, check, generate })
+}`
+    const waits = `export function activate(context) {
+  context.editSteps.register('cut', { plan: () => ({}), run: () => new Promise(() => {}) })
+}`
+    const silent = vi.fn()
+    const { plugins, calls } = await start({ a: works, step: waits }, { silent })
+    await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.step': 'active' })
+    const check = async () => ((await calls.check('a', REQUEST, {})) as unknown as { pid: number }).pid
+    const before = await check()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const stop = new AbortController()
+    const step = plugins.invoke('test.step', 'editStep:cut', 'run', [{}, {}], { signal: stop.signal, timeoutMs: null })
+    // As the engine call of a step ends (`EditSteps`): for the step's own reason.
+    const signal = AbortSignal.any([stop.signal])
+    const drawn = calls.generate('a', REQUEST, { credentials: {}, progress: () => {}, submitted: () => {}, signal })
+    const over = Promise.all([expect(step).rejects.toThrow('cancelled'), expect(drawn).rejects.toThrow('cancelled')])
+    stop.abort(new Error('cancelled'))
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(ENGINE_GRACE_MS - 1000)
+      await check()
+    }
+    expect(silent).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(ENGINE_GRACE_MS)
+    vi.useRealTimers()
+    expect(silent.mock.calls).toEqual([[stop.signal.reason], [stop.signal.reason]])
+    await plugins.restartSilent()
+    await over
+    await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.step': 'active' })
+    expect(await check()).not.toBe(before)
+  })
+
   it('a program the plugin replaced is listed no more', async () => {
     const pid = await program()
     expect(await plugins!.pluginCall('test.proc', 'replace', [])).toBe('ready')
@@ -412,7 +758,7 @@ describe('PluginManager', () => {
 
   it('a plugin’s programs stop when its process crashes', async () => {
     const pid = await program()
-    await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('插件进程意外退出')
+    await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('「test.proc」意外退出，会自动重新启动，可以再试一次')
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false)
   })
 
@@ -506,6 +852,18 @@ export function activate(context) {
       plugins.credentialsOf('test.cloud', 'bob').values,
       logs.state().entries.filter((e) => e.message.includes('vault.key')).length,
     ]).toEqual(['API 密钥', { apiKey: 'sk-bob-0123456789' }, 1])
+  })
+
+  it('a credential saved is answered once the plugin’s listener has taken it up, which finishes a turn later', async () => {
+    const source = `export function activate(context) {
+  context.credentials.onChange(() => new Promise((resolve) => setImmediate(() => {
+    context.log('taken up', 'info')
+    resolve()
+  })))
+}`
+    const { plugins, logs } = await start({ keys: source })
+    await plugins.saveCredential('test.keys', 'apiKey', 'sk-0123456789', OWNER)
+    expect(logs.state().entries.some((e) => e.message === 'taken up')).toBe(true)
   })
 
   it.each([
@@ -796,7 +1154,7 @@ export function activate(context) {
       const plugins = await generated()
       const broken = await written('1.0.1')
       await writeFile(join(broken, 'host.mjs'), `export function activate() { throw new Error('broken') }`)
-      await expect(plugins.replaceGenerated(broken)).rejects.toThrow('broken')
+      await expect(plugins.replaceGenerated(broken)).rejects.toMatchObject({ message: '新版本没有启动：插件启动失败', detail: 'broken' })
       expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.0' })
       await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
       expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')
@@ -852,7 +1210,11 @@ export function activate(context) {
       })
 
       it.each([
-        ['lacks the host file its manifest names', (at: string) => rm(join(at, 'host.mjs')), 'host host.mjs does not exist'],
+        [
+          'lacks the host file its manifest names',
+          (at: string) => rm(join(at, 'host.mjs')),
+          '缺少 manifest.json 的 host 指定的文件：host.mjs',
+        ],
         [
           'fails to activate',
           (at: string) => writeFile(join(at, 'host.mjs'), `export function activate() { throw new Error('坏了') }`),

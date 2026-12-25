@@ -45,9 +45,9 @@ describe('readManifest', () => {
     expect(readManifest(valid)).toEqual({ ok: true, manifest: valid })
   })
 
-  it('a plugin asking for ^0.7.0 loads on 0.7.1', () => {
+  it('a plugin asking for ^0.7.0 loads on 0.7.3', () => {
     const asking = { ...valid, engines: { '@picreation/plugin-api': '^0.7.0' } }
-    expect([API_VERSION, readManifest(asking)]).toEqual(['0.7.1', { ok: true, manifest: asking }])
+    expect([API_VERSION, readManifest(asking)]).toEqual(['0.7.3', { ok: true, manifest: asking }])
   })
 
   it('loads a manifest that still declares capabilities, which it leaves out', () => {
@@ -63,6 +63,9 @@ describe('readManifest', () => {
   )
 
   const section = (icon: string) => ({ settingsSections: [{ id: 's', name: '分区', group: '扩展', intro: '说明。', icon }] })
+  const step = (says: object) => ({
+    editSteps: [{ id: 's', name: '抠图', hue: 0, version: 1, media: ['image'], needs: [], settings: {}, defaults: {}, ...says }],
+  })
 
   it.each([
     ['a description', { ...valid, description: '把图片发到云端平台生成。' }],
@@ -73,8 +76,23 @@ describe('readManifest', () => {
       'a credential’s key page',
       contributing({ credentials: { apiKey: { type: 'secret', title: 'API 密钥', getKeyUrl: 'https://example.com/keys' } } }),
     ],
+    [
+      'a credential’s steps to get its key',
+      contributing({
+        credentials: {
+          apiKey: {
+            type: 'secret',
+            title: 'API 密钥',
+            steps: [{ text: '注册账号', url: 'https://example.com/signup' }, { text: '创建密钥' }],
+          },
+        },
+      }),
+    ],
     ['a section icon the app has', contributing(section('globe'))],
     ['a section icon file of the plugin', contributing(section('icons/section.svg'))],
+    ['a step’s place in the rail', contributing(step({ icon: 'cutout', group: 'separate', order: 1, verb: '抠图' }))],
+    ['a step icon file of the plugin', contributing(step({ icon: 'icons/step.png' }))],
+    ['a step offered no more', contributing(step({ retired: true }))],
   ])('accepts %s', (_, manifest) => {
     expect(readManifest(manifest)).toEqual({ ok: true, manifest })
   })
@@ -124,7 +142,16 @@ describe('readManifest', () => {
       contributing({ credentials: { apiKey: { type: 'secret', title: 'API 密钥', getKeyUrl: 'javascript:alert(1)' } } }),
       'getKeyUrl',
     ],
+    [
+      'a step to get a key that opens a script',
+      contributing({
+        credentials: { apiKey: { type: 'secret', title: 'API 密钥', steps: [{ text: '创建密钥', url: 'javascript:alert(1)' }] } },
+      }),
+      'steps',
+    ],
     ['a section icon the app does not have', contributing(section('rocket')), 'an icon is one of'],
+    ['a step icon the app does not have', contributing(step({ icon: 'globe' })), 'an icon is one of'],
+    ['a step in a group the rail does not have', contributing(step({ group: 'misc' })), 'group'],
     ['a section icon file outside the plugin', contributing(section('../other/icon.svg')), 'an icon is one of'],
     ['a section icon file that is no picture', contributing(section('icons/section.js')), 'an icon is one of'],
     ['a licence that is not an SPDX expression', { ...valid, license: 'Apache 2' }, 'SPDX'],

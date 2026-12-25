@@ -5,6 +5,7 @@
  * Each of the app's and the plugins' settings sections (chrome/settings/sections.ts) belongs to one place, which shows
  * it as a page of its own; a plugin's belong to 插件, with the rest of what the plugin brings.
  */
+import type { Store } from '../store'
 
 type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings' | 'members' | 'servers'
 export type Away = Exclude<Place, 'canvas'>
@@ -19,8 +20,10 @@ export interface Where {
   setting?: string
   /** What the 模型库 searches for as it opens, as a message that names a model leads to it. */
   search?: string
-  /** A model page's address the 模型库's 发现 tab reads as it opens, as a missing model's source leads to it. */
+  /** A model page's address the 模型库's 获取模型 tab reads as it opens, as a missing model's source leads to it. */
   page?: string
+  /** The one source the log shows as it opens, as an error leads to the lines of what it came from (the log's `source`). */
+  log?: string
   /**
    * Where 返回 and Escape go instead of the canvas or the place's list, as a settings search's result in another place
    * goes back to the search; going on from the page drops it.
@@ -66,10 +69,27 @@ export const placeAt = (section: string, plugin?: string): Where => ({
   ...(plugin !== undefined && { plugin }),
 })
 
+/**
+ * Opens `to` as a link from the canvas or from one place into another does: its page offers 返回 to where the window
+ * was (`Where.from`), which finds the canvas with its camera and selection as they were, as the canvas stays mounted
+ * under the places (Stage.tsx). A link within one place keeps the way back the place had. A settings search left
+ * showing is over, so settings, opened by this link or later, show their sections rather than its old results.
+ */
+export function jump(store: Store, to: Where): void {
+  const here = store.state.place
+  const from = here.place === to.place ? here.from : here
+  store.set({ place: from ? { ...to, from } : to, settingsQuery: '' })
+}
+
 /** Opening `place` again, as its icon does: at the section it showed last, or its first. */
-export const reopen = (place: Away, last: Partial<Record<Away, string>>): Where => {
+const reopen = (place: Away, last: Partial<Record<Away, string>>): Where => {
   const section = last[place]
   return section === undefined ? { place } : { place, section }
+}
+
+/** Opens `place` as its icon in ✦ does; the 模型库's tab is saved too, so the first visit after a restart opens where the last one left it. */
+export function openPlace(store: Store, place: Away): void {
+  store.set({ place: reopen(place, { models: store.state.preferences.modelsTab, ...store.state.lastSection }) })
 }
 
 /** The sections `where` holds, in their order, and the one it shows; none for the canvas or a place left empty. */

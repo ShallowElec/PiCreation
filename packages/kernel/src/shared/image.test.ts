@@ -3,17 +3,19 @@ import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
 import type { BackendInfo } from './api'
 import {
-  anyCanRun,
   connectBlocker,
   fitBlocker,
   fitChange,
   fitRecipe,
   freshness,
   IMAGE,
+  inputIssue,
   modelBlocker,
+  modelInputs,
   money,
   nameFromPrompt,
   offersFor,
+  olderMade,
   OUT,
   pastBudget,
   placeOf,
@@ -23,14 +25,17 @@ import {
   replacedLine,
   resultSchema,
   runBlocker,
+  runnableModels,
+  runRecipe,
   takes,
   type ImageParams,
+  type Offering,
   type Recipe,
   type RecipeRef,
   type Role,
   type Socket,
 } from './image'
-import { TEXT, TEXT_OUT } from './text'
+import { NOTE, TEXT, TEXT_OUT, type TextMode } from './text'
 
 const nothingOffered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -128,8 +133,61 @@ describe('freshness', () => {
       'a',
       'fresh',
     ],
+    [
+      'a picture whose layout line was drawn and taken away again',
+      doc([picture('a', { recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } }, made: recipe })]),
+      'a',
+      'fresh',
+    ],
+    [
+      'a picture that followed its layout as a map and now reads its depth first',
+      doc(
+        [
+          picture('src'),
+          picture('a', {
+            recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } },
+            made: recipe,
+            inputs: [{ role: 'control', node: 'src', asset: assetId('src', 0) }],
+          }),
+        ],
+        [['src', 'a', 'control']],
+      ),
+      'a',
+      'stale-recipe',
+    ],
   ])('%s is %s', (_, d, id, expected) => {
     expect(freshness(d, id)).toBe(expected)
+  })
+})
+
+describe('olderMade', () => {
+  /** Picture `p` set to `own`, its results made from these prompts, a run each, the one at `current` shown. */
+  const shown = (prompts: string[], current: number, own = recipe): ProjectDocument => {
+    const node = picture('p', { recipe: own })
+    const results = prompts.map((prompt, i) => ({
+      asset: assetId('p', i),
+      width: 1024,
+      height: 768,
+      made: { recipe: { ...recipe, prompt }, inputs: [], seed: i },
+    }))
+    return doc([{ ...node, params: { ...node.params, results, current } }])
+  }
+
+  it.each([
+    ['an older result made from other settings than the picture runs now is told', shown(['雪山', '灯塔'], 0), '雪山'],
+    [
+      'an older result of the newest run is told once the picture’s settings changed since',
+      shown(['雪山', '雪山'], 0, { ...recipe, prompt: '海边' }),
+      '雪山',
+    ],
+    [
+      'an older result made from what the picture runs now is not, though the newest was made otherwise',
+      shown(['灯塔', '雪山'], 0),
+      undefined,
+    ],
+    ['the newest result is not, made otherwise or not', shown(['雪山', '雪山'], 1), undefined],
+  ])('how the result a picture shows was made: %s', (_, document, prompt) => {
+    expect(olderMade(document, 'p')?.recipe.prompt).toBe(prompt)
   })
 })
 
@@ -326,15 +384,46 @@ describe('fitChange keeps the 质量 level across models', () => {
 })
 
 describe('takes', () => {
+  const workflow = { id: 'workflow:1', name: '工作流', tiers: [], capabilities: ['text-to-image' as const], backend: 'local' }
   const info = {
     ...two,
-    models: [...two.models, { id: 'clip', name: 'clip', tiers: ['high'], capabilities: ['text-to-video' as const], backend: 'local' }],
+    models: [
+      ...two.models,
+      { id: 'clip', name: 'clip', tiers: ['high'], capabilities: ['text-to-video' as const], backend: 'local' },
+      { ...workflow, takes: ['prompt' as const, 'seed' as const, 'size' as const] },
+    ],
   }
   it.each<[string, Pick<Recipe, 'model' | 'output' | 'vae'>, boolean]>([
     ['a picture on a backend that lists VAEs takes one', { model: 'xl', output: 'image', vae: '' }, true],
     ['a video on that backend takes none, as it decodes with its own', { model: 'clip', output: 'video', vae: '' }, false],
   ])('%s', (_, r, vae) => {
-    expect(takes(info, r).vae).toBe(vae)
+    expect(takes(info, { ...r, refs: [] }).vae).toBe(vae)
+  })
+
+  it('takes only the settings a model declares, and no sampler, VAE or LoRA of the recipe’s', () => {
+    expect(takes(info, { model: 'workflow:1', output: 'image', vae: '', refs: [] })).toEqual({
+      prompt: true,
+      negative: false,
+      seed: true,
+      steps: false,
+      cfg: false,
+      size: true,
+      duration: false,
+      sampler: false,
+      vae: false,
+      loras: false,
+    })
+  })
+
+  it('takes no sampler, VAE or LoRA for a model an importer kept that its backend does not list yet', () => {
+    const kept = { kind: 'model' as const, name: 'workflow:2', backend: 'comfyui' }
+    expect(takes(info, { model: 'workflow:2', output: 'image', vae: '', refs: [kept] })).toMatchObject({
+      prompt: true,
+      steps: true,
+      sampler: false,
+      vae: false,
+      loras: false,
+    })
   })
 })
 
@@ -360,7 +449,7 @@ describe('modelBlocker', () => {
   it.each<[string, string, Role[], string | null]>([
     ['nothing for a model without inputs', 'flux', [], null],
     ['nothing for a model that takes every input', 'xl', ['init', 'control'], null],
-    ['the first input a model cannot take', 'flux', ['reference', 'init'], '当前模型不支持参考图：需要编辑 LoRA'],
+    ['the first input a model cannot take', 'flux', ['reference', 'init'], '当前模型不支持参考图'],
     ['a layout for a model whose own backend has no control adapter', 'cloud', ['control'], '当前模型没有可用的 ControlNet'],
   ])('says %s', (_, model, roles, reason) => {
     expect(modelBlocker(two, model, roles)).toBe(reason)
@@ -390,14 +479,17 @@ describe('offersFor', () => {
   })
 })
 
-describe('anyCanRun', () => {
+describe('runnableModels', () => {
   const b = (id: string, ready: boolean, missing?: string) => ({ id, ready, ...(missing ? { missing } : {}) })
+  const draws = (id: string, backend: string) => ({ id, backend, capabilities: ['text-to-image'] })
+  const models = [draws('sft', 'moss'), draws('flux', 'cloud'), { id: 'sam', backend: 'onnx', capabilities: ['segment'] }]
   it.each([
-    ['a platform with its key, though no engine on this machine is', [b('moss', false), b('cloud', true)], true],
-    ['an engine on this machine', [b('moss', true), b('cloud', true, 'API 密钥')], true],
-    ['no backend that is ready and has its credentials', [b('moss', false), b('cloud', true, 'API 密钥')], false],
-  ])('says some backend can run with %s', (_, backends, can) => {
-    expect(anyCanRun({ backends } as unknown as Pick<BackendInfo, 'backends'>)).toBe(can)
+    ['a platform’s with its key, though no engine on this machine is ready', [b('moss', false), b('cloud', true)], ['flux']],
+    ['an engine’s on this machine', [b('moss', true), b('cloud', true, 'API 密钥')], ['sft']],
+    ['none of a backend that is not ready or lacks its credentials', [b('moss', false), b('cloud', true, 'API 密钥')], []],
+    ['none that only does a task on a picture there is', [b('onnx', true)], []],
+  ])('are %s', (_, backends, runnable) => {
+    expect(runnableModels({ models, backends } as unknown as BackendInfo).map((m) => m.id)).toEqual(runnable)
   })
 })
 
@@ -475,6 +567,108 @@ describe('money', () => {
   })
 })
 
+/** No backend's models: each model takes every setting. */
+const noModels: Offering = { models: [], backends: [] }
+/** A workflow on backend `b` that takes only a size, as an App that marks no prompt does. */
+const sizeOnly: Offering = {
+  models: [{ id: 'm', name: 'm', tiers: [], capabilities: ['text-to-image'], takes: ['size'], backend: 'b' }],
+  backends: [{ id: 'b', offers: nothingOffered }],
+}
+
+describe('what a model can actually receive', () => {
+  const model = { id: 'm', name: 'Clip', tiers: [] }
+  const catalog = (extra: Partial<BackendCatalog['models'][number]>): BackendCatalog => ({
+    ...nothingOffered,
+    ready: true,
+    capabilities: [],
+    models: [{ ...model, ...extra }],
+  })
+
+  it('distinguishes a text-only video, a required first frame and optional paired frames', () => {
+    const text = catalog({ capabilities: ['text-to-video'] })
+    const first = catalog({ capabilities: ['image-to-video'] })
+    const both = catalog({ capabilities: ['text-to-video', 'image-to-video', 'last-frame'] })
+    expect(modelInputs(text, 'm', 'video').images).toEqual([])
+    expect(modelInputs(first, 'm', 'video').images).toEqual([{ role: 'first', name: '首帧', min: 1, max: 1 }])
+    expect(inputIssue(first, 'm', 'video', [])).toContain('首帧')
+    expect(inputIssue(both, 'm', 'video', [])).toBeNull()
+    expect(inputIssue(both, 'm', 'video', ['last'])).toContain('首帧')
+    expect(inputIssue(both, 'm', 'video', ['first', 'last'])).toBeNull()
+  })
+
+  it('counts neither the picture it starts from nor its layout among the most references of a model', () => {
+    const able = {
+      capabilities: ['text-to-image' as const, 'image-to-image' as const, 'references' as const, 'control' as const],
+      imageInputs: { maxReferences: 4 },
+    }
+    const info = { ...catalog(able), controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }] }
+    const names = ['a', 'b', 'c', 'd', 'base', 'lay', 'e', 'to']
+    const lines = (['reference', 'reference', 'reference', 'reference', 'init', 'control'] as const).map(
+      (role, i): [string, string, Role] => [names[i]!, 'to', role],
+    )
+    const full = doc(
+      names.map((id) => picture(id)),
+      lines,
+    )
+    expect(runBlocker(full, 'to', info)).toBeNull()
+    expect(connectBlocker(full, 'e', 'to', 'reference', info)).toBe('最多添加 4 张参考图')
+    expect(
+      runBlocker(
+        doc(
+          names.map((id) => picture(id)),
+          [...lines, ['e', 'to', 'reference']],
+        ),
+        'to',
+        info,
+      ),
+    ).toBe('最多添加 4 张参考图')
+  })
+
+  it('exposes redraw strength only for workflows that can set denoise', () => {
+    const info = catalog({ capabilities: ['image-to-image'], imageInputs: { required: ['init'] } })
+    expect(modelInputs(info, 'm', 'image').strength).toBe(false)
+    const redraw = catalog({ capabilities: ['image-to-image'], imageInputs: { required: ['init'], strength: true } })
+    expect(modelInputs(redraw, 'm', 'image').strength).toBe(true)
+  })
+
+  it('counts both legacy input names against a single source before connecting or running', () => {
+    const info = catalog({ capabilities: ['image-to-image', 'references'], imageInputs: { mode: 'source', maxImages: 1, strength: false } })
+    const pictures = [picture('a'), picture('b'), picture('c')]
+    const one = doc(pictures, [['a', 'b', 'reference']])
+    expect(modelInputs(info, 'm', 'image')).toEqual({
+      prompt: true,
+      strength: false,
+      maxImages: 1,
+      images: [{ role: 'init', name: '原图', min: 1, max: 1 }],
+    })
+    expect(runBlocker(one, 'b', info)).toBeNull()
+    expect(connectBlocker(one, 'c', 'b', 'init', info)).toContain('1 张')
+    expect(connectBlocker(one, 'c', 'b', 'init', info, 'e0')).toBeNull()
+    const old = doc(pictures, [
+      ['a', 'b', 'reference'],
+      ['c', 'b', 'init'],
+    ])
+    expect(runBlocker(old, 'b', info)).toBe('最多添加 1 张原图')
+    expect(inputIssue(info, 'm', 'image', [])).toContain('原图')
+  })
+
+  it('only offers one use for a shared image list and accepts an old base image', () => {
+    const info = catalog({
+      capabilities: ['text-to-image', 'references', 'image-to-image', 'control'],
+      imageInputs: { mode: 'references', strength: false },
+    })
+    expect(modelInputs(info, 'm', 'image').images).toEqual([{ role: 'reference', name: '参考图', min: 0 }])
+    expect(inputIssue(info, 'm', 'image', ['reference', 'init'])).toBeNull()
+  })
+
+  it('prevents missing or extra references in a workflow with two marked slots', () => {
+    const info = catalog({ capabilities: ['text-to-image', 'references'], imageInputs: { references: 2 } })
+    expect(inputIssue(info, 'm', 'image', ['reference'])).toContain('2 张')
+    expect(inputIssue(info, 'm', 'image', ['reference', 'reference'])).toBeNull()
+    expect(inputIssue(info, 'm', 'image', ['reference', 'reference', 'reference'])).toContain('2 张')
+  })
+})
+
 describe('runBlocker', () => {
   it.each([
     ['an imported picture', doc([picture('a', { recipe: null })]), '导入的图片不需要生成'],
@@ -491,7 +685,11 @@ describe('runBlocker', () => {
       '「src」不能作视频的底图：改接或断开',
     ],
   ])('keeps %s from running', (_, d, reason) => {
-    expect(runBlocker(d, 'a')).toBe(reason)
+    expect(runBlocker(d, 'a', noModels)).toBe(reason)
+  })
+
+  it('lets a picture whose model takes no prompt run without one', () => {
+    expect(runBlocker(doc([picture('a', { recipe: { ...recipe, prompt: '' } })]), 'a', sizeOnly)).toBeNull()
   })
 })
 
@@ -515,23 +713,83 @@ describe('a text feeding a picture’s description', () => {
   })
 
   it.each([
-    ['an empty text over a description of its own', fed([text('t', ' '), picture('a')], 't', ['a']), '文本「t」还是空的'],
+    ['an empty text over a description of its own', fed([text('t', ' '), picture('a')], 't', ['a']), '提示词片段「t」还是空的'],
     [
       'no description of its own under a text',
       fed([text('t', '灯塔'), picture('a', { recipe: { ...recipe, prompt: '' } })], 't', ['a']),
       null,
     ],
   ])('a picture with %s runs as the text says', (_, d, reason) => {
-    expect(runBlocker(d, 'a')).toBe(reason)
+    expect(runBlocker(d, 'a', noModels)).toBe(reason)
   })
 
-  const board = fed([text('t', '灯塔'), text('u', '雪'), picture('a'), picture('b'), picture('photo', { recipe: null })], 't', ['a'])
+  it('keeps a picture fed an empty text from running, though its model takes no prompt', () => {
+    const d = fed([text('t', ' '), picture('a', { recipe: { ...recipe, prompt: '' } })], 't', ['a'])
+    expect(runBlocker(d, 'a', sizeOnly)).toBe('提示词片段「t」还是空的')
+  })
+
+  it('will not offer a shared prompt to a workflow that has no prompt binding, even through an old connection', () => {
+    const nodes = [text('t', '海边'), picture('a')]
+    expect(connectBlocker(fed(nodes, 't', []), 't', 'a', PROMPT, sizeOnly)).toContain('不接收提示词')
+    expect(runBlocker(fed(nodes, 't', ['a']), 'a', sizeOnly)).toContain('不接收提示词')
+  })
+
+  /** Picture a with prompt `own`, fed text `words` by `mode`; with none, by a line drawn before lines had one. */
+  const joined = (own: string, words: string, mode?: TextMode) => {
+    const a = picture('a', { recipe: { ...recipe, prompt: own } })
+    return fed([text('t', words), { ...a, params: { ...a.params, ...(mode && { textMode: mode }) } }], 't', ['a'])
+  }
+  it.each<[string, string, string, TextMode | undefined, string]>([
+    ['after the picture’s own', '灯塔', '水彩，柔和的光', 'after', '灯塔，水彩，柔和的光'],
+    ['before it', '灯塔', '水彩', 'before', '水彩，灯塔'],
+    ['around it where they say {prompt}', '灯塔', '一幅{prompt}的水彩画', 'after', '一幅灯塔的水彩画'],
+    [
+      'around it where they say {prompt}, whichever way the line joins',
+      'a lighthouse',
+      'watercolour of {prompt}',
+      'before',
+      'watercolour of a lighthouse',
+    ],
+    [
+      'around it where they say {prompt}, a $ in the picture’s own as written',
+      'a $& sign, $$5',
+      'watercolour of {prompt}',
+      'after',
+      'watercolour of a $& sign, $$5',
+    ],
+    ['after English words by a comma and a space', 'a lighthouse', 'watercolour', 'after', 'a lighthouse, watercolour'],
+    ['after a prompt ending in a comma by that one comma', '灯塔，', '水彩', 'after', '灯塔，水彩'],
+    ['after a sentence by a space', 'A lighthouse.', 'Soft light.', 'after', 'A lighthouse. Soft light.'],
+    ['on their own when the picture has no prompt', '', '水彩', 'after', '水彩'],
+    ['in place of the picture’s own', '灯塔', '水彩', 'replace', '水彩'],
+    [
+      'in place of the picture’s own but around it where they say {prompt}',
+      'a lighthouse',
+      'watercolour of {prompt}',
+      'replace',
+      'watercolour of a lighthouse',
+    ],
+    ['in place of the picture’s own when the line was drawn before lines joined', '灯塔', '水彩', undefined, '水彩'],
+    [
+      'as they stand, {prompt} too, when the line was drawn before lines joined',
+      '灯塔',
+      '一幅{prompt}的水彩画',
+      undefined,
+      '一幅{prompt}的水彩画',
+    ],
+  ])('a picture runs with the words of its text %s', (_, own, words, mode, prompt) => {
+    expect(runRecipe(joined(own, words, mode), 'a', { ...recipe, prompt: own }).prompt).toBe(prompt)
+  })
+
+  const note = { id: 'n', type: NOTE, position: { x: 0, y: 0 }, params: { name: 'n', text: '客户要暖色' } }
+  const board = fed([text('t', '灯塔'), text('u', '雪'), note, picture('a'), picture('b'), picture('photo', { recipe: null })], 't', ['a'])
   it.each<[string, string | null, string, Socket, string | null]>([
     ['a text into a picture’s description', 'u', 'b', PROMPT, null],
-    ['a text as a reference', 'u', 'b', 'reference', '文本只能接到「文本」插口，不能作为参考'],
-    ['a picture into a description', 'a', 'b', PROMPT, '只有文本能接到这里'],
-    ['a dropped picture into a description', null, 'b', PROMPT, '只有文本能接到这里'],
-    ['a text into another text', 't', 'u', PROMPT, '文本只能接到图片上'],
+    ['a text as a reference', 'u', 'b', 'reference', '提示词片段只能接到「文本」插口，不能作为参考'],
+    ['a picture into a description', 'a', 'b', PROMPT, '只有提示词片段能接到这里'],
+    ['a dropped picture into a description', null, 'b', PROMPT, '只有提示词片段能接到这里'],
+    ['a note into a description', 'n', 'b', PROMPT, '只有提示词片段能接到这里'],
+    ['a text into another text', 't', 'u', PROMPT, '提示词片段只能接到图片上'],
     ['a text into an imported picture', 'u', 'photo', PROMPT, '导入的图片不能有输入'],
     ['a second text into one description, which replaces the first', 'u', 'a', PROMPT, null],
     ['the same text twice', 't', 'a', PROMPT, '已经连过了'],

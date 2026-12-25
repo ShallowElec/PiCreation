@@ -4,16 +4,17 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ZipWriter } from '@picreation/kernel/zip'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { catalogIn, launch as launchApp, makePicture, newHome, node, test, unfoldPlaces } from './app'
+import { catalogIn, launch as launchApp, launchAtStart, makePicture, newHome, node, openCurrentProject, test, unfoldPlaces } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders, in `home` or a new one, and collects what the main process logs. */
 async function launch(pluginDir: string, home?: string) {
-  const app = await launchApp(home, { PICREATION_PLUGIN_DIRS: pluginDir })
+  const app = await launchAtStart(home, { PICREATION_PLUGIN_DIRS: pluginDir })
   const lines: string[] = []
   const collect = (chunk: Buffer) => lines.push(...chunk.toString().split('\n'))
   app.process().stdout?.on('data', collect)
   app.process().stderr?.on('data', collect)
+  await openCurrentProject(await app.firstWindow())
   return { app, lines }
 }
 
@@ -39,7 +40,7 @@ test('activates valid plugins, each in its own process, and reports the ones tha
     expect(lines).toContain('[test.good] hello from the plugin host')
     await expect.poll(() => lines).toContain('[kernel] plugin test.throws failed to activate: this plugin always fails')
     expect(lines.some((l) => l.startsWith('[kernel] skipped plugin folder ') && l.includes('broken'))).toBe(true)
-    await expect((await app.firstWindow()).locator('canvas.sky')).toBeVisible()
+    await expect((await app.firstWindow()).locator('.canvas')).toBeVisible()
   } finally {
     await app.close()
   }
@@ -60,7 +61,7 @@ test('restarts a plugin that crashes after activating, and leaves it off after i
   try {
     await struck(lines, 'test.later')
     expect(lines.filter((l) => l === '[kernel] activated plugin test.later')).toHaveLength(3)
-    await expect((await app.firstWindow()).locator('canvas.sky')).toBeVisible()
+    await expect((await app.firstWindow()).locator('.canvas')).toBeVisible()
   } finally {
     await app.close()
   }
@@ -77,11 +78,13 @@ test('the plugins section shows which plugins run and why one failed or was stop
     await expect(good).toContainText('运行中')
     const throws = window.locator('.plugin', { hasText: 'test.throws' })
     await expect(throws).toContainText('启动失败')
-    await expect(throws).toContainText('this plugin always fails')
     // A plugin has the app's rights, so one that writes outside its own folders runs.
     await expect(window.locator('.plugin', { hasText: 'test.outside' })).toContainText('运行中')
     await good.getByRole('switch').click()
     await expect(good).toContainText('已停用')
+    await throws.locator('.plugin-open').click()
+    await window.locator('.plugin-page').getByRole('button', { name: '详情', exact: true }).click()
+    await expect(window.locator('.plugin-page')).toContainText('this plugin always fails')
   } finally {
     await app.close()
   }
@@ -114,12 +117,16 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
   }
 })
 
-/** Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel. */
+/**
+ * Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel once the place has slid in: Playwright tries a
+ * click on what still moves again, with that scrolled to the place's bottom edge, which moves a list scrolled before.
+ */
 async function openPlugins(window: Page, tab: '已安装' | '插件目录' = '已安装') {
   await window.locator('.canvas').waitFor()
   await unfoldPlaces(window)
   await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
   await window.getByRole('tab', { name: tab }).click()
+  await expect.poll(() => window.getByRole('region', { name: '插件' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
   return window.getByRole('tabpanel', { name: tab })
 }
 
@@ -241,11 +248,16 @@ test('a crashing plugin component is contained', async () => {
     const page = await openPlugin(window, '界面插件')
     const failed = page.locator('.plugin-failed')
     await expect(failed).toContainText('插件「界面插件」的界面出错了')
+    await failed.getByRole('button', { name: '详情' }).click()
     await expect(failed).toContainText('this component always fails')
-    await expect.poll(() => lines).toContain('[test.ui] page: Broken: this component always fails')
+    const logged = '[test.ui] page: Broken: this component always fails'
+    const times = () => lines.filter((line) => line === logged).length
+    await expect.poll(() => lines).toContain(logged)
+    const before = times()
     // Loading it once more is tried in earnest, and fails as before.
     await failed.getByRole('button', { name: '重新加载' }).click()
-    await expect(page.locator('.plugin-failed')).toContainText('this component always fails')
+    await expect.poll(times).toBeGreaterThan(before)
+    await expect(failed).toContainText('插件「界面插件」的界面出错了')
     // The rest of the page keeps working: the plugin's other component, and the canvas beside the place.
     await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
     // Escape steps back from the plugin's page to the list first, then leaves the place.
@@ -299,10 +311,11 @@ async function editPicture(window: Page, name: string) {
   await window.keyboard.press('e')
 }
 
-/** Adds the edit step `name` from the timeline's menu. */
+/** Takes an edit tool from its page rail. Fixture steps without a group are under 更多. */
 async function addStep(window: Page, name: string) {
-  await window.locator('.timeline .chip').click()
-  await window.getByRole('menuitemradio', { name }).click()
+  const rail = window.locator('.edit-page').getByRole('navigation', { name: '编辑工具' })
+  await rail.getByRole('button', { name: '更多' }).click()
+  await window.getByRole('menuitem', { name }).click()
 }
 
 test("a step's plugin draws its panel, and one that throws gives way to the generated form, which says so", async () => {
@@ -310,7 +323,7 @@ test("a step's plugin draws its panel, and one that throws gives way to the gene
   try {
     const window = await app.firstWindow()
     await editPicture(window, '灯塔')
-    const panel = window.locator('.step-panel')
+    const panel = window.getByRole('complementary', { name: '编辑面板' })
     await addStep(window, '自带面板')
     await expect(panel.getByText('插件自己的强度')).toBeVisible()
     await addStep(window, '出错的面板')
@@ -331,7 +344,9 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     const window = await first.app.firstWindow()
     await editPicture(window, '灯塔')
     await addStep(window, '自带面板')
-    await expect(window.locator('.timeline-steps .step-card:not(.base) .step-name')).toHaveText(['自带面板'])
+    // A tool in the hand is no step yet: the first thing set makes it one.
+    await window.getByRole('complementary', { name: '编辑面板' }).getByRole('slider').press('ArrowRight')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toContainText('自带面板')
   } finally {
     await first.app.close()
   }
@@ -341,15 +356,14 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     const window = await second.app.firstWindow()
     await node(window, '灯塔').click()
     await window.keyboard.press('e')
-    await window.getByRole('button', { name: '未安装', exact: true }).click()
-    const panel = window.locator('.step-panel')
-    await expect(panel).toContainText('插件「test.steps」，安装后恢复')
-    await expect(panel.locator('.bar-status')).toHaveText('插件「test.steps」未安装')
-    // A test's kernel has no signed catalog to install from, so the card says so instead of offering to install.
-    await expect(panel).toContainText('还没有读到插件目录')
-    await expect(panel.getByRole('button', { name: '安装', exact: true })).toHaveCount(0)
-    await panel.getByRole('button', { name: '删除', exact: true }).click()
-    await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(0)
+    const row = window.getByRole('list', { name: '编辑步骤' })
+    const card = row.locator('.state-card').filter({ hasText: '缺少插件' })
+    await card.locator('.state-open').click()
+    const panel = window.getByRole('complementary', { name: '编辑面板' })
+    await expect(panel).toContainText('未安装：插件「test.steps」，安装后恢复')
+    await card.getByRole('button', { name: '更多' }).click()
+    await window.getByRole('menuitem', { name: '移除' }).click()
+    await expect(card).toHaveCount(0)
   } finally {
     await second.app.close()
   }
@@ -411,9 +425,11 @@ test('a catalog plugin installs with one click, says once that it has the app’
     const tab = window.getByRole('tabpanel', { name: '已安装' })
     const installed = rowIn(tab, '印章插件')
     await expect(installed).toContainText('运行中')
-    const notice = tab.getByText('第三方插件拥有和应用相同的权限，只安装信任的插件。')
+    // Above both tabs, as it is read before a plugin is first turned on.
+    const plugins = window.getByRole('region', { name: '插件' })
+    const notice = plugins.getByText('第三方插件拥有和应用相同的权限，只安装信任的插件。')
     await expect(notice).toBeVisible()
-    await tab.getByRole('button', { name: '知道了' }).click()
+    await plugins.getByRole('button', { name: '知道了' }).click()
     await expect(notice).toHaveCount(0)
     await installed.getByRole('button', { name: '印章插件', exact: true }).click()
     const page = window.locator('.plugin-page')

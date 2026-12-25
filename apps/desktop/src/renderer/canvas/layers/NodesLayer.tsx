@@ -1,9 +1,10 @@
 import { stacked, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import { assetUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import {
   connectBlocker,
   freshness,
+  readImage,
   shownResult,
   sockets,
   socketsFor,
@@ -11,23 +12,24 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { holdsWords, NOTE } from '@picreation/kernel/shared/text'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
-import type { ModelPick } from '../../actions'
+import { cardKey, type Arriving, type ModelPick } from '../../actions'
 import type { CardActions } from '../CardControls'
 import { ImageNode, type DropZones } from '../ImageNode'
-import { lodOf, type CardTiers } from '../lod'
+import { lodOf } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
-import { OtherCard, PictureCard, TextCard } from '../NodeCard'
+import { ArrivingCard, OtherCard, PictureCard, TextCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
+import type { RunningState } from '../stepState'
 import { useView, type Pulse, type View } from '../view'
 import { inputsByNode } from '../wires'
 
-/** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
+/** A picture on the canvas, with the box it takes and, while it is edited, the state looked at. */
 export interface Picture {
   node: NodeRecord
   p: ImageParams
@@ -37,10 +39,26 @@ export interface Picture {
   box?: Rect | undefined
 }
 
+/**
+ * `stack` with each shot's note just under its card on a board laid with the note on top, where the two still lie so: the card grows down with who comes along, over a note left less room than that.
+ */
+function belowTheirCards(stack: readonly NodeRecord[]): NodeRecord[] {
+  const drawn = [...stack]
+  for (const [i, note] of stack.entries()) {
+    const card = stack[i - 1]
+    if (note.type !== NOTE || !card || readImage(card)?.shotId === undefined) continue
+    if (note.position.x === card.position.x && note.order === (card.order ?? 0) + 1) drawn.splice(i - 1, 2, note, card)
+  }
+  return drawn
+}
+
 /** What is being dragged over the canvas: where it will land, and the picture it would feed, if any. */
 export interface Dropping {
   rects: Rect[]
-  into: { node: string; zone: Role } | null
+  into: { node: string; zone: Role; choose?: boolean } | null
+  /** A model stays under the pointer and is refused where its whole card would cover another, or when it only edits. */
+  invalid?: '已有卡片' | '只能编辑图片'
+  model?: boolean
 }
 
 /**
@@ -60,16 +78,36 @@ const BoundedImage = memo(function BoundedImage({ store, ...props }: ComponentPr
   )
 })
 
+type DraggedWire = { from: string; target: string | null; zone: Socket; rewire?: string; choose?: boolean }
+
+export function dropZones(
+  doc: ProjectDocument,
+  backend: BackendInfo,
+  link: DraggedWire | null,
+  dropping: Dropping | null,
+): DropZones | null {
+  const target = link?.target ?? dropping?.into?.node
+  const zone = link?.zone ?? dropping?.into?.zone
+  if (!target || !zone) return null
+  return {
+    zone,
+    choose: !!(link?.choose || dropping?.into?.choose),
+    blockers: Object.fromEntries(
+      sockets.map((r) => [r, connectBlocker(doc, link?.from ?? null, target, r, backend, link?.rewire)]),
+    ) as Record<Socket, string | null>,
+  }
+}
+
 /**
  * The cards of the pictures in reach of the view and of nodes drawn as neither a picture nor a frame, the picture being
- * edited, and where a drop or a new picture will land.
+ * edited, the files being brought in, and where a drop or a new picture will land.
  */
 export function NodesLayer({
   store,
   view,
-  tiers,
   doc,
-  runs,
+  run,
+  state,
   backend,
   items,
   cards,
@@ -87,6 +125,7 @@ export function NodesLayer({
   link,
   picking,
   dropping,
+  arriving,
   quiet,
   pulsed,
   found,
@@ -94,10 +133,10 @@ export function NodesLayer({
 }: {
   store: Store
   view: View
-  /** The tier each card is drawn at, which the recipe bar reads too. */
-  tiers: CardTiers
   doc: ProjectDocument
-  runs: ReadonlyMap<string, RunState>
+  /** Of the picture being edited: the run that makes the state looked at, and that state (`ImageNode`). */
+  run: RunningState | undefined
+  state: string | null
   backend: BackendInfo
   items: readonly Picture[]
   cards: readonly { node: NodeRecord }[]
@@ -118,10 +157,12 @@ export function NodesLayer({
   actions: CardActions
   /** The picture being edited on its own. */
   editing: string | null
-  link: { from: string; target: string | null; zone: Socket; rewire?: string } | null
+  link: DraggedWire | null
   /** A port of `node` picking, on the canvas, the picture or text to feed it: one of `sources` (`sourcesFor`). */
   picking: { node: string; sources: ReadonlySet<string> } | null
   dropping: Dropping | null
+  /** The files being brought in, whose pictures the document does not have yet. */
+  arriving: readonly Arriving[]
   /** A picture is being made on this machine's GPU: the veils stand still. */
   quiet: boolean
   pulsed: Pulse | null
@@ -131,22 +172,7 @@ export function NodesLayer({
   picks: Readonly<Record<string, ModelPick[]>>
 }) {
   const openNode = open?.node.id
-  const zones: DropZones | null =
-    link?.target != null
-      ? {
-          zone: link.zone,
-          blockers: Object.fromEntries(
-            sockets.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend, link.rewire)]),
-          ) as Record<Socket, string | null>,
-        }
-      : dropping?.into
-        ? {
-            zone: dropping.into.zone,
-            blockers: Object.fromEntries(
-              sockets.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend)]),
-            ) as Record<Socket, string | null>,
-          }
-        : null
+  const zones = dropZones(doc, backend, link, dropping)
   const zonesOn = link?.target ?? dropping?.into?.node ?? null
   const entries = useStore(store, (s) => s.contributions.entries)
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
@@ -160,8 +186,8 @@ export function NodesLayer({
     for (const person of clients) if (person.principalId !== me) for (const id of person.selected) if (!by.has(id)) by.set(id, person)
     return by
   }, [clients, me])
-  // Node cards, whose tiers follow the zoom once it settles. The picture edited on its own is drawn as the picture alone,
-  // filling the editor; the one in focus stays a card, which its focus view covers.
+  // Node cards, whose tiers follow the zoom once it settles. The picture whose page is open is drawn as the picture alone,
+  // which its 3D view covers.
   const settled = useView(view, (v) => v.settledZoom)
   const inputs = useMemo(() => inputsByNode(doc.edges), [doc.edges])
   const feeding = useMemo(() => new Set(Object.values(doc.edges).map((e) => e.from.node)), [doc.edges])
@@ -176,10 +202,11 @@ export function NodesLayer({
   }, [drawnFrom, rewired, items, doc, backend])
   // The card a port picks for steps back too: it cannot feed itself.
   const pickedAway = (id: string) => !!picking && !picking.sources.has(id)
+  const { tiers } = view
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
-  // Selected on its own, a picture is the one that opens in focus, where it shows its full file. Decoding that file now
-  // keeps the decode out of the first frames of the camera's turn.
+  // Selected on its own, a picture is the one whose page opens, where it shows its full file. Decoding that file now
+  // keeps the decode out of the first frames of the camera's flight.
   const soloPicture = solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
   const soloResult = soloPicture && shownResult(soloPicture.p)
   const opensNext = soloResult?.kind === 'video' ? undefined : soloResult?.asset
@@ -195,7 +222,7 @@ export function NodesLayer({
   const stack = useMemo(() => {
     const pictures = new Map(items.map((i) => [i.node.id, i]))
     const others = new Set(cards.map((c) => c.node.id))
-    return stacked(doc.nodes).flatMap((node): (Picture | { node: NodeRecord })[] => {
+    return belowTheirCards(stacked(doc.nodes)).flatMap((node): (Picture | { node: NodeRecord })[] => {
       const picture = pictures.get(node.id)
       return picture ? [picture] : others.has(node.id) ? [{ node }] : []
     })
@@ -260,7 +287,8 @@ export function NodesLayer({
         node={node}
         p={p}
         rect={rect}
-        run={runs.get(id)}
+        run={run}
+        state={state}
         selected={selected.has(id)}
         zoom={settledZoom}
         lod={lodOf(rect.w * zoom, true)}
@@ -272,13 +300,15 @@ export function NodesLayer({
       />
     )
   }
+  // A text or note added here keeps its card, and the field typed in on it, as the kernel makes it.
+  const added = useStore(store, (s) => s.added)
   const drawCard = (node: NodeRecord) => {
     if (hidden.has(node.id)) return null
     const rect = rectOf(node.id)
-    if (rect && node.type === TEXT)
+    if (rect && holdsWords(node))
       return (
         <TextCard
-          key={node.id}
+          key={cardKey(added, node.id)}
           store={store}
           id={node.id}
           rect={rect}
@@ -308,12 +338,18 @@ export function NodesLayer({
   return (
     <>
       {stack.map((entry) => ('p' in entry ? drawPicture(entry) : drawCard(entry.node)))}
+      {arriving.map((a) => (
+        <ArrivingCard key={a.key} store={store} arriving={a} {...tiers.draw(a.key, a.rect.w, settled, true)} />
+      ))}
       {dropping?.rects.map((r, i) => (
         <div
           key={i}
-          className="drop-glow"
+          className={`drop-glow${dropping.model ? ' model-drop' : ''}${dropping.invalid ? ' invalid' : ''}`}
+          data-reason={dropping.invalid}
           style={{ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h, animationDelay: `${-i * 0.3}s` }}
-        />
+        >
+          {dropping.invalid && <span className="drop-reason">{dropping.invalid}</span>}
+        </div>
       ))}
     </>
   )

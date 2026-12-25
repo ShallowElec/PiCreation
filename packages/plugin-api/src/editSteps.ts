@@ -1,9 +1,9 @@
 /**
  * Edit steps: what a plugin's host code implements for each step its manifest declares under `contributes.editSteps`.
  * A step reads one picture or video (the output of the step before it) and writes one or more variants of its own into
- * a folder the app gives it; the user picks one. The app owns the timeline, the panel and the overlay tools; a runner
- * only plans and runs. Files are exchanged by path; `image` has the app decode, encode and resize pixels, so a plugin's
- * process needs no native code of its own.
+ * a folder the app gives it; the user picks one. The app owns the row of states, the panel and the overlay tools; a
+ * runner only plans and runs. Files are exchanged by path; `image` has the app decode, encode and resize pixels, so a
+ * plugin's process needs no native code of its own.
  */
 import type { CancelSignal, Cost, JobState, Made, Progress } from './backend'
 
@@ -14,7 +14,7 @@ export interface Bitmap {
   data: Uint8Array
 }
 
-/** A picture or a video, by its absolute path. */
+/** A picture, which stands upright, or a video, by its absolute path. */
 export interface StepMedia {
   path: string
   kind: 'image' | 'video'
@@ -41,7 +41,7 @@ export interface EngineCall {
   /**
    * 'image-to-image' or 'inpaint' for a `redraw`, which the app checks as it runs one: on `model` or else the recipe's,
    * with every tile it would draw counted. 'instruct-edit' for one in instruct mode, checked at the size its model
-   * draws the region at.
+   * draws the region at. 'erase' for one in erase mode, which gets the whole picture.
    */
   task: string
   /** For a redraw, the size of the picture it draws again. */
@@ -52,6 +52,8 @@ export interface EngineCall {
   count?: number
   /** A redraw through a mask; `mask`, when known, is that mask's file, which tells the region it draws. */
   masked?: boolean
+  /** A redraw in `extend` mode. */
+  extend?: boolean
   mask?: string
   /**
    * For a redraw through a mask the run has yet to write: the box, in this call's size, of what that mask redraws
@@ -73,15 +75,20 @@ export interface StepPlan {
 /** A redraw through the app: it picks the region, the size the engine draws at and the tiles, and blends the result back. */
 export interface RedrawRequest {
   input: string
-  /** A grayscale PNG the input's size: white is redrawn, black kept. Left out, the whole picture. */
+  /** A grayscale PNG the input's size: white is redrawn, black kept. Left out, the whole picture; an erase needs one. */
   mask?: string
   prompt: string
   /** How far the redrawn area may move from what is there, 0–1; an instruction edit does not use it. */
   strength: number
   /** `null` lets the engine pick one. */
   seed: number | null
-  /** 'redraw' (init + strength) or 'instruct' (picture as reference + instruction, model with task 'instruct-edit'). */
-  mode?: 'redraw' | 'instruct'
+  /**
+   * 'redraw' (init + strength), 'instruct' (picture as reference + instruction, model with task 'instruct-edit') or
+   * 'erase' (what the mask marks goes, model with task 'erase'), which makes one picture and uses no prompt, strength
+   * or seed. 'extend' is a redraw of a picture made wider, `input` holding the old one within new margins: what is all
+   * white in the mask is margin, and gray is how the new fades into the old.
+   */
+  mode?: 'redraw' | 'instruct' | 'erase' | 'extend'
   model?: string
   count?: number
 }

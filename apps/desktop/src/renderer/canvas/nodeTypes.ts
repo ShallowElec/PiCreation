@@ -1,19 +1,17 @@
 /**
- * What the canvas can show for a node's type. It draws pictures, texts and frames itself and shows nothing for saved views,
- * which are about the canvas rather than on it; a node of any other type shows as a card that says what is missing to
- * draw it, so it is never lost from view and can still be selected, moved and deleted.
+ * What the canvas can show for a node's type. It draws pictures, texts, notes and frames itself and shows nothing for
+ * scripts and saved views. A node of any other type shows as a card that says what is
+ * missing to draw it, so it is never lost from view and can still be selected, moved and deleted.
  */
 import type { Contribution, PluginInfo } from '@picreation/kernel/shared/api'
 import { FRAME } from '@picreation/kernel/shared/frame'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { pluginOf, typeOf } from '@picreation/kernel/shared/nodeTypes'
-import { VIEW } from '@picreation/kernel/shared/savedView'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { NOTE, TEXT } from '@picreation/kernel/shared/text'
 
-const DRAWN: ReadonlySet<string> = new Set([IMAGE, FRAME, TEXT])
+const DRAWN: ReadonlySet<string> = new Set([IMAGE, FRAME, TEXT, NOTE])
 
-/** Whether a node of `type` is on the canvas at all: drawn, or shown as a card. */
-export const onCanvas = (type: string): boolean => type !== VIEW
+export { onCanvas } from '@picreation/kernel/shared/nodeTypes'
 
 /** `title` is the type's name where a plugin declares it, else the type itself. */
 export type NodeTypeView =

@@ -2,7 +2,7 @@
   "name": "@picreation/plugin-steps-basic",
   "version": "0.1.0",
   "private": true,
-  "description": "The built-in edit steps: redraw a painted area, extend the picture, upscale it, and crop, turn and tone it.",
+  "description": "The built-in edit steps: redraw or erase a marked area, extend the picture, upscale it, and crop, turn and tone it.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p ."

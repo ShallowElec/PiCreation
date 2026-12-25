@@ -38,7 +38,7 @@ export function engineParams(r: GenerateRequest, source: ModelSource, edit: stri
       loras,
       ...(r.preview ? { preview_output: r.preview, preview_every: previewEvery(r) } : {}),
       ...(r.init ? { init_image: r.init.path, denoise_strength: r.init.strength, ...(r.mask ? { mask: r.mask } : {}) } : {}),
-      ...(r.references?.length ? { references: { images: r.references.slice(0, 4) } } : {}),
+      ...(r.references?.length ? { references: { images: r.references } } : {}),
       ...(r.control
         ? {
             control: {
@@ -59,14 +59,5 @@ export function engineParams(r: GenerateRequest, source: ModelSource, edit: stri
  */
 const previewEvery = (r: GenerateRequest) => Math.max(1, Math.ceil(r.steps / (r.width * r.height > 1024 * 1024 ? 6 : 12)))
 
-const phases: Record<string, string> = { text_encoder: '编码提示词', dit_load: '加载模型', denoise: '采样', decode: '解码' }
+const phases: Record<string, string> = { text_encoder: '编码提示词', dit_load: '加载模型', denoise: '生成中', decode: '解码' }
 export const phaseName = (phase: unknown): string | undefined => (typeof phase === 'string' ? (phases[phase] ?? phase) : undefined)
-
-/** An engine error in words for the user; the engine's message stays for the details. */
-export function explainError(code: string, message: string): string {
-  if (code === 'out_of_memory') return `显存不足：${message}`
-  if (code === 'cuda') return `显卡错误，引擎将重新启动：${message}`
-  if (code === 'model') return `模型文件错误：${message}`
-  if (code === 'io') return `无法读取文件：${message}`
-  return message
-}

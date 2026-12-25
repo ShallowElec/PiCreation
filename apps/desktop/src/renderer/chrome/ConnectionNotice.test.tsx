@@ -1,9 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { register } from '../unsaved'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './ConnectionNotice'
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
@@ -32,13 +34,13 @@ it.each([
   ],
   [
     'a signed-out device on a desktop’s kernel says so, and leads to the root, which asks for a pairing code',
-    <SignedOut server={false} />,
+    <SignedOut server={false} why="removed" />,
     '此设备已退出登录',
     { name: '重新登录', href: '/' },
   ],
   [
     'a removed device on a server says so, and leads to pairing again, not to the root, which would ask for an invite',
-    <SignedOut server />,
+    <SignedOut server why="removed" />,
     '此设备已被移除',
     { name: '重新配对', href: '/join' },
   ],
@@ -48,10 +50,31 @@ it.each([
   expect(page.links()).toEqual([way])
 })
 
+it('hands over what was typed and is not saved, once the project is gone', async () => {
+  const writeText = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('navigator', { ...navigator, platform: 'Linux', clipboard: { writeText } })
+  const words = ['镜头 1 的画面\n灯灭着', '「海边」的提示词\n雾']
+  const forget = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false), words: () => words })
+  const page = mount(<ProjectClosed reason="阿明 删除了这个项目" />)
+  forget()
+  expect(page.text()).toContain('阿明 删除了这个项目，有修改没有保存')
+  await page.click('复制文字')
+  expect(writeText).toHaveBeenCalledWith('镜头 1 的画面\n灯灭着\n\n「海边」的提示词\n雾')
+})
+
+it.each([
+  ['whose account the owner disabled', 'disabled', '你的账号已被所有者停用'],
+  ['whose account the owner deleted', 'deleted', '你的账号已被所有者删除'],
+  ['whose last device was removed, so none of theirs is left to pair it', 'alone', '此设备已被移除'],
+] as const)('a browser on a server %s says so and to ask the owner, offering no pairing', (_, why, reason) => {
+  const page = mount(<SignedOut server why={why} />)
+  expect([page.text(), page.links()]).toEqual([`${reason}联系所有者重新邀请。`, []])
+})
+
 it('a page that could not start says why and loads again on 重试', async () => {
   const reload = vi.fn()
   vi.stubGlobal('location', { reload })
-  const page = mount(<StartFailed reason="页面版本过旧，请刷新" />)
+  const page = mount(<StartFailed why={{ message: '页面版本过旧，请刷新' }} />)
   expect(page.text()).toContain('页面版本过旧')
   await page.click('重试')
   expect(reload).toHaveBeenCalledOnce()
@@ -62,7 +85,7 @@ it('a removed desktop window on a server goes back to 本机 forgetting the serv
   vi.resetModules()
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server', signOut } })
   const [{ mount: mountOn }, { SignedOut: Gone }] = await Promise.all([import('../fakeDom'), import('./ConnectionNotice')])
-  const page = mountOn(<Gone server />)
+  const page = mountOn(<Gone server why="removed" />)
   expect(page.links()).toEqual([])
   await page.click('回到本机')
   expect(signOut).toHaveBeenCalledOnce()

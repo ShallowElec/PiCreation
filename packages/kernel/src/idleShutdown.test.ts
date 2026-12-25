@@ -142,9 +142,9 @@ it('waits the idle minutes again once the settings are set after the cap was rea
 })
 
 it('says why a shutdown failed and tries again each time its idle minutes pass', async () => {
-  const { idle, halts } = await idleAfter(15, () => Promise.reject(new Error('Access denied')))
+  const { idle, halts } = await idleAfter(15, () => Promise.reject(new HaltFailure('关机命令失败', true)))
   await vi.advanceTimersByTimeAsync(15 * MINUTE)
-  expect(idle.state()).toEqual({ since: 0, shutdownAt: 30 * MINUTE, shutdown: { at: 15 * MINUTE, failed: 'Access denied' } })
+  expect(idle.state()).toEqual({ since: 0, shutdownAt: 30 * MINUTE, shutdown: { at: 15 * MINUTE, failed: '关机命令失败' } })
   await vi.advanceTimersByTimeAsync(30 * MINUTE)
   expect(halts).toEqual([15 * MINUTE, 30 * MINUTE, 45 * MINUTE])
 })
@@ -193,7 +193,7 @@ it.each<[string, Record<string, Error>, string, boolean]>([
   [
     'the command fails otherwise',
     { shutdown: exited('Failed to talk to init daemon.\nbusy'), poweroff: exited('a\nwedged') },
-    '关机命令失败：wedged',
+    '关机命令失败',
     true,
   ],
 ])('says in a few words why the machine did not shut down, and whether to try again, when %s', async (_, failures, message, retry) => {

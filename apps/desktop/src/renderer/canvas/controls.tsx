@@ -2,11 +2,13 @@
  * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { ChevronDown, Off } from '../icons'
 import { isEnter } from '../keys'
+import { duration } from '../motion'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
 import { clearOfPanel } from './geometry'
+import { PULSE_MS } from './view'
 import { blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -37,10 +39,13 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
- * turns true once mounted. `onDraft` hears each change as it is written, before any is sent.
+ * turns true, or into another word, once mounted. `onDraft` hears each change as it is written, before any is sent, and
+ * whether an input method is still composing it; once that is done it hears the words again. What others make of the text
+ * meanwhile takes nothing away from what is being written: both are also given what the text was as the person began.
  */
 export function Text({
   value,
+  name,
   placeholder,
   autoFocus,
   focus,
@@ -51,22 +56,35 @@ export function Text({
   onEscape,
 }: {
   value: string
+  /** What it is read out as, where the example it shows while empty does not name it. */
+  name?: string
   placeholder?: string
   autoFocus?: boolean
-  focus?: boolean
+  focus?: boolean | string
   className?: string
-  onCommit: (v: string) => void
-  onDraft?: (v: string) => void
+  onCommit: (v: string, was: string) => void
+  onDraft?: (v: string, was: string, composing: boolean) => void
   onSubmit?: (v: string) => void
   onEscape?: () => void
 }) {
-  const [draft, setDraft] = useState(value)
+  /** What is being written, and what it was begun on; null while it is what `value` says. */
+  const [typed, setTyped] = useState<{ draft: string; was: string } | null>(null)
+  const draft = typed?.draft ?? value
   const ref = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => setDraft(value), [value])
+  useEffect(() => setTyped((now) => (now?.draft === value || now?.draft === now?.was ? null : now)), [value])
   useEffect(() => {
-    if (focus) ref.current?.focus()
+    const el = ref.current
+    if (!focus || !el || el === document.activeElement) return
+    // The person goes on after the words it is drawn with, which its caret would stand before. Set first, as taking the
+    // keys brings the caret into sight.
+    el.setSelectionRange(el.textLength, el.textLength)
+    el.focus()
   }, [focus])
-  useCommitOnLeave(draft, value, onCommit)
+  const commit = () => {
+    if (typed && typed.draft !== typed.was) onCommit(typed.draft, typed.was)
+    setTyped(null)
+  }
+  useCommitOnLeave(draft, value, commit)
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -79,19 +97,22 @@ export function Text({
       className={className}
       rows={1}
       value={draft}
+      aria-label={name}
       placeholder={placeholder}
       autoFocus={autoFocus}
       // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
       spellCheck={false}
       onChange={(e) => {
-        setDraft(e.target.value)
-        onDraft?.(e.target.value)
+        const was = typed?.was ?? value
+        setTyped({ draft: e.target.value, was })
+        onDraft?.(e.target.value, was, (e.nativeEvent as InputEvent).isComposing)
       }}
-      onBlur={() => draft !== value && onCommit(draft)}
+      onCompositionEnd={(e) => onDraft?.(e.currentTarget.value, typed?.was ?? value, false)}
+      onBlur={commit}
       onKeyDown={(e) => {
         if (onSubmit && isEnter(e) && !e.shiftKey) {
           e.preventDefault()
-          if (draft !== value) onCommit(draft)
+          commit()
           onSubmit(draft)
         } else if (e.key === 'Escape' && onEscape) {
           e.stopPropagation()
@@ -102,13 +123,20 @@ export function Text({
   )
 }
 
-/** A slider with its value beside it, sent once the user lets go. */
+/**
+ * A slider with its value beside it, sent once the user lets go. The value is a field too, for a number copied from
+ * elsewhere (`SliderValue`); `name` is what it is read out as. `scale` is how many of what `format` shows make one of
+ * the value, as 100 for a percent, so a number is typed as it reads. One with 0 between its ends fills from there, and
+ * goes back there with a double press.
+ */
 export function Slider({
   value,
   min,
   max,
   step,
   format = String,
+  scale = 1,
+  name,
   onCommit,
 }: {
   value: number
@@ -116,47 +144,298 @@ export function Slider({
   max: number
   step: number
   format?: (v: number) => string
+  scale?: number
+  name?: string
   onCommit: (v: number) => void
 }) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   const commit = () => draft !== value && onCommit(draft)
+  const share = (v: number) => (v - min) / (max - min)
+  const signed = min < 0 &&
+    max > 0 && {
+      className: 'signed',
+      style: { '--zero': share(0), '--at': share(draft) } as CSSProperties,
+      onDoubleClick: () => {
+        setDraft(0)
+        // Its first press may have moved the thumb, and sent that.
+        if (draft !== 0 || value !== 0) onCommit(0)
+      },
+    }
   return (
     <span className="slider">
       <input
         type="range"
+        {...signed}
         min={min}
         max={max}
         step={step}
         value={draft}
+        aria-label={name}
         onChange={(e) => setDraft(Number(e.target.value))}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}
       />
-      <span className="num">{format(draft)}</span>
+      <SliderValue
+        value={draft}
+        min={min}
+        max={max}
+        step={step}
+        format={format}
+        scale={scale}
+        name={name && `${name}数值`}
+        onDraft={setDraft}
+        onCommit={(v) => {
+          setDraft(v)
+          if (v !== value) onCommit(v)
+        }}
+      />
     </span>
   )
 }
 
-export function NumberField({ value, min, max, onCommit }: { value: number; min: number; max: number; onCommit: (v: number) => void }) {
+/**
+ * How far the wheel turns, in px, to move a slider's value a step: a mouse wheel's notch, which Chromium gives as 100 px
+ * on Windows and 120 on Linux. A turn is every wheel event until the wheel rests (`WHEEL_REST_MS`): a trackpad's swipe
+ * is one turn of many small events, which move the value by their length together. A turn moves the value a step
+ * however short it is, as Chromium on macOS gives a slow notch as about 4 px and the next notch only after the wheel has
+ * rested; from the value it moved to, the turn counts px again, so a hand's small back-and-forth moves it no further.
+ */
+const WHEEL_STEP_PX = 100
+
+/** How long the wheel rests, in ms, before the value it turned to is sent: one turn is one change and one undo step. */
+const WHEEL_REST_MS = 200
+
+/**
+ * A slider's value as a field: a click selects it to type over; Enter sends it and keeps the field, so the key never
+ * reaches the canvas, where it would open the focus view; leaving it sends it too, and Escape takes it back. ↑ and ↓
+ * move it a step. So does the wheel, by how far it turns, from when the field gets the keys until Enter sends a value,
+ * and again once it is clicked: a pointer left on it after typing a value scrolls the panel, as it would elsewhere. A
+ * turn shows as it goes (`onDraft`) and is sent once the wheel rests. What is typed is read as `format` shows it, its
+ * unit or sign left off or not, and kept within `min`–`max`, on the slider's steps.
+ */
+function SliderValue({
+  value,
+  min,
+  max,
+  step,
+  format,
+  scale,
+  name,
+  onDraft,
+  onCommit,
+}: {
+  value: number
+  min: number
+  max: number
+  step: number
+  format: (v: number) => string
+  scale: number
+  name: string | undefined
+  /** Shows the value the wheel has turned to, before it is sent. */
+  onDraft: (v: number) => void
+  onCommit: (v: number) => void
+}) {
+  // What is typed, while it is being typed; the value otherwise.
+  const [typed, setTyped] = useState<string | null>(null)
+  const ref = useRef<HTMLInputElement>(null)
+  // Whether the wheel moves the value: on from when the field gets the keys, `sent` once Enter has sent a value, and on
+  // again with a click on the field.
+  const wheels = useRef<'off' | 'on' | 'sent'>('off')
+  // The wheel's turn going on: the value its px count from, how far it has turned since in px, the value that comes to,
+  // whether it has moved the value, and the wait for the wheel to rest.
+  const turn = useRef<{ from: number; travel: number; to: number; moved: boolean; rest: ReturnType<typeof setTimeout> } | null>(null)
+  const decimals = String(step).split('.')[1]?.length ?? 0
+  const kept = (v: number) => Number(Math.min(max, Math.max(min, min + Math.round((v - min) / step) * step)).toFixed(decimals))
+  /** Ends the wheel's turn, when one goes on, by sending the value it turned to. */
+  const rest = () => {
+    const t = turn.current
+    if (!t) return
+    clearTimeout(t.rest)
+    turn.current = null
+    onCommit(t.to)
+  }
+  const send = () => {
+    rest()
+    const n = typed === null ? NaN : Number.parseFloat(typed.replace(/[^\d.+-]/g, ''))
+    setTyped(null)
+    if (Number.isFinite(n)) onCommit(kept(n / scale))
+  }
+  const nudge = (by: number) => {
+    const from = turn.current?.to ?? value
+    rest()
+    setTyped(null)
+    onCommit(kept(from + by * step))
+  }
+  const wheel = (deltaY: number, deltaMode: number) => {
+    const t = turn.current
+    const from = t?.from ?? value
+    // In px (DOM_DELTA_PIXEL); a turn counted in lines or pages, as Firefox counts a mouse wheel's, is a notch each.
+    const by = deltaMode === 0 ? -deltaY : -Math.sign(deltaY) * WHEEL_STEP_PX
+    // Turned past either end it goes no further, so turning back moves the value at once.
+    const [down, up] = [Math.round((min - from) / step), Math.round((max - from) / step)]
+    const travel = Math.min(up * WHEEL_STEP_PX, Math.max(down * WHEEL_STEP_PX, (t?.travel ?? 0) + by))
+    // Whole steps, past the float error that many small events add up to.
+    const steps = Math.trunc(travel / WHEEL_STEP_PX + Math.sign(travel) * 1e-9)
+    // A step however short the turn, until it has moved the value; the turn counts its px from there on.
+    const short = steps === 0 && travel !== 0 && !t?.moved
+    const to = short ? kept(from + Math.sign(travel) * step) : steps === 0 ? from : kept(from + steps * step)
+    if (t) clearTimeout(t.rest)
+    const wait = setTimeout(() => latest.current.rest(), WHEEL_REST_MS)
+    turn.current = short
+      ? { from: to, travel: 0, to, moved: true, rest: wait }
+      : { from, travel, to, moved: !!t?.moved || to !== from, rest: wait }
+    setTyped(null)
+    onDraft(to)
+  }
+  const latest = useRef({ wheel, rest })
+  latest.current = { wheel, rest }
+  // By hand, as React's wheel listener is passive and the panel would scroll as well.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const listen = (e: WheelEvent) => {
+      if (wheels.current !== 'on' || e.deltaY === 0) return
+      e.preventDefault()
+      latest.current.wheel(e.deltaY, e.deltaMode)
+    }
+    el.addEventListener('wheel', listen, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', listen)
+      // The field goes before the wheel rests, as its panel closes: the value it turned to is sent all the same.
+      latest.current.rest()
+    }
+  }, [])
+  return (
+    <input
+      ref={ref}
+      className="num"
+      inputMode="decimal"
+      aria-label={name}
+      value={typed ?? format(value)}
+      onFocus={(e) => {
+        wheels.current = 'on'
+        e.currentTarget.select()
+      }}
+      onPointerDown={() => {
+        if (wheels.current === 'sent') wheels.current = 'on'
+      }}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => {
+        wheels.current = 'off'
+        send()
+      }}
+      onKeyDown={(e) => {
+        if (isEnter(e)) {
+          e.preventDefault()
+          send()
+          wheels.current = 'sent'
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          nudge(e.key === 'ArrowUp' ? 1 : -1)
+        } else if (e.key === 'Escape' && typed !== null) {
+          e.stopPropagation()
+          setTyped(null)
+        }
+      }}
+    />
+  )
+}
+
+/**
+ * How long ↑ and ↓ rest, in ms, once let go, before the value they moved a whole number's field to is sent: a key held
+ * down, or pressed in a run, is one change and one undo step.
+ */
+const KEY_REST_MS = 200
+
+/**
+ * A whole number to type, sent with Enter or on leaving it: on its steps from `min`, rounded down, so never past `max`;
+ * out of `min`–`max`, the field goes back to the value. ↑ and ↓ move it to the next step their way, by `step` from one,
+ * and send it once they rest. `tip` says what it takes, such as its limits.
+ */
+export function NumberField({
+  value,
+  min,
+  max,
+  step = 1,
+  name,
+  tip,
+  onCommit,
+}: {
+  value: number
+  min: number
+  max: number
+  step?: number
+  name?: string
+  tip?: string
+  onCommit: (v: number) => void
+}) {
   const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
+  // The value ↑ and ↓ moved to, till it is sent once they rest, and the value this field sent, till the next value comes
+  // in. A value coming in takes the place of what is shown, except while keys are moving it and except the one sent
+  // coming back: what is shown then may be keys pressed or typing done since.
+  const moved = useRef<number | null>(null)
+  const sent = useRef<number | null>(null)
+  useEffect(() => {
+    const back = value === sent.current
+    sent.current = null
+    if (!back && moved.current === null) setDraft(String(value))
+  }, [value])
   const n = Math.floor(Number(draft))
   const valid = draft.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max
-  useCommitOnLeave(valid ? n : value, value, onCommit)
+  /** The step at or under `v`. */
+  const onStep = (v: number) => min + Math.floor((v - min) / step) * step
+  // What is sent: what is typed, on the steps; the value as it is, off a step or not, while that is what shows.
+  const to = !valid || n === value ? value : onStep(n)
+  useCommitOnLeave(to, value, onCommit)
+  // The wait for ↑ and ↓, once let go, to rest.
+  const rest = useRef<ReturnType<typeof setTimeout>>(undefined)
   const commit = () => {
-    if (valid && n !== value) onCommit(n)
-    else setDraft(String(value))
+    clearTimeout(rest.current)
+    const next = moved.current ?? to
+    moved.current = null
+    setDraft(String(next))
+    if (next === value) return
+    sent.current = next
+    onCommit(next)
   }
+  const latest = useRef(commit)
+  latest.current = commit
+  useEffect(() => () => clearTimeout(rest.current), [])
   return (
     <input
       className="number"
       inputMode="numeric"
+      aria-label={name}
+      {...(tip === undefined ? {} : { 'data-tip': tip, 'aria-description': tip })}
       value={draft}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        // What is typed takes over from where the keys moved it.
+        clearTimeout(rest.current)
+        moved.current = null
+        setDraft(e.target.value)
+      }}
       onBlur={commit}
-      onKeyDown={(e) => isEnter(e) && commit()}
+      onKeyDown={(e) => {
+        if (isEnter(e)) commit()
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          // Held, the key repeats: the wait starts once it is let go.
+          clearTimeout(rest.current)
+          // From off its steps, as a value can be, the first press goes to the step its way, as a number input's does.
+          const from = moved.current ?? to
+          const below = onStep(from)
+          const next = e.key === 'ArrowUp' ? below + step : below < from ? below : from - step
+          moved.current = Math.min(onStep(max), Math.max(min, next))
+          setDraft(String(moved.current))
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        clearTimeout(rest.current)
+        rest.current = setTimeout(() => latest.current(), KEY_REST_MS)
+      }}
     />
   )
 }
@@ -297,6 +576,7 @@ export function Chip({
   ofRun,
   menuClass,
   shown,
+  pulse,
   children,
 }: {
   label: ReactNode
@@ -308,6 +588,8 @@ export function Chip({
   menuClass?: string
   /** Whether the menu is open and how to open or close it, for a chip whose menu something else opens too. */
   shown?: readonly [boolean, (open: boolean) => void]
+  /** Counts the times it was asked to flash, to say "here": each new count flashes it once. */
+  pulse?: number | undefined
   children: (close: () => void) => ReactNode
 }) {
   const own = useState(false)
@@ -325,6 +607,7 @@ export function Chip({
   }
   return (
     <span className="chip-wrap" ref={root}>
+      {pulse !== undefined && <Flash key={pulse} />}
       <button
         className={warn ? 'chip warn' : 'chip'}
         aria-expanded={open}
@@ -353,16 +636,28 @@ export function Chip({
 }
 
 /**
+ * The glow round a chip flashed once, at the camera's speed as a picture's flash (`View.pulse`). With motion off there
+ * is none: a chip flashed says why in its own tone, such as 对比's warn while the model refused is picked.
+ */
+function Flash() {
+  const ms = duration('glide', PULSE_MS)
+  return ms > 0 ? <span className="pulse" style={{ animationDuration: `${ms}ms` }} aria-hidden="true" /> : null
+}
+
+/**
  * The menu a run button opens itself, for what keeps its run from going that no chip beside it holds, as a workflow its
  * server's owner declined: open while `shown` says, off the button in `anchor` as a chip's `ofRun` menu opens off it.
+ * `menuClass` styles it in place of the narrow menu of what a recipe lacks.
  */
 export function RunMenu({
   anchor,
   shown: [open, setOpen],
+  menuClass = 'lacks',
   children,
 }: {
   anchor: RefObject<HTMLElement | null>
   shown: readonly [boolean, (open: boolean) => void]
+  menuClass?: string
   children: (close: () => void) => ReactNode
 }) {
   const where = (at: Box, menu: Size, screen: Size) => {
@@ -373,7 +668,7 @@ export function RunMenu({
   }
   return (
     open && (
-      <Popover anchor={anchor} where={where} className="menu lacks" close={() => setOpen(false)}>
+      <Popover anchor={anchor} where={where} className={`menu ${menuClass}`} close={() => setOpen(false)}>
         {children(() => setOpen(false))}
       </Popover>
     )
@@ -389,11 +684,14 @@ export function RunMenu({
 export function IconMenu({
   label,
   icon,
+  name,
   menuClass,
   children,
 }: {
   label: string
   icon?: ReactNode
+  /** Shown beside `icon`, as `IconButton`'s is. */
+  name?: string
   menuClass?: string
   children: (close: () => void, anchor: HTMLElement | null) => ReactNode
 }) {
@@ -404,13 +702,14 @@ export function IconMenu({
     <span className="chip-wrap icon-menu" ref={root}>
       <button
         ref={button}
-        className={icon ? 'icon-button' : 'link'}
+        className={icon ? `icon-button${name ? ' named' : ''}` : 'link'}
         aria-label={label}
         aria-expanded={open}
-        data-tip={open || !icon ? undefined : label}
+        data-tip={open || !icon || label === name ? undefined : label}
         onClick={() => setOpen(!open)}
       >
         {icon ?? label}
+        {icon && name && <span className="button-name">{name}</span>}
       </button>
       {open && (
         <Popover
@@ -433,10 +732,13 @@ export function MenuAction({
   label,
   hint,
   disabled,
+  badge,
+  open,
+  inner = false,
   onPick,
   onDrag,
 }: {
-  icon: ReactNode
+  icon?: ReactNode
   label: string
   hint?: string
   /**
@@ -444,6 +746,12 @@ export function MenuAction({
    * would keep the tip, the only place that says why, from both the pointer and the keyboard.
    */
   disabled?: string
+  /** The word of the app's set (`BLOCKED`) that says at a glance why it is `disabled`, whose tip opens with it. */
+  badge?: string
+  /** Whether the choices it asks with show under it, for one that asks. */
+  open?: boolean
+  /** It is one of those choices. */
+  inner?: boolean
   onPick(): void
   /** Dragging the row starts this in place of the page's own drag, which would carry only a picture of the row. */
   onDrag?: () => void
@@ -451,8 +759,9 @@ export function MenuAction({
   const drag = disabled ? undefined : onDrag
   return (
     <button
-      className="menu-item menu-action"
+      className={`menu-item menu-action${inner ? ' menu-choice-row' : ''}`}
       role="menuitem"
+      aria-expanded={open}
       aria-disabled={disabled ? 'true' : undefined}
       aria-description={disabled}
       data-tip={disabled}
@@ -469,11 +778,20 @@ export function MenuAction({
       <span className="menu-action-name">
         {icon}
         {label}
+        {badge && <MenuBadge word={badge} />}
       </span>
       {hint && <span className="quiet-inline">{hint}</span>}
+      {open !== undefined && <ChevronDown />}
     </button>
   )
 }
+
+/** A menu row's state word (`MenuAction`'s `badge`), which its tip already reads out. */
+export const MenuBadge = ({ word }: { word: string }) => (
+  <span className="unavailable-badge" aria-hidden="true">
+    <span className="unavailable-word">{word}</span>
+  </span>
+)
 
 /**
  * A choice's name with one fact about it after it as a chip, such as a model's 质量 or the base model a LoRA is made
@@ -489,34 +807,39 @@ export const NameChip = ({ name, chip }: { name: string; chip: string | undefine
 /**
  * One choice in a chip's menu, with `title` as its tip, read out as its description, and ✓ on the one picked, in a column
  * every choice keeps so that the details of all line up. `unsupported` says why what it sets cannot be taken: the choice
- * shows greyed, as 不支持 with that as its tip, so a menu lists the same choices whatever it is for.
+ * shows greyed, as 不支持 with that as its tip, so a menu lists the same choices whatever it is for. `taken` greys one
+ * that something else holds already, saying where, as it is no lack of support.
  */
 export function MenuItem({
   picked,
   onPick,
   title,
   unsupported,
+  taken,
   children,
 }: {
   picked: boolean
   onPick: () => void
   title?: string | undefined
   unsupported?: string
+  taken?: string
   children: ReactNode
 }) {
   const tip = unsupported === undefined ? title : blockedTip('unsupported', unsupported)
+  const blocked = unsupported !== undefined || taken !== undefined
   return (
     <button
       className="menu-item"
       role="menuitemradio"
       aria-checked={picked}
-      aria-disabled={unsupported === undefined ? undefined : 'true'}
+      aria-disabled={blocked ? 'true' : undefined}
       aria-description={tip}
       data-tip={tip}
-      onClick={unsupported === undefined ? onPick : undefined}
+      onClick={blocked ? undefined : onPick}
     >
       <span className="menu-choice">{children}</span>
       {unsupported !== undefined && <StateBadge state="unsupported" why={unsupported} icon={<Off />} />}
+      {taken !== undefined && <span className="quiet-inline">{taken}</span>}
       <span className="menu-check" aria-hidden="true">
         {picked && '✓'}
       </span>

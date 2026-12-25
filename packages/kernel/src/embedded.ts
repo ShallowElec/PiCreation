@@ -5,7 +5,7 @@
  * here what they found becomes a recipe. Another tool's settings replace those fields of a recipe the backend would
  * start from: a sampler or scheduler the backend does not offer keeps the backend's, and the models the picture names
  * go into `refs`, for `applyRefs` to put the ones this machine has in place, unless the settings name a model a
- * backend here lists, such as a workflow the importer's own plugin keeps.
+ * backend lists, such as a workflow the importer's own plugin keeps, or the file is that model's alone.
  */
 import type { ImportedSettings } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -27,8 +27,9 @@ const settingsSchema = z.object({
   height: z.number().optional(),
   sampler: z.string().optional(),
   scheduler: z.string().optional(),
-  model: z.object({ backend: z.string(), id: z.string() }).optional(),
+  model: z.object({ backend: z.string(), id: z.string(), name: z.string().optional() }).optional(),
   plugins: z.record(z.string(), z.json()).optional(),
+  unread: z.array(z.string()).optional(),
 }) satisfies z.ZodType<ImportedSettings>
 const importedSchema = z.union([
   z.object({ name, settings: settingsSchema, refs: z.array(modelRefSchema) }),
@@ -91,31 +92,42 @@ export interface Listed {
 /**
  * The recipe an importer's answer gives, read by plugin `plugin` from the file the project keeps as `asset`, built on
  * `base` with what the backends `here` list; null for PiCreation's own recipe that this version cannot read, so the next
- * importer can read the same picture's `parameters` instead. A model the settings name that its backend does not list
- * goes by the refs, unless the file is `alone`, with no picture, named so without its type: it stays the recipe's then,
- * for what it lacks to show until its backend lists it, under the name the importer gives, else the file's. A recipe
- * that keeps the model names the file as its `source`, which that model can be read from again.
+ * importer can read the same picture's `parameters` instead. A model the settings name stays the recipe's where its
+ * backend lists it once the importer answered. A picture whose model no backend lists goes by its `refs`, as another
+ * tool's picture does, so its description lands on a model this machine has; a file `alone`, with no picture, named so
+ * without its type, keeps the model all the same, as it is nothing but that model: what it lacks shows, under the name
+ * the importer gives it, else the file's. A recipe that keeps the model names the file as its `source`, which that model
+ * can be read from again. What the file sets that the recipe does not take is `unread`.
  */
 function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
   return (answer: unknown, plugin: string): Omit<FoundRecipe, 'importer'> | null => {
     const found = importedSchema.parse(answer)
     const named = found.name === undefined ? {} : { name: found.name }
     if ('settings' in found) {
-      const { model, plugins } = found.settings
+      const { model, plugins, sampler, scheduler } = found.settings
       const now = model && here.current(model.id)
       const listed = now !== undefined && here.info.models.some((m) => m.id === now && m.backend === model?.backend) ? now : undefined
-      // A model a backend lists, or names alone, is the one it was made with, so what the refs name for it stands for
-      // nothing more.
-      const others = found.refs.filter((r) => r.kind !== 'model')
-      const title = found.name ?? alone
-      const kept: RecipeRef | undefined = model && { kind: 'model', name: model.id, backend: model.backend, ...(title ? { title } : {}) }
-      const unlisted = kept && alone !== undefined ? [kept, ...others] : found.refs
-      const refs = listed === undefined ? unlisted : others
+      const keeps = model !== undefined && (listed !== undefined || alone !== undefined)
+      const title = model?.name ?? found.name ?? alone
+      const kept: RecipeRef | undefined = keeps
+        ? { kind: 'model', name: model.id, backend: model.backend, ...(title ? { title } : {}) }
+        : undefined
+      // A model kept is the one it was made with, and brings its own checkpoint and LoRAs, so what the refs name stands
+      // for nothing more: the card would offer to take them out as if they were its own.
+      const refs = !kept ? found.refs : listed === undefined ? [kept] : []
       const on = listed === undefined ? base : { ...base, model: listed }
       const made = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
-      const keeps = model && (listed !== undefined || alone !== undefined)
       const recipe = keeps ? { ...made, source: { model: model.id, plugin, asset } } : made
-      return { recipe: plugins ? { ...recipe, plugins: { ...recipe.plugins, [plugin]: plugins } } : recipe, ...named }
+      const unread = [
+        ...(found.settings.unread ?? []),
+        ...(sampler && made.sampler !== sampler ? [`采样器 ${sampler}`] : []),
+        ...(scheduler && made.scheduler !== scheduler ? [`调度器 ${scheduler}`] : []),
+      ]
+      return {
+        recipe: plugins ? { ...recipe, plugins: { ...recipe.plugins, [plugin]: plugins } } : recipe,
+        ...named,
+        ...(unread.length ? { unread } : {}),
+      }
     }
     const own = recipeSchema.safeParse(found.recipe)
     if (!own.success) return null
@@ -142,6 +154,26 @@ export async function embeddedRecipe(
 ): Promise<FoundRecipe | null> {
   const read = await formats.read(file, mime, fromAnswer(base, here, asset), account ? { account } : {})
   return read && { importer: read.by, ...read.value }
+}
+
+/**
+ * The prompt of the recipe the picture in `file`, of type `mime`, carries, empty for one without, and the name of the
+ * importer that read it; null when none finds one. For a picture nobody has asked to make anew, so only importers that
+ * keep nothing of what they read are asked.
+ */
+export async function embeddedPrompt(
+  formats: Pick<ImageFormats, 'read'>,
+  file: string,
+  mime: string,
+): Promise<{ prompt: string; from: string } | null> {
+  const promptOf = (answer: unknown) => {
+    const found = importedSchema.parse(answer)
+    if ('settings' in found) return { prompt: found.settings.prompt }
+    const own = recipeSchema.safeParse(found.recipe)
+    return own.success ? { prompt: own.data.prompt } : null
+  }
+  const read = await formats.read(file, mime, promptOf, { keepsNothing: true })
+  return read && { ...read.value, from: read.by }
 }
 
 /**

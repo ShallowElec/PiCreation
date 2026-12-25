@@ -22,10 +22,11 @@ export type EngineEvent = { event: string; id: number } & Record<string, unknown
  */
 const SHUTDOWN = JSON.stringify({ id: 'shutdown', method: 'shutdown' })
 
-/** An error the server answered with keeps its code, which says what went wrong; others, such as its exit, pass as they are. */
-function engineError(error: unknown): unknown {
+/** An error the server answered with keeps its code, which says what went wrong; one because it is gone, how it `exited`. */
+function engineError(error: unknown, exited: Error | null): unknown {
   const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
-  return typeof code === 'string' ? new EngineError(code, (error as Error).message) : error
+  if (typeof code === 'string') return new EngineError(code, (error as Error).message)
+  return exited ? new EngineError('exited', exited.message) : error
 }
 
 export class Engine {
@@ -99,7 +100,7 @@ export class Engine {
     if (events && this.alive) this.#listeners.set(sent.id, events)
     if (events && about && this.alive) this.#about.set(sent.id, about)
     const answer = sent.catch((error: unknown) => {
-      throw engineError(error)
+      throw engineError(error, this.#exited)
     })
     return Object.assign(answer, { id: sent.id })
   }

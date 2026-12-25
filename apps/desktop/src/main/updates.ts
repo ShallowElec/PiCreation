@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import electronUpdater from 'electron-updater'
 import type { Install } from '@picreation/kernel/shared/api'
+import { because, worded, type Worded } from '@picreation/kernel/shared/reason'
 import type { UpdatePreferences, UpdateState } from '../shared/shell'
 import { feedFor, REPOSITORY } from './updateFeed'
 
@@ -27,6 +28,18 @@ export interface RollbackKernel {
   previous(): Promise<Install | null>
   /** The admin channel's `projects.downgrade`: every project it takes down to format `to`, with what each drops. */
   downgrade(to: number, force: boolean): Promise<{ name: string; lost: string[] }[]>
+}
+
+/** How the app ends before an installer starts, as that closes, or starts a new version beside, what still runs of it. */
+export interface AppEnd {
+  /** Asks what quitting asks; false when the app stays. */
+  ask(): Promise<boolean>
+  /** Hides the windows and stops the kernel; resolves after its last save, once it exited. */
+  stop(): Promise<void>
+  /** Lets another start of the app open, as the updated one may before this one has ended. */
+  makeWay(): void
+  /** Starts the kernel again, with the window. */
+  reopen(): void
 }
 
 /** The version the app is pinned to, from `file`; null when it is not pinned. */
@@ -44,6 +57,7 @@ export class Updates {
   readonly #changed: (state: UpdateState) => void
   readonly #kernel: RollbackKernel
   readonly #window: () => BrowserWindow | null
+  readonly #end: AppEnd
   readonly #pinFile = join(app.getPath('userData'), 'update-pin.json')
   #pin: string | null = null
   /** The version this session is rolling back to, from the user's confirmation until it installs or is given up. */
@@ -51,11 +65,13 @@ export class Updates {
   // Until the page passes the user's preferences, the app does not look by itself.
   #preferences: UpdatePreferences = { updateChannel: 'stable', autoUpdate: false }
   #timer: NodeJS.Timeout | undefined
+  #installing = false
 
-  constructor(changed: (state: UpdateState) => void, kernel: RollbackKernel, window: () => BrowserWindow | null) {
+  constructor(changed: (state: UpdateState) => void, kernel: RollbackKernel, window: () => BrowserWindow | null, end: AppEnd) {
     this.#changed = changed
     this.#kernel = kernel
     this.#window = window
+    this.#end = end
     // Only an installed app can replace itself; one run from source has nothing to update.
     if (!app.isPackaged) {
       this.#state = { state: 'unsupported' }
@@ -70,7 +86,7 @@ export class Updates {
     autoUpdater.autoInstallOnAppQuit = true
     autoUpdater.on('checking-for-update', () => this.#set({ state: 'checking' }))
     autoUpdater.on('update-not-available', () => {
-      if (this.#rollback) this.#giveUpRollback(`找不到 ${this.#rollback.version} 的安装文件。`)
+      if (this.#rollback) this.#giveUpRollback({ message: `找不到 ${this.#rollback.version} 的安装文件` })
       else this.#set(this.#pin ? this.#resting() : { state: 'latest', checkedAt: Date.now() })
     })
     autoUpdater.on('update-available', (info) => this.#set({ state: 'downloading', version: info.version, percent: 0 }))
@@ -83,13 +99,20 @@ export class Updates {
       this.#set({ state: 'ready', version: info.version, rollback: this.#rollback !== null })
     })
     autoUpdater.on('error', (error) => {
-      if (this.#rollback && this.#state.state !== 'ready') this.#giveUpRollback(error.message)
-      else this.#set({ state: 'error', message: error.message })
+      const what = this.#installing ? '安装更新失败' : this.#state.state === 'downloading' ? '下载更新失败' : '检查更新失败'
+      const failure = worded(because(what, error))
+      if (this.#rollback && this.#state.state !== 'ready') this.#giveUpRollback(failure)
+      else this.#set({ state: 'error', ...failure })
     })
   }
 
   get state(): UpdateState {
     return this.#state
+  }
+
+  /** Whether the app is ending for the installer, its windows hidden: a start in that time is not to be answered. */
+  get installing(): boolean {
+    return this.#installing
   }
 
   /** Follows the user's channel and whether to look by itself; looks now when it may. */
@@ -104,10 +127,15 @@ export class Updates {
     await this.#look()
   }
 
-  /** Restarts into the downloaded version; into an older one only once the projects are in its format and the pin is written. */
+  /**
+   * Restarts into the downloaded version once the app may end and its kernel is gone; into an older one only once the
+   * projects are in its format and the pin is written.
+   */
   async install(): Promise<void> {
     if (this.#state.state !== 'ready') return
     const rollback = this.#rollback
+    // Before the projects are taken down: that closes the open one, and with it the export this asks about.
+    if (!(await this.#end.ask())) return
     if (rollback) {
       if (!(await this.#takeProjectsDown(rollback))) return
       const written = `${this.#pinFile}.${process.pid}`
@@ -115,6 +143,15 @@ export class Updates {
       await rename(written, this.#pinFile)
       this.#pin = rollback.version
     }
+    // An installer that cannot start does not quit the app.
+    autoUpdater.once('error', () => {
+      this.#installing = false
+      this.#end.reopen()
+    })
+    this.#installing = true
+    await this.#end.stop()
+    // Not sooner: a start while the kernel stops would wait for it and open this version as the installer runs.
+    this.#end.makeWay()
     autoUpdater.quitAndInstall()
   }
 
@@ -208,11 +245,11 @@ export class Updates {
   }
 
   /** Ends a rollback whose release could not be found or downloaded, back on the user's channel with `message` shown. */
-  #giveUpRollback(message: string): void {
+  #giveUpRollback(failure: Worded): void {
     this.#rollback = null
     // Looking now would replace the failure before the user has seen it.
     this.#follow(false)
-    this.#set({ state: 'error', message })
+    this.#set({ state: 'error', ...failure })
   }
 
   async #look(): Promise<void> {

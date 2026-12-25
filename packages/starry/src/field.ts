@@ -21,8 +21,8 @@ export interface FieldOptions {
   /** Frame cap while only stars and grain move; specks and view changes run at 60. */
   fps?: number
   /**
-   * A faint milky way across the field. It sits at infinity: it does not follow pans or drift,
-   * which is what makes the stars in front of it read as depth.
+   * A static deep-space field of dim nebula wisps and distant clusters. It sits at infinity: it does not follow pans
+   * or drift, which makes the stars in front of it read as depth.
    */
   band?: boolean
   /**
@@ -113,7 +113,7 @@ export class StarField {
   private layers: Layer[] = []
   /** The zoom the layers were plotted for. */
   private plotted = 1
-  /** The milky way's haze and stars, which never move. */
+  /** The deep-space haze and its distant clusters, which never move. */
   private back: Bitmap | null = null
   private frames: Bitmap[] = []
   private specks: Live[] = []
@@ -379,68 +379,78 @@ export class StarField {
     this.back = null
     if (!this.opt.band) return
     const { W, H } = this
-    // A diagonal from lower left to upper right; stars and dust thin out away from its spine.
-    const ax = -0.1 * W
-    const ay = 0.92 * H
-    const bx = 1.1 * W
-    const by = 0.05 * H
-    const length = Math.hypot(bx - ax, by - ay)
-    const nx = -(by - ay) / length
-    const ny = (bx - ax) / length
-    const gauss = (): number => (Math.random() + Math.random() + Math.random() + Math.random() - 2) / 2
-    // Patchy along its length, as the real one is: bright clouds, thin stretches.
-    const p1 = Math.random() * 6.283
-    const p2 = Math.random() * 6.283
-    const patch = (t: number): number => Math.max(0, 0.55 + 0.45 * Math.sin(t * 11 + p1) * Math.sin(t * 4.3 + p2))
-    const spine = (spread: number): { x: number; y: number; t: number } => {
-      const t = Math.random()
-      const o = gauss() * spread
-      return { x: ax + (bx - ax) * t + nx * o, y: ay + (by - ay) * t + ny * o, t }
-    }
-    const side = Math.min(W, H)
-    const dw = Math.ceil(W / 3)
-    const dh = Math.ceil(H / 3)
-    const dust = offscreen(dw, dh)
-    const g = dust.getContext('2d') as CanvasRenderingContext2D
-    g.filter = 'blur(7px)'
-    const blobs = Math.round((W * H) / 4200)
-    for (let i = 0; i < blobs; i++) {
-      const p = spine(side * 0.055)
-      const x = p.x / 3
-      const y = p.y / 3
-      const r = 4 + Math.random() * 14
-      const alpha = (0.018 + Math.random() * 0.03) * patch(p.t)
-      const gr = g.createRadialGradient(x, y, 0, x, y, r)
-      gr.addColorStop(0, `rgba(246,236,220,${alpha})`)
-      gr.addColorStop(1, 'rgba(246,236,220,0)')
-      g.fillStyle = gr
-      g.fillRect(x - r, y - r, 2 * r, 2 * r)
-    }
-    // Dark lanes of dust split the haze a little off its spine.
-    g.globalCompositeOperation = 'destination-out'
-    for (let i = 0; i < blobs / 3; i++) {
-      const t = Math.random()
-      const o = side * (0.012 + gauss() * 0.012)
-      const x = (ax + (bx - ax) * t + nx * o) / 3
-      const y = (ay + (by - ay) * t + ny * o) / 3
-      const r = 3 + Math.random() * 7
-      const gr = g.createRadialGradient(x, y, 0, x, y, r)
-      gr.addColorStop(0, 'rgba(0,0,0,0.5)')
-      gr.addColorStop(1, 'rgba(0,0,0,0)')
-      g.fillStyle = gr
-      g.fillRect(x - r, y - r, 2 * r, 2 * r)
-    }
     const back = offscreen(this.canvas.width, this.canvas.height)
     const b = back.getContext('2d') as CanvasRenderingContext2D
-    b.drawImage(dust, 0, 0, back.width, back.height)
-    // The band's stars sit at infinity and would flicker by a few per cent at most, so they are plotted once with the haze.
-    b.fillStyle = STAR
-    const count = Math.min(6000, Math.round((W * H) / 300))
+    const wisps = [
+      {
+        hue: [58, 190, 222],
+        points: [
+          [-0.1, 0.92, 0.18, 0.8, -0.34, 0.07],
+          [0.02, 0.77, 0.15, 1.3, -0.5, 0.09],
+          [0.14, 0.66, 0.12, 1.8, -0.33, 0.065],
+          [0.26, 0.65, 0.1, 1.2, 0.25, 0.035],
+        ],
+      },
+      {
+        hue: [98, 120, 255],
+        points: [
+          [0.72, 0.91, 0.1, 1.8, -0.5, 0.045],
+          [0.84, 0.82, 0.13, 1.15, 0.38, 0.07],
+          [0.98, 0.83, 0.16, 1.5, 0.1, 0.05],
+        ],
+      },
+      {
+        hue: [152, 102, 255],
+        points: [
+          [1.03, 0.13, 0.17, 1.4, -0.24, 0.07],
+          [0.91, 0.19, 0.13, 1.8, -0.65, 0.05],
+          [0.8, 0.29, 0.09, 1.1, 0.17, 0.024],
+        ],
+      },
+    ] as const
+    const small = offscreen(Math.ceil(back.width / 3), Math.ceil(back.height / 3))
+    const g = small.getContext('2d') as CanvasRenderingContext2D
+    const glow = (x: number, y: number, r: number, stretch: number, turn: number, color: readonly number[], alpha: number) => {
+      const [red, green, blue] = color
+      g.save()
+      g.translate(x, y)
+      g.rotate(turn)
+      g.scale(stretch, 1)
+      const fill = g.createRadialGradient(0, 0, 0, 0, 0, r)
+      fill.addColorStop(0, `rgba(${red},${green},${blue},${alpha})`)
+      fill.addColorStop(0.27, `rgba(${red},${green},${blue},${alpha * 0.52})`)
+      fill.addColorStop(0.72, `rgba(${red},${green},${blue},${alpha * 0.12})`)
+      fill.addColorStop(1, `rgba(${red},${green},${blue},0)`)
+      g.fillStyle = fill
+      g.fillRect(-r, -r, r * 2, r * 2)
+      g.restore()
+    }
+    for (const wisp of wisps) {
+      for (const [x, y, radius, stretch, turn, alpha] of wisp.points)
+        glow(x * small.width, y * small.height, radius * Math.min(small.width, small.height), stretch, turn, wisp.hue, alpha)
+    }
+    // Fine interruptions make the three large passages feel like gas, not soft-focus circles.
+    for (let i = 0; i < Math.ceil((W * H) / 78_000); i++) {
+      const wisp = wisps[Math.floor(Math.random() * wisps.length)]!
+      const point = wisp.points[Math.floor(Math.random() * wisp.points.length)]!
+      const x = (point[0] + (Math.random() - 0.5) * point[2] * 0.72) * small.width
+      const y = (point[1] + (Math.random() - 0.5) * point[2] * 0.42) * small.height
+      const r = (0.016 + Math.random() * 0.045) * Math.min(small.width, small.height)
+      glow(x, y, r, 1 + Math.random() * 2.2, (Math.random() - 0.5) * 1.8, wisp.hue, 0.014 + Math.random() * 0.022)
+    }
+    b.drawImage(small, 0, 0, back.width, back.height)
+    // Distant star clusters follow the clouds, while the ordinary layered stars provide the moving foreground.
+    b.fillStyle = 'rgb(224,239,255)'
+    const normal = (): number => Math.random() + Math.random() + Math.random() + Math.random() - 2
+    const count = Math.min(950, Math.round((W * H) / 1150))
     for (let i = 0; i < count; i++) {
-      const p = spine(side * 0.085)
-      if (Math.random() > 0.25 + 0.75 * patch(p.t)) continue
-      const bright = Math.pow(Math.random(), 3.4) * 0.85
-      this.dot(b, Math.round(p.x * this.d), Math.round(p.y * this.d), 0.06 + 0.8 * bright, false)
+      const wisp = wisps[Math.floor(Math.random() * wisps.length)]!
+      const point = wisp.points[Math.floor(Math.random() * wisp.points.length)]!
+      const x = (point[0] + normal() * point[2] * 0.18) * W
+      const y = (point[1] + normal() * point[2] * 0.13) * H
+      if (x < 0 || x >= W || y < 0 || y >= H) continue
+      const bright = Math.pow(Math.random(), 4.8)
+      this.dot(b, Math.round(x * this.d), Math.round(y * this.d), 0.025 + bright * 0.48, bright > 0.95)
     }
     b.globalAlpha = 1
     this.back = back

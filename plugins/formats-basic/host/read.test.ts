@@ -1,7 +1,7 @@
 import { crc32, deflateSync } from 'node:zlib'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { INFLATED_TEXT_LIMIT, READERS, textsOf } from './read.ts'
+import { INFLATED_TEXT_LIMIT, LONGEST_TEXT, READERS, textsOf } from './read.ts'
 
 const pixels = () => sharp({ create: { width: 96, height: 64, channels: 3, background: '#3a60c0' } })
 
@@ -258,6 +258,30 @@ describe('reading the recipe other tools write into a picture', () => {
   it("names the model of a parameters line PiCreation wrote by its Model id, not the model's display name", async () => {
     const line = 'a cat\nSteps: 9, Seed: 5, Model: Moss Image, Model id: moss-image, Version: PiCreation 1.4.0'
     expect(readAll(await pngWith({ parameters: line }))['a1111']).toMatchObject({ refs: [{ kind: 'model', name: 'moss-image' }] })
+  })
+
+  it('names the keys of a parameters line that set how the picture is made and that it does not read', async () => {
+    const line = 'a cat\nSteps: 9, Clip skip: 2, Seed: 5, Denoising strength: 0.4, TI hashes: "bad: 0123456789ab", Version: v1.10.1'
+    expect(readAll(await pngWith({ parameters: line }))['a1111']).toMatchObject({
+      settings: { unread: ['Clip skip', 'Denoising strength'] },
+    })
+  })
+
+  // Looking through the rest of the text anew at each of these takes half a minute.
+  it.each([
+    ['descriptions in XMP that never end', 'XML:com.adobe.xmp', '<dc:description>'.repeat(9_000) + '<rdf:li'.repeat(9_000), null],
+    ['one word without an end', 'parameters', `a boat\nSteps: 9, ${'a'.repeat(250_000)}`, 'a boat'],
+    ['LoRA tags without an end', 'parameters', `a boat ${'<lora:a'.repeat(70_000)}\nSteps: 9`, expect.stringMatching(/^a boat <lora:a/)],
+    ['blanks between two words', 'parameters', `a${' '.repeat(250_000)}boat\nSteps: 9`, 'a boat'],
+    ['empty lines between two words', 'parameters', `a${'\n'.repeat(250_000)}boat\nSteps: 9`, expect.stringMatching(/^a\n+boat$/)],
+  ])('reads at once a text of a quarter of a megabyte made of %s', { timeout: 5_000 }, async (_what, keyword, text, prompt) => {
+    const read = READERS['a1111']!(textsOf(await pngWith({ [keyword]: text }), 'image/png'))
+    expect(read && 'settings' in read ? read.settings.prompt : null).toEqual(prompt)
+  })
+
+  it('passes over a text that is longer than any tool writes', async () => {
+    const texts = { parameters: `${'a boat, '.repeat(LONGEST_TEXT / 8)}\nSteps: 9`, prompt: '{}' }
+    expect(readAll(await pngWith(texts))['a1111']).toBeNull()
   })
 
   it('finds nothing in a picture without generation data, or with text that only looks like it', async () => {

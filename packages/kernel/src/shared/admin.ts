@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type { RunState } from './api'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
+import type { FilmJob } from './filmExport'
 import { absolutePath, call, type CallTable } from './rpc'
 import type { DownloadGroup } from './models'
 import { costSchema } from './steps'
@@ -79,10 +80,16 @@ export type LanShareState = Pick<RemoteState, 'enabled' | 'port' | 'urls' | 'net
 
 /** What is under way or waiting on the kernel, each as `session` and `agentState` show it. */
 export interface Work {
+  /** Why the open project's file lacks its last changes, in words, tried again just now; null when it has them. */
+  unsaved: string | null
   /** The open project's runs. */
   runs: Pick<RunState, 'state'>[]
+  /** Of the runs under way, how many the kernel's end cuts off for good, and whether a platform may charge for one. */
+  ended: { runs: number; billed: boolean }
   /** The owner's built-in agent turns under way. */
   turns: number
+  /** The open project's film job, while it runs. */
+  film: Pick<FilmJob, 'kind' | 'cut'> | null
   /** The download queue, this machine's then each remote machine's. */
   downloads: Pick<DownloadGroup, 'state'>[]
 }
@@ -91,11 +98,21 @@ export interface Work {
 export const ADMIN_CALLS = {
   /**
    * Makes a token; the token is in this answer only and never stored. An agent's comes with how its MCP client reaches
-   * the kernel, when the kernel knows (the CLI serving it does).
+   * the kernel, when the kernel knows (the CLI serving it does). The path is the agent configuration an install makes
+   * the token for: only the shell knows it, so it is no part of the request, which a page writes.
    */
-  'tokens.create': call('admin', tokenRequestSchema).returns<{ principal: Principal; token: string; mcp?: McpLaunch }>(),
+  'tokens.create': call('admin', tokenRequestSchema, absolutePath('配置文件').optional()).returns<{
+    principal: Principal
+    token: string
+    mcp?: McpLaunch
+  }>(),
   'tokens.list': call('admin').returns<Principal[]>(),
   'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns(),
+  /**
+   * Token `id` is in the agent configuration it was made for: revokes those made for the same one before, and token
+   * `replaced`, which was in its place, if it was made for a configuration too, which no longer holds it.
+   */
+  'tokens.installed': call('admin', z.strictObject({ id: z.string(), replaced: z.string().optional() })).returns(),
   /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */
   'pair.start': call('admin', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
   'remote.get': call('admin').returns<RemoteState>(),
