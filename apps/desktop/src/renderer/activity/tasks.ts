@@ -21,11 +21,10 @@ export interface Task {
   entries: ActivityView[]
 }
 
-/** The turn that is `e`'s task: an agent's turn is one task however long it takes; an outside agent has one only where it named it. */
-const turnOf = (e: ActivityView): string | undefined =>
-  isAgent(e) && (e.task !== undefined || e.actor.startsWith('agent:')) ? e.turn : undefined
+/** The turn that is `e`'s task, however long it takes: an outside agent's too, which has one until it pauses where it named none. */
+const turnOf = (e: ActivityView): string | undefined => (isAgent(e) ? e.turn : undefined)
 
-/** What an undo names an agent's task by; none for what an outside agent did in no task, each call a step of its own. */
+/** What an undo names an agent's task by. */
 export const undoIdOf = ({ entries }: Task): string | undefined => entries.map(turnOf).find((turn) => turn !== undefined)
 
 /** `entries` as tasks, the one begun last first. */
@@ -65,7 +64,8 @@ export function stepsOf(entries: readonly ActivityView[]): Step[] {
     // A call that only started runs is told by them, with the details it was asked for.
     if (each.outcome === 'done' && !each.changes?.length && ran.has(each.id)) continue
     const call = each.kind === 'run' ? calls.get(each.of?.[0] ?? '') : undefined
-    const entry = call?.args ? { ...each, args: call.args } : each
+    const { args, agreed, within } = call ?? {}
+    const entry = { ...each, ...(args !== undefined && { args }), ...(agreed && { agreed }), ...(within && { within }) }
     const last = steps.at(-1)
     if (isLook(entry) && last && isLook(last.entry)) steps[steps.length - 1] = { entry: last.entry, looks: (last.looks ?? 1) + 1 }
     else steps.push({ entry })
@@ -78,6 +78,13 @@ export function costOf(entries: readonly ActivityView[], turns: Readonly<Record<
   const turn = entries.find(({ turn }) => turn !== undefined && turns[turn])?.turn
   const ran = startedRuns(entries)
   return (turn !== undefined && turns[turn]) || sumCosts(entries.flatMap((e) => (ran.has(e.id) ? [] : (e.cost ?? []))))
+}
+
+/** What of that its turn's model calls cost, which no line of it says. */
+export function modelCostOf(entries: readonly ActivityView[], turns: Readonly<Record<string, Cost[]>>): Cost[] {
+  const did = costOf(entries, {}).map(({ amount, currency }) => ({ amount: -amount, currency }))
+  // Less than a millionth is what adding fractions leaves.
+  return sumCosts([...costOf(entries, turns), ...did]).filter(({ amount }) => amount > 1e-6)
 }
 
 /** The calls whose runs are among `entries`, each with its own cost. */

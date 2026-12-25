@@ -49,15 +49,22 @@ const wrote = (node: string) =>
 const THREE = ['a', 'b', 'c'].map(wrote)
 
 /** The bar of a page as a turn of the agent that did `did` ends with `end`. */
-async function ended(did: ActivityView[], end: Partial<ActivityView> = {}, on: Partial<State> = {}, receipt?: Partial<Receipt>) {
+async function ended(
+  did: ActivityView[],
+  end: Partial<ActivityView> = {},
+  on: Partial<State> = {},
+  receipt?: Partial<Receipt>,
+  turns: ActivityPage['turns'] = {},
+) {
   const over = entry('end', { kind: 'end', title: '完成任务', ...end })
-  const page: ActivityPage = { entries: [over, ...did], more: false, turns: {}, unsaved: false }
+  const page: ActivityPage = { entries: [over, ...did], more: false, turns, unsaved: false }
   vi.spyOn(api, 'activity').mockResolvedValue(page)
   const node = (id: string) => ({ id, type: 'image', position: { x: 0, y: 0 }, params: {} })
   const session = {
     document: { nodes: Object.fromEntries(['a', 'b', 'c'].map((id) => [id, node(id)])), edges: {} },
     runs: [],
     openRequests: [],
+    asks: [],
     project: { name: 'Sea' },
     plugins: { plugins: [] },
     contributions: { entries: [] },
@@ -110,13 +117,13 @@ it('shows no mark for the task of another member', async () => {
 
 it('its mark opens what a small task came to, with the agent’s words told as its own', async () => {
   const view = await ended([wrote('a')], { said: '挪开了一点' })
-  await view.click('任务结果：Agent完成')
+  await view.click('任务结果：Agent 完成')
   for (const words of ['换成夜景', 'Agent 说：挪开了一点', '完成1 项']) expect(view.text()).toContain(words)
 })
 
 it.each<[string, string[], Partial<ActivityView>]>([
   ['goes after a minute', [], {}],
-  ['stays for a failure until it was seen', ['任务结果：Agent失败'], { outcome: 'failed' }],
+  ['stays for a failure until it was seen', ['任务结果：Agent 失败'], { outcome: 'failed' }],
 ])('the mark %s', async (_, marks, end) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const view = await ended([], end, { selected: new Set(['a']) })
@@ -133,13 +140,13 @@ it.each<[string, Partial<ActivityView>, boolean]>([
   const { changes: _none, ...run } = picture
   const view = await ended([{ ...run, outcome: 'running' }])
   await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
-  expect([view.isOpen(), view.said().includes('任务结果：Agent正在生成')]).toEqual([false, true])
+  expect([view.isOpen(), view.said().includes('任务结果：Agent 正在生成 1')]).toEqual([false, true])
   if (!opens) await view.settle(() => view.store.set({ selected: new Set(['a']) }))
   await view.settle(() => hear({ entry: { ...run, outcome: 'done', ...made, id: 'run' } }))
   expect(view.isOpen()).toBe(opens)
   if (opens) return
   await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
-  expect(view.said()).toContain('任务结果：Agent失败')
+  expect(view.said()).toContain('任务结果：Agent 失败 1')
 })
 
 it.each<[string, Partial<Receipt>, string[]]>([
@@ -154,14 +161,78 @@ it.each<[string, Partial<Receipt>, string[]]>([
 it.each<[string, Partial<State>]>([
   ['over a place', { place: placeAt('agent') }],
   ['among the projects', { home: true }],
-])('its mark, once %s, stands beside the agents at work and leads to the task in 活动', async (_, at) => {
+])('how a task ended leads, once %s, to the task in 活动', async (_, at) => {
   const view = await ended([wrote('a')])
-  const codex = { id: 'external:codex', actor: 'external:codex', name: 'Codex', colour: 0, since: 0, runs: 0 } as AgentAtWork
-  await view.settle(() => view.store.set({ ...at, agents: [codex] }))
-  expect(view.said()).toEqual(expect.arrayContaining(['任务结果：Agent完成', 'Agent：Codex']))
-  await view.click('任务结果：Agent完成')
+  await view.settle(() => view.store.set(at))
+  await view.click('任务结果：Agent 完成')
   expect(view.store.state.place).toMatchObject({ place: 'activity', entry: 'end' })
-  expect(view.said()).not.toContain('任务结果：Agent完成')
+  expect(view.said()).not.toContain('任务结果：Agent 完成')
+})
+
+const codex = (more: Partial<AgentAtWork> = {}): AgentAtWork =>
+  ({ id: 'external:codex', actor: 'external:codex', name: 'Codex', colour: 0, since: 0, runs: 0, spent: [], ...more }) as AgentAtWork
+const marks = (view: { said(): string[] }) => view.said().filter((name) => name.startsWith('任务结果'))
+
+it('gives the bar to an agent at work, and lists the one that ended with the way to its result', async () => {
+  const view = await ended([wrote('a')])
+  await view.settle(() => view.store.set({ agents: [codex()] }))
+  expect(marks(view)).toEqual([])
+  await view.click('Agent：Codex')
+  await view.click('任务结果')
+  expect(view.isOpen()).toBe(true)
+})
+
+it('has one place in the bar for an agent that ended one task and is at the next', async () => {
+  const view = await ended([wrote('a')], { actor: 'external:codex', name: 'Codex' })
+  await view.settle(() => view.store.set({ agents: [codex()] }))
+  expect(marks(view)).toEqual([])
+  expect(view.said().filter((name) => name.includes('Codex'))).toEqual(['Agent：Codex', '停止「Codex」'])
+})
+
+it('does not open again once it was closed, whatever came and went in the bar since', async () => {
+  const view = await ended(THREE)
+  await view.click('关闭任务结果')
+  await view.settle(() => view.store.set({ agents: [codex()] }))
+  await view.settle(() => view.store.set({ agents: [] }))
+  expect([view.isOpen(), marks(view)]).toEqual([false, ['任务结果：Agent 完成']])
+})
+
+it('opens once the question just answered has gone', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const view = await ended(THREE, {}, { asks: [{ id: 'q', at: 1 }] as never })
+  expect(view.isOpen()).toBe(false)
+  await view.settle(() => view.store.set({ asks: [] }))
+  await view.settle(() => void vi.advanceTimersByTime(1000))
+  expect(view.isOpen()).toBe(true)
+})
+
+it('Escape closes it wherever the person is but in words they write', async () => {
+  const view = await ended(THREE)
+  const press = (target: object) => view.tell('keydown', { key: 'Escape', target, stopPropagation: () => undefined })
+  await press({ selectionStart: 0, value: '黄昏' })
+  expect(view.isOpen()).toBe(true)
+  await press({})
+  expect(view.isOpen()).toBe(false)
+})
+
+it.each<[string, Partial<ActivityView>, boolean]>([
+  ['that left without a word', { outcome: 'unanswered', reason: '已离开' }, false],
+  ['the person stopped, which may go on from there', { outcome: 'declined', reason: '已停止' }, true],
+])('tells the result of an outside agent %s', async (_, end, goesOn) => {
+  const resume = vi.spyOn(api, 'resumeAgent').mockResolvedValue(undefined as never)
+  const by = { actor: 'external:codex', name: 'Codex' } as const
+  const view = await ended([{ ...wrote('a'), ...by }], { ...by, ...end })
+  await view.click(`任务结果：Codex ${end.reason}`)
+  expect([view.isOpen(), view.said().includes('继续')]).toEqual([true, goesOn])
+  if (!goesOn) return
+  await view.click('继续')
+  expect(resume).toHaveBeenCalledWith('external:codex')
+})
+
+it('says what the model itself cost, which no line of it does', async () => {
+  const usd = (amount: number) => [{ amount, currency: 'USD' }]
+  const view = await ended([{ ...picture, cost: usd(0.6) }], {}, {}, undefined, { t1: usd(0.63) })
+  expect(view.text()).toMatch(/花费\S*0\.63模型费用\S*0\.03/)
 })
 
 it('每一步 leads to the task in 活动', async () => {

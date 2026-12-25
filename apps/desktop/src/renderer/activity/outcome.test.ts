@@ -1,7 +1,7 @@
 import { CANCELLED, type ActivityChange, type ActivityView } from '@picreation/kernel/shared/activity'
 import { describe, expect, it } from 'vitest'
 import type { State } from '../store'
-import { countsOf, linesOf, undoOf, type Line } from './outcome'
+import { countsOf, linesOf, pictureBefore, undoOf, type Line } from './outcome'
 
 let made = 0
 const entry = (more: Partial<ActivityView>): ActivityView => ({
@@ -107,13 +107,27 @@ describe('undoOf', () => {
     ['takes back one whose run still waits', [card], state('queued'), true],
     ['keeps one that is being generated', [card], state('running'), { why: '正在生成' }],
     ['keeps one a platform may still bill a picture for', [card], requested, { why: '正在生成' }],
-    ['keeps one that has a picture', [card, ran('p')], state(), { why: '有生成的图片，会保留' }],
-    ['keeps one that someone else made a picture on', [card], filled, { why: '有生成的图片，会保留' }],
+    ['has deleting for one that has a picture, which an undo keeps', [card, ran('p')], state(), 'delete'],
+    ['has deleting for one that someone else made a picture on', [card], filled, 'delete'],
     ['takes back one that came with its picture', [wrote('p', { field: 'card', after: a })], filled, true],
     ['offers none for a card that only ran', [ran('p')], state(), undefined],
   ])('%s', (_, task, now, undo) => {
     expect(undoOf(lines(task)[0] as Line, now)).toEqual(undo)
   })
+})
+
+it.each([
+  ['the card shows the new one', ['a', 'b'], 1, { at: 0, back: false }],
+  ['it was put back', ['a', 'b'], 0, { at: 0, back: true }],
+  ['another is shown since', ['a', 'b', 'c'], 2, undefined],
+  ['the old one was deleted', ['b'], 0, undefined],
+])('pictureBefore finds the picture a run took the place of where %s', (_, files, current, before) => {
+  const asset = (letter: string) => `${letter.repeat(64)}.png`
+  const results = files.map((letter) => ({ asset: asset(letter), width: 4, height: 3 }))
+  const params = { name: '', recipe: null, results, current, size: 256 }
+  const nodes = { p: { id: 'p', type: 'image', position: { x: 0, y: 0 }, params } }
+  const run = ran('p', { changes: [{ node: 'p', field: 'picture', before: { asset: asset('a') }, after: { asset: asset('b') } }] })
+  expect(pictureBefore(lines([run])[0] as Line, { nodes, edges: {} })).toEqual(before)
 })
 
 it('countsOf tells pictures still being made, those called off and calls that failed from what is done', () => {

@@ -1,4 +1,4 @@
-import { defineCommand, type ProjectDocument } from '@picreation/core'
+import { defineCommand, type Actor, type ProjectDocument } from '@picreation/core'
 import {
   activeEpisode,
   emptyEpisode,
@@ -86,9 +86,9 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide', nodes: cards 
   const session = { principal: { scopes }, project: { dir, name: '潮汐' } }
   const { nodes, others: ask, ...project } = openProject([saveFilm], { nodes: cards, edges: {} }, session)
   const stored = () => readFilm(nodes()).film
-  const write = (args: FilmEdit) => ask('film.save', args)
+  const write = (args: FilmEdit, actor?: Actor) => ask('film.save', args, actor)
   /** Stores what someone else changes. */
-  const others = (change: (film: Film) => Film) => write(filmEdit(stored(), change(stored()), nodes(), 1))
+  const others = (change: (film: Film) => Film, actor?: Actor) => write(filmEdit(stored(), change(stored()), nodes(), 1), actor)
   others(() => twoEpisodes)
   let editor!: FilmEditor
   function Page() {
@@ -479,6 +479,20 @@ it('shows what each has where both changed the same, over the project page too, 
   await notice.click('对方的灯闪着')
   await pass()
   expect([kept(), notice.said()]).toEqual([['灯闪着', '起雾了'], []])
+})
+
+it('names the agent that changed the same, there and once its words were taken', async () => {
+  const gemini = 'external:gemini' as const
+  const page = open()
+  page.store.set({ agents: [{ id: gemini, actor: gemini, name: 'Gemini', colour: 0, runs: 0, spent: [] }] })
+  // It wrote while the person typed, which the page hears of as it is.
+  await page.edit(pictured('s1', '灯灭着'))
+  page.others(pictured('s1', '灯闪着'), gemini)
+  await page.pass(400)
+  const notice = mount(<SaveProblem store={page.store} />)
+  expect(notice.said()).toEqual(['我的灯灭着', 'Gemini 的灯闪着'])
+  await notice.click('Gemini 的灯闪着')
+  expect(vi.mocked(toast).mock.lastCall?.[0]).toBe('已改用 Gemini 的')
 })
 
 it.each([

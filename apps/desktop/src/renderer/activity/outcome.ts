@@ -2,7 +2,7 @@
 import { equal } from '@picreation/core'
 import { CANCELLED, joined, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
 import { SETTLED } from '@picreation/kernel/shared/api'
-import { readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { readImage, stillOf, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 import type { State } from '../store'
 import type { Task } from './tasks'
@@ -140,25 +140,37 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
 }
 
 /**
- * Whether there is an undo of what a task did to the card of `line`: true, or why it is greyed; undefined where the task
- * changed nothing that an undo is for, or that is undone.
+ * Where the picture that a run of the task took the place of is among the results of its card: `back` once the card shows it
+ * again, else `at` while the card still shows the new one; undefined where neither holds, or there was none.
  */
-export function undoOf(line: Line, state: Pick<State, 'doc' | 'runs' | 'openRequests'>): true | { why: string } | undefined {
+export function pictureBefore({ id, picture }: Pick<Line, 'id' | 'picture'>, doc: State['doc']): { at: number; back: boolean } | undefined {
+  const p = readImage(doc.nodes[id])
+  if (!p || !picture?.before || !picture.after) return undefined
+  const find = (value: ActivityValue) => p.results.findIndex((result) => 'asset' in value && stillOf(result) === value.asset)
+  const [at, now] = [find(picture.before), find(picture.after)]
+  if (at < 0 || now < 0 || at === now) return undefined
+  return p.current === at ? { at, back: true } : p.current === now ? { at, back: false } : undefined
+}
+
+/**
+ * Whether there is an undo of what a task did to the card of `line`: true, or why it is greyed; `delete` for a card the task
+ * made that has a picture by now, which an undo keeps; undefined where the task changed nothing that an undo is for, or
+ * that is undone.
+ */
+export function undoOf(line: Line, state: Pick<State, 'doc' | 'runs' | 'openRequests'>): true | 'delete' | { why: string } | undefined {
   if (line.setting || !line.entries.length || line.undone) return undefined
   const isThere = !!state.doc.nodes[line.id]
   if (!isThere && line.came !== 'deleted') return undefined
-  // Only what was done since the project was opened is in the undo history.
-  if (!line.entries.some(({ steps }) => steps?.length)) return { why: '项目关闭过，不能再撤销' }
-  if (line.came !== 'new') return true
-  // The kernel keeps such a card whoever asks (`CommandBus`'s `held`).
+  // The kernel keeps a new card with a run under way or a picture, whoever asks (`CommandBus`'s `held`).
   const request = state.openRequests.some(({ node, status }) => node === line.id && !SETTLED.has(status))
-  if (request || state.runs.get(line.id)?.state === 'running') return { why: '正在生成' }
+  if (line.came === 'new' && (request || state.runs.get(line.id)?.state === 'running')) return { why: '正在生成' }
   // Someone else may have made a picture on it since; one it came with goes with it.
   const wasEmpty = line.entries.some(({ changes = [] }) =>
     changes.some(({ node, field, after }) => node === line.id && field === 'card' && after && !isPicture(after)),
   )
-  const hasPicture = line.made || (wasEmpty && !!readImage(state.doc.nodes[line.id])?.results.length)
-  return hasPicture ? { why: '有生成的图片，会保留' } : true
+  if (line.came === 'new' && (line.made || (wasEmpty && !!readImage(state.doc.nodes[line.id])?.results.length))) return 'delete'
+  // Only what was done since the project was opened is in the undo history.
+  return line.entries.some(({ steps }) => steps?.length) ? true : { why: '项目关闭过，不能再撤销' }
 }
 
 export const hasFailed = ({ run }: Line): boolean => run?.outcome === 'failed' && run.reason !== CANCELLED
@@ -190,3 +202,7 @@ export function countsOf({ entries }: Task, lines: readonly Line[]): [label: str
     ['被拦下', calls('refused', 'declined', 'unanswered')] as [string, number],
   ].filter(([, count]) => count > 0)
 }
+
+/** How many of a task's `lines` failed, and where it came to none, of its calls. */
+export const failuresOf = ({ entries }: Task, lines: readonly Line[]): number =>
+  (lines.length ? lines.filter(hasFailed) : entries.filter((e) => e.kind === 'tool' && e.outcome === 'failed')).length

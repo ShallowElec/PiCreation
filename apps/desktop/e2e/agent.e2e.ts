@@ -4,8 +4,8 @@ import { launch, makePicture, openSample, stillCamera, test } from './app'
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
 
-/** The mark in the bar of a turn that is over, which opens what it came to. */
-const markOf = (window: Page, how = '完成') => window.getByRole('button', { name: `任务结果：Agent${how}` })
+/** The agent's place in the bar once its turn is over, which opens what it came to. */
+const markOf = (window: Page, how = '完成') => window.getByRole('button', { name: `任务结果：Agent ${how}` })
 
 test('a prompt to the agent leaves a mark that opens what it came to, and undoing that takes back the picture it added', async () => {
   const app = await launch(undefined, FAKE_AGENT)
@@ -126,7 +126,6 @@ test('an agent at work is named at the top right, whichever line is open, and st
     await expect(line).toHaveCount(0)
 
     await atWork.getByRole('button', { name: '停止「Agent」' }).click()
-    await expect(atWork).toContainText('已停止')
     await expect(markOf(window, '已停止')).toBeVisible()
   } finally {
     await app.close()

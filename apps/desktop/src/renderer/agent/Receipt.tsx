@@ -1,66 +1,56 @@
 /**
- * What an agent's task came to, once it is over. For a minute a mark beside the agents at work (AtWork.tsx) has the agent's name and how it ended, and
- * opens the sheet at the right: what the agent said it did, what the record says it did, line by line with the way there
+ * What an agent's task came to, once it is over. The bar says how it ended in the agent's own place there (AtWork.tsx),
+ * and opens the sheet at the right: what the agent said it did, what the record says it did, line by line with the way there
  * and back (activity/Lines.tsx), and where a turn of the built-in agent stopped or failed, the way on. The sheet opens by
  * itself only where there is much to see and the person's hands are free (`isFree`). Later 活动 has the same.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
-import { countsOf, hasFailed, hasSettled, linesOf, type Line } from '../activity/outcome'
-import { costOf, isAgent, tasksOf, undoIdOf } from '../activity/tasks'
+import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, type Line } from '../activity/outcome'
+import { costOf, isAgent, modelCostOf, tasksOf, undoIdOf } from '../activity/tasks'
 import { useActivity, useWhole } from '../activity/useActivity'
 import { clock, saidText, titleOf } from '../activity/words'
+import { visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
-import { PanelButton } from '../chrome/PanelButton'
 import { SettingsText } from '../chrome/settings/sections'
 import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
-import { held } from '../modal'
+import { holdsWords } from '../keys'
+import { escapes, held } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat } from '../ui/labels'
 import { agentHue } from './marks'
 import { costsText } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
+import { endTone, endWord, hasSheet, setResult, type TaskResult } from './results'
 import './receipt.css'
 
-/** How long the mark of a task that is over stays in the bar; that of one that failed stays until it was opened. */
+/** How long how a task ended stays in the bar; that of one that failed stays until it was opened. */
 export const MARK_MS = 60_000
 /** How many lines are worth opening the sheet for, when there is neither a new picture nor a failure. */
 const MANY = 3
+/** How often, and how many times, the sheet that is to open looks whether the question the person just answered is gone. */
+const LOOK_MS = 200
+const LOOKS = 50
 
-/** A task that is over, by its `end` in 活动, and the colour its agent had. */
-interface Over {
-  end: ActivityView
-  hue: string | undefined
-}
-
-const WORDS = { done: '完成', declined: '已停止' } as const
-const endWord = ({ outcome }: ActivityView): string => (outcome === 'done' || outcome === 'declined' ? WORDS[outcome] : '失败')
-
-/** The marks of the tasks that ended while the page was open, drawn in `at`, and the sheet of the one that is open. */
-export function Receipts({ store, at }: { store: Store; at: HTMLElement | null }) {
+/** Hears of each task that ends here, and draws the sheet of the one that is open. */
+export function Results({ store }: { store: Store }) {
   const account = useStore(store, drafterOf)
-  const [over, setOver] = useState<readonly Over[]>([])
-  const [open, setOpen] = useState<string>()
-  // An agent is off the list once its task is over, so its colour is noted while it is at work.
-  const hues = useRef(new Map<string, string | undefined>())
-  useEffect(() => {
-    const note = () => store.state.agents.forEach((agent) => hues.current.set(agent.id, agentHue(agent)))
-    note()
-    return store.subscribe(note)
-  }, [store])
+  const results = useStore(store, (s) => s.results)
+  const open = useStore(store, (s) => s.result)
   useEffect(
     () =>
       api.on('activity', ({ own, entry }: ActivityNews) => {
         if (own || entry?.kind !== 'end' || !isAgent(entry) || (entry.account !== undefined && entry.account !== account)) return
-        const hue = hues.current.get(entry.actor.startsWith('agent:') ? (entry.turn ?? '') : entry.actor)
-        setOver((now) => (now.some(({ end }) => end.id === entry.id) ? now : [...now, { end: entry, hue }]))
+        // An undo has its entry told again.
+        if (store.state.results.some(({ end }) => end.id === entry.id)) return
+        store.set({ results: [...store.state.results, { end: entry, word: endWord(entry), tone: endTone(entry) }] })
       }),
-    [account],
+    [store, account],
   )
   // A press under way, such as a drag, is not to end over the sheet.
   const pressed = useRef(false)
@@ -76,32 +66,16 @@ export function Receipts({ store, at }: { store: Store; at: HTMLElement | null }
       window.removeEventListener('pointercancel', up, true)
     }
   }, [])
-  // The bar has room for the newest alone, beside the one being read.
-  const newest = over.at(-1)
-  return over
-    .filter((each) => each === newest || each.end.id === open)
-    .map((each) => (
-      <Ended
-        key={each.end.id}
-        store={store}
-        over={each}
-        at={at}
-        open={each.end.id === open}
-        setOpen={(on) => setOpen(on ? each.end.id : undefined)}
-        offer={() => {
-          if (open === undefined && !pressed.current && isFree(store.state)) setOpen(each.end.id)
-        }}
-        gone={() => setOver((now) => now.filter((other) => other !== each))}
-      />
-    ))
+  const shown = results.filter(({ end, gone }) => !gone || end.id === open)
+  return shown.length > 0 && <Read store={store} results={shown} open={open} pressed={pressed} />
 }
 
 /** Whether the sheet may open by itself: in the window the person is at, over the project, while they do nothing there. */
-function isFree({ place, home, focus, selected, workspace, focusShot, focusClip, filmPlays, exportDialog }: State): boolean {
+function isFree({ focus, selected, workspace, focusShot, focusClip, filmPlays, exportDialog, ...state }: State): boolean {
   // 分镜 and 剪辑 have the shot or clip chosen open at the right, where the sheet is.
   const chosen = workspace === 'canvas' ? selected.size > 0 : workspace !== 'script' && (!!focusShot || focusClip !== undefined)
   const inPicture = focus.depth || focus.edit || focus.review || focus.comparing
-  if (!document.hasFocus() || held() || home || place.place !== 'canvas' || chosen || inPicture || filmPlays || exportDialog) return false
+  if (!document.hasFocus() || held() || !hasSheet(state) || chosen || inPicture || filmPlays || exportDialog) return false
   const field = document.activeElement
   if (!field?.matches('input, textarea, select, [contenteditable="true"]')) return true
   // The agent's own line keeps the keys once it has sent what was typed there.
@@ -110,118 +84,144 @@ function isFree({ place, home, focus, selected, workspace, focusShot, focusClip,
 
 /** Whether what a task came to is worth showing unasked. One the person stopped is no news to them. */
 const isWorthwhile = ({ outcome }: ActivityView, lines: readonly Line[]): boolean =>
-  outcome !== 'declined' && (outcome !== 'done' || lines.length >= MANY || lines.some((line) => line.made || hasFailed(line)))
+  outcome !== 'declined' && (outcome === 'failed' || lines.length >= MANY || lines.some((line) => line.made || hasFailed(line)))
 
-function Ended(o: {
+/** Reads 活动 for `results`, while there are any. */
+function Read(o: { store: Store; results: readonly TaskResult[]; open: string | null; pressed: RefObject<boolean> }) {
+  const read = useActivity(o.store)
+  return o.results.map((result) => (
+    <Ended key={result.end.id} store={o.store} result={result} read={read} open={result.end.id === o.open} pressed={o.pressed} />
+  ))
+}
+
+/** Has the bar say how the task of `result` stands, opens its sheet when it may by itself, and draws it while it is open. */
+function Ended({
+  store,
+  result,
+  read,
+  open,
+  pressed,
+}: {
   store: Store
-  over: Over
-  at: HTMLElement | null
+  result: TaskResult
+  read: ReturnType<typeof useActivity>
   open: boolean
-  setOpen(open: boolean): void
-  offer(): void
-  gone(): void
+  pressed: RefObject<boolean>
 }) {
-  const { store, over, at, open, setOpen, offer, gone } = o
-  const { end, hue } = over
-  const read = useActivity(store)
-  const task = useMemo(
-    () => tasksOf(read.entries ?? []).find(({ entries }) => entries.some(({ id }) => id === end.id)),
-    [read.entries, end.id],
-  )
+  const { end, offered, seen, until } = result
+  const { id } = end
+  const task = useMemo(() => tasksOf(read.entries ?? []).find(({ entries }) => entries.some((e) => e.id === id)), [read.entries, id])
   const isWhole = useWhole(read, task)
-  const undoId = task && undoIdOf(task)
   const lines = useMemo(() => (task ? linesOf(task, read.project) : []), [task, read.project])
   // Its agent may be done before the pictures it asked for: what came of it is known once they are.
   const settled = !task || hasSettled(task.entries)
-  const [seen, setSeen] = useState(false)
-  if (open && settled && !seen) setSeen(true)
-  const latest = useRef({ offer, gone })
+  const came = end.outcome === 'done' || end.outcome === 'unanswered'
+  const failures = came && settled && task ? failuresOf(task, lines) : 0
+  const making = came && !settled ? lines.filter(({ run }) => run?.outcome === 'running').length : 0
+  const word = failures ? `失败 ${failures}` : making ? `正在生成 ${making}` : endWord(end)
+  const tone = failures ? 'danger' : making ? 'info' : endTone(end)
+  useEffect(() => setResult(store, id, { word, tone }), [store, id, word, tone])
+
+  const ready = !offered && !!task && isWhole && settled
+  const worthwhile = isWorthwhile(end, lines)
   useEffect(() => {
-    latest.current = { offer, gone }
-  })
-  const offered = useRef(false)
+    if (!ready) return
+    let looks = 0
+    const offer = () => {
+      const asked = held() || visibleAsks(store.state.asks, client).length > 0
+      if (worthwhile && asked && ++looks < LOOKS) return
+      clearInterval(looking)
+      const opens = worthwhile && store.state.result === null && !pressed.current && isFree(store.state)
+      setResult(store, id, { offered: true })
+      if (opens) store.set({ result: id })
+    }
+    const looking = setInterval(offer, LOOK_MS)
+    offer()
+    return () => clearInterval(looking)
+  }, [store, id, ready, worthwhile, pressed])
+
+  const onPage = useStore(store, hasSheet)
+  const isRead = open && onPage && settled
   useEffect(() => {
-    if (!task || !isWhole || !settled || offered.current) return
-    offered.current = true
-    if (isWorthwhile(end, lines)) latest.current.offer()
-  }, [task, isWhole, settled, end, lines])
-  const failed = end.outcome === 'failed' || (end.outcome === 'done' && settled && lines.some(hasFailed))
+    if (isRead) setResult(store, id, { seen: true, until: undefined })
+  }, [store, id, isRead])
+  // One that failed stays until it was opened.
+  const stays = isRead || !settled || (tone === 'danger' && !seen)
   useEffect(() => {
-    if (open || !settled || (failed && !seen)) return
-    const timer = setTimeout(() => latest.current.gone(), MARK_MS)
+    if (stays) return
+    if (until === undefined) return setResult(store, id, { until: Date.now() + MARK_MS })
+    const timer = setTimeout(() => setResult(store, id, { gone: true }), Math.max(0, until - Date.now()))
     return () => clearTimeout(timer)
-  }, [open, settled, failed, seen])
-  const onPage = useStore(store, (s) => s.place.place === 'canvas' && !s.home)
-  const name = end.name ?? 'Agent'
-  const word = failed ? '失败' : settled || end.outcome !== 'done' ? endWord(end) : '正在生成'
-  return (
-    <>
-      {at &&
-        createPortal(
-          <PanelButton
-            side="right"
-            open={open && onPage}
-            // Over a place and among the projects there is no sheet: 活动 has the same.
-            set={
-              onPage
-                ? setOpen
-                : () => {
-                    gone()
-                    jump(store, { place: 'activity', entry: end.id })
-                  }
-            }
-            className={`home-nav-btn task-over${failed ? ' failed' : ''}`}
-            aria-label={`任务结果：${name}${word}`}
-            data-tip="任务结果"
+  }, [store, id, stays, until])
+  if (!open || !onPage) return null
+  return <Sheet {...{ store, result: { ...result, word }, task, lines, read }} />
+}
+
+function Sheet({
+  store,
+  result: { end, word },
+  task,
+  lines,
+  read,
+}: {
+  store: Store
+  result: TaskResult
+  task: ReturnType<typeof tasksOf>[number] | undefined
+  lines: readonly Line[]
+  read: ReturnType<typeof useActivity>
+}) {
+  const undoId = task && undoIdOf(task)
+  const close = () => store.set({ result: null })
+  // The focus stays where the person was as it opens, so Escape is heard from anywhere but a field with words in it. The
+  // document has it before the window, on which the canvas lets go of what is selected by it.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!escapes(e) || held() || holdsWords(e.target)) return
+      e.stopPropagation()
+      store.set({ result: null })
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [store])
+  return createPortal(
+    <div className="task-sheet">
+      <SidePanel
+        label="任务结果"
+        name={
+          <span className="task-sheet-name">
+            <Who name={end.name ?? 'Agent'} hue={agentHue(end)} />
+            <time>
+              {clock(end.at)} {word}
+            </time>
+          </span>
+        }
+        close={close}
+        foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} />}
+        action={
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              close()
+              jump(store, { place: 'activity', entry: end.id })
+            }}
           >
-            <Who name={name} hue={hue} />
-            {word === WORDS.done ? <icon.Check /> : <span>{word}</span>}
-          </PanelButton>,
-          at,
-        )}
-      {open &&
-        onPage &&
-        createPortal(
-          <div className="task-sheet">
-            <SidePanel
-              label="任务结果"
-              name={
-                <span className="task-sheet-name">
-                  <Who name={name} hue={hue} />
-                  <time>
-                    {clock(end.at)} {word}
-                  </time>
-                </span>
-              }
-              close={() => setOpen(false)}
-              foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} />}
-              action={
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setOpen(false)
-                    jump(store, { place: 'activity', entry: end.id })
-                  }}
-                >
-                  <icon.Activity />
-                  每一步
-                </button>
-              }
-            >
-              <Result {...{ store, end, task, lines, read }} />
-            </SidePanel>
-          </div>,
-          document.body,
-        )}
-    </>
+            <icon.Activity />
+            每一步
+          </button>
+        }
+      >
+        <Result {...{ store, end, task, lines, read }} />
+      </SidePanel>
+    </div>,
+    document.body,
   )
 }
 
-const Who = ({ name, hue }: { name: string; hue: string | undefined }) => (
+export const Who = ({ name, hue }: { name: string; hue: string | undefined }) => (
   <span className="agent-who" style={{ '--agent': hue } as CSSProperties}>
     <i />
-    {name}
+    <span>{name}</span>
   </span>
 )
 
@@ -247,6 +247,7 @@ function Result(o: {
     )
   const counts = countsOf(task, lines)
   const cost = costOf(task.entries, read.turns).filter(({ amount }) => amount > 0)
+  const model = modelCostOf(task.entries, read.turns)
   return (
     <>
       <h3>{titleOf(task, names)}</h3>
@@ -260,6 +261,11 @@ function Result(o: {
           {cost.length > 0 && (
             <Stat label="花费" mono>
               {costsText(cost, false)}
+            </Stat>
+          )}
+          {model.length > 0 && (
+            <Stat label="模型费用" mono>
+              {costsText(model, false)}
             </Stat>
           )}
         </div>
@@ -288,6 +294,14 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
   const asked = useStore(store, (s) => s.agentPrompts.find(({ turn }) => turn === end.turn)?.text)
   const busy = useStore(store, (s) => s.agent?.running.some((turn) => turn.client === client) ?? false)
   const plugins = useStore(store, (s) => s.plugins.plugins)
+  const [resumed, setResumed] = useState(false)
+  // One a person stopped may go on, also once the bar has it no more.
+  const mayResume = useStore(store, (s) => {
+    const agent = s.agents.find(({ actor }) => actor === end.actor)
+    return (
+      end.outcome === 'declined' && end.actor.startsWith('external:') && holds(s, 'edit') && (!agent || (!!agent.stopped && !agent.locked))
+    )
+  })
   const failing = receipt ? plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : [])) : []
   // A login refused fails again until it is changed where the message leads.
   const again = receipt?.outcome === 'error' && receipt.failure !== 'key' ? asked : undefined
@@ -301,6 +315,18 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
       {again !== undefined && (
         <button type="button" className="btn small" disabled={busy} onClick={() => void act.askAgent(store, again)}>
           重试
+        </button>
+      )}
+      {mayResume && !resumed && (
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            setResumed(true)
+            void api.resumeAgent(end.actor).catch(act.failed)
+          }}
+        >
+          继续
         </button>
       )}
       {failing.map((p) => (

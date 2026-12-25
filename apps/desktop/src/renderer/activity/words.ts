@@ -156,9 +156,12 @@ const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: To
   unfinished: { word: '没有做完', tone: 'warn' },
 }
 
-/** How `entry` ended in a word, for what did not simply come to be done; a task a person said no to the rest of was stopped. */
+/** Of a whole task: stopped by a person, or left by its agent without a word. */
+const ENDS: typeof OUTCOMES = { declined: { word: '已停止', tone: 'neutral' }, unanswered: { word: '已离开', tone: 'neutral' } }
+
+/** How `entry` ended in a word, for what did not simply come to be done. */
 export const outcomeOf = ({ kind, outcome }: Pick<ActivityView, 'kind' | 'outcome'>): { word: string; tone: Tone } | undefined =>
-  kind === 'end' && outcome === 'declined' ? { word: '已停止', tone: 'neutral' } : OUTCOMES[outcome]
+  (kind === 'end' ? ENDS[outcome] : undefined) ?? OUTCOMES[outcome]
 
 /** The page the setting `field` is on; undefined for one kept where it is used, as the export card's. */
 export function settingPlace(field: string): Where | undefined {

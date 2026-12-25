@@ -842,3 +842,19 @@ it.each([
   await undoTask(withResults('a'), { task: 't1' })
   expect(vi.mocked(toast).mock.lastCall).toEqual(said)
 })
+
+it('撤销 of one card says it was of that card, not of the whole task', async () => {
+  const result = { label: '把三张改成雪天', kept: 1, nodes: [] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  await undoTask(withResults('a'), { task: 't1', cards: ['p'] })
+  expect(vi.mocked(toast).mock.lastCall).toEqual(['已撤销对「图」的修改，之后改过的 1 处保留'])
+})
+
+it('undo of 撤销 of an agent’s task says that it brought that back, with what was kept of it no longer told', async () => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], restored: true }
+  vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, rev: 1, result })
+  const store = withResults('a')
+  store.set({ keptCards: new Map([['t1', ['p']]]) })
+  await undo(store)
+  expect([vi.mocked(toast).mock.lastCall, store.state.keptCards.size]).toEqual([['已恢复「换成夜景」'], 0])
+})

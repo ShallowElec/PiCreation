@@ -47,6 +47,11 @@
   min-width: 0;
 }
 
+/* However little room there is, 停止 stays whole. */
+.at-work > .btn {
+  flex: none;
+}
+
 .at-work-doing {
   overflow: hidden;
   max-width: 260px;

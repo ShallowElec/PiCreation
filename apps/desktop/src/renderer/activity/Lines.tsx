@@ -2,16 +2,19 @@
 import { filmPlace } from '@picreation/kernel/shared/film'
 import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage, stillOf } from '@picreation/kernel/shared/image'
 import { useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { costsText } from '../agent/receiptText'
+import { engineWay, stopOf } from '../canvas/CardControls'
+import { Fixes } from '../canvas/RunStatus'
+import { SettingsText } from '../chrome/settings/sections'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { CANVAS, jump } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
-import { hasFailed, runWord, undoOf, type Line } from './outcome'
+import { Changed } from './Changed'
+import { hasFailed, pictureBefore, runWord, undoOf, type Line } from './outcome'
 import { changedSince, isSettingBack, settingNow, undoableSetting, undoSetting } from './undoSetting'
 import { changeText, fieldName, settingPlace, valueText, type Names } from './words'
 
@@ -61,11 +64,22 @@ function Since({ what, deletes, answer }: { what: string; deletes: boolean; answ
   )
 }
 
-/** 「之后又改过：提示词、步数」. */
-const sinceText = (edits: readonly ActivityChange[], names: Names): string =>
-  `之后又改过：${[...new Set(edits.map((edit) => fieldName(edit, names)))].join('、')}`
+/** How many cards a question names before it only counts the rest. */
+const NAMED = 3
 
-const deletes = (since: act.Since | undefined): boolean => !!since?.edits.some(({ field }) => field === 'card')
+/** 「「灯塔」的提示词、步数之后又改过」, or of several cards 「「灯塔」「海鸥」之后又改过」, with the settings by theirs. */
+function sinceText(edits: readonly ActivityChange[], lines: readonly Line[], names: Names): string {
+  const fields = (of: readonly ActivityChange[]) => [...new Set(of.map((edit) => fieldName(edit, names)))].join('、')
+  const cards = Map.groupBy(edits, ({ node, field }) => node ?? field)
+  const said = [...cards].map(([id, its]) =>
+    its[0]?.node === undefined ? fields(its) : `「${lines.find((line) => line.id === id)?.name || '未命名'}」`,
+  )
+  const [first] = edits
+  if (said.length === 1) return `${said[0]}${first?.node === undefined || deletes({ edits }) ? '' : `的${fields(edits)}`}之后又改过`
+  return `${said.slice(0, NAMED).join('')}${said.length > NAMED ? ` 等 ${said.length} 处` : ''}之后又改过`
+}
+
+const deletes = (since: { edits: readonly ActivityChange[] } | undefined): boolean => !!since?.edits.some(({ field }) => field === 'card')
 
 function UndoButton({ why, onClick, children = '撤销' }: { why?: string | undefined; onClick(): void; children?: ReactNode }) {
   return (
@@ -103,20 +117,28 @@ export function UndoSetting({ store, change, names }: { store: Store; change: Ac
   )
 }
 
-/** 撤销 of what `task` did to one card. */
+/** 撤销 of what `task` did to one card, or for one it made that has a picture by now 删除, as an undo keeps that. */
 function UndoCard({ store, task, line, names }: { store: Store; task: string; line: Line; names: Names }) {
   const doc = useStore(store, (s) => s.doc)
   const runs = useStore(store, (s) => s.runs)
   const openRequests = useStore(store, (s) => s.openRequests)
+  const isKept = useStore(store, (s) => !!s.keptCards.get(task)?.includes(line.id))
   const [since, setSince] = useState<act.Since>()
   const undo = undoOf(line, { doc, runs, openRequests })
-  if (!undo) return null
+  if (!undo || isKept) return null
+  if (undo === 'delete')
+    return (
+      <button type="button" className="btn small" onClick={() => void act.removeCards(store, [line.id])}>
+        <icon.Trash />
+        删除
+      </button>
+    )
   if (undo !== true) return <UndoButton why={undo.why} onClick={() => undefined} />
   const what = { task, cards: [line.id] }
   if (!since) return <UndoButton onClick={() => void act.undoTask(store, what).then(setSince)} />
   return (
     <Since
-      what={sinceText(since.edits, names)}
+      what={sinceText(since.edits, [line], names)}
       deletes={deletes(since)}
       answer={(choice) => {
         setSince(undefined)
@@ -127,48 +149,74 @@ function UndoCard({ store, task, line, names }: { store: Store; task: string; li
 }
 
 /** 换回原图, for a picture the task's run took the place of, while the card still shows the new one and has the old one. */
-function PictureBack({ store, line: { id, picture } }: { store: Store; line: Line }) {
-  const index = useStore(store, (s) => {
-    const p = readImage(s.doc.nodes[id])
-    if (!p || !picture?.before || !picture.after) return -1
-    const at = (value: ActivityValue) => p.results.findIndex((result) => 'asset' in value && stillOf(result) === value.asset)
-    return at(picture.after) === p.current ? at(picture.before) : -1
+function PictureBack({ store, line }: { store: Store; line: Line }) {
+  const at = useStore(store, (s) => {
+    const before = pictureBefore(line, s.doc)
+    return before && !before.back ? before.at : undefined
   })
-  if (index < 0) return null
-  return <UndoButton onClick={() => void act.setCurrent(id, index)}>换回原图</UndoButton>
+  if (at === undefined) return null
+  return <UndoButton onClick={() => void act.setCurrent(line.id, at)}>换回原图</UndoButton>
+}
+
+/** The one way on from the failed run of `line`: its first fix, or where what keeps the card from running is mended. */
+function WayOn({ store, line }: { store: Store; line: Line }) {
+  const run = useStore(store, (s) => s.runs.get(line.id))
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  // Any of what may keep it from running can change, and the button is asked for only where one failed.
+  useStore(store, (s) => s)
+  if (run?.state === 'failed' && run.fixes?.length)
+    return <Fixes store={store} run={run} most={1} onFix={(index, said) => void act.applyFix(store, line.id, index, said)} />
+  const stop = stopOf(store, line.id)
+  if (!stop || typeof stop === 'string' || !('fix' in stop) || (stop.fix !== 'key' && stop.fix !== 'engine')) return null
+  const { label, at } = engineWay(plugins, stop)
+  return (
+    <button type="button" className="chip" onClick={() => jump(store, at)}>
+      {label}
+    </button>
+  )
 }
 
 function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 'own'> & { line: Line; mine: boolean }) {
   const { id, changes, came, picture, run, setting, outside } = line
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const nodes = useStore(store, (s) => s.doc.nodes)
   const busy = useStore(store, (s) => s.runs.get(id)?.state === 'running')
   const isBack = useStore(store, (s) => !!setting && mine && !!changes[0] && isSettingBack(s, changes[0]))
+  const isKept = useStore(store, (s) => task !== undefined && !!s.keptCards.get(task)?.includes(id))
+  const hasOldPicture = useStore(store, (s) => !!pictureBefore(line, s.doc)?.back)
   const target = outside ? undefined : targetOf({ kind: setting ? 'setting' : 'edit', changes, targets: [{ id, name: '' }] }, nodes)
-  const [change, ...others] = changes
+  const [change] = changes
   const did = [
     came === 'new' ? '新建' : came === 'deleted' ? '删除' : '',
-    !change || setting ? '' : others.length ? `修改${changes.map((c) => fieldName(c, names)).join('、')}` : changeText(change, names),
     line.unlisted ? '已修改' : '',
     line.made ? (picture?.before ? '换了画面' : '新画面') : '',
     outside ? '不能在这里撤销' : '',
-    line.kept ? '保留了之后的修改' : '',
+    line.kept || isKept ? '保留了之后的修改' : '',
   ].filter(Boolean)
   const word = busy ? '正在生成' : runWord(line)
+  const failed = !busy && hasFailed(line)
   const name = setting && change ? changeText(change, names) : line.name || '未命名'
   return (
     <li className="task-line">
       {picture && <Pictures change={{ field: 'picture', ...picture }} more={0} />}
-      <span className="task-line-what">
+      <div className="task-line-what">
         <strong>{name}</strong>
         {did.length > 0 && <span className="activity-line">{did.join('，')}</span>}
-        {hasFailed(line) && run?.reason && <span className="activity-line">{run.reason}</span>}
-      </span>
+        {!setting && <Changed changes={changes} names={names} />}
+        {failed && run?.reason && (
+          <span className="activity-line">
+            <SettingsText store={store} text={run.reason} />
+          </span>
+        )}
+      </div>
       <span className="activity-side">
         {word && <Status tone={word === '正在生成' ? 'info' : word === '已取消' ? 'neutral' : 'warn'}>{word}</Status>}
         {(line.undone || isBack) && <Chip>已撤销</Chip>}
+        {hasOldPicture && <Chip>已换回原图</Chip>}
         {target === 'gone' && came !== 'deleted' && !line.undone && <Chip>已删除</Chip>}
         {line.cost.some(({ amount }) => amount > 0) && <span className="activity-cost">{costsText(line.cost, false)}</span>}
+        {failed && mayRun && target !== 'gone' && <WayOn store={store} line={line} />}
         {typeof target === 'function' && (
           <button type="button" className="btn small" onClick={() => target(store)}>
             <icon.Eye />
@@ -212,36 +260,41 @@ export function Lines({ store, task, lines, names, own }: LinesProps) {
 }
 
 /**
- * 全部撤销: all the task did to the project as one step, and each setting it changed, asking once about what was changed
- * since. Nothing where nothing of it can go back.
+ * 全部撤销: all the task did to the project as one step, the pictures its runs took the place of too, and each setting it
+ * changed, asking once about what was changed since. What the person chose to keep of one card before stays, and is not
+ * asked about again. Nothing where nothing of it can go back.
  */
 export function UndoAll({ store, task, lines, own }: Omit<LinesProps, 'names' | 'task'> & { task: string }) {
   const state = useStore(store, (s) => s)
+  const names = useNames(store)
   /** What was changed since: of the cards, and which of the settings. */
   const [asked, setAsked] = useState<{ cards: act.Since | undefined; settings: ActivityChange[] }>()
-  const undos = holds(state, 'edit') ? lines.flatMap((line) => undoOf(line, state) ?? []) : []
-  const some = undos.includes(true)
+  const kept = state.keptCards.get(task) ?? []
+  const left = holds(state, 'edit') ? lines.filter(({ id }) => !kept.includes(id)) : []
+  const undos = left.flatMap((line) => undoOf(line, state) ?? [])
+  const some = undos.includes(true) || left.some((line) => pictureBefore(line, state.doc)?.back === false)
   const settings = lines.flatMap(({ setting, changes, entries: of }) =>
     setting && changes[0] && of.every((entry) => own.has(entry)) && undoableSetting(state, changes[0]) ? [changes[0]] : [],
   )
-  const [stopped] = undos.flatMap((undo) => (undo === true ? [] : [undo.why]))
+  const [stopped] = undos.flatMap((undo) => (typeof undo === 'object' ? [undo.why] : []))
+  const what = { task, ...(kept.length ? { cards: left.flatMap(({ id, setting }) => (setting ? [] : [id])) } : {}), all: true }
   if (!some && !settings.length && !stopped) return null
   if (asked)
     return (
       <Since
-        what={`${(asked.cards?.edits.length ?? 0) + asked.settings.length} 处之后又改过`}
+        what={sinceText([...(asked.cards?.edits ?? []), ...asked.settings], lines, names)}
         deletes={deletes(asked.cards)}
         answer={(choice) => {
           setAsked(undefined)
           if (choice === 'replace') for (const change of asked.settings) undoSetting(store, change)
           if (!asked.cards) return
-          const again = act.undoTask(store, { task, edited: { choice, rev: asked.cards.rev } })
+          const again = act.undoTask(store, { ...what, edited: { choice, rev: asked.cards.rev } })
           void again.then((cards) => cards && setAsked({ cards, settings: [] }))
         }}
       />
     )
   const undo = async () => {
-    const cards = some ? await act.undoTask(store, { task }) : undefined
+    const cards = some ? await act.undoTask(store, what) : undefined
     const since = settings.filter((change) => changedSince(store.state, change))
     for (const change of settings) if (!since.includes(change)) undoSetting(store, change)
     if (cards || since.length) setAsked({ cards, settings: since })

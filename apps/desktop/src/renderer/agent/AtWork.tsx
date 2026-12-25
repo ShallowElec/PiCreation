@@ -1,25 +1,30 @@
 /**
  * The agents at work, wherever the person is: at the right end of the bar, and in the window's corner over a place,
  * which has none. One says its name, what it does, what it spent and 停止; of several, one that waits for an
- * answer before all, else one that is busy for as long as it is (`useNamed`). It opens on a list of them all. Nothing shows while none is at work.
+ * answer before all, else one that is busy for as long as it is (`useNamed`). It opens on a list of them all. For a while
+ * after its task is over (results.ts) an agent says there how that ended instead, and opens what it came to (Receipt.tsx).
+ * Nothing shows without either.
  */
 import type { Place } from '@picreation/core'
 import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/shared/live'
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { spaced } from '@picreation/kernel/shared/reason'
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import * as act from '../actions'
 import { visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
+import { PanelButton } from '../chrome/PanelButton'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { CANVAS, jump, placeAt, PLACE_NAMES, type Away, type Where } from '../places/places'
 import { useNow } from '../chrome/settings/Machines'
 import { holds, useStore, type Store } from '../store'
-import { Chip, CountBadge, Stat } from '../ui/labels'
+import { Chip, CountBadge, Stat, Status } from '../ui/labels'
 import { agentHue, agentName } from './marks'
-import { Receipts } from './Receipt'
+import { Results, Who as Named } from './Receipt'
 import { costsText } from './receiptText'
+import { endedOf, hasSheet, openResult, resultsOf, type TaskResult } from './results'
 import './atWork.css'
 
 /** What came of a stop: 「取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
@@ -47,6 +52,10 @@ export function doingText({ step, stopped, silent, runs }: AgentAtWork): string 
   if (silent !== undefined) return '一段时间没有动静'
   return step ? stepText(step, runs) : '正在思考'
 }
+
+/** The same for the bar, which says how many pictures are being made rather than of what. */
+const shortDoing = (agent: AgentAtWork): string =>
+  agent.step?.id.startsWith('run:') && !agent.stopped ? `${agent.step.title} ${agent.runs}` : doingText(agent)
 
 function stepText(step: AgentStep, runs: number): string {
   const name = step.target?.name
@@ -96,14 +105,9 @@ function useNamed(agents: readonly AgentAtWork[]): string | undefined {
   return named.id
 }
 
-/**
- * Draws the agents at work once for all pages, in the bar of the one that shows, else in the corner, and beside them the
- * marks of their tasks that are over.
- */
+/** Draws the agents at work once for all pages, in the bar of the one that shows, else in the corner. */
 export function AgentsFrame({ store, children }: { store: Store; children: ReactNode }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
-  const [corner, setCorner] = useState<HTMLElement | null>(null)
-  const documentId = useStore(store, (s) => s.documentId)
   const away = useStore(store, (s) => s.place.place !== 'canvas')
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const agents = useStore(store, (s) => s.agents)
@@ -115,11 +119,11 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
       {slot && !away ? (
         createPortal(<AtWork store={store} named={named} />, slot)
       ) : (
-        <div className="at-work-corner" ref={setCorner}>
+        <div className="at-work-corner">
           <AtWork store={store} named={named} />
         </div>
       )}
-      <Receipts key={documentId} store={store} at={slot && !away ? slot : corner} />
+      <Results store={store} />
     </SlotContext>
   )
 }
@@ -131,6 +135,8 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   const agents = useStore(store, (s) => s.agents)
   const following = useStore(store, (s) => s.following)
   const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
+  const results = useStore(store, (s) => s.results)
+  const ended = useMemo(() => endedOf(results, agents), [results, agents])
   // Under the pointer and the keyboard's focus it stays the same agent, though it left meanwhile, so that no other's
   // 停止 comes to where one was about to be pressed.
   const [held, setHeld] = useState<AgentAtWork>()
@@ -142,7 +148,7 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   const there = agents.find((a) => a.id === (held?.id ?? following))
   const first = there ?? held ?? agents.find((a) => a.id === named) ?? agents[0]
   const gone = !!held && !there
-  const doing = first && (gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : doingText(first))
+  const doing = first && (gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : shortDoing(first))
   // A turn of the built-in agent that was stopped has nothing to press either (`Stop`).
   const stops = !!first && !gone && first.silent === undefined && !(first.stopped && first.actor.startsWith('agent:'))
   const letGoSoon = () => {
@@ -155,6 +161,10 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
     holding.current.focus = false
     letGoSoon()
   }, [stops])
+  const list = (close: () => void) => <AgentList store={store} agents={agents} ended={ended} stoppedAt={stoppedAt} close={close} />
+  // How a task ended is news, which one that only sat there since is not.
+  if (ended[0] && !held && (!first || first.silent !== undefined || (first.stopped && !first.stopped.wants)))
+    return <EndedPill store={store} result={ended[0]} others={agents.length + ended.length - 1} list={list} />
   if (!first) return null
   const hold = (by: 'pointer' | 'focus') => {
     clearTimeout(letGo.current)
@@ -185,7 +195,7 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
         description={gone ? doing : doingText(first)}
         menuClass="flyout at-work-list"
         align="window"
-        menu={(close) => <AgentList store={store} agents={agents} stoppedAt={stoppedAt} close={close} />}
+        menu={list}
       >
         <Who agent={first} />
         {elsewhere !== undefined && <span className="at-work-doing">「{elsewhere}」</span>}
@@ -197,7 +207,7 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
           <span className={gone || first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
         )}
         {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
-        {agents.length > 1 && <CountBadge count={agents.length} />}
+        {agents.length + ended.length > 1 && <CountBadge count={agents.length + ended.length} />}
         <icon.ChevronDown />
       </MenuButton>
       {stops && <Stop store={store} agent={first} stoppedAt={stoppedAt} />}
@@ -205,12 +215,52 @@ function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   )
 }
 
-const Who = ({ agent }: { agent: AgentAtWork }) => (
-  <span className="agent-who" style={{ '--agent': agentHue(agent) } as CSSProperties}>
-    <i />
-    <span>{agentName(agent)}</span>
-  </span>
-)
+const Who = ({ agent }: { agent: AgentAtWork }) => <Named name={agentName(agent)} hue={agentHue(agent)} />
+
+/** The agent whose task ended last: how that went, and at a press what it came to. `others` are in the list beside it. */
+function EndedPill({
+  store,
+  result: { end, word, tone },
+  others,
+  list,
+}: {
+  store: Store
+  result: TaskResult
+  others: number
+  list(close: () => void): ReactNode
+}) {
+  const open = useStore(store, (s) => s.result === end.id && hasSheet(s))
+  const name = end.name ?? 'Agent'
+  return (
+    <span className="at-work">
+      <PanelButton
+        side="right"
+        open={open}
+        set={(on) => (on ? openResult(store, end.id) : store.set({ result: null }))}
+        className="home-nav-btn at-work-button"
+        aria-label={`任务结果：${spaced(name)}${word}`}
+      >
+        <Named name={name} hue={agentHue(end)} />
+        <HowEnded word={word} tone={tone} />
+      </PanelButton>
+      {others > 0 && (
+        <MenuButton
+          look="home-nav-btn at-work-button"
+          label={`其他 ${others} 个 Agent`}
+          menuClass="flyout at-work-list"
+          align="window"
+          menu={list}
+        >
+          <CountBadge count={others} />
+          <icon.ChevronDown />
+        </MenuButton>
+      )}
+    </span>
+  )
+}
+
+const HowEnded = ({ word, tone }: Pick<TaskResult, 'word' | 'tone'>) =>
+  tone === 'ok' ? <Chip icon={<icon.Check />}>{word}</Chip> : <Status tone={tone}>{word}</Status>
 
 /** How long news stays for a screen reader. */
 const SAID_MS = 1000
@@ -285,11 +335,13 @@ function useStanding(agents: readonly AgentAtWork[]): readonly AgentAtWork[] {
 function AgentList({
   store,
   agents,
+  ended,
   stoppedAt,
   close,
 }: {
   store: Store
   agents: readonly AgentAtWork[]
+  ended: readonly TaskResult[]
   stoppedAt: RefObject<number>
   close(): void
 }) {
@@ -309,6 +361,19 @@ function AgentList({
     close()
     jump(store, to)
   }
+  const last = resultsOf(useStore(store, (s) => s.results))
+  const toResult = ({ end }: TaskResult) => (
+    <button
+      type="button"
+      className="btn small"
+      onClick={() => {
+        close()
+        openResult(store, end.id)
+      }}
+    >
+      任务结果
+    </button>
+  )
   return (
     <>
       {several && mayEdit && (
@@ -365,6 +430,11 @@ function AgentList({
                   ) : (
                     <Chip tone="warn">等你回答</Chip>
                   ))}
+                {last
+                  .filter(({ end }) => end.actor === agent.actor)
+                  .map((result) => (
+                    <Fragment key={result.end.id}>{toResult(result)}</Fragment>
+                  ))}
                 {!over && !agent.stopped && (
                   <button
                     type="button"
@@ -415,6 +485,15 @@ function AgentList({
             </li>
           )
         })}
+        {ended
+          .filter(({ end }) => !rows.some(({ actor }) => actor === end.actor))
+          .map((result) => (
+            <li key={result.end.id} className="folded">
+              <Named name={result.end.name ?? 'Agent'} hue={agentHue(result.end)} />
+              <HowEnded word={result.word} tone={result.tone} />
+              {toResult(result)}
+            </li>
+          ))}
       </ul>
       <footer>
         <button type="button" className="btn small" onClick={() => go({ place: 'activity' })}>

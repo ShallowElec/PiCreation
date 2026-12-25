@@ -31,7 +31,7 @@ import { changed, dropFiles, letGo, lostSoFar, register } from '../unsaved'
 import { keepCaret } from './caret'
 import { bringUpToDate, canGo, isTyping, join, lay, madeOn, olderIn, paramsOf, settle, shownIn, withRecords } from './edits'
 import type { Asked, Edit, Held, Nodes, Write } from './edits'
-import { clashName, recordName, writtenIn } from './names'
+import { clashName, recordName, takeTheirs, writtenIn } from './names'
 
 /** How long typing waits for the next key, and at most, before it is saved, in ms. */
 const [PAUSE, LONGEST_PAUSE] = [350, 2000]
@@ -688,7 +688,10 @@ class Writer {
     const given = before.map(([id, mine]) => ({ id, on: this.now(id), mine })).filter(({ on, mine }) => !equal(on, mine))
     const parted = joined.filter((one) => !this.edits.some((edit) => edit.joined?.includes(one)))
     if (whose === 'theirs' && given.length)
-      toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given, { joined: parted }) })
+      toast(`已改${takeTheirs(this.store.state.wrote, still)}`, GIVEN_UP_MS, {
+        label: '撤销',
+        run: () => void this.take(given, { joined: parted }),
+      })
   }
 
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */

@@ -2,6 +2,7 @@ import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kerne
 import type { Session } from '@picreation/kernel/shared/api'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import { beforeEach, expect, it, vi } from 'vitest'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -193,7 +194,7 @@ it.each([
   const undo = vi.spyOn(api, 'undoTask').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
   const view = await shown(page([work()]))
   await view.click('撤销')
-  expect(view.text()).toContain('之后又改过：提示词')
+  expect(view.text()).toContain('「灯塔」的提示词之后又改过')
   expect(view.focused()).toContain('保留我的')
   await view.click(button)
   const what = { task: 't', cards: ['p1'] }
@@ -206,7 +207,7 @@ it('全部撤销 takes back the cards as one step and the settings, asking once 
   const changed = { ...setting('b'), task: '换成夜景', turn: 't' }
   const view = await shown(page([work()]), page([changed]), 9)
   await view.click('全部撤销')
-  expect(view.text()).toContain('2 处之后又改过')
+  expect(view.text()).toContain('「灯塔」数量之后又改过')
   await view.click('改回原来的')
   expect(undo.mock.lastCall).toEqual([{ task: 't', edited: { choice: 'replace', rev: 8 } }])
   expect(save).toHaveBeenCalledExactlyOnceWith({ count: 1 })
@@ -234,4 +235,68 @@ it('says a task the person stopped was stopped, and what the agent said of it as
   expect(view.text()).toContain('已停止')
   expect(view.text()).toContain('Codex 说：做了一半')
   expect(view.text()).not.toContain('未同意')
+})
+
+it('全部撤销 leaves out the card whose later changes the person kept, and asks no more about it', async () => {
+  const undo = vi.spyOn(api, 'undoTask').mockResolvedValueOnce(since).mockResolvedValue(gone)
+  const ferry = { ...work(), id: 'b', targets: [{ id: 'p2', name: '渡轮' }], changes: [{ node: 'p2', field: 'position' }] }
+  const view = await shown(page([ferry, work({ at: 1000 })]))
+  await view.settle(() => {
+    const { doc } = view.store.state
+    view.store.set({ doc: { ...doc, nodes: { ...doc.nodes, p2: { ...doc.nodes['p1']!, id: 'p2' } } } })
+  })
+  await view.click('撤销')
+  await view.click('保留我的')
+  expect(view.text()).toContain('保留了之后的修改')
+  await view.click('全部撤销')
+  expect(undo.mock.lastCall).toEqual([{ task: 't', cards: ['p2'] }])
+})
+
+it.each([
+  ['an allowance let through', { within: 'allowance' as const }, '额度内，未询问'],
+  ['the plan let through', { within: 'plan' as const }, '计划内，未询问'],
+])('says in 详情 of a call that %s that nobody was asked, and has what it was given behind 原始数据', async (_, more, words) => {
+  const view = await shown(page([work({ tool: 'generate', args: { ids: ['p4'] }, ...more })]))
+  await view.click('详情')
+  expect(view.text()).toContain(`对象「灯塔」谁同意的${words}`)
+  expect(view.text()).not.toContain('p4')
+  await view.click('原始数据')
+  expect(view.text()).toContain('p4')
+})
+
+it.each([
+  ['a card failed', entry('r', { kind: 'run', turn: 't', of: ['a'], outcome: 'failed', targets: [{ id: 'p1', name: '灯塔' }] }), '失败 1'],
+  ['its only call failed', entry('r', { turn: 't', outcome: 'failed' }), '失败 1'],
+])('marks a task that ended well though %s', async (_, failed, words) => {
+  const end = entry('z', { kind: 'end', task: '换成夜景', turn: 't', title: '任务结束' })
+  const view = await shown(page([end, { ...failed, at: 1000 }]))
+  expect(view.said().find((name) => name.startsWith('换成夜景'))).toContain(words)
+})
+
+it('has 删除 in place of 撤销 for a card the task made that has a picture by now', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const made = work({ changes: [{ node: 'p1', field: 'card', after: { value: true } }] })
+  const picture = { node: 'p1', field: 'picture', after: { asset: `${'a'.repeat(64)}.png` } }
+  const run = entry('r', { kind: 'run', turn: 't', of: ['a'], targets: [{ id: 'p1', name: '灯塔' }], changes: [picture] })
+  const view = await shown(page([run, made]))
+  expect(view.said().filter((name) => name.endsWith('撤销'))).toEqual([])
+  await view.click('删除')
+  expect(execute.mock.lastCall?.[0]).toMatchObject({ args: { ids: ['p1'] } })
+})
+
+it('has the first way on from a failed run on its line, and what is wrong in words', async () => {
+  const fix = vi.spyOn(act, 'applyFix').mockResolvedValue(undefined as never)
+  const run = entry('r', { kind: 'run', turn: 't', outcome: 'failed', reason: '显存不足', targets: [{ id: 'p1', name: '灯塔' }] })
+  const view = await shown(page([run]))
+  const fixes = ['降低尺寸', '换模型'].map((label) => ({ label, runs: 'all' }))
+  await view.settle(() =>
+    view.store.set({
+      principal: { ...view.store.state.principal, scopes: ['view', 'edit', 'run'] },
+      runs: new Map([['p1', { node: 'p1', state: 'failed', fixes } as never]]),
+    }),
+  )
+  expect(view.text()).toContain('显存不足')
+  expect(view.said().filter((name) => ['降低尺寸', '换模型'].includes(name))).toEqual(['降低尺寸'])
+  await view.click('降低尺寸')
+  expect(fix.mock.lastCall?.slice(1, 3)).toEqual(['p1', 0])
 })

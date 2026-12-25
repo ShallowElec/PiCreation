@@ -28,7 +28,7 @@ interface Mark {
  * apart from each other on the dark ground, the first the most, and stronger than the states' colours (`tokens.css`).
  */
 const HUES = ['0.86 0.13 195', '0.72 0.17 350', '0.86 0.17 125', '0.72 0.17 308', '0.74 0.15 52', '0.68 0.16 258']
-export const agentHue = ({ colour }: Pick<AgentAtWork, 'colour'>): string | undefined => HUES[colour]
+export const agentHue = ({ colour }: { colour?: number }): string | undefined => (colour === undefined ? undefined : HUES[colour])
 
 /** What the person at the page calls it; on a server, another's by whose it is. */
 export const agentName = ({ name = 'Agent', person }: Pick<AgentAtWork, 'name' | 'person'>): string =>

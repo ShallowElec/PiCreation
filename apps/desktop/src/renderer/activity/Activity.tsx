@@ -3,9 +3,10 @@
  * beside it, the chosen one step by step. The kernel records it (its activity.ts); nothing here changes or deletes it.
  */
 import type { ActivityChange, ActivityView } from '@picreation/kernel/shared/activity'
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import * as act from '../actions'
 import { stopCounts } from '../agent/AtWork'
+import { agentHue } from '../agent/marks'
 import { costsText } from '../agent/receiptText'
 import { Choice } from '../canvas/controls'
 import { timeLeft } from '../chrome/settings/primitives'
@@ -13,9 +14,23 @@ import * as icon from '../icons'
 import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type Store } from '../store'
 import { Chip, Empty, Stat, Status, StatusDot } from '../ui/labels'
-import { linesOf } from './outcome'
+import { Changed } from './Changed'
+import { failuresOf, linesOf } from './outcome'
 import { Lines, Pictures, targetOf, UndoAll, UndoSetting, useNames } from './Lines'
-import { costOf, endOf, isAgent, startedRuns, stepOf, stepsOf, tasksOf, undoIdOf, wasUndone, type Step, type Task } from './tasks'
+import {
+  costOf,
+  endOf,
+  isAgent,
+  modelCostOf,
+  startedRuns,
+  stepOf,
+  stepsOf,
+  tasksOf,
+  undoIdOf,
+  wasUndone,
+  type Step,
+  type Task,
+} from './tasks'
 import { useActivity, useWhole } from './useActivity'
 import { changeText, clock, dayOf, entryTitle, outcomeOf, saidText, titleOf, type Names } from './words'
 
@@ -44,6 +59,10 @@ export function Activity({ store }: { store: Store }) {
   const [chosen, setChosen] = useState(asked)
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const tasks = useMemo(() => tasksOf(entries ?? []), [entries])
+  const failures = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t.entries[0] && isAgent(t.entries[0]) ? failuresOf(t, linesOf(t, project)) : 0])),
+    [tasks, project],
+  )
   const isShown = ({ entries: [first] }: Task) =>
     !!first && (filter === 'all' || (filter === 'agent' ? isAgent(first) : isMine(first, account)))
   const shown = tasks.filter(isShown)
@@ -92,6 +111,7 @@ export function Activity({ store }: { store: Store }) {
                   title={titleOf(t, names)}
                   who={whoOf(t.entries[0]!, account)}
                   cost={costsText(costOf(t.entries, turns), false)}
+                  failures={failures.get(t.id) ?? 0}
                   current={t === task}
                   onClick={() => setChosen(t.id)}
                   ref={(row) => {
@@ -118,6 +138,7 @@ export function Activity({ store }: { store: Store }) {
           names={names}
           who={whoOf(task.entries[0]!, account)}
           cost={costsText(costOf(task.entries, turns), false)}
+          model={costsText(modelCostOf(task.entries, turns), false)}
           account={account}
           own={own}
           project={project}
@@ -141,19 +162,33 @@ function NothingYet({ store }: { store: Store }) {
   )
 }
 
-/** Who did it as a mark of their own: agents in the accent, people in the page's light. */
-const Who = ({ agent, name }: { agent: boolean; name: string }) => (
+/** Who did it as a mark of their own: agents in the colour the bar has them in, people in the page's light. */
+const Who = ({ of, name }: { of: ActivityView; name: string }) => (
   <span className="activity-who">
-    <span className={`activity-mark${agent ? ' agent' : ''}`} aria-hidden="true" />
+    <span
+      className={`activity-mark${isAgent(of) ? ' agent' : ''}`}
+      style={{ '--agent': agentHue(of) } as CSSProperties}
+      aria-hidden="true"
+    />
     {name}
   </span>
 )
+
+/** Who agreed to `entry`, or what let it through unasked. */
+const agreedBy = ({ agreed, within, account, name }: ActivityView, mine: string): string | undefined =>
+  agreed
+    ? account === undefined || account === mine
+      ? '你'
+      : (name ?? '其他成员')
+    : within && { allowance: '额度内，未询问', plan: '计划内，未询问' }[within]
 
 function TaskRow(o: {
   task: Task
   title: string
   who: string
   cost: string
+  /** How much of an agent's task failed. */
+  failures: number
   current: boolean
   onClick(): void
   ref: Ref<HTMLButtonElement>
@@ -166,7 +201,7 @@ function TaskRow(o: {
     <button ref={o.ref} type="button" className="activity-task" aria-current={o.current} tabIndex={o.current ? 0 : -1} onClick={o.onClick}>
       <span className="activity-task-name">
         <strong>{o.title}</strong>
-        <Who agent={isAgent(last)} name={o.who} />
+        <Who of={last} name={o.who} />
       </span>
       {running ? (
         <Status tone="info">进行中</Status>
@@ -174,6 +209,8 @@ function TaskRow(o: {
         <Chip>已撤销</Chip>
       ) : bad ? (
         <Status tone={bad.tone}>{bad.word}</Status>
+      ) : o.failures ? (
+        <Status tone="warn">失败 {o.failures}</Status>
       ) : entries.every((e) => e.kind === 'setting') ? (
         <Chip>设置</Chip>
       ) : null}
@@ -189,6 +226,8 @@ function TaskPanel(o: {
   names: Names
   who: string
   cost: string
+  /** What of that its model calls cost. */
+  model: string
   account: string
   own: ReadonlySet<ActivityView>
   /** The project's entries, which say what was undone since. */
@@ -201,14 +240,14 @@ function TaskPanel(o: {
   const agent = isAgent(first)
   const waited = entries.reduce((sum, e) => sum + (e.waited ?? 0), 0)
   const took = Math.max(...entries.map(endOf)) - first.at - waited
-  const agreed = entries.find((e) => e.agreed)
+  const agreed = entries.find((e) => e.agreed) ?? entries.find((e) => e.within)
   // A person's own step is as its row says it, and goes back whole.
   const lines = agent ? linesOf(o.task, o.project) : []
   const task = undoIdOf(o.task)
   return (
     <section className="activity-panel" aria-label="任务详情">
       <header>
-        <Who agent={agent} name={o.who} />
+        <Who of={first} name={o.who} />
         <h2>{titleOf(o.task, o.names)}</h2>
         {task !== undefined && <UndoAll store={o.store} task={task} lines={lines} own={o.own} />}
         {task === undefined && o.undo && (
@@ -223,9 +262,8 @@ function TaskPanel(o: {
         {agent && last.outcome !== 'running' && took >= 1000 && <Stat label="用时">{timeLeft(took / 1000)}</Stat>}
         {waited >= 1000 && <Stat label="等你">{timeLeft(waited / 1000)}</Stat>}
         {o.cost && <Stat label="花费">{o.cost}</Stat>}
-        {agreed && (
-          <Stat label="谁同意的">{agreed.account === undefined || agreed.account === o.account ? '你' : (agreed.name ?? '其他成员')}</Stat>
-        )}
+        {o.model && <Stat label="模型费用">{o.model}</Stat>}
+        {agreed && <Stat label="谁同意的">{agreedBy(agreed, o.account)}</Stat>}
       </div>
       <Lines store={o.store} task={task} lines={lines} names={o.names} own={o.own} />
       <ol className="activity-steps">
@@ -235,6 +273,7 @@ function TaskPanel(o: {
             store={o.store}
             step={step}
             names={o.names}
+            account={o.account}
             counted={ran.has(step.entry.id)}
             // Of an agent's task the lines have it.
             mine={!agent && o.own.has(step.entry)}
@@ -249,6 +288,7 @@ function StepRow(o: {
   store: Store
   step: Step
   names: Names
+  account: string
   /** Whether its cost is said by its runs. */
   counted: boolean
   /** Whether it is of the person's own record. */
@@ -270,7 +310,13 @@ function StepRow(o: {
     reason ??
     (entry.stopped ? stopCounts(entry.stopped) : undefined) ??
     (worded[0] && worded[0].field !== 'card' ? changeText(worded[0], names) : undefined)
-  const more = !looks && (worded.length > 1 || entry.args !== undefined || entry.detail !== undefined || entry.more !== undefined)
+  const more =
+    !looks &&
+    (worded.length > 1 ||
+      entry.args !== undefined ||
+      !!agreedBy(entry, o.account) ||
+      entry.detail !== undefined ||
+      entry.more !== undefined)
   const what: ReactNode = (
     <>
       <strong>{title}</strong>
@@ -302,22 +348,40 @@ function StepRow(o: {
           </button>
         )}
       </span>
-      {open && <Details entry={entry} changes={worded} names={names} />}
+      {open && <Details entry={entry} changes={worded} names={names} agreed={agreedBy(entry, o.account)} />}
     </li>
   )
 }
 
-function Details({ entry, changes, names }: { entry: ActivityView; changes: ActivityChange[]; names: Names }) {
+/** `entry` in words, what it was asked for as the agent wrote it behind one more press. */
+function Details({
+  entry,
+  changes,
+  names,
+  agreed,
+}: {
+  entry: ActivityView
+  changes: ActivityChange[]
+  names: Names
+  agreed: string | undefined
+}) {
+  const [raw, setRaw] = useState(false)
+  const { targets = [], args, detail, more, tool } = entry
   return (
     <div className="activity-details">
-      {changes.map((c, i) => (
-        <p key={i}>{changeText(c, names)}</p>
-      ))}
-      {entry.more !== undefined && <p>另有 {entry.more} 处改动没有列出</p>}
-      {entry.detail !== undefined && <code>{entry.detail}</code>}
-      {entry.args !== undefined && (
+      {targets.length > 0 && <Stat label="对象">{targets.map(({ name }) => (name ? `「${name}」` : '未命名')).join('')}</Stat>}
+      {agreed && <Stat label="谁同意的">{agreed}</Stat>}
+      <Changed changes={changes} names={names} />
+      {more !== undefined && <p>另有 {more} 处改动没有列出</p>}
+      {detail !== undefined && <code>{detail}</code>}
+      {args !== undefined && (
+        <button type="button" className="link" aria-expanded={raw} onClick={() => setRaw(!raw)}>
+          原始数据
+        </button>
+      )}
+      {raw && (
         <code>
-          {entry.tool} {JSON.stringify(entry.args, null, 2)}
+          {tool} {JSON.stringify(args, null, 2)}
         </code>
       )}
     </div>

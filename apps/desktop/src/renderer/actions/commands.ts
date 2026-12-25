@@ -1,5 +1,5 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import { equal, type Actor, type Outcome, type Undone } from '@picreation/core'
+import { equal, type Outcome, type Undone } from '@picreation/core'
 import {
   connectBlocker,
   isVideo,
@@ -21,7 +21,6 @@ import { withPreferences, type PreferencesPatch } from '@picreation/kernel/share
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, EditedSince, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
@@ -34,7 +33,7 @@ import { cardsSaved, changeCards, leftOfCards } from '../film/project'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import { holds, noteSaving, noteSending, type State, type Store } from '../store'
+import { holds, noteSaving, noteSending, writerName, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { inTime, leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
@@ -213,22 +212,10 @@ async function sendSeen(store: Store, command: string, args: unknown): Promise<v
     }
     await store.reached(outcome.rev)
     if (outcome.by !== undefined) {
-      toast(`${writerName(store.state.clients, outcome.by)} 刚改过这里，已更新`)
+      toast(`${writerName(store.state, outcome.by) ?? '别人'} 刚改过这里，已更新`)
       return
     }
   }
-}
-
-/** Who wrote as `actor`, by the name the people at pages know them by; an agent is Agent, anyone not at a page 别人. */
-function writerName(clients: readonly Presence[], actor: Actor): string {
-  if (actor.startsWith('agent:')) return 'Agent'
-  const person =
-    actor === 'user'
-      ? clients.find((c) => c.kind === 'owner')
-      : actor.startsWith('user:')
-        ? clients.find((c) => c.principalId === actor.slice('user:'.length))
-        : undefined
-  return person?.name ?? '别人'
 }
 
 export const createdId = (outcome: Outcome | Declined | Unsaved): string | null => {
@@ -612,11 +599,12 @@ async function showChanged(store: Store, { nodes }: Undone, rev: number): Promis
 }
 
 /**
- * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen.
+ * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen. `what` is
+ * what was undone where that is not all of the step. An undo of 撤销 of an agent's task says that it brought that back.
  * Saying no to the kernel's question first is the person's own choice, so that needs no word. Resolves with whether it
  * undid a step.
  */
-async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolean> {
+async function undone(store: Store, outcome: UndoOutcome | void, what?: string): Promise<boolean> {
   if (!outcome) return false
   if (outcome.ok) {
     const result = outcome.result as Undone
@@ -624,7 +612,11 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
       ...(result.kept > 0 ? [`之后改过的 ${result.kept} 处保留`] : []),
       ...(result.held?.length ? [`${result.held.length} 张卡片有生成的图片或正在生成，已保留`] : []),
     ]
-    if (kept.length) toast([`已撤销「${result.label}」`, ...kept].join('，'))
+    if (result.restored) {
+      // What was kept is there no more to be kept: the task is as its agent left it.
+      store.set({ keptCards: new Map() })
+      toast(`已恢复「${result.label}」`)
+    } else if (kept.length) toast([`已撤销${what ?? `「${result.label}」`}`, ...kept].join('，'))
     await showChanged(store, result, outcome.rev)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
@@ -713,17 +705,23 @@ export type Since = Pick<EditedSince, 'edits' | 'rev'>
 /**
  * Takes back what an agent's `task` did, or what it did to `cards` of it, wherever it is in history. It answers with what
  * someone has changed since in the same places, of which it then took back nothing, for the caller to ask about; an
- * answer comes back with the revision it was asked at, and is asked for again where that is no longer what there is.
+ * answer comes back with the revision it was asked at, and is asked for again where that is no longer what there is. A card
+ * whose later changes the person keeps is remembered (`State.keptCards`). `all` is for 全部撤销, though it leaves some out.
  */
 export async function undoTask(
   store: Store,
-  what: { task: string; cards?: string[]; edited?: { choice: 'keep' | 'replace'; rev: number } },
+  { all, ...what }: { task: string; cards?: string[]; edited?: { choice: 'keep' | 'replace'; rev: number }; all?: boolean },
 ): Promise<Since | undefined> {
+  const { task, cards = [], edited } = what
+  const [card] = cards
+  const named = all || card === undefined ? undefined : store.state.doc.nodes[card]?.params.name
   const outcome = await onceSaved('撤销', () => api.undoTask(what))
   if (outcome && !outcome.ok && outcome.code === 'edited') return outcome
+  if (edited?.choice === 'keep' && !all)
+    store.set({ keptCards: new Map(store.state.keptCards).set(task, [...(store.state.keptCards.get(task) ?? []), ...cards]) })
   // All there was to take back is what they chose to keep.
-  const keptAll = what.edited?.choice === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
-  if (!keptAll) await undone(store, outcome)
+  const keptAll = edited?.choice === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
+  if (!keptAll) await undone(store, outcome, typeof named === 'string' && named ? `对「${named}」的修改` : undefined)
   return undefined
 }
 

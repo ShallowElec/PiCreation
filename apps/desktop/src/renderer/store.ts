@@ -2,7 +2,7 @@
  * The page's copy of the session. The kernel owns the document; this mirror only applies the changes the kernel
  * broadcasts, so the page never shows an edit the kernel did not make.
  */
-import type { Broadcast, NodeRecord, ProjectDocument } from '@picreation/core'
+import type { Actor, Broadcast, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Cost, Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type {
@@ -43,6 +43,7 @@ import type { UpdateState } from '../shared/shell'
 import type { Added } from './actions/added'
 import type { Draft, RunsWith } from './actions/image'
 import type { Arriving } from './actions/incoming'
+import type { TaskResult } from './agent/results'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
@@ -240,6 +241,13 @@ export interface State {
   agent: AgentState | null
   /** The agents at work in the project, those that wait for an answer first. */
   agents: AgentAtWork[]
+  /** Who last wrote each record someone else changed while the page was open, by the record's id, where their name is known. */
+  wrote: ReadonlyMap<string, string>
+  /** The tasks of agents that ended since the project was opened here, the newest last, and the one whose sheet is open. */
+  results: readonly TaskResult[]
+  result: string | null
+  /** The cards of each agent's task, by its turn, whose later changes the person chose to keep. */
+  keptCards: ReadonlyMap<string, readonly string[]>
   /** The agent at work the camera goes along with (`useFollow`), by its id. */
   following: string | null
   /** The question the person asked to see, by its id, which the card shows before older ones; new each time they ask. */
@@ -476,6 +484,24 @@ function keepSlices(apply: (patch: Partial<State>) => void): void {
   for (const channel of Object.keys(SLICES) as Channel[]) keep(channel)
 }
 
+/** Who wrote as `actor`, by the name the people at pages know them by; undefined for one who is not here. */
+export function writerName({ clients, agents }: Pick<State, 'clients' | 'agents'>, actor: Actor): string | undefined {
+  if (actor.startsWith('agent:')) return 'Agent'
+  if (actor.startsWith('external:')) return agents.find((agent) => agent.actor === actor)?.name
+  return clients.find((c) => (actor === 'user' ? c.kind === 'owner' : actor === `user:${c.principalId}`))?.name
+}
+
+/** The names of those who last wrote the records others changed, by id, once `broadcast` came. */
+function wroteOf(state: State, { actor, changes }: Broadcast): State['wrote'] {
+  if (actor === 'system') return state.wrote
+  const name = actor === actorOf(state.principal) ? undefined : writerName(state, actor)
+  const wrote = new Map(state.wrote)
+  for (const { id } of changes)
+    if (name === undefined) wrote.delete(id)
+    else wrote.set(id, name)
+  return wrote
+}
+
 /** The document after one broadcast: each changed record takes its new value or goes. */
 function applyBroadcast(doc: ProjectDocument, broadcast: Broadcast): ProjectDocument {
   const tables = { nodes: { ...doc.nodes }, edges: { ...doc.edges } } as { nodes: Record<string, unknown>; edges: Record<string, unknown> }
@@ -592,6 +618,10 @@ export class Store {
       drafts: [],
       making: [],
       arriving: [],
+      wrote: new Map(),
+      results: [],
+      result: null,
+      keptCards: new Map(),
       added: [],
       starting: new Map(),
       quietSample: false,
@@ -644,6 +674,7 @@ export class Store {
       doc,
       rev: broadcast.rev,
       history,
+      wrote: wroteOf(this.#state, broadcast),
     })
   }
 
@@ -730,6 +761,10 @@ export class Store {
               awaitingStart: null,
               drafts: [],
               making: [],
+              wrote: new Map(),
+              results: [],
+              result: null,
+              keptCards: new Map(),
               arriving: [],
               added: [],
               unsent: {},
