@@ -6,6 +6,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { worded } from '@picreation/kernel/shared/reason'
 import { GESTURE_MS, takeGesture, watchGestures } from './pasteGate'
+import type { ServerEntry } from './serverList'
 import { Servers, type DownloadMarks, type Tunnels } from './servers'
 
 // A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
@@ -607,6 +608,20 @@ it.each([
   })
   expect(Object.keys(sent).some((name) => name.toLowerCase() === 'x-picreation-shell')).toBe(kept)
   expect(sent.Authorization).toBe(`Bearer ${TOKEN}`)
+})
+
+it.each<[string, string, (servers: Servers, entry: ServerEntry) => Promise<void>]>([
+  ['has a token raised', '/gateway/rpc/agentTokens.raise', (servers, entry) => servers.raiseToken(entry, 't1')],
+  [
+    'sets 全部放行',
+    '/p/0123456789abcdef/rpc/setAgentMode',
+    (s, entry) => s.letLoose(entry, '0123456789abcdef', { agent: 't1', here: false }),
+  ],
+])('%s at a server as main’s own request, which a page cannot make', async (_, path, act) => {
+  const { servers, id } = await oneServer()
+  net.served = { [path]: 'null' }
+  await act(servers, servers.list.get(id)!)
+  expect(net.sent['x-picreation-shell']).toMatch(/^[0-9a-f]{32}$/)
 })
 
 it('says in words why a server cannot be reached, as it is added and in its row, with what the system said beside them', async () => {

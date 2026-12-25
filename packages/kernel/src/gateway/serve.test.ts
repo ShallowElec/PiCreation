@@ -2543,6 +2543,28 @@ describe("a person's agent tokens", () => {
     await vi.waitFor(async () => expect(await heard(own)).toContainEqual({ type: 'agentMode', agent: info.id, mode: { is: 'bypass' } }))
   })
 
+  it.each<[string, (o: { desktop: string; cookie: string }) => Record<string, string>, true | undefined]>([
+    ['the desktop app itself', ({ desktop }) => ({ authorization: `Bearer ${desktop}`, ...SHELL }), true],
+    ['a page in the desktop app', ({ desktop }) => ({ authorization: `Bearer ${desktop}` }), undefined],
+    ['a browser that sends the header', ({ cookie }) => ({ cookie, ...SHELL }), undefined],
+  ])('tells a project’s kernel that a request is of the desktop app itself, and not of a page: %s', async (_, headers, shell) => {
+    const people = await withDesktop()
+    await opened(people.url, people.own, people.cookie)
+    const { heard } = await echoed(people.url, `/p/${people.own}/rpc/session`, '', headers(people))
+    expect((JSON.parse(heard.headers['x-picreation-principal']!) as { shell?: true }).shell).toBe(shell)
+  })
+
+  it('raises no token for a page in the desktop app, whose own dialog asks first', async () => {
+    const { url, desktop } = await withDesktop()
+    const { info } = await agentOf(url, desktop)
+    const answer = await fetch(new URL('/gateway/rpc/agentTokens.raise', url), {
+      method: 'POST',
+      headers: { origin: new URL(url).origin, authorization: `Bearer ${desktop}` },
+      body: JSON.stringify([info.id]),
+    })
+    expect([answer.status, await answer.text()]).toEqual([403, expect.stringContaining('系统对话框')])
+  })
+
   it('has a new token begin with the mode its person chose for new agents, and one raised by them reach all they may', async () => {
     const { url, cookie, desktop, own, memberId } = await withDesktop()
     await opened(url, own, cookie)

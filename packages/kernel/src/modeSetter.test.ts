@@ -6,7 +6,7 @@ import type { Principal } from './shared/auth'
 const person: Principal = { id: 'owner', name: '我', kind: 'owner', scopes: ['view', 'edit', 'own'], createdAt: 0, expiresAt: null }
 const agent = (mode?: ModeSet): Principal => ({ ...person, id: 'codex', name: 'Codex', kind: 'agent', ...(mode ? { mode } : {}) })
 
-function setup(here: Record<string, ModeSet> = {}) {
+function setup(here: Record<string, ModeSet> = {}, inApp = false) {
   const kept: (ModeSet | null)[] = []
   const letLoose = vi.fn(async () => undefined)
   const hold = vi.fn(async () => undefined)
@@ -15,15 +15,22 @@ function setup(here: Record<string, ModeSet> = {}) {
     persons: { patch: async () => expect.fail('not the built-in agent') },
     preferences: () => ({ agentMode: { is: 'auto' } }),
     ownActivity: { record: async () => undefined },
+    inApp,
     open: () => ({ modes: { of: (key: string) => here[key] } }) as unknown as ReturnType<Parameters<typeof modeSetter>[0]['open']>,
     hold,
     letLoose,
   })
-  return { kept, letLoose, hold, set: (by: Principal, mode: AgentMode = 'bypass') => setMode(by, { agent: 'codex', mode, here: false }) }
+  return {
+    kept,
+    letLoose,
+    hold,
+    set: (by: Principal | undefined, mode: AgentMode = 'bypass', until?: number) =>
+      setMode(by, { agent: 'codex', mode, here: false, ...(until === undefined ? {} : { until }) }),
+  }
 }
 
 it.each<[string, Principal, Record<string, ModeSet>, boolean]>([
-  ['a person', person, {}, true],
+  ['a person through the desktop app’s dialog', { ...person, shell: true }, {}, true],
   ['an agent of no mode', agent(), {}, false],
   ['an agent in 自动', agent({ is: 'auto' }), {}, false],
   ['an agent in 全部放行', agent({ is: 'bypass' }), {}, true],
@@ -37,4 +44,32 @@ it.each<[string, Principal, Record<string, ModeSet>, boolean]>([
   )
   expect(said).toBe(may ? 'set' : '只有人能切换 Agent 的模式')
   expect([kept.length, letLoose.mock.calls.length, hold.mock.calls.length]).toEqual(may ? [1, 1, 1] : [0, 0, 0])
+})
+
+const DAY = 24 * 60 * 60_000
+const at = (kind: 'desktop' | 'browser'): Principal => ({ ...person, device: { id: 'd', name: '书房', kind } })
+it.each<[string, Principal | undefined, boolean, number | undefined, number | string]>([
+  ['a browser, for good', at('browser'), false, undefined, '只能限时'],
+  ['a browser, for a day', at('browser'), false, 1, 1],
+  ['a browser, for longer than a token made there', at('browser'), false, 90, 30],
+  ['a page in the desktop app at a server', at('desktop'), false, 1, '系统对话框'],
+  ['a page in the desktop app at its own kernel', person, true, 1, '系统对话框'],
+  ['the desktop app itself, at its own kernel', undefined, true, 90, 90],
+  ['the desktop app itself, at a server', { ...at('desktop'), shell: true }, false, 90, 90],
+])('lets 全部放行 be set from %s as long as it may, or refuses', async (_, by, inApp, days, then) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const { kept, set } = setup({}, inApp)
+  const said = await set(by, 'bypass', days && days * DAY).then(
+    () => (kept[0]?.until ?? 0) / DAY,
+    (error: Error) => error.message,
+  )
+  vi.useRealTimers()
+  // What it was refused with has more words around these.
+  expect(typeof said === 'string' && said.includes(String(then)) ? then : said).toBe(then)
+})
+
+it('has a page in the desktop app set the modes that ask', async () => {
+  const { kept, set } = setup({}, true)
+  await set(person, 'review')
+  expect(kept).toEqual([{ is: 'review' }])
 })

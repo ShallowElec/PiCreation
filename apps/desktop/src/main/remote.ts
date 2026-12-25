@@ -8,7 +8,8 @@
 import { homedir } from 'node:os'
 import { sep } from 'node:path'
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
-import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
+import { ADMIN_CALLS, remoteSettingsSchema, type LetLoose, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
+import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import type { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
@@ -96,8 +97,10 @@ export function agentTokenRequest(
 function grants(request: TokenRequest, holder: string): string[] {
   const allowance = request.limits?.allowance
   const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
-  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
-  const spending = allowance ? `每个项目花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
+  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one. A new
+  // token never begins with 全部放行, the one mode that asks before none.
+  const asked = allowance ? `每个项目花费超过 ${allowance.amount} ${allowance.currency} 后` : '每次花钱'
+  const spending = `${asked}都会先问你，除非你把它的模式改为「全部放行」。`
   return [`${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`]
 }
 
@@ -113,6 +116,37 @@ export function confirmAgentToken(parent: BrowserWindow | null, request: TokenRe
     '访问令牌只显示这一次。',
   ].join('\n\n')
   return confirmIn(parent, '创建 Agent 访问令牌？', detail, '创建')
+}
+
+/** Asks natively in `parent` whether agent token `token` is to reach all there is for one, of the person's on `server` if named. */
+export function confirmRaise(parent: BrowserWindow | null, token: { name: string; scopes: Scope[] }, server?: string): Promise<boolean> {
+  const bounds = server === undefined ? '' : `，以你自己在服务器「${server}」上的权限为限`
+  const detail = `「${token.name}」现在可以${allowed(token.scopes)}。改为「全部」后可以${allowed(ROLES.owner)}${bounds}。它的模式、额度和有效期不变。`
+  return confirmIn(parent, '把访问令牌的权限改为「全部」？', detail, '改为「全部」')
+}
+
+/** How long 全部放行 lasts for, in words. */
+function lengthOf(forMs: number | undefined): string {
+  if (forMs === undefined) return '直到你改回其他模式'
+  const hours = forMs / (60 * 60_000)
+  return `持续约 ${hours < 48 ? `${Math.max(1, Math.round(hours))} 小时` : `${Math.round(hours / 24)} 天`}`
+}
+
+/** Asks natively in `parent` whether agent `name`, of the person's on `server` if named, is to do all `request` lets it unasked. */
+export function confirmLetLoose(parent: BrowserWindow | null, name: string, { here, forMs }: LetLoose, server?: string): Promise<boolean> {
+  const where = `${server === undefined ? '' : `服务器「${server}」上`}${here ? '当前项目里' : '你的所有项目里'}`
+  const detail = [
+    `它在${where}做任何事都不再问你：花钱、删除、安装插件、更改设置、使用密钥和访问令牌，也不受预算和额度限制。`,
+    `${lengthOf(forMs)}。`,
+  ].join('\n\n')
+  return confirmIn(parent, `让「${name}」全部放行？`, detail, '全部放行')
+}
+
+/** What agent `agent` of `tokens` is called, the built-in one or that of a token. */
+export function agentName(agent: string, tokens: readonly { id: string; name: string }[]): string {
+  const name = agent === BUILTIN ? '内置 Agent' : tokens.find(({ id }) => id === agent)?.name
+  if (name === undefined) throw new Error('没有这个 Agent')
+  return name
 }
 
 /**
@@ -196,6 +230,20 @@ export function security(
       // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
       const { token, mcp } = await admin('tokens.create', request)
       return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }
+    },
+    async raiseToken(id) {
+      const token = (await admin('tokens.list')).find((t) => t.id === id && t.kind === 'agent')
+      if (!token) throw new Error('没有这个访问令牌')
+      if (!(await confirmRaise(window(), token))) return false
+      await admin('tokens.raise', { id })
+      return true
+    },
+    async letLoose(asked) {
+      const [request] = parseArgs(ADMIN_CALLS['agents.letLoose'], [asked])
+      const agents = (await admin('tokens.list')).filter(({ kind }) => kind === 'agent')
+      if (!(await confirmLetLoose(window(), agentName(request.agent, agents), request))) return false
+      await admin('agents.letLoose', request)
+      return true
     },
     installAgent: ({ client, ...grant }) =>
       queued(async () => {

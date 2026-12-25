@@ -2134,7 +2134,8 @@ describe('the MCP endpoint', () => {
 
   it('goes by the mode its person has the agent in, from its next call on, the one for the open project before its own', async () => {
     const { principal, token } = await agentToken(['view', 'edit'])
-    const mode = (mode: AgentMode | null, here: boolean) => call('setAgentMode', { agent: principal.id, mode, here })
+    const mode = (mode: AgentMode | null, here: boolean) =>
+      call('setAgentMode', { agent: principal.id, mode, here, ...(mode === 'bypass' ? { forMs: 60_000 } : {}) })
     const deletes = async () => {
       const item = await pictureFor(token, `模式 ${Math.random()}`)
       return (await tool(token, 'delete_items', { items: [item] }, '2026-07-28')).content[0]!.text.startsWith('Deleted')
@@ -2151,7 +2152,7 @@ describe('the MCP endpoint', () => {
     // What it asked about it may do now.
     expect(await asked()).toEqual([])
     expect(await deletes()).toBe(true)
-    expect(await here()).toEqual({ [principal.id]: { is: 'bypass' } })
+    expect(await here()).toMatchObject({ [principal.id]: { is: 'bypass' } })
     await mode(null, true)
     expect([await deletes(), await here()]).toEqual([false, {}])
   })

@@ -223,6 +223,18 @@ it.each([
   expect(principalFor(header, caller, dir).serverOwner).toBe(kept)
 })
 
+it('takes a gateway’s word that the desktop app itself asks', () => {
+  const caller = { id: 'c', name: 'c', kind: 'owner' as const, scopes: ['view' as const], createdAt: 0, expiresAt: null }
+  const person = {
+    device: { id: 'd', name: 'd', kind: 'desktop' },
+    account: { id: 'a', name: 'a' },
+    scopes: ['view'],
+    root: join(dir, 'a'),
+  }
+  const shell = (said: object) => principalFor(JSON.stringify({ ...person, ...said }), caller, dir).shell
+  expect([shell({ shell: true }), shell({})]).toEqual([true, undefined])
+})
+
 it("names an agent a gateway names by its token, and what it does by its person's name", () => {
   const caller = {
     id: 'c',

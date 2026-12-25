@@ -45,12 +45,12 @@ it('has 限时 go back to the mode set for good before, also where one 限时 fo
 })
 
 it('is over once its time was, though the clock is set back since', () => {
-  vi.useFakeTimers({ toFake: ['Date'], now: 9e15 })
-  const timed = { is: 'bypass' as const, until: 9e15 + 60, then: 'review' as const }
+  vi.useFakeTimers({ toFake: ['Date'], now: 8e15 })
+  const timed = { is: 'bypass' as const, until: 8e15 + 60, then: 'review' as const }
   expect(modeNow(timed)).toBe('bypass')
-  vi.setSystemTime(9e15 + 60)
+  vi.setSystemTime(8e15 + 60)
   expect(modeNow(timed)).toBe('review')
-  vi.setSystemTime(9e15)
+  vi.setSystemTime(8e15)
   expect(modeNow(timed)).toBe('review')
   vi.useRealTimers()
 })

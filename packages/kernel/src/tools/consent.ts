@@ -118,7 +118,6 @@ export class SpendConsent {
   of(request: Request): Consent {
     const { session, caller, record } = this.#p
     const before = this.#said(request)
-    const began = this.#p.mode()
     const { mode, acts } = this.#p
     const { turn } = taskOf(caller)
     const sent = turn === undefined ? [] : (session.questions?.given(askerOf(caller), turn).platforms ?? [])
@@ -135,7 +134,7 @@ export class SpendConsent {
       get asks() {
         const now = mode()
         if (now === 'bypass') return false
-        return before === 'ask' || now !== began || acts(now).some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0)
+        return before === 'ask' || acts(now).some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0)
       },
       // Whoever let it spend by itself let it send, too.
       sends: (platform) => this.#own(mode()) !== undefined || sent.includes(platform),

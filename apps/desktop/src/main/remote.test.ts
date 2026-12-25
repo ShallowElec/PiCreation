@@ -50,6 +50,7 @@ function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/n
   const admin = vi.fn((name: string, ...args: unknown[]) => {
     if (name === 'remote.get') return Promise.resolve(state)
     if (name === 'lanShare.get') return Promise.resolve(lan)
+    if (name === 'tokens.list') return Promise.resolve([{ id: 't1', name: 'Codex', kind: 'agent', scopes: ['view', 'edit'] }])
     made.push([name, ...args])
     heard?.(name)
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
@@ -73,6 +74,8 @@ const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>
   ['making a pairing code', ON, (s) => s.pair({ role: 'viewer', ttlDays: 7 }), '生成配对码'],
   ['opening share links to the local network', OFF, (s) => s.setLanShare(true), '开启'],
   ['making an agent token', OFF, (s) => s.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null }), '创建'],
+  ['having an agent token reach all there is', OFF, (s) => s.raiseToken('t1'), '改为「全部」'],
+  ['having an agent do all it can unasked', OFF, (s) => s.letLoose({ agent: 't1', here: false }), '全部放行'],
   ['installing into a coding agent', OFF, (s) => s.installAgent({ client: 'codex', scopes: ['view'] }), '安装'],
 ]
 
@@ -162,13 +165,44 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
 })
 
 it.each([
-  ['its allowance, which counts in each project', { allowance: { amount: 5, currency: 'USD' } }, '每个项目花费上限为 5 USD'],
-  ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你'],
+  [
+    'its allowance, which counts in each project',
+    { allowance: { amount: 5, currency: 'USD' } },
+    '每个项目花费超过 5 USD 后都会先问你，除非你把它的模式改为「全部放行」',
+  ],
+  ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你，除非你把它的模式改为「全部放行」'],
 ])('asking for an agent token that may run says %s', async (_, limits, words) => {
   ask.mockResolvedValue(CANCEL)
   const { access } = calls(OFF)
   await access.createToken({ name: 'Claude', kind: 'agent', scopes: ['view', 'run'], ttlDays: 1, ...(limits && { limits }) })
   expect(shown()).toContain(words)
+})
+
+it('names the token to reach all there is by the kernel’s list, not the page’s word, and raises it once allowed', async () => {
+  ask.mockResolvedValue(ALLOW)
+  const { access, made } = calls(OFF)
+  await expect(access.raiseToken('another')).rejects.toThrow('没有这个访问令牌')
+  expect(await access.raiseToken('t1')).toBe(true)
+  expect([ask.mock.calls.length, made]).toEqual([1, [['tokens.raise', { id: 't1' }]]])
+  expect(shown()).toContain('「Codex」现在可以查看画布、修改画布')
+})
+
+it.each([
+  [{ agent: 't1', here: true, forMs: 3_600_000 }, ['「Codex」', '当前项目里', '持续约 1 小时']],
+  [{ agent: 'builtin', here: false }, ['「内置 Agent」', '你的所有项目里', '直到你改回其他模式']],
+])('says of whom, where and how long 全部放行 is, and sets it once allowed: %j', async (request, words) => {
+  ask.mockResolvedValue(ALLOW)
+  const { access, made } = calls(OFF)
+  expect(await access.letLoose(request)).toBe(true)
+  const said = `${(ask.mock.calls[0]?.[0] as { message: string }).message}${shown()}`
+  expect(words.filter((word) => !said.includes(word))).toEqual([])
+  expect(made).toEqual([['agents.letLoose', request]])
+})
+
+it('asks nothing about 全部放行 for an agent the kernel does not list', async () => {
+  const { access, made } = calls(OFF)
+  await expect(access.letLoose({ agent: 'another', here: false })).rejects.toThrow('没有这个 Agent')
+  expect([ask.mock.calls, made]).toEqual([[], []])
 })
 
 it('asking to install into an agent names the files it writes and all the agent may do', async () => {

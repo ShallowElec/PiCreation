@@ -275,8 +275,11 @@ export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, 
       return o.tokens.of(whose)
     },
     'agentTokens.raise': async (id, caller) => {
-      if (!caller.shell && !caller.page) throw new KernelError('forbidden', ELSEWHERE)
       const { account, device } = caller
+      if (!caller.shell && !caller.page) throw new KernelError('forbidden', ELSEWHERE)
+      // Its own dialog confirms it there, which code of a plugin in the page would go past.
+      if (!caller.shell && device.kind === 'desktop')
+        throw new KernelError('forbidden', '把权限改为「全部」要在桌面应用的系统对话框里确认。没有出现对话框时，请更新桌面应用')
       const name = await o.tokens.raise(account.id, id, !caller.shell)
       o.log(`let the agent token ${id} of ${account.id} reach all it may`)
       o.made(account.id, device, name, true)

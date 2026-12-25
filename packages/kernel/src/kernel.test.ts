@@ -195,6 +195,27 @@ it('has 停止 in one project end what the agent asked in another, though it goe
   }
 })
 
+it('at the desktop app’s own kernel, has an agent go by 全部放行 for the app alone, by neither way a page sets a mode', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({
+    ...{ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' },
+    desktopApp: true,
+  })
+  const owner: Principal = { id: 'owner', name: '我', kind: 'owner', scopes: ['view', 'edit', 'own'], createdAt: 0, expiresAt: null }
+  const page = (call: 'setAgentMode' | 'savePreferences', request: object) => kernel.dispatch(call, [request], { principal: owner })
+  const mode = async () => (await kernel.session()).preferences.agentMode?.is
+  try {
+    await expect(page('setAgentMode', { agent: 'builtin', mode: 'bypass', here: false, forMs: 9 })).rejects.toThrow('系统对话框')
+    await expect(page('savePreferences', { agentMode: { is: 'bypass', until: 9 } })).rejects.toThrow('系统对话框')
+    expect(await mode()).not.toBe('bypass')
+    await kernel.admin('agents.letLoose', [{ agent: 'builtin', here: false }])
+    expect(await mode()).toBe('bypass')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('has an agent connected from then on begin with the mode chosen for new ones, and none before it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })

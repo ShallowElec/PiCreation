@@ -23,7 +23,7 @@ import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { cleanName } from '@picreation/kernel/shared/delivery'
-import type { TokenRequest } from '@picreation/kernel/shared/admin'
+import type { LetLoose, TokenRequest } from '@picreation/kernel/shared/admin'
 import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { because, messageOf, worded } from '@picreation/kernel/shared/reason'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
@@ -448,12 +448,32 @@ export class Servers {
 
   /** Makes agent token `request` of this desktop's account at server `entry`, as only main may (`SHELL_HEADER`). */
   agentToken(entry: ServerEntry, request: TokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp }> {
+    return this.#ask(entry, 'agentTokens.create', request)
+  }
+
+  /** The agent tokens of this desktop's account at server `entry`. */
+  agentTokens(entry: ServerEntry): Promise<AgentTokenInfo[]> {
+    return this.#ask(entry, 'agentTokens.list', null)
+  }
+
+  /** Has this desktop's account's agent token `id` at server `entry` reach all they may, as main makes one. */
+  async raiseToken(entry: ServerEntry, id: string): Promise<void> {
+    await this.#ask(entry, 'agentTokens.raise', id)
+  }
+
+  /** Has an agent of this desktop's account go by 全部放行 as `request` says, set at the kernel of its project `project`. */
+  async letLoose(entry: ServerEntry, project: string, request: LetLoose): Promise<void> {
+    await this.#ask(entry, 'setAgentMode', { ...request, mode: 'bypass' }, `/p/${project}/rpc`)
+  }
+
+  /** What server `entry` answers call `name` of main's own, the gateway's or at `path` a project's, marked as only main may (`SHELL_HEADER`). */
+  #ask<T>(entry: ServerEntry, name: string, arg: unknown, path = '/gateway/rpc'): Promise<T> {
     return this.#reach(entry, async (at) =>
-      answer(
-        await this.#fetch(at, '/gateway/rpc/agentTokens.create', {
+      answer<T>(
+        await this.#fetch(at, `${path}/${name}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', [SHELL_HEADER]: this.#mark },
-          body: JSON.stringify([request]),
+          body: JSON.stringify([arg]),
         }),
       ),
     )

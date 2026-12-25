@@ -36,7 +36,8 @@
  * could not be saved (`unsaved`), and `{ type: 'shares', ids }` with the project's share links once it is open and
  * whenever they change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with `--keychain`, the kernel keeps its secrets with the
  * shell's OS keychain, asking it `{ type: 'keychain', id, op, data }` to encrypt or decrypt and hearing
- * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
+ * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back. `--desktop-app` says the desktop app started
+ * it, whose pages may then not have an agent go by 全部放行 (`modeSetter.ts`).
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
@@ -125,7 +126,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain] [--take-over <pid>]
+  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain] [--desktop-app] [--take-over <pid>]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel --worker --data <dir> [--no-halt] [--disk-floor <bytes>] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
@@ -235,6 +236,7 @@ const { values } = parseArgs({
     'no-halt': { type: 'boolean', default: false },
     'disk-floor': { type: 'string' },
     keychain: { type: 'boolean', default: false },
+    'desktop-app': { type: 'boolean', default: false },
     'take-over': { type: 'string' },
   },
 })
@@ -407,6 +409,7 @@ try {
         }),
     ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
     ...(gateway ? { gateway } : {}),
+    desktopApp: values['desktop-app'],
     // Only a shell that started it can be its keychain.
     ...(values.keychain && process.send ? { keychain: shellKeychain() } : {}),
     // The built kernel is the folder of this file; run from source, it is no folder a worker could run.

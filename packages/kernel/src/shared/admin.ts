@@ -9,6 +9,7 @@ import type { RunState } from './api'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
 import type { FilmJob } from './filmExport'
+import { modeRequestSchema } from './agentMode'
 import { absolutePath, call, type CallTable } from './rpc'
 import type { DownloadGroup } from './models'
 import { costSchema } from './steps'
@@ -23,6 +24,14 @@ export const tokenRequestSchema = z
     limits: z.strictObject({ allowance: costSchema.optional() }).optional(),
   })
   .refine((o) => !o.limits || o.kind === 'agent', { message: '只有 Agent 令牌有额度', path: ['limits'] })
+
+/** What `setAgentMode` takes, for 全部放行. */
+export const letLooseSchema = z.strictObject({
+  agent: modeRequestSchema.shape.agent,
+  here: modeRequestSchema.shape.here,
+  forMs: modeRequestSchema.shape.forMs,
+})
+export type LetLoose = z.output<typeof letLooseSchema>
 
 export type TokenRequest = z.output<typeof tokenRequestSchema>
 
@@ -117,6 +126,11 @@ export const ADMIN_CALLS = {
     at: 'settings',
     risks: ['rights', 'expose'],
     undo: { by: 'tokens.revoke' },
+  }),
+  /** Has an agent of the owner's go by 全部放行, which no page of the desktop app's may set (`modeSetter.ts`). */
+  'agents.letLoose': call('admin', letLooseSchema).returns({
+    plumbing: 'The shell sets it once its dialog was confirmed',
+    of: 'setAgentMode',
   }),
   'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns({
     title: '撤销访问令牌',

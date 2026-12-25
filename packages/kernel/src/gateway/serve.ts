@@ -877,7 +877,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
      * their own folder the folders of every project shared with them, whose pictures their library shows; none when
      * the project is no longer theirs nor shared with them.
      */
-    const personIn = (project: ProjectEntry, { device, account }: Caller): Person | undefined => {
+    /**
+     * Whether the desktop app's main process sent `req`: by its bearer token, which pages in a browser never send, and the
+     * header the desktop app keeps its pages from sending.
+     */
+    const byShell = (req: IncomingMessage, { device }: Caller): Pick<Caller, 'shell'> =>
+      bearerOf(req) !== undefined && device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined ? { shell: true } : {}
+
+    const personIn = (project: ProjectEntry, { device, account, shell }: Caller): Person | undefined => {
       const role = roleIn(project, account.id)
       if (role === undefined) return
       const granted = projects.sharedWith(account.id).map((shared) => join(root, shared.folder))
@@ -886,6 +893,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         account: { id: account.id, name: account.name },
         scopes: scopesIn(project, account),
         root: join(root, 'people', account.id),
+        ...(shell && { shell }),
         ...(granted.length ? { granted } : {}),
         ...(role === 'owner' ? {} : { projectOwner: accounts.get(project.owner)?.name ?? project.owner }),
       }
@@ -1072,9 +1080,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res)
-        // A desktop app's main process: its bearer token, which pages in a browser never send, and the header the
-        // desktop app keeps its pages from sending.
-        const shell = bearerOf(req) !== undefined && who.device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined
         const page = origin === own
         const signedOut = () => {
           if (signedIn(req)) return false
@@ -1082,7 +1087,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           return true
         }
         if (call !== undefined)
-          return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers, signedOut)
+          return gatewayCall(call, req, res, { ...who, ...byShell(req, who), ...(page && { page }) }, handlers, signedOut)
         streams.open(res, who)
         track(res, who.device.id, true)
         return
@@ -1097,7 +1102,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (project !== undefined) {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res)
-        return toProject(req, res, url, project, rest ?? '', who)
+        return toProject(req, res, url, project, rest ?? '', { ...who, ...byShell(req, who) })
       }
       turnAway(req, res, 'not-found', '没有这个页面')
     }

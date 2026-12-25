@@ -142,6 +142,7 @@ const personSchema = z.object({
   granted: z.array(folder).optional(),
   projectOwner: z.string().optional(),
   serverOwner: z.literal(true).optional(),
+  shell: z.literal(true).optional(),
 })
 const agentSchema = z.object({
   agent: z.object({ id: z.string().min(1), name: z.string() }),
@@ -202,7 +203,7 @@ export function principalFor(header: string, caller: Principal, people: string):
       createdAt: Date.now(),
       expiresAt: named.expiresAt,
     }
-  const { device, scopes, granted, projectOwner, serverOwner } = named
+  const { device, scopes, granted, projectOwner, serverOwner, shell } = named
   return {
     id: account.id,
     name: account.name,
@@ -215,6 +216,7 @@ export function principalFor(header: string, caller: Principal, people: string):
     // Downloading as the server's owner is the machine's to grant, as `admin` is.
     ...(serverOwner && caller.scopes.includes('admin') ? { serverOwner } : {}),
     device,
+    ...(shell ? { shell } : {}),
     createdAt: Date.now(),
     expiresAt: null,
   }

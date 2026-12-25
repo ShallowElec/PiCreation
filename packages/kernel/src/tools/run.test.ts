@@ -466,10 +466,11 @@ describe('generate', () => {
   it('asks about a run whose mode changed while it waited for its price', async () => {
     const { call, queued } = await setup(['cloud'], { allowance: yuan(5) })
     let priced = () => {}
-    vi.spyOn(backends, 'priceable').mockReturnValueOnce(new Promise((resolve) => (priced = () => resolve(undefined))))
-    await session.modes!.set('agent:owner', { is: 'bypass' })
+    const waits = new Promise<undefined>((resolve) => (priced = () => resolve(undefined)))
+    // First for what the tool says it would cost, then at the gate.
+    vi.spyOn(backends, 'priceable').mockResolvedValueOnce(undefined).mockReturnValueOnce(waits)
     const going = call('generate', { items: ['p1'] })
-    await vi.waitUntil(() => vi.mocked(backends.priceable).mock.calls.length > 0)
+    await vi.waitUntil(() => vi.mocked(backends.priceable).mock.calls.length > 1)
     await session.modes!.set('agent:owner', { is: 'review' })
     priced()
     await going
@@ -632,9 +633,11 @@ describe('a run the person said no to', () => {
     await decide((line) => (line.objects[0]?.id === nodes[1] ? true : undefined))
     await call('generate', { items: ['p2'] })
     let priced = () => {}
-    vi.spyOn(backends, 'priceable').mockReturnValueOnce(new Promise((resolve) => (priced = () => resolve(undefined))))
+    const waits = new Promise<undefined>((resolve) => (priced = () => resolve(undefined)))
+    // First for what the tool says it would cost, then at the gate.
+    vi.spyOn(backends, 'priceable').mockResolvedValueOnce(undefined).mockReturnValueOnce(waits)
     const going = call('generate', { items: ['p1'] })
-    await vi.waitUntil(() => vi.mocked(backends.priceable).mock.calls.length > 0)
+    await vi.waitUntil(() => vi.mocked(backends.priceable).mock.calls.length > 1)
     await decide(false)
     priced()
     expect((await going).isError).toBe(true)

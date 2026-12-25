@@ -228,6 +228,8 @@ interface CommonOptions {
   agentModels?(providers: readonly LoginProvider[]): AgentModels
   /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless `keychain` is given. Tests pass their own. */
   secrets?: SecretStore
+  /** The desktop app started it, whose main process alone has an agent go by 全部放行, as its pages may not (`modeSetter.ts`). */
+  desktopApp?: boolean
   /** The OS keychain the shell offers, which the secrets are then kept with (`keychainVault`). */
   keychain?: Keychain
   /**
@@ -1666,7 +1668,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway && !options.worker)
   const setAgentMode = modeSetter({
-    ...{ standings, persons, ownActivity, preferences },
+    ...{ standings, persons, ownActivity, preferences, inApp: options.desktopApp ?? false },
     open: () => session,
     hold: (key, own) => modeHeld(session, live, key, own),
     letLoose: (principal, name) => {
@@ -1835,6 +1837,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
+      setAgentMode,
       options.mcpLaunch,
     ),
   )

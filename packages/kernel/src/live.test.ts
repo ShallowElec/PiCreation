@@ -99,21 +99,24 @@ function project() {
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
 
-it('takes back what an agent asked here before it was last stopped elsewhere, as its next call comes, and nothing it asked since', () => {
+it('takes back what an agent asked here before it was last stopped elsewhere, as its next call comes, and nothing it asked since nor a no', () => {
   const { live, session } = project()
   const gone: string[] = []
   const asked = [
     { id: 'before', who: 'external:codex', at: 5 },
     { id: 'since', who: 'external:codex', at: 6 },
     { id: 'another', who: 'external:other', at: 5 },
+    { id: 'refused', who: 'external:codex', at: 5, answer: { yes: false } },
   ]
   const withdraw = async (which: (q: { who: string; at: number }, line: object) => boolean) =>
-    void gone.push(...asked.filter((q) => which(q, {})).map((q) => q.id))
+    void gone.push(...asked.filter((q) => which(q, q)).map((q) => q.id))
   Object.assign(session, { questions: { withdraw, waiting: () => [] } })
   live.signal({ ...codex, lastStop: 5 }, session)
   live.signal({ ...codex, lastStop: 5 }, session)
   expect(gone).toEqual(['before'])
   expect([live.stoppedSince('external:codex', 5), live.stoppedSince('external:codex', 6)]).toEqual([true, false])
+  live.heardStopped(codex, 7)
+  expect(gone).toEqual(['before', 'before', 'since'])
 })
 
 it('says an agent is at one place at a time: the card its newest call wrote to last', () => {

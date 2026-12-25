@@ -66,6 +66,8 @@ export interface Principal {
   projectOwner?: string
   /** The device of theirs a server's gateway says the request came from; none on a single-user kernel. */
   device?: DeviceRef
+  /** On a server, that the request is of the desktop app's main process, after its native confirmation, and no page's. */
+  shell?: true
   /**
    * The account of a person a server's gateway names, whose preferences and questions are theirs alone; without it, as
    * for every token of a single-user kernel, the kernel owner's (`accountOf`).
