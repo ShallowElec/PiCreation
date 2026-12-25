@@ -9,9 +9,9 @@ import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activ
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
 import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, runWord, type Line } from '../activity/outcome'
-import { costOf, isAgent, modelCostOf, tasksOf, undoIdOf } from '../activity/tasks'
+import { isAgent, modelCostOf, tasksOf, undoIdOf } from '../activity/tasks'
 import { useActivity, useWhole } from '../activity/useActivity'
-import { clock, saidText, titleOf } from '../activity/words'
+import { clock, saidText, taskCostText, titleOf } from '../activity/words'
 import { wants } from '../ask/agreeing'
 import { visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
@@ -231,6 +231,7 @@ function Result(o: {
 }) {
   const { store, end, task, lines, read } = o
   const names = useNames(store)
+  const requests = useStore(store, (s) => s.openRequests)
   if (!task)
     return read.again ? (
       <p>
@@ -243,7 +244,7 @@ function Result(o: {
       <p role="status">正在读取…</p>
     )
   const counts = countsOf(task, lines)
-  const cost = costOf(task.entries, read.turns).filter(({ amount }) => amount > 0)
+  const cost = taskCostText(task, read, requests)
   const model = modelCostOf(task.entries, read.turns)
   const charged = read.project.reduce((sum, { turn, stopped }) => sum + (turn === end.turn && stopped ? stopped.charged : 0), 0)
   return (
@@ -258,7 +259,7 @@ function Result(o: {
           ))}
           {(cost.length > 0 || charged > 0) && (
             <Stat label="花费" mono>
-              {cost.length > 0 && costsText(cost, false)}
+              {cost}
               {/* What a stop called off too late, of which no picture came. */}
               {charged > 0 && (
                 <>

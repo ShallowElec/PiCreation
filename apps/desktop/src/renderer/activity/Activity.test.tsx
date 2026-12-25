@@ -2,7 +2,9 @@ import type { Change, EdgeRecord, NodeRecord, ProjectDocument } from '@picreatio
 import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
-import { atMost, changesOf } from '@picreation/kernel/testing'
+import { boardClips, emptyCut } from '@picreation/kernel/shared/timeline'
+import { askedQuestions, atMost, backgroundEntry, changesOf, keepAnswers } from '@picreation/kernel/testing'
+import { act as reactAct } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -82,6 +84,124 @@ it('says who did what, what changed, and why a step came to nothing', async () =
   const refused = entry('b', { title: '删除图片', outcome: 'refused', reason: '没有权限' })
   const view = await shown(page([refused, entry('a', change)]))
   for (const words of ['Codex', '修改参数「灯塔」', '步数：4 → 8', '删除图片', '被拒', '没有权限']) expect(view.text()).toContain(words)
+})
+
+it('shows a generation request being approved and then withdrawn before the agent uses its approval', async () => {
+  const { questions, close } = await askedQuestions((message) => expect.fail(message))
+  try {
+    const request = entry('ask', { title: '生成', targets: [{ id: 'p1', name: '灯塔' }], outcome: 'unanswered', reason: '等待决定' })
+    keepAnswers(questions, {
+      amend: (id, { outcome, reason }) => hear({ entry: { ...request, id, outcome: outcome!, reason } }),
+    })
+    await questions.rule({
+      who: request.actor,
+      agent: 'Codex',
+      account: 'owner',
+      joins: false,
+      as: () => 'generate',
+      line: {
+        call: request.id,
+        title: request.title,
+        effect: 'run',
+        irreversible: true,
+        digest: 'generate',
+        cards: { p1: { name: '灯塔', was: 'day' } },
+        gives: [],
+        facts: [],
+        terms: [],
+        modes: ['review'],
+      },
+    })
+    const retry = { ...request, id: 'retry', reason: '已在等待决定' }
+    const view = await shown(page([retry, request]))
+    expect(view.text()).toContain('申请生成「灯塔」待确认')
+    const question = questions.pending()[0]!
+    const line = question.lines[0]!
+    await reactAct(() => questions.answer(question.id, { yes: { [line.id]: line.as }, no: [] }, { account: 'owner', admin: true }))
+    expect(view.text()).toContain('申请生成「灯塔」已允许')
+    expect(view.text()).toContain('已有相同申请')
+    expect(view.text()).not.toMatch(/没人回答|待确认|正在生成|完成/)
+    await reactAct(() => questions.withdraw(() => true, 'stopped'))
+    expect(view.text()).toContain('申请生成「灯塔」询问已取消')
+    expect(view.text()).not.toMatch(/没人回答|已允许|失败/)
+  } finally {
+    await close()
+  }
+})
+
+it('names the changed parts of a cut even when the kernel only kept that a list changed', async () => {
+  const { id: cut, ...fields } = emptyCut('cut-1')
+  const id = `cut/episode-1/${cut}`
+  const before = { id, type: 'cut', position: { x: 0, y: 0 }, params: { ...fields, created: 0 } }
+  const clips = boardClips([{ id: 'shot', frames: 24 }])
+  const captions = [{ id: 'sub', text: '天亮了', start: 0, frames: 24 }]
+  const after = { ...before, params: { ...before.params, clips, captions, width: 640, height: 360, fps: 30, captionSize: 5 } }
+  const edit = changesOf([{ table: 'nodes', id, before, after }], { nodes: { [id]: after }, edges: {} }, (text) => text)
+  const view = await shown(page([entry('cut', { title: '编辑剪辑', ...edit })]))
+  for (const words of ['画面宽度1920 → 640', '画面高度1080 → 360', '帧率24 → 30', '画面片段', '字幕', '字幕大小5'])
+    expect(view.text()).toContain(words)
+  await view.click('详情')
+  expect(view.text()).not.toContain('内容')
+})
+
+it('keeps each export of one cut separate and opens the exported version from 查看', async () => {
+  const { id: cut, ...fields } = emptyCut('final', '定剪')
+  const id = `cut/episode-1/${cut}`
+  const node = { id, type: 'cut', position: { x: 0, y: 0 }, params: { ...fields, created: 1 } }
+  const start = entry('start', { title: '成片导出', turn: 't', tool: 'export_film', outside: true })
+  const job = (handle: string) => ({
+    ...backgroundEntry(handle, start.at, `导出「定剪」MP4 ${handle}`, start),
+    targets: [{ id, name: '定剪' }],
+    outcome: 'done' as const,
+  })
+  const view = await shown(page([job('j2'), job('j1'), start]))
+  await view.settle(() => view.store.set({ doc: { nodes: { [id]: node }, edges: {} } }))
+  expect(view.said()).toEqual(expect.arrayContaining(['导出「定剪」MP4 j1', '导出「定剪」MP4 j2']))
+  expect(view.said().filter((name) => name === '查看')).toEqual(['查看', '查看'])
+  await view.click('查看')
+  expect(view.store.state).toMatchObject({
+    workspace: 'edit',
+    place: { place: 'canvas' },
+    opened: { episode: 'episode-1', cuts: { 'episode-1': cut } },
+  })
+})
+
+it.each<[string, ActivityPage['turns'], boolean]>([
+  ['owner', { t: [] }, true],
+  ['mei', {}, false],
+])('distinguishes an empty cost record from a hidden one for %s, in the details only', async (account, turns, visible) => {
+  const view = await shown(page([entry('a', { account, turn: 't' })], { turns }))
+  expect(view.text().includes('花费无费用记录')).toBe(visible)
+  expect(view.said().some((name) => name.includes('无费用记录'))).toBe(false)
+})
+
+it('does not call an unresolved platform bill an empty record, or attribute a different run’s request to it', async () => {
+  const run = entry('run', {
+    kind: 'run',
+    at: 1000,
+    ms: 500,
+    turn: 't',
+    title: '生成',
+    outcome: 'failed',
+    targets: [{ id: 'p1', name: '灯塔' }],
+  })
+  const view = await shown(page([run], { turns: { t: [] } }))
+  const request = { id: 'r', title: '生成', node: 'p1', at: 1400, status: 'unknown' as const, empty: 'unsure' as const }
+  await view.settle(() => view.store.set({ openRequests: [request] }))
+  expect(view.text()).toContain('花费待确认')
+  expect(view.text()).not.toContain('无费用记录')
+  // A second lost connection can move the same request past the recorded duration.
+  await view.settle(() => view.store.set({ openRequests: [{ ...request, at: 2000, status: 'lost' }] }))
+  expect(view.text()).not.toContain('花费')
+  await view.settle(() =>
+    view.store.set({
+      openRequests: [
+        { ...request, at: 800 },
+        { ...request, id: 's', node: 'p2' },
+      ],
+    }),
+  )
+  expect(view.text()).toContain('花费无费用记录')
 })
 
 it('calls the owner of this computer 你, whom the kernel names and the page has no account of', async () => {
@@ -237,6 +357,18 @@ it('says a task the person stopped was stopped, and what the agent said of it as
   expect(view.text()).toContain('已停止')
   expect(view.text()).toContain('Codex 说：做了一半')
   expect(view.text()).not.toContain('未同意')
+})
+
+it('does not call the whole task undone when the batch rolled back an edit but kept some materials', async () => {
+  const failed = { turn: 't', tool: 'do_actions', outcome: 'failed' as const }
+  const batch = entry('batch', { ...failed, title: '执行操作' })
+  const added = entry('added', { ...failed, title: '添加素材', outside: true, of: [batch.id], materialsKept: 2 })
+  const end = entry('end', { kind: 'end', turn: 't', title: '完成任务' })
+  const view = await shown(page([end, added, work({ at: 1000, undone: true }), batch]))
+  const row = view.said().find((name) => name.startsWith('换成夜景'))
+  expect(row).toContain('失败 1')
+  expect(row).not.toContain('已撤销')
+  for (const words of ['执行操作失败', '添加素材部分失败', '已保留 2 项素材']) expect(view.text()).toContain(words)
 })
 
 it('全部撤销 leaves out the card whose later changes the person kept, and asks no more about it', async () => {

@@ -15,7 +15,7 @@ import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { Changed } from './Changed'
 import { hasFailed, isAwaited, pictureBefore, runWord, undoOf, workOn, type Line } from './outcome'
-import { isYours } from './tasks'
+import { isYours, keptOutside } from './tasks'
 import { changedSince, isSettingBack, settingNow, undoableSetting, undoSetting } from './undoSetting'
 import { changeText, fieldName, settingPlace, valueText, type Names } from './words'
 
@@ -43,7 +43,12 @@ export function targetOf(
   const film = filmPlace(card)
   const shot = film?.type === 'shot' && 'item' in film ? card.slice(card.lastIndexOf('/') + 1) : undefined
   return (store) => {
-    store.set({ place: CANVAS })
+    const episode = film?.episode
+    const cut = film?.type === 'cut' ? film.item : undefined
+    store.set({
+      place: CANVAS,
+      ...(episode && cut && { opened: { episode, cuts: { ...store.state.opened.cuts, [episode]: cut } } }),
+    })
     if (shot !== undefined) goTo(store, { workspace: 'board', shot })
     else if (film) goTo(store, { workspace: film.type === 'cut' || film.type === 'export' ? 'edit' : 'script' })
     else goTo(store, { card, cards: [card] })
@@ -209,7 +214,7 @@ function WayOn({ store, line }: { store: Store; line: Line }) {
 }
 
 function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 'own'> & { line: Line; mine: boolean }) {
-  const { id, changes, came, picture, run, setting, outside } = line
+  const { id, changes, came, picture, run, call, setting, outside } = line
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const nodes = useStore(store, (s) => s.doc.nodes)
@@ -217,13 +222,17 @@ function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 
   const isBack = useStore(store, (s) => !!setting && mine && !!changes[0] && isSettingBack(s, changes[0]))
   const isKept = useStore(store, (s) => task !== undefined && !!s.keptCards.get(task)?.includes(id))
   const hasOldPicture = useStore(store, (s) => !!pictureBefore(line, s.doc)?.back)
-  const target = outside ? undefined : targetOf({ kind: setting ? 'setting' : 'edit', changes, targets: [{ id, name: '' }] }, nodes)
+  const target = outside
+    ? run && targetOf(run, nodes)
+    : targetOf({ kind: setting ? 'setting' : 'edit', changes, targets: [{ id, name: '' }] }, nodes)
   const [change] = changes
+  const action = call ?? run
   const did = [
     came === 'new' ? '新建' : came === 'deleted' ? '删除' : '',
     line.unlisted ? '已修改' : '',
     line.made ? (picture?.before ? '换了画面' : '新画面') : '',
-    outside && (!run || run.outcome === 'done') ? '不能在这里撤销' : '',
+    call?.materialsKept ? `已保留 ${call.materialsKept} 项素材` : '',
+    action && keptOutside(action) ? '不能在这里撤销' : '',
     line.kept || isKept ? '保留了之后的修改' : '',
   ].filter(Boolean)
   const word = busy ? '正在生成' : runWord(line)

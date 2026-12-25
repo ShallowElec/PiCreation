@@ -1,21 +1,26 @@
 /** What an agent sees of the film and how it hands a checked cut to the project's export queue. */
 import { z } from 'zod'
+import { callUnderWay } from '../activity'
 import { accountOf, requireScope } from '../auth'
 import { NoFfmpeg } from '../film/ffmpeg'
 import { PER_SHEET } from '../film/preview'
 import { nameIn } from '../plain'
 import { checkFilmMedia } from '../routes/film'
 import type { Session } from '../session'
-import { filmId, FIRST_CUT } from '../shared/film'
-import { filmUnderWay, type FilmIssue } from '../shared/filmExport'
+import { CANCELLED } from '../shared/activity'
+import { filmId, filmRecords, FIRST_CUT } from '../shared/film'
+import { filmUnderWay, type FilmIssue, type FilmJob } from '../shared/filmExport'
 import { followAgain, followCut } from '../shared/followCut'
+import { UNKNOWN } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
+import { lengthText } from '../shared/shotLength'
 import { shotAt } from '../shared/shotPlaces'
 import { clipAt, pictureLength, playedCut, type Cut } from '../shared/timeline'
 import { installs, type Act } from './acts'
 import { asked } from './asked'
 import { filmAt, filmCaller, filmFields, shotIn, type FilmToolsOptions } from './filmContext'
 import { handle } from './handles'
+import { backgroundEntry } from './longWork'
 import type { ToolContext, ToolRegistry } from './registry'
 
 /** Checked during `acts`, never decided again once the gate has let this particular call through. */
@@ -131,6 +136,50 @@ function issueOf(ctx: ToolContext, cut: Cut, { message, item, code }: FilmIssue)
 
 /** Per-session ownership is narrower than the account: interrupting another job must still be asked about. */
 const own = new WeakMap<Session, { actor: string; ids: Set<string> }>()
+
+/** Use the inspected file, not the cut now on display. Even a requested SRT can be empty and not delivered. */
+function delivered(session: Session, { id, output }: FilmJob): string {
+  const node = session.bus.document.nodes[filmId('export', output!.episodeId, id)]
+  const record = node && filmRecords.export.safeParse(node.params)
+  if (!record?.success) return ''
+  const { video, frames, fps, subtitles } = record.data
+  const size = video.width && video.height ? ` · ${video.width}×${video.height}` : ''
+  return ` · ${lengthText(video.duration ?? frames / fps)}${size}${subtitles ? ' · 单独 SRT' : ''}`
+}
+
+/** The call only queued these films. Each has its own result, even if nobody calls wait_for_run. */
+function followExports(jobs: FilmJob[], { session, actor, handles }: ToolContext): void {
+  const ids = new Set(jobs.map(({ id }) => id))
+  own.set(session, { actor, ids })
+  const { activity, films } = session
+  const record = callUnderWay.getStore()
+  const call = record && activity?.get(record.id)
+  if (!activity || !call) return
+  const at = Date.now()
+  const finish = (job: FilmJob) => {
+    const { id, state, error } = job
+    if (filmUnderWay(job) || !ids.delete(id)) return
+    if (!ids.size) unwatch()
+    const ms = Date.now() - at
+    if (state === 'done') {
+      const title = activity.get(id)?.title
+      activity.end(id, { ms, outcome: 'done', ...(title && { title: `已${title}${delivered(session, job)}` }) })
+    } else if (state === 'interrupted') activity.end(id, { ms, reason: '项目已关闭，导出中断' })
+    else activity.end(id, { ms, outcome: 'failed', reason: state === 'cancelled' ? CANCELLED : (error ?? UNKNOWN) })
+  }
+  const unwatch = films.watch(finish)
+  for (const { id, cut, output } of jobs) {
+    const { format, episodeId, cutId } = output!
+    const name = nameIn(activity.cut(cut))
+    const title = `导出成片「${name}」· ${format.toUpperCase()}（${handles.of('j', id)}）`
+    const entry = backgroundEntry(id, at, title, call)
+    const target = filmId('cut', episodeId, cutId)
+    if (session.bus.document.nodes[target]) entry.targets = [{ id: target, name }]
+    activity.begin(entry)
+    // The first job can already have ended by the time the caller receives the batch.
+    finish(films.get(id)!)
+  }
+}
 
 function requests(args: Export) {
   const { cancel, exports, ...one } = args
@@ -248,6 +297,13 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
       const { principal } = filmCaller(ctx)
       requireScope(principal, 'edit')
       if (args.cancel) {
+        // A review can end here, before run. A plan preview, however, has its own title.
+        const record = callUnderWay.getStore()
+        const { activity } = ctx.session
+        if (record && activity?.get(record.id)?.tool === 'export_film') {
+          const which = args.cancel.length === 1 ? ctx.handles.of('j', args.cancel[0]!) : `${new Set(args.cancel).size} 项`
+          activity.amend(record.id, { title: `取消成片导出（${which}）` })
+        }
         canCancel(args.cancel, ctx)
         const started = own.get(ctx.session)
         const mine = started?.actor === ctx.actor && args.cancel.every((id) => started.ids.has(id))
@@ -301,7 +357,7 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
       if (!checked.every(({ stillOpen }) => stillOpen()))
         throw new KernelError('conflict', 'The open cut changed. Use read_film and name the cut to export.')
       const jobs = await options.render.export(checked, caller)
-      own.set(ctx.session, { actor: ctx.actor, ids: new Set(jobs.map(({ id }) => id)) })
+      followExports(jobs, ctx)
       const lines = jobs.map(({ id, state, output }) => `${ctx.handles.of('j', id)}: ${state} (${output!.format}).`)
       return { text: [...lines, 'Call wait_for_run with these job handles for the finished files.', ...warnings].join('\n') }
     },

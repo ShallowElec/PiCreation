@@ -155,6 +155,41 @@ it.each<[string, Partial<ActivityView>, boolean]>([
   expect(view.said()).toContain('任务结果：Agent 失败 1')
 })
 
+it('counts only the actual generation, refusal and failure, not requests for approval', async () => {
+  const requests = ['等待决定', '已在等待决定', '已允许', '询问已取消'].map((reason) =>
+    entry(reason, { title: '生成', outcome: 'unanswered', reason }),
+  )
+  const view = await ended([picture, ...requests, entry('no', { outcome: 'declined' }), entry('error', { outcome: 'failed' })])
+  for (const words of ['完成1 项', '被拦下1 项', '调用失败1 项']) expect(view.text()).toContain(words)
+})
+
+it('counts a hint as waiting for the person, not a completed action or a refusal', async () => {
+  const hint = entry('hint', { title: '指给你看：创建令牌', effect: 'read', outcome: 'unanswered', reason: '已提示，等你操作' })
+  const view = await ended([hint])
+  await view.click('任务结果：Agent 待你操作 1')
+  expect(view.text()).toContain('待你操作1 项')
+  expect(view.text()).toContain('指给你看：创建令牌')
+  expect(view.text()).not.toMatch(/没有改动|完成1 项|被拦下|不能在这里撤销/)
+})
+
+it('reports the kept materials and a single call failure for a partially successful batch', async () => {
+  const failed = { tool: 'do_actions', outcome: 'failed' as const }
+  const batch = entry('batch', { ...failed, title: '执行操作' })
+  const added = entry('added', { ...failed, title: '添加素材', outside: true, of: [batch.id], materialsKept: 2 })
+  const view = await ended([added, batch])
+  expect(view.said()).toContain('任务结果：Agent 失败 1')
+  expect(view.text()).toContain('调用失败1 项')
+  expect(view.text()).toContain('添加素材已保留 2 项素材，不能在这里撤销部分失败')
+  expect(view.text()).not.toMatch(/没有改动|完成1 项|失败1 项调用失败/)
+})
+
+it('keeps the item count of a successful import with its title', async () => {
+  const view = await ended([entry('added', { title: '添加素材', outside: true, materialsKept: 3 })])
+  await view.click('任务结果：Agent 完成')
+  expect(view.text()).toContain('添加素材已保留 3 项素材，不能在这里撤销')
+  expect(view.text()).not.toContain('失败')
+})
+
 it('replaces a queued download with its failure on the sheet and the bar, without counting it as a completed action', async () => {
   const start = entry('start', { title: '下载模型', outside: true })
   const download = backgroundEntry('download', start.at, start.title, start)
@@ -336,6 +371,25 @@ it('says of a task whose pictures were called off how many, not that it was done
   expect(marks(view)).toEqual(['任务结果：Agent 已取消 1'])
 })
 
+it('shows an empty ledger in the receipt without calling the task free', async () => {
+  const view = await ended([wrote('a')], {}, {}, undefined, { t1: [] })
+  await view.click('任务结果：Agent 完成')
+  expect(view.text()).toContain('花费无费用记录')
+  expect(view.text()).not.toMatch(/免费|¥0/)
+})
+
+it('shows a late charge once as the call and then its run report it before the empty turn total is refreshed', async () => {
+  const call = entry('call', { title: '生成' })
+  const run = { ...picture, of: [call.id] }
+  const view = await ended([run, call], {}, {}, undefined, { t1: [] })
+  const cost = [{ amount: 0.25, currency: 'USD' }]
+  for (const step of [call, run]) {
+    await view.settle(() => hear({ entry: { ...step, cost } }))
+    expect(view.text()).toMatch(/花费\S*0\.25/)
+    expect(view.text()).not.toMatch(/无费用记录|其中模型费用/)
+  }
+})
+
 it('says what the model itself cost, which no line of it does', async () => {
   const usd = (amount: number) => [{ amount, currency: 'USD' }]
   const view = await ended([{ ...picture, cost: usd(0.6) }], {}, {}, undefined, { t1: usd(0.63) })
@@ -348,9 +402,10 @@ it.each([
 ])('says in 花费 that a stop came too late for a picture, %s', async (_, cost, words) => {
   const stopped = { ...NONE, charged: 1 }
   const stop = entry('stop', { kind: 'agent', actor: 'user', title: '停止「Agent」', stopped })
-  const view = await ended([{ ...picture, cost }, stop], { outcome: 'declined', reason: '已停止' })
+  const view = await ended([{ ...picture, cost }, stop], { outcome: 'declined', reason: '已停止' }, {}, undefined, { t1: cost })
   await view.click('任务结果：Agent 已停止')
   expect(view.text()).toMatch(words)
+  expect(view.text()).not.toContain('无费用记录')
 })
 
 it('每一步 leads to the task in 活动', async () => {

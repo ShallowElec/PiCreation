@@ -69,13 +69,14 @@ export class FilmJobs {
   /** Only the current job goes to pages. Agents can also wait for, or cancel, a later export by its own id. */
   readonly #exports = new Map<string, FilmJob>()
   readonly #queued = new Set<string>()
-  readonly #waiting = new Set<() => void>()
+  readonly #waiting = new Set<(job: FilmJob) => void>()
 
   get(id: string): FilmJob | undefined {
     return this.#job?.id === id ? this.#job : this.#exports.get(id)
   }
 
-  watch(changed: () => void): () => void {
+  /** Unlike the page's single job, this includes cancellations that never reached the front of a batch. */
+  watch(changed: (job: FilmJob) => void): () => void {
     this.#waiting.add(changed)
     return () => this.#waiting.delete(changed)
   }
@@ -119,8 +120,9 @@ export class FilmJobs {
 
   #unqueue(id: string): boolean {
     if (!this.#queued.delete(id)) return false
-    this.#exports.set(id, { ...this.#exports.get(id)!, state: this.#closed ? 'interrupted' : 'cancelled' })
-    for (const changed of this.#waiting) changed()
+    const job: FilmJob = { ...this.#exports.get(id)!, state: this.#closed ? 'interrupted' : 'cancelled' }
+    this.#exports.set(id, job)
+    for (const changed of this.#waiting) changed(job)
     return true
   }
 
@@ -157,7 +159,7 @@ export class FilmJobs {
       this.#job = job = { ...job, ...change }
       if (this.#exports.has(job.id)) this.#exports.set(job.id, job)
       for (const listener of this.#listeners) listener(job)
-      for (const changed of this.#waiting) changed()
+      for (const changed of this.#waiting) changed(job)
     }
     tell({})
     const progress = (fraction: number) => {

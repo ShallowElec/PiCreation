@@ -5,7 +5,7 @@ import { SETTLED } from '@picreation/kernel/shared/api'
 import { readImage, stillOf, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 import type { State } from '../store'
-import { isAgent, startedRuns, type Task } from './tasks'
+import { isAgent, keptOutside, startedRuns, type Task } from './tasks'
 
 export interface Line {
   /** The card's or record's id; for a setting, its path. */
@@ -14,6 +14,8 @@ export interface Line {
   setting?: true
   /** What a call did outside the project, by the call's id: no undo takes it back. */
   outside?: true
+  /** A foreground action outside the document, including a hint left for the person to act on. */
+  call?: ActivityView
   /** The entries that wrote to it, but for its runs, which no undo takes back. */
   entries: ActivityView[]
   /** What is other than it was before the task, but for the picture and whether the card came or went. */
@@ -86,14 +88,15 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
   const started = startedRuns(task.entries)
   for (const entry of task.entries) {
     const { kind, changes = [], targets = [], cost = [] } = entry
-    if (kind === 'run' && entry.outside && !targets.length) {
+    if (kind === 'run' && entry.outside) {
+      // A cut is where an export leads, not its identity: several jobs can export the same cut.
       Object.assign(lineOf(entry.id, entry.title), { outside: true, run: entry, cost })
       continue
     }
-    if (entry.outside && entry.outcome === 'done' && !started.has(entry.id)) {
+    if ((keptOutside(entry) || requestWord(entry) === '待你操作') && !started.has(entry.id)) {
       const { args } = entry
       const named = typeof args === 'object' && args !== null && 'name' in args && typeof args.name === 'string' ? `「${args.name}」` : ''
-      lineOf(entry.id, `${entry.title}${named}`).outside = true
+      Object.assign(lineOf(entry.id, `${entry.title}${named}`), { outside: true, call: entry })
     }
     if (kind === 'setting')
       for (const change of changes) {
@@ -209,37 +212,57 @@ export function workOn(cards: readonly string[], all: readonly ActivityView[], {
   }
 }
 
-export const hasFailed = ({ run }: Line): boolean => run?.outcome === 'failed' && run.reason !== CANCELLED
+export const hasFailed = ({ run, call }: Line): boolean =>
+  call?.outcome === 'failed' || (run?.outcome === 'failed' && run.reason !== CANCELLED)
 
 /** Whether what `entries` ran is over: made, failed or called off. */
 export const hasSettled = (entries: readonly ActivityView[]): boolean =>
   !entries.some(({ kind, outcome }) => kind === 'run' && outcome === 'running')
 
-/** How the run of a line stands, for one that did not simply come to be done. */
-export const runWord = (line: Line): '正在生成' | '进行中' | '待你操作' | '已暂停' | '已取消' | '失败' | '没有做完' | undefined => {
-  if (hasFailed(line)) return '失败'
+/** How a run or outside action stands, for one that did not simply come to be done. */
+export const runWord = (
+  line: Line,
+): '正在生成' | '进行中' | '待你操作' | '已暂停' | '已取消' | '失败' | '部分失败' | '没有做完' | undefined => {
+  if (hasFailed(line)) return line.call ? '部分失败' : '失败'
   if (line.run?.outcome === 'running') return line.outside ? '进行中' : '正在生成'
-  if (line.run?.outcome === 'unanswered') return '待你操作'
+  if (line.run?.outcome === 'unanswered' || line.call?.outcome === 'unanswered') return '待你操作'
   if (line.run?.outcome === 'paused') return '已暂停'
   if (line.run?.outcome === 'failed') return '已取消'
   return line.run?.outcome === 'unfinished' ? '没有做完' : undefined
 }
 
+/** The kernel amends the reason of a request, not its `unanswered` outcome. A later call uses the approval. */
+export function requestWord({ kind, outcome, reason }: ActivityView) {
+  if (kind !== 'tool' || outcome !== 'unanswered') return
+  if (reason === '已允许' || reason === '询问已取消') return reason
+  if (reason === '等待决定') return '待确认'
+  if (reason === '已在等待决定') return '已有相同申请'
+  if (reason === '已提示，等你操作') return '待你操作'
+}
+
+/** The first failed action stops the batch. Its line and the enclosing call report the same failure. */
+function failedCalls(entries: readonly ActivityView[]): number {
+  const failed = new Set<string>()
+  for (const entry of entries) if (entry.kind === 'tool' && entry.outcome === 'failed') failed.add(entry.of?.[0] ?? entry.id)
+  return failed.size
+}
+
 /** How many of a task's lines came to be done and how the others stand, then how many calls of it failed and were not let through. */
 export function countsOf({ entries }: Task, lines: readonly Line[]): [label: string, count: number][] {
-  const calls = (...outcomes: ActivityView['outcome'][]) => entries.filter((e) => e.kind === 'tool' && outcomes.includes(e.outcome)).length
+  const blocked = entries.filter(
+    (e) => e.kind === 'tool' && (e.outcome === 'refused' || e.outcome === 'declined' || (e.outcome === 'unanswered' && !requestWord(e))),
+  )
+  // A partial import has a line for what was kept, but counts only as a call failure.
   const words = lines.map((line) => runWord(line) ?? '完成')
   const counts = ['完成', '正在生成', '进行中', '待你操作', '已暂停', '已取消', '失败', '没有做完'].map((word): [string, number] => [
     word,
     words.filter((each) => each === word).length,
   ])
-  return [
-    ...counts,
-    ['调用失败', calls('failed')] as [string, number],
-    ['被拦下', calls('refused', 'declined', 'unanswered')] as [string, number],
-  ].filter(([, count]) => count > 0)
+  return [...counts, ['调用失败', failedCalls(entries)] as [string, number], ['被拦下', blocked.length] as [string, number]].filter(
+    ([, count]) => count > 0,
+  )
 }
 
 /** How many of a task's `lines` failed, and where it came to none, of its calls. */
 export const failuresOf = ({ entries }: Task, lines: readonly Line[]): number =>
-  (lines.length ? lines.filter(hasFailed) : entries.filter((e) => e.kind === 'tool' && e.outcome === 'failed')).length
+  lines.length ? lines.filter(hasFailed).length : failedCalls(entries)

@@ -14,11 +14,13 @@ import { agent, modern } from '../mcp/testing'
 import { ProcessSupervisor } from '../processes'
 import { Project } from '../project'
 import { Session } from '../session'
+import { CANCELLED } from '../shared/activity'
 import type { Principal } from '../shared/auth'
-import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
+import { filmEdit, filmId, readFilm, replaceEpisode } from '../shared/film'
 import { filmUnderWay } from '../shared/filmExport'
 import { storedCut } from '../shared/followCut'
 import { readImage } from '../shared/image'
+import { KernelError } from '../shared/rpc'
 import { emptyCut, type Cut } from '../shared/timeline'
 
 let dir: string
@@ -175,6 +177,79 @@ it('stops FFmpeg while checking the fonts before a job has even started', async 
   expect((await kernel.session()).filmJob).toBeNull()
 })
 
+function installedEncoder() {
+  const encoders = ['libvpx-vp9', 'libopus']
+  const { runtime } = fakeFfmpeg(cut, encoders)
+  vi.mocked(Components.prototype.present).mockResolvedValue({ path: 'ffmpeg', encoders })
+  vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(async (_owner, _handle, { name, command, args, cwd }, onLine) =>
+    runtime.process.run({ name, command, args, ...(cwd ? { cwd } : {}), onLine }),
+  )
+}
+
+it('reports each export in the task that started it, even when a queued film is cancelled before the first ends', async () => {
+  installedEncoder()
+  const release = Promise.withResolvers<void>()
+  vi.spyOn(Project.prototype, 'takeFile').mockImplementationOnce(async () => {
+    await release.promise
+    throw new KernelError('unavailable', '无法保存成片 /private/renders/film.webm token=not-for-display')
+  })
+  await save({ ...cut, captions: [] })
+  const title = '导出三份成片'
+  const task = /\bt\d+\b/.exec((await call('start_task', { title })).text)![0]
+  const output = { format: 'webm', captions: 'srt' }
+  const started = await call('export_film', { task, exports: [output, output, output] })
+  try {
+    expect(started.text).toContain('j3: queued')
+    const cancel = () => call('export_film', { task, cancel: ['j3'] }, { ...principal, mode: { is: 'review' } })
+    expect((await cancel()).text).toContain('Not done yet')
+    const [question] = (await kernel.session()).questions
+    expect((await kernel.activity({})).entries.find((e) => e.tool === 'export_film')?.title).toMatch(/取消.*j3/)
+    await kernel.answerQuestion(question!.id, replying(question!.lines, true))
+    expect((await cancel()).text).toContain('Cancelled: j3')
+    const { entries } = await kernel.activity({})
+    expect(entries.find((e) => e.kind === 'run' && e.title.includes('j3'))).toMatchObject({ outcome: 'failed', reason: CANCELLED })
+    expect(entries.filter((e) => e.kind === 'run' && e.outcome === 'running')).toHaveLength(2)
+  } finally {
+    release.resolve()
+  }
+  const result = await call('wait_for_run', { task, runs: ['j1', 'j2', 'j3'] })
+  expect(result.text).toMatch(/j1: failed[\s\S]*j2: done[\s\S]*j3: cancelled/)
+  const { entries } = await kernel.activity({})
+  const batch = entries.findLast((e) => e.tool === 'export_film')!
+  const runs = entries.filter((e) => e.kind === 'run')
+  expect(runs).toHaveLength(3)
+  const saved = await episode()
+  const target = filmId('cut', saved.id, cut.id)
+  for (const run of runs) {
+    expect(run).toMatchObject({ of: [batch.id], outside: true, actor: `external:${principal.id}`, turn: batch.turn, task: title })
+    expect(run.targets).toMatchObject([{ id: target }])
+  }
+  expect(runs.find((e) => e.title.includes('j1'))).toMatchObject({ outcome: 'failed', reason: expect.stringContaining('无法保存成片') })
+  expect(JSON.stringify(runs)).not.toMatch(/private\/renders|not-for-display/)
+  const done = runs.find((e) => e.title.includes('j2'))
+  expect(done).toMatchObject({ id: saved.exports[0]!.id, outcome: 'done' })
+  expect(done!.title).not.toContain('SRT')
+})
+
+it('leaves interrupted exports in their original project, not as failures or cancellations', async () => {
+  installedEncoder()
+  const saving = Promise.withResolvers<void>()
+  vi.spyOn(Project.prototype, 'takeFile').mockImplementationOnce(async (_path, signal) => {
+    saving.resolve()
+    return new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  })
+  const { project } = await kernel.session()
+  const output = { format: 'webm', captions: 'none' }
+  expect((await call('export_film', { exports: [output, output] })).text).toContain('j2: queued')
+  await saving.promise
+  await kernel.newProject()
+  expect((await kernel.activity({})).entries.filter((e) => e.kind === 'run')).toEqual([])
+  await kernel.openProject(project.dir)
+  const runs = (await kernel.activity({})).entries.filter((e) => e.kind === 'run')
+  expect(runs).toHaveLength(2)
+  for (const run of runs) expect(run).toMatchObject({ outcome: 'unfinished', reason: expect.stringContaining('中断') })
+})
+
 async function chooseRed(blue: boolean) {
   const { nodes } = (await kernel.session()).document
   const card = Object.values(nodes).find((node) => readImage(node)?.shotId === 'red')!
@@ -255,6 +330,10 @@ describe.skipIf(!bin)('using the actual film renderer', { timeout: 15_000 }, () 
     expect(final.text).toContain('j1: done, 12 frames at 12 fps')
     expect(final.text.includes('The signal')).toBe(captions === 'srt')
     const [record] = (await episode()).exports
+    const title = (await kernel.activity({})).entries.find((e) => e.id === record!.id)!.title
+    expect(title).toContain('1s')
+    expect(title).toContain('128×72')
+    expect(title.includes('SRT')).toBe(captions === 'srt')
     const link = final.content[1]!
     expect(link).toMatchObject({ type: 'resource_link', uri: `picreation://asset/${record!.video.asset}`, mimeType: 'video/webm' })
     const { body } = await modern(mcp, principal, 'resources/read', { uri: link.uri })
@@ -339,6 +418,7 @@ describe.skipIf(!bin)('using the actual film renderer', { timeout: 15_000 }, () 
     const landed = expect.stringContaining('j1: done before cancellation')
     expect(reported).toEqual(how === 'cancel' ? landed : 0)
     expect((await call('wait_for_run', { runs: ['j1'] })).text).toContain('j1: done')
+    expect((await kernel.activity({})).entries.filter((e) => e.kind === 'run')).toMatchObject([{ outcome: 'done' }])
   })
 
   it('keeps each export handle after the next job starts and checks the whole batch before starting', async () => {
@@ -387,6 +467,8 @@ describe.skipIf(!bin)('using the actual film renderer', { timeout: 15_000 }, () 
     expect(reported).toEqual(how === 'stopAgent' ? 2 : cancelled)
     const result = await call('wait_for_run', { runs: ['j1', 'j2'] })
     expect(result.text).toMatch(/j1: cancelled[\s\S]*j2: cancelled/)
+    const runs = (await kernel.activity({})).entries.filter((e) => e.kind === 'run')
+    expect(runs.map((e) => e.reason)).toEqual([CANCELLED, CANCELLED])
     expect(filmUnderWay((await kernel.session()).filmJob)).toBe(false)
     expect((await episode()).exports).toEqual([])
   })

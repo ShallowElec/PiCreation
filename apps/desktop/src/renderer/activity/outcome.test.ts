@@ -159,6 +159,14 @@ it('keeps the document edit and each job started by the same tool in the result'
   ])
 })
 
+it('counts a failed batch once even without a result line and keeps unrelated failures', () => {
+  const batch = entry({ outcome: 'failed' })
+  const entries = [batch, entry({ outcome: 'failed', of: [batch.id] }), entry({ outcome: 'failed' })]
+  const task = { id: 't', entries }
+  expect(countsOf(task, lines(entries))).toEqual([['调用失败', 2]])
+  expect(failuresOf(task, lines(entries))).toBe(2)
+})
+
 it('countsOf tells pictures still being made, those called off and calls that failed from what is done', () => {
   const task = [
     wrote('p', { field: 'position' }),

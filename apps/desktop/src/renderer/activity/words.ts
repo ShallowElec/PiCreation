@@ -1,15 +1,19 @@
 /** How 活动 says what was done: its fields and values by the names the rest of the app has for them. */
 import { CANCELLED, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
 import { MODE_NAMES } from '@picreation/kernel/shared/agentMode'
+import { SETTLED, type OpenRequest } from '@picreation/kernel/shared/api'
 import type { Cost } from '@picreation/plugin-api'
 import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
+import { costsText } from '../agent/receiptText'
 import { joinName } from '../canvas/wires'
 import { SETTINGS, type SettingId } from '../chrome/settings/settingsIndex'
 import { modelTitle, tierName } from '../labels'
 import { placeAt, type Where } from '../places/places'
 import type { State } from '../store'
 import type { Tone } from '../ui/labels'
-import type { Task } from './tasks'
+import { requestWord } from './outcome'
+import { costOf, endOf, undoIdOf, type Task } from './tasks'
+import type { Read } from './useActivity'
 
 export type Names = Pick<State, 'backend' | 'models' | 'contributions'>
 
@@ -81,6 +85,21 @@ const OWN: Readonly<Record<string, string>> = {
   dialogue: '对白',
   textMode: '加入方式',
   shotId: '所属镜头',
+  width: '画面宽度',
+  height: '画面高度',
+  fps: '帧率',
+  board: '已采用的分镜',
+  edited: '手动剪辑',
+  clips: '画面片段',
+  sounds: '声音片段',
+  captions: '字幕',
+  captionSize: '字幕大小',
+  captionHeight: '字幕高度',
+  locked: '轨道锁定',
+  muted: '轨道静音',
+  solo: '轨道独奏',
+  sync: '轨道同步',
+  language: '版本语言',
 }
 
 /** The words of the settings that are one of a few. */
@@ -127,7 +146,8 @@ export function changeText(change: ActivityChange, names: Names): string {
 }
 
 /** What was done to what: 「修改提示词「灯塔」」, and of several, how many. */
-export function entryTitle({ title, kind, targets = [], changes }: ActivityView, names: Names): string {
+export function entryTitle({ title, kind, targets = [], changes, outside }: ActivityView, names: Names): string {
+  if (kind === 'run' && outside) return title
   if (kind === 'setting' && changes?.[0]) return `${title}「${fieldName(changes[0], names)}」`
   const verb = kind === 'undo' ? `撤销：${title}` : kind === 'redo' ? `重做：${title}` : title
   const name = targets[0]?.name
@@ -142,6 +162,33 @@ export function titleOf({ entries }: Task, names: Names): string {
   if (named) return named
   const first = entries.find((e) => e.changes?.length && e.outcome === 'done') ?? entries.find((e) => e.effect !== 'read')
   return first ? entryTitle(first, names) : `看了 ${entries.length} 处`
+}
+
+/** The kernel includes an empty total for a visible turn but omits other people's totals. Neither means a job was free. */
+export function taskCostText(task: Task, { turns, own, project, again }: Read, requests: readonly OpenRequest[]): string {
+  const cost = costOf(task.entries, turns)
+  if (cost.length)
+    return costsText(
+      cost.filter(({ amount }) => amount > 0),
+      false,
+    )
+  if (again) return ''
+  const turn = undoIdOf(task)
+  if (turn === undefined) return task.entries.every((entry) => own.has(entry)) ? '无费用记录' : ''
+  if (!Object.hasOwn(turns, turn)) return ''
+  if (project.some((e) => e.turn === turn && e.stopped && (e.stopped.charged || e.stopped.unsure || e.stopped.submitted))) return ''
+  // A reconnect updates the request time but keeps the run's original start and only the latest duration.
+  // Without a turn id a later request on the same card can neither be assigned to this run nor ruled out.
+  let uncertain = false
+  for (const { node, status, at, by } of requests) {
+    if (!node || by !== undefined || SETTLED.has(status)) continue
+    for (const entry of task.entries) {
+      if (entry.kind !== 'run' || entry.outside || at < entry.at || !entry.targets?.some((target) => target.id === node)) continue
+      if (entry.ms !== undefined && at <= endOf(entry)) return '待确认'
+      uncertain = true
+    }
+  }
+  return uncertain ? '' : '无费用记录'
 }
 
 /** What an agent said it did, told apart from what the record says was done. */
@@ -162,7 +209,12 @@ const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: To
 const ENDS: typeof OUTCOMES = { declined: { word: '已停止', tone: 'neutral' }, unanswered: { word: '已离开', tone: 'neutral' } }
 
 /** How `entry` ended in a word, for what did not simply come to be done. */
-export function outcomeOf({ kind, outcome, reason, outside }: ActivityView): { word: string; tone: Tone } | undefined {
+export function outcomeOf(entry: ActivityView): { word: string; tone: Tone } | undefined {
+  const { kind, outcome, reason, outside } = entry
+  const word = requestWord(entry)
+  if (word === '询问已取消' || word === '已有相同申请') return { word, tone: 'neutral' }
+  if (word) return { word, tone: word === '已允许' ? 'info' : 'warn' }
+  if (entry.materialsKept && outcome === 'failed') return { word: '部分失败', tone: 'warn' }
   if (kind === 'run' && outside) {
     if (outcome === 'unanswered') return { word: '待你操作', tone: 'warn' }
     if (outcome === 'failed' && reason === CANCELLED) return { word: '已取消', tone: 'neutral' }

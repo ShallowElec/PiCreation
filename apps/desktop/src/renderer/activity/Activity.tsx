@@ -15,7 +15,7 @@ import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type Store } from '../store'
 import { Chip, Empty, Stat, Status, StatusDot } from '../ui/labels'
 import { Changed } from './Changed'
-import { failuresOf, linesOf } from './outcome'
+import { failuresOf, linesOf, requestWord } from './outcome'
 import { Lines, Pictures, targetOf, UndoAll, UndoSetting, useNames } from './Lines'
 import {
   costOf,
@@ -33,7 +33,7 @@ import {
   type Task,
 } from './tasks'
 import { useActivity, useWhole } from './useActivity'
-import { changeText, clock, dayOf, entryTitle, outcomeOf, saidText, titleOf, type Names } from './words'
+import { changeText, clock, dayOf, entryTitle, outcomeOf, saidText, taskCostText, titleOf, type Names } from './words'
 
 const FILTERS = [
   { value: 'all', label: '全部' },
@@ -49,6 +49,7 @@ export function Activity({ store }: { store: Store }) {
   const read = useActivity(store)
   const { entries, project, own, turns, unsaved, again, older } = read
   const account = useStore(store, drafterOf)
+  const requests = useStore(store, (s) => s.openRequests)
   const undoRev = useStore(store, (s) => (holds(s, 'edit') ? s.history.undoRev : undefined))
   const names = useNames(store)
   const [filter, setFilter] = useState('all')
@@ -144,7 +145,7 @@ export function Activity({ store }: { store: Store }) {
           task={task}
           names={names}
           who={whoOf(task.entries[0]!, account)}
-          cost={costsText(costOf(task.entries, turns), false)}
+          cost={taskCostText(task, read, requests)}
           model={costsText(modelCostOf(task.entries, turns), false)}
           account={account}
           own={own}
@@ -306,9 +307,9 @@ function StepRow(o: {
   const pictures = (entry.changes ?? []).filter(({ before, after }) => [before, after].some((v) => v && 'asset' in v))
   const worded = (entry.changes ?? []).filter((c) => !pictures.includes(c))
   const title = looks ? `看了 ${looks} 处` : entryTitle(entry, names)
-  // A failure's reason comes before what was changed all the same.
-  // How a task was stopped is said beside it.
-  const reason = entry.kind === 'end' && entry.outcome === 'declined' ? undefined : entry.reason
+  const request = requestWord(entry)
+  // The badge already says what became of a request or how a task was stopped.
+  const reason = request || (entry.kind === 'end' && entry.outcome === 'declined') ? undefined : entry.reason
   const line =
     reason ??
     (entry.stopped ? stopCounts(entry.stopped) : undefined) ??
@@ -322,7 +323,10 @@ function StepRow(o: {
       entry.more !== undefined)
   const what: ReactNode = (
     <>
-      <strong>{title}</strong>
+      <strong>
+        {request && request !== '待你操作' && '申请'}
+        {title}
+      </strong>
       {line && <span className="activity-line">{line}</span>}
       {entry.said && <span className="activity-line">{saidText(entry)}</span>}
     </>

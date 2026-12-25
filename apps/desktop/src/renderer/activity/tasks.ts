@@ -79,9 +79,14 @@ export function stepsOf(entries: readonly ActivityView[]): Step[] {
 
 /** What a task cost: what its turn spent, its model's calls too, else what its entries did; a call's runs say its cost already. */
 export function costOf(entries: readonly ActivityView[], turns: Readonly<Record<string, Cost[]>>): Cost[] {
-  const turn = entries.map(turnOf).find((turn) => turn !== undefined && turns[turn])
-  const ran = startedRuns(entries)
-  return (turn !== undefined && turns[turn]) || sumCosts(entries.flatMap((e) => (ran.has(e.id) ? [] : (e.cost ?? []))))
+  // An older page can still have an empty turn total when a charge arrives on a call or one of its runs.
+  for (const entry of entries) {
+    const turn = turnOf(entry)
+    if (turn !== undefined && turns[turn]?.length) return turns[turn]
+  }
+  const billed = new Set<string>()
+  for (const { kind, of, cost } of entries) if (kind === 'run' && of?.[0] && cost?.length) billed.add(of[0])
+  return sumCosts(entries.flatMap((e) => (billed.has(e.id) ? [] : (e.cost ?? []))))
 }
 
 /** What of that its turn's model calls cost, which no line of it says. */
@@ -111,7 +116,10 @@ export function stepOf(task: Task, entries: readonly ActivityView[]): number | u
   return all.every(({ e }) => ids.has(e.id)) ? Math.max(...all.map(({ rev }) => rev)) : undefined
 }
 
+/** A document undo cannot take back a library import, even if only some of its items made it. */
+export const keptOutside = ({ outside, outcome, materialsKept }: ActivityView): boolean =>
+  !!outside && (outcome === 'done' || !!materialsKept)
+
 /** Whether all that `task` did was undone; a picture it made is not, as undo leaves it. */
 export const wasUndone = ({ entries }: Task): boolean =>
-  entries.some((e) => e.undone) &&
-  !entries.some((e) => undoable(e) || (e.outside && e.outcome === 'done') || (e.kind === 'run' && !!e.changes?.length))
+  entries.some((e) => e.undone) && !entries.some((e) => undoable(e) || keptOutside(e) || (e.kind === 'run' && !!e.changes?.length))
