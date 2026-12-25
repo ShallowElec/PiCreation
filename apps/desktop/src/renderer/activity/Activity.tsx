@@ -183,11 +183,7 @@ const Who = ({ of, name }: { of: ActivityView; name: string }) => (
 
 /** Who agreed to `entry`, or what let it through unasked. */
 const agreedBy = ({ agreed, within, account, name }: ActivityView, mine: string): string | undefined =>
-  agreed
-    ? account === undefined || account === mine
-      ? '你'
-      : (name ?? '其他成员')
-    : within && { allowance: '额度内，未询问', plan: '计划内，未询问' }[within]
+  agreed ? (account === undefined || account === mine ? '你' : (name ?? '其他成员')) : within && '额度内，未询问'
 
 function TaskRow(o: {
   task: Task

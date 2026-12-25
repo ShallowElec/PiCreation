@@ -1,6 +1,7 @@
 /** Who may do what: the scopes a call or channel needs, the roles that bundle them, and who holds a token. */
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import type { ModeSet } from './agentMode'
 import type { DeviceKind } from './gateway'
 
 /**
@@ -43,8 +44,14 @@ export interface Principal {
   name: string
   kind: PrincipalKind
   scopes: Scope[]
-  /** For kind `agent` only: what it may spend, and whether it may ask the person questions. */
-  limits?: { allowance?: Cost; elicit?: boolean }
+  /** For kind `agent` only: what it may spend. */
+  limits?: { allowance?: Cost }
+  /** For kind `agent` only: how far it goes by itself; 自动 while none is set. A project may have one of its own (`AgentModes`). */
+  mode?: ModeSet
+  /** For kind `agent` only: a person stopped it then, and has not let it go on. */
+  stoppedAt?: number
+  /** For kind `agent` only: when a person last stopped it, let go on since or not; what it had asked by then is over. */
+  lastStop?: number
   /**
    * The folder a person on a server keeps their things in, the only one whose paths they may use (`jailed`); without
    * it, as for everyone on a single-user kernel, any path is theirs to use.
@@ -59,6 +66,8 @@ export interface Principal {
   projectOwner?: string
   /** The device of theirs a server's gateway says the request came from; none on a single-user kernel. */
   device?: DeviceRef
+  /** On a server, that the request is of the desktop app's main process, after its native confirmation, and no page's. */
+  shell?: true
   /**
    * The account of a person a server's gateway names, whose preferences and questions are theirs alone; without it, as
    * for every token of a single-user kernel, the kernel owner's (`accountOf`).
@@ -98,6 +107,8 @@ export interface DeviceRef {
   id: string
   name: string
   kind: DeviceKind
+  /** It asks the person in the system's dialog, whose main process alone then sends `Principal.shell` (`Device.shell`). */
+  shell?: true
 }
 
 /** Someone with a page open on the project, as the `clients` channel lists them: once however many tabs they have open. */

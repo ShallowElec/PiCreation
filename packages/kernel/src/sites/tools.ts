@@ -5,9 +5,12 @@
  * and saved site tokens, as those calls do, so they are `admin` tools.
  */
 import { z } from 'zod'
+import { nameIn } from '../plain'
 import { KernelError } from '../shared/rpc'
 import type { ModelDownloadResult, SiteStep } from '../shared/sites'
 import { sizeText } from '../shared/size'
+import { formats } from '../tools/acts'
+import { asked } from '../tools/asked'
 import type { ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
 
@@ -18,30 +21,59 @@ export interface SiteToolParts {
   pageOf(sha256: string): Promise<string | null>
   /** The offer `id` the kernel made and still keeps. */
   offer(id: string): KitOffer | undefined
+  /** Whether the library has the file whose hash is `sha256`. */
+  has(sha256: string): boolean
   /** `downloadModel` of files of the kept offer `offer`, by id, or of one of its groups. */
   download(request: { offer: string; files?: string[]; group?: string }): Promise<ModelDownloadResult>
 }
 
 const findInput = z
   .object({
-    url: z.url().optional().describe('The address of a model page on a model site.'),
-    sha256: z
-      .string()
-      .regex(/^[0-9a-fA-F]{64}$/)
-      .optional()
-      .describe('The SHA-256 of a model file, to find the page of the model it belongs to.'),
+    url: asked('网址', z.url().optional().describe('The address of a model page on a model site.')),
+    sha256: asked(
+      '文件的 SHA-256',
+      z
+        .string()
+        .regex(/^[0-9a-fA-F]{64}$/)
+        .optional()
+        .describe('The SHA-256 of a model file, to find the page of the model it belongs to.'),
+    ),
   })
   .refine((a) => (a.url === undefined) !== (a.sha256 === undefined), 'Give either url or sha256, not both.')
 
 const downloadInput = z
   .object({
-    offer: z.string().min(1).describe('The offer id find_model_on_site returned.'),
-    files: z.array(z.string().min(1)).min(1).optional().describe('Ids of files of the offer to download.'),
-    group: z.string().min(1).optional().describe('The id of a group of the offer, such as a whole model folder.'),
+    offer: asked('', z.string().min(1).describe('The offer id find_model_on_site returned.')),
+    files: asked('', z.array(z.string().min(1)).min(1).optional().describe('Ids of files of the offer to download.')),
+    group: asked('', z.string().min(1).optional().describe('The id of a group of the offer, such as a whole model folder.')),
   })
   .refine((a) => (a.files === undefined) !== (a.group === undefined), 'Give either files or group, not both.')
 
 export function siteTools(parts: SiteToolParts): ToolDef[] {
+  /** The names of the files a download is of, and what to tell of it; refused for what the offer does not have. */
+  function chosen({ offer: offerId, files: fileIds, group: groupId }: z.infer<typeof downloadInput>) {
+    const offer = parts.offer(offerId)
+    if (!offer) throw new KernelError('not-found', 'This offer has expired. Call find_model_on_site again.')
+    const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
+    if (groupId !== undefined && !group) throw new KernelError('invalid', `The offer has no group ${groupId}.`)
+    const files =
+      group?.files ??
+      (fileIds ?? []).map((fileId) => {
+        const file = offer.files.find((f) => f.id === fileId)
+        if (!file) throw new KernelError('invalid', `The offer has no file ${fileId}.`)
+        return file
+      })
+    const sizes = files.map((f) => f.size)
+    const total = sizes.every((s) => s !== undefined) ? sizes.reduce((a, b) => a + b, 0) : undefined
+    const names = files.map((f) => f.name)
+    // A file the library has is not downloaded again: only its name and words change.
+    const has = files.some((f) => f.sha256 !== undefined && parts.has(f.sha256))
+    return {
+      files: names,
+      not: has ? [] : (['overwrite'] as const),
+      facts: [`${nameIn(offer.card.name)}${total === undefined ? '' : `（${sizeText(total)}）`}`, ...names.map(nameIn)],
+    }
+  }
   const tools: [ToolDef<z.infer<typeof findInput>>, ToolDef<z.infer<typeof downloadInput>>] = [
     {
       name: 'find_model_on_site',
@@ -56,7 +88,8 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
       input: findInput,
       source: 'builtin',
       does: ['siteOffer', 'lookupModel'],
-      async run({ url, sha256 }) {
+      acts: ({ sha256 }) => [{ does: 'siteOffer' }, ...(sha256 === undefined ? [] : [{ does: 'lookupModel' }])],
+      async run({ url, sha256 }, ctx) {
         const page = url ?? (sha256 === undefined ? null : await parts.pageOf(sha256.toLowerCase()))
         if (page === null) return { text: 'No model site PiCreation has turned on knows a model file with this hash.' }
         const step = await parts.offerAt(page)
@@ -68,6 +101,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
           }
         if (!('offer' in step)) return { text: 'No model site PiCreation has turned on offers a model at this page.' }
         const { id, card, architecture, version, files, groups } = step.offer
+        await ctx.outside(new URL(page).host)
         const found = {
           offer: id,
           name: card.name,
@@ -91,27 +125,9 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
       input: downloadInput,
       source: 'builtin',
       does: ['downloadModel'],
-      // A download fills the disk and may take hours, so the person agrees to each one an agent starts.
-      confirm({ offer: offerId, files: fileIds, group: groupId }) {
-        const offer = parts.offer(offerId)
-        if (!offer) throw new KernelError('not-found', 'This offer has expired. Call find_model_on_site again.')
-        const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
-        if (groupId !== undefined && !group) throw new KernelError('invalid', `The offer has no group ${groupId}.`)
-        const chosen =
-          group?.files ??
-          (fileIds ?? []).map((fileId) => {
-            const file = offer.files.find((f) => f.id === fileId)
-            if (!file) throw new KernelError('invalid', `The offer has no file ${fileId}.`)
-            return file
-          })
-        const sizes = chosen.map((f) => f.size)
-        const total = sizes.every((s) => s !== undefined) ? sizes.reduce((a, b) => a + b, 0) : undefined
-        return {
-          title: `下载 ${offer.card.name}${total === undefined ? '' : `（${sizeText(total)}）`}到模型库？`,
-          details: chosen.map((f) => ({ type: 'text' as const, text: f.name })),
-          accept: '下载',
-          decline: '不下载',
-        }
+      acts(request) {
+        const { files, ...facts } = chosen(request)
+        return [{ does: 'downloadModel', known: [formats(files), facts] }]
       },
       async run({ offer, files, group }) {
         const result = await parts.download(group === undefined ? { offer, files: files ?? [] } : { offer, group })

@@ -2357,6 +2357,47 @@ input.number {
   overflow-wrap: anywhere;
 }
 
+.ask-says {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--sr-t4);
+  color: var(--sr-t3);
+  overflow-wrap: anywhere;
+}
+
+.ask-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 46vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.ask-rows li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ask-rows .ui-stat-value {
+  overflow-wrap: anywhere;
+}
+
+.ask-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ask-final {
+  flex-shrink: 0;
+  color: var(--sr-err);
+}
+
 .ask-steps {
   display: flex;
   flex-direction: column;
@@ -2391,6 +2432,8 @@ input.number {
 
 .ask-field small {
   color: var(--sr-t4);
+  /* What an agent says of a field is a line of its own. */
+  white-space: pre-line;
 }
 
 .ask-costs {

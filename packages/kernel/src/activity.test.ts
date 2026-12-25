@@ -46,6 +46,13 @@ describe('Activity', () => {
     expect(listed(await open())[0]?.outcome).toBe('unfinished')
   })
 
+  it('still knows what let a call through unasked, once it is opened again', async () => {
+    const activity = await open()
+    activity.add({ ...entry('a'), within: 'allowance' })
+    await activity.saved()
+    expect(listed(await open())[0]?.within).toBe('allowance')
+  })
+
   it('drops the torn last line a crash left and skips a damaged one, keeping every other entry', async () => {
     await mkdir(join(dir, 'agent'))
     await writeFile(file, `${JSON.stringify(entry('a'))}\nnot json\n${JSON.stringify(entry('b'))}\n{"id":"c","at`)

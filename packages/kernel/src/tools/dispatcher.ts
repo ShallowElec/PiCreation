@@ -2,7 +2,7 @@
  * Every tool call, from the built-in agent and from MCP, passes here: the tool is looked up, its arguments are checked
  * and their handles resolved, and its effect is held to what the caller may do before it runs. This is the first of two
  * lines: the bus refuses the deletes of any actor but the person that carry no grant, and only this dispatcher issues
- * grants, once a plan or the person approved, so a call that comes around it is still stopped.
+ * grants, once its agent's mode or the person let the call through, so a call that comes around it is still stopped.
  */
 import { randomUUID } from 'node:crypto'
 import type { Actor, Change, EdgeRecord, Effect } from '@picreation/core'
@@ -11,21 +11,27 @@ import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without } from '../activityChanges'
-import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
 import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
-import { origin, wants, type Allowance, type SpendGate } from '../spend'
+import { askerOf, cardState, modesThat, taskOf, type Wanted } from '../questions'
+import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
-import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
+import { agentKey } from '../agentModes'
+import { OWNER } from '../auth'
+import { modeNow, type AgentMode } from '../shared/agentMode'
 import { CALLS } from '../shared/api'
-import { readImage } from '../shared/image'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
+import { aboutOf, actsOf, judge, type Judged } from './acts'
+import { callDigest, givenBy, toldOf } from './asked'
 import { Handles, resolveHandles } from './handles'
-import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
+import { SpendConsent } from './consent'
+import { proposed, resultsAside } from './plan'
+import { cardsAsked, readFacts, inNews, inWaiting, ruledOut } from './questions'
+import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
 /** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
 export type Tier = 'read' | 'edit' | 'run'
@@ -48,40 +54,9 @@ export interface Scope {
   allowance?: Allowance
   /** Whether the caller's token holds `admin`, which a tool that reaches the owner's machine or app needs. */
   admin?: boolean
+  /** How far it goes without asking where the project has no mode of its own for it; 自动 when left out. */
+  mode?: AgentMode
 }
-
-/** What the person approved for a turn: what it may spend, and the pictures it may delete without asking again. */
-export interface ApprovedPlan {
-  turn: string
-  cap: Cost
-  destructive: string[]
-}
-
-/**
- * The plans the person approved, each for one actor's turn in one project. Only the tool that asks the person about a
- * plan is handed this, so no other tool can approve one for itself.
- */
-export class Plans {
-  readonly #plans = new WeakMap<Session, Map<string, ApprovedPlan>>()
-
-  /** Makes `plan` the one `actor`'s turn goes by in `session`, in place of any approved before. */
-  approve(session: Session, actor: Actor, plan: ApprovedPlan): void {
-    const plans = this.#plans.get(session) ?? new Map<string, ApprovedPlan>()
-    this.#plans.set(session, plans)
-    plans.set(key(actor, plan.turn), plan)
-  }
-
-  /** Takes back the plan of `actor`'s `turn`, as when the person declines a new one for it. */
-  withdraw(session: Session, actor: Actor, turn: string): void {
-    this.#plans.get(session)?.delete(key(actor, turn))
-  }
-
-  of(session: Session, actor: Actor, turn: string): ApprovedPlan | undefined {
-    return this.#plans.get(session)?.get(key(actor, turn))
-  }
-}
-
-const key = (actor: Actor, turn: string) => `${actor}\n${turn}`
 
 export interface DispatcherOptions {
   registry: ToolRegistry
@@ -89,9 +64,11 @@ export interface DispatcherOptions {
   session(): Session
   /** The grants the session's bus checks. */
   grants: Grants
-  plans: Plans
-  spend: Pick<SpendGate, 'run'>
-  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
+  spend: Pick<SpendGate, 'run' | 'quote'>
+  /** What the person `account` lets one turn of an agent spend, which a yes to a task's first spend offers at least. */
+  turnCap(account: string): Cost
+  /** `ToolContext.missing`. */
+  missing: ToolContext['missing']
   /** The person's own activity, for a call their agent makes while no project is open; none to do without. */
   own?(account: string | undefined): Promise<Activity | null>
   /** Which agents are at work, for the pages, and which were stopped. */
@@ -105,21 +82,13 @@ export interface DispatcherOptions {
 }
 
 /** What a result may hold: past this, a model's context fills with one answer. */
-export const MAX_TEXT = 8000
-const MAX_IMAGES = 2
+export const MAX_TEXT = 32_000
+const MAX_IMAGES = 8
 
 const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
 
-/** The tier a call of `effect` needs; a delete is an edit that the person or the plan must also approve. */
+/** The tier a call of `effect` needs; a delete is an edit that the person may have to approve too. */
 const NEEDS: Record<Effect, Tier> = { read: 'read', edit: 'edit', destructive: 'edit', run: 'run' }
-
-/** Why a call the person was asked about did not run, by how its question ended, for the model. */
-const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
-  decline: 'The person declined. Do not try again unless they ask for it.',
-  cancel: 'The question was cancelled.',
-  timeout: 'Nobody answered in time.',
-  unavailable: 'No page is open to ask the person.',
-}
 
 const TASK_OVER = 'This task is finished already, and the person was told so. Start another for what comes next.'
 
@@ -128,9 +97,6 @@ function actsOutside(id: string): boolean {
   const said = Object.hasOwn(CALLS, id) ? (CALLS as CallTable)[id]!.said : undefined
   return !!said && 'at' in said && said.undo !== 'look' && !['canvas', 'film', 'queue'].includes(said.at)
 }
-
-/** What a model can do about a delete no page could be asked about. */
-const PLAN_FIRST = ' Include these pictures in a plan the person approves first.'
 
 export class Dispatcher {
   readonly #options: DispatcherOptions
@@ -148,8 +114,7 @@ export class Dispatcher {
   }
 
   /**
-   * Calls tool `name` with `rawArgs` as the model gave them. A plan approved for the caller's turn takes the place of the
-   * scope's allowance. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it, and where
+   * Calls tool `name` with `rawArgs` as the model gave them. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it, and where
    * that cannot be the call goes on all the same.
    */
   async call(name: string, rawArgs: unknown, calling: CallerContext, scope: Scope): Promise<ToolResult> {
@@ -175,7 +140,14 @@ export class Dispatcher {
     const loose = session && this.#loose.get(session)?.get(caller.actor)
     if (loose && loose.turn === caller.turn) loose.last = Date.now()
     const halted = result.isError && heard.signal.aborted && !caller.signal.aborted
-    return stopped || halted ? { text: STOPPED, isError: true } : result
+    if (stopped || halted) return { text: STOPPED, isError: true }
+    // An agent that never looks at its questions hears of the answers all the same.
+    const news = (await session?.questions?.news(askerOf(caller)).catch((error: unknown) => this.#unsaid(error))) ?? []
+    return news.length ? { ...result, text: `${inNews(news)}\n\n${result.text}` } : result
+  }
+
+  #unsaid(error: unknown): undefined {
+    this.#options.error(`could not tell an agent what the person answered: ${messageOf(error)}`)
   }
 
   /** `caller` with a turn, which an undo names what it does by; an outside agent need not have started a task. */
@@ -320,8 +292,9 @@ export class Dispatcher {
     }
   }
 
-  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
-    const { registry, grants } = this.#options
+  /** Tool `name` and its arguments, once `scope` may call it and they are right, with the ids its handles stand for in `handles`. */
+  #checked(name: string, rawArgs: unknown, scope: Scope, handles: () => Pick<Handles, 'id'>): { def: ToolDef; args: unknown } {
+    const { registry } = this.#options
     const def = registry.get(name)
     if (!def || !registry.list(scope.audience).includes(def)) {
       const names = registry
@@ -335,19 +308,30 @@ export class Dispatcher {
       throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
     if (def.admin && !scope.admin)
       throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
-    if (caller.turn !== undefined && this.#finished.has(caller.turn) && (def.effect !== 'read' || def.does?.some(actsOutside)))
-      throw new KernelError('refused', TASK_OVER)
+    const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles()), IN_ENGLISH)
+    if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
+    return { def, args: parsed.data }
+  }
+
+  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
+    const { grants, registry } = this.#options
+    const { def, args } = this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
+    const finished = caller.turn !== undefined && this.#finished.has(caller.turn)
+    if (finished && (def.effect !== 'read' || def.does?.some(actsOutside))) throw new KernelError('refused', TASK_OVER)
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
-    const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles), IN_ENGLISH)
-    if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
-    const args = parsed.data
-    const plan = caller.turn === undefined ? undefined : this.#options.plans.of(session, caller.actor, caller.turn)
-    // What the person approved for the turn, less what the turn has spent: the ledger has its runs that are over and its
-    // model calls, and the gate adds what the actor's runs under way will still cost.
-    const allowance: Allowance | undefined = plan
-      ? { by: 'plan', cap: plan.cap, used: () => session.ledger.turn(plan.turn).total }
-      : scope.allowance
+    const { questions } = session
+    const cut = session.activity?.cut ?? ((text: string) => text)
+    /** The mode by now: the person may change it, or its time may run out, while the call goes on. */
+    const modeOf = (): AgentMode => {
+      const here = modeNow(session.modes?.of(agentKey(caller)))
+      const standing = this.#options.live?.standing(caller)
+      return here ?? (standing ? modeNow(standing) : scope.mode) ?? 'auto'
+    }
+    const mode = modeOf()
+    // What it read stays in its conversation past the turn or task it read it in, and may be what it does the next for.
+    const reader = [askerOf(caller), undefined] as const
+    const outside = questions?.outside(...reader) ?? []
     let approved = false
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
     this.#tasks.set(session, tasks)
@@ -358,7 +342,12 @@ export class Dispatcher {
       ...caller,
       ...(turnLabel === undefined ? {} : { turnLabel }),
       session,
+      get mode() {
+        return modeOf()
+      },
+      stands: () => line !== undefined || doing.every((act) => act.spends || judge(act, modeOf()).verdict === 'do'),
       handles,
+      missing: this.#options.missing,
       startTask: (title) => {
         const turn = this.#options.newId()
         tasks.set(turn, title)
@@ -366,19 +355,43 @@ export class Dispatcher {
         this.#options.live?.taskBegan(caller.actor, title, turn)
         return handles.of('t', turn)
       },
+      outside: async (source) => questions?.reads(...reader, source),
+      plan: (summary, lines) => {
+        if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
+        if (finished) throw new KernelError('refused', TASK_OVER)
+        return proposed(summary, lines, {
+          ctx,
+          questions,
+          mode,
+          outside,
+          audience: scope.audience,
+          asks: { agent: origin(caller.actor, undefined).label, ...(record.task.task === undefined ? {} : { task: record.task.task }) },
+          check: (tool, given, refs) => this.#checked(tool, given, scope, () => refs),
+          marked: (tool) => registry.marked(tool),
+          cut,
+          quote: (request) =>
+            this.#options.spend.quote(
+              { ...request, actor: caller.actor, ...turnOf(caller), ...startedBy(caller), signal: caller.signal },
+              scope.allowance,
+            ),
+          allowed: scope.allowance !== undefined,
+        })
+      },
       finishTask: (summary) => {
         if (caller.turn === undefined) throw new Error('no task to finish')
-        if (this.#finished.has(caller.turn)) throw new KernelError('refused', TASK_OVER)
+        if (finished) throw new KernelError('refused', TASK_OVER)
         this.#finished.add(caller.turn)
         // What comes after is a step of its own, so undoing the task takes back what the person was shown of it.
         session.bus.endTurn(caller.turn)
+        void questions?.withdraw((q, line) => q.turn === caller.turn && line.answer?.yes !== false && !line.used, 'finished')
         // One sentence is one line: of several, one could pass for something the app says.
         record.said = summary.replace(/\s+/g, ' ')
         this.#options.live?.taskEnded(caller.actor, caller.turn)
       },
       grant(command) {
-        // A grant is the person's yes to a delete; it must never stand in for a yes nobody gave.
-        if (!approved || session.effectOf(command) !== 'destructive') throw new Error(`no approval to grant ${command}`)
+        // Only what the agent's mode or the person let through, and only once it has.
+        if (!approved || def.effect !== 'destructive' || session.effectOf(command) !== 'destructive')
+          throw new Error(`no approval to grant ${command}`)
         return grants.issue(caller.actor, command)
       },
       spend: (request) => {
@@ -391,39 +404,118 @@ export class Dispatcher {
             ...startedBy(caller),
             call: record.id,
             ...(caller.client ? { client: caller.client } : {}),
-            ...(caller.via ? { via: caller.via } : {}),
             signal: request.signal ? AbortSignal.any([caller.signal, request.signal]) : caller.signal,
+            consent: consent.of(request),
           },
-          allowance,
+          consent.allowance,
         )
       },
     }
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
     record.tell()
-    if (def.effect === 'destructive') {
-      // A tool that names no targets is approved for nothing in particular, so it always asks.
-      const planned = plan !== undefined && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
-      if (!planned) {
-        const answer = await this.#ask(def, question(def, targets, caller.actor, session), targets, caller)
-        if (answer.action !== 'accept')
-          return {
-            text: `${name} did not run. ${UNANSWERED[answer.action]}${answer.action === 'unavailable' ? PLAN_FIRST : ''}`,
-            isError: true,
-          }
+    const doing = await (def.acts?.(args, ctx) ?? actsOf(def))
+    const acts = doing.map((act) => judge(act, mode))
+    // Stopped or given up while that was found out: it has done nothing yet, and does nothing now.
+    caller.signal.throwIfAborted()
+    // What a run needs besides its price is asked with that, in one question: two would each wait for the other's yes.
+    const spends = acts.filter((_, i) => doing[i]?.spends)
+    const asked = acts.filter((act) => act.verdict !== 'do' && !spends.includes(act))
+    const cards = cardsAsked(session.bus.document, targets)
+    const title = titleOf(def, acts, asked)
+    const facts = [...new Set(asked.flatMap((act) => act.facts))]
+    const digest = (made: Readonly<Record<string, string>> = {}) => callDigest(def, registry.marked(def), args, doing, made)
+    const wanted: Wanted = {
+      who: askerOf(caller),
+      ...taskOf(caller),
+      agent: origin(caller.actor, undefined).label,
+      ...(record.task.task === undefined ? {} : { task: record.task.task }),
+      account: caller.account ?? OWNER,
+      ...(def.admin ? { scope: 'admin' as const } : {}),
+      ...(targets[0] === undefined ? {} : { node: targets[0] }),
+      // In 全部审核 many small changes would each be a question of its own; what risks more stands alone, to be read alone.
+      joins: mode === 'review' && def.effect !== 'destructive' && asked.every((act) => act.ordinary),
+      free: !asked.length,
+      as: digest,
+      planned: Object.fromEntries(targets.map((id) => [id, cardState(session.bus.document, id, resultsAside(def))])),
+      line: {
+        title,
+        effect: def.effect,
+        gives: [],
+        facts: [...facts, ...readFacts(outside)],
+        irreversible: asked.some((act) => act.irreversible),
+        call: record.id,
+        digest: digest(),
+        about: aboutOf(def, args, targets),
+        cards,
+        terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
+        modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other).verdict !== 'do')),
+      },
+    }
+    /** The line of a question that this call is, once the person said yes to it. */
+    let line: string | undefined
+    // What a plan says of a call holds also where the mode would not have asked: the person may have taken it out.
+    if (asked.length || (mode !== 'bypass' && questions?.planned(wanted))) {
+      if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
+      const more = await toldOf(def, registry.marked(def), args, ctx, cut)
+      const ruling = await questions.rule({ ...wanted, line: { ...wanted.line, ...more } })
+      caller.signal.throwIfAborted()
+      if (ruling.is === 'wait' || ruling.is === 'no') {
+        record.ruled = ruling
+        return ruledOut(ruling, title, scope.audience)
       }
-      approved = true
-      record.agreed = true
-      if (planned) record.within = 'plan'
-    } else {
-      const confirm = def.confirm?.(args, ctx)
-      if (confirm) {
-        const answer = await this.#ask(def, confirm, targets, caller)
-        if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
+      if (ruling.is === 'yes') {
+        line = ruling.line
+        record.waited = ruling.waited
+        record.agreed = true
       }
     }
+    const consent = new SpendConsent({
+      session,
+      caller,
+      record,
+      def,
+      mode: modeOf,
+      allowance: scope.allowance,
+      outside,
+      line,
+      digest,
+      gives: () => givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx)),
+      targets,
+      acts: (now) => doing.flatMap((act) => (act.spends ? [judge(act, now)] : [])),
+      handle: (node) => handles.of('p', node),
+      audience: scope.audience,
+      turnCap: () => this.#options.turnCap(caller.account ?? OWNER),
+    })
+    approved = true
     const written = caller.turn === undefined ? 0 : session.bus.turnChanges(caller.turn).length
-    const { spent, ...result } = await def.run(args, ctx)
+    const before = session.bus.document
+    let made: string | undefined
+    const others = new Set<string>()
+    const off =
+      line === undefined
+        ? undefined
+        : session.bus.subscribe(({ changes }) => {
+            if (callUnderWay.getStore() === record) made ??= changes.find((c) => c.table === 'nodes' && c.before === undefined)?.id
+            else for (const id of cardsOf(changes)) others.add(id)
+          })
+    const run = def.run(args, ctx).finally(() => off?.())
+    const ran = await run.catch((error: unknown) => {
+      // It stopped at the question, whatever a plugin's tool made of that on the way.
+      const waits = consent.waits
+      if (!waits || caller.signal.aborted) throw error
+      return waits
+    })
+    if (line !== undefined) await questions?.went(record.id, { before, after: session.bus.document, made, others })
+    const { spent, ...result } = ran
+    if (ran === consent.waits) {
+      // Made again after a yes to its price, it needs the yes it had to the rest as well.
+      if (line !== undefined && !consent.over) await questions?.unused(line)
+      return ran
+    }
+    // A plugin's tool may go on without what it could not spend, and says only so; the agent hears what waits all the same.
+    if (consent.waits && !ran.text.includes(consent.waits.text))
+      return { ...ran, ...consent.waits, text: `${consent.waits.text}\n\n${ran.text}` }
     // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
     // that changed none, such as one that starts a run, names those it was pointed at, unless it only looked at them.
     const changed = caller.turn === undefined ? [] : cardsOf(session.bus.turnChanges(caller.turn).slice(written))
@@ -443,7 +535,7 @@ export class Dispatcher {
         estimated: spent?.estimated ?? false,
       })
       .catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
-    return cap(def, registry.schema(def), args, result)
+    return cap(def, this.#options.registry.schema(def), args, result)
   }
 
   /**
@@ -452,22 +544,6 @@ export class Dispatcher {
    */
   taskTurn(actor: Actor, handle: string): string {
     return this.#handlesOf(this.#options.session(), actor).id('t', handle, 'task')
-  }
-
-  /**
-   * Asks the caller's page about a call of `def`, or the person the caller's way when no page can; for an `admin` tool,
-   * only a page that holds `admin` may answer.
-   */
-  #ask(def: ToolDef, confirm: Confirm, targets: string[], caller: CallerContext): Promise<AskAnswer> {
-    const { actor, client, signal, via } = caller
-    const request: AskRequest = {
-      ...confirm,
-      origin: origin(actor, targets[0]),
-      ...(client === undefined ? {} : { client }),
-      ...accountOf(caller),
-      ...(def.admin ? { scope: 'admin' as const } : {}),
-    }
-    return this.#options.ask(request, signal, via)
   }
 
   #handlesOf(session: Session, actor: Actor): Handles {
@@ -508,7 +584,8 @@ export const startTask: ToolDef<{ title: string }> = {
   does: [],
   audience: ['mcp'],
   async run({ title }, ctx) {
-    return { text: `Started task ${ctx.startTask(title)}.` }
+    const waiting = ctx.session.questions?.waiting(askerOf(ctx)) ?? []
+    return { text: [`Started task ${ctx.startTask(title)}.`, ...(waiting.length ? [inWaiting(waiting)] : [])].join('\n') }
   },
 }
 
@@ -549,13 +626,14 @@ const REASON: Partial<Record<ErrorCode, string>> = {
 
 /** How a call ended, for the person. `failure` is what it threw; `cut` takes out of its words what is not to be kept. */
 function outcomeOf(
-  { answer }: CallRecord,
+  { answer, ruled }: CallRecord,
   result: ToolResult,
   failure: unknown,
   stopped: boolean,
   cut: (text: string) => string,
 ): Pick<ActivityEntry, 'outcome' | 'reason' | 'detail'> {
-  if (answer === 'decline') return { outcome: 'declined' }
+  if (ruled?.is === 'wait') return { outcome: 'unanswered', reason: ruled.known ? '已在等待决定' : '等待决定' }
+  if (answer === 'decline' || ruled?.is === 'no') return { outcome: 'declined' }
   if (answer !== undefined && answer !== 'accept')
     return {
       outcome: 'unanswered',
@@ -573,21 +651,9 @@ function outcomeOf(
   }
 }
 
-/** The question a destructive call puts to the person: what the agent wants to do, to which pictures. */
-function question(def: ToolDef, targets: string[], actor: Actor, session: Session): Confirm {
-  const names = targets.map((id) => {
-    const node = session.bus.document.nodes[id]
-    const name = node && (readImage(node)?.name ?? node.params.name)
-    return typeof name === 'string' && name !== '' ? `「${name}」` : '未命名图片'
-  })
-  return {
-    title: wants(origin(actor, undefined).label, def.title),
-    ...(names.length ? { details: names.map((text) => ({ type: 'text' as const, text })) } : {}),
-    accept: '允许',
-    decline: '不允许',
-    danger: true,
-  }
-}
+/** What is asked about, by name: the actions that are, where others of the call are not, else the whole of it, as where only a plan has it asked. */
+const titleOf = (def: ToolDef, acts: Judged[], asked: Judged[]) =>
+  asked.length && asked.length < acts.length ? [...new Set(asked.map(({ title }) => title))].join('、') : def.title
 
 /**
  * `result` cut to what a model's context can take. The hint says how to get the rest: the next page when the tool

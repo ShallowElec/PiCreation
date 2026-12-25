@@ -13,6 +13,8 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { AgentStandings } from './agentModes'
+import { modeHeld, modeSetter, modesHere } from './modeSetter'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, Principals, refusal } from './auth'
@@ -35,6 +37,7 @@ import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { KeptRuns } from './keptRuns'
+import { dropProjectFiles, moveProjectFiles } from './projectFiles'
 import { KeptSources } from './keptSources'
 import { OwnActivity } from './ownActivity'
 import { Live } from './live'
@@ -153,7 +156,8 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
-import { Dispatcher, finishTask, Plans, startTask } from './tools/dispatcher'
+import { Dispatcher, finishTask, startTask } from './tools/dispatcher'
+import { checkQuestion } from './tools/questions'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
 import { PluginTools } from './tools/pluginTools'
@@ -224,6 +228,8 @@ interface CommonOptions {
   agentModels?(providers: readonly LoginProvider[]): AgentModels
   /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless `keychain` is given. Tests pass their own. */
   secrets?: SecretStore
+  /** The desktop app started it, whose main process alone has an agent go by 全部放行, as its pages may not (`modeSetter.ts`). */
+  desktopApp?: boolean
   /** The OS keychain the shell offers, which the secrets are then kept with (`keychainVault`). */
   keychain?: Keychain
   /**
@@ -1214,7 +1220,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       return yes?.on === on && yes.model === model && yes.prices?.length === 0
     },
     accountNeeded: options.principalHeader ?? false,
-    ask: (request, signal, via) => asks.ask(request, signal, via),
+    ask: (request, signal) => asks.ask(request, signal),
+    platform: (id) => backends.platform(id),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
   const tools = new ToolRegistry()
@@ -1232,7 +1239,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   pictureEdits.sync()
   const drafts = new Drafts()
-  const providers = providerTools({ net: network, drafts, ask: (request, signal) => asks.ask(request, signal) })
+  const providers = providerTools({ net: network, drafts })
   tools.register(providers.readDocs)
   tools.register(providers.draftProvider)
   const generatedProviders = providerTrialTools({
@@ -1249,9 +1256,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   tools.register(generatedProviders.trialProvider)
   tools.register(generatedProviders.proposeProviderInstall)
-  const plans = new Plans()
   const live = new Live({
     open: () => session,
+    keepStopped: (account, id, at) => standings.setStopped(account, id, at),
     emit: () => emit('agents', live.list()),
     downloads: {
       underWay: (id) => queue.list().some((d) => d.id === id && ['queued', 'running', 'paused'].includes(d.state)),
@@ -1265,10 +1272,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     live,
     session: current,
     grants,
-    plans,
     spend,
-    ask: (request, signal, via) => asks.ask(request, signal, via),
+    turnCap: (account) => preferences(account).agent.turnCap,
     served: options.principalHeader !== undefined,
+    missing: async (id) => {
+      if (await components.present(id)) return null
+      const known = components.list().find((c) => c.id === id)
+      const bytes = known?.size
+      return { name: known?.name ?? id, ...(bytes === undefined ? {} : { bytes }) }
+    },
     own: (account = OWNER) => ownActivity.of(account),
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
@@ -1280,9 +1292,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     registry: tools,
     dispatcher,
     live,
-    plans,
     asks,
     preferences: (account) => preferences(account).agent,
+    mode: (account) => preferences(account).agentMode,
     systemPrompt: SYSTEM_PROMPT,
     emit: (state) => emit('agent', state),
     newId: randomUUID,
@@ -1291,6 +1303,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   tools.register(startTask)
   tools.register(finishTask)
+  tools.register(checkQuestion)
   for (const tool of editTools({
     views,
     catalog: (account) => backends.info(account),
@@ -1318,9 +1331,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
+  const standings: AgentStandings = gateway
+    ? {
+        setMode: (account, agent, mode, keep) => gateway.ask('agentMode', { account, agent, mode, keep }),
+        setStopped: async (account, agent, at) => void (await gateway.ask('agentStopped', { account, agent, at })),
+      }
+    : principals
   principals.onRevoke((id) => {
-    mcp.revoke(id)
     live.gone(`external:${id}`)
+    void session?.questions?.withdraw(({ who }) => who === `external:${id}`, 'gone')
   })
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
@@ -1348,11 +1367,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   registerStoryTools(tools, { newId: randomUUID, now: Date.now, views, catalog: (account) => backends.info(account) })
   registerRunTools(tools, {
     spend,
-    plans,
-    ask: (request, signal) => asks.ask(request, signal),
-    budget: (account) => preferences(account).budget,
-    // A plan's cap is offered at no less than what one agent turn's model calls may spend.
-    turnCap: () => ownerPreferences().agent.turnCap,
   })
   const unfinished = new Unfinished(join(dataDir, 'unfinished'), (message) => logs.add('kernel', 'warn', message))
   const projects = new Projects({
@@ -1371,10 +1385,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async moved(from, to) {
       if (to === null) {
         await KeptRuns.drop(dataDir, from)
+        await dropProjectFiles(dataDir, from)
         return shares.drop(from)
       }
       // The runs first, as they are only renamed, which a full disk still takes.
       await KeptRuns.move(dataDir, from, to)
+      await moveProjectFiles(dataDir, from, to)
       await shares.move(from, to)
       if (hasMaterials) await materials.results.move(from, to)
     },
@@ -1489,6 +1505,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A switch that finished meanwhile has its session closed rather than left running, and its lock let go.
     const other = session
     session = opened
+    const { questions } = opened
+    questions?.listen(({ answered, ended = [] }) => {
+      if (session !== opened) return
+      for (const over of ended) emit('questionOver', over)
+      emit('questions', questions.pending())
+      live.changed()
+      if (answered) agent.answered(opened, answered)
+    })
     const before = locked
     if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
@@ -1635,6 +1659,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     offerAt: async (url) => siteHandlers.siteOffer(url, {}),
     pageOf: (sha256) => updates.lookup({ sha256 }),
     offer: (id) => sites.offer(id),
+    has: (sha256) => library.list().some((m) => m.sha256 === sha256),
     // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
     // goes as the kernel's own, as the dispatcher lets only a caller that holds `admin` reach an `admin` tool.
     download: async (request) => siteHandlers.downloadModel(request, {}),
@@ -1642,11 +1667,22 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway && !options.worker)
+  const setAgentMode = modeSetter({
+    ...{ standings, persons, ownActivity, preferences, inApp: options.desktopApp ?? false },
+    open: () => session,
+    hold: (key, own) => modeHeld(session, live, key, own),
+    letLoose: (principal, name) => {
+      const { account, device } = principal ?? {}
+      // Whoever has the server's other devices at hand is told; a computer of one person has none.
+      if (gateway && account !== undefined && device)
+        return gateway.ask('agentLetLoose', { account, device: { id: device.id, name: device.name }, name })
+    },
+  })
   const handlers = {
-    ...agentRoutes(agent, parts),
+    ...agentRoutes(agent, parts, setAgentMode, (principal, agents) => modesHere(session?.modes, principal, agents)),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
-    ...projectRoutes(parts),
+    ...projectRoutes(parts, setAgentMode),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
     ...colab.handlers,
@@ -1801,6 +1837,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
+      setAgentMode,
       options.mcpLaunch,
     ),
   )
@@ -1960,7 +1997,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (message.type === 'revokeAccount') {
       askPeople()
       // Questions put to their pages end as those pages leave; those for them in particular end only with their access.
-      if (message.closed !== undefined) asks.cancel((ask) => ask.account === message.account)
+      if (message.closed !== undefined) {
+        asks.cancel((ask) => ask.account === message.account)
+        void session?.questions?.withdraw((q) => q.account === message.account, 'gone')
+      }
       for (const listener of revokedAccounts) listener(message.account, message.closed)
     }
     if (message.type === 'server-closing') machines.closing({ at: message.at, reason: message.reason })
@@ -1969,8 +2009,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The turns first, so none puts a new question once the person's are cancelled.
       agent.stopAccount(account)
       asks.cancel((ask) => ask.account === account)
+      void session?.questions?.withdraw((q) => q.account === account, 'stopped')
       session?.cancelAccount(account)
     }
+    if (message.type === 'agentStopped') {
+      const { account, accountName, agent, name, at } = message
+      live.heardStopped({ actor: `external:${agent}`, name, account, accountName }, at)
+    }
+    if (message.type === 'agentMode')
+      modeHeld(session, live, `external:${message.agent}`, message.mode).catch((error: unknown) =>
+        logs.add('kernel', 'warn', `could not go by an agent's mode set elsewhere: ${messageOf(error)}`),
+      )
     if (message.type !== 'rename') return
     const renamed = (async () => {
       const s = current()
@@ -2017,6 +2066,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       logs.add('kernel', 'warn', `could not remove ${path}: ${String(error)}`),
     )
   await principals.load()
+  for (const { id, name, stoppedAt, lastStop } of principals.list()) {
+    if (stoppedAt !== undefined) live.heardStopped({ actor: `external:${id}`, name }, stoppedAt)
+    else live.wasStopped(`external:${id}`, lastStop)
+  }
   await prefs.load()
   await shares.load()
   if (!gateway && !options.worker) await projects.recoverRelocations()

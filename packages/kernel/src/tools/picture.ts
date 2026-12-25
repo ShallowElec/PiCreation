@@ -15,7 +15,7 @@ import { steppedWidth, type ThumbWidth } from '../shared/thumbs'
 import type { ClientView } from '../shared/view'
 
 /** The longest side of a picture an agent is given: what vision models take without scaling it down again. */
-const MAX_SIDE = 1024
+const MAX_SIDE = 1568
 
 export interface AgentPicture {
   mime: 'image/webp'
@@ -135,7 +135,7 @@ const svg = (width: number, height: number, body: string[]): OverlayOptions => (
 })
 
 /**
- * What the page `view` is looking at, drawn from `doc` as a WebP of at most 1024 pixels on its longest side and never
+ * What the page `view` is looking at, drawn from `doc` as a WebP of at most 1568 pixels on its longest side and never
  * more than the page's own pixels: each picture's thumbnail (from `thumbnail`) at its place, frames as named outlines,
  * texts and notes as cards with their names and the start of their words, lines in their roles' colours, the selection
  * with a light contour, and each picture's, text's and note's handle (`label`) in its corner, so a model can tie what it
@@ -215,7 +215,7 @@ export async function composeView(
     if (right <= left || bottom <= top) continue
     const result = shownResult(p)
     const still = result && stillOf(result)
-    const bytes = still === undefined ? null : await thumbnail(still, steppedWidth(r.w, 1) ?? MAX_SIDE)
+    const bytes = still === undefined ? null : await thumbnail(still, steppedWidth(r.w, 1) ?? 1024)
     if (bytes) layers.push({ input: await visiblePart(bytes, r, { left, top, right, bottom }), left, top })
     else below.push(`<rect ${box(r)} fill="${EMPTY}"/>`)
     if (selected.has(id)) outline(r)

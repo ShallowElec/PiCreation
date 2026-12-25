@@ -74,7 +74,7 @@ import { DISK_FULL } from '../shared/reason'
 import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { Accounts, type Account } from './accounts'
-import { agentTokenHandlers, AgentTokens } from './agentTokens'
+import { agentScopes, agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
 import { Disk, diskSpace, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
@@ -373,7 +373,20 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           log(`could not keep the share links of ${project.id}: ${String(error)}`),
         ),
     })
-    const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
+    const lifecycle = new Lifecycle({
+      root,
+      version,
+      accounts,
+      projects,
+      people,
+      kernels,
+      agentTokens,
+      letLoose: (account, device, name) =>
+        streams.emit('agentLetLoose', (c) =>
+          c.account.id === account && c.device.id !== device.id ? { name, device: device.name } : undefined,
+        ),
+      log,
+    })
     /** The requests being answered, and what is written for a page or a kernel that may be gone before it is done. */
     const writing = new Set<Promise<unknown>>()
     /** `work`, which `close` waits for. */
@@ -502,9 +515,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         accounts,
         projects,
         origin: inviteOrigin,
-        made: (account, device, name) =>
+        newMode: async (account) => (await people.get(account)).preferences?.newAgentMode,
+        made: (account, device, name, raised) =>
           streams.emit('agentTokenMade', (c) =>
-            c.account.id === account && c.device.id !== device.id ? { name, device: device.name } : undefined,
+            c.account.id === account && c.device.id !== device.id ? { name, device: device.name, ...(raised && { raised }) } : undefined,
           ),
         log,
       }),
@@ -638,10 +652,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!/^\d{6}$/.test(sent.code)) return again('invalid', WRONG_CODE)
       let result: { issued: { token: string; account: Account } } | { refused: Refusal }
       try {
-        result = await invites.redeem(id, sent.code, async (accountId) => {
+        result = await invites.redeem(id, sent.code, async (accountId, { shell }) => {
           const account = accounts.get(accountId)
           if (!account || account.disabled) throw new KernelError('not-found', NO_INVITE)
-          const { token } = await devices.add(account.id, device, sent.kind, address)
+          // Only a page names its origin, and none is the desktop app.
+          const { token } = await devices.add(account.id, device, sent.kind, address, { shell: shell && req.headers.origin === undefined })
           return { token, account }
         })
       } catch (error) {
@@ -823,13 +838,16 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
-      const { scopes, limits, expiresAt } = agent
+      const { scopes, limits, mode, stoppedAt, lastStop, expiresAt } = agent
       const person: AgentPerson = {
         agent: { id: agent.id, name: agent.name },
         account: { id: account.id, name: account.name },
-        scopes,
+        scopes: agentScopes(scopes, account.role),
         root: join(root, 'people', account.id),
         ...(limits ? { limits } : {}),
+        ...(mode ? { mode } : {}),
+        ...(stoppedAt === undefined ? {} : { stoppedAt }),
+        ...(lastStop === undefined ? {} : { lastStop }),
         expiresAt,
       }
       passOn(req, res, `${url.pathname}${url.search}`, id, state, person)
@@ -856,19 +874,30 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /**
+     * Whether the desktop app's main process sent `req`: by the bearer token of a device that has its mark, and the header
+     * the desktop app keeps its pages from sending. The header alone is nothing, as any program may send it: from an app
+     * without the mark it may do what a page may.
+     */
+    const byShell = (req: IncomingMessage, { device }: Caller): Pick<Caller, 'shell' | 'page'> => {
+      if (bearerOf(req) === undefined || req.headers[SHELL_HEADER] === undefined) return {}
+      return device.shell ? { shell: true } : device.kind === 'desktop' ? { page: true } : {}
+    }
+
+    /**
      * Who `device` and `account` are to `project`'s kernel: what they may do in it as it is shared with them, and besides
      * their own folder the folders of every project shared with them, whose pictures their library shows; none when
      * the project is no longer theirs nor shared with them.
      */
-    const personIn = (project: ProjectEntry, { device, account }: Caller): Person | undefined => {
+    const personIn = (project: ProjectEntry, { device, account, shell }: Caller): Person | undefined => {
       const role = roleIn(project, account.id)
       if (role === undefined) return
       const granted = projects.sharedWith(account.id).map((shared) => join(root, shared.folder))
       return {
-        device: { id: device.id, name: device.name, kind: device.kind },
+        device: { id: device.id, name: device.name, kind: device.kind, ...(device.shell && { shell: true }) },
         account: { id: account.id, name: account.name },
         scopes: scopesIn(project, account),
         root: join(root, 'people', account.id),
+        ...(shell && { shell }),
         ...(granted.length ? { granted } : {}),
         ...(role === 'owner' ? {} : { projectOwner: accounts.get(project.owner)?.name ?? project.owner }),
       }
@@ -1019,8 +1048,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         if (req.method !== 'POST') return turnAway(req, res, 'not-found', '没有这个页面')
         return sites === undefined ? pairDevice(req, res, 'extension') : sitesCall(req, res, sites)
       }
-      // A desktop device token works as the shell's with `SHELL_HEADER` (agent tokens), so only the desktop app's main
-      // process may pair one: a page always names its origin, and no other site's page may send the client header.
+      // Only a program may pair as a desktop app: a page always names its origin, and no other site's page may send the
+      // client header. Whether it may do what the desktop app's main process does is up to who lets it in (`Device.shell`).
       if (pathname === '/pair') {
         if (req.method !== 'POST' || origin !== undefined || req.headers[CLIENT_HEADER] !== 'desktop')
           return turnAway(req, res, 'forbidden', DESKTOP_PAIR)
@@ -1055,9 +1084,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res)
-        // A desktop app's main process: its bearer token, which pages in a browser never send, and the header the
-        // desktop app keeps its pages from sending.
-        const shell = bearerOf(req) !== undefined && who.device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined
         const page = origin === own
         const signedOut = () => {
           if (signedIn(req)) return false
@@ -1065,7 +1091,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           return true
         }
         if (call !== undefined)
-          return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers, signedOut)
+          return gatewayCall(call, req, res, { ...who, ...byShell(req, who), ...(page && { page }) }, handlers, signedOut)
         streams.open(res, who)
         track(res, who.device.id, true)
         return
@@ -1080,7 +1106,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (project !== undefined) {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res)
-        return toProject(req, res, url, project, rest ?? '', who)
+        return toProject(req, res, url, project, rest ?? '', { ...who, ...byShell(req, who) })
       }
       turnAway(req, res, 'not-found', '没有这个页面')
     }
@@ -1120,7 +1146,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     else owner = undefined
     const certificate = shown ? [`  桌面应用指纹  ${shown.spki}`, `  浏览器 SHA-256 指纹  ${shown.certificate}`] : []
     if (owner) {
-      const { id, code } = await invites.create(owner.id)
+      const { id, code } = await invites.create(owner.id, { shell: true })
       const lines = [
         `PiCreation 服务器所有者的邀请，${INVITE_MS / 3_600_000} 小时内有效，只能用一次：`,
         `  链接    ${publicOrigin ? `${publicOrigin}/` : url}i/${id}`,

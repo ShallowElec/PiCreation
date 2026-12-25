@@ -6,6 +6,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { worded } from '@picreation/kernel/shared/reason'
 import { GESTURE_MS, takeGesture, watchGestures } from './pasteGate'
+import type { ServerEntry } from './serverList'
 import { Servers, type DownloadMarks, type Tunnels } from './servers'
 
 // A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
@@ -607,6 +608,33 @@ it.each([
   })
   expect(Object.keys(sent).some((name) => name.toLowerCase() === 'x-picreation-shell')).toBe(kept)
   expect(sent.Authorization).toBe(`Bearer ${TOKEN}`)
+})
+
+it.each<[string, string, (servers: Servers, entry: ServerEntry) => Promise<unknown>]>([
+  ['has a token raised', '/gateway/rpc/agentTokens.raise', (servers, entry) => servers.raiseToken(entry, 't1')],
+  ['lets a device in', '/gateway/rpc/devices.approve', (servers, entry) => servers.approveJoin(entry, 'j1')],
+  ['invites a member', '/gateway/rpc/members.invite', (servers, entry) => servers.invite(entry, '小红')],
+  ['invites a member again', '/gateway/rpc/members.reinvite', (servers, entry) => servers.reinvite(entry, 'm1')],
+  [
+    'sets 全部放行',
+    '/p/0123456789abcdef/rpc/setAgentMode',
+    (s, entry) => s.letLoose(entry, '0123456789abcdef', { agent: 't1', here: false }),
+  ],
+])('%s at a server as main’s own request, which a page cannot make', async (_, path, act) => {
+  const { servers, id } = await oneServer()
+  net.served = { [path]: 'null' }
+  await act(servers, servers.list.get(id)!)
+  expect(net.sent['x-picreation-shell']).toMatch(/^[0-9a-f]{32}$/)
+})
+
+it.each([
+  ['with the mark', { current: true, shell: true }, true],
+  ['without it', { current: true }, false],
+  ['beside another that has it', { shell: true }, false],
+])('tells whether the server lets this desktop pass on what it may: %s', async (_, device, marked) => {
+  const { servers, id } = await oneServer()
+  net.served = { '/gateway/rpc/devices.list': JSON.stringify([device]) }
+  expect(await servers.marked(servers.list.get(id)!)).toBe(marked)
 })
 
 it('says in words why a server cannot be reached, as it is added and in its row, with what the system said beside them', async () => {

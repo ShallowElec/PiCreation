@@ -174,7 +174,7 @@ const PLAIN_KEY = new Set(['cache', 'foreign', 'group', 'idempotency', 'primary'
 const NAMES = ['name', 'key', 'header', 'field']
 
 /** Whether a field or header called `name` holds a secret: `apiKey`, `hf_key`, `X-Auth-Token`, `passphrase`. */
-function isSecret(name: string): boolean {
+export function isSecret(name: string): boolean {
   const words = name
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase()
@@ -203,7 +203,7 @@ function hides(value: Record<string, unknown>, key: string): boolean {
 type Schema = z.core.JSONSchema.JSONSchema
 
 /** `schema` and all it refers to or has a value be one of, each once. */
-function branchesOf(root: Schema, schema: z.core.JSONSchema._JSONSchema, found = new Set<Schema>()): Set<Schema> {
+export function branchesOf(root: Schema, schema: z.core.JSONSchema._JSONSchema, found = new Set<Schema>()): Set<Schema> {
   if (typeof schema === 'boolean' || found.has(schema)) return found
   found.add(schema)
   const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)

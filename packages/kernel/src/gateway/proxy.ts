@@ -28,6 +28,8 @@ export interface Person {
   granted?: string[]
   /** The name of the project's owner, when the project is not theirs but shared with them. */
   projectOwner?: string
+  /** The desktop app's main process sent it (`Principal.shell`). */
+  shell?: true
   /** That the account is the server owner's, said for their browser extension, which holds `sites` alone. */
   serverOwner?: true
 }
@@ -43,6 +45,9 @@ export interface AgentPerson {
   scopes: Scope[]
   root: string
   limits?: Principal['limits']
+  mode?: Principal['mode']
+  stoppedAt?: Principal['stoppedAt']
+  lastStop?: Principal['lastStop']
   /** When the token stops working, which ends its streams at the kernel too. */
   expiresAt: number | null
 }

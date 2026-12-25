@@ -8,9 +8,10 @@
 import { homedir } from 'node:os'
 import { sep } from 'node:path'
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
-import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
+import { ADMIN_CALLS, remoteSettingsSchema, type LetLoose, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
+import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
-import type { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
+import { GATEWAY_CALLS, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { AGENT_CLIENTS, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
 import { installAgent, type AgentInstallation } from './agentInstall'
@@ -92,19 +93,18 @@ export function agentTokenRequest(
   return request
 }
 
+/** What a device gets that joins by an app without the mark. */
+const LIMITED = '这台电脑的权限和浏览器一样，经它加入的设备也是：访问令牌有期限，全部放行只能限时'
+
 /** What agent token `request` lets its holder do, which `holder` begins to say, in the dialog's paragraphs. */
 function grants(request: TokenRequest, holder: string): string[] {
   const allowance = request.limits?.allowance
   const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
-  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
-  const spending = allowance ? `每个项目花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
-  return [
-    `${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`,
-    // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
-    ...(request.limits?.elicit
-      ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
-      : []),
-  ]
+  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one. A new
+  // token never begins with 全部放行, the one mode that asks before none.
+  const asked = allowance ? `每个项目花费超过 ${allowance.amount} ${allowance.currency} 后` : '每次花钱'
+  const spending = `${asked}都会先问你，除非你把它的模式改为「全部放行」。`
+  return [`${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`]
 }
 
 /**
@@ -119,6 +119,71 @@ export function confirmAgentToken(parent: BrowserWindow | null, request: TokenRe
     '访问令牌只显示这一次。',
   ].join('\n\n')
   return confirmIn(parent, '创建 Agent 访问令牌？', detail, '创建')
+}
+
+/** Asks natively in `parent` whether agent token `token` is to reach all there is for one, of the person's on `server` if named. */
+export function confirmRaise(parent: BrowserWindow | null, token: { name: string; scopes: Scope[] }, server?: string): Promise<boolean> {
+  const bounds = server === undefined ? '' : `，以你自己在服务器「${server}」上的权限为限`
+  const detail = `「${token.name}」现在可以${allowed(token.scopes)}。改为「全部」后可以${allowed(ROLES.owner)}${bounds}。它的模式、额度和有效期不变。`
+  return confirmIn(parent, '把访问令牌的权限改为「全部」？', detail, '改为「全部」')
+}
+
+/** How long 全部放行 lasts for, in words. */
+function lengthOf(forMs: number | undefined): string {
+  if (forMs === undefined) return '直到你改回其他模式'
+  const hours = forMs / (60 * 60_000)
+  return `持续约 ${hours < 48 ? `${Math.max(1, Math.round(hours))} 小时` : `${Math.round(hours / 24)} 天`}`
+}
+
+/** Asks natively in `parent` whether agent `name`, of the person's on `server` if named, is to do all `request` lets it unasked. */
+export function confirmLetLoose(parent: BrowserWindow | null, name: string, { here, forMs }: LetLoose, server?: string): Promise<boolean> {
+  const where = `${server === undefined ? '' : `服务器「${server}」上`}${here ? '当前项目里' : '你的所有项目里'}`
+  const detail = [
+    `它在${where}做任何事都不再问你：花钱、删除、安装插件、更改设置、使用密钥和访问令牌，也不受预算和额度限制。`,
+    `${lengthOf(forMs)}。`,
+  ].join('\n\n')
+  return confirmIn(parent, `让「${name}」全部放行？`, detail, '全部放行')
+}
+
+/**
+ * Asks natively in `parent` whether the desktop app asking as `join` is to be let into the person's account on `server`,
+ * by this one, `marked` where that then may do what this one may (`Servers.marked`).
+ */
+export function confirmJoin(parent: BrowserWindow | null, { name, address }: JoinInfo, server: string, marked: boolean): Promise<boolean> {
+  const detail = [
+    `「${name}」从 ${address} 请求用你的账号登录服务器「${server}」。`,
+    `它能打开你的全部项目${marked ? '，也能和这台电脑一样创建长期有效的访问令牌、让 Agent 一直全部放行' : `。${LIMITED}`}。只允许你自己的设备。`,
+  ].join('\n\n')
+  return confirmIn(parent, '允许这台设备加入？', detail, '允许')
+}
+
+/** The name of a member to invite, checked as `members.invite` checks it before anything is asked. */
+export function inviteName(name: unknown): string {
+  const [given] = parseArgs(GATEWAY_CALLS['members.invite'], [name])
+  if (UNPRINTABLE.test(given)) throw new Error('成员的名字不能含换行或控制字符')
+  return given
+}
+
+/** Asks natively in `parent` whether to invite `name` to `server`, `marked` as for `confirmJoin`, `again` where that voids the invite before. */
+export function confirmInvite(
+  parent: BrowserWindow | null,
+  name: string,
+  server: string,
+  { marked, again = false }: { marked: boolean; again?: boolean },
+): Promise<boolean> {
+  const detail = [
+    `拿到邀请的人能以「${name}」的身份登录服务器「${server}」，用服务器的显卡生成。邀请 24 小时内有效，只能用一次。`,
+    marked ? '用邀请加入的桌面应用能为自己的项目创建长期有效的访问令牌、让 Agent 一直全部放行。' : `${LIMITED}。`,
+    ...(again ? ['之前的邀请随即失效。'] : []),
+  ].join('\n\n')
+  return confirmIn(parent, `${again ? '重新邀请' : '邀请'}「${name}」？`, detail, again ? '重新邀请' : '邀请')
+}
+
+/** What agent `agent` of `tokens` is called, the built-in one or that of a token. */
+export function agentName(agent: string, tokens: readonly { id: string; name: string }[]): string {
+  const name = agent === BUILTIN ? '内置 Agent' : tokens.find(({ id }) => id === agent)?.name
+  if (name === undefined) throw new Error('没有这个 Agent')
+  return name
 }
 
 /**
@@ -202,6 +267,20 @@ export function security(
       // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
       const { token, mcp } = await admin('tokens.create', request)
       return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }
+    },
+    async raiseToken(id) {
+      const token = (await admin('tokens.list')).find((t) => t.id === id && t.kind === 'agent')
+      if (!token) throw new Error('没有这个访问令牌')
+      if (!(await confirmRaise(window(), token))) return false
+      await admin('tokens.raise', { id })
+      return true
+    },
+    async letLoose(asked) {
+      const [request] = parseArgs(ADMIN_CALLS['agents.letLoose'], [asked])
+      const agents = (await admin('tokens.list')).filter(({ kind }) => kind === 'agent')
+      if (!(await confirmLetLoose(window(), agentName(request.agent, agents), request))) return false
+      await admin('agents.letLoose', request)
+      return true
     },
     installAgent: ({ client, ...grant }) =>
       queued(async () => {

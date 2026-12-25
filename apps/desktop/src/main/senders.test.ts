@@ -26,6 +26,8 @@ const DESKTOP_ONLY = [
   'setLanShare',
   'pair',
   'createToken',
+  'raiseToken',
+  'letLoose',
   'installAgent',
   'saveSkill',
   'updates',

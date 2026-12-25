@@ -1,6 +1,6 @@
 import type { AgentModels, AgentSecrets } from '@picreation/agent'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
-import type { Cost, Kind } from '@picreation/plugin-api'
+import type { Kind } from '@picreation/plugin-api'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,10 +9,12 @@ import { z } from 'zod'
 import { Activity } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
+import { questionsIn, replying } from './fixtures/decided'
 import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
 import { Ledger } from './ledger'
 import { NodeTypes } from './nodeTypes'
+import { askerOf } from './questions'
 import { Grants } from './permissions'
 import { Project } from './project'
 import { Session, type SessionBackends } from './session'
@@ -20,8 +22,10 @@ import type { Receipt } from './shared/agent'
 import { defaultRecipe, IMAGE } from './shared/image'
 import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
+import type { AgentMode } from './shared/agentMode'
 import type { AskReply, PendingAsk } from './shared/ask'
-import { Dispatcher, Plans } from './tools/dispatcher'
+import type { AgentQuestion } from './shared/question'
+import { Dispatcher } from './tools/dispatcher'
 import { ToolRegistry } from './tools/registry'
 import { LOCAL_LANE } from './runs'
 import { undoTask } from './undo'
@@ -106,6 +110,9 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
     await Ledger.open(join(at, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
     false,
     await Activity.open(join(at, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
+    undefined,
+    undefined,
+    await questionsIn(at),
   )
   sessions.push(opened)
   return opened
@@ -131,6 +138,7 @@ async function setup(
     make?: (secrets: AgentSecrets) => AgentModels
     reply?: (ask: PendingAsk) => AskReply
     error?: (message: string) => void
+    mode?: AgentMode
   } = {},
 ) {
   const grants = new Grants()
@@ -232,20 +240,6 @@ async function setup(
     },
   })
   registry.register({
-    name: 'pay',
-    title: '付钱',
-    description: 'Spends on a run.',
-    effect: 'read',
-    input: none,
-    source: 'builtin',
-    does: [],
-    async run(_args, ctx) {
-      const cost = [{ amount: 2, currency: 'CNY' }]
-      await ctx.session.ledger.add({ at: 0, actor: ctx.actor, turn: ctx.turn, kind: 'run', title: '生成', cost, estimated: false })
-      return { text: 'paid' }
-    },
-  })
-  registry.register({
     name: 'ask_page',
     title: '询问',
     description: 'Asks the person.',
@@ -274,22 +268,21 @@ async function setup(
         at: 0,
         actor: ctx.actor,
         turn: ctx.turn,
-        kind: 'run',
-        title: '生成',
-        cost: [{ amount: 2, currency: 'CNY' }],
+        kind: 'llm',
+        title: '对话',
+        cost: [{ amount: 2, currency: 'USD' }],
         estimated: false,
       })
       return { text: 'paid' }
     },
   })
-  const plans = new Plans()
   const dispatcher = new Dispatcher({
+    missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => current,
     grants,
-    plans,
-    spend: { run: unused },
-    ask: (request, signal) => asks.ask(request, signal),
+    spend: { run: unused, quote: unused },
     error: (message) => expect.fail(message),
     newId: unused,
   })
@@ -306,15 +299,16 @@ async function setup(
     models: (_providers, secrets) => o.make?.(secrets) ?? o.models ?? fauxAgentModels([]),
     registry,
     dispatcher,
-    plans,
     asks,
     preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
+    mode: () => ({ is: o.mode ?? 'auto' }),
     systemPrompt: 'You keep notes on a canvas.',
     emit: () => undefined,
     newId: () => `turn-${++turns}`,
     warn: (message) => expect.fail(message),
     error: o.error ?? ((message) => expect.fail(message)),
   })
+  opened.questions!.listen(({ answered }) => answered && agent.answered(opened, answered))
   /** The receipt of `turn`, once it ended, as `account`, whose turn it was, is shown it. */
   const receipt = async (turn: string, account = OWNER): Promise<Receipt> => {
     const find = async () => (await agent.state(account)).receipts.find((r) => r.turn === turn)
@@ -324,7 +318,7 @@ async function setup(
   const use = (next: Session) => {
     current = next
   }
-  return { agent, session: opened, asks, asked, plans, receipt, release, use, grants }
+  return { agent, session: opened, asks, asked, receipt, release, use, grants }
 }
 
 describe('AgentService', () => {
@@ -463,18 +457,21 @@ describe('AgentService', () => {
     expect([session.bus.stepsOf(turn).length, session.bus.undoPreview({ turn })?.label]).toEqual([2, 'Agent：后来的'])
   })
 
-  it.each<[string, { cost: number; first: FauxResponseStep; plan?: Cost }]>([
-    ['its model calls reach the turn cap', { cost: 0.6, first: calls(['add_note', { name: '灯塔' }]) }],
-    [
-      'what it spends in the plan’s currency reaches the plan’s cap',
-      { cost: 0, first: calls(['pay', {}]), plan: { amount: 2, currency: 'CNY' } },
-    ],
-  ])('stops a turn when %s and says so on its receipt', async (_, { cost, first, plan }) => {
-    const models = fauxAgentModels([first, calls(['add_note', { name: '海' }]), fauxAssistantMessage('不该到这里')], { cost })
-    const { agent, session, plans, receipt } = await setup({ models })
-    if (plan) plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: plan, destructive: [] })
+  it('stops a turn when its model calls reach the turn cap and says so on its receipt', async () => {
+    const replies = [calls(['add_note', { name: '灯塔' }]), calls(['add_note', { name: '海' }]), fauxAssistantMessage('不该到这里')]
+    const { agent, receipt } = await setup({ models: fauxAgentModels(replies, { cost: 0.6 }) })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     expect(await receipt(turn)).toMatchObject({ outcome: 'capped', message: expect.stringContaining('上限') })
+  })
+
+  it('stops no turn at a cap while the person has it in 全部放行', async () => {
+    const models = fauxAgentModels(
+      [calls(['add_note', { name: '灯塔' }]), calls(['add_note', { name: '海' }]), fauxAssistantMessage('加好了。')],
+      { cost: 0.6 },
+    )
+    const { agent, receipt } = await setup({ models, mode: 'bypass' })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '加好了。' })
   })
 
   it.each<[string, (asks: Ask) => Promise<void>]>([
@@ -510,6 +507,50 @@ describe('AgentService', () => {
     use(session)
     expect((await receipt(turn)).outcome).toBe('aborted')
     expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('a yes to what an ended turn asked for starts the next, which does it', async () => {
+    const remove = calls(['remove', { id: 'node-1' }])
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([remove, fauxAssistantMessage('等你决定'), remove, fauxAssistantMessage('删了')]),
+    })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
+    expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: 'Agent：已允许：删除' })
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('hears what the person writes, which lifts their noes, apart from what an answer of theirs has it told', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([
+        calls(['remove', { id: 'a' }], ['remove', { id: 'b' }]),
+        fauxAssistantMessage('等你决定'),
+        fauxAssistantMessage('好'),
+      ]),
+    })
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const heard = vi.spyOn(session.questions!, 'heard')
+    for (const [i, { id, lines }] of session.questions!.pending().entries())
+      await session.questions!.answer(id, replying(lines, i > 0), { account: OWNER, admin: true })
+    await receipt('turn-2')
+    expect(heard).not.toHaveBeenCalled()
+    await agent.prompt('还是删掉吧', { client: 'tab' })
+    expect(heard).toHaveBeenCalledOnce()
+  })
+
+  it('新对话 takes back what the conversation before it asked for, and forgets what that read from outside', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定')]),
+    })
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    expect(session.questions!.pending()).toHaveLength(1)
+    const asker = askerOf({ actor: 'agent:builtin', client: 'tab' })
+    await session.questions!.reads(asker, undefined, 'docs.example')
+    agent.reset({ client: 'tab' })
+    await expect.poll(() => session.questions!.pending()).toEqual([])
+    await expect.poll(() => session.questions!.outside(asker, 'turn-2')).toEqual([])
   })
 
   it('stopping a turn ends the questions it put to its page', async () => {
@@ -549,8 +590,7 @@ describe('AgentService', () => {
 
   it('a turn stopped by 新对话 that spends to its cap afterwards leaves the next turn and its questions alone', async () => {
     const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
-    const { agent, session, asks, plans, receipt, release } = await setup({ models })
-    plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: { amount: 2, currency: 'CNY' }, destructive: [] })
+    const { agent, asks, receipt, release } = await setup({ models })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
     agent.reset({ client: 'tab' })
@@ -598,9 +638,9 @@ describe('AgentService', () => {
       secrets: () => ({ get: async () => ({}), set: unused }),
       registry: new ToolRegistry(),
       dispatcher: { call: unused },
-      plans: new Plans(),
       asks: { ask: unused, cancel: unused },
       preferences: unused,
+      mode: unused,
       systemPrompt: '',
       emit: () => undefined,
       newId: unused,

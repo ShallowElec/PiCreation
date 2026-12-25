@@ -42,6 +42,8 @@ const ANSWERS: { [T in ShellMessage['type']]: Extract<ShellMessage, { type: T }>
   rename: [{ type: 'rename', id: 7, name: '海报' }],
   'server-closing': [{ type: 'server-closing', at: 1_765_000_000_000, reason: 'cap' }],
   cancelAccount: [{ type: 'cancelAccount', account: '0123456789abcdef' }],
+  agentStopped: [{ type: 'agentStopped', account: '0123456789abcdef', accountName: '小林', agent: 'ab', name: 'Claude', at: null }],
+  agentMode: [{ type: 'agentMode', agent: 'ab', mode: { is: 'bypass', until: 1_765_000_000_000, then: 'review' } }],
   revokeAccount: [
     { type: 'revokeAccount', account: '0123456789abcdef' },
     { type: 'revokeAccount', account: '0123456789abcdef', closed: '你已不能访问这个项目' },
@@ -78,7 +80,7 @@ it.each([
       [...args, '--projects', join(dir, 'projects'), '--plugin-catalog', '/nowhere/catalog.json'],
       { silent: true, env: { ...process.env, PICREATION_TOKEN: 'token' } },
     )
-    const exited = once(kernel, 'exit')
+    const exited = once(kernel, 'close')
     onTestFinished(async () => {
       kernel.kill('SIGKILL')
       await exited
@@ -87,9 +89,11 @@ it.each([
     })
     const reports: KernelReport[] = []
     kernel.on('message', (report: KernelReport) => reports.push(report))
+    let said = ''
+    kernel.stderr!.on('data', (text: Buffer) => (said += String(text)))
     // Not before all it said was read, which its exit can come ahead of.
     await once(kernel, 'disconnect')
-    expect((await exited)[0]).toBe(1)
+    expect(await exited, `it said: ${said}`).toEqual([1, null])
     expect(reports.filter((r) => r.type === 'failed' || r.type === 'ready')).toEqual([
       { type: 'failed', message, detail: expect.stringMatching(detail) },
     ])

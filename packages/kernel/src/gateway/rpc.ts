@@ -21,7 +21,7 @@ export interface Caller {
   shell?: true
   /**
    * A page of the gateway's own made the request: its `Origin` is the gateway's, which a browser sets and no other
-   * site's page can.
+   * site's page can. So counts what a desktop app's main process asks that has no mark (`Device.shell`).
    */
   page?: true
 }

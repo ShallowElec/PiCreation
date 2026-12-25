@@ -33,6 +33,8 @@ export interface DeviceInfo {
   lastAddress: string
   /** The device the call came from. */
   current?: true
+  /** A desktop app that may do what only the system's dialog confirms; one without is held to a browser's limits (`UNMARKED`). */
+  shell?: true
 }
 
 /**
@@ -152,8 +154,11 @@ export const SHELL_HEADER = 'x-picreation-shell'
  */
 export const PAGE_TOKEN_DAYS = 30
 
-/** What an agent token on a server may hold: it reads, changes and runs in its person's own projects, and no more. */
-export const AGENT_SCOPES = ['view', 'edit', 'run'] as const satisfies readonly Scope[]
+/** Why a desktop app without `DeviceRef.shell` is held to what a browser may do, and how it gets rid of that. */
+export const UNMARKED = `这台电脑加入时没有经桌面应用允许，和浏览器一样：访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效，可生成的要设额度，全部放行只能限时。要解除限制，先移除这台设备，再用桌面应用里新生成的邀请加入，或重新配对并在已允许的桌面应用里点「允许」`
+
+/** What an agent token on a server may hold: all its person may (`agentScopes`), in their own projects. */
+export const AGENT_SCOPES = ['view', 'edit', 'run', 'own', 'admin'] as const satisfies readonly Scope[]
 
 /** An agent token as its person and the owner see it; never the token itself, which `agentTokens.create` shows once. */
 export interface AgentTokenInfo {
@@ -163,6 +168,11 @@ export interface AgentTokenInfo {
   name: string
   scopes: Scope[]
   limits?: Principal['limits']
+  mode?: Principal['mode']
+  stoppedAt?: Principal['stoppedAt']
+  lastStop?: Principal['lastStop']
+  /** It was made on a page of the server, where page code could have pressed the button; absent of one made before that was noted. */
+  onPage?: boolean
   /** In ms since the epoch; `expiresAt` null never expires. */
   createdAt: number
   expiresAt: number | null
@@ -182,7 +192,7 @@ export interface AgentMcp {
 const agentTokenRequest = tokenRequestSchema
   .refine((request) => request.kind === 'agent', { message: '这里只能创建 Agent 令牌', path: ['kind'] })
   .refine((request) => request.scopes.every((scope) => (AGENT_SCOPES as readonly Scope[]).includes(scope)), {
-    message: 'Agent 令牌只能查看、修改和生成',
+    message: 'Agent 令牌没有这项权限',
     path: ['scopes'],
   })
 
@@ -201,6 +211,8 @@ export const GATEWAY_CALLS = {
     undo: 'none',
     note: '用这个码的设备以你的身份登录，仍要在这里允许',
   }),
+  /** The devices asking to join the caller's account now, as `join` told of each. */
+  'devices.joins': call('own').returns<JoinInfo[]>({ title: '等待加入的设备', at: 'settings', risks: [], undo: 'look' }),
   /** Lets in a device asking to join the caller's account (`join`), which then gets its token. */
   'devices.approve': call('own', z.string()).returns({
     title: '允许设备加入',
@@ -321,6 +333,16 @@ export const GATEWAY_CALLS = {
     risks: [],
     undo: 'look',
   }),
+  /**
+   * Has an agent token of the caller's reach all they may themselves (`AGENT_SCOPES`), keeping its limits and its end; on
+   * a page, one that could be made there.
+   */
+  'agentTokens.raise': call('own', z.string()).returns({
+    title: '把访问令牌的权限改为「全部」',
+    at: 'settings',
+    risks: ['rights', 'expose'],
+    undo: { by: 'agentTokens.revoke' },
+  }),
   /** Revokes an agent token of the caller's, or the owner anyone's: it stops working at once, and its open MCP streams close. */
   'agentTokens.revoke': call('own', z.string()).returns({
     title: '撤销访问令牌',
@@ -362,8 +384,10 @@ export const GATEWAY_EVENTS = {
    * who lists everyone's, and no one else's.
    */
   agentTokens: { scope: 'own' },
-  /** An agent token of the person's was made, heard by their devices other than the one that made it. */
+  /** An agent token of the person's was made, or raised to 「全部」, heard by their devices other than the one that made it. */
   agentTokenMade: { scope: 'own' },
+  /** An agent of the person's was set to 全部放行, heard as `agentTokenMade` is. */
+  agentLetLoose: { scope: 'own' },
   /** A project was shared with the hearer, who had no part in it before: heard by that person's streams alone. */
   projectShared: { scope: 'own' },
 } as const satisfies Record<string, { scope: Scope }>
@@ -375,8 +399,10 @@ export interface GatewayEvents {
   members: MemberInfo[]
   server: DiskInfo
   agentTokens: { account: string; tokens: AgentTokenInfo[] }
-  /** The token's name, and the name of the device it was made on. */
-  agentTokenMade: { name: string; device: string }
+  /** The token's name, and the name of the device it was made on, or `raised` on (`agentTokens.raise`). */
+  agentTokenMade: { name: string; device: string; raised?: true }
+  /** The agent's name, and the name of the device it was done on. */
+  agentLetLoose: { name: string; device: string }
   projectShared: ProjectShared
 }
 

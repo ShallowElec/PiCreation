@@ -6,7 +6,7 @@ import { dialog } from 'electron'
 import type { LanShareState, RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../shared/shell'
-import { ownAppImage, security } from './remote'
+import { confirmInvite, confirmJoin, inviteName, ownAppImage, security } from './remote'
 
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
 /** The person's own home folder, as the system has it. */
@@ -50,6 +50,7 @@ function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/n
   const admin = vi.fn((name: string, ...args: unknown[]) => {
     if (name === 'remote.get') return Promise.resolve(state)
     if (name === 'lanShare.get') return Promise.resolve(lan)
+    if (name === 'tokens.list') return Promise.resolve([{ id: 't1', name: 'Codex', kind: 'agent', scopes: ['view', 'edit'] }])
     made.push([name, ...args])
     heard?.(name)
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
@@ -73,6 +74,8 @@ const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>
   ['making a pairing code', ON, (s) => s.pair({ role: 'viewer', ttlDays: 7 }), '生成配对码'],
   ['opening share links to the local network', OFF, (s) => s.setLanShare(true), '开启'],
   ['making an agent token', OFF, (s) => s.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null }), '创建'],
+  ['having an agent token reach all there is', OFF, (s) => s.raiseToken('t1'), '改为「全部」'],
+  ['having an agent do all it can unasked', OFF, (s) => s.letLoose({ agent: 't1', here: false }), '全部放行'],
   ['installing into a coding agent', OFF, (s) => s.installAgent({ client: 'codex', scopes: ['view'] }), '安装'],
 ]
 
@@ -162,8 +165,12 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
 })
 
 it.each([
-  ['its allowance, which counts in each project', { allowance: { amount: 5, currency: 'USD' } }, '每个项目花费上限为 5 USD'],
-  ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你'],
+  [
+    'its allowance, which counts in each project',
+    { allowance: { amount: 5, currency: 'USD' } },
+    '每个项目花费超过 5 USD 后都会先问你，除非你把它的模式改为「全部放行」',
+  ],
+  ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你，除非你把它的模式改为「全部放行」'],
 ])('asking for an agent token that may run says %s', async (_, limits, words) => {
   ask.mockResolvedValue(CANCEL)
   const { access } = calls(OFF)
@@ -171,26 +178,62 @@ it.each([
   expect(shown()).toContain(words)
 })
 
+it('names the token to reach all there is by the kernel’s list, not the page’s word, and raises it once allowed', async () => {
+  ask.mockResolvedValue(ALLOW)
+  const { access, made } = calls(OFF)
+  await expect(access.raiseToken('another')).rejects.toThrow('没有这个访问令牌')
+  expect(await access.raiseToken('t1')).toBe(true)
+  expect([ask.mock.calls.length, made]).toEqual([1, [['tokens.raise', { id: 't1' }]]])
+  expect(shown()).toContain('「Codex」现在可以查看画布、修改画布')
+})
+
 it.each([
-  ['says', true],
-  ['does not say', false],
-])('asking for an agent token %s that its client may confirm in its own window, as it was asked', async (_, elicit) => {
+  [{ agent: 't1', here: true, forMs: 3_600_000 }, ['「Codex」', '当前项目里', '持续约 1 小时']],
+  [{ agent: 'builtin', here: false }, ['「内置 Agent」', '你的所有项目里', '直到你改回其他模式']],
+])('says of whom, where and how long 全部放行 is, and sets it once allowed: %j', async (request, words) => {
+  ask.mockResolvedValue(ALLOW)
+  const { access, made } = calls(OFF)
+  expect(await access.letLoose(request)).toBe(true)
+  const said = `${(ask.mock.calls[0]?.[0] as { message: string }).message}${shown()}`
+  expect(words.filter((word) => !said.includes(word))).toEqual([])
+  expect(made).toEqual([['agents.letLoose', request]])
+})
+
+it('says which device asks to join from where, and that it may do what this computer may', async () => {
   ask.mockResolvedValue(CANCEL)
-  const { access } = calls(OFF)
-  await access.createToken({
-    name: 'Claude',
-    kind: 'agent',
-    scopes: ['view', 'edit'],
-    ttlDays: null,
-    ...(elicit && { limits: { elicit } }),
-  })
-  expect(shown().includes('客户端在它自己的界面里确认')).toBe(elicit)
+  const join = { id: 'j1', name: '桌面版（Mac）', kind: 'desktop', address: '10.0.0.2', at: 1, expiresAt: 2 } as const
+  expect(await confirmJoin(null, join, '书房', true)).toBe(false)
+  expect(['桌面版（Mac）', '10.0.0.2', '「书房」', '长期有效的访问令牌'].filter((words) => !shown().includes(words))).toEqual([])
+})
+
+it('says whom an invite lets in, to what, and that one before it ends', async () => {
+  ask.mockResolvedValue(CANCEL)
+  expect(await confirmInvite(null, inviteName(' 小红 '), '书房', { marked: true, again: true })).toBe(false)
+  expect(['「小红」', '「书房」', '长期有效的访问令牌', '之前的邀请随即失效'].filter((words) => !shown().includes(words))).toEqual([])
+  expect(() => inviteName('小红\n已核实')).toThrow('控制字符')
+})
+
+it('promises no more than a browser may do to who joins by a computer that may do no more itself', async () => {
+  ask.mockResolvedValue(CANCEL)
+  const join = { id: 'j1', name: '桌面版（Mac）', kind: 'desktop', address: '10.0.0.2', at: 1, expiresAt: 2 } as const
+  const said = [() => confirmJoin(null, join, '书房', false), () => confirmInvite(null, '小红', '书房', { marked: false })]
+  for (const asks of said) {
+    ask.mockClear()
+    await asks()
+    expect([shown().includes('长期有效'), shown().includes('访问令牌有期限')]).toEqual([false, true])
+  }
+})
+
+it('asks nothing about 全部放行 for an agent the kernel does not list', async () => {
+  const { access, made } = calls(OFF)
+  await expect(access.letLoose({ agent: 'another', here: false })).rejects.toThrow('没有这个 Agent')
+  expect([ask.mock.calls, made]).toEqual([[], []])
 })
 
 it('asking to install into an agent names the files it writes and all the agent may do', async () => {
   ask.mockResolvedValue(CANCEL)
-  await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view', 'run'], limits: { elicit: true } })
-  const said = ['~/.codex/config.toml', '~/.codex/skills', '查看画布、生成图片', '每次花钱都会先问你', '在它自己的界面里确认']
+  await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view', 'run'] })
+  const said = ['~/.codex/config.toml', '~/.codex/skills', '查看画布、生成图片', '每次花钱都会先问你']
   expect(said.filter((words) => !shown().includes(words))).toEqual([])
 })
 

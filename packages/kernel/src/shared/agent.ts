@@ -41,8 +41,8 @@ export interface AgentTurn {
   spent: Cost[]
   /** What its model calls have cost, against the cap they may reach (USD, the currency models are priced in). */
   model: { spent: Cost; cap: Cost }
-  /** The cap of the plan the person approved for the turn, which everything it spends in that currency counts against. */
-  plan?: Cost
+  /** What the person agreed that it spends without asking again, which everything it spends in that currency counts against. */
+  agreed?: Cost
 }
 
 /** One action of a turn, as the project's ledger has it. */
@@ -60,7 +60,7 @@ export interface ReceiptEntry {
  * The title of `propose_provider_install` in a receipt: a turn with it read a platform's docs, drafted and tried a
  * provider, which is what repairing one takes, so a page estimates a repair by such a turn's model calls.
  */
-export const PROPOSE_PROVIDER_TITLE = '提议安装平台'
+export const PROPOSE_PROVIDER_TITLE = '安装平台插件'
 
 /** How a turn ended: `capped` is stopped because what it spent reached its cap. */
 export type TurnOutcome = 'done' | 'aborted' | 'capped' | 'error'

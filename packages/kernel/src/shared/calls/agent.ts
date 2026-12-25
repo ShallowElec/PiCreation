@@ -1,6 +1,7 @@
 /** Calls of the built-in agent; what it does reaches the pages on the `agent` channel, its questions on `asks`. */
 import { z } from 'zod'
 import type { AgentState } from '../agent'
+import { modeRequestSchema, type ModeSet } from '../agentMode'
 import { call, type CallTable } from '../rpc'
 
 export const agentCalls = {
@@ -14,6 +15,17 @@ export const agentCalls = {
   }),
   /** Lets an external agent go on that was stopped; what was called off stays so. */
   resumeAgent: call('edit', z.string().min(1)).returns({ title: '让 Agent 继续', at: 'agent', risks: [], undo: { by: 'stopAgent' } }),
+  /** How far an agent of the caller's goes by itself, from its next call on; the built-in one's name is `BUILTIN`. */
+  setAgentMode: call('own', modeRequestSchema).returns({
+    title: '切换 Agent 的模式',
+    at: 'agent',
+    risks: ['rights'],
+    undo: { by: 'setAgentMode' },
+  }),
+  /** The modes that win over their own in the open project, of those of the caller's agents named that have one. */
+  agentModesHere: call('own', z.array(z.string().min(1)).max(100)).returns<Record<string, ModeSet>>({
+    plumbing: 'What the page draws the mode of an agent from that is not at work',
+  }),
   /** Logs the agent in with a provider; what the login asks reaches the calling page as questions. */
   agentLogin: call('own', z.string().min(1), z.enum(['api_key', 'oauth'])).returns({
     title: '登录',

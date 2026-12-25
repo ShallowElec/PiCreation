@@ -10,11 +10,14 @@ import type { Contribution } from '../shared/api'
 import { stepChain } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { staleSteps, stepsOf, type Link, type Step, type StepCheck } from '../shared/steps'
-import { changedStep, handleOf, kindOf, notRetired, pictureOf, write } from './edit'
+import { changedStep, handleOf, kindOf, notRetired, pictureOf, stepWords, write } from './edit'
+import { installs, type Act } from './acts'
+import { Waits } from './consent'
+import { asked } from './asked'
 import { handle } from './handles'
 import { costText } from './read'
 import type { ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
-import { startRuns } from './run'
+import { missingFor, startRuns } from './run'
 
 export interface EditPictureOptions {
   registry: ToolRegistry
@@ -23,8 +26,6 @@ export interface EditPictureOptions {
   /** Makes ids for edit steps. */
   newId(): string
 }
-
-const MAX_STEPS = 20
 
 /** How the description names a kind: its agent text, the settings a call may give, and those only the person can. */
 function kindLine(c: Contribution<'editSteps'>): string {
@@ -86,7 +87,18 @@ function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDe
     input: inputOf(offered),
     source: 'builtin',
     does: ['image.setSteps', 'image.putStep', 'runSteps'],
+    words: () => stepWords(offered),
     targets: ({ picture }) => [picture],
+    async acts({ picture, add = [], remove = [], run }, ctx) {
+      const acts: Act[] = add.length || remove.length ? [{ does: 'image.setSteps' }] : []
+      if (run)
+        acts.push({
+          does: 'runSteps',
+          spends: { kind: 'steps', nodes: [picture], ...(add.length ? { later: true } : {}) },
+          known: [installs(await missingFor(ctx, [picture]))],
+        })
+      return acts
+    },
     async run({ picture: item, add = [], remove = [], run }, ctx) {
       const steps = stepsOf(pictureOf(ctx, item))
       if (add.length || remove.length) {
@@ -118,6 +130,7 @@ function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDe
         lines.push(...(await startRuns(ctx, [item], 'steps')))
       } catch (error) {
         // The steps changed all the same, which the model must know before it tries again.
+        if (error instanceof Waits) return { ...error.answer, text: [...lines, error.answer.text].join('\n') }
         if (error instanceof KernelError) return notRun(lines, error.message)
         throw error
       }
@@ -130,18 +143,19 @@ const notRun = (lines: string[], why: string): ToolResult => ({ text: [...lines,
 
 function inputOf(offered: Contribution<'editSteps'>[]) {
   return z.object({
-    picture: handle('p'),
+    picture: asked('', handle('p')),
     add: z
       .array(
         z.object({
-          step: z.literal(offered.map(kindOf)),
+          step: asked('添加步骤', z.literal(offered.map(kindOf)), { named: true }),
           settings: z.record(z.string(), z.json()).optional().describe('Only the settings that differ from the step’s defaults.'),
         }),
       )
-      .max(MAX_STEPS)
       .optional(),
-    remove: z.array(handle('s')).max(MAX_STEPS).optional().describe('Steps to take out, by the handles this tool lists.'),
-    run: z.boolean().default(false),
+    remove: asked('移除步骤', z.array(handle('s')).optional().describe('Steps to take out, by the handles this tool lists.'), {
+      count: '个',
+    }),
+    run: asked('运行步骤', z.boolean().default(false)),
   })
 }
 

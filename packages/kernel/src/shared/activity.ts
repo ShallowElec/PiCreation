@@ -2,6 +2,7 @@
 import type { Actor, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { ASSET_ID } from './image'
 import type { AgentStopped } from './live'
 
 /**
@@ -36,6 +37,22 @@ export interface ActivityChange {
   /** For a key or a token, of which nothing else is kept. */
   secret?: 'replaced' | 'removed'
 }
+
+const valueSchema = z.union([
+  z.strictObject({ text: z.string(), length: z.int().optional() }),
+  z.strictObject({ asset: z.string().regex(ASSET_ID) }),
+  z.strictObject({ value: z.unknown() }),
+])
+/** `ActivityChange` as the kernel's files hold it. */
+export const changeSchema = z.object({
+  node: z.string().optional(),
+  field: z.string(),
+  line: z.string().optional(),
+  title: z.string().optional(),
+  before: valueSchema.optional(),
+  after: valueSchema.optional(),
+  secret: z.enum(['replaced', 'removed']).optional(),
+})
 
 /** `changes` with `later` ones of the same task or entry: a field keeps the value it had first and gets the one it has now. */
 export function joined(changes: readonly ActivityChange[], later: readonly ActivityChange[]): ActivityChange[] {
@@ -87,8 +104,8 @@ export interface ActivityEntry {
   /** A person said yes to it, and how long it waited for their answer in all, in ms. */
   agreed?: boolean
   waited?: number
-  /** Nobody was asked about it, as what it spends is in what the agent may, or it was in the plan the person approved. */
-  within?: 'allowance' | 'plan'
+  /** Nobody was asked about it, as what it spends is in what the agent may. */
+  within?: 'allowance'
   /** What a call did is outside the project, as a plugin it installed, so no undo of the project takes it back. */
   outside?: boolean
   /** For an undo, the cards that kept something, as someone changed it since. */

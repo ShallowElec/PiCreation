@@ -13,6 +13,7 @@ import type { ActivityNews, ActivityView } from './shared/activity'
 import type { AgentAtWork } from './shared/live'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
+import type { QuestionOver } from './shared/question'
 import {
   EVENTS,
   type BackendInfo,
@@ -43,7 +44,9 @@ export const isFor = (channel: Channel, payload: unknown, principal: Principal |
     ? (payload as PersonNews).account === accountOf(principal)
     : channel === 'activity' && (payload as ActivityNews).own
       ? (payload as ActivityNews).own!.account === accountOf(principal) && refusal(principal, 'own') === null
-      : channel !== 'shares' || principal?.projectOwner === undefined
+      : channel === 'questionOver'
+        ? (payload as QuestionOver).account === accountOf(principal) && (!(payload as QuestionOver).scope || runsMachine(principal))
+        : channel !== 'shares' || principal?.projectOwner === undefined
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {
@@ -96,11 +99,11 @@ function ownServer(info: ServerInfo, account: string): ServerInfo {
   }
 }
 
-/** The agents at work as `account` sees them: of another person's, whose it is, and not what it spends; only the project's owner may stop that. */
+/** The agents at work as `account` sees them: of another person's, whose it is, and neither its mode nor what it spends; only the project's owner may stop that. */
 const agentsFor = (list: AgentAtWork[], account: string, principal: Principal | undefined): AgentAtWork[] =>
-  list.map(({ spent, person, ...agent }) =>
+  list.map(({ spent, mode, person, ...agent }) =>
     (agent.account ?? OWNER) === account
-      ? { ...agent, ...(spent ? { spent } : {}) }
+      ? { ...agent, ...(spent ? { spent } : {}), ...(mode ? { mode } : {}) }
       : {
           ...agent,
           ...(person === undefined ? {} : { person }),
@@ -112,6 +115,7 @@ const agentsFor = (list: AgentAtWork[], account: string, principal: Principal | 
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
     asks: (list, { principal, client }) => shownTo(list, principal, client),
+    questions: (list, { principal }, account) => list.filter((q) => q.account === account && (!q.scope || runsMachine(principal))),
     // Someone who may not run the machine keys only the plugins whose keys are each person's (`routes/plugins.ts`),
     // such as a cloud platform's; an engine or an edit step on the machine is the owner's alone.
     plugins: (state, { principal }, account) =>
@@ -132,13 +136,15 @@ export function personalViews(of: PersonViews) {
     server: (info, _hearer, account) => ownServer(info, account),
     // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.
     materials: (state) => state,
-    // Only the person's own streams hear it (`isFor`).
+    // Only the person's own streams hear them (`isFor`).
+    questionOver: (over) => over,
     person: (news) => news,
   }
   return <C extends PersonChannel>(channel: C, payload: Events[C], hearer: Hearer): Events[C] => {
     const account = accountOf(hearer.principal)
     // A token paired with the owner's own kernel is of the owner's account, and may still not run the machine.
-    if (account === OWNER && channel !== 'asks' && (channel !== 'plugins' || runsMachine(hearer.principal))) return payload
+    if (account === OWNER && channel !== 'asks' && channel !== 'questions' && (channel !== 'plugins' || runsMachine(hearer.principal)))
+      return payload
     return (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
   }
 }

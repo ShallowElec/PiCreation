@@ -66,12 +66,17 @@ export class WorkerAdmin {
 
   /**
    * Gives a request to `project`'s kernel from `person` an id, which it keeps until `close`, as the answer ends; the
-   * request may act as the worker's admin meanwhile when `person` holds `admin`, or is the owner's extension. `events`
+   * request may act as the worker's admin meanwhile when `person` holds `admin`, or is the owner's extension, and never
+   * for an agent of theirs, as the worker is the admin's while a page of theirs asks. `events`
    * says it is the kernel's event stream.
    */
-  open(project: string, person: { scopes: readonly Scope[]; serverOwner?: true }, events: boolean): { id: string; close(): void } {
+  open(
+    project: string,
+    person: { agent?: object; scopes: readonly Scope[]; serverOwner?: true },
+    events: boolean,
+  ): { id: string; close(): void } {
     const id = randomBytes(16).toString('base64url')
-    const power: Power | null = person.scopes.includes('admin') ? 'owner' : person.serverOwner ? 'extension' : null
+    const power: Power | null = person.agent ? null : person.scopes.includes('admin') ? 'owner' : person.serverOwner ? 'extension' : null
     if (power) this.#live.set(id, { project, power, events, following: false })
     return { id, close: () => this.#live.delete(id) }
   }

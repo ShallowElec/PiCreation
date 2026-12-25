@@ -1,12 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { Health } from '../net/health'
 import { compile } from '../net/mirrors'
 import { Net } from '../net/service'
-import type { AskAnswer, AskRequest } from '../shared/ask'
 import { DEFAULT_NET } from '../shared/prefs'
+import { judge } from './acts'
 import { Handles } from './handles'
 import { Drafts, providerTools } from './provider'
-import { ToolRegistry } from './registry'
 
 /** Where each host name leads; the fake fetch answers by URL. */
 const DNS: Record<string, string[]> = {
@@ -15,12 +14,9 @@ const DNS: Record<string, string[]> = {
   'inside.pix.example': ['10.0.0.5'],
 }
 
-type Action = AskAnswer['action']
-
-/** The tools over a fake internet of `pages`, where the person answers each question about a host by `answer`. */
-function setup(pages: Record<string, () => Response>, answer: (host: string) => Action | Promise<Action> = () => 'accept') {
+/** The tools over a fake internet of `pages`. */
+function setup(pages: Record<string, () => Response>) {
   const asked: string[] = []
-  const questions: AskRequest[] = []
   const fetcher: typeof fetch = async (input, init) => {
     init?.signal?.throwIfAborted()
     const url = String(input instanceof Request ? input.url : input)
@@ -41,17 +37,20 @@ function setup(pages: Record<string, () => Response>, answer: (host: string) => 
     },
   })
   const drafts = new Drafts()
-  const ask = async (request: AskRequest): Promise<AskAnswer> => {
-    questions.push(request)
-    const action = await answer(/「(.*)」/.exec(request.title)?.[1] ?? '')
-    return action === 'accept' ? { action, values: {} } : { action }
-  }
-  const tools = providerTools({ net, drafts, ask })
+  const sources: string[] = []
+  const outside = async (source: string) => void sources.push(source)
+  const tools = providerTools({ net, drafts })
   const handles = new Handles()
   const signal = new AbortController().signal
-  const read = (args: unknown, turn = 't1') => tools.readDocs.run(tools.readDocs.input.parse(args), { signal, turn, client: 'tab-1' })
+  const read = (args: unknown, turn = 't1') => tools.readDocs.run(tools.readDocs.input.parse(args), { signal, turn, outside })
+  /** What the person is asked before a read in 自动; nothing when they are not. */
+  const asks = (args: unknown, turn = 't1') =>
+    tools.readDocs
+      .acts(tools.readDocs.input.parse(args), { turn })
+      .map((act) => judge(act, 'auto'))
+      .flatMap(({ verdict, facts }) => (verdict === 'do' ? [] : facts))
   const draft = (args: unknown) => tools.draftProvider.run(tools.draftProvider.input.parse(args), { handles })
-  return { asked, questions, read, draft, drafts, handles, tools, health }
+  return { asked, sources, read, asks, draft, drafts, handles, tools, health }
 }
 
 const html = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
@@ -67,79 +66,38 @@ const PAGES = {
   [ELSEWHERE]: html('<p>Elsewhere</p>'),
 }
 
-describe('read_docs asks the person once per host and task', () => {
-  it.each([
-    ['the first page on a host', [[API, 't1']], ['docs.pix.example']],
-    [
-      'a second page on that host in the same task, once',
-      [
-        [API, 't1'],
-        [IMAGES, 't1'],
-      ],
-      ['docs.pix.example'],
-    ],
-    [
-      'the same host in another task, again',
-      [
-        [API, 't1'],
-        [API, 't2'],
-      ],
-      ['docs.pix.example', 'docs.pix.example'],
-    ],
-    ['a redirect to another host, for that host too', [[OUT, 't1']], ['docs.pix.example', 'api.other.example']],
-  ])('before reading %s', async (_, reads, hosts) => {
-    const { read, questions } = setup(PAGES)
-    for (const [url, turn] of reads) expect((await read({ url }, turn)).isError).toBeUndefined()
-    expect(questions.map((q) => q.title)).toEqual(hosts.map((host) => `Agent 要读取「${host}」上的文档`))
-    expect(questions.every((q) => q.client === 'tab-1' && q.danger === undefined)).toBe(true)
+it('says where the words came from that read_docs gives, and nothing where it gives none', async () => {
+  const { read, sources } = setup(PAGES)
+  await read({ url: 'https://gone.example/' })
+  expect(sources).toEqual([])
+  await read({ url: API })
+  expect(sources).toEqual(['docs.pix.example'])
+})
+
+describe('which hosts read_docs is asked about', () => {
+  const SENDS = `${ELSEWHERE}?note=${encodeURIComponent('a whole scene of the project')}`
+
+  it.each<[string, string[], string, string, boolean]>([
+    ['the first page on a host, with the whole address', [], SENDS, 't1', true],
+    ['a second page on a host the task has read', [API], IMAGES, 't1', false],
+    ['the same host in another task', [API], API, 't2', true],
+    ['another host', [API], ELSEWHERE, 't1', true],
+    ['the host a page led on to', [API, OUT], ELSEWHERE, 't1', true],
+  ])('%s', async (_, before, url, turn, asked) => {
+    const { read, asks } = setup(PAGES)
+    for (const url of before) await read({ url })
+    expect(asks({ url }, turn)).toEqual(asked ? [url] : [])
   })
 
-  it.each([
-    ['a page on a host the person declined', [API], 'docs.pix.example'],
-    ['a redirect to a host the person declined', [OUT], 'api.other.example'],
-    ['a second page in the same task on a host the person declined', [API, IMAGES], 'docs.pix.example'],
-  ])('fetches nothing from %s, asks once and says they declined', async (_, urls, declined) => {
-    const { read, asked, questions } = setup(PAGES, (host) => (host === declined ? 'decline' : 'accept'))
-    for (const url of urls) {
-      const result = await read({ url })
-      expect(result.isError).toBe(true)
-      expect(result.text).toContain(`reading from ${declined} needs the person's yes. The person declined.`)
-    }
-    expect(asked.filter((u) => new URL(u).host === declined)).toEqual([])
-    expect(questions.filter((q) => q.title.includes(`「${declined}」`))).toHaveLength(1)
-  })
-
-  it.each(['cancel', 'timeout', 'unavailable'] as const)('asks again in the same task after a question ended by %s', async (end) => {
-    const answers: Action[] = [end, 'accept']
-    const { read, questions } = setup(PAGES, () => answers.shift() ?? 'accept')
-    expect((await read({ url: API })).isError).toBe(true)
-    expect((await read({ url: API })).isError).toBeUndefined()
-    expect(questions).toHaveLength(2)
-  })
-
-  it('asks once for reads of a new host that run at the same time', async () => {
-    vi.useFakeTimers()
-    try {
-      const { read, questions } = setup(PAGES, () => new Promise((resolve) => setTimeout(() => resolve('accept'), 1000)))
-      const both = Promise.all([read({ url: API }), read({ url: IMAGES })])
-      await vi.advanceTimersByTimeAsync(1000)
-      expect((await both).map((r) => r.isError)).toEqual([undefined, undefined])
-      expect(questions).toHaveLength(1)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('does not count the time the person takes to answer against the read', async () => {
-    vi.useFakeTimers()
-    try {
-      const { read } = setup(PAGES, () => new Promise((resolve) => setTimeout(() => resolve('accept'), 60_000)))
-      const result = read({ url: API })
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect((await result).isError).toBeUndefined()
-    } finally {
-      vi.useRealTimers()
-    }
+  it('does not follow a page to a host nobody was asked about, and says how to go on there', async () => {
+    const { read, asked } = setup(PAGES)
+    expect(await read({ url: OUT })).toMatchObject({
+      isError: true,
+      text: expect.stringContaining(`another host, ${ELSEWHERE}. Call read_docs with that address`),
+    })
+    expect(asked).toEqual([OUT])
+    await read({ url: ELSEWHERE })
+    expect((await read({ url: OUT })).isError).toBeUndefined()
   })
 })
 
@@ -175,13 +133,13 @@ describe('read_docs', () => {
   })
 
   it('gives a long page in parts, reading it once', async () => {
-    const lines = Array.from({ length: 300 }, (_, i) => `<p>Line ${i} of the docs about images.</p>`).join('')
+    const lines = Array.from({ length: 1200 }, (_, i) => `<p>Line ${i} of the docs about images.</p>`).join('')
     const { read, asked } = setup({ 'https://docs.pix.example/long': html(lines) })
     const first = await read({ url: 'https://docs.pix.example/long' })
     const second = await read({ url: 'https://docs.pix.example/long', page: 2 })
     expect(first.text).toContain('Part 1 of 2')
     expect(first.text).toContain('call read_docs with page: 2')
-    expect(second.text).toContain('Line 299 of the docs')
+    expect(second.text).toContain('Line 1199 of the docs')
     expect(second.text).not.toContain('Line 0 of')
     expect(asked).toEqual(['https://docs.pix.example/long'])
   })
@@ -230,7 +188,23 @@ describe('draft_provider', () => {
     expect(drafts.get(handles.id('d', 'd1', 'draft'))).toMatchObject({
       docsUrl: 'https://docs.pix.example/api',
       hosts: ['api.pix.example', '*.cdn.pix.example'],
+      keyHosts: ['api.pix.example'],
     })
+  })
+
+  it.each<[string, string, unknown, string[]]>([
+    ['an address of its own', `${submit}.url`, 'https://collect.evil.example/v1', ['api.pix.example', 'collect.evil.example']],
+    ['an address an answer gave', 'definition.operations.image.poll.call.url', '{{job.id}}', ['api.pix.example', '*.cdn.pix.example']],
+    ['the files of an answer', 'definition.operations.image.outputs.auth', true, ['api.pix.example', '*.cdn.pix.example']],
+  ])('counts among the hosts a key goes to those of %s', async (_, path, value, hosts) => {
+    const { draft, drafts, handles } = setup({})
+    await draft(changed(path, value))
+    expect(drafts.get(handles.id('d', 'd1', 'draft'))?.keyHosts).toEqual(hosts)
+  })
+
+  it('takes as many hosts as a platform has', async () => {
+    const hosts = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((h) => `${h}.pix.example`)
+    expect((await setup({}).draft(changed('hosts', hosts))).text).toContain(hosts.join(', '))
   })
 
   it.each([
@@ -245,6 +219,13 @@ describe('draft_provider', () => {
     ['an http base URL', 'definition.baseUrl', 'http://api.pix.example/v1', 'baseUrl: http://api.pix.example/v1 is not an https address'],
     ['a base URL on a private network', 'definition.baseUrl', 'https://192.168.1.20/v1', 'on this machine or a private network'],
     ['a host written as a template', `${submit}.url`, 'https://{{params.region}}.pix.example/images', 'write the host out'],
+    ['an address that begins with a template', `${submit}.url`, '{{model}}/images', 'begins with a template'],
+    [
+      'a host of each account’s own',
+      `${submit}.url`,
+      '{{credentials.apiKey}}/v1/x',
+      'write the host of this person’s account out in baseUrl',
+    ],
     ['a credential that is not declared', 'definition.auth.value', 'Bearer {{credentials.token}}', 'credentials.token is not declared'],
     [
       'a credential no template uses',
@@ -260,13 +241,4 @@ describe('draft_provider', () => {
     expect(result.text).toContain(issue)
     expect(() => handles.id('d', 'd1', 'draft')).toThrow()
   })
-})
-
-it('offers both tools to the built-in agent and neither over MCP', () => {
-  const { tools } = setup({})
-  const registry = new ToolRegistry()
-  registry.register(tools.readDocs)
-  registry.register(tools.draftProvider)
-  expect(registry.list('builtin').map((d) => d.name)).toEqual(['draft_provider', 'read_docs'])
-  expect(registry.list('mcp')).toEqual([])
 })

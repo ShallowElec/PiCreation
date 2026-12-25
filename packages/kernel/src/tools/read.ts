@@ -36,6 +36,7 @@ import {
   textModeOf,
   type CastMember,
   type ImageParams,
+  ran,
 } from '../shared/image'
 import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
@@ -70,7 +71,6 @@ const MAX_FRAMES = 20
 const MAX_TEXTS = 10
 const MAX_RESULTS = 16
 const MAX_INPUTS = 3
-const MAX_MODELS = 40
 /** Pictures to a page of `find_items`. */
 const PAGE = 20
 /** The longest line for a picture, so that a page of `find_items` always fits under the dispatcher's cap. */
@@ -488,7 +488,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '查看卡片',
     description:
       'One picture in full: its recipe, the pictures feeding it and those it feeds with their roles, its results, and its ' +
-      'edit steps. With images: true, also the picture it shows now, at most 1024 pixels on its longest side. Or one text ' +
+      'edit steps. With images: true, also the picture it shows now, at most 1568 pixels on its longest side. Or one text ' +
       'or note in full: its name, the pictures a text feeds, and all its words.',
     effect: 'read',
     input: z.object({
@@ -528,6 +528,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (!s) throw new KernelError('not-found', 'It is no longer on the canvas. Find it again with find_items or canvas_view.')
       const own = handles.of('p', item)
       const { p } = s
+      // Its prompt and settings are what its file says, which anyone may have written.
+      if (p.results.some((r) => r.made && !ran(r))) await ctx.outside(`「${excerpt(p.name)}」的文件信息`)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const shot = shotNames(doc).get(p.shotId ?? '')
       const lines = [
@@ -659,7 +661,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               ),
             ]
           : []
-      const models = found.slice(0, MAX_MODELS).map((m) => {
+      const models = found.map((m) => {
         const b = backends.get(m.backend)
         const places = placesOf(info, m.id)
         const place = placeOf(info, m.id)

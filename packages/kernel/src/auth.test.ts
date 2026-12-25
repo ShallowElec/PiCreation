@@ -223,6 +223,18 @@ it.each([
   expect(principalFor(header, caller, dir).serverOwner).toBe(kept)
 })
 
+it('takes a gateway’s word that the desktop app itself asks', () => {
+  const caller = { id: 'c', name: 'c', kind: 'owner' as const, scopes: ['view' as const], createdAt: 0, expiresAt: null }
+  const person = {
+    device: { id: 'd', name: 'd', kind: 'desktop' },
+    account: { id: 'a', name: 'a' },
+    scopes: ['view'],
+    root: join(dir, 'a'),
+  }
+  const shell = (said: object) => principalFor(JSON.stringify({ ...person, ...said }), caller, dir).shell
+  expect([shell({ shell: true }), shell({})]).toEqual([true, undefined])
+})
+
 it("names an agent a gateway names by its token, and what it does by its person's name", () => {
   const caller = {
     id: 'c',
@@ -241,4 +253,52 @@ it("names an agent a gateway names by its token, and what it does by its person'
   })
   const agent = principalFor(header, caller, dir)
   expect([agent.name, namedAccount(agent), originOf(agent).accountName]).toEqual(['Claude Code', { id: 'a', name: 'Ann' }, 'Ann'])
+})
+
+it('takes an agent whose token was made while its client could still be asked, with the allowance it has', () => {
+  const caller = { id: 'owner', name: '所有者', kind: 'owner' as const, scopes: ['view' as const], createdAt: 0, expiresAt: null }
+  const allowance = { amount: 5, currency: 'CNY' }
+  const header = JSON.stringify({
+    agent: { id: 't1', name: 'Claude Code' },
+    account: { id: 'a', name: 'Ann' },
+    scopes: ['view'],
+    root: join(dir, 'a'),
+    limits: { allowance, elicit: true },
+    expiresAt: null,
+  })
+  expect(principalFor(header, caller, dir).limits).toEqual({ allowance })
+})
+
+it('keeps the mode an agent goes by and that it was stopped past a restart, and neither where it could not be saved', async () => {
+  const store = await principals()
+  const { principal } = await store.create({ ...request(null), kind: 'agent' })
+  await store.setMode('owner', principal.id, { is: 'review' }, true)
+  await store.setStopped('owner', principal.id, 5)
+  expect((await principals()).list()[0]).toMatchObject({ mode: { is: 'review' }, stoppedAt: 5, lastStop: 5 })
+  await rm(dir, { recursive: true })
+  await expect(store.setMode('owner', principal.id, { is: 'bypass' }, true)).rejects.toThrow()
+  await expect(store.setStopped('owner', principal.id, null)).rejects.toThrow()
+  expect(store.list()[0]).toMatchObject({ mode: { is: 'review' }, stoppedAt: 5, lastStop: 5 })
+  await mkdir(dir)
+  await store.setStopped('owner', principal.id, null)
+  await store.setMode('owner', principal.id, { is: 'bypass', until: 9 }, true)
+  const [kept] = (await principals()).list()
+  expect(kept).toMatchObject({ mode: { is: 'bypass', until: 9, then: 'review' }, lastStop: 5 })
+  expect(kept).not.toHaveProperty('stoppedAt')
+})
+
+it('raises an agent’s token to 「全部」 past a restart, keeping its limits, its end and its mode, and no device’s', async () => {
+  const store = await principals()
+  const limits = { allowance: { amount: 5, currency: 'CNY' } }
+  const { principal, token } = await store.create({ ...request(60_000), kind: 'agent', scopes: ['view'], limits }, undefined, 'review')
+  const device = await store.create({ ...request(null), kind: 'device', scopes: ['view'] })
+  await store.raise(principal.id)
+  await expect(store.raise(device.principal.id)).rejects.toThrow('没有这个 Agent')
+  const kept = (await principals()).verify(token)
+  expect(kept).toEqual({
+    ...principal,
+    mode: { is: 'review' },
+    scopes: ['view', 'edit', 'run', 'own', 'admin'],
+    lastUsedAt: expect.any(Number),
+  })
 })

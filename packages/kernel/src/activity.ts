@@ -10,10 +10,18 @@ import { readFile, truncate } from 'node:fs/promises'
 import { z } from 'zod'
 import { briefly } from './activityChanges'
 import { Lines } from './append'
+import type { Ruling } from './questions'
 import { originSchema } from './runs'
 import type { AskAnswer } from './shared/ask'
-import { activityKinds, activityOutcomes, joined, type ActivityChange, type ActivityEntry, type ActivityView } from './shared/activity'
-import { ASSET_ID } from './shared/image'
+import {
+  activityKinds,
+  activityOutcomes,
+  changeSchema,
+  joined,
+  type ActivityChange,
+  type ActivityEntry,
+  type ActivityView,
+} from './shared/activity'
 
 /** Where in a project its activity is, and in a person's folder that of their settings. */
 export const ACTIVITY = 'agent/activity.jsonl'
@@ -27,20 +35,6 @@ const KEPT = 0.7
 /** How long further changes of an entry are gathered, as while a person types or drags. */
 const GATHER_MS = 1000
 
-const valueSchema = z.union([
-  z.strictObject({ text: z.string(), length: z.int().optional() }),
-  z.strictObject({ asset: z.string().regex(ASSET_ID) }),
-  z.strictObject({ value: z.unknown() }),
-])
-const changeSchema = z.object({
-  node: z.string().optional(),
-  field: z.string(),
-  line: z.string().optional(),
-  title: z.string().optional(),
-  before: valueSchema.optional(),
-  after: valueSchema.optional(),
-  secret: z.enum(['replaced', 'removed']).optional(),
-})
 const entrySchema = originSchema.omit({ accountName: true, call: true }).extend({
   id: z.string().min(1),
   at: z.number(),
@@ -61,6 +55,7 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   said: z.string().optional(),
   agreed: z.boolean().optional(),
   waited: z.number().optional(),
+  within: z.literal('allowance').optional(),
   outside: z.boolean().optional(),
   kept: z.array(z.string()).optional(),
   of: z.array(z.string()).optional(),
@@ -403,6 +398,8 @@ export class CallRecord {
   answer: AskAnswer['action'] | undefined
   /** Whether the person said yes to any, and how long they took over all. */
   agreed = false
+  /** What became of the question it needed a yes to, where it had none. */
+  ruled: Extract<Ruling, { is: 'no' | 'wait' }> | undefined
   waited = 0
   /** What let it through without asking (`ActivityEntry.within`). */
   within: ActivityEntry['within']

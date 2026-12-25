@@ -65,6 +65,7 @@ async function ended(
     runs: [],
     openRequests: [],
     asks: [],
+    questions: [],
     project: { name: 'Sea' },
     plugins: { plugins: [] },
     contributions: { entries: [] },

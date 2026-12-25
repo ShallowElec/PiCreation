@@ -13,6 +13,7 @@ import type { Busy } from '../kernel'
 import { takeLock } from '../lock'
 import { KeptRuns } from '../keptRuns'
 import { Shares } from '../shares'
+import type { DeviceInfo } from '../shared/gateway'
 import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
@@ -1107,10 +1108,21 @@ describe("a server's people and their projects", () => {
 })
 
 /** The owner signed in on a gateway started anew: its address and their cookie. */
-async function signedInOwner(): Promise<{ url: string; cookie: string }> {
+async function signedInOwner(app = false): Promise<{ url: string; cookie: string }> {
   const { url } = await start()
   const { link, code } = await ownerInvite()
+  if (app) return { url, cookie: `picreation=${await redeemedByApp(link, code)}` }
   return { url, cookie: (await redeem(link, code)).headers.get('set-cookie')!.split(';')[0]! }
+}
+
+/** The token of a desktop app that redeems an invite, as any program may that says it is one. */
+const redeemedByApp = async (link: string, code: string): Promise<string> => {
+  const answer = await fetch(link, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-picreation-client': 'desktop' },
+    body: JSON.stringify({ code, name: '笔记本', kind: 'desktop' }),
+  })
+  return ((await answer.json()) as { token: string }).token
 }
 
 /** Calls the gateway's own `name` as the device holding `cookie`, as its page does. */
@@ -2026,8 +2038,8 @@ describe('disabling and deleting a member', () => {
 })
 
 /** The owner, signed in, with their first project, and the member 小红 signed in too: their cookies and ids, and the project's id. */
-async function ownerAndMember() {
-  const { url, cookie: owner } = await signedInOwner()
+async function ownerAndMember(app = false) {
+  const { url, cookie: owner } = await signedInOwner(app)
   const project = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', owner)).headers.get('location')!)![1]!
   const cookie = await member(url, owner, '小红')
   const people = (await accounts()) as { id: string; name: string }[]
@@ -2385,14 +2397,14 @@ describe("a person's agent tokens", () => {
    * project, her cookie and her desktop's token, her id and her project.
    */
   async function withDesktop() {
-    const people = await ownerAndMember()
-    const invite = (await callGateway(people.url, people.owner, 'members.reinvite', people.memberId)).body as { path: string; code: string }
-    const signedIn = await fetch(new URL(invite.path, people.url), {
+    const people = await ownerAndMember(true)
+    const invited = await fetch(new URL('/gateway/rpc/members.reinvite', people.url), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-picreation-client': 'desktop' },
-      body: JSON.stringify({ code: invite.code, name: '笔记本', kind: 'desktop' }),
+      headers: { 'x-picreation-client': 'desktop', authorization: `Bearer ${people.owner.split('=')[1]}`, ...SHELL },
+      body: JSON.stringify([people.memberId]),
     })
-    const desktop = ((await signedIn.json()) as { token: string }).token
+    const { path, code } = (await invited.json()) as { path: string; code: string }
+    const desktop = await redeemedByApp(new URL(path, people.url).href, code)
     const home = (await get(people.url, '/', '', { authorization: `Bearer ${desktop}` })).headers.get('location')!
     return { ...people, desktop, own: /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]! }
   }
@@ -2501,7 +2513,6 @@ describe("a person's agent tokens", () => {
     { token: 'for 31 days', asked: { ttlMs: 31 * DAY, limits: ALLOWANCE }, from: 'own', status: 400 },
     { token: 'for good', asked: { ttlMs: null, limits: ALLOWANCE }, from: 'own', status: 400 },
     { token: 'that may run, without an allowance', asked: { ttlMs: DAY }, from: 'own', status: 400 },
-    { token: 'that may ask its client', asked: { ttlMs: DAY, limits: { ...ALLOWANCE, elicit: true } }, from: 'own', status: 400 },
     { token: 'from another site’s page', asked: { ttlMs: DAY, limits: ALLOWANCE }, from: 'https://example.com', status: 403 },
   ])("answers $status to a browser's ask for a token $token", async ({ asked, from, status }) => {
     const { url, cookie } = await withDesktop()
@@ -2511,6 +2522,179 @@ describe("a person's agent tokens", () => {
       body: JSON.stringify([{ name: 'Claude Code', kind: 'agent', scopes: ALL, ...asked }]),
     })
     expect(answer.status).toBe(status)
+  })
+
+  it('gives an agent what its person may do and no more, and refuses a member a token of the server’s', async () => {
+    const { url, cookie } = await withDesktop()
+    const answers = [
+      ['view', 'edit', 'run', 'own'],
+      ['view', 'admin'],
+    ].map((scopes) =>
+      fetch(new URL('/gateway/rpc/agentTokens.create', url), {
+        method: 'POST',
+        headers: { cookie, origin: new URL(url).origin },
+        body: JSON.stringify([{ name: 'Codex', kind: 'agent', scopes, ttlMs: DAY, limits: ALLOWANCE }]),
+      }),
+    )
+    expect((await Promise.all(answers)).map((answer) => answer.status)).toEqual([200, 403])
+  })
+
+  it('passes on the mode and the stop a kernel had an agent given, and tells the person’s other devices of 全部放行', async () => {
+    const { url, cookie, desktop, own, memberId } = await withDesktop()
+    const { token, info } = await agentOf(url, desktop)
+    const other = await gatewayEvents(url, '', { authorization: `Bearer ${desktop}` })
+    await opened(url, own, cookie)
+    const ofAgent = { account: memberId, agent: info.id }
+    await ask(url, own, cookie, { op: 'agentMode', ...ofAgent, mode: { is: 'bypass' }, keep: true })
+    await ask(url, own, cookie, { op: 'agentStopped', ...ofAgent, at: 5 })
+    await ask(url, own, cookie, { op: 'agentLetLoose', account: memberId, device: { id: 'd', name: '书房的电脑' }, name: 'Claude Code' })
+    const passed = (await (await mcp(url, own, { authorization: `Bearer ${token}` })).json()) as { headers: Record<string, string> }
+    expect(JSON.parse(passed.headers['x-picreation-principal']!)).toMatchObject({ mode: { is: 'bypass' }, stoppedAt: 5, lastStop: 5 })
+    expect(await other.next('agentLetLoose')).toEqual({ name: 'Claude Code', device: '书房的电脑' })
+    // Every kernel of theirs it may be at work at goes by it.
+    await vi.waitFor(async () => expect(await heard(own)).toContainEqual({ type: 'agentMode', agent: info.id, mode: { is: 'bypass' } }))
+  })
+
+  it.each<[string, (o: { desktop: string; cookie: string }) => Record<string, string>, true | undefined]>([
+    ['the desktop app itself', ({ desktop }) => ({ authorization: `Bearer ${desktop}`, ...SHELL }), true],
+    ['a page in the desktop app', ({ desktop }) => ({ authorization: `Bearer ${desktop}` }), undefined],
+    ['a browser that sends the header', ({ cookie }) => ({ cookie, ...SHELL }), undefined],
+  ])('tells a project’s kernel that a request is of the desktop app itself, and not of a page: %s', async (_, headers, shell) => {
+    const people = await withDesktop()
+    await opened(people.url, people.own, people.cookie)
+    const { heard } = await echoed(people.url, `/p/${people.own}/rpc/session`, '', headers(people))
+    expect((JSON.parse(heard.headers['x-picreation-principal']!) as { shell?: true }).shell).toBe(shell)
+  })
+
+  /** The token of a desktop app that joined with a code of `cookie`'s, let in by a call with `headers`. */
+  async function letIn(url: string, cookie: string, headers: Record<string, string>): Promise<string> {
+    const stream = await gatewayEvents(url, cookie)
+    const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
+    const paired = desktopPairs(url, code)
+    const { id } = await stream.next<{ id: string }>('join')
+    const approved = await fetch(new URL('/gateway/rpc/devices.approve', url), {
+      method: 'POST',
+      headers: { 'x-picreation-client': 'tab', ...headers },
+      body: JSON.stringify([id]),
+    })
+    expect(approved.status).toBe(200)
+    return ((await (await paired).json()) as { token: string }).token
+  }
+
+  it.each<[string, (o: { desktop: string; cookie: string }) => Record<string, string>, 200 | 400]>([
+    ['the desktop app itself', ({ desktop }) => ({ authorization: `Bearer ${desktop}`, ...SHELL }), 200],
+    ['a page in the desktop app', ({ desktop }) => ({ authorization: `Bearer ${desktop}` }), 400],
+    ['a page in a browser that sends the header', ({ cookie }) => ({ cookie, ...SHELL }), 400],
+  ])('has the header of the desktop app count only from one the app itself let in after its dialog, here by %s', async (_, by, status) => {
+    const people = await withDesktop()
+    const { url, cookie } = people
+    const authorization = `Bearer ${await letIn(url, cookie, by(people))}`
+    const made = await create(url, { authorization, ...SHELL })
+    expect([made.status, (await made.text()).includes('重新配对')]).toEqual([status, status === 400])
+  })
+
+  it('has a desktop app let in from a page make on its page what a browser may', async () => {
+    const { url, cookie } = await withDesktop()
+    const authorization = `Bearer ${await letIn(url, cookie, { cookie })}`
+    const ask = (ttlMs: number) =>
+      fetch(new URL('/gateway/rpc/agentTokens.create', url), {
+        method: 'POST',
+        headers: { origin: new URL(url).origin, authorization },
+        body: JSON.stringify([{ name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs }]),
+      })
+    expect([(await ask(DAY)).status, (await ask(31 * DAY)).status]).toEqual([200, 400])
+  })
+
+  it('tells a device whether it has the mark', async () => {
+    const people = await withDesktop()
+    const authorization = `Bearer ${await letIn(people.url, people.cookie, { cookie: people.cookie })}`
+    const shells = [`Bearer ${people.desktop}`, authorization].map(async (bearer) => {
+      const headers = { 'x-picreation-client': 'desktop', authorization: bearer }
+      const answer = await fetch(new URL('/gateway/rpc/devices.list', people.url), { method: 'POST', headers, body: '[]' })
+      return ((await answer.json()) as DeviceInfo[]).find((device) => device.current)?.shell
+    })
+    expect(await Promise.all(shells)).toEqual([true, undefined])
+  })
+
+  it('has a desktop app without the mark make and raise tokens itself, held to what a browser may', async () => {
+    const { url, cookie } = await withDesktop()
+    const authorization = `Bearer ${await letIn(url, cookie, { cookie })}`
+    const ask = (call: string, arg: unknown, headers: Record<string, string> = SHELL) =>
+      fetch(new URL(`/gateway/rpc/agentTokens.${call}`, url), {
+        method: 'POST',
+        headers: { 'x-picreation-client': 'desktop', authorization, ...headers },
+        body: JSON.stringify([arg]),
+      })
+    const token = { name: 'Codex', kind: 'agent', scopes: ['view'], ttlMs: DAY, limits: ALLOWANCE }
+    const made = await ask('create', token)
+    const { info } = (await made.json()) as { info: { id: string; onPage: boolean } }
+    expect([made.status, info.onPage, (await ask('raise', info.id)).status]).toEqual([200, true, 200])
+    const refused = await ask('create', { ...token, scopes: ['run'], limits: undefined })
+    expect([refused.status, await refused.text()]).toEqual([400, expect.stringContaining('要设额度')])
+    // Without the header it is neither the app itself nor a page, such as a frame of another site in it.
+    expect((await ask('create', token, {})).status).toBe(403)
+  })
+
+  it('has the header count for nothing from a device a page redeemed an invite for', async () => {
+    const { url, owner, memberId } = await ownerAndMember()
+    const { path, code } = (await callGateway(url, owner, 'members.reinvite', memberId)).body as { path: string; code: string }
+    const redeemed = await fetch(new URL(path, url), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+      body: JSON.stringify({ code, name: '笔记本', kind: 'desktop' }),
+    })
+    const { token } = (await redeemed.json()) as { token: string }
+    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(400)
+  })
+
+  it('has the header count for nothing from a program that redeemed an invite a page made', async () => {
+    const { url, owner, memberId } = await ownerAndMember(true)
+    const { path, code } = (await callGateway(url, owner, 'members.reinvite', memberId)).body as { path: string; code: string }
+    const token = await redeemedByApp(new URL(path, url).href, code)
+    expect((await create(url, { authorization: `Bearer ${token}`, ...SHELL })).status).toBe(400)
+  })
+
+  it('invites nobody again but members, so no page has its own person’s account make a desktop app that counts', async () => {
+    const { url, owner, cookie, memberId } = await ownerAndMember()
+    const { account } = (await callGateway(url, owner, 'me')).body as { account: { id: string } }
+    expect((await callGateway(url, owner, 'members.reinvite', account.id)).status).toBe(404)
+    expect((await callGateway(url, cookie, 'members.reinvite', memberId)).status).toBe(403)
+  })
+
+  it('lists the devices waiting to join to their person alone', async () => {
+    const { url, owner, cookie } = await ownerAndMember()
+    const { join } = await joining(url, cookie)
+    expect((await callGateway(url, cookie, 'devices.joins')).body).toEqual([join])
+    expect((await callGateway(url, owner, 'devices.joins')).body).toEqual([])
+  })
+
+  it('raises no token for a page in the desktop app, whose own dialog asks first', async () => {
+    const { url, desktop } = await withDesktop()
+    const { info } = await agentOf(url, desktop)
+    const answer = await fetch(new URL('/gateway/rpc/agentTokens.raise', url), {
+      method: 'POST',
+      headers: { origin: new URL(url).origin, authorization: `Bearer ${desktop}` },
+      body: JSON.stringify([info.id]),
+    })
+    expect([answer.status, await answer.text()]).toEqual([403, expect.stringContaining('系统对话框')])
+  })
+
+  it('has a new token begin with the mode its person chose for new agents, and one raised by them reach all they may', async () => {
+    const { url, cookie, desktop, own, memberId } = await withDesktop()
+    await opened(url, own, cookie)
+    await ask(url, own, cookie, { op: 'patch', account: memberId, patch: { preferences: { newAgentMode: 'review' } } })
+    const { token, info } = await agentOf(url, desktop)
+    const raised = await fetch(new URL('/gateway/rpc/agentTokens.raise', url), {
+      method: 'POST',
+      headers: { 'x-picreation-client': 'desktop', authorization: `Bearer ${desktop}`, ...SHELL },
+      body: JSON.stringify([info.id]),
+    })
+    expect(raised.status).toBe(200)
+    const heard = (await (await mcp(url, own, { authorization: `Bearer ${token}` })).json()) as { headers: Record<string, string> }
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({
+      mode: { is: 'review' },
+      scopes: ['view', 'edit', 'run', 'own'],
+    })
   })
 
   it("tells the person's other devices of a token made on a page, and not the device that made it", async () => {

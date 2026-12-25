@@ -24,6 +24,7 @@ import { SecretInput } from '../ui/inputs'
 import { CountBadge } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Details } from './Details'
+import { Rows, Says } from './Rows'
 import {
   buttons,
   COUNTDOWN,
@@ -35,8 +36,10 @@ import {
   sendAnswer,
   valuesOf,
   visibleAsks,
+  wants,
   type Answer,
   type Drafts,
+  type PageAsk,
 } from './asks'
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
@@ -87,15 +90,16 @@ export function AskCard({
   only?: (ask: PendingAsk) => boolean
 }) {
   const asks = useStore(store, (s) => s.asks)
+  const questions = useStore(store, (s) => s.questions)
   const joins = useStore(store, (s) => s.joins)
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   useSyncExternalStore(hear, () => claimed)
   const mine = only ?? ((a: PendingAsk) => ![...claims].some((claim) => claim(a)))
-  const shown = visibleAsks(pageAsks(asks, joins), client, answered).filter(mine)
+  const shown = visibleAsks(pageAsks({ asks, questions, joins }, answered), client, answered).filter(mine)
   const first = useStore(store, (s) => s.askFirst)
   const ask = shown.find((a) => a.id === first?.id) ?? shown[0]
   // The question last shown stays while the card folds away, after it left the list.
-  const [held, setHeld] = useState<PendingAsk | null>(null)
+  const [held, setHeld] = useState<PageAsk | null>(null)
   if (ask && ask.id !== held?.id) setHeld(ask)
   const gone = useCallback(() => setHeld(null), [])
   // One a page claimed meanwhile is asked there, so it does not fold away here.
@@ -121,7 +125,7 @@ export function AskCard({
       inline={only !== undefined}
       closing={!ask}
       sought={first?.id === current.id ? first : null}
-      onAnswered={(id) => setAnswered((a) => new Set(a).add(id))}
+      onAnswered={(ids) => setAnswered((a) => new Set([...a, ...ids]))}
       onGone={gone}
     />
   )
@@ -141,7 +145,7 @@ function Card({
   onAnswered,
   onGone,
 }: {
-  ask: PendingAsk
+  ask: PageAsk
   /** The questions waiting for this tab, this one included. */
   waiting: number
   /** Asked in a page, which it neither unfolds from the star into nor folds back. */
@@ -149,7 +153,8 @@ function Card({
   closing: boolean
   /** The person asked to see it just now, so the keys come to it. */
   sought: object | null
-  onAnswered(id: string): void
+  /** Hears what is answered: the question, or the lines of it that were shown. */
+  onAnswered(ids: string[]): void
   onGone(): void
 }) {
   const card = useRef<HTMLDivElement>(null)
@@ -162,6 +167,13 @@ function Card({
   const [clickOnly, setClickOnly] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const safe = safeChoice(ask)
+  // One that comes while the person reads would else be under their finger as they press; those answered elsewhere go.
+  const [opened, setOpened] = useState(ask.rows)
+  const kept = ask.rows?.filter(({ id }) => opened?.some((row) => row.id === id))
+  // None is left of those it opened with: it goes on with the ones that came since, and holds to these from now on.
+  if (!closing && ask.rows?.length && !kept?.length) setOpened(ask.rows)
+  const rows = closing || !kept?.length ? opened : kept
+  const title = rows ? wants(ask.origin.label, rows) : ask.title
 
   // It grows out of the star, from nearly no size at the corner to its place, and goes back the same way.
   useLayoutEffect(() => {
@@ -216,13 +228,21 @@ function Card({
       reply = { action: 'accept', values: checked.values }
     }
     setSending(true)
-    sendAnswer(ask, reply).then(
-      () => onAnswered(ask.id),
+    const done = () => onAnswered(rows ? rows.map(({ id }) => id) : [ask.id])
+    sendAnswer(rows ? { ...ask, rows } : ask, reply).then(
+      (sent) => {
+        if (sent === false) return setSending(false)
+        done()
+        // An agent's question stays for the lines that came while it was read, or while this was sent.
+        if (!rows) return
+        setSending(false)
+        setClickOnly(false)
+      },
       (e: unknown) => {
         setSending(false)
         if (e instanceof KernelError && e.code === 'invalid') setError(e.message)
         // It ended meanwhile, answered in another window or out of time; the list drops it in a moment anyway.
-        else if (e instanceof KernelError && e.code === 'not-found') onAnswered(ask.id)
+        else if (e instanceof KernelError && e.code === 'not-found') done()
         else failed(e)
       },
     )
@@ -253,18 +273,20 @@ function Card({
 
   const left = secondsLeft(ask, now)
   return (
-    <div ref={card} className={inline ? 'flyout ask inline' : 'flyout ask'} role="alertdialog" aria-label={ask.title} inert={closing}>
+    <div ref={card} className={inline ? 'flyout ask inline' : 'flyout ask'} role="alertdialog" aria-label={title} inert={closing}>
       <header className="ask-head">
         {/* A login's question is titled as what asks it, 「登录 OpenAI」, which is said once. The span stays, so a count sits right. */}
-        <span className="quiet">{ask.origin.label === ask.title ? null : ask.origin.label}</span>
+        <span className="quiet">{ask.origin.label === title ? null : ask.origin.label}</span>
         {waiting > 1 && (
           <span data-tip={`${waiting} 个询问等待回答`}>
             <CountBadge count={waiting} />
           </span>
         )}
       </header>
-      <h3>{ask.title}</h3>
+      <h3>{title}</h3>
       {ask.message && <p className="ask-text">{ask.message}</p>}
+      {ask.says !== undefined && <Says agent={ask.origin.label}>{ask.says}</Says>}
+      {rows && <Rows rows={rows} agent={ask.origin.label} more={(ask.rows?.length ?? 0) - rows.length} />}
       <Details details={ask.details ?? []} />
       {Object.entries(fields).map(([key, field]) => (
         <FieldRow
@@ -278,7 +300,7 @@ function Card({
         />
       ))}
       {error && <p className="bad">{error}</p>}
-      {clickOnly && <p className="quiet">这项操作无法撤销，请点按钮确认</p>}
+      {clickOnly && <p className="quiet">{rows?.every((row) => !row.irreversible) ? '请点按钮确认' : '这项操作无法撤销，请点按钮确认'}</p>}
       <footer className="ask-foot">
         <span className="ask-countdown quiet">
           {left !== null && (
@@ -295,7 +317,8 @@ function Card({
               className={`pill${b.choice === safe ? ' primary' : ''}${ask.danger && b.choice === 'accept' ? ' danger' : ''}`}
               data-choice={b.choice}
               disabled={sending}
-              onClick={() => answer(b.choice)}
+              // The second press of a double click would answer what the first brought up, unread.
+              onClick={({ detail }) => detail > 1 || answer(b.choice)}
             >
               {b.label}
               {b.key && <kbd aria-hidden="true">{b.key}</kbd>}

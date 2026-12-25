@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Ask, shownTo, type AskVia } from './ask'
-import type { AskAnswer, AskRequest, PendingAsk } from './shared/ask'
+import { Ask, shownTo } from './ask'
+import type { AskRequest, PendingAsk } from './shared/ask'
 import type { Principal, Scope } from './shared/auth'
 
 const question: AskRequest = {
@@ -163,53 +163,6 @@ describe('Ask', () => {
     asks.cancel((ask) => ask.client === 'tab-1')
     expect(await mine.answer).toEqual({ action: 'cancel' })
     expect(asks.pending().map((a) => a.id)).toEqual([other.id])
-  })
-
-  /** A way to the person besides the pages that records what it is given and answers with `answer`. */
-  function other(answer: Promise<AskAnswer> | null) {
-    const got: { ask: PendingAsk; over: AbortSignal }[] = []
-    const via: AskVia = (ask, over) => {
-      got.push({ ask, over })
-      return answer
-    }
-    return { via, got }
-  }
-
-  it('with no page, puts the question the other way and takes its answer', async () => {
-    pages = new Set()
-    const { via, got } = other(Promise.resolve({ action: 'accept', values: { count: 2 } }))
-    expect(await asks.ask(question, undefined, via)).toEqual({ action: 'accept', values: { count: 2 } })
-    expect(got.map(({ ask }) => ask.title)).toEqual([question.title])
-  })
-
-  it.each<[string, Partial<AskRequest>, Promise<AskAnswer> | null]>([
-    ['the other way cannot carry it', {}, null],
-    [
-      'it is for a scope, which no one the other way holds',
-      { scope: 'admin' },
-      Promise.resolve({ action: 'accept', values: { count: 1 } }),
-    ],
-  ])('with no page, answers unavailable at once, showing nothing, when %s', async (_, request, answer) => {
-    pages = new Set()
-    expect(await asks.ask({ ...question, ...request }, undefined, other(answer).via)).toEqual({ action: 'unavailable' })
-    expect(lists).toEqual([])
-  })
-
-  it('leaves the question to the page when one is there', async () => {
-    const { via, got } = other(Promise.resolve({ action: 'decline' }))
-    const answer = asks.ask(question, undefined, via)
-    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: { count: 1 } }, 'tab-1')
-    expect([await answer, got]).toEqual([{ action: 'accept', values: { count: 1 } }, []])
-  })
-
-  it('takes the answer of a page that comes while the question waits the other way, and tells that way it is over', async () => {
-    pages = new Set()
-    const { via, got } = other(new Promise<AskAnswer>(() => undefined))
-    const answer = asks.ask(question, undefined, via)
-    pages.add('tab-1')
-    asks.answer(asks.pending()[0]!.id, { action: 'decline' }, 'tab-1')
-    expect(await answer).toEqual({ action: 'decline' })
-    expect(got[0]?.over.aborted).toBe(true)
   })
 
   it('tells the pages the waiting list, oldest first, after every change', () => {

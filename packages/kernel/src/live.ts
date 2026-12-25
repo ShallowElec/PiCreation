@@ -8,9 +8,13 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Actor, Place } from '@picreation/core'
 import { nameOf } from './activityChanges'
 import { callUnderWay, type CallRecord } from './activity'
+import { OWNER } from './auth'
 import type { PaidRequest } from './keptRuns'
+import { askerOf, isNo } from './questions'
 import type { RunOrigin } from './runs'
 import type { Session } from './session'
+import { agentKey } from './agentModes'
+import { modeShown, type ModeSet } from './shared/agentMode'
 import { CALLS } from './shared/api'
 import { filmPlace } from './shared/film'
 import { type AgentAtWork, type AgentStep, type AgentStopped } from './shared/live'
@@ -33,8 +37,15 @@ export interface LiveCaller {
   actor: Actor
   name?: string
   turn?: string
+  client?: string
   account?: string
   accountName?: string
+  /** Its token says it is stopped, since then. */
+  stoppedAt?: number
+  /** Its token says it was last stopped then, let go on since or not. */
+  lastStop?: number
+  /** The mode its person set for it as a whole, as its token or their preferences have it. */
+  standing?: ModeSet
 }
 
 /** A run a stop called off, by its number in the queue (`RunQueue.latest`), as it goes on ending after the stop. */
@@ -139,6 +150,11 @@ function rank({ waiting, stopped, step, runs, silent }: AgentAtWork): number {
   return silent === undefined ? 2 : 3
 }
 
+/** What a stop comes to that found nothing under way. */
+const NOTHING: AgentStopped = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }
+
+/** The id of the token an external agent acts with. */
+const tokenOf = (actor: Actor) => actor.replace(/^external:/, '')
 const isBuiltin = (actor: Actor) => actor.startsWith('agent:')
 
 /** What tells the agent at work from others (`AgentAtWork.id`): a turn of the built-in one is an agent of its own. */
@@ -160,6 +176,9 @@ export class Live {
   readonly #works = new Map<string, Work>()
   /** The external agents a person stopped, by who each is: in whatever project is open, until they let it go on. */
   readonly #stops = new Map<string, Stop>()
+  /** When the last stop of each agent began that was taken back: a call sent before that may still say it is stopped. */
+  readonly #lifted = new Map<Actor, number>()
+  readonly #keep: (account: string, id: string, at: number | null) => Promise<void>
   /** The stops in the project open now, those let go on too: what a platform says late still changes what they came to. */
   readonly #counted = new Map<Stop, Session>()
   /** The files each agent alone had downloaded, by their ids: in whatever project is open, as they are the machine's. */
@@ -169,7 +188,14 @@ export class Live {
   #again = false
   #waking: NodeJS.Timeout | undefined
 
-  constructor(options: { open(): Session | null; emit(): void; downloads: LiveDownloads }) {
+  constructor(options: {
+    open(): Session | null
+    emit(): void
+    downloads: LiveDownloads
+    /** Keeps that the external agent of token `id` was stopped at `at`, or let go on with null, past a restart. */
+    keepStopped(account: string, id: string, at: number | null): Promise<void>
+  }) {
+    this.#keep = options.keepStopped
     this.#downloads = options.downloads
     this.#open = options.open
     this.#emit = options.emit
@@ -189,9 +215,38 @@ export class Live {
     this.#tell()
   }
 
+  /** A person set the mode of the agent `key` (`agentKey`): `own` as a whole, or for the open project alone where left out. */
+  modeSet(key: string, own?: ModeSet): void {
+    if (own) for (const { caller } of this.#works.values()) if (agentKey(caller) === key) caller.standing = own
+    this.#tell()
+  }
+
+  /** The mode the person set `caller` to as a whole by now, which they may have changed since its call began. */
+  standing(caller: LiveCaller): ModeSet | undefined {
+    return this.#works.get(idOf(caller))?.caller.standing
+  }
+
   /** What aborts when a person stops `caller`; heard from before its call is recorded. */
   signal(caller: LiveCaller, session: Session): AbortSignal {
+    const { actor, stoppedAt, lastStop } = caller
+    if (stoppedAt === undefined) this.wasStopped(actor, lastStop)
+    else if (stoppedAt > (this.#lifted.get(actor) ?? 0)) this.heardStopped(caller, stoppedAt)
     return this.#workOf(caller, session).halt.signal
+  }
+
+  /**
+   * Agent `actor`, which may go on, was last stopped at `at`, as its token says, which may have been in another project or before a restart:
+   * what it had asked here by then is over.
+   */
+  wasStopped(actor: Actor, at = 0): void {
+    if (at <= (this.#lifted.get(actor) ?? 0)) return
+    this.#lifted.set(actor, at)
+    void this.#open()?.questions?.withdraw((q, line) => q.who === actor && q.at <= at && !isNo(line), 'stopped')
+  }
+
+  /** Whether agent `actor` was stopped after `at`, let go on since or not. */
+  stoppedSince(actor: string, at: number): boolean {
+    return at <= Math.max(this.#stops.get(actor)?.at ?? 0, this.#lifted.get(actor as Actor) ?? 0)
   }
 
   /** Whether a person stopped `caller`, so its call `name` is refused; the pages then have its 继续 to press. */
@@ -262,23 +317,50 @@ export class Live {
 
   /**
    * Stops agent `id` for the person `by`: what it does is aborted, its runs that are not over are called off, and what it
-   * calls next is refused.
+   * calls next is refused, after a restart too once this is over: it stays stopped here should that not be saved.
    */
-  stop(id: string, by: RunOrigin): void {
+  async stop(id: string, by: RunOrigin): Promise<void> {
     const work = this.#mine(id)
     // From another page, or by a second press: what the first came to stays told.
     if (work.stop) return
-    const { session, caller } = work
-    const now = Date.now()
+    const { actor, account = OWNER } = work.caller
+    const at = Date.now()
+    this.#halt(work, by, at)
+    if (!isBuiltin(actor)) await this.#keep(account, tokenOf(actor), at)
+    // It is over once what it asked is off the file too.
+    await work.session.questions?.withdraw(() => false, 'stopped')
+  }
+
+  /**
+   * The external agent `caller` was stopped at `at`, or let go on with null, elsewhere or before a restart: so it is here,
+   * and what it is still doing here ends.
+   */
+  heardStopped(caller: LiveCaller, at: number | null): void {
+    const { actor, account = OWNER } = caller
+    const stop = this.#stops.get(actor)
+    if (at === null) {
+      if (stop) this.#lift(actor, stop)
+      return
+    }
+    if (stop) return
+    const work = this.#works.get(actor)
+    if (work && work.session === this.#open()) return this.#halt(work, { actor: `user:${account}`, account }, at)
+    void this.#open()?.questions?.withdraw(({ who }, line) => who === actor && !isNo(line), 'stopped')
+    this.#stops.set(actor, { at, last: at, caller, runs: [], downloads: 0, files: new Set(), made: 0, counts: { ...NOTHING }, entry: '' })
+    this.#tell()
+  }
+
+  #halt(work: Work, by: RunOrigin, at: number): void {
+    const { id, session, caller } = work
     const stop: Stop = {
-      at: now,
-      last: now,
+      at,
+      last: at,
       caller,
       runs: [],
       downloads: 0,
       files: new Set(),
       made: session.generated(id) - work.before,
-      counts: { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 },
+      counts: { ...NOTHING },
       entry: '',
     }
     work.stop = stop
@@ -288,6 +370,11 @@ export class Live {
     work.halt.abort(new Error('stopped'))
     work.halt = new AbortController()
     work.end?.()
+    // Whatever it asks for once it goes on is asked anew.
+    void session.questions?.withdraw(
+      ({ who, turn }, line) => (isBuiltin(caller.actor) ? turn === id : who === caller.actor) && !isNo(line),
+      'stopped',
+    )
     this.#callOff(work, stop)
     this.#count(stop, session)
     stop.entry = this.#record(by, session, '停止', caller, stop.counts)
@@ -328,13 +415,30 @@ export class Live {
   }
 
   /** Lets agent `id` go on that was stopped, whichever project it was stopped in, as the person `by` says. */
-  resume(id: string, by: RunOrigin): void {
-    const stop = this.#stops.get(id as Actor)
+  async resume(id: string, by: RunOrigin): Promise<void> {
+    const actor = id as Actor
+    const stop = this.#stops.get(actor)
     if (!stop) throw new KernelError('not-found', '这个 Agent 没有被停止')
-    this.#stops.delete(id as Actor)
+    this.#lift(actor, stop)
+    try {
+      await this.#keep(stop.caller.account ?? OWNER, tokenOf(actor), null)
+    } catch (error) {
+      // It would be stopped again after a restart, so it is still.
+      this.#lifted.delete(actor)
+      this.#stops.set(actor, stop)
+      const work = this.#works.get(actor)
+      if (work) work.stop = stop
+      this.#tell()
+      throw error
+    }
     const session = this.#open()
     if (session) this.#record(by, session, '继续', stop.caller)
-    const work = this.#works.get(id)
+  }
+
+  #lift(actor: Actor, stop: Stop): void {
+    this.#stops.delete(actor)
+    this.#lifted.set(actor, stop.at)
+    const work = this.#works.get(actor)
     if (work) {
       delete work.stop
       work.last = Date.now()
@@ -505,8 +609,17 @@ export class Live {
 
   #isOver(work: Work, now: number): boolean {
     if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
+    if (this.#asked(work) !== undefined) return false
     if (!isBuiltin(work.caller.actor)) return (!work.stop && !!work.done) || now - work.last >= OVER_MS
     return !work.stop || now - work.stop.at >= SILENT_MS
+  }
+
+  /** The question of `work` the person has to answer first, by its id: one a call is held by, or one it goes on without. */
+  #asked({ id, caller, session, calls }: Work): string | undefined {
+    const [held] = [...calls.values()].flatMap(({ record }) => [...record.asking])
+    if (held !== undefined) return held
+    const waiting = session.questions?.waiting(askerOf(caller)) ?? []
+    return waiting.find(({ turn }) => !isBuiltin(caller.actor) || turn === id)?.id
   }
 
   /** Counts what `stop` came to by now, and has its entry say so. */
@@ -527,11 +640,11 @@ export class Live {
 
   #viewOf(work: Work, now: number): AgentAtWork {
     const { id, caller, session, step, task, stop, calls } = work
+    const waiting = this.#asked(work)
     const runs = this.#runsOf(work)
     // Those being made come first, so none is where the first only waits.
     const making = session.runs.states().some((r) => r.node === runs[0] && r.state === 'running')
     const downloads = this.#downloadsOf(work)
-    const [waiting] = [...calls.values()].flatMap(({ record }) => [...record.asking])
     const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || work.end !== undefined
     const builtin = isBuiltin(caller.actor)
     // With no call under way, what it does is what it had made.
@@ -554,11 +667,12 @@ export class Live {
       ...(caller.name === undefined ? {} : { name: caller.name }),
       ...(caller.account === undefined ? {} : { account: caller.account }),
       ...(caller.accountName === undefined ? {} : { person: caller.accountName }),
+      mode: modeShown(session.modes?.of(agentKey(caller)), caller.standing),
       ...(task === undefined ? {} : { task }),
       ...((made ?? step) ? { step: { ...(made ?? step)! } } : {}),
       runs: runs.length,
       ...(waiting === undefined ? {} : { waiting }),
-      ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: work.last } : {}),
+      ...(!busy && !stop && waiting === undefined && now - work.last >= SILENT_MS ? { silent: work.last } : {}),
       spent: builtin ? session.ledger.turn(id).total : session.ledger.spent(caller.actor, work.since),
       ...(stop ? { stopped: { ...stop.counts, ...(stop.wants ? { wants: true } : {}) } } : {}),
     }
@@ -584,8 +698,12 @@ export class Live {
   #wake(): void {
     clearTimeout(this.#waking)
     const now = Date.now()
-    const next = [...this.#works.values()].flatMap(({ last, stop }) => [last + SILENT_MS, last + OVER_MS, (stop?.at ?? 0) + SILENT_MS])
+    const next = [...this.#works.values()].flatMap(({ last, stop, caller, session }) => [
+      ...[last + SILENT_MS, last + OVER_MS, (stop?.at ?? 0) + SILENT_MS],
+      modeShown(session.modes?.of(agentKey(caller)), caller.standing).until ?? 0,
+    ])
     const at = Math.min(...next.filter((t) => t > now))
-    if (at < Infinity) this.#waking = setTimeout(() => this.#tell(), at - now).unref()
+    // Node takes a longer time for none at all; it looks again by then.
+    if (at < Infinity) this.#waking = setTimeout(() => this.#tell(), Math.min(at - now, 2 ** 31 - 1)).unref()
   }
 }

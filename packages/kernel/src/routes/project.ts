@@ -1,26 +1,32 @@
 import { basename, resolve } from 'node:path'
+import { equal } from '@picreation/core'
 import { accountOf, OWNER, refusal } from '../auth'
 import { jailed, ownersOnly } from '../jail'
+import type { SetMode } from '../modeSetter'
 import type { KernelParts } from '../parts'
+import { BUILTIN } from '../shared/agentMode'
 import type { projectCalls } from '../shared/calls/project'
 import { KernelError, type Handlers } from '../shared/rpc'
 
-export function projectRoutes({
-  version,
-  current,
-  prefs,
-  persons,
-  workspace,
-  projects,
-  leave,
-  openProject,
-  machines,
-  machinePreferences,
-  gateway,
-  settings,
-  preferences,
-  ownActivity,
-}: KernelParts): Handlers<typeof projectCalls> {
+export function projectRoutes(
+  {
+    version,
+    current,
+    prefs,
+    persons,
+    workspace,
+    projects,
+    leave,
+    openProject,
+    machines,
+    machinePreferences,
+    gateway,
+    settings,
+    preferences,
+    ownActivity,
+  }: KernelParts,
+  setAgentMode: SetMode,
+): Handlers<typeof projectCalls> {
   return {
     async newProject(ctx) {
       // On a server the new project gets a page of its own, which the gateway makes.
@@ -101,12 +107,16 @@ export function projectRoutes({
       // Some are the machine's and change it for everyone, so only a principal who may change the machine changes them;
       // from anyone else they are left out rather than refuse the person's own.
       const now = machinePreferences()
-      const { remoteMachines = now.remoteMachines, pluginsNoticed = now.pluginsNoticed, ...own } = patch
+      const { remoteMachines = now.remoteMachines, pluginsNoticed = now.pluginsNoticed, agentMode, ...own } = patch
       const machine = { remoteMachines, pluginsNoticed }
       const changes =
         refusal(ctx.principal, 'admin') === null && !(remoteMachines === now.remoteMachines && pluginsNoticed === now.pluginsNoticed)
       const account = accountOf(ctx.principal)
       const before = preferences(account)
+      if (agentMode && !equal(agentMode, before.agentMode)) {
+        const { is, until } = agentMode
+        await setAgentMode(ctx.principal, { agent: BUILTIN, mode: is, here: false, ...(until === undefined ? {} : { until }) })
+      }
       // Before the person's own, which has their pages told of both.
       if (changes) await prefs.update({ machine })
       await persons.patch(account, { preferences: own })

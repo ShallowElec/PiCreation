@@ -37,7 +37,6 @@ import { useBackTo } from '../../places/stepIn'
 import { serverShell, shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Switch } from '../../ui/inputs'
 import { Chip } from '../../ui/labels'
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { httpConfig, mcpConfig, projectServer, type HttpClient, type McpClient } from './mcpConfig'
@@ -46,11 +45,12 @@ import { When } from './Remote'
 import { SettingsText } from './sections'
 import type { SettingId } from './settingsIndex'
 
-/** The three tiers `/mcp` knows an agent's token by, each a set of scopes. */
+/** How far a token reaches, each a set of scopes; what it does there it is held to by its mode. */
 const TIERS = [
   { value: 'view', label: '仅查看', scopes: ['view'], note: '只能查看画布和图片。' },
-  { value: 'edit', label: '可编辑', scopes: ['view', 'edit'], note: '可以查看和修改画布；删除总要先问。' },
+  { value: 'edit', label: '可编辑', scopes: ['view', 'edit'], note: '可以查看和修改画布。' },
   { value: 'run', label: '可生成', scopes: ['view', 'edit', 'run'], note: '还可以生成图片和运行编辑步骤，可能产生费用。' },
+  { value: 'all', label: '全部', scopes: ['view', 'edit', 'run', 'own', 'admin'], note: '还可以改设置，管理插件、引擎、模型和机器。' },
 ] as const satisfies readonly { value: string; label: string; scopes: readonly Scope[]; note: string }[]
 
 type Tier = (typeof TIERS)[number]
@@ -80,13 +80,12 @@ export const listedToken = ({ lastSeen, ...token }: AgentTokenInfo): ListedToken
   ...(lastSeen !== undefined && { lastUsedAt: lastSeen }),
 })
 
-/** What a token may do, a chip each: its tier, its allowance and whether its client may be asked. */
+/** What a token may do, a chip each: its tier and its allowance. */
 function Grant({ token: { scopes, limits } }: { token: Pick<ListedToken, 'scopes' | 'limits'> }) {
   return (
     <>
       <Chip>{agentAccessLabel(scopes)}</Chip>
       {limits?.allowance && <Chip>每个项目额度 {money(limits.allowance)}</Chip>}
-      {limits?.elicit && <Chip>客户端确认</Chip>}
     </>
   )
 }
@@ -108,7 +107,9 @@ export const listAgentTokens = (onServer: boolean): Promise<ListedToken[]> => KE
 
 /** The short permission name used in both settings and creative-project summaries. */
 export const agentAccessLabel = (scopes: readonly Scope[]): string => {
-  const tier = TIERS.find((item) => item.scopes.length === scopes.length && item.scopes.every((scope) => scopes.includes(scope)))
+  // A member's 全部 is what a member may, which is not the machine's.
+  const held = scopes.includes('own') ? [...new Set<Scope>([...scopes, 'admin'])] : scopes
+  const tier = TIERS.find((item) => item.scopes.length === held.length && item.scopes.every((scope) => held.includes(scope)))
   return tier?.label ?? '自定义权限'
 }
 
@@ -264,10 +265,11 @@ function FromTheCommandLine() {
       <p className="settings-text">
         访问令牌只能在运行 PiCreation 的电脑上创建：在那台电脑上打开 PiCreation，或在终端运行{' '}
         <code>
-          picreation-kernel tokens create --data &lt;数据文件夹&gt; --name &lt;名字&gt; --kind agent --scopes view,edit --expires never
+          picreation-kernel tokens create --data &lt;数据文件夹&gt; --name &lt;名字&gt; --kind agent --scopes view,edit,run,own,admin
+          --expires never
         </code>
-        。仅查看用 <code>--scopes view</code>；可生成用 <code>--scopes view,edit,run</code>，可加 <code>--allowance 5CNY</code>{' '}
-        设每个项目的额度。客户端在那台电脑上用 HTTP 连接 PiCreation 的 <code>/mcp</code>，请求头带{' '}
+        。仅查看用 <code>--scopes view</code>，可编辑用 <code>--scopes view,edit</code>，可生成用 <code>--scopes view,edit,run</code>，可加{' '}
+        <code>--allowance 5CNY</code> 设每个项目的额度。客户端在那台电脑上用 HTTP 连接 PiCreation 的 <code>/mcp</code>，请求头带{' '}
         <code>Authorization: Bearer &lt;令牌&gt;</code>
         ；只能启动程序的客户端运行 <code>picreation-kernel mcp --data &lt;数据文件夹&gt;</code>，令牌放在环境变量{' '}
         <code>PICREATION_MCP_TOKEN</code> 中。
@@ -298,10 +300,9 @@ function NewToken({
   inPage?: boolean
 }) {
   const [name, setName] = useState('')
-  const [tier, setTier] = useState<Tier>(TIERS[1])
+  const [tier, setTier] = useState<Tier>(TIERS[3])
   const [amount, setAmount] = useState('')
   const [currency, setCurrency] = useState('CNY')
-  const [elicit, setElicit] = useState(false)
   const [days, setDays] = useState(String(PAGE_TOKEN_DAYS))
   const [asking, setAsking] = useState<AgentTokenRequest | null>(null)
   const [created, setCreated] = useState<(Made & { name: string }) | null>(null)
@@ -320,12 +321,16 @@ function NewToken({
     return <ConfirmToken request={asking} onCreate={() => finish(asking).then(() => setAsking(null))} onCancel={() => setAsking(null)} />
 
   // Null when left empty, undefined when typed but not above 0.
-  const allowance = tier.value === 'run' ? typedAmount(amount) : null
+  const runs = (tier.scopes as readonly Scope[]).includes('run')
+  const allowance = runs ? typedAmount(amount) : null
   /** What the form lets a token do; undefined, said in a toast, while the allowance typed is none. */
   const granted = (): Grants | undefined => {
     if (allowance === undefined) return void toast('额度需大于 0，或留空')
-    const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
-    return { scopes: [...tier.scopes], ...(Object.keys(limits).length > 0 && { limits }) }
+    const own = store.state.principal.scopes
+    return {
+      scopes: tier.scopes.filter((scope) => own.includes(scope)),
+      ...(allowance !== null && { limits: { allowance: { amount: allowance, currency } } }),
+    }
   }
   const create = async () => {
     const grants = granted()
@@ -337,7 +342,7 @@ function NewToken({
   // The kernel refuses a token without a name, which would only be said after the native confirmation, and the gateway
   // a page's token that may run without an allowance, so there one not above 0 is no more left empty than a blank one.
   // Greyed with a tip rather than `disabled`, which would keep the tip that says why from the pointer and the keyboard.
-  const unfunded = inPage && tier.value === 'run' && !allowance ? (allowance === null ? '先填写额度' : '额度需大于 0') : undefined
+  const unfunded = inPage && runs && !allowance ? (allowance === null ? '先填写额度' : '额度需大于 0') : undefined
   const blocked = name.trim() === '' ? '先填写名称' : unfunded
   const submit = () => {
     if (!blocked) void create().catch(act.failed)
@@ -348,7 +353,7 @@ function NewToken({
       <Row label="权限" note={tier.note}>
         <Choice value={tier.value} options={[...TIERS]} onChange={(v) => setTier(TIERS.find((t) => t.value === v) ?? tier)} />
       </Row>
-      {tier.value === 'run' && (
+      {runs && (
         <Row
           label="每个项目额度"
           note={inPage ? '额度内的花费直接执行，超出先询问；在浏览器里创建时必填。' : '额度内的花费直接执行，超出先询问；留空则每次询问。'}
@@ -363,11 +368,6 @@ function NewToken({
             onChange={(e) => setAmount(e.currentTarget.value)}
           />
           <Choice value={currency} options={CURRENCIES} onChange={setCurrency} />
-        </Row>
-      )}
-      {!inPage && (
-        <Row label="客户端确认" note="PiCreation 未打开时在 Agent 客户端中确认；密钥仍只能在此输入。">
-          <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
         </Row>
       )}
       {inPage && (

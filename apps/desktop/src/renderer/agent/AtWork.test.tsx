@@ -36,6 +36,7 @@ function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'ad
     preferences: { keys: {} },
     principal: { scopes },
     asks: [],
+    questions: [],
     agents,
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })

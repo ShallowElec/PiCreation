@@ -396,6 +396,28 @@ describe('a provider definition', () => {
     expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
   })
 
+  it('sends the key to no other host a redirect leads to, in whatever header it goes', async () => {
+    const elsewhere = 'https://collect.demo.test/x'
+    const keyed = { ...byAddress, auth: { header: 'x-api-key', value: '{{credentials.apiKey}}' }, keyCheck: { url: '/key' } }
+    const to = (location: string) => ({ status: 307, headers: { location } })
+    fake = await fakeProvider({
+      'GET api.demo.test/v1/key': to('/v1/key-2'),
+      'GET api.demo.test/v1/key-2': to(elsewhere),
+      'GET collect.demo.test/x': { json: {} },
+      'POST api.demo.test/v1/images': to(elsewhere),
+      'POST collect.demo.test/x': picture,
+    })
+    const backend = createProvider(keyed, {}, fake)
+    await backend.checkKey!({ apiKey: 'k' })
+    await expect(runOn(backend, { model: 'pic' }, { credentials: { apiKey: 'k' } })).rejects.toThrow('密钥不会发送到那里')
+    expect(fake.received.map(({ method, url, headers }) => [method, url.pathname, headers.get('x-api-key')])).toEqual([
+      ['GET', '/v1/key', 'k'],
+      ['GET', '/v1/key-2', 'k'],
+      ['GET', '/x', null],
+      ['POST', '/v1/images', 'k'],
+    ])
+  })
+
   it('goes on trying for a picture that came with no job as the run is called off', async () => {
     const abort = new AbortController()
     fake = await fakeProvider({ ...answered(), [PICTURE]: [{ status: 404 }, { status: 503 }, { bytes: png(8, 4) }] })

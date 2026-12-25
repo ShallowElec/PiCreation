@@ -1,3 +1,5 @@
+import { OWNER } from '../auth'
+import type { SetMode } from '../modeSetter'
 import type { KernelParts } from '../parts'
 import type { ADMIN_CALLS, LanShareState, McpLaunch, RemoteState, Work } from '../shared/admin'
 import { ROLES } from '../shared/auth'
@@ -8,17 +10,21 @@ import type { Handlers } from '../shared/rpc'
  * `KernelOptions.mcpLaunch`.
  */
 export function adminRoutes(
-  { principals, projects, remote, lanShare }: KernelParts,
+  { principals, projects, remote, lanShare, preferences }: KernelParts,
   saved: () => Promise<void>,
   work: () => Promise<Work>,
+  setAgentMode: SetMode,
   mcpLaunch?: () => McpLaunch,
 ): Handlers<typeof ADMIN_CALLS> {
   return {
     async 'tokens.create'(request, installedIn) {
-      const made = await principals.create(request, installedIn)
+      const made = await principals.create(request, installedIn, preferences(OWNER).newAgentMode)
       return request.kind === 'agent' && mcpLaunch ? { ...made, mcp: mcpLaunch() } : made
     },
     'tokens.list': () => principals.list(),
+    'tokens.raise': ({ id }) => principals.raise(id),
+    'agents.letLoose': ({ forMs, ...request }) =>
+      setAgentMode(undefined, { ...request, mode: 'bypass', ...(forMs === undefined ? {} : { until: Date.now() + forMs }) }),
     'tokens.revoke': ({ id }) => principals.revoke(id),
     'tokens.installed': ({ id, replaced }) => principals.installed(id, replaced),
     'pair.start': (request) => ({

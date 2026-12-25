@@ -7,21 +7,21 @@ import type { Cost } from '@picreation/plugin-api'
 export const costsText = (costs: readonly Cost[], estimated: boolean): string => `${estimated ? '约 ' : ''}${costs.map(money).join(' + ')}`
 
 /**
- * A running turn's spend against its caps: its model calls against the turn cap as the figure, and with a plan
- * approved, everything it spent in the plan's currency against the plan's cap in the figure's tip, below what the figure
+ * A running turn's spend against its caps: its model calls against the turn cap as the figure, and once the person agreed
+ * to a cap on the rest, everything it spent in that currency against it in the figure's tip, below what the figure
  * measures. A second figure would take the room of the field the turn is steered in.
  */
-export function spendText({ model, plan, spent }: Pick<AgentTurn, 'model' | 'plan' | 'spent'>): {
+export function spendText({ model, agreed, spent }: Pick<AgentTurn, 'model' | 'agreed' | 'spent'>): {
   label: string
   tip: string
   text: string
 } {
   const figure = { label: '模型', tip: '这一轮模型的花费 / 每轮上限', text: `${money(model.spent)} / ${money(model.cap)}` }
-  if (!plan) return figure
-  const inPlan = spent.filter((c) => c.currency === plan.currency).reduce((sum, c) => sum + c.amount, 0)
+  if (!agreed) return figure
+  const all = spent.filter((c) => c.currency === agreed.currency).reduce((sum, c) => sum + c.amount, 0)
   return {
     ...figure,
-    tip: `${figure.tip}\n计划内的花费 / 计划上限：${money({ amount: inPlan, currency: plan.currency })} / ${money(plan)}`,
+    tip: `${figure.tip}\n全部花费 / 已同意的上限：${money({ amount: all, currency: agreed.currency })} / ${money(agreed)}`,
   }
 }
 

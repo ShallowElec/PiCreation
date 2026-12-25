@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { ROLES, type Principal } from '@picreation/kernel/shared/auth'
+import { ROLES, type Principal, type Scope } from '@picreation/kernel/shared/auth'
 import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -9,7 +9,7 @@ import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
 import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
-import { ConfigPort, ExternalAgents } from './ExternalAgents'
+import { agentAccessLabel, ConfigPort, ExternalAgents } from './ExternalAgents'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
 // commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it,
@@ -66,7 +66,7 @@ vi.mock(import('../../actions/files'), () => ({ download: skillDownload }))
  * 外部 Agent in the desktop app, with no token given out yet, a step into its place, whose head's 返回 is the last of
  * `backs` the page gave it.
  */
-async function section(backs: (() => void)[] = []) {
+async function section(backs: (() => void)[] = [], scopes: Scope[] = []) {
   vi.spyOn(api, 'devices').mockResolvedValue([])
   const session = {
     document: { nodes: {}, edges: {} },
@@ -74,7 +74,7 @@ async function section(backs: (() => void)[] = []) {
     plugins: { plugins: [] },
     contributions: { entries: [] },
     preferences: {},
-    principal: { scopes: [] },
+    principal: { scopes },
   }
   const shown = mount(
     <PlaceBackContext value={(go) => (backs.push(go), () => undefined)}>
@@ -113,11 +113,6 @@ it.each<[string, AgentInstallResult, string[]]>([
   expect(toasted.mock.calls.flat()).toEqual(words)
 })
 
-it('whether the client may be asked to confirm is a switch', async () => {
-  const shown = await section()
-  expect(shown.tagged('button').find((a) => a['aria-label'] === '客户端确认')?.role).toBe('switch')
-})
-
 it('创建访问令牌 without a name is greyed, with a tip that says to name it first', async () => {
   const shown = await section()
   const tipped = () => shown.tagged('button').filter((b) => b['data-tip'] === '先填写名称')
@@ -135,6 +130,17 @@ it('a token is not asked for until it has a name', async () => {
   expect(createToken).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code' }))
 })
 
+it.each<[string, Scope[]]>([
+  ['the owner', ['view', 'edit', 'run', 'own', 'admin']],
+  ['a member', ['view', 'edit', 'run', 'own']],
+])('a new token of %s reaches all they do unless they choose less', async (_, scopes) => {
+  const shown = await section([], scopes)
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  expect(createToken).toHaveBeenLastCalledWith(expect.objectContaining({ scopes }))
+  expect(agentAccessLabel(scopes)).toBe('全部')
+})
+
 it('the place’s 返回 on a token just made keeps the token on screen and says to copy it before 完成', async () => {
   createToken.mockResolvedValue({ token: 'pc-shown-once' })
   const backs: (() => void)[] = []
@@ -148,7 +154,7 @@ it('the place’s 返回 on a token just made keeps the token on screen and says
 
 it('installs into a coding agent with what the form grants, asks for no name, and lists the token it made', async () => {
   installAgent.mockResolvedValue({ state: 'installed', kept: [] })
-  const shown = await section()
+  const shown = await section([], [...ROLES.owner])
   await shown.click('仅查看')
   const list = vi.mocked(api.devices).mockClear()
   await shown.click('安装到 Codex')
@@ -245,16 +251,12 @@ it('a member on a server in a browser makes a token for 30 days once they confir
   const made = vi.spyOn(gateway, 'agentTokens.create').mockResolvedValue({ token: 'pa_shown_once', info: MINE, mcp: { projects: [] } })
   const shown = await memberSection()
   await shown.type('令牌名称', 'Claude Code')
+  await shown.type('每个项目额度', '5')
   await shown.click('创建访问令牌')
   expect([made.mock.calls.length, shown.text().includes('创建访问令牌「Claude Code」')]).toEqual([0, true])
   await shown.click('创建')
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code', ttlMs: 30 * 24 * 60 * 60 * 1000 }))
   expect(shown.text()).toContain('pa_shown_once')
-})
-
-it('a token made in a browser offers no 客户端确认, which the gateway refuses on one', async () => {
-  const shown = await memberSection()
-  expect(shown.tagged('button').some((b) => b['aria-label'] === '客户端确认')).toBe(false)
 })
 
 it('the tokens are read again as the window comes back into focus, so each says when it was last used', async () => {
@@ -281,6 +283,7 @@ it('a token shown once that is revoked on another device gives way to 已在其�
   vi.spyOn(gateway, 'agentTokens.create').mockResolvedValue({ token: 'pa_shown_once', info: made, mcp: { projects: [] } })
   const shown = await memberSection()
   await shown.type('令牌名称', 'Claude Code')
+  await shown.type('每个项目额度', '5')
   await shown.click('创建访问令牌')
   await shown.click('创建')
   await shown.settle(() => tell('agentTokens', { account: MINE.account, tokens: [made] }))

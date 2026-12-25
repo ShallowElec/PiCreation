@@ -73,6 +73,7 @@ function homeStore(over: object = {}) {
     saved: { state: 'saved' },
     runs: [],
     asks: [],
+    questions: [],
     plugins: { plugins: [] },
     unseenLogs: 0,
     backend: { models: [{ id: 'm', backend: 'b' }], backends: [{ id: 'b', ready: true }], runsOn: {} },

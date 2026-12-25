@@ -16,6 +16,7 @@ import type {
   ProcessState,
   RequestDescription,
 } from '@picreation/plugin-api'
+import type { AgentMode, ModeSet } from './agentMode'
 import type { AgentState } from './agent'
 import type { PendingAsk } from './ask'
 import type { Presence, PrincipalInfo, Scope } from './auth'
@@ -53,6 +54,7 @@ import type { Input, Provenance, Recipe } from './image'
 import type { AgentAtWork } from './live'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
+import type { AgentQuestion, QuestionOver } from './question'
 import type { CallTable, ClientCalls } from './rpc'
 import type { EngineWait, Offer, ShownRun } from './places'
 import type { FailedStep, Kept, Step } from './steps'
@@ -468,6 +470,10 @@ export interface Preferences {
   budget: Cost | null
   /** How the built-in agent works. */
   agent: AgentPreferences
+  /** How far the built-in agent goes by itself, where a project has no mode of its own for it. */
+  agentMode: ModeSet
+  /** The mode an external agent begins with, one connected from then on. */
+  newAgentMode: Exclude<AgentMode, 'bypass'>
   /**
    * The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its
    * keys, and one with none here has no key.
@@ -897,6 +903,8 @@ export interface Session {
   downloads: DownloadsState
   /** The questions waiting for an answer, as on `asks`. */
   asks: PendingAsk[]
+  /** What agents wait for the person to decide, as on `questions`. */
+  questions: AgentQuestion[]
   /** How many errors in the log the user has not seen. */
   unseenLogs: number
   /** Whose token the page holds, and what it may do. */
@@ -1160,6 +1168,10 @@ export const EVENTS = {
   pluginsChanged: machine<null>('view'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: person<PendingAsk[]>('edit'),
+  /** What the hearer's agents wait for them to decide in the open project, after any of it changed. */
+  questions: person<AgentQuestion[]>('edit'),
+  /** One of those is over, told before `questions` leaves it out, for a page that has it open to say how. */
+  questionOver: person<QuestionOver>('edit'),
   /** A person's own preferences and defaults, after a page of theirs elsewhere changed them, as on a server's other kernels. */
   person: person<PersonNews>('own'),
   /**

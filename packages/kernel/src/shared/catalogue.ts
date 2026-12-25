@@ -11,6 +11,7 @@ import type { Action, CommandDef, Effect, Place, Risk, Said, Undo } from '@picre
 import { z } from 'zod'
 import { fieldRisks, RISKS } from './actions'
 import { ADMIN_CALLS } from './admin'
+import type { AgentMode } from './agentMode'
 import { CALLS } from './api'
 import { APP_COMMAND_ACTIONS, APP_COMMANDS, APP_KEYBINDINGS, APP_MENUS } from './appContributions'
 import type { Needs } from './auth'
@@ -229,9 +230,6 @@ const unsaidAsAll = ({ risks, unsaid }: ReturnType<typeof fieldRisks>): Risk[] =
 /** What `entry` risks with `args`: only those of the fields given, where its fields say it; all there are for one that does not. */
 export const risksOf = (entry: Pick<CatalogueEntry, 'risks' | 'byField' | 'args'>, args: unknown): readonly Risk[] =>
   entry.byField ? unsaidAsAll(fieldRisks(entry.args ?? {}, args)) : entry.risks
-
-/** How far an agent goes by itself, which only a person sets: 全部审核, 自动 and 全部放行. */
-export type AgentMode = 'review' | 'auto' | 'bypass'
 
 /**
  * What an agent does with an action in `mode`: does it, puts it in the plan the person approves, or asks about it alone.

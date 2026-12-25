@@ -5,22 +5,12 @@
  * `reach.test.ts` in apps/desktop/src/renderer.
  */
 import { builtinCommands, type Place } from '@picreation/core'
-import { editStepContributionSchema } from '@picreation/plugin-api'
 import { expect, it } from 'vitest'
 import { appCommands } from '../commands'
-import type { Contribution } from '../shared/api'
 import { SERVER_WORKER_CALLS } from '../shared/calls/machines'
 import { catalogue } from '../shared/catalogue'
-import { siteTools } from '../sites/tools'
-import { Plans, startTask } from './dispatcher'
-import { editTools } from './edit'
-import { editPicture } from './editPicture'
-import { Drafts, providerTools } from './provider'
-import { providerTrialTools } from './providerTrial'
-import { registerReadTools } from './read'
-import { ToolRegistry } from './registry'
-import { registerRunTools } from './run'
-import { registerStoryTools } from './storySuggestions'
+import { builtinTools } from '../fixtures/builtinTools'
+import { ASKED_KEYWORD } from './asked'
 
 const NO_ROUTE: Partial<Record<Place, string[]>> = {
   canvas: [
@@ -85,7 +75,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
   queue: ['cancel', 'restartEngine', 'continueRuns', 'dismissRequest', 'saveRequests'],
   export: ['exportPictures', 'saveSheet', 'saveRecipes', 'createShare', 'listShares', 'revokeShare', 'lanShare.set'],
   // An agent neither stops nor lets go on another, nor itself.
-  agent: ['stopAgent', 'resumeAgent', 'agentNew', 'agentPrompt', 'undoTurn', 'undoTask', 'answerAsk'],
+  agent: ['stopAgent', 'resumeAgent', 'setAgentMode', 'agentNew', 'agentPrompt', 'undoTurn', 'undoTask', 'answerAsk', 'answerQuestion'],
   projects: [
     'cleanUnused',
     'restoreUnused',
@@ -203,13 +193,16 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'revokeDevice',
     'devices.list',
     'devices.pairStart',
+    'devices.joins',
     'devices.approve',
     'devices.reject',
     'devices.remove',
     'agentTokens.create',
     'agentTokens.list',
+    'agentTokens.raise',
     'agentTokens.revoke',
     'tokens.create',
+    'tokens.raise',
     'tokens.revoke',
     'pair.start',
     'remote.set',
@@ -267,49 +260,9 @@ const PARTLY: Record<string, string> = {
   installPlugin: 'any plugin but a cloud platform an agent wrote',
 }
 
-const unused = () => {
-  throw new Error('not used by these tests')
-}
-
-const step: Contribution<'editSteps'> = {
-  plugin: 'acme.steps',
-  version: '1.0.0',
-  enabled: true,
-  builtIn: false,
-  kind: 'editSteps',
-  id: 'tone',
-  data: editStepContributionSchema.parse({ id: 'tone', name: '调色', hue: 0, version: 1, media: ['image'], settings: {}, defaults: {} }),
-}
-
-/** The tools the kernel registers, as `kernel.ts` does; none is run. */
-function builtinTools() {
-  const registry = new ToolRegistry()
-  const views = { of: unused, active: unused, command: unused }
-  const drafts = new Drafts()
-  const net = { fetch: unused }
-  const { readDocs, draftProvider } = providerTools({ net, drafts, ask: unused })
-  const plugins = { taken: unused, install: unused, generated: unused, replace: unused, saveCredential: unused }
-  const { trialProvider, proposeProviderInstall } = providerTrialTools({ net, drafts, ask: unused, plugins })
-  const edits = editTools({
-    ...{ views, catalog: unused, newRecipe: unused, runOn: unused, pluginOf: unused, keptSource: unused, billed: unused },
-    ...{ newId: unused, steps: () => [step] },
-  })
-  registry.register(readDocs)
-  registry.register(draftProvider)
-  registry.register(trialProvider)
-  registry.register(proposeProviderInstall)
-  registry.register(startTask)
-  for (const tool of edits) registry.register(tool)
-  editPicture({ registry, steps: () => [step], newId: unused }).sync()
-  for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, download: unused })) registry.register(tool)
-  registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
-  registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
-  registerRunTools(registry, { spend: { estimate: unused }, plans: new Plans(), ask: unused, budget: unused, turnCap: unused })
-  return [...registry.list('builtin'), ...registry.list('mcp')]
-}
-
 const actions = catalogue({ commands: [...builtinCommands, ...appCommands(() => null)] })
-const done = new Set(builtinTools().flatMap((tool) => tool.does ?? []))
+const tools = builtinTools()
+const done = new Set([...tools.list('builtin'), ...tools.list('mcp')].flatMap((tool) => tool.does ?? []))
 
 it('has a tool for every action, or counts it among those an agent cannot do', () => {
   const without = Object.fromEntries(
@@ -330,4 +283,36 @@ it('has tools name only actions there are, and says what is missing of those the
 it("has the owner's page reach every action of the worker's, and no other call of it be one", () => {
   const worker = actions.filter((a) => a.source === 'worker').map((a) => a.id)
   expect(worker.filter((id) => !(SERVER_WORKER_CALLS as readonly string[]).includes(id))).toEqual([])
+})
+
+it('offers an external agent every tool the built-in one has but reading web pages, which it does itself', () => {
+  const theirs = new Set(tools.list('mcp'))
+  const without = tools.list('builtin').filter((tool) => !theirs.has(tool))
+  expect(without.map((tool) => tool.name)).toEqual(['read_docs'])
+})
+
+it('has every field of a tool that does anything named in the app’s language, for the question about it', () => {
+  type Sub = { properties?: Record<string, Sub>; [ASKED_KEYWORD]?: { count?: string }; [key: string]: unknown }
+  const unnamed = (sub: unknown, at: string): string[] => {
+    if (Array.isArray(sub)) return sub.flatMap((s) => unnamed(s, at))
+    if (typeof sub !== 'object' || sub === null) return []
+    const { properties = {}, ...rest } = sub as Sub
+    // Told only by how many there are.
+    if (rest[ASKED_KEYWORD]?.count) return []
+    return [
+      ...Object.entries(properties).flatMap(([key, field]) => [
+        // A record's fields are the app's or a plugin's own, which `words` calls by their names.
+        ...(JSON.stringify(field).includes(ASKED_KEYWORD) || ('propertyNames' in field && 'additionalProperties' in field)
+          ? []
+          : [`${at}.${key}`]),
+        ...unnamed(field, `${at}.${key}`),
+      ]),
+      ...Object.values(rest).flatMap((s) => unnamed(s, at)),
+    ]
+  }
+  const doing = [...new Set([...tools.list('builtin'), ...tools.list('mcp')])].filter(
+    ({ name, effect }) => effect !== 'read' || ['read_docs', 'find_model_on_site'].includes(name),
+  )
+  expect(doing.length).toBeGreaterThan(10)
+  expect(doing.flatMap((def) => unnamed(tools.marked(def), def.name))).toEqual([])
 })

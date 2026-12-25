@@ -4,6 +4,7 @@ import type { ActivityNews } from './shared/activity'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
 import { ROLES, type Principal } from './shared/auth'
+import type { QuestionOver } from './shared/question'
 
 const of = (account?: string): Principal => ({
   id: account ?? 'device',
@@ -91,6 +92,15 @@ it("tells what was changed of a person's settings to them alone, and of a shared
 })
 
 it.each([
+  ['the person it was put to', undefined, of('a'), true],
+  ['nobody it was not put to', undefined, of('b'), false],
+  ['of the machine: not that person where they do not run it', 'admin' as const, { ...of('a'), scopes: [...ROLES.member] }, false],
+])('how an agent’s question ended is told to %s', (_, scope, principal, hears) => {
+  const over: QuestionOver = { id: 'question:1', account: 'a', agent: 'Codex', how: 'yes', ...(scope ? { scope } : {}) }
+  expect(isFor('questionOver', over, principal)).toBe(hears)
+})
+
+it.each([
   ['its owner hears them', of('a'), true],
   ['someone it is only shared with does not', { ...of('b'), projectOwner: 'a' }, false],
 ])("a project's share links, whose ids open them: %s", (_, principal, hears) => {
@@ -126,7 +136,7 @@ it.each([
   })
 })
 
-it('tells everyone in a shared project which agents are at work, whose they are, and what one spends to its person alone', () => {
+it('tells everyone in a shared project which agents are at work and whose they are, and how far one goes and what it spends to its person alone', () => {
   const agent = {
     id: 'external:x',
     actor: 'external:x',
@@ -136,10 +146,11 @@ it('tells everyone in a shared project which agents are at work, whose they are,
     colour: 0,
     runs: 0,
     spent: spentOf('a'),
+    mode: { is: 'bypass' },
   } as const
   const heard = (principal: Principal) => personal('agents', [agent], { principal, client: undefined })[0]
-  const { person, spent, ...bare } = agent
-  expect(heard(of('a'))).toEqual({ ...bare, spent })
+  const { person, spent, mode, ...bare } = agent
+  expect(heard(of('a'))).toEqual({ ...bare, spent, mode })
   expect(heard(of('b'))).toEqual({ ...bare, person })
   expect(heard({ ...of('b'), projectOwner: '小林' })).toEqual({ ...bare, person, locked: true })
 })

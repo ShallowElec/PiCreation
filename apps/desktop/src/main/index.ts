@@ -28,7 +28,7 @@ import {
 } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
-import type { Work } from '@picreation/kernel/shared/admin'
+import { ADMIN_CALLS, type Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
@@ -36,6 +36,7 @@ import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { messageOf } from '@picreation/kernel/shared/reason'
+import { parseArgs } from '@picreation/kernel/shared/rpc'
 import { opensExternally } from '../shared/external'
 import { inFull } from '../shared/failure'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
@@ -49,7 +50,19 @@ import { trackSessions } from './proxy'
 import { openOutside } from './outside'
 import { boundQuit } from './quitBound'
 import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
-import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
+import {
+  agentName,
+  agentTokenRequest,
+  confirmAgentToken,
+  confirmInvite,
+  confirmJoin,
+  confirmLetLoose,
+  confirmRaise,
+  inviteName,
+  ownAppImage,
+  security,
+  type AdminCalls,
+} from './remote'
 import { AppWindow } from './appWindow'
 import { saveSkill } from './agentInstall'
 import { FolderInUse, startingNotice, startOrLeave, takeStarts, toldTheFirst } from './secondStart'
@@ -271,6 +284,7 @@ async function startKernel(token: string, asked: number, over?: number): Promise
     // and run the agent on a scripted model.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...((await hasKeychain()) ? ['--keychain'] : []),
+    '--desktop-app',
     ...(over === undefined ? [] : ['--take-over', String(over)]),
     ...['--app-version', app.getVersion()],
   ]
@@ -548,6 +562,8 @@ function handleShellRequests(): void {
     setLanShare: (_event, enabled: boolean) => access.setLanShare(enabled),
     pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
     createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
+    raiseToken: (_event, id: unknown) => access.raiseToken(text(id)),
+    letLoose: (_event, request: Parameters<typeof access.letLoose>[0]) => access.letLoose(request),
     installAgent: (_event, request: Parameters<typeof access.installAgent>[0]) => access.installAgent(request),
     servers: () => servers.list.view(servers.problems),
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
@@ -611,6 +627,51 @@ function handleShellRequests(): void {
       const request = agentTokenRequest(GATEWAY_CALLS['agentTokens.create'], asked)
       if (!(await confirmAgentToken(theWindow.window, request, entry.name))) return null
       return servers.agentToken(entry, request)
+    },
+    raiseServerToken: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      const token = (await servers.agentTokens(entry)).find((t) => t.id === id)
+      if (!token) throw new Error('没有这个访问令牌')
+      if (!(await confirmRaise(theWindow.window, token, entry.name))) return false
+      await servers.raiseToken(entry, id)
+      return true
+    },
+    letLooseOnServer: async (event, asked: unknown) => {
+      const entry = shownServer()
+      const [request] = parseArgs(ADMIN_CALLS['agents.letLoose'], [asked])
+      // The page's own address, which the server gave it: one open project's kernel sets it for all of the person's.
+      const project = /^\/p\/([0-9a-f]{16})\//.exec(new URL(event.sender.getURL()).pathname)?.[1]
+      if (!project) throw new Error('没有打开的项目')
+      const name = agentName(request.agent, await servers.agentTokens(entry))
+      if (!(await confirmLetLoose(theWindow.window, name, request, entry.name))) return false
+      await servers.letLoose(entry, project, request)
+      return true
+    },
+    approveJoin: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      // Read from the server, as the page could name another device than the one it has let in.
+      const join = (await servers.joins(entry)).find((waiting) => waiting.id === id)
+      if (!join) throw new Error('这台设备已经不在等待加入')
+      if (!(await confirmJoin(theWindow.window, join, entry.name, await servers.marked(entry)))) return false
+      await servers.approveJoin(entry, id)
+      return true
+    },
+    invite: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const name = inviteName(asked)
+      return (await confirmInvite(theWindow.window, name, entry.name, { marked: await servers.marked(entry) }))
+        ? servers.invite(entry, name)
+        : null
+    },
+    reinvite: async (_event, asked: unknown) => {
+      const entry = shownServer()
+      const id = text(asked)
+      const member = (await servers.members(entry)).find((one) => one.id === id)
+      if (!member) throw new Error('没有这个成员')
+      const marked = await servers.marked(entry)
+      return (await confirmInvite(theWindow.window, member.name, entry.name, { marked, again: true })) ? servers.reinvite(entry, id) : null
     },
   })
 }

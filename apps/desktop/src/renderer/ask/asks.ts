@@ -6,8 +6,12 @@
 import type { AskField, AskReply, AskValues, PendingAsk } from '@picreation/kernel/shared/ask'
 import { validateAnswer } from '@picreation/kernel/shared/ask'
 import type { DeviceKind, JoinInfo } from '@picreation/kernel/shared/gateway'
+import type { AgentQuestion, QuestionLine } from '@picreation/kernel/shared/question'
 import { api } from '../bridge'
 import { gateway } from '../gateway'
+import { SERVER_RAISE_VERSION } from '../../shared/shell'
+import { serverShell } from '../shell'
+import type { State } from '../store'
 
 const NONE: ReadonlySet<string> = new Set()
 
@@ -15,7 +19,7 @@ const NONE: ReadonlySet<string> = new Set()
  * The questions tab `client` shows, oldest first: those put to it or to any page, less those it has `answered` already,
  * which the kernel takes off the list a moment after the answer arrives.
  */
-export function visibleAsks(asks: readonly PendingAsk[], client: string, answered: ReadonlySet<string> = NONE): PendingAsk[] {
+export function visibleAsks<A extends PendingAsk>(asks: readonly A[], client: string, answered: ReadonlySet<string> = NONE): A[] {
   return asks.filter((a) => (a.client === undefined || a.client === client) && !answered.has(a.id)).sort((a, b) => a.at - b.at)
 }
 
@@ -41,7 +45,7 @@ const KIND_GETS: Record<DeviceKind, string> = {
  * A device asking to join the person's account, as a question: letting it in gives it the account, so 拒绝 comes first
  * and is what a key press without reading gives.
  */
-export const joinAsk = (join: JoinInfo): PendingAsk => ({
+export const joinAsk = (join: JoinInfo): PageAsk => ({
   id: `${JOIN}${join.id}`,
   title: `${join.name} 想加入`,
   message: `一个${KIND_NAMES[join.kind]}用配对码请求登录你的账号。允许后，${KIND_GETS[join.kind]}。`,
@@ -50,17 +54,72 @@ export const joinAsk = (join: JoinInfo): PendingAsk => ({
   decline: '拒绝',
   danger: true,
   origin: { kind: 'login', label: '新设备' },
+  joins: join.kind,
   at: join.at,
   expiresAt: join.expiresAt,
 })
 
-/** The questions waiting on the page: the kernel's, and on a server the joins of the person's account. */
-export const pageAsks = (asks: readonly PendingAsk[], joins: readonly JoinInfo[]): PendingAsk[] => [...asks, ...joins.map(joinAsk)]
+export interface PageAsk extends PendingAsk {
+  /** What kind of device asks to join (`joinAsk`). */
+  joins?: DeviceKind
+  /** The lines of an agent's question, which an answer names: those shown alone, as one that came since was not read. */
+  rows?: QuestionLine[]
+  /** What the agent says it does it for, which is its own word and none of the app's. */
+  says?: string
+}
 
-/** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
-export function sendAnswer(ask: PendingAsk, reply: AskReply): Promise<unknown> {
+/** What an agent wants, by the lines of its question that are shown. */
+export const wants = (agent: string, lines: readonly QuestionLine[]) =>
+  `${agent}想${[...new Set(lines.map((line) => line.title))].join('、')}`
+
+/** What an agent waits for the person to decide, as a question whose answer is for the lines of it that are shown. */
+export const agentAsk = ({ id, at, agent, task, summary, node, lines }: AgentQuestion): PageAsk => ({
+  id,
+  rows: lines,
+  title: wants(agent, lines),
+  ...((summary ?? task) === undefined ? {} : { says: summary ?? task }),
+  accept: '允许',
+  decline: '不允许',
+  danger: true,
+  origin: { kind: 'external', label: agent, ...(node === undefined ? {} : { node }) },
+  at,
+  // It waits as long as it takes.
+  expiresAt: Number.MAX_SAFE_INTEGER,
+})
+
+/**
+ * The questions waiting on the page: the kernel's, its agents' without the lines `answered` here already, and on a server
+ * the joins of the person's account.
+ */
+export const pageAsks = (
+  { asks, questions, joins }: Pick<State, 'asks' | 'questions' | 'joins'>,
+  answered: ReadonlySet<string> = NONE,
+): PageAsk[] => [
+  ...asks,
+  ...questions.flatMap((question) => {
+    const lines = question.lines.filter((line) => !answered.has(line.id))
+    return lines.length ? [agentAsk({ ...question, lines })] : []
+  }),
+  ...joins.map(joinAsk),
+]
+
+/**
+ * Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the
+ * kernel. In the desktop app the system's dialog asks before another desktop app is let in, as that may then do what such
+ * a dialog confirms; false when the person cancels there, and the question waits on.
+ */
+export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
+  if (ask.rows) {
+    const yes = reply.action === 'accept'
+    return api.answerQuestion(ask.id, {
+      yes: Object.fromEntries(yes ? ask.rows.map((line) => [line.id, line.as]) : []),
+      no: yes ? [] : ask.rows.map(({ id }) => id),
+    })
+  }
   if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
+  if (reply.action === 'accept' && ask.joins === 'desktop' && serverShell && serverShell.version >= SERVER_RAISE_VERSION)
+    return serverShell.approveJoin(join)
   return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)
 }
 

@@ -254,17 +254,17 @@ it('全部撤销 leaves out the card whose later changes the person kept, and as
   expect(undo.mock.lastCall).toEqual([{ task: 't', cards: ['p2'] }])
 })
 
-it.each([
-  ['an allowance let through', { within: 'allowance' as const }, '额度内，未询问'],
-  ['the plan let through', { within: 'plan' as const }, '计划内，未询问'],
-])('says in 详情 of a call that %s that nobody was asked, and has what it was given behind 原始数据', async (_, more, words) => {
-  const view = await shown(page([work({ tool: 'generate', args: { ids: ['p4'] }, ...more })]))
-  await view.click('详情')
-  expect(view.text()).toContain(`对象「灯塔」谁同意的${words}`)
-  expect(view.text()).not.toContain('p4')
-  await view.click('原始数据')
-  expect(view.text()).toContain('p4')
-})
+it.each([['an allowance let through', { within: 'allowance' as const }, '额度内，未询问']])(
+  'says in 详情 of a call that %s that nobody was asked, and has what it was given behind 原始数据',
+  async (_, more, words) => {
+    const view = await shown(page([work({ tool: 'generate', args: { ids: ['p4'] }, ...more })]))
+    await view.click('详情')
+    expect(view.text()).toContain(`对象「灯塔」谁同意的${words}`)
+    expect(view.text()).not.toContain('p4')
+    await view.click('原始数据')
+    expect(view.text()).toContain('p4')
+  },
+)
 
 it.each([
   ['a card failed', entry('r', { kind: 'run', turn: 't', of: ['a'], outcome: 'failed', targets: [{ id: 'p1', name: '灯塔' }] }), '失败 1'],

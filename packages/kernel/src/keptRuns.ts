@@ -6,10 +6,11 @@
  * (`PaidRequest`), which outlive their runs, and what they cost until the project's ledger has it (`Due`), which outlives
  * them. And the project's failed runs (`RunQueue.failures`), so a picture whose run failed still says why after a restart.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { readdir, readFile, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
+import { projectFile } from './projectFiles'
 import type { ProjectDocument } from '@picreation/core'
 import type { GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import type { Job } from './backend'
@@ -322,7 +323,7 @@ export class KeptRuns {
 
   /** The file in the data folder `dataDir` that keeps the runs of the project in `project`. */
   static fileOf(dataDir: string, project: string): string {
-    return join(dataDir, 'runs', `${createHash('sha256').update(project).digest('hex').slice(0, 16)}.json`)
+    return projectFile(dataDir, 'runs', project)
   }
 
   /**

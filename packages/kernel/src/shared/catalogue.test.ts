@@ -6,7 +6,8 @@ import { fieldRisks, risks, risksBy } from './actions'
 import { ADMIN_CALLS } from './admin'
 import { CALLS } from './api'
 import { workerCalls } from './calls/worker'
-import { type AgentMode, catalogue, gate, risksOf } from './catalogue'
+import type { AgentMode } from './agentMode'
+import { catalogue, gate, risksOf } from './catalogue'
 
 const actions = catalogue({})
 const action = (id: string) => actions.find((a) => a.id === id)!
@@ -18,6 +19,7 @@ it.each([
   ['looks', { undo: 'look', risks: NONE, own: false }, 'do', 'do', 'do'],
   ['looks by sending something out', { undo: 'look', risks: ['send'], own: false }, 'plan', 'ask', 'do'],
   ['changes something undo takes back', { undo: 'step', risks: NONE, own: false }, 'plan', 'do', 'do'],
+  ['is changed back by hand', { undo: 'again', risks: NONE, own: false }, 'plan', 'do', 'do'],
   ['spends', { undo: 'none', risks: ['money'], own: false }, 'plan', 'ask', 'do'],
   ['deletes for good', { undo: 'none', risks: ['purge'], own: false }, 'plan', 'ask', 'do'],
   ['overwrites', { undo: 'none', risks: ['overwrite'], own: false }, 'plan', 'ask', 'do'],

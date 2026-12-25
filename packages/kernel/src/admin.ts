@@ -114,12 +114,12 @@ const line = (p: Principal) =>
   ].join('\t')
 
 const TOKENS_USAGE = `picreation-kernel tokens create --data <dir> --name <name> --role editor|viewer --expires <n>d|<n>h|never
-picreation-kernel tokens create --data <dir> --name <name> --kind agent --scopes view[,edit[,run]] [--allowance <amount><currency>] --expires <n>d|<n>h|never
+picreation-kernel tokens create --data <dir> --name <name> --kind agent --scopes view[,edit[,run[,own,admin]]] [--allowance <amount><currency>] --expires <n>d|<n>h|never
 picreation-kernel tokens list --data <dir>
 picreation-kernel tokens revoke --data <dir> <id>`
 
-/** The scopes of an agent's three tiers, reading, editing and running too: a token with others has no tier at `/mcp`. */
-const AGENT_SCOPES = ['view', 'view,edit', 'view,edit,run']
+/** How far an agent may reach: it reads, edits too, runs too, or does all its person may (全部). */
+const AGENT_SCOPES = ['view', 'view,edit', 'view,edit,run', 'view,edit,run,own,admin']
 
 /** `5CNY` or `0.5USD`, what an agent may spend in each project without asking, as a cost. */
 function allowance(text: string): NonNullable<TokenRequest['limits']>['allowance'] {
