@@ -5,7 +5,8 @@
 // gateway says that someone's rights changed, as one that message overtook, and is a line in `heard` meanwhile), `POST <base>busy`, whose JSON `{ runs, turns, films, exports, unsaved }` it reports as its
 // runs, agent turns, film jobs and exports under way and whether its changes could not be saved, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
-// asks it sends at once, as a kernel serving two pages may, and answers an array. An ask whose `request` is `'this'`
+// asks it sends at once, as a kernel serving two pages may, and answers an array. With `?sent`, the headers go out
+// once the asks have been sent over IPC and the body waits for the answers. An ask whose `request` is `'this'`
 // cites the request it came in, by the id the gateway gave it. As a kernel keeps a site's offers,
 // `POST <base>rpc/siteStep` answers a new offer `{ offer: { id } }`, kept here and with the gateway for the person
 // the request names (`keepOffer`), and `POST <base>rpc/downloadModel` with `[{ offer }]` finds it here or with the
@@ -214,15 +215,19 @@ function fakeKernel() {
         )
         return
       }
-      if (req.method === 'POST' && req.url === `${values.base}ask`) {
+      const sent = req.url === `${values.base}ask?sent`
+      if (req.method === 'POST' && (req.url === `${values.base}ask` || sent)) {
         const asked = JSON.parse(body)
         const asks = (Array.isArray(asked) ? asked : [asked]).map((ask) =>
           ask.request === 'this' ? { ...ask, request: req.headers['x-picreation-request'] } : ask,
         )
         const answers = asks.map(askGateway)
-        void Promise.all(answers).then((all) =>
-          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(asked) ? all : all[0])),
-        )
+        if (sent) res.writeHead(200, { 'content-type': 'application/json' }).flushHeaders()
+        void Promise.all(answers).then((all) => {
+          const answer = Array.isArray(asked) ? all : all[0]
+          if (sent) res.end(JSON.stringify(answer))
+          else json(res, 200, answer)
+        })
         return
       }
       res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'kernel=1' })

@@ -644,9 +644,12 @@ describe('the turn to export a film', () => {
       await reportBusy(url, id, cookie, { films: 1 })
     }
     expect(await ask(url, a, cookie, { op: 'filmTurn' })).toEqual({ value: null })
-    const next = ask(url, b, cookie, { op: 'filmTurn' })
-    // A kernel's asks reach the gateway in order.
-    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    // Two HTTP requests can overtake each other. Wait until the kernel has sent the first ask over IPC,
+    // then its answer to the second tells us the gateway has already heard the first.
+    const sent = await post(url, `/p/${b}/ask?sent`, cookie, JSON.stringify({ op: 'filmTurn' }))
+    expect(sent.status).toBe(200)
+    const next = sent.json() as ReturnType<typeof ask>
+    await ask(url, b, cookie, { op: 'people' })
     return { url, cookie, a, b, next }
   }
 
@@ -663,21 +666,28 @@ describe('the turn to export a film', () => {
     expect(await next).toEqual({ value: null })
   })
 
+  it('does not grant the next turn to a project that cancelled while waiting', async () => {
+    const { url, cookie, a, b, next } = await exporting()
+    await reportBusy(url, b, cookie, {})
+    await ask(url, b, cookie, { op: 'people' })
+    await reportBusy(url, a, cookie, {})
+    expect(await next).toEqual({ error: { code: 'refused', message: '已取消' } })
+  })
+
   it('is given to nobody once the server stops for an update, which waits for the film under way', async () => {
     const { url, cookie, a, b, next } = await exporting()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let finished = false
-    void running[0]!.finishJobs(true).then(() => (finished = true))
+    const update = running[0]!.finishJobs(true).then(() => (finished = true))
     expect((await next).error?.message).toBe('服务器正在更新，请稍后重试')
     await reportBusy(url, b, cookie, {})
     await vi.waitFor(async () => expect(await workerCalls()).toContainEqual({ name: 'jobsList', args: [] }))
-    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    await ask(url, b, cookie, { op: 'people' })
     expect(finished).toBe(false)
     await reportBusy(url, a, cookie, {})
-    await vi.waitFor(() => {
-      vi.advanceTimersByTime(MINUTE)
-      expect(finished).toBe(true)
-    })
+    await ask(url, a, cookie, { op: 'people' })
+    vi.advanceTimersByTime(MINUTE)
+    await update
   })
 })
 
