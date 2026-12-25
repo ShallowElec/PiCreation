@@ -21,6 +21,7 @@ import {
   costOf,
   endOf,
   isAgent,
+  isYours,
   modelCostOf,
   startedRuns,
   stepOf,
@@ -40,12 +41,9 @@ const FILTERS = [
   { value: 'agent', label: 'Agent' },
 ]
 
-const isMine = (e: ActivityView, account: string) =>
-  !isAgent(e) && !e.actor.startsWith('plugin') && (e.account === undefined || e.account === account)
-
 /** Who did `e`, as the person at the page `account` calls them. */
 const whoOf = (e: ActivityView, account: string): string =>
-  isAgent(e) ? (e.name ?? 'Agent') : isMine(e, account) ? '你' : (e.name ?? (e.actor.startsWith('plugin') ? '插件' : '其他成员'))
+  isAgent(e) ? (e.name ?? 'Agent') : isYours(e, account) ? '你' : (e.name ?? (e.actor.startsWith('plugin') ? '插件' : '其他成员'))
 
 export function Activity({ store }: { store: Store }) {
   const read = useActivity(store)
@@ -73,7 +71,7 @@ export function Activity({ store }: { store: Store }) {
     [tasks, project],
   )
   const isShown = ({ entries: [first] }: Task) =>
-    !!first && (filter === 'all' || (filter === 'agent' ? isAgent(first) : isMine(first, account)))
+    !!first && (filter === 'all' || (filter === 'agent' ? isAgent(first) : isYours(first, account)))
   const shown = tasks.filter(isShown)
   const task = shown.find((t) => t.entries.some(({ id }) => id === chosen)) ?? shown[0]
   // What an agent's task came to is worked out from all of it.
@@ -258,7 +256,7 @@ function TaskPanel(o: {
       <header>
         <Who of={first} name={o.who} />
         <h2>{titleOf(o.task, o.names)}</h2>
-        {task !== undefined && <UndoAll store={o.store} task={task} lines={lines} own={o.own} />}
+        {task !== undefined && <UndoAll store={o.store} task={task} lines={lines} own={o.own} project={o.project} />}
         {task === undefined && o.undo && (
           <button type="button" className="btn small" onClick={o.undo}>
             <icon.Undo />

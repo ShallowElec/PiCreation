@@ -70,3 +70,15 @@ it('marks in the whole of a long text each place that differs', async () => {
   await view.fire('click', 'change-text')
   expect(view.tagged('mark')).toHaveLength(3)
 })
+
+it('marks the first places of a long text that is changed throughout, and the rest as one, as telling all apart takes seconds', async () => {
+  // No character twice, so that only what stands between two changes is shared.
+  const was = Array.from({ length: 1900 }, (_, i) => String.fromCodePoint(0x4e00 + i))
+  const is = was.map((char, i) => (i % 10 === 9 ? '，' : char))
+  const view = lines({ prompt: was.join('') }, { prompt: is.join('') })
+  await view.fire('click', 'change-text')
+  const marks = view.tagged('mark').length
+  expect(marks).toBeGreaterThan(2)
+  expect(marks).toBeLessThan(40)
+  expect(view.text()).toContain(is.join(''))
+})

@@ -155,11 +155,13 @@ export function changesOf(changes: readonly Change[], document: ProjectDocument,
 
 /**
  * `changes` as an entry holds them, which says how many it leaves out: never that a card came or went, which nothing else
- * of the entry says.
+ * of the entry says, and moves before all else.
  */
 export function atMost(changes: ActivityChange[]): Pick<ActivityEntry, 'changes' | 'more'> {
+  const isMove = ({ field }: ActivityChange) => field === 'position'
   let room = MOST
-  const kept = changes.filter(({ field }) => field === 'card' || room-- > 0)
+  let left = Math.max(0, MOST - changes.filter((change) => change.field !== 'card' && !isMove(change)).length)
+  const kept = changes.filter((change) => change.field === 'card' || (isMove(change) ? left-- : room--) > 0)
   return { ...(kept.length && { changes: kept }), ...(changes.length > kept.length && { more: changes.length - kept.length }) }
 }
 

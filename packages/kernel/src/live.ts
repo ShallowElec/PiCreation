@@ -343,7 +343,7 @@ export class Live {
   }
 
   /** Has the activity of `session` say that `by` did `what` to the agent of `caller`; answers its entry. */
-  #record(by: RunOrigin, session: Session, what: string, { name = 'Agent' }: LiveCaller, stopped?: AgentStopped): string {
+  #record(by: RunOrigin, session: Session, what: string, { name = 'Agent', turn }: LiveCaller, stopped?: AgentStopped): string {
     const id = randomUUID()
     session.activity?.add({
       id,
@@ -352,6 +352,7 @@ export class Live {
       actor: by.actor,
       // Of the one person at a computer nothing more is said, as of what they edit.
       ...(by.accountName === undefined ? {} : { name: by.accountName, account: by.account }),
+      ...(turn === undefined ? {} : { turn }),
       title: `${what}「${name}」`,
       ...(stopped ? { stopped } : {}),
       outcome: 'done',
