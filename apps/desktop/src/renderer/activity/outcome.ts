@@ -5,7 +5,7 @@ import { SETTLED } from '@picreation/kernel/shared/api'
 import { readImage, stillOf, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 import type { State } from '../store'
-import type { Task } from './tasks'
+import { isAgent, type Task } from './tasks'
 
 export interface Line {
   /** The card's or record's id; for a setting, its path. */
@@ -176,6 +176,21 @@ export function undoOf(line: Line, state: Pick<State, 'doc' | 'runs' | 'openRequ
   if (line.came === 'new' && (line.made || (wasEmpty && !!readImage(state.doc.nodes[line.id])?.results.length))) return 'delete'
   // Only what was done since the project was opened is in the undo history.
   return line.entries.some(({ steps }) => steps?.length) ? true : { why: '项目关闭过，不能再撤销' }
+}
+
+/**
+ * What people did to `cards` and their lines, by the project's entries `all`, as far as it was not undone: which cards,
+ * and in which entries. Where a card lies is no work on it.
+ */
+export function workOn(cards: readonly string[], all: readonly ActivityView[], { edges }: State['doc']) {
+  const works = all.filter((e) => !isAgent(e) && (e.kind === 'edit' || e.kind === 'run') && !e.undone)
+  const found = cards.map((id) => {
+    const lines = new Set(Object.values(edges).flatMap((edge) => (edge.from.node === id || edge.to.node === id ? [edge.id] : [])))
+    const isOf = ({ node, field, line }: ActivityChange) =>
+      line === undefined ? node === id && field !== 'position' && field !== 'card' : lines.has(line)
+    return { id, entries: works.filter(({ changes = [] }) => changes.some(isOf)) }
+  })
+  return { ids: found.flatMap(({ id, entries }) => (entries.length ? [id] : [])), entries: found.flatMap(({ entries }) => entries) }
 }
 
 export const hasFailed = ({ run }: Line): boolean => run?.outcome === 'failed' && run.reason !== CANCELLED

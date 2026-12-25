@@ -258,7 +258,7 @@ function TaskPanel(o: {
       <header>
         <Who of={first} name={o.who} />
         <h2>{titleOf(o.task, o.names)}</h2>
-        {task !== undefined && <UndoAll store={o.store} task={task} lines={lines} own={o.own} />}
+        {task !== undefined && <UndoAll store={o.store} task={task} lines={lines} own={o.own} project={o.project} />}
         {task === undefined && o.undo && (
           <button type="button" className="btn small" onClick={o.undo}>
             <icon.Undo />

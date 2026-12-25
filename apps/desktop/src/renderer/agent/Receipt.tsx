@@ -22,7 +22,7 @@ import { holdsWords } from '../keys'
 import { escapes, held } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
-import { Stat } from '../ui/labels'
+import { Stat, Status } from '../ui/labels'
 import { agentHue } from './marks'
 import { costsText } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
@@ -197,7 +197,7 @@ function Sheet({
           </span>
         }
         close={close}
-        foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} />}
+        foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} project={read.project} />}
         action={
           <button
             type="button"
@@ -249,19 +249,27 @@ function Result(o: {
   const counts = countsOf(task, lines)
   const cost = costOf(task.entries, read.turns).filter(({ amount }) => amount > 0)
   const model = modelCostOf(task.entries, read.turns)
+  const charged = read.project.reduce((sum, { turn, stopped }) => sum + (turn === end.turn && stopped ? stopped.charged : 0), 0)
   return (
     <>
       <h3>{titleOf(task, names)}</h3>
-      {(counts.length > 0 || cost.length > 0) && (
+      {(counts.length > 0 || cost.length > 0 || charged > 0) && (
         <div className="task-facts">
           {counts.map(([label, count]) => (
             <Stat key={label} label={label}>
               {count} 项
             </Stat>
           ))}
-          {cost.length > 0 && (
+          {(cost.length > 0 || charged > 0) && (
             <Stat label="花费" mono>
-              {costsText(cost, false)}
+              {cost.length > 0 && costsText(cost, false)}
+              {/* What a stop called off too late, of which no picture came. */}
+              {charged > 0 && (
+                <>
+                  {' '}
+                  <Status tone="warn">{charged} 个已计费</Status>
+                </>
+              )}
             </Stat>
           )}
           {model.length > 0 && (

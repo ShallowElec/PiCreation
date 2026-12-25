@@ -861,6 +861,30 @@ it.each([
   expect(execute.mock.calls.map(([request]) => request)).toEqual(sent)
 })
 
+it('删除 beside the kept new pictures deletes those that are left where one is gone since', async () => {
+  const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p', 'q'] }
+  vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: null })
+  execute.mockClear()
+  const store = cardsPage()
+  await undoTask(store, { task: 't1', all: true })
+  const { doc } = store.state
+  store.set({ doc: { ...doc, nodes: { q: doc.nodes['q']! } } })
+  vi.mocked(toast).mock.lastCall?.[2]?.run()
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([{ command: 'node.delete', args: { ids: ['q'] } }])
+})
+
+it.each([
+  [['p', 'q'], { ids: ['q'], mine: true }, '已删除 2 张，含你改过的 1 张'],
+  [['p', 'q'], { ids: ['p', 'q'], mine: false }, '已删除 2 张，含之后改过的 2 张'],
+  [['p', 'q'], { ids: [], mine: true }, '已删除 2 张'],
+  [['p'], { ids: ['p'], mine: true }, '已删除「图」，含你之后的修改'],
+])('the notice of a deletion of %j says what of them was edited: %j', async (ids, edited, said) => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  await removeCards(cardsPage(), ids, edited)
+  expect(vi.mocked(toast).mock.lastCall).toMatchObject([said, UNDO_MS, { label: '撤销' }])
+})
+
 it('撤销 says of a card kept while its picture is being made only that', async () => {
   const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p'] }
   vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })

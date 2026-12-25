@@ -1,6 +1,8 @@
+import type { Change, EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
+import { changesOf } from '@picreation/kernel/testing'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -327,6 +329,42 @@ it('全部删除 deletes at once all the cards of a task that only made some, al
   answer.resolve({ ok: true, result: null, rev: 1 })
   await view.settle()
   expect(execute.mock.calls.map(([request]) => request)).toMatchObject([{ command: 'node.delete', args: { ids: ['p1', 'p2'] } }])
+})
+
+const card = (id: string, prompt = '', x = 0) =>
+  ({
+    id,
+    type: 'image',
+    position: { x, y: 0 },
+    params: { name: id, recipe: { prompt }, results: [], current: 0, size: 256 },
+  }) as unknown as NodeRecord
+const wire = { id: 'w', from: { node: 'p2', port: 'image' }, to: { node: 'p3', port: 'reference' } } as unknown as EdgeRecord
+const edited = { table: 'nodes', id: 'p1', before: card('p1'), after: card('p1', '夜景') } as const
+const moved = { table: 'nodes', id: 'p1', before: card('p1'), after: card('p1', '', 9) } as const
+const wired = { table: 'edges', id: 'w', before: undefined, after: wire } as const
+
+it.each<[string, Change[], Partial<ActivityView>, object]>([
+  ['edited one', [edited], {}, { ids: ['p1'], mine: true }],
+  ['drew a line from one', [wired], {}, { ids: ['p2'], mine: true }],
+  ['did both', [edited, wired], {}, { ids: ['p1', 'p2'], mine: true }],
+  ['only moved one', [moved], {}, { ids: [], mine: true }],
+  ['took their edit back', [edited], { undone: true }, { ids: [], mine: true }],
+  ['is someone else and edited one', [edited], { account: 'mei', actor: 'user:mei' }, { ids: ['p1'], mine: false }],
+  ['is another agent and edited one', [edited], { actor: 'agent:b' }, { ids: [], mine: true }],
+])('全部删除 has the notice say which cards someone worked on since: who %s', async (_, done, by, told) => {
+  const remove = vi.spyOn(act, 'removeCards').mockResolvedValue(undefined)
+  const doc = {
+    nodes: { p1: card('p1'), p2: card('p2'), p3: card('p3') },
+    edges: (done.includes(wired) ? { w: wire } : {}) as Record<string, EdgeRecord>,
+  }
+  const since = changesOf(done, doc as unknown as ProjectDocument, (text) => text)
+  const view = await madeTwo([entry('since', { kind: 'edit', actor: 'user', name: undefined, title: '修改', ...since, ...by })])
+  // What the person did last is a task of its own, which 活动 shows first.
+  await view.settle(() => view.store.set({ doc: { ...view.store.state.doc, edges: doc.edges }, place: { place: 'activity', entry: 'p1' } }))
+  await view.click('全部删除')
+  const calls = [...remove.mock.calls]
+  remove.mockRestore()
+  expect(calls).toEqual([[view.store, ['p1', 'p2'], told]])
 })
 
 it('全部删除 waits while a picture is being made', async () => {
