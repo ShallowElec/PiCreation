@@ -850,6 +850,23 @@ it('撤销 of one card says it was of that card, not of the whole task', async (
   expect(vi.mocked(toast).mock.lastCall).toEqual(['已撤销对「图」的修改，之后改过的 1 处保留'])
 })
 
+const keptAll = { ok: false as const, code: 'conflict' as const, message: '', rev: 1, label: '换成夜景' }
+it.each([
+  ['goes back', { ok: true as const, rev: 1, result: { label: '换成夜景', kept: 1, nodes: [] } }, 1],
+  ['has nothing else to go back', keptAll, 1],
+  ['was refused', { ...keptAll, code: 'denied' as const }, 0],
+  ['came after another change', { ...keptAll, code: 'stale' as const }, 0],
+  ['has no answer', new Error('offline'), 0],
+])('remembers that the person kept later changes to a card where the undo %s: %#', async (_, outcome, kept) => {
+  vi.spyOn(api, 'undoTask').mockImplementation(async () => {
+    if (outcome instanceof Error) throw outcome
+    return outcome
+  })
+  const store = withResults('a')
+  await undoTask(store, { task: 't1', cards: ['p'], edited: { choice: 'keep', rev: 1 } })
+  expect(store.state.keptCards.size).toBe(kept)
+})
+
 it('undo of 撤销 of an agent’s task says that it brought that back, with what was kept of it no longer told', async () => {
   const result = { label: '换成夜景', kept: 0, nodes: [], restored: true }
   vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, rev: 1, result })

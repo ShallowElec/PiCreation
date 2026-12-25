@@ -717,10 +717,10 @@ export async function undoTask(
   const named = all || card === undefined ? undefined : store.state.doc.nodes[card]?.params.name
   const outcome = await onceSaved('撤销', () => api.undoTask(what))
   if (outcome && !outcome.ok && outcome.code === 'edited') return outcome
-  if (edited?.choice === 'keep' && !all)
-    store.set({ keptCards: new Map(store.state.keptCards).set(task, [...(store.state.keptCards.get(task) ?? []), ...cards]) })
   // All there was to take back is what they chose to keep.
   const keptAll = edited?.choice === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
+  if (edited?.choice === 'keep' && !all && (outcome?.ok || keptAll))
+    store.set({ keptCards: new Map(store.state.keptCards).set(task, [...(store.state.keptCards.get(task) ?? []), ...cards]) })
   if (!keptAll) await undone(store, outcome, typeof named === 'string' && named ? `对「${named}」的修改` : undefined)
   return undefined
 }
