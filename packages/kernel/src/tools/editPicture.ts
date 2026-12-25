@@ -11,10 +11,11 @@ import { stepChain } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { staleSteps, stepsOf, type Link, type Step, type StepCheck } from '../shared/steps'
 import { changedStep, handleOf, kindOf, notRetired, pictureOf, write } from './edit'
+import { installs, type Act } from './acts'
 import { handle } from './handles'
 import { costText } from './read'
 import type { ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
-import { startRuns } from './run'
+import { missingFor, startRuns } from './run'
 
 export interface EditPictureOptions {
   registry: ToolRegistry
@@ -87,6 +88,11 @@ function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDe
     source: 'builtin',
     does: ['image.setSteps', 'image.putStep', 'runSteps'],
     targets: ({ picture }) => [picture],
+    async acts({ picture, add = [], remove = [], run }, ctx) {
+      const acts: Act[] = add.length || remove.length ? [{ does: 'image.setSteps' }] : []
+      if (run) acts.push({ does: 'runSteps', spends: true, known: [installs(await missingFor(ctx, [picture]))] })
+      return acts
+    },
     async run({ picture: item, add = [], remove = [], run }, ctx) {
       const steps = stepsOf(pictureOf(ctx, item))
       if (add.length || remove.length) {

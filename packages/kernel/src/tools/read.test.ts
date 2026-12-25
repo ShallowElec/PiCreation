@@ -170,6 +170,7 @@ function tools(view?: ClientView, models: BackendInfo | ((account: string) => Ba
     thumbnailAt: unused,
   })
   const dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     session: () => session,
     grants: new Grants(),

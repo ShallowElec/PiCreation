@@ -1269,6 +1269,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     served: options.principalHeader !== undefined,
+    missing: async (id) => {
+      if (await components.present(id)) return null
+      const known = components.list().find((c) => c.id === id)
+      const bytes = known?.size
+      return { name: known?.name ?? id, ...(bytes === undefined ? {} : { bytes }) }
+    },
     own: (account = OWNER) => ownActivity.of(account),
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
@@ -1634,6 +1640,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     offerAt: async (url) => siteHandlers.siteOffer(url, {}),
     pageOf: (sha256) => updates.lookup({ sha256 }),
     offer: (id) => sites.offer(id),
+    has: (sha256) => library.list().some((m) => m.sha256 === sha256),
     // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
     // goes as the kernel's own, as the dispatcher lets only a caller that holds `admin` reach an `admin` tool.
     download: async (request) => siteHandlers.downloadModel(request, {}),

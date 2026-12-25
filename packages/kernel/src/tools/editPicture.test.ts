@@ -194,6 +194,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
     registry.register(tool)
   const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: unused })
   const dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     session: () => session,
     grants: new Grants(),

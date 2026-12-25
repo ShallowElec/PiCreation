@@ -2,7 +2,7 @@
  * Every tool call, from the built-in agent and from MCP, passes here: the tool is looked up, its arguments are checked
  * and their handles resolved, and its effect is held to what the caller may do before it runs. This is the first of two
  * lines: the bus refuses the deletes of any actor but the person that carry no grant, and only this dispatcher issues
- * grants, once a plan or the person approved, so a call that comes around it is still stopped.
+ * grants, once its agent's mode, a plan or the person let the call through, so a call that comes around it is still stopped.
  */
 import { randomUUID } from 'node:crypto'
 import type { Actor, Change, EdgeRecord, Effect } from '@picreation/core'
@@ -19,12 +19,14 @@ import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
+import type { AgentMode } from '../shared/catalogue'
 import { readImage } from '../shared/image'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
+import { actsOf, judge, type Judged } from './acts'
 import { Handles, resolveHandles } from './handles'
-import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
+import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
 /** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
 export type Tier = 'read' | 'edit' | 'run'
@@ -47,6 +49,8 @@ export interface Scope {
   allowance?: Allowance
   /** Whether the caller's token holds `admin`, which a tool that reaches the owner's machine or app needs. */
   admin?: boolean
+  /** How far it goes without asking; 自动 when left out. */
+  mode?: AgentMode
 }
 
 /** What the person approved for a turn: what it may spend, and the pictures it may delete without asking again. */
@@ -91,6 +95,8 @@ export interface DispatcherOptions {
   plans: Plans
   spend: Pick<SpendGate, 'run'>
   ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
+  /** `ToolContext.missing`. */
+  missing: ToolContext['missing']
   /** The person's own activity, for a call their agent makes while no project is open; none to do without. */
   own?(account: string | undefined): Promise<Activity | null>
   /** Which agents are at work, for the pages, and which were stopped. */
@@ -321,6 +327,7 @@ export class Dispatcher {
       ...(turnLabel === undefined ? {} : { turnLabel }),
       session,
       handles,
+      missing: this.#options.missing,
       startTask: (title) => {
         const turn = this.#options.newId()
         tasks.set(turn, `${agentLabel(caller.actor)}：${title}`)
@@ -329,8 +336,9 @@ export class Dispatcher {
         return handles.of('t', turn)
       },
       grant(command) {
-        // A grant is the person's yes to a delete; it must never stand in for a yes nobody gave.
-        if (!approved || session.effectOf(command) !== 'destructive') throw new Error(`no approval to grant ${command}`)
+        // Only what the agent's mode, the plan or the person let through, and only once it has.
+        if (!approved || def.effect !== 'destructive' || session.effectOf(command) !== 'destructive')
+          throw new Error(`no approval to grant ${command}`)
         return grants.issue(caller.actor, command)
       },
       spend: (request) => {
@@ -353,26 +361,25 @@ export class Dispatcher {
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
     record.tell()
-    if (def.effect === 'destructive') {
-      // A tool that names no targets is approved for nothing in particular, so it always asks.
-      const planned = plan !== undefined && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
+    const acts = (await (def.acts?.(args, ctx) ?? actsOf(def))).map((act) => judge(act, scope.mode ?? 'auto'))
+    // Stopped or given up while that was found out: it has done nothing yet, and does nothing now.
+    caller.signal.throwIfAborted()
+    const asked = acts.filter(({ verdict }) => verdict !== 'do')
+    if (asked.length) {
+      // A plan names what it deletes; a tool that names no targets is approved for nothing in particular, so it asks.
+      const destructive = def.effect === 'destructive'
+      const planned = destructive && plan !== undefined && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
       if (!planned) {
-        const answer = await this.#ask(def, question(def, targets, caller.actor, session), targets, caller)
+        const answer = await this.#ask(def, question(titleOf(def, acts, asked), asked, targets, caller.actor, session), targets, caller)
         if (answer.action !== 'accept')
           return {
-            text: `${name} did not run. ${UNANSWERED[answer.action]}${answer.action === 'unavailable' ? PLAN_FIRST : ''}`,
+            text: `${name} did not run. ${UNANSWERED[answer.action]}${destructive && answer.action === 'unavailable' ? PLAN_FIRST : ''}`,
             isError: true,
           }
       }
-      approved = true
       record.agreed = true
-    } else {
-      const confirm = def.confirm?.(args, ctx)
-      if (confirm) {
-        const answer = await this.#ask(def, confirm, targets, caller)
-        if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
-      }
     }
+    approved = true
     const written = caller.turn === undefined ? 0 : session.bus.turnChanges(caller.turn).length
     const { spent, ...result } = await def.run(args, ctx)
     // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
@@ -409,7 +416,7 @@ export class Dispatcher {
    * Asks the caller's page about a call of `def`, or the person the caller's way when no page can; for an `admin` tool,
    * only a page that holds `admin` may answer.
    */
-  #ask(def: ToolDef, confirm: Confirm, targets: string[], caller: CallerContext): Promise<AskAnswer> {
+  #ask(def: ToolDef, confirm: ReturnType<typeof question>, targets: string[], caller: CallerContext): Promise<AskAnswer> {
     const { actor, client, signal, via } = caller
     const request: AskRequest = {
       ...confirm,
@@ -507,16 +514,20 @@ function outcomeOf(
   }
 }
 
-/** The question a destructive call puts to the person: what the agent wants to do, to which pictures. */
-function question(def: ToolDef, targets: string[], actor: Actor, session: Session): Confirm {
+/** What is asked about, by name: the actions that are, where others of the call are not, else the whole of it. */
+const titleOf = (def: ToolDef, acts: Judged[], asked: Judged[]) =>
+  asked.length < acts.length ? [...new Set(asked.map(({ title }) => title))].join('、') : def.title
+
+/** The question a call puts to the person: what the agent wants to do, to which pictures, and what the kernel knows of it. */
+function question(title: string, acts: Judged[], targets: string[], actor: Actor, session: Session) {
   const names = targets.map((id) => {
     const node = session.bus.document.nodes[id]
     const name = node && (readImage(node)?.name ?? node.params.name)
     return typeof name === 'string' && name !== '' ? `「${name}」` : '未命名图片'
   })
   return {
-    title: `${origin(actor, undefined).label}想${def.title}`,
-    ...(names.length ? { details: names.map((text) => ({ type: 'text' as const, text })) } : {}),
+    title: `${origin(actor, undefined).label}想${title}`,
+    details: [...names, ...acts.flatMap(({ facts }) => facts)].map((text) => ({ type: 'text' as const, text })),
     accept: '允许',
     decline: '不允许',
     danger: true,

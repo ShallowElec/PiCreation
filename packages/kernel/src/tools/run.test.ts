@@ -191,6 +191,7 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     turnCap: () => ({ amount: 1, currency: 'USD' }),
   })
   const dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     session: () => session,
     grants: new Grants(),

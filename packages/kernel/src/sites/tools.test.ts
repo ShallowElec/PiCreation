@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SiteOffer } from '../shared/sites'
 import type { ToolContext, ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
+import { judge } from '../tools/acts'
 import { siteTools, type SiteToolParts } from './tools'
 
 const PAGE = 'https://site.example/models/42'
@@ -24,7 +25,12 @@ const kept: KitOffer = {
   page: PAGE,
   card: { name: 'Pixel' },
   architecture: 'sdxl',
-  files: [file('fp16', 2 * GB), file('fp32', 4 * GB)],
+  files: [
+    file('fp16', 2 * GB),
+    file('fp32', 4 * GB),
+    { ...file('pickled', GB), name: 'pickled.ckpt' },
+    { ...file('owned', GB), sha256: HASH },
+  ],
   groups: [],
   ref: {},
 }
@@ -43,6 +49,7 @@ function setup() {
     offerAt: async (url) => (url === PAGE ? { offer: shown } : { none: true }),
     pageOf: async (sha256) => (sha256 === HASH ? PAGE : null),
     offer: (id) => (id === kept.id ? kept : undefined),
+    has: (sha256) => sha256 === HASH,
     async download(request) {
       downloads.push(request)
       return { queued: ['d1'], already: [] }
@@ -54,9 +61,10 @@ function setup() {
   const def = (name: string) => tools.find((t) => t.name === name) as ToolDef
   /** Calls the tool `name` with `args` checked as the dispatcher checks them. */
   const call = (name: string, args: unknown) => def(name).run(def(name).input.parse(args), ctx)
-  /** What the dispatcher asks the person before the call runs. */
-  const confirm = (name: string, args: unknown) => def(name).confirm?.(def(name).input.parse(args), ctx)
-  return { tools, call, confirm, downloads }
+  /** What 自动 has become of the call before it runs. */
+  const judged = async (name: string, args: unknown) =>
+    (await def(name).acts!(def(name).input.parse(args), ctx)).map((act) => judge(act, 'auto'))
+  return { tools, call, judged, downloads }
 }
 
 it('lets only a caller that holds admin use either tool, as their calls need admin', () => {
@@ -83,13 +91,12 @@ describe('find_model_on_site', () => {
 })
 
 describe('download_model', () => {
-  it('asks with the name, total size and file names, and queues those files once let through', async () => {
-    const { call, confirm, downloads } = setup()
+  it('tells the name, total size and file names, and queues those files once let through', async () => {
+    const { call, judged, downloads } = setup()
     const args = { offer: 'o1', files: ['fp16', 'fp32'] }
-    expect(confirm('download_model', args)).toMatchObject({
-      title: '下载 Pixel（6.4 GB）到模型库？',
-      details: [{ text: 'fp16.safetensors' }, { text: 'fp32.safetensors' }],
-    })
+    expect(await judged('download_model', args)).toMatchObject([
+      { title: '下载模型', verdict: 'do', facts: ['Pixel（6.4 GB）', 'fp16.safetensors', 'fp32.safetensors'] },
+    ])
     expect(downloads).toEqual([])
     expect(JSON.parse((await call('download_model', args)).text)).toEqual({ queued: ['d1'], already: [] })
     expect(downloads).toEqual([args])
@@ -99,7 +106,14 @@ describe('download_model', () => {
     ['an offer the kernel no longer keeps', { offer: 'o9', files: ['fp16'] }, 'not-found'],
     ['a file the offer does not have', { offer: 'o1', files: ['fp8'] }, 'invalid'],
     ['a group the offer does not have', { offer: 'o1', group: 'all' }, 'invalid'],
-  ])('refuses %s before asking', (_, args, code) => {
-    expect(() => setup().confirm('download_model', args)).toThrow(expect.objectContaining({ code }))
+  ])('refuses %s before asking', async (_, args, code) => {
+    await expect(setup().judged('download_model', args)).rejects.toMatchObject({ code })
+  })
+
+  it.each([
+    ['may hold code', 'pickled', ['code']],
+    ['would replace the words of one the library has', 'owned', ['overwrite']],
+  ])('is asked about when a file %s', async (_, id, risks) => {
+    expect(await setup().judged('download_model', { offer: 'o1', files: [id] })).toMatchObject([{ verdict: 'ask', risks }])
   })
 })

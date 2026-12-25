@@ -280,6 +280,7 @@ async function setup(
   })
   const plans = new Plans()
   const dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     session: () => current,
     grants,

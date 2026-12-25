@@ -63,10 +63,12 @@ import {
   type TextParams,
 } from '../shared/text'
 import { frameAroundCards, tidyMoves } from '../shared/tidy'
+import { othersPictures } from '../othersPictures'
 import type { Views } from '../views'
+import { billing, takesFrom, type Act } from './acts'
 import { handle } from './handles'
 import { JOINED, nodeHandle, shotNames } from './read'
-import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
+import type { ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
   views: Pick<Views, 'of' | 'active' | 'command'>
@@ -513,7 +515,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
     targets: ({ beside }) => beside ?? [],
-    confirm: ({ pictures: wanted }) => billedPlaces(wanted.map((p) => p.runsOn)),
+    acts: ({ pictures: wanted }) => [{ does: 'canvas.paste' }, ...movesTo(wanted.map((p) => p.runsOn))],
     async run({ pictures: wanted, beside }, ctx) {
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
@@ -678,7 +680,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['image.setRecipe', 'image.setRecipes', 'image.setCast', 'image.takeSettingOff', 'runOn'],
     targets: ({ items }) => items,
-    confirm: ({ runsOn }) => billedPlaces([runsOn]),
+    acts: ({ runsOn }) => [{ does: 'image.setRecipes' }, ...movesTo([runsOn])],
     async run({ items, prompt, runsOn, fields: own, settings, ...fields }, ctx) {
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
@@ -743,14 +745,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     )
   }
 
-  /**
-   * The question before a model is sent to run on a machine billed by the time, which costs money for as long as it
-   * runs: only the person sends runs there unasked.
-   */
-  function billedPlaces(places: (string | undefined)[]): Confirm | undefined {
-    const names = [...new Set(places.flatMap((place) => (place === undefined ? [] : (options.billed(place) ?? []))))]
-    return names.length ? { title: `改到按时计费的「${names.join('」「')}」上运行`, accept: '允许', danger: true } : undefined
-  }
+  /** The models sent to run in `places`: on a machine billed by the time that costs money for as long as it runs. */
+  const movesTo = (places: (string | undefined)[]): Act[] =>
+    [...new Set(places)].flatMap((place) => (place === undefined ? [] : [{ does: 'runOn', known: [billing(options.billed(place))] }]))
 
   /** Keeps where each model of `placed` runs, and says so. */
   async function runOn(placed: Map<string, string>, account: string): Promise<string> {
@@ -1076,12 +1073,18 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'delete_items',
     title: '删除',
     description:
-      'Deletes pictures, frames or texts, with the lines into and out of them. The person is asked first unless the plan they approved names them; undo brings them back.',
+      'Deletes pictures, frames or texts, with the lines into and out of them. Undo brings them back. The person may be asked first, unless the plan they approved names them.',
     effect: 'destructive',
     input: z.object({ items: z.array(z.union([picture, handle('f'), text])).min(1) }),
     source: 'builtin',
     does: ['node.delete'],
     targets: ({ items }) => items,
+    acts({ items }, { session, account }) {
+      const person = session.stepAccount(account).account
+      const theirs =
+        person === undefined ? [] : othersPictures(session.bus.document, { command: 'node.delete', args: { ids: items } }, person)
+      return [{ does: 'node.delete', known: [takesFrom(theirs)] }]
+    },
     async run({ items }, ctx) {
       const named = items.map((id) => handleOf(ctx, id))
       write(ctx, 'node.delete', { ids: items }, items, { grant: ctx.grant('node.delete') })

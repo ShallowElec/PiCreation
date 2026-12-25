@@ -155,6 +155,7 @@ async function setup(o: {
     return action === 'accept' ? { action, values: {} } : { action }
   }
   const dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     session: () => session,
     grants,

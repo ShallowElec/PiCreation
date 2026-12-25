@@ -315,6 +315,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     admin: true,
     source: 'builtin',
     does: [],
+    // It asks by itself, as the person enters the key there.
+    acts: () => [],
     audience: ['builtin'],
     input: z.object({
       draft: handle('d'),
@@ -446,6 +448,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     admin: true,
     source: 'builtin',
     does: ['installPlugin', 'saveCredential'],
+    // It asks by itself, once it knows what the plugin does and what it changes.
+    acts: () => [],
     audience: ['builtin'],
     input: z.object({
       draft: handle('d'),

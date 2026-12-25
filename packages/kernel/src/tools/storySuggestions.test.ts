@@ -128,6 +128,7 @@ beforeEach(async () => {
   registry = new ToolRegistry()
   registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => catalog })
   dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     session: () => session,
     grants: new Grants(),

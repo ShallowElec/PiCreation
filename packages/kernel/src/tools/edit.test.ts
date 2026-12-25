@@ -2,7 +2,7 @@ import type { Actor, ProjectDocument } from '@picreation/core'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editStepContributionSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { APP_NODE_TYPES } from '../appManifest'
@@ -15,6 +15,7 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import type { AgentMode } from '../shared/catalogue'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
@@ -187,6 +188,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
   registerReadTools(registry, { views, backends: () => info, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
   const plans = new Plans()
   const dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     session: () => session,
     grants,
@@ -207,13 +209,13 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     signal: new AbortController().signal,
     progress: () => undefined,
   }
-  const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, plan?: ApprovedPlan) => {
+  const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, plan?: ApprovedPlan, mode: AgentMode = 'auto') => {
     if (plan) plans.approve(session, caller.actor ?? agent.actor, plan)
     return dispatcher.call(
       name,
       args,
       { ...agent, ...caller },
-      { audience: caller.actor?.startsWith('external:') ? 'mcp' : 'builtin', tier: 'edit' },
+      { audience: caller.actor?.startsWith('external:') ? 'mcp' : 'builtin', tier: 'edit', mode },
     )
   }
   const user = (command: string, args: unknown) => {
@@ -294,7 +296,13 @@ describe('edit tools', () => {
     await call('create_pictures', { pictures: [{ prompt: '海浪' }] })
     const refused = await call(tool, args)
     expect(refused.isError).toBe(true)
-    expect(asked).toEqual([expect.objectContaining({ title: '改到按时计费的「演示后端（机房）」上运行', danger: true })])
+    expect(asked).toEqual([
+      expect.objectContaining({
+        title: 'Agent想更改运行于',
+        details: expect.arrayContaining([{ type: 'text', text: '「演示后端（机房）」按时计费' }]),
+        danger: true,
+      }),
+    ])
     expect(placed).toEqual([])
   })
 
@@ -485,6 +493,7 @@ describe('edit tools', () => {
       session,
       handles,
       grant: unused,
+      missing: unused,
       spend: unused,
       startTask: unused,
     }
@@ -618,22 +627,37 @@ describe('edit tools', () => {
   })
 
   it.each([
-    ['asks the person when no plan names the pictures', undefined, 1],
-    ['deletes without asking when the approved plan names them', ['0'], 0],
-  ])('%s', async (_, planned, asks) => {
+    ['deletes at once in 自动, as undo brings them back', 'auto', false, 0],
+    ['asks the person in 全部审核 when no plan names the pictures', 'review', false, 1],
+    ['deletes without asking in 全部审核 when the approved plan names them', 'review', true, 0],
+  ] as const)('%s', async (_, mode, planned, asks) => {
     const { call, asked } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
     const ids = pictureIds()
-    const plan = planned && { turn: 'turn1', cap: { amount: 1, currency: 'USD' }, destructive: ids }
-    expect(await call('delete_items', { items: ['p1'] }, {}, plan)).toEqual({ text: 'Deleted p1.' })
+    const plan = planned ? { turn: 'turn1', cap: { amount: 1, currency: 'USD' }, destructive: ids } : undefined
+    expect(await call('delete_items', { items: ['p1'] }, {}, plan, mode)).toEqual({ text: 'Deleted p1.' })
     expect(asked).toHaveLength(asks)
     expect(pictureIds()).toEqual([])
+  })
+
+  it('asks in 自动 before it deletes a picture someone else made in a shared project, whose own undo cannot bring it back', async () => {
+    const { call, user, asked } = await setup('decline')
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const [theirs] = pictureIds()
+    user('node.setParams', { id: theirs, params: { ...doc().nodes[theirs!]!.params, startedBy: { account: 'b', name: '小红' } } })
+    await call('canvas_view', {})
+    vi.spyOn(session, 'stepAccount').mockImplementation((account) => (account === undefined ? {} : { account }))
+    expect(await call('delete_items', { items: ['p2'] }, { account: 'ann' })).not.toHaveProperty('isError')
+    expect(asked).toEqual([])
+    expect(await call('delete_items', { items: ['p1'] }, { account: 'ann' })).toMatchObject({ isError: true })
+    expect(asked[0]?.details).toContainEqual({ type: 'text', text: expect.stringMatching(/是 小红 做的，删除后对方不能撤销$/) })
+    expect(pictureIds()).toEqual([theirs])
   })
 
   it('keeps the pictures the person refused to let go', async () => {
     const { call } = await setup('decline')
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
-    expect(await call('delete_items', { items: ['p1'] })).toMatchObject({ isError: true })
+    expect(await call('delete_items', { items: ['p1'] }, {}, undefined, 'review')).toMatchObject({ isError: true })
     expect(pictureIds()).toHaveLength(1)
   })
 

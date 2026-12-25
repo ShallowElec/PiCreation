@@ -11,11 +11,12 @@ import type { RunPlace, RunQueue } from '../runs'
 import { SETTLED, type OpenRequest, type RunKind } from '../shared/api'
 import type { Session } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
+import { kindOf, money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { costSchema, resultsOf, staleSteps } from '../shared/steps'
 import { NOTHING, type SpendGate } from '../spend'
 import type { Plans } from './dispatcher'
+import { installs } from './acts'
 import { handle } from './handles'
 import { downscale } from './picture'
 import { costText, excerpt, PAUSED, plural } from './read'
@@ -162,6 +163,15 @@ const STANDS: Record<JobStatus, (at: string) => string> = {
   unknown: (at) => `${at} does not say how it stands. Call recover_run again later, or ask the person to look there.`,
 }
 
+/** What a run of `nodes` would install first: FFmpeg, which everything that makes or edits a video on this machine needs. */
+export async function missingFor({ session, missing }: ToolContext, nodes: string[]) {
+  const video = nodes.some((node) => {
+    const p = readImage(session.bus.document.nodes[node])
+    return p?.recipe?.output === 'video' || p?.results.some((r) => kindOf(r) === 'video')
+  })
+  return video ? missing('ffmpeg') : null
+}
+
 /** The runs agents started in each project, by the id their handles stand for: the runs `wait_for_run` waits on. */
 const started = new WeakMap<Session, Map<string, Started>>()
 const startedIn = (session: Session) => {
@@ -257,6 +267,9 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     source: 'builtin',
     does: ['run', 'runSteps'],
     targets: ({ items }) => items,
+    acts: async ({ items, what }, ctx) => [
+      { does: what === 'generate' ? 'run' : 'runSteps', spends: true, known: [installs(await missingFor(ctx, items))] },
+    ],
     async run({ items, what }, ctx) {
       const { session, handles } = ctx
       const nodes = [...new Set(items)]
@@ -281,6 +294,13 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     source: 'builtin',
     does: ['reconnect', 'checkRequest'],
     targets: ({ picture }) => [picture],
+    async acts({ picture }, ctx) {
+      const known = [installs(await missingFor(ctx, [picture]))]
+      return [
+        { does: 'reconnect', known },
+        { does: 'checkRequest', known },
+      ]
+    },
     async run({ picture: node }, ctx) {
       const { session, account = OWNER } = ctx
       const picture = ctx.handles.of('p', node)

@@ -1,4 +1,4 @@
-import type { Actor, Effect } from '@picreation/core'
+import { builtinCommands, type Actor, type Effect, type Risk } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { chineseIssues } from '@picreation/plugin-api/issues'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Activity, callUnderWay } from '../activity'
 import { Ask, type AskVia } from '../ask'
+import { appCommands } from '../commands'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { Live } from '../live'
@@ -18,10 +19,12 @@ import { LOCAL_LANE, type RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import { shownSaid } from '../said'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { catalogue, type AgentMode, type CatalogueEntry } from '../shared/catalogue'
 import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
 import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
+import type { Act } from './acts'
 import { write } from './edit'
 import { handle } from './handles'
 import { ToolRegistry } from './registry'
@@ -204,6 +207,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     downloads: { underWay: () => false, filesOf: (id) => [id], cancel: () => undefined },
   })
   const dispatcher = new Dispatcher({
+    missing: async () => null,
     registry,
     live,
     session: () => session,
@@ -264,6 +268,31 @@ describe('Dispatcher', () => {
       asked: expected === 'asks',
       isError: expected === 'refused',
     })
+  })
+
+  // The table of the design, by hand: what 自动 asks about first; 全部审核 lets only looks through, 全部放行 everything.
+  const ASKED: Risk[] = ['money', 'purge', 'overwrite', 'code', 'expose', 'send', 'rights', 'interrupt']
+  const actions = catalogue({ commands: [...builtinCommands, ...appCommands(() => null)] })
+  it.each<[AgentMode, (action: CatalogueEntry) => boolean]>([
+    ['review', ({ undo, risks }) => undo !== 'look' || risks.length > 0],
+    ['auto', ({ risks }) => risks.some((risk) => ASKED.includes(risk))],
+    ['bypass', () => false],
+  ])('in %s, asks about every action the table has it ask about, and no other', async (mode, asks) => {
+    const { registry, call, asked } = await setup('decline')
+    const wrong: string[] = []
+    for (const [i, action] of actions.entries()) {
+      const name = `act_${i}`
+      registry.register({
+        ...{ name, title: action.title, description: '', input: z.object({}), source: 'builtin', does: [action.id] },
+        effect: 'edit',
+        run: () => Promise.resolve({ text: 'done' }),
+      })
+      asked.length = 0
+      const ran = !(await call(name, {}, { mode })).isError
+      if (asked.length !== Number(asks(action)) || ran === asks(action)) wrong.push(action.id)
+    }
+    expect(wrong).toEqual([])
+    expect(actions.length).toBeGreaterThan(200)
   })
 
   it('asks in the name of the external agent, so of several the person knows which', async () => {
@@ -442,6 +471,7 @@ describe('Dispatcher', () => {
     const { registry } = await setup()
     const own = await Activity.open(join(dir, 'own.jsonl'), { cut: (text) => text, warn: unused })
     const alone = new Dispatcher({
+      missing: async () => null,
       registry,
       session: unused,
       own: async () => own,
@@ -725,7 +755,7 @@ describe('Dispatcher', () => {
     input: z.object({}),
     source: 'builtin' as const,
     does: [],
-    confirm: () => ({ title: '下载 Pixel？', accept: '下载' }),
+    acts: () => [{ does: { title: '下载', undo: 'none', risks: ['code'] } satisfies Act['does'], known: [{ not: [], facts: ['Pixel'] }] }],
     async run() {
       ran.push('fetch')
       return { text: 'queued' }
@@ -733,12 +763,14 @@ describe('Dispatcher', () => {
   })
 
   it.each(['accept', 'decline', 'cancel', 'timeout', 'unavailable'] as const)(
-    'runs a tool that confirms only on a yes, asking the calling page as the agent (%s)',
+    'runs what is asked about only on a yes, asking the calling page as the agent (%s)',
     async (answer) => {
       const { call, ran, asked, registry } = await setup(answer)
       registry.register(fetchTool(ran))
       const result = await call('fetch_model', {}, { admin: true })
-      expect(asked).toMatchObject([{ title: '下载 Pixel？', client: 'tab', origin: { kind: 'agent', label: 'Agent' } }])
+      expect(asked).toMatchObject([
+        { title: 'Agent想下载', details: [{ text: 'Pixel' }], client: 'tab', origin: { kind: 'agent', label: 'Agent' } },
+      ])
       expect({ ran, isError: result.isError === true }).toEqual({ ran: answer === 'accept' ? ['fetch'] : [], isError: answer !== 'accept' })
     },
   )

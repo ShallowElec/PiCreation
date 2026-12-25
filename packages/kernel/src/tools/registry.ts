@@ -4,13 +4,13 @@
  * and says what it does to the project by the same four effects as commands, which the dispatcher holds it to.
  */
 import type { Actor, Effect } from '@picreation/core'
-import type { Cost } from '@picreation/plugin-api'
+import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { AskVia } from '../ask'
 import type { Session } from '../session'
 import type { Spend, Spender, SpendRequest } from '../spend'
-import type { AskRequest } from '../shared/ask'
 import { KernelError } from '../shared/rpc'
+import type { Act } from './acts'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
 
 export type Audience = 'builtin' | 'mcp'
@@ -60,6 +60,8 @@ export interface ToolContext extends CallerContext {
    * the call is cancelled, or when the request's own `signal` aborts.
    */
   spend(request: (Omit<SpendRequest, keyof Spender> | Spend) & Pick<Spender, 'signal'>): Promise<{ grant?: string }>
+  /** The shared component `id` when this machine lacks it, so that what needs it installs it first; null when it is there. */
+  missing(id: ComponentId): Promise<{ name: string; bytes?: number } | null>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
 }
@@ -80,9 +82,6 @@ export interface ToolResult {
   spent?: { cost: Cost[]; estimated: boolean }
 }
 
-/** What a tool asks the person before its call runs; the dispatcher adds who asks and which page answers. */
-export type Confirm = Pick<AskRequest, 'title' | 'details' | 'accept' | 'decline' | 'danger'>
-
 interface ToolBase<A> {
   /** snake_case and stable: models and prompt caches know a tool by it. */
   name: string
@@ -102,13 +101,13 @@ interface ToolBase<A> {
   admin?: boolean
   /** The most images a result of it may hold; 2 when left out, as more crowd a model's context. */
   maxImages?: number
-  /** The node ids the call acts on, which a destructive call is approved for by the turn's plan or by asking. */
+  /** The node ids the call acts on, which its question and its entry in 活动 name. */
   targets?(args: A, ctx: ToolContext): string[]
   /**
-   * The question the person must say yes to before a call that is not a delete runs, or undefined to run without
-   * asking; a delete always asks unless the turn's plan names its targets.
+   * What this call does, each action with what the kernel knows of it here and now, by which the agent's mode has it done
+   * or asked about first. Left out, it does all the tool is for (`does`), whatever its arguments.
    */
-  confirm?(args: A, ctx: ToolContext): Confirm | undefined
+  acts?(args: A, ctx: ToolContext): Act[] | Promise<Act[]>
   run(args: A, ctx: ToolContext): Promise<ToolResult>
 }
 

@@ -301,7 +301,7 @@ function builtinTools() {
   registry.register(startTask)
   for (const tool of edits) registry.register(tool)
   editPicture({ registry, steps: () => [step], newId: unused }).sync()
-  for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, download: unused })) registry.register(tool)
+  for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, has: unused, download: unused })) registry.register(tool)
   registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
   registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
   registerRunTools(registry, { spend: { estimate: unused }, plans: new Plans(), ask: unused, budget: unused, turnCap: unused })
