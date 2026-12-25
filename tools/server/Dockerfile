@@ -24,9 +24,9 @@ ARG TARGETARCH
 # libraries a driver can run and runs on the CPU or in the cloud without one.
 ENV NVIDIA_DISABLE_REQUIRE=1
 # OpenSSH's client for remote machines, openssl for the self-signed certificate, xz for FFmpeg's archive, tini to reap
-# the processes the server's own children leave.
+# the processes the server's own children leave. The fonts are for captions burnt into a film.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates openssh-client openssl tini xz-utils \
+  && apt-get install -y --no-install-recommends ca-certificates fontconfig-config fonts-noto-cjk openssh-client openssl tini xz-utils \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /usr/local/bin/
 RUN --mount=type=bind,from=ffmpeg,target=/tmp/ffmpeg \

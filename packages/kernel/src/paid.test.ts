@@ -975,7 +975,10 @@ it('an empty project is kept as the sample opens while the picture deleted from 
 it('what the first picture cost counts once with the list of requests of an earlier day and its line gone from the ledger', async () => {
   const { id, request, at } = await unfetched()
   const [file, earlier] = [await runsFile(), join(dir, 'earlier.json')]
-  // Asked for in vain once more, the request is written down again, by now without the entry the ledger has.
+  // The app quits only once the ledger has the entry. Asked for in vain once more, the request is written down without it.
+  await kernel.close()
+  await start()
+  await ready()
   await kernel.reconnect(request)
   await lost(id)
   await soon(async () => expect(await readFile(file, 'utf8')).not.toContain('"due"'))

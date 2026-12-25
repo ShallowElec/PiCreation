@@ -679,12 +679,14 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
               const current = entity.revisions.find((revision) => revision.id === entity.current)!
               const used = film.episodes.flatMap((item) => {
                 const { shots } = item.story
-                return item.shots.flatMap((usedShot) => {
-                  if (!usedShot.references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id)) return []
-                  const index = shots.findIndex((s) => s.id === usedShot.id)
-                  const number = shots[index]?.number || (index >= 0 ? index + 1 : '已存档')
-                  return [(film.episodes.length > 1 ? item.name + ' · ' : '') + '镜头 ' + number]
-                })
+                return item.shots
+                  .filter(({ references }) => references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id))
+                  .map(({ id }) => shots.findIndex((s) => s.id === id))
+                  .toSorted((a, b) => (a < 0 ? shots.length : a) - (b < 0 ? shots.length : b))
+                  .map((index) => {
+                    const number = shots[index]?.number || (index >= 0 ? index + 1 : '已存档')
+                    return (film.episodes.length > 1 ? item.name + ' · ' : '') + '镜头 ' + number
+                  })
               })
               const frozen = isFrozen(film, store.state.doc.nodes, entity)
               const older = olderShots(film, entity.id)
@@ -767,7 +769,10 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                         )
                       }
                     >
-                      {usage}
+                      <div>
+                        {usage}
+                        {frozen && <small>已有镜头使用，保存新版本后才能更换{takesPictures(entity) ? '图片' : '参考'}</small>}
+                      </div>
                     </SettingNotes>
                   )}
                   {frozen && readOnly && <div className="film-library-frozen">{usage}</div>}

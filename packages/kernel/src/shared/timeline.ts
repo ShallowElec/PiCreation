@@ -149,7 +149,9 @@ const cutFields = {
   solo: z.array(trackSchema),
   sync: z.array(trackSchema),
   language: z.string().optional(),
+  /** Of the picture's height, in percent, as is `captionHeight`: how far above its foot the captions end. */
   captionSize: z.number().min(1).max(15).optional(),
+  captionHeight: z.number().min(0).max(90).optional(),
 }
 type Items = z.infer<z.ZodObject<Pick<typeof cutFields, 'sounds' | 'captions'>>> & { clips: { id: string }[] }
 const checked = <T extends z.ZodType<Items>>(cut: T): T =>
@@ -505,6 +507,21 @@ export function fadeFrames(clip: FilmClip | undefined, previous?: FilmClip): num
   if (clip.transition !== 'fade') return 0
   return Math.min(clip.transitionFrames, Math.floor(clip.frames / 2), previous ? Math.floor(previous.frames / 2) : Infinity)
 }
+
+/** How long a transition `clip` is given begins with, half a second where it and the clip before it have as much. */
+export function firstTransition(transition: FilmClip['transition'], clip: FilmClip, fps: number, previous?: FilmClip): number {
+  if (transition === 'cut') return 0
+  const transitionFrames = Math.max(1, Math.round(fps / 2))
+  return transition === 'fade'
+    ? fadeFrames({ ...clip, transition, transitionFrames }, previous)
+    : Math.min(transitionFrames, clip.frames, previous?.frames ?? Infinity)
+}
+
+/** Where captions stand in a cut that does not say. */
+export const CAPTION_HEIGHT = 8
+
+/** How high captions set to `height` end when they are drawn `block` tall, both in percent of the picture: none leaves its top. */
+export const captionFoot = (height: number, block: number): number => Math.max(0, Math.min(height, 100 - block))
 
 export function audible(cut: Pick<Cut, 'muted' | 'solo'>, track: Track): boolean {
   return !cut.muted.includes(track) && (!cut.solo.length || cut.solo.includes(track))
