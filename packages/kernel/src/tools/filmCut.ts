@@ -6,6 +6,7 @@ import { beforeClip, lengthFrom, lengthTo, transitionTo, withClipProperties, wit
 import { changedLock, editCut, lockText } from '../shared/editCut'
 import { FIRST_CUT, filmId, filmRecords, replaceEpisode, type Episode } from '../shared/film'
 import { followAgain, followCut, storedCut, takeShots } from '../shared/followCut'
+import { worded } from '../shared/reason'
 import { reviewPlace, withReview, withReviewStatus } from '../shared/reviews'
 import { KernelError } from '../shared/rpc'
 import { shotShows } from '../shared/shots'
@@ -311,8 +312,11 @@ const checkInput = 'Call read_film for the current cut, item handles and times, 
 function editFailure(error: unknown, i: number, op: string): never {
   if (!(error instanceof Error)) throw error
   const code = error instanceof KernelError ? error.code : 'invalid'
-  const hint = /锁定|解锁/u.test(error.message) ? trackHelp : checkInput
-  throw new KernelError(code, `第 ${i + 1} 项未执行：${error.message}`, { detail: `${op}: nothing was saved. ${hint}` })
+  const { message, detail } = worded(error)
+  const hint = /锁定|解锁/u.test(message) || (detail && /锁定|解锁/u.test(detail)) ? trackHelp : checkInput
+  throw new KernelError(code, `第 ${i + 1} 项未执行：${message}`, {
+    detail: [detail, `${op}: nothing was saved. ${hint}`].filter(Boolean).join(' '),
+  })
 }
 
 const changedCut = () => new KernelError('conflict', '剪辑或素材已更改，请用 read_film 重新读取。')
