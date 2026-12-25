@@ -85,6 +85,21 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
   expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(theirs)
 })
 
+it('keeps the destination of a page hint out of other accounts and other event streams', () => {
+  const hint: Events['view'] = {
+    client: 'laptop',
+    account: 'a',
+    agent: 'external:one',
+    title: '搜索',
+    manual: false,
+    target: { kind: 'search', query: 'private' },
+  }
+  expect(isFor('view', hint, of('a'), 'laptop')).toBe(true)
+  expect(isFor('view', hint, of('a'), 'phone')).toBe(false)
+  expect(isFor('view', hint, of('b'), 'laptop')).toBe(false)
+  expect(isFor('view', hint, of('a'))).toBe(false)
+})
+
 it("tells what was changed of a person's settings to them alone, and of a shared project to whoever has it open", () => {
   const own: ActivityNews = { own: { account: 'b' }, unsaved: true }
   expect([isFor('activity', own, of('a')), isFor('activity', own, of('b'))]).toEqual([false, true])

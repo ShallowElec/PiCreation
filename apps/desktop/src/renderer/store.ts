@@ -37,6 +37,7 @@ import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
+import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import { pathsOf, renamedRecipe, type DownloadsState, type ModelsState } from '@picreation/kernel/shared/models'
 import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { readWords } from '@picreation/kernel/shared/text'
@@ -253,10 +254,14 @@ export interface State {
   keptCards: ReadonlyMap<string, readonly string[]>
   /** The agent at work the camera goes along with (`useFollow`), by its id. */
   following: string | null
+  /** A destination accepted on this page, consumed when the canvas is mounted. */
+  canvasHint: (CanvasTarget & { client: string }) | null
   /** The question the person asked to see, by its id, which the card shows before older ones; new each time they ask. */
   askFirst: { id: string } | null
   /** What this page asked the agent, newest first, with the turn each went to; ↑ and ↓ walk it in the prompt line. */
   agentPrompts: readonly SentPrompt[]
+  /** Proposals the person opened for review on this page. Never part of their own prompt or its sent history. */
+  agentDrafts: readonly { name: string; text: string }[]
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
   openAgent: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
@@ -602,8 +607,10 @@ export class Store {
       selected: NONE,
       agent: null,
       following: null,
+      canvasHint: null,
       askFirst: null,
       agentPrompts: [],
+      agentDrafts: [],
       openAgent: false,
       agentLine: false,
       showNode: null,

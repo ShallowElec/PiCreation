@@ -4,6 +4,7 @@ import { siteTools } from '../sites/tools'
 import { startTask } from '../tools/dispatcher'
 import { editTools } from '../tools/edit'
 import { editPicture } from '../tools/editPicture'
+import { registerGeneral } from '../tools/general'
 import { checkQuestion } from '../tools/questions'
 import { Drafts, providerTools } from '../tools/provider'
 import { providerTrialTools } from '../tools/providerTrial'
@@ -51,5 +52,6 @@ export function builtinTools() {
   registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
   registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
   registerRunTools(registry, { spend: { estimate: unused } })
+  registerGeneral(registry, unused)
   return registry
 }

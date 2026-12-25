@@ -1,5 +1,6 @@
 import type { Risk } from '@picreation/core'
 import { expect, it } from 'vitest'
+import { actions, personOnly } from './actionIndex'
 import { billing, formats, installs, judge, type Act } from './acts'
 
 const GB = 1024 ** 3
@@ -23,6 +24,17 @@ it.each<[string, Act, Risk[]]>([
   ['the budget', { does: 'savePreferences', args: [{ budget: null }] }, ['rights']],
 ])('in 自动, %s risks %j', (_, act, risks) => {
   expect(judge(act, 'auto')).toMatchObject({ risks, verdict: risks.length ? 'ask' : 'do' })
+})
+
+it('asks about every potential catalogue risk in automatic mode and none in bypass', () => {
+  for (const { id, risks } of actions().values()) {
+    if (!risks.length || Object.hasOwn(personOnly, id)) continue
+    for (const risk of risks) {
+      const act: Act = { does: id, known: [{ not: risks.filter((other) => other !== risk) }] }
+      expect(judge(act, 'auto'), `${id}: ${risk}`).toMatchObject({ verdict: 'ask', risks: [risk] })
+      expect(judge(act, 'bypass').verdict, `${id}: ${risk}`).toBe('do')
+    }
+  }
 })
 
 it('says what is installed first, and how large it is', () => {

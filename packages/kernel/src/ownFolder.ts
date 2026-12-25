@@ -172,6 +172,7 @@ const SHOWN: Shown = {
   checkSteps: (checks, _, text) => checks.map((check) => ({ ...check, ...(check.detail && { detail: text(check.detail) }) })),
   listProjects: (list, shown, text) =>
     list.map((p) => ({ ...p, dir: shown(p.dir), ...(p.problem === undefined ? {} : { problem: text(p.problem) }) })),
+  projectsIn: (folders, shown) => folders.map(shown),
   moveProjects: (folder, shown) => shown(folder),
   listFolder: (folder, shown) => ({
     path: shown(folder.path),

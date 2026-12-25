@@ -93,7 +93,13 @@ export const materialsCalls = {
    */
   countSavedSearches: call('own').returns<Record<string, number>>({ plumbing: 'Counts what each kept search finds' }),
   /** Makes or changes a 合集 or a kept search; answers its id. */
-  saveCollection: call('own', collectionSchema).returns<string>({ title: '保存合集', at: 'materials', risks: [], undo: 'again' }),
+  saveCollection: call('own', collectionSchema).returns<string>({
+    title: '保存合集',
+    at: 'materials',
+    risks: [],
+    undo: 'again',
+    note: '新建或更改素材集，也能保存搜索条件',
+  }),
   /** Deletes a 合集 with those inside it; what was in them stays in the library. */
   deleteCollection: call('own', id).returns({
     title: '删除合集',

@@ -13,7 +13,7 @@ import { Alert } from '../../icons'
 import { toast } from '../../toast'
 import { Chip, CountBadge, Stat, Status } from '../../ui/labels'
 import { bytes, Foot, Group } from '../settings/primitives'
-import { onWorker } from './worker'
+import { onWorker, pointedRow } from './worker'
 
 const EVERY_MS = 5000
 
@@ -41,7 +41,7 @@ function formatChip(file: string) {
   return format && <Chip>{format}</Chip>
 }
 
-export function Requests() {
+export function Requests({ requested }: { requested: string | undefined }) {
   const [list, setList] = useState<RequestedDownload[] | { failed: Worded } | null>(null)
   const read = useCallback(
     () => onWorker('downloadsRequested').then(setList, (error: unknown) => setList({ failed: act.wordsOf(error) })),
@@ -78,7 +78,7 @@ export function Requests() {
         {list.map((r) => {
           const host = hostOf(r)
           return (
-            <li key={r.id} className="library-item">
+            <li key={r.id} className="library-item" {...(r.id === requested && pointedRow)}>
               <div className="library-text">
                 <span className="library-name">
                   {r.name}

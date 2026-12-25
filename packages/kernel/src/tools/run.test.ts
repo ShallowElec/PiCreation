@@ -6,26 +6,34 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { callUnderWay } from '../activity'
+import { Activity, callUnderWay } from '../activity'
 import { AgentModes } from '../agentModes'
+import { OWNER } from '../auth'
+import { Downloads } from '../downloads'
+import { Live } from '../live'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
 import { decided, questionsIn, replying } from '../fixtures/decided'
+import { agent } from '../mcp/testing'
 import { askerOf } from '../questions'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentMode } from '../shared/agentMode'
+import { ROLES } from '../shared/auth'
 import type { AgentQuestion } from '../shared/question'
 import { IMAGE, PROMPT, type ImageParams, type Recipe } from '../shared/image'
 import { TEXT, TEXT_OUT } from '../shared/text'
 import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
-import { handle } from './handles'
+import { registerGeneral, type ActionAnswer } from './general'
+import { handle, Handles } from './handles'
+import { longWork } from './longWork'
+import { actions } from './actionIndex'
 import { ToolRegistry, type PlanLine, type ToolContext, type ToolResult } from './registry'
-import { registerRunTools } from './run'
+import { beforeRuns, registerRunTools, runHandles } from './run'
 import { LOCAL_LANE } from '../runs'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
@@ -162,6 +170,7 @@ async function setup(
     /** What a video needs that is still to install. */
     missing?: string
     turnCap?: Cost
+    live?: Live
   } = {},
 ) {
   let ids = 0
@@ -185,7 +194,7 @@ async function setup(
       new NodeTypes([]),
       await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
       false,
-      undefined,
+      o.live ? await Activity.open(join(dir, 'agent', 'activity.jsonl'), { warn: unused, cut: (text) => text }) : undefined,
       undefined,
       await AgentModes.open(join(dir, 'modes.json'), unused),
       await questionsIn(dir),
@@ -289,6 +298,8 @@ async function setup(
   const spend = new SpendGate({ session: () => session, budget: () => o.budget ?? null, ask, warn: unused, platform: () => o.platform })
   registerRunTools(registry, { spend })
   const dispatcher = new Dispatcher({
+    ...(o.live && { live: o.live }),
+    owner: () => agent([...ROLES.owner]),
     missing: async () => (o.missing === undefined ? null : { name: o.missing }),
     turnCap: () => o.turnCap ?? { amount: 1, currency: 'USD' },
     registry,
@@ -306,11 +317,11 @@ async function setup(
     progress: () => undefined,
     ...(o.account === undefined ? {} : { account: o.account }),
   }
-  const call = (name: string, args: unknown = {}, turn = 't1', mode: AgentMode = 'auto') =>
+  const call = (name: string, args: unknown = {}, turn = 't1', mode: AgentMode = 'auto', signal = caller.signal) =>
     dispatcher.call(
       name,
       args,
-      { ...caller, turn },
+      { ...caller, turn, signal },
       {
         ...{ audience: o.actor ? 'mcp' : 'builtin', tier: 'run', mode },
         ...(o.allowance ? { allowance: { cap: o.allowance, used: () => [] } } : {}),
@@ -335,8 +346,193 @@ async function setup(
     await call('look')
   }
   const queued = () => session.runs.states().map((r) => r.node)
-  return { nodes, asked, call, answer, decide, plan, queued, rename, restart, meanwhile: (does: () => void) => void (meanwhile = does) }
+  const addWork = (id: string, run: () => Promise<unknown>, args: unknown[] = []) => {
+    const entry = actions().get(id)!
+    registry.register({
+      name: 'start_work',
+      title: entry.title,
+      description: 'Start the work of this test.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: async (_, ctx) => ({ text: JSON.stringify(await longWork(entry, args, ctx, run)) }),
+    })
+  }
+  return {
+    nodes,
+    asked,
+    call,
+    registry,
+    addWork,
+    answer,
+    decide,
+    plan,
+    queued,
+    rename,
+    restart,
+    meanwhile: (does: () => void) => void (meanwhile = does),
+  }
 }
+
+describe('wait_for_run across tools', () => {
+  it('does not present a previous generation as a new run of up-to-date steps', async () => {
+    const { nodes, call } = await setup(['local'])
+    const ctx = { session, handles: new Handles() } as ToolContext
+    await call('generate', { items: ['p1'] })
+    await call('wait_for_run', { runs: ['r1'] })
+    const before = beforeRuns(ctx, nodes)
+    const since = Date.now()
+    session.runSteps(nodes[0]!)
+    expect(runHandles(ctx, 'steps', nodes, since, before)).toEqual([])
+  })
+
+  it('gives a catalogue reconnect a handle for the retrieved result, without placing a second order', async () => {
+    const fresh = backends.runner(() => null)
+    let submitted = 0
+    vi.spyOn(backends, 'runner').mockReturnValue({
+      async generate(job, hooks) {
+        const paid = hooks.paid!(0, { backend: 'fake', plugin: 'test.fake', platform: 'fake' })
+        if (paid.state === undefined) {
+          submitted++
+          await paid.sending()
+          await paid.submitted({ job: 1 })
+          throw paid.failed(new Error('lost'), new Error('lost'))
+        }
+        await fresh.generate(job, hooks)
+      },
+    })
+    const { nodes, call, addWork } = await setup(['open'])
+    session.generate(nodes)
+    await vi.waitUntil(() => !session.runs.has(nodes[0]!))
+    const id = session.openRequests(OWNER)[0]!.id
+    addWork('reconnect', async () => session.reconnect(OWNER, id), [id])
+    expect(await call('start_work')).toMatchObject({ text: '{"handle":"r1"}' })
+    expect((await call('wait_for_run', { runs: ['r1'] })).text).toContain('r1 for p1: done, 1 new result')
+    expect(submitted).toBe(1)
+  })
+
+  it('returns before a handler finishes and waits on its handle alongside a picture', async () => {
+    const { call, addWork } = await setup(['local'])
+    const result = Promise.withResolvers<unknown>()
+    addWork('exportProject', () => result.promise)
+    expect(await call('start_work')).toMatchObject({ text: '{"handle":"r1"}' })
+    expect((await call('generate', { items: ['p1'] })).text).toContain('r2 for p1')
+    const waiting = call('wait_for_run', { runs: ['r1', 'r2'] })
+    result.resolve({ download: '/export/one' })
+    const { text } = await waiting
+    expect(text).toContain('r1 exportProject: done {"download":"/export/one"}')
+    expect(text).toContain('r2 for p1: done')
+    expect(text).toContain('picreation://asset/')
+  })
+
+  it('follows the actual film job past the client disconnect and can wait again after a timeout or failure', async () => {
+    const live = new Live({
+      open: () => session,
+      emit: () => undefined,
+      keepStopped: unused,
+      downloads: { underWay: unused, filesOf: unused, cancel: unused },
+    })
+    const { call, addWork } = await setup([], { live })
+    const finish = Promise.withResolvers<void>()
+    addWork('exportFilm', async () => {
+      const about = { id: 'film', kind: 'export' as const, cut: 'scene', by: { id: 'owner', name: 'owner' } }
+      return session.films.start(about, async ({ progress }) => {
+        progress(0.4)
+        await finish.promise
+      }).job
+    })
+    const request = new AbortController()
+    expect(await call('start_work', {}, 't1', 'auto', request.signal)).toMatchObject({ text: '{"handle":"r1"}' })
+    request.abort()
+    expect(live.list()[0]?.step).toMatchObject({ at: 'film', title: '导出成片' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const waiting = call('wait_for_run', { runs: ['r1'], timeout_s: 1 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await waiting).text).toContain('r1 exportFilm: running 40%')
+    vi.useRealTimers()
+    finish.reject(new Error('媒体文件不可用'))
+    const ended = await call('wait_for_run', { runs: ['r1'] })
+    expect(ended.text).toContain('r1 exportFilm: failed: 媒体文件不可用')
+    expect(await call('wait_for_run', { runs: ['r1'] })).toEqual(ended)
+    const entries = session.activity!.newest(10)
+    const started = entries.find((e) => e.kind === 'tool' && e.tool === 'start_work')!
+    expect(entries.find((e) => e.kind === 'run')).toMatchObject({
+      actor: 'agent:a',
+      turn: 't1',
+      title: '导出成片',
+      outcome: 'failed',
+      reason: '媒体文件不可用',
+      outside: true,
+      of: [started.id],
+    })
+  })
+
+  it('stops an export waiting for the server without stopping a later job', async () => {
+    const live = new Live({
+      open: () => session,
+      emit: () => undefined,
+      keepStopped: unused,
+      downloads: { underWay: unused, filesOf: unused, cancel: unused },
+    })
+    const { call, addWork } = await setup([], { live })
+    const about = { id: 'film', kind: 'export' as const, cut: 'scene', by: { id: 'owner', name: 'owner' } }
+    addWork('exportFilm', async () => session.films.start(about, unused, () => new Promise(() => undefined)).job)
+    await call('start_work')
+    await live.stop('t1', { actor: 'user' })
+    expect((await call('wait_for_run', { runs: ['r1'] })).text).toContain('r1 exportFilm: cancelled')
+    expect(session.films.job?.state).toBe('cancelled')
+    await session.films.start({ ...about, id: 'next' }, async () => undefined).done
+    expect(session.films.job).toMatchObject({ id: 'next', state: 'done' })
+  })
+
+  it('keeps ownership of a download queued after the initiating call returns, even if the client has left', async () => {
+    const queue: Downloads = new Downloads(
+      join(dir, 'downloads.json'),
+      {
+        asked: (file, queued) => live.downloadAsked(file, queued),
+        changed: () => undefined,
+        error: unused,
+        finished: unused,
+      },
+      { download: unused },
+    )
+    queue.limit(0)
+    const live: Live = new Live({
+      open: () => session,
+      emit: () => undefined,
+      keepStopped: unused,
+      downloads: {
+        underWay: (id) => queue.list().some((d) => d.id === id && d.state === 'queued'),
+        filesOf: (id) => queue.filesOf(id),
+        cancel: (id) => void queue.cancel(id),
+      },
+    })
+    const { call, addWork } = await setup([], { live })
+    const begin = Promise.withResolvers<void>()
+    const added = Promise.withResolvers<void>()
+    addWork('downloadModel', async () => {
+      await begin.promise
+      const id = queue.add('site', { file: join(dir, 'm'), name: 'model', urls: ['https://example.org/m'] })
+      added.resolve()
+      return { queued: [id] }
+    })
+    try {
+      const request = new AbortController()
+      await call('start_work', {}, 't1', 'auto', request.signal)
+      request.abort()
+      begin.resolve()
+      await added.promise
+      expect(queue.list()[0]?.state).toBe('queued')
+      await live.stop('t1', { actor: 'user' })
+      expect((await call('wait_for_run', { runs: ['r1'] })).text).toContain('r1 downloadModel: cancelled')
+      expect(queue.list()[0]?.state).toBe('cancelled')
+      expect(live.list()[0]?.stopped?.downloads).toBe(1)
+    } finally {
+      await queue.close()
+    }
+  })
+})
 
 describe('generate', () => {
   it('says what it would cost, and in a plan, with the keys and choices of the person the agent works for', async () => {
@@ -546,6 +742,104 @@ describe('generate', () => {
     expect(asked).toMatchObject([{ lines: [{ ...cost, facts: expect.arrayContaining(['会先下载安装 FFmpeg']) }] }])
     await call('generate', { items: ['p1'] })
     expect([queued(), session.questions!.pending()]).toEqual([nodes, []])
+  })
+})
+
+describe('catalogue runs', () => {
+  async function catalogue(models: string[], options?: Parameters<typeof setup>[1]) {
+    const fixture = await setup(models, options)
+    registerGeneral(fixture.registry, unused)
+    const actions = async (lines: object[], check = false, mode: AgentMode = 'auto') => {
+      const result = await fixture.call('do_actions', { lines, ...(check && { check }) }, 't1', mode)
+      return JSON.parse(result.text) as ActionAnswer[]
+    }
+    return { ...fixture, actions }
+  }
+
+  const run = (node: unknown) => ({ id: 'run', args: [[node]] })
+  const steps = (until: string | null, options = {}) => ({ id: 'runSteps', args: ['p1', until, options], once: 'steps' })
+
+  it('prices a new picture and a changed recipe in the draft without starting either run', async () => {
+    const { actions, nodes, queued } = await catalogue(['local'], { platform: 'fal', missing: 'FFmpeg' })
+    const before = session.bus.document
+    const make = { type: IMAGE, position: { x: 0, y: 0 }, params: picture('cloud', 2) }
+    const video = { ...recipe('cloud', 1), output: 'video' }
+    const preview = await actions(
+      [
+        { id: 'node.create', args: make, as: 'new' },
+        run({ $: 'new.id' }),
+        { id: 'image.setRecipe', args: { id: nodes[0], recipe: video } },
+        run('p1'),
+      ],
+      true,
+    )
+    expect(preview[1]).toMatchObject({
+      status: 'check',
+      result: { asks: true, cost: [yuan(0.5)], platforms: ['fal'], risks: expect.arrayContaining(['money', 'send']) },
+    })
+    expect(preview[3]).toMatchObject({
+      status: 'check',
+      result: { asks: true, cost: [yuan(0.25)], platforms: ['fal'], risks: expect.arrayContaining(['code', 'money', 'send']) },
+    })
+    expect(session.bus.document).toBe(before)
+    expect([queued(), session.questions!.pending()]).toEqual([[], []])
+  })
+
+  it('previews an unused yes without taking it, then honours the task cap and only its approved platform', async () => {
+    const options = { platform: 'fal', turnCap: yuan(0.9) }
+    const { actions, call, answer, queued, nodes } = await catalogue(['penny', 'cloud×2', 'cloud×2'], options)
+    hold = new Promise(() => undefined)
+    const first = () => call('generate', { items: ['p1'] })
+    await first()
+    await answer(true)
+    expect(await actions([run('p1')], true)).toMatchObject([{ result: { asks: false, cost: [yuan(0.003)] } }])
+    await first()
+    expect(queued()).toEqual([nodes[0]])
+    expect(await actions([run('p2'), run('p3')], true)).toMatchObject([
+      { result: { asks: false, cost: [yuan(0.5)], platforms: ['fal'] } },
+      { result: { asks: true, cost: [yuan(0.5)] } },
+    ])
+    expect(await actions([run('p3')], true)).toMatchObject([{ result: { asks: false } }])
+    options.platform = 'replicate'
+    expect(await actions([run('p2')], true)).toMatchObject([{ result: { asks: true, platforms: ['replicate'] } }])
+    expect(session.questions!.pending()).toEqual([])
+  })
+
+  it('counts only runs that would start against the project budget in this preview', async () => {
+    const { actions, queued } = await catalogue(['cloud×2', 'cloud×2', 'cloud'], { allowance: yuan(2), budget: yuan(0.8) })
+    expect(await actions([run('p1'), run('p2'), run('p3')], true)).toMatchObject([
+      { result: { asks: false } },
+      { result: { asks: true } },
+      { result: { asks: false } },
+    ])
+    expect([queued(), session.questions!.pending(), session.ledger.turn('t1').total]).toEqual([[], [], []])
+  })
+
+  it('keeps the same refusal across tools, but asks about a shorter free run even in auto', async () => {
+    const { actions, call, answer } = await catalogue(['local'])
+    await call('generate', { items: ['p1'], what: 'steps' }, 't1', 'review')
+    await answer(false)
+    const shorter = steps('first', { free: true })
+    expect(await actions([steps(null), shorter], true)).toMatchObject([
+      { result: { asks: false, refused: true } },
+      { result: { asks: true, cost: [], risks: [] } },
+    ])
+    expect(session.questions!.pending()).toEqual([])
+    expect(await actions([steps(null)])).toMatchObject([{ status: 'failed', reason: expect.stringContaining('said no') }])
+    expect(await actions([shorter])).toMatchObject([{ status: 'waiting' }])
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ refused: expect.any(Object) }] }])
+  })
+
+  it.each([
+    ['until', steps('first'), steps('second')],
+    ['an empty step id to all steps', steps(''), steps(null)],
+    ['again', steps('first'), steps('first', { again: true })],
+    ['free', steps('first'), steps('first', { free: true })],
+  ] as const)('does not transfer approval when %s changes', async (_, first, other) => {
+    const { actions, answer } = await catalogue(['local'])
+    await actions([first], false, 'review')
+    await answer(true)
+    expect(await actions([other], false, 'review')).toMatchObject([{ status: 'waiting' }])
   })
 })
 

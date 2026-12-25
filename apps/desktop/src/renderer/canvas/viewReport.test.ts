@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ViewCommand } from '@picreation/kernel/shared/view'
+import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import { SETTLE_MS } from './navigation'
 import { onViewCommand, REPORT_GAP_MS, reportOf, reporter, type CommandTargets, type Reporter } from './viewReport'
 
@@ -91,10 +91,16 @@ describe('onViewCommand', () => {
     b: { x: 200, y: 50, w: 100, h: 100 },
   }
 
-  function run(command: Omit<ViewCommand, 'client'> & { client?: string }, covered = false) {
+  function run(command: CanvasTarget & { client?: string }, covered = false) {
     const goTo = vi.fn<CommandTargets['goTo']>()
     const compare = vi.fn<CommandTargets['compare']>()
-    onViewCommand({ client: 'me', ...command }, 'me', { rectOf: (id) => RECTS[id] ?? null, goTo, compare, covered: () => covered })
+    onViewCommand({ client: 'me', ...command }, 'me', {
+      rectOf: (id) => RECTS[id] ?? null,
+      goTo,
+      compare,
+      covered: () => covered,
+      show: () => expect.fail('Not a camera command'),
+    })
     return { goTo: goTo.mock.calls, compare: compare.mock.calls }
   }
 

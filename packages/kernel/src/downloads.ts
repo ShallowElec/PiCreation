@@ -13,6 +13,7 @@ import { dirname, resolve, sep } from 'node:path'
 import type { DownloadInfo, DownloadRequest, ModelKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { HttpError, sha256Of } from './download'
+import { workUnderWay } from './downloadWork'
 import { behindSentence } from './installFailure'
 import { toldSchema } from './modelLibrary'
 import type { Net, Progress, Served, TransferOptions } from './net/service'
@@ -225,6 +226,8 @@ export class Downloads {
   readonly #chunk: number | undefined
   readonly #now: () => number
   #items: Item[] = []
+  /** Worker-side ownership is per file, not per plugin or account. A second requester makes it shared. */
+  readonly #agents = new WeakMap<Item, string>()
   readonly #running = new Map<string, Running>()
   /** By download id: its speed in each of the last HISTORY_S seconds it was under way, by second since the epoch. */
   readonly #speeds = new Map<string, Map<number, number>>()
@@ -403,6 +406,8 @@ export class Downloads {
    * cancelled is asked for anew.
    */
   add(owner: string, wanted: Wanted, id: string = randomUUID()): string {
+    const work = workUnderWay.getStore()
+    work?.signal.throwIfAborted()
     const same = this.#items.find((i) => i.file === wanted.file)
     const held = same?.state === 'done' && this.#members(same.id).some(active)
     if (same && (active(same) || held)) {
@@ -425,6 +430,8 @@ export class Downloads {
           this.#pump()
         }
       }
+      if (this.#agents.get(same) !== work?.agent) this.#agents.delete(same)
+      work?.file(this, same.id)
       this.#events.asked?.(same.id, false)
       return same.id
     }
@@ -443,6 +450,10 @@ export class Downloads {
       ...(avoid ? { avoid } : {}),
     })
     this.#events.asked?.(id, true)
+    if (work) {
+      this.#agents.set(this.#items.at(-1)!, work.agent)
+      work.file(this, id)
+    }
     this.#changed(true)
     this.#pump()
     return id
@@ -498,6 +509,7 @@ export class Downloads {
       if (item.cancelSoonState && this.#running.has(item.id)) continue
       delete item.cancelSoonState
       this.#requeue(item)
+      if (active(item)) workUnderWay.getStore()?.file(this, item.id)
     }
     this.#changed(true)
     this.#pump()
@@ -618,6 +630,20 @@ export class Downloads {
     if (next.group !== undefined) item.group = next.group
     else delete item.group
     return true
+  }
+
+  /** A second request for the library item can join it without the plugin enqueuing each file a second time. */
+  share(id: string): void {
+    const item = this.#items.find((i) => i.id === id)
+    if (item && this.#agents.delete(item)) this.#events.asked?.(id, false)
+  }
+
+  /** The worker may stop a group only while the same agent alone wants every file in it. */
+  solelyFor(id: string, agent: string): boolean {
+    const file = this.#items.find((i) => i.id === id)
+    if (!file) return false
+    const key = keyOf(file)
+    return this.#items.every((item) => keyOf(item) !== key || this.#agents.get(item) === agent)
   }
 
   /** The ids of the files `cancel` calls off with the file `id`, itself among them. */

@@ -10,13 +10,15 @@ import { KernelError } from '../shared/rpc'
 import type { ModelDownloadResult, SiteStep } from '../shared/sites'
 import { sizeText } from '../shared/size'
 import { formats } from '../tools/acts'
+import { actions } from '../tools/actionIndex'
 import { asked } from '../tools/asked'
-import type { ToolDef } from '../tools/registry'
+import { longWork } from '../tools/longWork'
+import type { ToolContext, ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
 
 export interface SiteToolParts {
   /** What the page `url` offers, the kernel reading the site itself. */
-  offerAt(url: string): Promise<SiteStep>
+  offerAt(url: string, ctx: ToolContext): Promise<SiteStep>
   /** The page of the model whose file has `sha256` on a site that identifies files; null when none knows it. */
   pageOf(sha256: string): Promise<string | null>
   /** The offer `id` the kernel made and still keeps. */
@@ -24,7 +26,7 @@ export interface SiteToolParts {
   /** Whether the library has the file whose hash is `sha256`. */
   has(sha256: string): boolean
   /** `downloadModel` of files of the kept offer `offer`, by id, or of one of its groups. */
-  download(request: { offer: string; files?: string[]; group?: string }): Promise<ModelDownloadResult>
+  download(request: { offer: string; files?: string[]; group?: string }, ctx: ToolContext): Promise<ModelDownloadResult>
 }
 
 const findInput = z
@@ -92,7 +94,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
       async run({ url, sha256 }, ctx) {
         const page = url ?? (sha256 === undefined ? null : await parts.pageOf(sha256.toLowerCase()))
         if (page === null) return { text: 'No model site PiCreation has turned on knows a model file with this hash.' }
-        const step = await parts.offerAt(page)
+        const step = await parts.offerAt(page, ctx)
         if ('capture' in step)
           return {
             text:
@@ -118,8 +120,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
       title: '下载模型到模型库',
       description:
         'Queues files of an offer from find_model_on_site for download into the model library, once the person agrees. ' +
-        'Give either file ids or one group id. Returns the ids of the queued downloads and, for files the library has ' +
-        'already, the library model ids.',
+        'Give either file ids or one group id. Returns a run handle at once. Call wait_for_run for the download and library ids.',
       effect: 'run',
       admin: true,
       input: downloadInput,
@@ -129,8 +130,9 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
         const { files, ...facts } = chosen(request)
         return [{ does: 'downloadModel', known: [formats(files), facts] }]
       },
-      async run({ offer, files, group }) {
-        const result = await parts.download(group === undefined ? { offer, files: files ?? [] } : { offer, group })
+      async run({ offer, files, group }, ctx) {
+        const request = group === undefined ? { offer, files: files ?? [] } : { offer, group }
+        const result = await longWork(actions().get('downloadModel')!, [request], ctx, () => parts.download(request, ctx))
         return { text: JSON.stringify(result) }
       },
     },

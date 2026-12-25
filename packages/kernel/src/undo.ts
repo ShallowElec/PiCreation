@@ -6,10 +6,12 @@
  */
 import type { Actor, Beside, Change, CommandBus, Conflict, Edited, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
 import { changesOf } from './activityChanges'
+import { plain } from './plain'
 import type { Session } from './session'
 import type { ActivityChange, ActivityEntry } from './shared/activity'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import type { EditedSince, UndoOutcome } from './shared/calls/document'
+import { documentCalls, type EditedSince, type UndoOutcome } from './shared/calls/document'
+import { parseArgs } from './shared/rpc'
 import { filmName, filmPlace } from './shared/film'
 import { readImage, shownResult, stillOf } from './shared/image'
 
@@ -19,6 +21,8 @@ export interface UndoParts {
   ask(request: AskRequest): Promise<AskAnswer>
   /** On a server's kernel, the account of the person undoing (`Session.stepAccount`), whose steps their undo takes. */
   account?: string
+  /** Approval of an agent's specific undo. Issued only when the bus is about to take the step. */
+  grant?(): string
 }
 
 /**
@@ -27,8 +31,10 @@ export interface UndoParts {
  * are those and what nobody else did, and anyone else's are only their own. An agent's are nobody's: they go back by
  * name (`undoTask`, `undoAsking` with a turn), which is a step of the person's who does it.
  */
-export const undoTarget = (actor: Actor, account: string | undefined): UndoTarget | undefined =>
-  account !== undefined ? { account } : actor === 'user' ? undefined : { actor }
+export function undoTarget(actor: Actor, account: string | undefined): UndoTarget | undefined {
+  if (actor.startsWith('agent:') || actor.startsWith('external:')) return { actor }
+  return account !== undefined ? { account } : actor === 'user' ? undefined : { actor }
+}
 
 const VISIT = 'visit:'
 
@@ -53,17 +59,22 @@ export async function undoAsking(
 ): Promise<UndoOutcome> {
   const bus = parts.bus()
   const target: UndoTarget | undefined = turn !== undefined ? { turn } : undoTarget(actor, parts.account)
-  const undo = (travel: Travel) =>
-    target === undefined
+  const undo = (travel: Travel) => {
+    if (parts.grant) travel.grant = parts.grant()
+    return target === undefined
       ? bus.undo(travel)
       : 'turn' in target
         ? bus.undoTurn(target.turn, travel)
         : 'account' in target
           ? bus.undoByAccount(target.account, travel)
           : bus.undoByActor(target.actor, travel)
+  }
   const meant = step === undefined ? {} : { step }
   const by = parts.account === undefined ? {} : { account: parts.account }
   const given: Travel = { actor, ...by, ...(baseRev === undefined ? {} : { baseRev }), ...meant }
+  // The dispatcher has already weighed the exact conflicts and rechecks this revision when issuing the grant.
+  // A second, page-only question would outlive the call and could undo something after the person stopped the agent.
+  if (parts.grant) return undo({ ...given, baseRev: baseRev ?? bus.rev })
   // A page behind the document would be asked about a step it has not seen, and one naming another step about that
   // other; the bus refuses those instead.
   if ((baseRev !== undefined && baseRev !== bus.rev) || (step !== undefined && bus.undoRevOf(target) !== step)) return undo(given)
@@ -99,6 +110,34 @@ export interface TaskUndone {
   edited?: { choice: Edited; rev: number } | undefined
 }
 
+const taskParts = (bus: CommandBus, { task, cards }: TaskUndone) => ({ steps: bus.stepsOf(task), ...(cards ? { nodes: cards } : {}) })
+
+/** The loss to approve for an agent's history line. A normal, field-wise undo leaves later edits alone. */
+export function agentHistory(
+  bus: CommandBus,
+  actor: Actor,
+  id: string,
+  args: unknown,
+): { rev: number; facts: string[]; targets: string[] } {
+  const task = id === 'undoTask' ? parseArgs(documentCalls.undoTask, args)[0] : undefined
+  const target = task ? taskParts(bus, task) : id === 'undoTurn' ? { turn: parseArgs(documentCalls.undoTurn, args)[0] } : { actor }
+  const preview = bus.undoPreview(target, id === 'redo' ? 'redo' : 'undo')
+  const conflicts = (preview?.conflicts ?? []).filter(({ kind }) =>
+    task ? task.edited?.choice === 'replace' && kind !== 'held' : kind === 'removes-edited',
+  )
+  const targets = new Set<string>()
+  const facts = conflicts.map((conflict) => {
+    const edge = conflict.table === 'edges' && bus.document.edges[conflict.id]
+    if (edge) {
+      targets.add(edge.from.node)
+      targets.add(edge.to.node)
+    } else if (conflict.table === 'nodes') targets.add(conflict.id)
+    const action = conflict.kind === 'removes-edited' ? '删除' : '覆盖'
+    return `会${action}之后改过的${plain(named(bus.document, conflict), 100)}`
+  })
+  return { rev: bus.rev, facts, targets: [...targets] }
+}
+
 /**
  * Undoes as `actor` what an agent's task did in the open project, as one step. Where someone has changed the same since it
  * changes nothing and says what, for the page to ask in its place; an answer holds only for what the question showed, so
@@ -108,11 +147,11 @@ export interface TaskUndone {
  */
 export function undoTask(
   session: Pick<Session, 'bus' | 'activity'>,
-  { actor, account, only = false }: { actor: Actor; account?: string; only?: boolean },
+  { actor, account, only = false, grant }: { actor: Actor; account?: string; only?: boolean; grant?(): string },
   { task, cards, edited }: TaskUndone,
 ): UndoOutcome | EditedSince {
   const { bus } = session
-  const parts = { steps: bus.stepsOf(task), ...(cards ? { nodes: cards } : {}) }
+  const parts = taskParts(bus, { task, cards })
   const runs = (session.activity?.newest(Infinity) ?? []).filter((e) => e.kind === 'run' && e.turn === task).reverse()
   if (only && [...bus.accountsOf(parts.steps), ...runs.map((run) => run.account)].some((of) => of !== account))
     return { ok: false, code: 'denied', message: '只能撤销自己和自己的 Agent 做的修改', rev: bus.rev }
@@ -126,7 +165,12 @@ export function undoTask(
     ...(account === undefined || run.account === undefined ? {} : { account: run.account }),
     changes: (doc) => picturesBack(doc, runs, cards),
   }
-  return bus.undoParts(parts, { actor, ...(account === undefined ? {} : { account }) }, edited?.choice, beside)
+  return bus.undoParts(
+    parts,
+    { actor, ...(account === undefined ? {} : { account }), ...(grant && { grant: grant() }) },
+    edited?.choice,
+    beside,
+  )
 }
 
 /** What has the cards show the pictures they had before `runs`, oldest first, where they show what those made and still have the others. */

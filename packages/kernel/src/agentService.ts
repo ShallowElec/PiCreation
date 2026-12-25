@@ -189,6 +189,7 @@ const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (
  */
 const scopeOf = (principal: Principal | undefined): Scope => ({
   audience: 'builtin',
+  ...(principal && { principal }),
   tier: principal ? (tierOf(principal.scopes) ?? 'read') : 'run',
   admin: refusal(principal, 'admin') === null,
 })
@@ -360,7 +361,7 @@ export class AgentService {
       ...(owner === undefined ? {} : { owner }),
       label: `Agent：${[...title].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
-      scope: scopeOf(caller.principal),
+      scope: { ...scopeOf(caller.principal), ...(caller.remote && { remote: true }) },
       modelCap: this.#o.preferences(account).turnCap,
       stop: new AbortController(),
       started: false,
@@ -731,6 +732,7 @@ export class AgentService {
     return {
       content: [
         { type: 'text', text: result.text },
+        ...(result.news ? [{ type: 'text' as const, text: result.news }] : []),
         ...(result.images ?? []).map(({ data, mime }) => ({ type: 'image' as const, data, mimeType: mime })),
       ],
       ...(result.isError ? { isError: true } : {}),

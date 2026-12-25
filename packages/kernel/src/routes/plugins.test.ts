@@ -12,6 +12,7 @@ import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { ROLES, type Scope } from '../shared/auth'
 import { pluginsCalls } from '../shared/calls/plugins'
+import type { CallContext } from '../shared/rpc'
 import { NOTHING, SpendGate, type Spending } from '../spend'
 import { bindCalls } from '.'
 import { pluginsRoutes } from './plugins'
@@ -79,7 +80,7 @@ function serve(answer: AskAnswer['action']) {
       ownActivity: UNKEPT,
     }),
   )
-  return { entries, asked, run: () => dispatch('runPluginCommand', ['acme.voice.dub'], { client: 'page' }) }
+  return { entries, asked, spend, run: (ctx: CallContext = { client: 'page' }) => dispatch('runPluginCommand', ['acme.voice.dub'], ctx) }
 }
 
 /**
@@ -93,6 +94,7 @@ function credentials() {
   const plugins = {
     saveCredential: async (plugin: string) => void saved.push(plugin),
     credentialHint: () => '1234',
+    credentialsInfo: (plugin: string) => [{ key: 'apiKey', type: 'secret', saved: saved.includes(plugin) }],
     name: (id: string) => id,
   } as unknown as PluginManager
   const contributions = new Contributions(APP_MANIFEST, () => {})
@@ -148,7 +150,7 @@ function credentials() {
       () => 'done',
       (error: { code: string }) => error.code,
     )
-  return { saved, recorded, as }
+  return { saved, recorded, as, dispatch }
 }
 
 const MEMBER: Scope[] = [...ROLES.member]
@@ -161,6 +163,38 @@ it('records that a key was replaced, and nothing of the key', async () => {
 const OWNER: Scope[] = [...ROLES.owner]
 
 describe('plugins routes', () => {
+  it('tells an agent whether a secret exists, never its suffix', async () => {
+    const { as, dispatch } = credentials()
+    const check = () =>
+      dispatch('credentialHint', ['acme.cloud', 'apiKey'], {
+        principal: { kind: 'agent', id: 'a', name: 'Agent', scopes: ['own'], createdAt: 1, expiresAt: null },
+        agent: { actor: 'external:a', grant: () => expect.fail('no edit'), spend: async () => expect.fail('no spend') },
+      })
+    expect(await check()).toBeNull()
+    await as(MEMBER, 'saveCredential', 'acme.cloud')
+    expect(await check()).toBe('saved')
+  })
+  it('charges a command initiated by a tool to the agent and task, without asking as a page', async () => {
+    const { run, spend, entries, asked } = serve('decline')
+    const actor = 'external:codex'
+    await run({
+      principal: { kind: 'agent', id: 'codex', name: 'Codex', scopes: ['edit', 'run'], createdAt: 1, expiresAt: null },
+      agent: {
+        actor,
+        grant: () => expect.fail('no bus command'),
+        spend: (request) =>
+          spend.run({
+            ...request,
+            actor,
+            turn: 'task',
+            account: 'a',
+            consent: { mode: 'bypass', sends: () => true, ask: async () => expect.fail('no second approval') },
+          }),
+      },
+    })
+    expect(asked).toEqual([])
+    expect(entries).toMatchObject([{ actor, turn: 'task', account: 'a', cost: [yuan(0.6)] }])
+  })
   it.each([
     ['records it as the person’s once they agree', 'accept', 'done', [yuan(0.6)]],
     ['refuses it and records nothing when they decline', 'decline', 'refused', []],

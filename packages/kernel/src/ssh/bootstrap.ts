@@ -494,6 +494,7 @@ until [ -s "$data/worker.json" ]; do
   if [ "$waited" -ge $((120 * 5)) ]; then echo "not ready after 120 s, see $data/worker.log" >&2; exit 1; fi
   nap
 done
+if [ "$(pid "$data")" = "$started" ]; then echo started; fi
 cat "$data/worker.json"
 `
 
@@ -521,6 +522,7 @@ ${PROCESSES}
 data=$1 grace=$2
 if worker "$data"; then
   p=$(pid "$data")
+  if [ "$#" -gt 2 ] && [ "$p" != "$3" ]; then exit 0; fi
   kill -TERM "$p"
   waited=0
   while running "$p"; do
@@ -528,7 +530,7 @@ if worker "$data"; then
     nap
   done
 fi
-rm -f "$data/worker.json"
+if [ "$#" -lt 3 ] || [ "$(pid "$data")" = "$3" ]; then rm -f "$data/worker.json"; fi
 `
 
 const workerFile = (text: string): WorkerFile => workerFileSchema.parse(JSON.parse(text))
@@ -538,12 +540,22 @@ const workerFile = (text: string): WorkerFile => workerFileSchema.parse(JSON.par
  * it outlives the session, unless a worker already runs on `workerData`; either way returns that worker's `worker.json`.
  * `--data` and `workerData` must be two words of `argv`, as the worker is told from other processes by them.
  */
-export async function start(remote: Remote, workerData: string, argv: readonly string[]): Promise<WorkerFile> {
+export async function start(
+  remote: Remote,
+  workerData: string,
+  argv: readonly string[],
+  started?: (pid: number) => void,
+): Promise<WorkerFile> {
   const at = argv.indexOf('--data')
   if (at < 0 || argv[at + 1] !== workerData) {
     throw new Error(`the worker's command line must hold --data ${workerData}`)
   }
-  return workerFile(await remote.sh(START, [workerData, ...argv]))
+  const reply = await remote.sh(START, [workerData, ...argv])
+  const marker = 'started\n'
+  if (!reply.startsWith(marker)) return workerFile(reply)
+  const worker = workerFile(reply.slice(marker.length))
+  started?.(worker.pid)
+  return worker
 }
 
 /** What `status` finds on a worker's data folder. */
@@ -564,9 +576,9 @@ export async function status(remote: Remote, workerData: string): Promise<Status
   return { gateway, worker: file ? { ...workerFile(file), bundle: rest.map((line) => line.trim()).find(Boolean) ?? null } : null }
 }
 
-/** Stops the worker running on `workerData`, killing it after `graceSeconds`. */
-export async function stop(remote: Remote, workerData: string, graceSeconds = 30): Promise<void> {
-  await remote.sh(STOP, [workerData, String(graceSeconds)])
+/** With `only`, leave a worker that has replaced the one we started alone. */
+export async function stop(remote: Remote, workerData: string, graceSeconds = 30, only?: number): Promise<void> {
+  await remote.sh(STOP, [workerData, String(graceSeconds), ...(only === undefined ? [] : [String(only)])])
 }
 
 /**

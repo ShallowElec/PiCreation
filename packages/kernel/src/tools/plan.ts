@@ -93,6 +93,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
 async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: number, parts: Parts): Promise<Read | null> {
   const { ctx, mode, check, marked, quote, allowed, cut } = parts
   if (tool === 'propose_plan') throw new KernelError('invalid', 'a plan has no plan in it.')
+  if (tool === 'do_actions') throw new KernelError('invalid', 'Call do_actions directly. It puts its own lines to the person together.')
   const needs = new Set<number>()
   const { def, args } = check(tool, given, {
     id: (kind, value, at) => {

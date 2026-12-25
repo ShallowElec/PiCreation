@@ -2,6 +2,7 @@
  * The plugins: where they are found, which are on, what the user set and saved for them, and the process each one with
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { AgentSecrets } from '@picreation/agent'
@@ -29,6 +30,7 @@ import type { Components } from './components'
 import type { Gpu } from './gpu/probe'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
+import { workUnderWay } from './downloadWork'
 import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
@@ -63,12 +65,16 @@ import type {
   Plugins,
 } from './shared/api'
 import { contributionId } from './shared/appContributions'
+import type { Principal } from './shared/auth'
 import { APP } from './shared/nodeTypes'
 import type { PersonPlugin } from './shared/calls/worker'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
 import { costSchema } from './shared/steps'
 import { MACHINE_KINDS } from './worker'
+
+/** A host may answer several agents and a page at once. PluginHost restores only the pending command's context. */
+const commandAgent = new AsyncLocalStorage<Principal['acting']>()
 
 /** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
 const MAX_EVENT_BYTES = 256 * 1024
@@ -380,7 +386,14 @@ export class PluginManager {
       library,
       queue,
       steps,
-      execute,
+      execute: (invocation) => {
+        const acting = commandAgent.getStore()
+        if (!acting) return execute(invocation)
+        workUnderWay.getStore()?.signal.throwIfAborted()
+        // The plugin's own turn must not survive even when the agent has no turn.
+        const { turn: _pluginTurn, ...request } = invocation
+        return execute({ ...request, ...acting })
+      },
       read: options.read,
       spend: options.spend,
       processes,
@@ -1015,11 +1028,16 @@ export class PluginManager {
   }
 
   /**
-   * Runs a plugin's command in the plugin's process; what its handler changes in the document is the plugin's doing
-   * (pluginApi.ts), what it spends `payer` pays for, and what it asks goes to the person `account`. A plugin that is off
-   * runs nothing, and one with no handler for it cannot run it.
+   * A page's command edits as the plugin; an agent's edits in its own turn. In either case `payer` pays for what
+   * the plugin spends and its questions go to the person `account`.
    */
-  async runCommand(entry: Contribution<'commands'>, args: unknown, payer: Payer | undefined, account: string): Promise<unknown> {
+  async runCommand(
+    entry: Contribution<'commands'>,
+    args: unknown,
+    payer: Payer | undefined,
+    account: string,
+    acting?: Principal['acting'],
+  ): Promise<unknown> {
     const name = this.#found.find((p) => p.manifest.id === entry.plugin)?.manifest.name ?? entry.plugin
     if (!entry.enabled) throw new KernelError('refused', `插件「${name}」已停用`)
     const waking = this.#wake(entry.plugin)
@@ -1027,7 +1045,10 @@ export class PluginManager {
     const host = this.#hosts.get(entry.plugin)
     if (!host) throw new KernelError('unavailable', `插件「${name}」没有在运行`)
     try {
-      return await host.invoke(`command:${entry.id}`, 'run', [args], { ...(payer ? { spend: payer } : {}), account })
+      const signal = acting && workUnderWay.getStore()?.signal
+      const options = { ...(payer && { spend: payer }), account, ...(signal && { signal }) }
+      const run = () => host.invoke(`command:${entry.id}`, 'run', [args], options)
+      return await (acting ? commandAgent.run(acting, run) : run())
     } catch (error) {
       if (error instanceof NoTarget) throw new KernelError('unavailable', `插件「${name}」没有处理「${entry.data.title}」的代码`)
       throw error

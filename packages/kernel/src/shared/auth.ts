@@ -1,5 +1,5 @@
 /** Who may do what: the scopes a call or channel needs, the roles that bundle them, and who holds a token. */
-import type { Actor } from '@picreation/core'
+import type { Actor, Invocation } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import type { ModeSet } from './agentMode'
 import type { DeviceKind } from './gateway'
@@ -44,6 +44,10 @@ export interface Principal {
   name: string
   kind: PrincipalKind
   scopes: Scope[]
+  /** Only the dispatcher supplies this to an authorized call, never read from a token, a page or a gateway header. */
+  acting?: Pick<Invocation, 'actor' | 'turn' | 'turnLabel'>
+  /** A server's reference to the authenticated caller of an agent action in this project, never sent to a page. */
+  agentTicket?: string
   /** For kind `agent` only: what it may spend. */
   limits?: { allowance?: Cost }
   /** For kind `agent` only: how far it goes by itself; 自动 while none is set. A project may have one of its own (`AgentModes`). */
@@ -96,11 +100,13 @@ export interface Principal {
 export type PrincipalInfo = Pick<Principal, 'id' | 'name' | 'kind' | 'scopes' | 'account' | 'root'>
 
 /**
- * Who a page's commands, undos and redos are by: the owner, and an in-process caller with no principal, are `user`;
- * anyone else is `user:<id>`, so each person's steps are told apart and they undo only their own.
+ * Who wrote a step: the dispatcher names an agent even when it acts for the owner, never a person at a page.
  */
-export const actorOf = (principal: Pick<Principal, 'id' | 'kind'> | undefined): Actor =>
-  !principal || principal.kind === 'owner' ? 'user' : `user:${principal.id}`
+export function actorOf(principal: Pick<Principal, 'id' | 'kind' | 'acting'> | undefined): Actor {
+  if (principal?.acting) return principal.acting.actor
+  if (!principal || principal.kind === 'owner') return 'user'
+  return principal.kind === 'agent' ? `external:${principal.id}` : `user:${principal.id}`
+}
 
 /** A device signed in to a server, as a request from it names it. */
 export interface DeviceRef {

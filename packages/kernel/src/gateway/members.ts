@@ -189,7 +189,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
   devices.onRevoke((_, account) => {
     if (!disabling.has(account)) changed(account)
   })
-  const invite = async (account: Account, by: Caller): Promise<InviteInfo> => {
+  const invite = async (account: Account, by: Pick<Caller, 'shell'>): Promise<InviteInfo> => {
     const { id, code, expiresAt } = await invites.create(account.id, { shell: by.shell === true })
     const origin = o.origin()
     return { path: `/i/${id}`, code, expiresAt, ...(origin && { origin }) }
@@ -197,7 +197,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
 
   return {
     me: ({ account: { id, name, role } }) => ({ account: { id, name }, role, server: o.name }),
-    'devices.list': ({ account, device }) => devices.of(account.id).map((d) => deviceInfo(d, device.id)),
+    'devices.list': ({ account, device }) => devices.of(account.id).map((d) => deviceInfo(d, device?.id)),
     'devices.pairStart': ({ account }) => pairing.start(account.id),
     'devices.joins': ({ account }) => pairing.waiting(account.id),
     'devices.approve': (id, { account, shell = false }) => pairing.approve(account.id, id, { shell }),

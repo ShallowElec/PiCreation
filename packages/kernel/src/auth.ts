@@ -24,6 +24,18 @@ import { costSchema } from './shared/steps'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
 import { AGENT_SCOPES, DEVICE_KINDS } from './shared/gateway'
 import { KernelError } from './shared/rpc'
+import type { ToolContext } from './tools/registry'
+import type { ModelTransfer } from './machines/models'
+
+// These capabilities belong only to in-process tool calls. The page's shared RPC types cannot depend on the spend gate.
+declare module './shared/rpc' {
+  interface CallContext {
+    agent?: Pick<ToolContext, 'actor' | 'spend' | 'grant'>
+    /** A machine install whose own connection was already priced and approved, until its job is stopped. */
+    approvedConnection?: AbortSignal
+    transfer?: ModelTransfer
+  }
+}
 
 /** How often a token's last use is written down at most: a page makes many calls a second. */
 const TOUCH_MS = 60_000
@@ -113,6 +125,7 @@ export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.sta
 /** Who a run or spend a principal starts from a page is by, and whose budget it weighs on (`RunOrigin`). */
 export const originOf = (principal: Principal | undefined): RunOrigin => ({
   actor: actorOf(principal),
+  ...(principal?.acting?.turn === undefined ? {} : { turn: principal.acting.turn }),
   account: accountOf(principal),
   ...(principal?.account === undefined ? {} : { accountName: namedAccount(principal).name }),
 })
@@ -134,6 +147,7 @@ export const REQUEST_HEADER = 'x-picreation-request'
 const folder = z.string().refine((path) => isAbsolute(path), 'not an absolute path')
 const account = z.object({ id: z.string().min(1), name: z.string() })
 const personSchema = z.object({
+  agentTicket: z.uuid().optional(),
   device: z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(DEVICE_KINDS), shell: z.literal(true).optional() }),
   account,
   scopes: z.array(z.enum(SCOPES)),
@@ -145,6 +159,7 @@ const personSchema = z.object({
   shell: z.literal(true).optional(),
 })
 const agentSchema = z.object({
+  agentTicket: z.uuid().optional(),
   agent: z.object({ id: z.string().min(1), name: z.string() }),
   account,
   scopes: z.array(z.enum(AGENT_SCOPES)),
@@ -180,7 +195,7 @@ export function principalFor(header: string, caller: Principal, people: string):
   const parsed = gatewaySchema.safeParse(sent)
   if (!parsed.success) throw new KernelError('invalid', z.prettifyError(parsed.error))
   const named = parsed.data
-  const { account, root } = named
+  const { account, root, agentTicket } = named
   // `owner` is the kernel's own account (`accountOf`): a person named so would get its prefs and vault.
   const plain = basename(account.id) === account.id && account.id !== '.' && account.id !== '..' && account.id !== OWNER
   if (!plain || resolve(root) !== join(resolve(people), account.id))
@@ -193,6 +208,7 @@ export function principalFor(header: string, caller: Principal, people: string):
       name: named.agent.name,
       kind: 'agent',
       scopes: held(named.scopes),
+      ...(agentTicket && { agentTicket }),
       ...(named.limits ? { limits: named.limits } : {}),
       ...(named.mode ? { mode: named.mode } : {}),
       ...(named.stoppedAt === undefined ? {} : { stoppedAt: named.stoppedAt }),
@@ -209,6 +225,7 @@ export function principalFor(header: string, caller: Principal, people: string):
     name: account.name,
     kind: 'person',
     scopes: held(scopes),
+    ...(agentTicket && { agentTicket }),
     account: account.id,
     root,
     ...(granted ? { granted } : {}),

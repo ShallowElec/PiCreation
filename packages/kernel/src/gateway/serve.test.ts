@@ -2457,6 +2457,7 @@ describe("a person's agent tokens", () => {
     expect(heard.url).toBe(`/p/${own}/mcp`)
     expect(heard.headers['authorization']).not.toContain(token)
     expect(JSON.parse(heard.headers['x-picreation-principal']!)).toEqual({
+      agentTicket: expect.stringMatching(/^[0-9a-f-]{36}$/),
       agent: { id: info.id, name: 'Claude Code' },
       account: { id: memberId, name: '小红' },
       scopes: ALL,

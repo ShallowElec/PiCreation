@@ -33,6 +33,14 @@ export class Handles {
   readonly #read = new Map<string, number>()
   readonly #seen = new Map<string, NodeRecord>()
 
+  /** The task slot recorded in the ledger survives a restart, unlike handles for in-memory work. */
+  restoreTask(id: string, slot: number): void {
+    const handle = `t${slot}`
+    this.#byId.set(`t:${id}`, handle)
+    this.#byHandle.set(handle, id)
+    this.#next.t = Math.max(this.#next.t, slot + 1)
+  }
+
   /** The handle of the `kind` with id `id`, the same one each time. */
   of(kind: HandleKind, id: string): string {
     const key = `${kind}:${id}`
@@ -42,6 +50,11 @@ export class Handles {
     this.#byId.set(key, made)
     this.#byHandle.set(made, id)
     return made
+  }
+
+  /** A catalogue argument may also be a literal id, including the agent's choice of id for a new edit step. */
+  lookup(value: string): string | undefined {
+    return this.#byHandle.get(value)
   }
 
   /**

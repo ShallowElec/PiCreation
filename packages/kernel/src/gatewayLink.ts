@@ -5,7 +5,7 @@
  */
 import type { Json } from '@picreation/plugin-api'
 import type { KernelReport, ShellMessage } from './cli'
-import type { ProjectRole } from './shared/gateway'
+import type { GatewayCall, ProjectRole } from './shared/gateway'
 import type { ModeSet } from './shared/agentMode'
 import { KernelError, type ErrorCode } from './shared/rpc'
 import { told } from './told'
@@ -16,6 +16,8 @@ export type ProjectPeople = { owner: string; members: string[] }
 
 /** What a kernel asks the gateway, by op, and what each answers. An `account` is the person the kernel acts for. */
 export interface GatewayAsks {
+  /** One authorized agent action. Only the gateway can turn this ticket into the current caller and their scopes. */
+  agentAction: { ask: { ticket: string; device?: string; name: GatewayCall; args: Json[] }; answer: Json }
   /** The person's own state, as the gateway keeps it. */
   person: { ask: { account: string }; answer: Person }
   /** Sets the fields `patch` names on the person's latest state; answers the state after. */

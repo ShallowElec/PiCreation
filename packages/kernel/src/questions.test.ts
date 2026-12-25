@@ -426,6 +426,15 @@ it.each<[string, object, boolean]>([
   expect(isDeepStrictEqual(of({ ...drawn, ...change }), of(drawn))).toBe(same)
 })
 
+it('does not lift a refusal of the first step when only a later step changed', () => {
+  const limited = (steps: typeof drawn.steps) => runsOf(doc({ ...drawn, steps }, {}), 'steps', ['p'], { until: step.id })
+  const later = { ...step, id: 'later' }
+  const changed = { ...step, settings: { by: 3 } }
+  const before = limited([step, later])
+  expect(limited([step, { ...changed, id: 'later' }])).toEqual(before)
+  expect(limited([changed, later])).not.toEqual(before)
+})
+
 it('knows a run of a card that is no picture by all but its name and size', () => {
   const of = (params: Record<string, unknown>) => runsOf(doc(params, {}), 'spend', ['p'])
   const was = of({ name: '一', size: 1, text: '灯塔' })

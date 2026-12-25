@@ -16,6 +16,15 @@ describe('Handles', () => {
     expect(handles.id('f', 'f1', 'input')).toBe('id-c')
   })
 
+  it('restores task handles in ledger order without reusing a later number', () => {
+    const handles = new Handles()
+    handles.restoreTask('new', 7)
+    handles.restoreTask('old', 2)
+    expect(handles.id('t', 't7', 'task')).toBe('new')
+    expect(handles.of('t', 'old')).toBe('t2')
+    expect(handles.of('t', 'next')).toBe('t8')
+  })
+
   it('tells the oldest revision at which any of the records was last read, and 0 for one never read', () => {
     const handles = new Handles()
     handles.saw(['a', 'b'], { rev: 3, document: emptyDocument() })

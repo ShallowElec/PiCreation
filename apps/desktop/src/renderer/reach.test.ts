@@ -1,11 +1,9 @@
-/**
- * The actions the kernel does not know, held to what `tools/reach.test.ts` there holds the others to: the shell's, which
- * an agent's tools, running in the kernel, have no way to, and each setting. None has a route yet: a new one fails here
- * until it is on its list. Whoever gives an agent a setting takes it off SETTINGS_WITHOUT, as the tools are not known here.
- */
+/** The kernel's reach tests exercise the tools. The page and the shell must describe the very same actions. */
 import { catalogue } from '@picreation/kernel/shared/catalogue'
+import { SETTING_ROWS } from '@picreation/kernel/shared/settingsIndex'
+import { SHELL_ACTIONS } from '@picreation/kernel/shared/shellActions'
 import { expect, it, vi } from 'vitest'
-import { SHELL_ACTIONS } from '../shared/shell'
+import { shellChannels } from '../shared/shell'
 import { SETTINGS } from './chrome/settings/settingsIndex'
 
 // The page's modules read the window at import.
@@ -14,64 +12,26 @@ vi.hoisted(() => {
 })
 vi.mock('@picreation/starry', () => ({ StarField: class {} }))
 
-const NO_ROUTE = [
-  'shell.reveal',
-  'shell.saveSkill',
-  'shell.copyImage',
-  'shell.dragOut',
-  'shell.checkUpdates',
-  'shell.installUpdate',
-  'shell.rollback',
-  'shell.resumeUpdates',
-  'shell.openSite',
-  'shell.setLocalPort',
-  'shell.saveDeviceBackground',
-  'shell.installAgent',
-  'shell.chooseServer',
-  'shell.addServer',
-  'shell.removeServer',
-  'shell.trustServer',
-  'shell.openExternal',
-]
-
-const SETTINGS_WITHOUT = [
-  'setting.updateChannel',
-  'setting.autoUpdate',
-  'setting.remoteMachines',
-  'setting.wheel',
-  'setting.minimap',
-  'setting.depthView',
-  'setting.motion',
-  'setting.still.glide',
-  'setting.still.coast',
-  'setting.still.flight',
-  'setting.still.develop',
-  'setting.still.unfold',
-  'setting.still.place',
-  'setting.still.sparkle',
-  'setting.model',
-  'setting.tier',
-  'setting.size',
-  'setting.count',
-  'setting.proxy',
-  'setting.bandwidth',
-  'setting.parallel',
-  'setting.mirrors',
-  'setting.agentProvider',
-  'setting.agentModel',
-  'setting.effort',
-  'setting.turnCap',
-]
-
-const actions = catalogue({ shell: SHELL_ACTIONS, settings: SETTINGS })
+const actions = catalogue({ shell: SHELL_ACTIONS, settings: SETTING_ROWS })
 const setting = (id: string) => actions.find((a) => a.id === `setting.${id}`)
 
-it('counts every action of the shell among those an agent cannot do', () => {
-  expect(actions.filter((a) => a.source === 'shell').map((a) => a.id)).toEqual(NO_ROUTE)
+it('offers the shell’s actions as page destinations, not its plumbing or duplicate ways to an action', () => {
+  const ids = Object.keys(shellChannels).filter((key) => 'title' in SHELL_ACTIONS[key as keyof typeof SHELL_ACTIONS])
+  expect(
+    actions
+      .filter((a) => a.source === 'shell')
+      .map((a) => a.id)
+      .sort(),
+  ).toEqual(ids.map((key) => `shell.${key}`).sort())
 })
 
-it('counts every setting among those an agent cannot change', () => {
-  expect(actions.filter((a) => a.source === 'setting').map((a) => a.id)).toEqual(SETTINGS_WITHOUT)
+it('finds every settings row as the same action the page changes, with its own fields or as a synonym', () => {
+  for (const [id, { label, change }] of Object.entries(SETTINGS).filter(([, row]) => row.change.fields))
+    expect(setting(id)).toMatchObject({ title: label, through: change, args: { type: 'object' } })
+  for (const { label, change } of Object.values(SETTINGS).filter((row) => !row.change.fields)) {
+    const entry = actions.find((a) => a.id === change.action)!
+    expect([entry.title, ...entry.synonyms]).toContain(label)
+  }
 })
 
 it.each([

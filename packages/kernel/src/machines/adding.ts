@@ -10,7 +10,7 @@ import { rewriteWith, type MirrorRules } from '../net/mirrors'
 import type { HostKeyInfo, MachineInfo, MachineInstallStep, MachineProbe, SshTarget, SshTransportConfig } from '../shared/calls/machines'
 import { because, messageOf, worded } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
-import { authorize, install, probe, start, sshRemote, type Probe } from '../ssh/bootstrap'
+import { authorize, install, probe, start, sshRemote, stop, type Probe } from '../ssh/bootstrap'
 import { ssh, SshError } from '../ssh/command'
 import { HostUnreachable, pinHostKeys, scanHostKeys, type HostKey } from '../ssh/hostKeys'
 import { checkCap } from './billing'
@@ -311,7 +311,9 @@ export class MachineDrafts {
   async install(
     id: string,
     options: Pick<MachineInfo, 'rate' | 'cap' | 'idleShutdown'> & { dataDir: string; idleMinutes: number },
+    approvedConnection?: AbortSignal,
   ): Promise<MachineInfo> {
+    approvedConnection?.throwIfAborted()
     checkCap(options.rate, options.cap)
     const draft = await this.#trusted(id)
     const found = draft.probe
@@ -348,12 +350,14 @@ export class MachineDrafts {
       // Over the first second the speed says little, as the first bytes only fill buffers.
       running({ sent: bytes, ...(seconds >= 1 ? { bytesPerSecond: bytes / seconds } : {}) })
     }
-    let config: SshTransportConfig
+    let undoStart: (() => Promise<void>) | undefined
     try {
-      const remote = sshRemote(await this.#connection(draft))
+      const connection = await this.#connection(draft)
+      approvedConnection?.throwIfAborted()
       const [node, bundle] = await Promise.all([this.#d.node(found.arch), this.#d.bundle()])
+      approvedConnection?.throwIfAborted()
       const installed = await install(
-        remote,
+        sshRemote(approvedConnection ? { ...connection, signal: approvedConnection } : connection),
         { dataDir: options.dataDir, nodeUrls: node.urls, nodeSha256: node.sha256, bundle },
         {
           step: (step) => begin(step, step === 'bundle' ? bundle.size : undefined),
@@ -362,32 +366,52 @@ export class MachineDrafts {
           sent: (bytes) => sent(bytes, bundle.size),
         },
       )
-      config = { kind: 'ssh', ...draft.target, dataDir: options.dataDir, node: installed.node, worker: installed.worker }
+      approvedConnection?.throwIfAborted()
+      const config: SshTransportConfig = {
+        kind: 'ssh',
+        ...draft.target,
+        dataDir: options.dataDir,
+        node: installed.node,
+        worker: installed.worker,
+      }
       begin('start')
-      await start(remote, workerData(config), workerArgv(config, this.#d.workerArgs))
+      approvedConnection?.throwIfAborted()
+      // Do not cut the handshake short: only its reply tells us which process belongs to this job, if any.
+      const remote = sshRemote(connection)
+      const data = workerData(config)
+      await start(remote, data, workerArgv(config, this.#d.workerArgs), (pid) => {
+        undoStart = () => stop(remote, data, 30, pid)
+      })
+      approvedConnection?.throwIfAborted()
       finish()
+      const { rate, cap, idleMinutes, idleShutdown } = options
+      const added = await this.#d.machines.add(
+        {
+          name: draft.name,
+          transport: config,
+          billed: rate !== undefined,
+          ...(rate ? { rate } : {}),
+          ...(cap ? { cap } : {}),
+          idleMinutes,
+          ...(idleShutdown ? { idleShutdown } : {}),
+        },
+        id,
+        approvedConnection,
+      )
+      this.#drafts.delete(id)
+      return added
     } catch (error) {
+      draft.installing = false
+      if (approvedConnection?.aborted) {
+        await undoStart?.()
+        approvedConnection.throwIfAborted()
+      }
       const failed = sshFailure(error)
       const step = steps.current?.step ?? 'node'
       const { message, detail } = worded(failed)
       this.#d.progress({ draft: id, step, state: 'failed', error: message, ...(detail && { detail }) })
       console.warn(`[machines] step ${step} of adding a machine failed: ${messageOf(failed)}`)
-      draft.installing = false
       throw failed
     }
-    this.#drafts.delete(id)
-    const { rate, cap, idleMinutes, idleShutdown } = options
-    return this.#d.machines.add(
-      {
-        name: draft.name,
-        transport: config,
-        billed: rate !== undefined,
-        ...(rate ? { rate } : {}),
-        ...(cap ? { cap } : {}),
-        idleMinutes,
-        ...(idleShutdown ? { idleShutdown } : {}),
-      },
-      id,
-    )
   }
 }

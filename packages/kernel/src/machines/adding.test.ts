@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { MachineInstallStep } from '../shared/calls/machines'
 import { worded } from '../shared/reason'
+import * as bootstrap from '../ssh/bootstrap'
 import { SshError, type Connection } from '../ssh/command'
 import { MachineDrafts, nodeRelease, parseSshCommand, sshFailure, suggestDataDir } from './adding'
 import type { SshHome } from './ssh'
@@ -151,6 +152,54 @@ function draftsIn(dir: string, deps: Partial<ConstructorParameters<typeof Machin
 const target = { name: 'GPU', host: 'gpu.example', port: 22, user: 'root' }
 
 describe('MachineDrafts', () => {
+  it.each(['during installation', 'while starting a worker', 'while reusing an existing worker'])(
+    'cancels a machine install %s without keeping the machine or stopping another worker',
+    async (when) => {
+      const dir = await mkdtemp(join(tmpdir(), 'drafts-'))
+      const cancel = new AbortController()
+      const existing = when === 'while reusing an existing worker'
+      let alive = existing
+      let added = false
+      const { drafts } = draftsIn(dir, {
+        node: async () => ({ urls: [], sha256: 'a'.repeat(64) }),
+        bundle: async () => ({ file: 'bundle', size: 20, sha256: 'b'.repeat(64) }),
+        machines: {
+          add: async () => {
+            added = true
+            return expect.fail('a stopped installation must not register a machine')
+          },
+        },
+      })
+      const install = vi.spyOn(bootstrap, 'install').mockImplementation(async () => {
+        if (when === 'during installation') cancel.abort()
+        return { node: '/node', worker: '/worker' }
+      })
+      const start = vi.spyOn(bootstrap, 'start').mockImplementation(async (_, _data, _argv, started) => {
+        if (!existing) started?.(42)
+        alive = true
+        cancel.abort()
+        return { pid: 42, port: 1234, token: 'test', protocol: 1, version: '1.0' }
+      })
+      const stop = vi.spyOn(bootstrap, 'stop').mockImplementation(async (_, _data, _grace, only) => {
+        if (only === 42 || only === undefined) alive = false
+      })
+      try {
+        const { draft } = await drafts.scan(target)
+        await drafts.trust(draft)
+        await drafts.probe(draft)
+        await expect(drafts.install(draft, { dataDir: '/data/picreation', idleMinutes: 30 }, cancel.signal)).rejects.toMatchObject({
+          name: 'AbortError',
+        })
+        expect([added, alive]).toEqual([false, existing])
+        expect(start).toHaveBeenCalledTimes(when === 'during installation' ? 0 : 1)
+      } finally {
+        install.mockRestore()
+        start.mockRestore()
+        stop.mockRestore()
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+  )
   it('tells and logs why a step of the install failed, with the system’s own words', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'drafts-'))
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)

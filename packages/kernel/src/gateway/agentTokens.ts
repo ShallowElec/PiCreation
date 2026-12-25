@@ -19,7 +19,7 @@ import { KernelError } from '../shared/rpc'
 import type { Accounts } from './accounts'
 import type { Device } from './devices'
 import type { ProjectIndex } from './projects'
-import type { Caller, GatewayHandlers } from './rpc'
+import type { Caller, GatewayCaller, GatewayHandlers } from './rpc'
 import { listWriter, readList } from './store'
 
 export interface AgentToken extends AgentTokenInfo {
@@ -232,7 +232,7 @@ export interface AgentTokenOptions {
   /** The mode `account` has their new agents begin with. */
   newMode(account: string): Promise<AgentMode | undefined>
   /** Tells `account`'s devices other than `device` that the token `name` was made on it, or `raised` to 「全部」. */
-  made(account: string, device: Device, name: string, raised?: true): void
+  made(account: string, device: Pick<Device, 'id' | 'name'>, name: string, raised?: true): void
   log(line: string): void
 }
 
@@ -256,16 +256,21 @@ function boundedOnPage({ ttlMs, scopes, limits }: PageToken, { kind, shell }: Pi
 
 export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, AgentTokenCall> {
   /** Whether `caller` may see and revoke the tokens of `account`: their own, or anyone's for the owner. */
-  const reaches = (caller: Caller, account: string) => caller.account.id === account || caller.account.role === 'owner'
+  const reaches = (caller: GatewayCaller, account: string) =>
+    caller.account.id === account || (caller.account.role === 'owner' && (!caller.agent || caller.agent.scopes.includes('admin')))
   return {
     'agentTokens.create': async (request, caller) => {
-      if (!caller.shell) fromPage(request, caller)
-      const { account, device } = caller
-      if (agentScopes(request.scopes, account.role).length < request.scopes.length)
+      if (!caller.agent && !caller.shell) fromPage(request, caller)
+      const { account, agent } = caller
+      if (
+        agentScopes(request.scopes, account.role).length < request.scopes.length ||
+        (agent && request.scopes.some((s) => !agent.scopes.includes(s)))
+      )
         throw new KernelError('forbidden', '访问令牌的权限不能超过你自己的权限')
-      const { info, token } = await o.tokens.add(account.id, request, !caller.shell, await o.newMode(account.id))
-      o.log(`made the agent token ${info.id} of ${account.id} on ${caller.shell ? 'the desktop app' : 'a page'}, ${info.scopes.join(', ')}`)
-      o.made(account.id, device, info.name)
+      const { info, token } = await o.tokens.add(account.id, request, !caller.shell && !agent, await o.newMode(account.id))
+      const by = agent ? 'an agent' : caller.shell ? 'the desktop app' : 'a page'
+      o.log(`made the agent token ${info.id} of ${account.id} on ${by}, ${info.scopes.join(', ')}`)
+      o.made(account.id, caller.agent ? caller.agent : caller.device, info.name)
       const origin = o.origin()
       const projects = o.projects.ownedBy(account.id).map(({ id, name }) => ({ id, name, path: `/p/${id}/mcp` }))
       return { token, info, mcp: { ...(origin && { origin }), projects } }
@@ -277,14 +282,16 @@ export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, 
       return o.tokens.of(whose)
     },
     'agentTokens.raise': async (id, caller) => {
-      const { account, device } = caller
-      if (!caller.shell && !caller.page) throw new KernelError('forbidden', ELSEWHERE)
+      const { account, device, agent } = caller
+      if (agent && agentScopes(AGENT_SCOPES, account.role).some((scope) => !agent.scopes.includes(scope)))
+        throw new KernelError('forbidden', '访问令牌的权限不能超过你自己的权限')
+      if (!agent && !caller.shell && !caller.page) throw new KernelError('forbidden', ELSEWHERE)
       // Its own dialog confirms it there, which code of a plugin in the page would go past.
-      if (!caller.shell && device.shell)
+      if (!caller.shell && device?.shell)
         throw new KernelError('forbidden', '把权限改为「全部」要在桌面应用的系统对话框里确认。没有出现对话框时，请更新桌面应用')
       const name = await o.tokens.raise(account.id, id, caller.shell ? undefined : device)
       o.log(`let the agent token ${id} of ${account.id} reach all it may`)
-      o.made(account.id, device, name, true)
+      o.made(account.id, caller.agent ? caller.agent : caller.device, name, true)
     },
     'agentTokens.revoke': async (id, caller) => {
       const token = o.tokens.get(id)

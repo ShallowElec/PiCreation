@@ -1,12 +1,16 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { ROLES, type Principal, type Scope } from '@picreation/kernel/shared/auth'
+import { catalogue } from '@picreation/kernel/shared/catalogue'
 import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import { pageAction, pageCaller, Views } from '@picreation/kernel/testing'
+import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentInstallResult, LocalPort, ServerShell } from '../../../shared/shell'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
+import { jump } from '../../places/places'
 import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
 import { agentAccessLabel, ConfigPort, ExternalAgents } from './ExternalAgents'
@@ -228,9 +232,10 @@ async function memberSection(tokens: AgentTokenInfo[] = []) {
     principal: { scopes: [...ROLES.member], account: MINE.account },
     server: { name: '机房', role: 'member' },
   }
-  const shown = mount(<ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const shown = mount(<ExternalAgents store={store} />)
   await shown.settle()
-  return shown
+  return { ...shown, store }
 }
 
 const MINE: AgentTokenInfo = {
@@ -241,6 +246,44 @@ const MINE: AgentTokenInfo = {
   createdAt: 1,
   expiresAt: null,
 }
+
+it('a member can review a draft, create it on their own page and see the token only until 完成', async () => {
+  const made = vi.spyOn(gateway, 'agentTokens.create').mockResolvedValue({ token: 'shown-once', info: MINE, mcp: { projects: [] } })
+  const shown = await memberSection()
+  const views = new Views({
+    present: (_, account, scope) => (!account || account === MINE.account) && scope !== 'admin',
+    emit: ({ target }) => {
+      if (target.kind === 'place') jump(shown.store, target)
+    },
+  })
+  views.report('page', { viewport: { x: 0, y: 0, width: 620, height: 480, zoom: 1 }, selection: [], focused: true })
+  const ctx = pageCaller(MINE.account)
+  const request = {
+    name: 'Studio',
+    kind: 'agent',
+    scopes: ['view', 'edit', 'run'],
+    ttlMs: 7 * 24 * 60 * 60 * 1000,
+    limits: { allowance: { amount: 2, currency: 'USD' } },
+  }
+  await act(async () => {
+    await pageAction(
+      catalogue({}).find((entry) => entry.id === 'agentTokens.create')!,
+      [request],
+      ctx,
+      views,
+    )
+  })
+  expect(shown.valueOf('令牌名称')).toBe('Studio')
+  expect(shown.valueOf('每个项目额度')).toBe('2')
+  await shown.click('创建访问令牌')
+  expect(made).not.toHaveBeenCalled()
+  await shown.click('创建')
+  expect(made).toHaveBeenCalledExactlyOnceWith(request)
+  expect(shown.text()).toContain('shown-once')
+  await shown.click('完成')
+  expect(shown.text()).not.toContain('shown-once')
+  expect(JSON.stringify(shown.store.state)).not.toContain('shown-once')
+})
 
 it('a member on a server in a browser sees their own tokens', async () => {
   const shown = await memberSection([MINE])

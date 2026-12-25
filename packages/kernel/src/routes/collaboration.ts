@@ -25,7 +25,7 @@ export function collaborationRoutes({ current, dataDir, proxy, views }: KernelPa
   let changing = false
   let closed = false
   function local(ctx: CallContext) {
-    return !closed && keychain && !ctx.remote && (!ctx.principal || ctx.principal.kind === 'owner')
+    return !closed && keychain && !ctx.remote && (!ctx.principal || ctx.principal.kind === 'owner' || ctx.agent !== undefined)
   }
   function storage(ctx: CallContext) {
     if (!keychain || !local(ctx)) throw new KernelError('forbidden', '仅限本机所有者使用协作')

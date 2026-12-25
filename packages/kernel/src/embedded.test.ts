@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
 import { embeddedRecipe, recipeFromFields, textRecipe } from './embedded'
 import { createKernel, type Kernel } from './kernel'
+import { agent, modern } from './mcp/testing'
 import { sourceId } from './project'
 import type { Plugins } from './shared/api'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
@@ -311,6 +312,24 @@ describe('importing a picture ComfyUI made', () => {
   afterAll(async () => {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
+  })
+
+  it('read_app inspects a picture in the trash without restoring the file or registering its workflow', async () => {
+    const [prompt, workflow] = [ascii(await fixture('video_wan2_2_14B_i2v.api')), ascii(await fixture('video_wan2_2_14B_i2v'))]
+    const asset = await kernel.importImage(await pngWith({ prompt, workflow }))
+    const { batch } = await kernel.cleanUnused()
+    expect(batch).not.toBeNull()
+    const models = async () => (await kernel.session()).backend.models.map((model) => model.id).filter((id) => id.startsWith('workflow:'))
+    const before = await models()
+    const { body } = await modern({ fetch: kernel.mcp }, agent(['view', 'edit']), 'tools/call', {
+      name: 'read_app',
+      arguments: { reads: [{ id: 'pictureInfo', args: [asset], path: 'recipe.prompt' }] },
+    })
+    const text = (body.result?.['content'] as { text: string }[])[0]!.text
+    expect(JSON.parse(text).reads[0].value).toMatch(/^The white dragon warrior/)
+    expect(await kernel.unusedFiles()).toMatchObject({ count: 0 })
+    expect(await models()).toEqual(before)
+    await kernel.restoreUnused(batch!)
   })
 
   it('kept in 素材库 instead, it tells what it was made with, and no engine gets its workflow before it is on the canvas', async () => {

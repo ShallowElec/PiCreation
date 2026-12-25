@@ -16,7 +16,7 @@ import { modelTitle } from '../../labels'
 import { useStore, type Store } from '../../store'
 import { Chip, CountBadge, Status } from '../../ui/labels'
 import { Foot, Group, Row } from '../settings/primitives'
-import { onWorker } from './worker'
+import { onWorker, pointedRow } from './worker'
 
 const EVERY_MS = 5000
 
@@ -26,6 +26,7 @@ export function Queue({ store }: { store: Store }) {
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const me = useStore(store, (s) => s.principal.account)
+  const requested = useStore(store, (s) => s.place.row)
   const [list, setList] = useState<JobList | { failed: Worded } | null>(null)
   // The job whose cancelling is being asked about: someone else's, running, whose work so far is lost with it.
   const [asking, setAsking] = useState<string | null>(null)
@@ -71,7 +72,7 @@ export function Queue({ store }: { store: Store }) {
         {queue.length ? (
           <ul className="library">
             {queue.map((job) => (
-              <li key={job.id} className="library-item">
+              <li key={job.id} className="library-item" {...(job.id === requested && pointedRow)}>
                 <div className="library-text">
                   <span className="library-name">
                     {job.account.name}

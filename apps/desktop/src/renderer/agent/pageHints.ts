@@ -1,0 +1,69 @@
+/** A hint belongs to one tab. Follow is checked here, not against a report sent before the person moved the canvas. */
+import type { ViewCommand } from '@picreation/kernel/shared/view'
+import { useEffect } from 'react'
+import { opensExternally } from '../../shared/external'
+import { failed } from '../actions'
+import { ACTION_MS } from '../actions/projects'
+import { api, client } from '../bridge'
+import { openShares } from '../chrome/ExportCard'
+import { sectionsOf } from '../chrome/settings/sections'
+import { stayed } from '../modal'
+import { goTo } from '../pages'
+import { CANVAS, jump } from '../places/places'
+import { shell } from '../shell'
+import { drafterOf, holds, type Store } from '../store'
+import { keep, toast } from '../toast'
+
+function offer(store: Store, command: ViewCommand, importRecipes: () => void): void {
+  const { account, agent, name = 'Agent', target, manual } = command
+  if (command.client !== client || account !== drafterOf(store.state) || !holds(store.state, 'edit')) return
+  const { documentId } = store.state
+  const title = target.kind === 'agent' ? '查看给 Agent 的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
+  const form = target.kind === 'place' && target.form
+  const pending = !form ? '' : form.kind === 'token' ? '（尚未创建）' : '（尚未生成邀请）'
+  const suggest = () => toast(`${name} 建议：${title}${pending}`, ACTION_MS, { label: '去看看', run: show })
+  const show = () => {
+    const state = store.state
+    if (state.documentId !== documentId || account !== drafterOf(state) || state.closed || state.signedOut) return
+    if (!state.online) return void toast('连接已断开，请重新连接后再试')
+    // A token shown only once must survive even automatic navigation while following.
+    if (stayed()) return keep(suggest())
+    if (target.kind === 'place') {
+      const { kind: _, ...where } = target
+      const sections = sectionsOf(state.contributions.entries, state.principal.scopes, {
+        server: state.server !== undefined,
+        worker: state.serverState !== undefined,
+      })
+      if (where.section && !sections.some((s) => s.id === where.section)) return void toast('当前账号或设备无法打开此页面')
+      jump(store, where)
+      return
+    }
+    if (target.kind === 'external') {
+      if (!opensExternally(target.url, false)) return void toast('只能打开 HTTPS 网页')
+      // Show the full address first: 去看看 must not send anything outside the app.
+      const open = () => window.open(target.url, '_blank', 'noopener,noreferrer')
+      keep(toast(`${name} 建议打开 ${new URL(target.url).host}`, ACTION_MS, { label: '打开网页', run: open }, target.url))
+      return
+    }
+    if (target.kind === 'reveal') {
+      if (!shell || !state.project.dir) return void toast('请在本机桌面应用中打开此项目')
+      void shell.reveal(state.project.dir).catch(failed)
+      return
+    }
+    if (state.home || state.workspace !== 'canvas') goTo(store, {})
+    store.set({ place: CANVAS })
+    if (target.kind === 'agent') return store.set({ openAgent: true, agentDrafts: [...state.agentDrafts, { name, text: target.draft }] })
+    if (target.kind === 'shares') return openShares(store)
+    if (target.kind === 'importRecipes') return importRecipes()
+    // The canvas may only mount after this click, e.g. when the script was open.
+    store.set({ canvasHint: { ...target, client } })
+  }
+  if (!manual && store.state.following === agent && store.state.agents.some((a) => a.id === agent && !a.stopped)) return show()
+  const hint = suggest()
+  if (manual || document.visibilityState === 'hidden') keep(hint)
+}
+
+/** The corner stays mounted over every workspace, the project list and settings. */
+export function usePageHints(store: Store, importRecipes: () => void): void {
+  useEffect(() => api.on('view', (command) => offer(store, command, importRecipes)), [store, importRecipes])
+}

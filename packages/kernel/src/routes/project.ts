@@ -1,11 +1,13 @@
 import { basename, resolve } from 'node:path'
 import { equal } from '@picreation/core'
-import { accountOf, OWNER, refusal } from '../auth'
+import type { AgentService } from '../agentService'
+import { accountOf, OWNER, refusal, requireScope } from '../auth'
 import { jailed, ownersOnly } from '../jail'
 import type { SetMode } from '../modeSetter'
 import type { KernelParts } from '../parts'
 import { BUILTIN } from '../shared/agentMode'
 import type { projectCalls } from '../shared/calls/project'
+import { withPreferences } from '../shared/prefs'
 import { KernelError, type Handlers } from '../shared/rpc'
 
 export function projectRoutes(
@@ -26,6 +28,7 @@ export function projectRoutes(
     ownActivity,
   }: KernelParts,
   setAgentMode: SetMode,
+  agent: Pick<AgentService, 'state'>,
 ): Handlers<typeof projectCalls> {
   return {
     async newProject(ctx) {
@@ -106,6 +109,8 @@ export function projectRoutes(
     async savePreferences(patch, ctx) {
       // Some are the machine's and change it for everyone, so only a principal who may change the machine changes them;
       // from anyone else they are left out rather than refuse the person's own.
+      if (ctx.principal?.kind === 'agent' && (patch.remoteMachines !== undefined || patch.pluginsNoticed !== undefined))
+        requireScope(ctx.principal, 'admin')
       const now = machinePreferences()
       const { remoteMachines = now.remoteMachines, pluginsNoticed = now.pluginsNoticed, agentMode, ...own } = patch
       const machine = { remoteMachines, pluginsNoticed }
@@ -113,14 +118,36 @@ export function projectRoutes(
         refusal(ctx.principal, 'admin') === null && !(remoteMachines === now.remoteMachines && pluginsNoticed === now.pluginsNoticed)
       const account = accountOf(ctx.principal)
       const before = preferences(account)
-      if (agentMode && !equal(agentMode, before.agentMode)) {
-        const { is, until } = agentMode
-        await setAgentMode(ctx.principal, { agent: BUILTIN, mode: is, here: false, ...(until === undefined ? {} : { until }) })
+      // The model picker pins the provider it is showing: with an automatic provider a turn ignores a named model.
+      if (own.agent?.model && !own.agent.provider) {
+        let provider = own.agent.provider === null ? null : before.agent.provider
+        if (provider === null) {
+          const shown = (await agent.state(account)).providers.find((p) => p.loggedIn !== null)
+          if (!shown?.models.includes(own.agent.model))
+            throw new KernelError(
+              'refused',
+              'Choose a model from the current provider or give agent.provider with agent.model. See agentState in read_app.',
+            )
+          provider = shown.id
+        }
+        own.agent = { ...own.agent, provider }
       }
-      // Before the person's own, which has their pages told of both.
-      if (changes) await prefs.update({ machine })
-      await persons.patch(account, { preferences: own })
-      await ownActivity.record(ctx.principal, ownActivity.changes({ ...before }, { ...own, ...(changes ? machine : {}) }))
+      const save = async () => {
+        if (agentMode && !equal(agentMode, before.agentMode)) {
+          const { is, until } = agentMode
+          await setAgentMode(ctx.principal, { agent: BUILTIN, mode: is, here: false, ...(until === undefined ? {} : { until }) })
+        }
+        // Before the person's own, which has their pages told of both.
+        if (changes) await prefs.update({ machine })
+        await persons.patch(account, { preferences: own })
+        // Activity compares the whole agent group and stores the list of disabled animations for undo.
+        const recorded = { ...own, ...(changes ? machine : {}) }
+        if (own.agent) recorded.agent = withPreferences(before, { agent: own.agent }).agent
+        if (own.still && !Array.isArray(own.still)) recorded.still = withPreferences(before, { still: own.still }).still
+        await ownActivity.record(ctx.principal, ownActivity.changes({ ...before }, recorded))
+      }
+      if (ctx.agent && changes && remoteMachines && !now.remoteMachines) return machines.enable(ctx.agent, save)
+      await save()
       if (changes) await machines.sync()
     },
   }

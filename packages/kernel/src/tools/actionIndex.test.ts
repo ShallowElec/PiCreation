@@ -1,0 +1,198 @@
+import { builtinCommands, equal } from '@picreation/core'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import type { z } from 'zod'
+import { appCommands } from '../commands'
+import { dispatching } from '../fixtures/dispatching'
+import { ADMIN_CALLS } from '../shared/admin'
+import { CALLS } from '../shared/api'
+import { workerCalls } from '../shared/calls/worker'
+import { PLACES, risksOf, type CatalogueEntry } from '../shared/catalogue'
+import { GATEWAY_CALLS } from '../shared/gateway'
+import type { CallTable } from '../shared/rpc'
+import { actions, personOnly, registerFindAction, settingCall } from './actionIndex'
+import { importArgs } from './actionImports'
+import { MAX_TEXT } from './dispatcher'
+import { pageInputs } from './pageActions'
+import { batchRead, readPlumbing, storedRead } from './readPlumbing'
+
+let dir: string
+let fixture: Awaited<ReturnType<typeof dispatching>>
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-find-'))
+  fixture = await dispatching(dir)
+  registerFindAction(fixture.registry)
+})
+afterAll(async () => {
+  await fixture.session.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+interface Page {
+  hits: (Pick<CatalogueEntry, 'id' | 'title' | 'args' | 'risks' | 'undo' | 'shows'> & {
+    example?: unknown
+    returns?: string
+    schemaPart?: string
+    tool?: string
+  })[]
+  total: number
+  places?: { at: string; title: string; count: number }[]
+  next?: { offset: number; schemaOffset?: number }
+}
+
+async function find(args: object): Promise<Page> {
+  const result = await fixture.call('find_action', args, { tier: 'read', audience: 'mcp', mode: 'review' })
+  expect(result.isError, result.text.slice(0, 250)).toBeUndefined()
+  expect(result.text.length).toBeLessThanOrEqual(MAX_TEXT)
+  return JSON.parse(result.text) as Page
+}
+
+it('finds every action by the exact title a person sees, even when many other titles contain it', async () => {
+  for (const { title, id } of actions().values()) {
+    const { hits } = await find({ words: title })
+    expect(
+      hits.map((hit) => hit.id),
+      title,
+    ).toContain(id)
+  }
+  expect(fixture.waited).toEqual([])
+})
+
+it.each([
+  ['鼠标', '设置', 'setting.wheel'],
+  ['mouse WHEEL', 'settings', 'setting.wheel'],
+  ['默认模型', 'settings', 'setting.model'],
+  ['默认尺寸', '设置', 'setting.size'],
+  ['素材集', '素材库', 'saveCollection'],
+  ['model folder', '', 'setDownloadFolder'],
+  ['触控板始终', '', 'setting.wheel'],
+  ['rename project', 'projects', 'renameProject'],
+  ['search materials', 'materials', 'queryMaterials'],
+  ['node.setParams', '画布', 'node.setParams'],
+])('finds %s in %s', async (words, at, expected) => {
+  const { hits } = await find({ words, at })
+  expect(hits.map(({ id }) => id)).toContain(expected)
+})
+
+it('offers places and counts after a miss, and pages summaries without repeating an action', async () => {
+  const { hits, places } = await find({ words: 'zzz-not-an-action' })
+  expect(hits).toEqual([])
+  expect(places?.map((place) => place.at)).toEqual(Object.keys(PLACES))
+  expect(places?.reduce((sum, place) => sum + place.count, 0)).toBe(actions().size)
+  const first = await find({})
+  expect(first.hits.length).toBeGreaterThanOrEqual(10)
+  expect(first.hits.length).toBeLessThanOrEqual(20)
+  expect(first.hits[0]).not.toHaveProperty('args')
+  const second = await find(first.next!)
+  const ids = [...first.hits, ...second.hits].map((hit) => hit.id)
+  expect(new Set(ids).size).toBe(ids.length)
+})
+
+it('describes read-only plumbing by id but does not offer it as an action', async () => {
+  const { hits } = await find({ ids: ['session', 'document', 'settings', 'execute'] })
+  expect(hits.map(({ id, tool }) => [id, tool])).toEqual([
+    ['session', 'read_app'],
+    ['document', 'read_app'],
+    ['settings', 'read_app'],
+  ])
+  expect(hits.some(({ id }) => actions().has(id))).toBe(false)
+  expect((await find({ words: 'session' })).hits.map((hit) => hit.id)).not.toContain('session')
+})
+
+it('returns schemas even for a short search, and names the action that undoes the change', async () => {
+  const { hits } = await find({ words: 'trashProject' })
+  expect(hits[0]).toMatchObject({
+    id: 'trashProject',
+    args: { type: 'array' },
+    undo: { by: 'restoreProject' },
+    returns: expect.stringContaining('batch'),
+  })
+})
+
+it('does not offer page-only plans or spend grants as run arguments', async () => {
+  const { hits } = await find({ ids: ['run'] })
+  const options = hits[0]!.args?.prefixItems?.[1] as z.core.JSONSchema.BaseSchema
+  expect(Object.keys(options.properties ?? {})).toEqual(expect.arrayContaining(['prices', 'shown']))
+  expect(options.properties).not.toHaveProperty('planned')
+  expect(options.properties).not.toHaveProperty('grant')
+  expect(hits[0]!.example).toEqual([['p1']])
+})
+
+const tables: Partial<Record<CatalogueEntry['source'], CallTable>> = {
+  call: CALLS,
+  admin: ADMIN_CALLS,
+  gateway: GATEWAY_CALLS,
+  worker: workerCalls,
+}
+const commands = new Map([...builtinCommands, ...appCommands(() => null)].map(({ id, args }) => [id, args]))
+
+function validator({ source, id }: CatalogueEntry): z.ZodType | undefined {
+  if (id === 'document' || id === 'settings') return storedRead
+  if (id === 'batch') return batchRead
+  if (source === 'command') return commands.get(id)
+  if (source === 'upload') return importArgs
+  if (source === 'page' || source === 'shell') return pageInputs[id]
+  return tables[source]?.[id]?.args
+}
+
+it('round-trips every advertised schema through the text limit, with examples accepted by the real handlers', async () => {
+  const all = new Map([...actions(), ...readPlumbing()])
+  const ids = [...all.keys()]
+  const received: string[] = []
+  const errors: string[] = []
+  let fragments = ''
+  let next: Page['next'] = { offset: 0 }
+  while (next) {
+    const page = await find({ ids, ...next })
+    for (const hit of page.hits) {
+      const entry = all.get(hit.id)!
+      if (hit.schemaPart !== undefined) {
+        fragments += hit.schemaPart
+        if (page.next?.schemaOffset) continue
+      }
+      const schema = fragments ? (JSON.parse(fragments) as unknown) : hit.args
+      fragments = ''
+      expect(schema, hit.id).toEqual(entry.args)
+      expect(schema, hit.id).toBeDefined()
+      expect(hit.returns, hit.id).toBeTruthy()
+      expect(hit.shows).toBe(entry.shows)
+      received.push(hit.id)
+      expect(hit.tool === 'person', hit.id).toBe(Object.hasOwn(personOnly, hit.id))
+      if (hit.tool === 'person') continue
+      const call = entry.through ? settingCall(entry, hit.example) : { id: hit.id, args: hit.example }
+      const target = all.get(call.id)!
+      const parsed = validator(target)?.safeParse(call.args)
+      if (!parsed?.success) errors.push(`${hit.id}: ${JSON.stringify(parsed?.error.issues[0])}`)
+      if (entry.through && !equal(risksOf(entry, hit.example), risksOf(target, call.args)))
+        errors.push(`${hit.id}: risks differ from ${call.id}`)
+    }
+    next = page.next
+  }
+  expect(received).toEqual(ids)
+  expect(errors).toEqual([])
+})
+
+it.each([
+  ['wheel', { wheel: 'pan' }, 'savePreferences'],
+  ['effort', { agent: { effort: 'high' } }, 'savePreferences'],
+  ['still.glide', { still: { glide: true } }, 'savePreferences'],
+  ['size', { width: 512 }, 'saveSettings'],
+  ['mirrors', { picks: { hub: 'near' } }, 'saveNetSettings'],
+])('maps %s to the original call without inventing other fields', (row, patch, action) => {
+  const call = settingCall(actions().get(`setting.${row}`)!, patch)
+  expect(call).toEqual({ id: action, args: [patch] })
+  expect(validator(actions().get(call.id)!)!.parse(call.args)).toEqual([patch])
+})
+
+it.each([
+  ['wheel', { wheel: 'pan', budget: null }],
+  ['effort', { agent: { effort: 'high', model: 'other' } }],
+  ['effort', { 'agent.effort': 'high' }],
+  ['size', {}],
+  ['still.glide', { still: ['coast'] }],
+  ['parallel', { parallel: 1, proxy: 'https://example.org/' }],
+])('does not change fields outside the selected %s row', (row, patch) => {
+  expect(() => settingCall(actions().get(`setting.${row}`)!, patch)).toThrow(/find_action/)
+})

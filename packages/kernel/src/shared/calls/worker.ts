@@ -195,6 +195,14 @@ export const rateSchema = z.strictObject({ amount: z.number().positive().finite(
 
 const accountSchema = z.strictObject({ id: z.string().min(1).max(100), name: z.string().min(1).max(200) })
 
+/** A project kernel's reference, not an id on a page or a credential. A worker also checks client and account. */
+const downloadRef = z.strictObject({ key: z.uuid(), agent: z.uuid() })
+export type DownloadRef = z.infer<typeof downloadRef>
+export interface DownloadTask {
+  state: DownloadStage | 'waiting' | 'declined' | 'shared'
+  bytes?: number
+}
+
 /**
  * A file of the worker's store, `store:<sha256>`, with the extension of the file the client sent when it had one: how
  * a job names its inputs. The extension is what the worker names its copy for the backend by, as a backend may tell a
@@ -593,7 +601,7 @@ export const workerCalls = {
    * its own mirror rules and network apply. A kernel client's only asks for it (`downloadsRequested`) unless the admin
    * lets anyone download (`downloadsAnyone`), and is refused while the worker's disk is below its floor.
    */
-  downloadsStart: call('run', json, accountSchema.optional()).returns<string | null>({
+  downloadsStart: call('run', json, accountSchema.optional(), downloadRef.optional()).returns<string | null>({
     plumbing: 'A kernel asks the worker for a model',
     of: 'machineDownload',
   }),
@@ -603,9 +611,19 @@ export const workerCalls = {
    * or null once the backend's plugin was told to download it. A kernel client's may not name an engine build or a node
    * pack, which are code the admin installs, and is refused while the worker's disk is below its floor.
    */
-  libraryRequest: call('run', z.string().min(1), z.string().min(1), accountSchema.optional()).returns<string | null>({
+  libraryRequest: call('run', z.string().min(1), z.string().min(1), accountSchema.optional(), downloadRef.optional()).returns<
+    string | null
+  >({
     plumbing: 'A kernel asks the worker for a model',
     of: 'libraryCall',
+  }),
+  downloadsResume: call('admin', z.string(), downloadRef).returns({
+    plumbing: 'A kernel follows the files it resumes on a remote machine',
+    of: 'resumeDownload',
+  }),
+  downloadTask: call('run', z.uuid(), z.boolean().optional()).returns<DownloadTask>({
+    plumbing: 'A kernel follows or stops an agent download on the worker',
+    of: 'machineDownload',
   }),
   /** The downloads asked for and waiting for the admin: the caller's accounts', or for the admin every one's. */
   downloadsRequested: call('view').returns<RequestedDownload[]>({ title: '等待批准的请求', at: 'members', risks: [], undo: 'look' }),

@@ -9,6 +9,15 @@ import { api } from '../../bridge'
 
 type Call = (typeof SERVER_WORKER_CALLS)[number]
 
+/** The requested row can arrive after the page, when the worker answers. Never press a control in it. */
+export const pointedRow = {
+  'data-found': true,
+  'aria-current': true,
+  ref: (row: HTMLLIElement | null) => {
+    row?.scrollIntoView({ block: 'nearest' })
+  },
+} as const
+
 /**
  * Makes the worker's call `name` with `args`, typed as the worker declares it. Its arguments are JSON, as they go on
  * to the worker as they came, which checks them.

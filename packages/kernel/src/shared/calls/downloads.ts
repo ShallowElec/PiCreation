@@ -3,6 +3,9 @@ import { z } from 'zod'
 import { netSchema } from '../prefs'
 import { call, type CallTable } from '../rpc'
 
+// Defaults fill old files on load, not missing fields in a patch.
+const patch = netSchema.extend({ mirrors: netSchema.shape.mirrors.unwrap(), picks: netSchema.shape.picks.unwrap() }).partial()
+
 /** Those that take a download's id (`DownloadGroup.id`) act on all its files. */
 export const downloadsCalls = {
   pauseDownload: call('admin', z.string()).returns({
@@ -54,7 +57,7 @@ export const downloadsCalls = {
     undo: 'none',
     note: '只清除列表里的记录，不删除文件',
   }),
-  saveNetSettings: call('admin', netSchema).returns({ title: '更改网络设置', at: 'settings', risks: 'fields', undo: 'again' }),
+  saveNetSettings: call('admin', patch).returns({ title: '更改网络设置', at: 'settings', risks: 'fields', undo: 'again' }),
   /** Measures every upstream's sources again; the new speeds come on the `downloads` channel. */
   probeMirrors: call('admin').returns({ title: '重新测速', at: 'settings', risks: [], undo: 'look' }),
 } satisfies CallTable

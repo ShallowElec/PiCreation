@@ -157,6 +157,10 @@ import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
 import { Dispatcher, finishTask, startTask } from './tools/dispatcher'
+import { checkReach, registerGeneral, type Invoke } from './tools/general'
+import { actionRoutes } from './tools/actionRoutes'
+import { importAction } from './tools/actionImports'
+import { pageAction } from './tools/pageActions'
 import { checkQuestion } from './tools/questions'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
@@ -1199,7 +1203,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     accountNeeded: options.principalHeader ?? false,
   })
   const views = new Views({
-    present: (client, account) => clients.present(client, undefined, account),
+    present: (client, account, scope) => clients.present(client, scope, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -1267,8 +1271,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         void queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'warn', `could not cancel a download: ${messageOf(error)}`)),
     },
   })
+  const billed = (backend: string) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name
   const dispatcher = new Dispatcher({
     registry: tools,
+    desktop: options.desktopApp ?? false,
+    owner: () => principals.owner,
+    keptSource,
+    pluginEffect: (id) => plugins.command(id).data.effect,
+    billed,
     live,
     session: current,
     grants,
@@ -1311,7 +1321,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     runOn: (model, backend, account) => backends.runOn(model, backend, account),
     pluginOf: (backend) => backends.pluginOf(backend),
     keptSource,
-    billed: (backend) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name,
+    billed,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
   }))
@@ -1656,13 +1666,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const siteHandlers = sitesRoutes(parts)
   // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
   for (const tool of siteTools({
-    offerAt: async (url) => siteHandlers.siteOffer(url, {}),
+    offerAt: async (url, ctx) => siteHandlers.siteOffer(url, { ...(ctx.principal && { principal: ctx.principal }) }),
     pageOf: (sha256) => updates.lookup({ sha256 }),
     offer: (id) => sites.offer(id),
     has: (sha256) => library.list().some((m) => m.sha256 === sha256),
-    // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
-    // goes as the kernel's own, as the dispatcher lets only a caller that holds `admin` reach an `admin` tool.
-    download: async (request) => siteHandlers.downloadModel(request, {}),
+    download: async (request, ctx) => siteHandlers.downloadModel(request, { ...(ctx.principal && { principal: ctx.principal }) }),
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
@@ -1682,7 +1690,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...agentRoutes(agent, parts, setAgentMode, (principal, agents) => modesHere(session?.modes, principal, agents)),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
-    ...projectRoutes(parts, setAgentMode),
+    ...projectRoutes(parts, setAgentMode, agent),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
     ...colab.handlers,
@@ -1842,6 +1850,34 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ),
   )
 
+  const hint: Invoke = (entry, args, ctx) => pageAction(entry, args, ctx, views)
+  const routes = actionRoutes({ answerPage, admin: admin.dispatch, gateway, serverAdmin, machines, hint })
+  const uploads = { image: importImage(parts), media: importMedia(parts) }
+  registerGeneral(tools, (entry, args, ctx) => {
+    ctx.signal.throwIfAborted()
+    if (ctx.session !== current()) throw new KernelError('conflict', '项目已切换')
+    checkReach(entry, ctx)
+    if (entry.source === 'page' || entry.source === 'shell') return hint(entry, args, ctx)
+    if (entry.source === 'upload') {
+      // A path can take time to read. Never deliver it to the project opened in the meantime.
+      const same = () => {
+        ctx.signal.throwIfAborted()
+        if (ctx.session !== current()) throw new KernelError('conflict', '项目已切换')
+      }
+      return importAction(entry, args, ctx, {
+        image: (bytes) => {
+          same()
+          return uploads.image(bytes)
+        },
+        media: (stream) => {
+          same()
+          return uploads.media(stream)
+        },
+      })
+    }
+    return routes(entry, args, ctx)
+  })
+
   const kernel: Kernel = {
     version,
     base,
@@ -1858,8 +1894,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     jobs,
     workerClients,
     dispatch: answerPage,
-    importImage: importImage(parts),
-    importMedia: importMedia(parts),
+    importImage: uploads.image,
+    importMedia: uploads.media,
     uploadProject: uploadProject(parts),
     uploadPluginArchive: (body, ctx) => {
       if (!serverAdmin) return Promise.reject(new KernelError('not-found', '不在服务器上：从本机文件安装插件包'))

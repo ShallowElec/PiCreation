@@ -8,11 +8,26 @@ import { CALLS } from './api'
 import { workerCalls } from './calls/worker'
 import type { AgentMode } from './agentMode'
 import { catalogue, gate, risksOf } from './catalogue'
+import { SETTING_ROWS } from './settingsIndex'
 
 const actions = catalogue({})
 const action = (id: string) => actions.find((a) => a.id === id)!
 
 const NONE: Risk[] = []
+
+it('describes only the selected fields and judges their values just as the underlying call does', () => {
+  const settings = catalogue({ settings: SETTING_ROWS })
+  const entry = (id: string) => settings.find((action) => action.id === `setting.${id}`)!
+  expect(entry('size').args).toMatchObject({
+    type: 'object',
+    properties: { width: { minimum: 64, maximum: 4096 }, height: { minimum: 64, maximum: 4096 } },
+    additionalProperties: false,
+  })
+  expect(entry('effort').args?.properties?.agent).toMatchObject({ required: ['effort'], additionalProperties: false })
+  expect(risksOf(entry('remoteMachines'), { remoteMachines: false })).toEqual(['interrupt'])
+  expect(risksOf(entry('autoUpdate'), { autoUpdate: false })).toEqual(['rights'])
+  expect(risksOf(entry('turnCap'), { agent: { turnCap: { amount: 1, currency: 'USD' } } })).toEqual(['rights'])
+})
 
 // For each mode, in turn: 全部审核, 自动, 全部放行.
 it.each([

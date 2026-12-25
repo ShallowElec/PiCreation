@@ -22,6 +22,10 @@ export interface LedgerEntry {
   actor: Actor
   /** The agent turn or task the action was part of. */
   turn?: string
+  /** How an external agent used the turn. The task's title and the agent's words belong in activity alone. */
+  task?: 'start' | 'finish' | 'loose'
+  /** The number of the task handle given at its start: concurrent starts may be recorded in another order. */
+  taskSlot?: number
   /** The person whose spend it is (`RunOrigin.account`); a server's ledger names one on every entry. */
   account?: string
   /**
@@ -51,6 +55,8 @@ export interface LedgerEntry {
 export const ledgerEntrySchema = originSchema.extend({
   at: z.number(),
   kind: z.enum(['llm', 'tool', 'run']),
+  task: z.enum(['start', 'finish', 'loose']).optional(),
+  taskSlot: z.int().positive().optional(),
   title: z.string(),
   targets: z.array(z.string()).optional(),
   cost: z.array(costSchema),
@@ -58,6 +64,15 @@ export const ledgerEntrySchema = originSchema.extend({
   billing: z.enum(['metered', 'plan']).optional(),
   request: z.string().optional(),
 }) satisfies z.ZodType<LedgerEntry>
+
+/** A spend reservation, not an action or a charge. A null digest releases one that never started. */
+const reservation = z.object({
+  kind: z.literal('once'),
+  key: z.string().length(64),
+  digest: z.string().length(64).nullable(),
+  loose: z.object({ actor: originSchema.shape.actor, turn: z.string(), last: z.number() }).optional(),
+})
+const lineSchema = z.discriminatedUnion('kind', [ledgerEntrySchema, reservation])
 
 /** The JSON in `line`; undefined for none, which the caller reports as a damaged line. */
 function json(line: string): unknown {
@@ -68,14 +83,20 @@ function json(line: string): unknown {
   }
 }
 
+interface Task {
+  slot: number
+  finished: boolean
+}
+
 export class Ledger {
   readonly #lines: Lines
-  readonly #entries: LedgerEntry[]
+  readonly #entries: LedgerEntry[] = []
+  readonly #reserved = new Map<string, string>()
+  readonly #loose = new Map<Actor, { turn: string; last: number }>()
   readonly #listeners: ((entry: LedgerEntry) => void)[] = []
 
-  private constructor(file: string, entries: LedgerEntry[]) {
+  private constructor(file: string) {
     this.#lines = new Lines(file)
-    this.#entries = entries
   }
 
   /**
@@ -90,14 +111,75 @@ export class Ledger {
     })
     const whole = text.slice(0, text.lastIndexOf('\n') + 1)
     if (whole !== text) await truncate(file, Buffer.byteLength(whole))
-    const entries: LedgerEntry[] = []
+    const ledger = new Ledger(file)
     for (const [index, line] of whole.split('\n').entries()) {
       if (!line) continue
-      const entry = ledgerEntrySchema.safeParse(json(line))
-      if (entry.success) entries.push(entry.data)
+      const entry = lineSchema.safeParse(json(line))
+      if (entry.success) ledger.#remember(entry.data)
       else warn(`skipped line ${index + 1} of ${file}, which is not a ledger entry`)
     }
-    return new Ledger(file, entries)
+    return ledger
+  }
+
+  #remember(entry: LedgerEntry | z.infer<typeof reservation>): void {
+    if (entry.kind === 'once') {
+      const { key, digest, loose } = entry
+      if (digest === null) this.#reserved.delete(key)
+      else this.#reserved.set(key, digest)
+      if (loose) this.#loose.set(loose.actor, { turn: loose.turn, last: loose.last })
+      return
+    }
+    this.#entries.push(entry)
+    if (entry.task === 'loose' && entry.turn !== undefined) this.#loose.set(entry.actor, { turn: entry.turn, last: entry.at })
+  }
+
+  /** The spend already authorized to leave under this task key, including after a restart. */
+  reserved(key: string): string | undefined {
+    return this.#reserved.get(key)
+  }
+
+  /** Only the single caller admitted by `once` writes this, after approval. Release only if the final checks stop it. */
+  async reserve(key: string, digest: string, loose?: { actor: Actor; turn: string }): Promise<() => Promise<void>> {
+    // A crash can precede even the very first tool entry of an implicit task.
+    const entry = {
+      kind: 'once' as const,
+      key,
+      digest,
+      ...(loose ? { loose: { actor: loose.actor, turn: loose.turn, last: Date.now() } } : {}),
+    }
+    const release = () => {
+      this.#reserved.delete(key)
+      return this.#lines.add(JSON.stringify({ kind: 'once', key, digest: null }))
+    }
+    try {
+      await this.#lines.add(JSON.stringify(entry))
+    } catch (error) {
+      // Lines keeps failed appends for its next write. Cancel this one in that same queue.
+      await release()
+      throw error
+    }
+    this.#remember(entry)
+    return release
+  }
+
+  /** Restores just this agent's task handles, including the ones that may no longer be used for changes. */
+  tasks(actor: Actor): ReadonlyMap<string, Task> {
+    const tasks = new Map<string, Task>()
+    for (const entry of this.#entries) {
+      const { turn, task, taskSlot } = entry
+      if (entry.actor !== actor || turn === undefined) continue
+      if (task === 'start' && taskSlot !== undefined) tasks.set(turn, { slot: taskSlot, finished: false })
+      if (task === 'finish') {
+        const started = tasks.get(turn)
+        if (started) started.finished = true
+      }
+    }
+    return new Map([...tasks].sort(([, a], [, b]) => a.slot - b.slot))
+  }
+
+  /** The dispatcher applies the same idle timeout after a restart as between calls. */
+  loose(actor: Actor): { turn: string; last: number } | undefined {
+    return this.#loose.get(actor)
   }
 
   /**
@@ -107,7 +189,7 @@ export class Ledger {
    */
   add(entry: LedgerEntry): Promise<void> {
     if (entry.request !== undefined && this.#entries.some((e) => e.request === entry.request)) return Promise.resolve()
-    this.#entries.push(entry)
+    this.#remember(entry)
     for (const listener of this.#listeners) listener(entry)
     return this.#lines.add(JSON.stringify(entry))
   }

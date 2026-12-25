@@ -39,14 +39,19 @@ export const isPersonChannel = (channel: Channel): channel is PersonChannel => E
  * Whether a stream of `principal` hears `payload` on `channel` at all: a person's own news go to no one else, and a
  * project's share links, whose ids open them, to no one it is only shared with (`listShares`).
  */
-export const isFor = (channel: Channel, payload: unknown, principal: Principal | undefined): boolean =>
-  channel === 'person'
+export function isFor(channel: Channel, payload: unknown, principal: Principal | undefined, client?: string): boolean {
+  if (channel === 'view') {
+    const hint = payload as Events['view']
+    return hint.client === client && hint.account === accountOf(principal)
+  }
+  return channel === 'person'
     ? (payload as PersonNews).account === accountOf(principal)
     : channel === 'activity' && (payload as ActivityNews).own
       ? (payload as ActivityNews).own!.account === accountOf(principal) && refusal(principal, 'own') === null
       : channel === 'questionOver'
         ? (payload as QuestionOver).account === accountOf(principal) && (!(payload as QuestionOver).scope || runsMachine(principal))
         : channel !== 'shares' || principal?.projectOwner === undefined
+}
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {

@@ -70,6 +70,7 @@ import type { Views } from '../views'
 import { billing, takesFrom, type Act } from './acts'
 import { asked, type Words } from './asked'
 import { handle } from './handles'
+import { sendView } from './pageActions'
 import { JOINED, nodeHandle, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
@@ -1270,18 +1271,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'show',
     title: '展示',
     description:
-      'Glides the camera of the page you act for to the pictures, or with compare, opens them side by side (2–4 pictures). Changes nothing in the project.',
+      'Points the person to pictures, or with compare, to them side by side (2–4 pictures). Opens there only while they follow you; otherwise they get a hint.',
     effect: 'read',
     input: z.object({ items: pictures, compare: z.boolean().default(false) }),
     source: 'builtin',
     does: ['page.fitSelection', 'page.compare'],
     async run({ items, compare }, ctx) {
       if (compare && (items.length < 2 || items.length > 4)) throw new KernelError('invalid', 'compare takes 2 to 4 pictures.')
-      const client = ctx.client ?? views.active(personOf(ctx))?.client
-      if (client === undefined) throw new KernelError('unavailable', 'No page is open to show them on.')
-      if (!views.command({ client, kind: compare ? 'compare' : 'focus', nodes: items }))
-        throw new KernelError('unavailable', 'The page is not open any more.')
-      return { text: compare ? `Comparing ${items.length} pictures on the page.` : `Showing ${items.length} pictures on the page.` }
+      sendView(ctx, views, compare ? '对比图片' : '展示图片', { kind: compare ? 'compare' : 'focus', nodes: items }, false)
+      return { text: `Sent ${items.length} pictures to the person's page. They open only if the person follows you or presses the hint.` }
     },
   }
 

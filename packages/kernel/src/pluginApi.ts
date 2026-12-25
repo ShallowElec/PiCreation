@@ -406,7 +406,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     /** Queues a download under the id given, unless the file is downloading already; answers the download's id. */
     'downloads.enqueue': {
       args: z.tuple([z.string().min(1), requestSchema]),
-      run: ({ id }, [download, { file, into, ...request }]) => {
+      run: ({ id, signal }, [download, { file, into, ...request }]) => {
+        signal?.throwIfAborted()
         const root = into === 'models' ? s.library.dir : join(s.dataDir, 'plugins', id)
         return s.queue.add(id, { ...request, file: within(root, file) }, download)
       },

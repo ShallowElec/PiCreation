@@ -6,7 +6,8 @@ import type { Handlers } from '../shared/rpc'
 /** The calls on 素材库, which its class answers; the paths in them are held to what the caller may read. */
 export function materialsRoutes({ materials }: KernelParts): Handlers<typeof materialsCalls> {
   return {
-    openMaterials: () => materials.refresh(),
+    // Refresh expires trashed files and starts indexing; an agent looking at the library reads its current state.
+    openMaterials: (ctx) => (ctx.agent ? materials.state() : materials.refresh()),
     queryMaterials: (query) => materials.search(query),
     materialLook: (upload) => materials.look(upload),
     readMaterials: (ids) => materials.details(ids),

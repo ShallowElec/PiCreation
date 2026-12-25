@@ -113,14 +113,24 @@ function Ended({
   const task = useMemo(() => tasksOf(read.entries ?? []).find(({ entries }) => entries.some((e) => e.id === id)), [read.entries, id])
   const isWhole = useWhole(read, task)
   const lines = useMemo(() => (task ? linesOf(task, read.project) : []), [task, read.project])
-  // Its agent may be done before the pictures it asked for: what came of it is known once they are.
+  // An agent can finish before the pictures or background jobs it started.
   const settled = !task || hasSettled(task.entries)
   const came = end.outcome === 'done' || end.outcome === 'unanswered'
   const failures = came && settled && task ? failuresOf(task, lines) : 0
-  const making = came && !settled ? lines.filter(({ run }) => run?.outcome === 'running').length : 0
+  const running = came && !settled ? lines.filter(({ run }) => run?.outcome === 'running') : []
+  const progress = running.some((line) => line.outside) ? '进行中' : '正在生成'
+  const waiting = came && settled ? lines.filter((line) => runWord(line) === '待你操作').length : 0
   const cancelled = came && settled ? lines.filter((line) => runWord(line) === '已取消').length : 0
-  const word = failures ? `失败 ${failures}` : making ? `正在生成 ${making}` : cancelled ? `已取消 ${cancelled}` : endWord(end)
-  const tone = failures ? 'danger' : making ? 'info' : cancelled ? 'neutral' : endTone(end)
+  const word = failures
+    ? `失败 ${failures}`
+    : running.length
+      ? `${progress} ${running.length}`
+      : waiting
+        ? `待你操作 ${waiting}`
+        : cancelled
+          ? `已取消 ${cancelled}`
+          : endWord(end)
+  const tone = failures ? 'danger' : running.length ? 'info' : waiting ? 'warn' : cancelled ? 'neutral' : endTone(end)
   useEffect(() => setResult(store, id, { word, tone }), [store, id, word, tone])
 
   const ready = !offered && !!task && isWhole && settled

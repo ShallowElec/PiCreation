@@ -94,6 +94,7 @@ interface Work {
   before: number
   task?: string
   calls: Map<string, { record: CallRecord; title: string; at?: Place }>
+  jobs: Map<string, { call: string; step: AgentStep }>
   step?: AgentStep
   /** The tasks its agent began and has not said are done. */
   tasks: Set<string>
@@ -167,6 +168,20 @@ export interface LiveDownloads {
   /** The files that `cancel` calls off with it, itself among them, those done included. */
   filesOf(id: string): string[]
   cancel(id: string): void
+}
+
+/** The dispatcher can finish before a handler queues even its first file. Keep its owner until the job ends. */
+interface Background {
+  signal: AbortSignal
+  stopped(): void
+  end(): void
+}
+
+const startedBy = new WeakMap<CallRecord, (step: AgentStep) => Background>()
+
+export function background(step: AgentStep): Background | undefined {
+  const record = callUnderWay.getStore()
+  return record && startedBy.get(record)?.(step)
 }
 
 export class Live {
@@ -268,6 +283,23 @@ export class Live {
     if (record.task.task !== undefined) work.task = record.task.task
     const at = placeOf(does)
     work.calls.set(record.id, { record, title, ...(at === undefined ? {} : { at }) })
+    startedBy.set(record, (step) => {
+      work.jobs.set(step.id, { call: record.id, step })
+      return {
+        signal: work.halt.signal,
+        stopped: () => {
+          if (!work.stop) return
+          work.stop.downloads++
+          this.#tell()
+        },
+        end: () => {
+          work.jobs.delete(step.id)
+          work.last = Date.now()
+          if (work.stop) this.#callOff(work, work.stop)
+          this.#tell()
+        },
+      }
+    })
     record.tell = () => {
       this.#takeStep(work, record)
       this.#tell()
@@ -276,6 +308,7 @@ export class Live {
     return () => {
       this.#takeStep(work, record)
       work.calls.delete(record.id)
+      startedBy.delete(record)
       work.last = Date.now()
       if (work.step?.id === record.id) work.step.over = true
       // What the call still started while it was being stopped is called off too.
@@ -290,7 +323,10 @@ export class Live {
    */
   downloadAsked(id: string, queued: boolean): void {
     const call = callUnderWay.getStore()?.id
-    const work = call === undefined ? undefined : [...this.#works.values()].find(({ calls }) => calls.has(call))
+    const work =
+      call === undefined
+        ? undefined
+        : [...this.#works.values()].find(({ calls, jobs }) => calls.has(call) || [...jobs.values()].some((job) => job.call === call))
     for (const [agent, { files }] of this.#fetched) if (agent !== work?.id) files.delete(id)
     if (!work || !queued) return
     const fetched = this.#fetched.get(work.id) ?? { caller: work.caller, files: new Set() }
@@ -537,6 +573,7 @@ export class Live {
       tasks: new Set(),
       turns: new Set(),
       calls: new Map(),
+      jobs: new Map(),
       halt: new AbortController(),
       ...(stop ? { stop } : {}),
     }
@@ -608,7 +645,7 @@ export class Live {
   #downloadsOf = (work: Work): string[] => [...(this.#fetched.get(work.id)?.files ?? [])].filter((id) => this.#downloads.underWay(id))
 
   #isOver(work: Work, now: number): boolean {
-    if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
+    if (work.end || work.calls.size || work.jobs.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
     if (this.#asked(work) !== undefined) return false
     if (!isBuiltin(work.caller.actor)) return (!work.stop && !!work.done) || now - work.last >= OVER_MS
     return !work.stop || now - work.stop.at >= SILENT_MS
@@ -645,7 +682,8 @@ export class Live {
     // Those being made come first, so none is where the first only waits.
     const making = session.runs.states().some((r) => r.node === runs[0] && r.state === 'running')
     const downloads = this.#downloadsOf(work)
-    const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || work.end !== undefined
+    const job = work.jobs.values().next().value
+    const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || !!job || work.end !== undefined
     const builtin = isBuiltin(caller.actor)
     // With no call under way, what it does is what it had made.
     const made: AgentStep | undefined =
@@ -659,7 +697,9 @@ export class Live {
           }
         : !calls.size && downloads.length
           ? { id: 'downloads', title: '正在下载模型', at: 'models' }
-          : undefined
+          : !calls.size
+            ? job?.step
+            : undefined
     return {
       id,
       actor: caller.actor,

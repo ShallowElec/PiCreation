@@ -88,7 +88,7 @@ export class Lifecycle {
   }
 
   /** Answers what `project`'s kernel asks. */
-  async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk>): Promise<GatewayAnswer> {
+  async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk | { op: 'agentAction' }>): Promise<GatewayAnswer> {
     if (ask.op === 'renamed') {
       await this.#o.projects.rename(project, ask.name)
       return null

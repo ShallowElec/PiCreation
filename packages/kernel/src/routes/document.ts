@@ -6,9 +6,8 @@ import type { KernelParts } from '../parts'
 import { othersPictures } from '../othersPictures'
 import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
-import type { Principal } from '../shared/auth'
 import { because } from '../shared/reason'
-import { KernelError, type Handlers } from '../shared/rpc'
+import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { told } from '../told'
 import { undoAsking, undoTask, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -37,10 +36,11 @@ export function documentRoutes(
     accountNeeded,
   } = parts
   // The question goes to the person undoing, whose page it is: a server's kernel asks no one for no one in particular.
-  const undoing = (principal: Principal | undefined): UndoParts => ({
+  const undoing = ({ principal, agent }: CallContext): UndoParts => ({
     bus: () => current().bus,
     ask: (request) => asks.ask({ ...request, account: accountOf(principal) }),
     ...current().stepAccount(accountOf(principal)),
+    ...(agent && { grant: () => agent.grant('undo') }),
   })
   return {
     async session(ctx): Promise<Session> {
@@ -84,7 +84,7 @@ export function documentRoutes(
         questions: hears('questions') ? personal('questions', s.questions?.pending() ?? [], hearer) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? workspace.projectsOf(persons.get(account), root) : '' },
-        ...takeNotice(),
+        ...(ctx.agent ? {} : takeNotice()),
         principal: { id, name, kind, scopes, ...(own === undefined ? {} : { account: own }), ...(root === undefined ? {} : { root }) },
         ...(parts.serverName === undefined
           ? {}
@@ -144,14 +144,27 @@ export function documentRoutes(
       if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }
       return s.execute(sent, ctx.principal)
     },
-    undo: (baseRev, options, ctx) =>
-      undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
-    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),
-    undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
+    undo: (baseRev, options, ctx) => undoAsking(undoing(ctx), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
+    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal), ctx.agent?.grant('redo')),
+    undoTurn: (turn, ctx) => {
+      const { bus } = current()
+      if (ctx.principal?.projectOwner && bus.accountsOf(bus.stepsOf(turn)).some((account) => account !== accountOf(ctx.principal)))
+        throw new KernelError('forbidden', '只能撤销自己和自己的 Agent 做的修改')
+      return undoAsking(undoing(ctx), actorOf(ctx.principal), ctx.client, turn)
+    },
     // As for 停止: on a server a person takes back what their own agents did, and the project's owner what anyone's did.
     undoTask: (what, ctx) => {
-      const theirs = current().stepAccount(accountOf(ctx.principal))
-      return undoTask(current(), { actor: actorOf(ctx.principal), ...theirs, only: ctx.principal?.projectOwner !== undefined }, what)
+      const { account, grant } = undoing(ctx)
+      return undoTask(
+        current(),
+        {
+          actor: actorOf(ctx.principal),
+          ...(account === undefined ? {} : { account }),
+          ...(grant && { grant }),
+          only: ctx.principal?.projectOwner !== undefined,
+        },
+        what,
+      )
     },
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person, who spends of their own budget.
@@ -192,9 +205,10 @@ export function documentRoutes(
       current().selectObject(
         asset,
         points,
-        (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
+        ctx.agent?.spend ?? ((s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client })),
         namedAccount(ctx.principal),
         place,
+        originOf(ctx.principal),
       ),
     depthMap: (asset, ctx) => current().depthMap(asset, namedAccount(ctx.principal)),
   }

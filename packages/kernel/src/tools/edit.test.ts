@@ -785,17 +785,18 @@ describe('edit tools', () => {
     expect(pictureIds()).toHaveLength(1)
   })
 
-  it.each<[string, Partial<CallerContext>, boolean, ViewCommand['kind'], string]>([
+  it.each<[string, Partial<CallerContext>, boolean, 'focus' | 'compare', string]>([
     ['the page the agent acts for', {}, false, 'focus', 'tab'],
     ['the page used last, for a caller of no page', { client: undefined }, false, 'focus', 'other'],
     ['a comparison on the page', {}, true, 'compare', 'tab'],
-  ])('shows pictures on %s', async (_, caller, compare, kind, client) => {
+  ])('offers pictures on %s without claiming the person is following', async (_, caller, compare, kind, client) => {
     const { call, views, shown } = await setup()
     views.report('tab', { ...view(0, 0), focused: false })
     views.report('other', view(0, 0))
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
-    await call('show', { items: ['p1', 'p2'], compare }, caller)
-    expect(shown).toEqual([{ client, kind, nodes: pictureIds() }])
+    const result = await call('show', { items: ['p1', 'p2'], compare }, caller)
+    expect(result.text).toContain('follow')
+    expect(shown).toMatchObject([{ client, account: 'owner', agent: 'turn1', manual: false, target: { kind, nodes: pictureIds() } }])
   })
 
   it.each<[string, string, unknown, string, string[]]>([
