@@ -448,14 +448,14 @@ export class Live {
    * `work` is over. Has 活动 say so of each task whose agent never said it was done, as one that left or was stopped:
    * what it came to is then shown as of any other. One that only looked at things has nothing to show.
    */
-  #leave({ id, caller, session, turns, done, stop, last }: Work): void {
+  #leave({ id, caller, session, turns, stop, last }: Work): void {
     this.#works.delete(id)
-    if (isBuiltin(caller.actor) || done) return
+    if (isBuiltin(caller.actor)) return
     const entries = turns.size ? (session.activity?.newest(Infinity) ?? []) : []
     for (const turn of turns) {
       const its = entries.filter((e) => e.turn === turn && e.actor === caller.actor)
-      // The newest come first, so nothing it did is older than its end once that was said.
-      const did = its.find((e) => e.kind === 'end' || e.kind === 'run' || (e.kind === 'tool' && e.effect !== 'read'))
+      // The newest come first, so nothing it did is older than its end once that was said, but for runs that went on after.
+      const did = its.find((e) => e.kind === 'end' || (e.kind === 'tool' && e.effect !== 'read'))
       if (!did || did.kind === 'end') continue
       const { actor, name, account, task } = did
       session.activity?.add({

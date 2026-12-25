@@ -8,6 +8,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFile, truncate } from 'node:fs/promises'
 import { z } from 'zod'
+import { briefly } from './activityChanges'
 import { Lines } from './append'
 import { originSchema } from './runs'
 import type { AskAnswer } from './shared/ask'
@@ -19,7 +20,8 @@ export const ACTIVITY = 'agent/activity.jsonl'
 
 /** How large a file grows before its oldest entries are cut down, then left out. */
 const ACTIVITY_LIMIT = 5 * 1024 * 1024
-/** How much of the limit the entries kept whole take once it was reached, and all that are kept. */
+/** How much of the limit the entries with their long texts take once it was reached, those with any details, and all that are kept. */
+const LONG_TEXTS = 0.25
 const WHOLE = 0.5
 const KEPT = 0.7
 /** How long further changes of an entry are gathered, as while a person types or drags. */
@@ -116,18 +118,18 @@ function entriesOf(text: string, settings: boolean, skipped: (line: number) => v
   return entries
 }
 
-/** `entries` made to fit: the newest whole, older ones `bare`, and the oldest left out. */
+/** `entries` made to fit: the newest whole, older ones with their texts cut short and then `bare`, and the oldest left out. */
 function shrunk(entries: ReadonlyMap<string, ActivityEntry>, limit: number): ActivityEntry[] {
   const kept: ActivityEntry[] = []
   let size = 0
   for (const entry of [...entries.values()].reverse()) {
     if (isUnmade(entry)) continue
-    const whole = Buffer.byteLength(JSON.stringify(entry)) + 1
-    const small = bare(entry)
-    const fits = size + whole <= limit * WHOLE
-    size += fits ? whole : Buffer.byteLength(JSON.stringify(small)) + 1
+    const sizeOf = (one: ActivityEntry) => Buffer.byteLength(JSON.stringify(one)) + 1
+    const [most, less] = [size <= limit * LONG_TEXTS ? entry : briefly(entry), bare(entry)]
+    const fit = size + sizeOf(most) <= limit * WHOLE ? most : less
+    size += sizeOf(fit)
     if (size > limit * KEPT) break
-    kept.push(fits ? entry : small)
+    kept.push(fit)
   }
   return kept.reverse()
 }

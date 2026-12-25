@@ -659,7 +659,7 @@ describe('Dispatcher', () => {
     const ends = () => session.activity!.list(20).entries.filter((e) => e.kind === 'end')
     /** What has it call a tool, in task `turn` or in none, and what lets time go by. */
     async function outside() {
-      const { dispatcher, live, a } = await setup()
+      const { dispatcher, live, registry, a } = await setup()
       const call = (name: string, args: unknown = {}, turn?: string) =>
         dispatcher.call(name, args, { ...codex, ...(turn === undefined ? {} : { turn }) }, { audience: 'mcp', tier: 'run' })
       await call('look')
@@ -668,7 +668,7 @@ describe('Dispatcher', () => {
         vi.setSystemTime(Date.now() + ms)
         live.list()
       }
-      return { a, live, call, wait }
+      return { a, live, registry, call, wait }
     }
     afterEach(() => void vi.useRealTimers())
 
@@ -696,6 +696,41 @@ describe('Dispatcher', () => {
       wait(1)
       wait(OVER_MS)
       expect(ends()).toEqual([expect.objectContaining({ ...how, name: 'Codex', turn: 'task', at: there })])
+    })
+
+    it('has a pause begin where its last call ended, however long that took', async () => {
+      const { registry, call, wait } = await outside()
+      const input = z.object({})
+      registry.register({
+        name: 'wait',
+        title: '等待',
+        description: 'Waits.',
+        effect: 'read',
+        input,
+        source: 'builtin',
+        does: [],
+        async run() {
+          wait(OVER_MS + 1)
+          return { text: 'waited' }
+        },
+      })
+      await call('wait')
+      await call('remove', { items: ['p1'] })
+      const [last, before] = session.activity!.list(20).entries.filter((e) => e.actor === codex.actor)
+      expect([!!last?.turn, last?.turn]).toEqual([true, before?.turn])
+    })
+
+    it('has what it did in no task end as well, though it said that a task of its is done', async () => {
+      const { registry, call, wait } = await outside()
+      registry.register(finishTask)
+      await call('remove', { items: ['p1'] })
+      const { turn } = session.activity!.list(1).entries[0]!
+      await call('finish_task', { summary: '好了' }, 'task')
+      wait(OVER_MS)
+      expect(ends().map((e) => [e.turn, e.outcome])).toEqual([
+        [turn, 'unanswered'],
+        ['task', 'done'],
+      ])
     })
 
     it('that only looked has no end', async () => {

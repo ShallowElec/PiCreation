@@ -1,4 +1,4 @@
-/** Which colour each agent is told apart by in an open project, on every page and in 活动: the same one for as long as it is open. */
+/** Which colour each agent is told apart by in an open project, on every page and in 活动: the same one for as long as it is open, unless one at work has it by the time the agent comes back. */
 import type { Actor } from '@picreation/core'
 import { COLOURS } from './shared/live'
 

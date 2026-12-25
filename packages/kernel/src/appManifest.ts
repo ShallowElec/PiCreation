@@ -24,6 +24,8 @@ export const APP_NODE_TYPES: NodeTypeDef[] = [
     name: '图片',
     version: 1,
     params: imageParamsSchema,
+    // An undo beside someone else's deletion of a result may bring back the place of one that is gone.
+    isAtOdds: ({ results, current }) => Array.isArray(results) && results.length > 0 && Number(current) >= results.length,
     sockets: { in: sockets, out: [OUT] },
     prose: ['recipe.prompt', 'recipe.negative'],
   },

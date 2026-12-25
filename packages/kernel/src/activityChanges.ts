@@ -25,15 +25,34 @@ function short(given: string, cut: Cut): { text: string; length?: number } {
 }
 
 /** Both sides of a changed text as they are kept: of long ones what is from just before the first difference. */
-function compared(...texts: [string, string?]): { text: string; length?: number }[] {
+function compared(texts: [string, string?], most = COMPARED): { text: string; length?: number }[] {
   const [was, is = ''] = texts
   let same = 0
   while (same < was.length && was[same] === is[same]) same++
-  const from = texts.some((text = '') => text.length > COMPARED) ? Math.max(0, same - HEAD) : 0
+  const from = texts.some((text = '') => text.length > most) ? Math.max(0, same - HEAD) : 0
   return texts.map((text = '') => {
-    const kept = `${from ? '…' : ''}${text.slice(from, from + COMPARED)}${text.length > from + COMPARED ? '…' : ''}`
+    const kept = `${from ? '…' : ''}${text.slice(from, from + most)}${text.length > from + most ? '…' : ''}`
     return kept === text ? { text } : { text: kept, length: text.length }
   })
+}
+
+/** `entry` with its changed texts no longer than any other, for where many are given at once: each with the length it had. */
+export function briefly<E extends Pick<ActivityEntry, 'changes'>>(entry: E): E {
+  const changes = entry.changes?.map((change) => {
+    const { before, after } = change
+    const texts = [before, after].flatMap((value) => (value && 'text' in value ? value : []))
+    if (!texts.some(({ text }) => text.length > LONG)) return change
+    const [first, second] = texts.map(({ text }) => text)
+    const short = compared([first!, second], LONG)
+    const brief = (value: ActivityValue | undefined): ActivityValue | undefined => {
+      const at = texts.findIndex((text) => text === value)
+      const { length = short[at]?.length } = texts[at] ?? {}
+      return at < 0 ? value : { text: short[at]!.text, ...(length === undefined ? {} : { length }) }
+    }
+    const [was, is] = [brief(before), brief(after)]
+    return { ...change, ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }
+  })
+  return changes ? { ...entry, changes } : entry
 }
 
 /** A value of a param as it is kept: words and numbers, and of anything larger only that it changed. */
@@ -62,8 +81,8 @@ function differs(node: string, field: string, before: unknown, after: unknown, c
   if (equal(before, after)) return []
   const [was, is] =
     typeof before === 'string' && typeof after === 'string'
-      ? compared(cut(before), cut(after))
-      : [before, after].map((value) => (typeof value === 'string' ? compared(cut(value))[0] : valueOf(value, cut)))
+      ? compared([cut(before), cut(after)])
+      : [before, after].map((value) => (typeof value === 'string' ? compared([cut(value)])[0] : valueOf(value, cut)))
   return [{ node, field, ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
 }
 

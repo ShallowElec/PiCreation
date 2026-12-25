@@ -71,6 +71,20 @@ describe('Activity', () => {
     expect(listed(activity)).toEqual(kept)
   })
 
+  it('cuts the long texts of older entries short before it leaves their details out', async () => {
+    const limit = 100_000
+    const activity = await open(limit)
+    const details = { changes: [{ field: 'recipe.prompt', after: { text: '海'.repeat(1990) } }] }
+    for (let i = 0; i < 60; i++) activity.add(entry(`e${i}`, details))
+    await activity.saved()
+    const lengths = listed(await open(limit)).map((e) => {
+      const [value] = (e.changes ?? []).map(({ after }) => after)
+      return value && 'text' in value ? value.text.length : undefined
+    })
+    expect(lengths[0]).toBe(1990)
+    expect(lengths).toContain(161)
+  })
+
   it('pages back from an entry to the ones before it', async () => {
     const activity = await open()
     for (const id of ['a', 'b', 'c']) activity.add(entry(id))

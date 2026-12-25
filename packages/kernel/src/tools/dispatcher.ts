@@ -171,6 +171,9 @@ export class Dispatcher {
     )
     ended(result, failure)
     over?.()
+    // What it does next goes on from the end of a call, which may have taken longer than a pause.
+    const loose = session && this.#loose.get(session)?.get(caller.actor)
+    if (loose && loose.turn === caller.turn) loose.last = Date.now()
     const halted = result.isError && heard.signal.aborted && !caller.signal.aborted
     return stopped || halted ? { text: STOPPED, isError: true } : result
   }

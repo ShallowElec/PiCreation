@@ -1,6 +1,6 @@
 import type { NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
-import { changesOf } from './activityChanges'
+import { briefly, changesOf } from './activityChanges'
 
 /** What an entry keeps of a card's text that was `was` and is `is`. */
 function kept(was: string, is: string) {
@@ -19,4 +19,14 @@ it('keeps of a text too long for that what differs, wherever in it that is', () 
   const [was, is] = ['白天', '夜景'].map((word) => `${'海'.repeat(9000)}${word}${'浪'.repeat(9000)}`) as [string, string]
   const part = (word: string) => ({ text: `…${'海'.repeat(100)}${word}${'浪'.repeat(1898)}…`, length: 18_002 })
   expect(kept(was, is)).toEqual([part('白天'), part('夜景')])
+})
+
+it('cuts what is kept of a text down to where it differs for whoever is given many, with the length it had', () => {
+  const [was, is] = ['白天', '夜景'].map((word) => `${'海'.repeat(1000)}${word}${'浪'.repeat(900)}`) as [string, string]
+  const [before, after] = kept(was, is)
+  const other = { field: 'picture', after: { asset: 'x' } }
+  const part = (word: string) => ({ text: `…${'海'.repeat(100)}${word}${'浪'.repeat(58)}…`, length: 1902 })
+  expect(briefly({ changes: [{ field: 'text', before: before!, after: after! }, other] })).toEqual({
+    changes: [{ field: 'text', before: part('白天'), after: part('夜景') }, other],
+  })
 })

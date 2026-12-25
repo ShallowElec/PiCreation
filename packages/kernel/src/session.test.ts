@@ -547,6 +547,16 @@ describe('Session', () => {
         expect(shown(session, old)).toEqual(now)
       })
 
+      it('leaves the picture shown when undoing that, once someone has deleted the one it would show', async () => {
+        const { session, old, was } = await generated('nothing')
+        undoTask(session, me, { task: 't' })
+        const { results } = readImage(session.bus.document.nodes[old])!
+        const args = { id: old, assets: results.map(({ asset }) => asset).filter((asset) => asset !== was[0]) }
+        expect(session.bus.execute({ command: 'image.removeResults', args, actor: 'user:b' })).toMatchObject({ ok: true })
+        session.bus.undo(me)
+        expect(shown(session, old)).toEqual([was[0], 1])
+      })
+
       it('changes nothing the second time it is asked, as when the first answer was lost', async () => {
         const { session, old } = await generated('words')
         undoTask(session, me, { task: 't' })

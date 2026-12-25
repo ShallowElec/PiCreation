@@ -39,6 +39,7 @@ function project() {
     generated: (by: string, node?: string) => made.get(node === undefined ? by : `${by} ${node}`) ?? 0,
     activity: {
       add: (entry: { id: string }) => activity.set(entry.id, entry),
+      newest: () => [...activity.values()].reverse(),
       amend: (id: string, more: object) => activity.set(id, { ...activity.get(id), ...more }),
     },
     paidRequests: () => paid,
