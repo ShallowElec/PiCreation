@@ -12,6 +12,7 @@ import { CALLS } from '../shared/api'
 import { workerCalls } from '../shared/calls/worker'
 import { risksOf, type CatalogueEntry } from '../shared/catalogue'
 import { GATEWAY_CALLS } from '../shared/gateway'
+import { worded } from '../shared/reason'
 import { KernelError, parseArgs, type CallTable } from '../shared/rpc'
 import type { SpendRequest, Spender } from '../spend'
 import { agentHistory } from '../undo'
@@ -372,10 +373,11 @@ async function batch({ lines, check, all }: Batch, ctx: ToolContext, invoke: Inv
           if (prepared.wroteDocument && actions().get(id)?.source !== 'command' && !historyCalls.has(id)) mixed.add(index)
         }
       } catch (error) {
-        if (!(error instanceof KernelError) && !ctx.signal.aborted) throw error
-        answer = {
-          status: 'failed',
-          reason: error instanceof KernelError ? [error.message, error.detail].filter(Boolean).join(': ') : 'Stopped.',
+        if (ctx.signal.aborted) answer = { status: 'failed', reason: 'Stopped.' }
+        else {
+          if (!(error instanceof KernelError)) throw error
+          const { message, detail } = worded(error)
+          answer = { status: 'failed', reason: [message, detail].filter(Boolean).join(': ') }
         }
       }
       if (answer.status === 'failed') failed = index + 1

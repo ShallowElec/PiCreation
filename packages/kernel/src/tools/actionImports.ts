@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import { BUNDLE_LIMIT } from '../bundle'
 import type { CatalogueEntry } from '../shared/catalogue'
-import { inWords } from '../shared/reason'
+import { inWords, worded } from '../shared/reason'
 import { absolutePath, KernelError, PATH_KEYWORD } from '../shared/rpc'
 import type { ToolContext } from './registry'
 
@@ -83,7 +83,7 @@ export async function importAction(
   } catch (error) {
     if (signal.aborted) throw new KernelError('refused', 'Import cancelled.')
     // System errors include file names; even the detail or cause could end up in the tool result or the log.
-    if (error instanceof KernelError) throw new KernelError(error.code, error.message)
+    if (error instanceof KernelError) throw new KernelError(error.code, worded(error).message)
     const reason = error instanceof Error && 'code' in error ? inWords({ code: error.code }) : undefined
     throw new KernelError('refused', reason ?? 'Could not import the file. Check its format and read permissions.')
   }
