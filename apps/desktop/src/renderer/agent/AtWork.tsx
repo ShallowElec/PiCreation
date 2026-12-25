@@ -7,10 +7,21 @@
  * it stays open as an agent begins.
  */
 import type { Place } from '@picreation/core'
-import { BUILTIN } from '@picreation/kernel/shared/agentMode'
+import { BUILTIN, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/shared/live'
 import { spaced } from '@picreation/kernel/shared/reason'
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { createPortal } from 'react-dom'
 import * as act from '../actions'
 import { pageAsks, visibleAsks } from '../ask/asks'
@@ -25,7 +36,7 @@ import { useNow } from '../chrome/settings/Machines'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, Status, StatusDot } from '../ui/labels'
 import { agentHue, agentName } from './marks'
-import { ModeBadge, ModeControl, type ModeAgent } from './ModeControl'
+import { ModeBadge, ModeControl, useModeChanges, useModesHere, type ModeAgent } from './ModeControl'
 import { Results, Who as Named } from './Receipt'
 import { costsText } from './receiptText'
 import { atWorkOf, endedOf, hasSheet, openQuestion, openResult, resultsOf, type TaskResult } from './results'
@@ -51,9 +62,10 @@ export function stoppedText(stopped: AgentStopped): string {
 }
 
 /** What it does now, in a line: 「移动「灯塔」」. */
-export function doingText({ step, stopped, silent, runs }: AgentAtWork): string {
+export function doingText({ step, stopped, silent, runs, waiting }: AgentAtWork): string {
   if (stopped) return stoppedText(stopped)
-  if (silent !== undefined) return '一段时间没有动静'
+  if (silent !== undefined) return `${Math.floor((Date.now() - silent) / 60_000)} 分钟没有动静`
+  if (waiting) return step ? `待确认：${stepText(step, runs, false)}` : '等你回答'
   return step ? stepText(step, runs) : '正在思考'
 }
 
@@ -61,11 +73,11 @@ export function doingText({ step, stopped, silent, runs }: AgentAtWork): string 
 const shortDoing = (agent: AgentAtWork): string =>
   agent.step?.id.startsWith('run:') && !agent.stopped ? `${agent.step.title} ${agent.runs}` : doingText(agent)
 
-function stepText(step: AgentStep, runs: number): string {
+function stepText(step: AgentStep, runs: number, over = !!step.over): string {
   const name = step.target?.name
   const count = step.id.startsWith('run:') ? runs : (step.more ?? 0) + 1
   // Between two calls it is what it did last, which a call refused or cut short may not have done.
-  return `${step.over ? '上一步：' : ''}${step.title}${name ? (name.includes('「') ? name : `「${name}」`) : ''}${count > 1 ? ` 等 ${count} 项` : ''}`
+  return `${over ? '上一步：' : ''}${step.title}${name ? (name.includes('「') ? name : `「${name}」`) : ''}${count > 1 ? ` 等 ${count} 项` : ''}`
 }
 
 /** The page that shows where an agent works when it is not the canvas or the film's pages. */
@@ -94,21 +106,47 @@ export function AgentsSlot({ tight = false }: { tight?: boolean }) {
 /** How long after its last call an external agent still counts as connected: it calls when it has work, over no session. */
 const CONNECTED_MS = 5 * 60_000
 
-/** The tokens of the external agents a person lets in; undefined for whoever may not. */
-function useTokens(store: Store): ListedToken[] | undefined {
+/** A grant outlives the task and even a restart. Only a confirmed project read tells whether a global grant applies here. */
+function useGranted(store: Store, mayOwn: boolean) {
   const onServer = useStore(store, (s) => s.server !== undefined)
   const allowed = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
-  const [tokens, setTokens] = useState<ListedToken[]>([])
-  useEffect(() => {
-    if (!allowed) return
-    const read = () =>
-      void listAgentTokens(onServer).then(setTokens, (error: unknown) => console.warn('[bar] could not list the external agents:', error))
-    read()
-    // An agent works from another window, so it is read again as the person comes back to this one.
-    window.addEventListener('focus', read)
-    return () => window.removeEventListener('focus', read)
-  }, [allowed, onServer])
-  return allowed ? tokens : undefined
+  const own = useStore(store, (s) => (mayOwn ? s.preferences.agentMode : undefined))
+  const [listed, setTokens] = useState<ListedToken[]>([])
+  const latest = useRef(0)
+  const tokens = allowed ? listed : undefined
+  const ids = useMemo(() => (mayOwn ? [BUILTIN, ...(tokens ?? []).map(({ id }) => id)] : []), [mayOwn, tokens])
+  const [here, read] = useModesHere(store, ids)
+  const refresh = useCallback(() => {
+    if (!allowed) return read()
+    const request = ++latest.current
+    void listAgentTokens(onServer).then(
+      (next) => request === latest.current && setTokens(next),
+      (error: unknown) => console.warn('[bar] could not list the external agents:', error),
+    )
+  }, [allowed, onServer, read])
+  useModeChanges(store, refresh)
+  const ticking =
+    ids.some((id) => {
+      const mode = here.get(id)
+      return mode && mode !== 'failed' && mode.until !== undefined
+    }) ||
+    own?.until !== undefined ||
+    tokens?.some((token) => token.mode?.until !== undefined || token.expiresAt !== null)
+  const now = useNow(!!ticking)
+  const grants = useMemo(() => {
+    const active: ModeAgent[] = []
+    const add = (id: string, name: string, mode: ListedToken['mode'], onPage?: boolean) => {
+      const project = here.get(id)
+      if (project === undefined || project === 'failed') return
+      const shown = modeShown(project ?? undefined, mode, now)
+      if (shown.back !== undefined) active.push({ id, name, mode: shown, ...(onPage && { onPage }) })
+    }
+    add(BUILTIN, 'Agent', own)
+    for (const token of tokens ?? [])
+      if (token.expiresAt === null || token.expiresAt > now) add(token.id, token.name, token.mode, token.onPage)
+    return active
+  }, [here, now, own, tokens])
+  return { tokens, grants, refresh }
 }
 
 /** `agent` as its mode is set by the person it is of; undefined for another's. */
@@ -180,7 +218,7 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
   const mine = useStore(store, (s) => s.questions)
   const question = useStore(store, (s) => s.question)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
-  const tokens = useTokens(store)
+  const { tokens, grants, refresh } = useGranted(store, mayOwn)
   const agents = useMemo(() => atWorkOf(all, results), [all, results])
   const ended = useMemo(() => endedOf(results, agents), [results, agents])
   // Under the pointer and the keyboard's focus it stays the same agent, though it left meanwhile, so that no other's
@@ -230,22 +268,32 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
     return () => clearTimeout(timer)
   }, [outcome])
   const list = (close: () => void) => (
-    <AgentList store={store} agents={agents} ended={ended} stoppedAt={stoppedAt} tokens={tokens} close={close} />
+    <AgentList
+      store={store}
+      agents={agents}
+      ended={ended}
+      stoppedAt={stoppedAt}
+      tokens={tokens}
+      grants={grants}
+      changed={refresh}
+      close={close}
+    />
   )
   // How a task ended is news, which one that only sat there since is not.
   const isNews = !held && (!first || first.silent !== undefined || (first.stopped && !first.stopped.wants))
   const result = results.find(({ end }) => end.id === kept) ?? (isNews ? ended[0] : undefined)
-  const others = agents.length + ended.length - (result ? 1 : 0)
+  // A result held under the pointer need not be in `ended`: its agent may already be on its next task.
+  const current = first && (!result || !isNews)
+  const others = agents.length + ended.length - (result && ended.includes(result) ? 1 : 0)
   const connected = tokens?.some(({ lastUsedAt }) => lastUsedAt !== undefined && Date.now() - lastUsedAt < CONNECTED_MS)
   const isListed = !!first || others > 0
-  /** What the bar names has no question of its own: how a task ended, or an agent that left. */
-  const isPast = !!result || gone
-  const waiting = isPast ? undefined : first?.waiting
-  // A question outlives its agent, whose turn is over or whose kernel started again.
-  const left = mine.find(({ id }) => isPast || !agents.some((a) => a.waiting === id))
-  const asked = mine.find(({ id }) => id === waiting) ?? left
-  if (!result && !isListed && !asked && !(inBar && tokens)) return null
-  const loose = !result && first && !gone && mayOwn ? modeAgent(first, tokens) : undefined
+  // A question can outlive its agent, or another agent may be held under the pointer or followed.
+  const waiting = current && !gone ? first.waiting : undefined
+  const beside = mine.find(({ id }) => id === waiting)
+  const asked = beside ?? mine[0]
+  const live = current && !gone && mayOwn ? modeAgent(first, tokens) : undefined
+  const loose = live?.mode.back !== undefined ? live : (grants.find((a) => a.mode.is === 'bypass') ?? grants[0])
+  if (!result && !isListed && !asked && !loose && !(inBar && tokens)) return null
   const hold = (by: 'pointer' | 'focus') => {
     clearTimeout(letGo.current)
     holding.current[by] = true
@@ -274,18 +322,18 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
     >
       {result && <EndedPill store={store} result={result} />}
       {/* One button whoever is at work and with none, as another in its place would close the list. */}
-      {(isListed || (inBar && tokens)) && (
+      {(isListed || loose || (inBar && tokens)) && (
         <MenuButton
           key="list"
           look={`home-nav-btn ${result || first ? 'at-work-button' : 'agents-button'}`}
-          label={!result && first ? `Agent：${agentName(first)}` : others > 0 ? `其他 ${others} 个 Agent` : '外部 Agent'}
-          tip={result ? true : !first && inBar === 'tight'}
-          description={!result && first ? (gone ? doing || undefined : doingText(first)) : connected ? '已连接' : undefined}
+          label={current ? `Agent：${agentName(first)}` : others > 0 ? `其他 ${others} 个 Agent` : '外部 Agent'}
+          tip={current ? false : !!result || inBar === 'tight'}
+          description={current ? (gone ? doing || undefined : doingText(first)) : connected ? '已连接' : undefined}
           menuClass="flyout at-work-list"
           align="window"
           menu={list}
         >
-          {!result && first ? (
+          {current ? (
             <>
               <Who agent={first} />
               {elsewhere !== undefined && <span className="at-work-doing">「{elsewhere}」</span>}
@@ -317,16 +365,27 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
           )}
         </MenuButton>
       )}
-      {loose && <ModeBadge agent={loose} />}
+      {loose && (
+        <ModeBadge
+          agent={loose}
+          named={loose.id !== live?.id}
+          changed={() => {
+            setKept(undefined)
+            refresh()
+          }}
+        />
+      )}
       {asked && (
         <PanelButton
           side="right"
           open={question === asked.id}
           set={(on) => (on ? openQuestion(store, asked.id) : store.set({ question: null }))}
-          className={isPast ? 'btn small at-work-ask at-work-ask-before' : 'btn small at-work-ask'}
-          aria-label={`${asked === left ? asked.agent : agentName(first!)}：等你回答`}
+          className={result || gone ? 'btn small at-work-ask at-work-ask-before' : 'btn small at-work-ask'}
+          aria-label={`${beside && first ? agentName(first) : asked.agent}：等你回答`}
         >
-          {asked === left && spaced(asked.agent)}等你回答
+          {!beside && <span className="at-work-ask-name">{asked.agent}</span>}
+          等你回答
+          <icon.ArrowForward />
         </PanelButton>
       )}
       {!result && first && stops && (
@@ -440,6 +499,8 @@ function AgentList({
   ended,
   stoppedAt,
   tokens,
+  grants,
+  changed,
   close,
 }: {
   store: Store
@@ -447,6 +508,8 @@ function AgentList({
   ended: readonly TaskResult[]
   stoppedAt: RefObject<number>
   tokens: readonly ListedToken[] | undefined
+  grants: readonly ModeAgent[]
+  changed(): void
   close(): void
 }) {
   const rows = useStanding(agents)
@@ -607,6 +670,14 @@ function AgentList({
               <Named name={result.end.name ?? 'Agent'} hue={agentHue(result.end)} />
               <HowEnded word={result.word} tone={result.tone} />
               {toResult(result)}
+            </li>
+          ))}
+        {grants
+          .filter(({ id }) => !rows.some((row) => modeAgent(row)?.id === id))
+          .map((agent) => (
+            <li key={agent.id}>
+              <strong>{agent.name}</strong>
+              <ModeControl agent={agent} changed={changed} steady />
             </li>
           ))}
       </ul>

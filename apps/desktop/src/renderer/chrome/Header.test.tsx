@@ -131,6 +131,7 @@ it.each(['canvas', 'script', 'board', 'edit'] as const)('names the pages the sam
 })
 
 it.each(['canvas', 'script', 'board', 'edit'] as const)('says on %s who is at work, with 停止', (at) => {
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
   const store = page({ at })
   const codex = { id: 'external:c', actor: 'external:c', name: 'Codex', colour: 0, runs: 0 } as const
   store.set({ agents: [codex] })

@@ -15,6 +15,8 @@ import { z } from 'zod'
 import type { Activity } from './activity'
 import { changesOf } from './activityChanges'
 import { agentKey } from './agentModes'
+import { OWNER } from './auth'
+import { builtinAgent } from './shared/agent'
 import { writeAtomic } from './project'
 import { nameIn, plain } from './plain'
 import type { ActivityValue } from './shared/activity'
@@ -300,6 +302,7 @@ export class Questions {
   #document: (() => ProjectDocument) | undefined
   #cut: (text: string) => string = (text) => text
   readonly #heard = new Map<string, number>()
+  readonly #continued = new Map<string, Set<string>>()
   readonly #loose = new Map<string, number>()
   /** What the pages were last told that changed of the cards that wait. */
   #moved = ''
@@ -431,6 +434,8 @@ export class Questions {
       const { id, at, agent, task, account, scope, node, plan, lines } = q
       return {
         ...{ id, at, agent, account },
+        // A built-in asker's suffix names a conversation, not part of its identity in activity.
+        actor: q.who.startsWith('agent:') ? builtinAgent(account === OWNER ? undefined : account) : q.who,
         ...(task === undefined ? {} : { task }),
         ...(plan ? { summary: plan.summary } : {}),
         ...(scope === undefined ? {} : { scope }),
@@ -480,10 +485,24 @@ export class Questions {
 
   /** The conversation `who` read words from outside in is over, and they with it. */
   forget(who: string): Promise<void> {
+    this.#continued.delete(who)
     return this.#inTurn(async () => {
       this.#outside = this.#outside.filter((o) => o.who !== who)
       await this.#write(this.#questions, this.#next)
     })
+  }
+
+  /** A new turn started by an answer, not a new request from the person. Only refusals span these turns. */
+  continued(who: string, from: string, turn: string): void {
+    const turns = this.#continued.get(who)
+    if (turns?.has(from)) turns.add(turn)
+    else this.#continued.set(who, new Set([from, turn]))
+  }
+
+  #sameRefusalTask(q: Question, turn: string | undefined): boolean {
+    if (q.turn === turn) return true
+    const turns = this.#continued.get(q.who)
+    return q.turn !== undefined && turn !== undefined && !!turns?.has(q.turn) && turns.has(turn)
   }
 
   /**
@@ -511,7 +530,7 @@ export class Questions {
       const had = of(kind!)
       const asIs = lately(had.filter(({ line }) => line.runs![run] === state))
       const stand = asIs.slice(asIs.findLastIndex(({ line }) => line.answer!.yes) + 1)
-      const here = stand.findLast(({ q, line }) => q.turn === turn && Object.keys(line.runs!).every((one) => one in runs))
+      const here = stand.findLast(({ q, line }) => this.#sameRefusalTask(q, turn) && Object.keys(line.runs!).every((one) => one in runs))
       // A generation runs the edit steps after it, so a no to those is one to it.
       const no = here ?? stand.at(-1) ?? refusalOf(kind === 'generate' ? [...had, ...of('steps')] : had)
       return no && { ...no, same: here !== undefined }
@@ -523,7 +542,7 @@ export class Questions {
   /** The person's last word on the call `wanted` is, where that is a no. */
   #refusedCall(wanted: Wanted): Refused | undefined {
     const no = refusalOf(this.#had(wanted))
-    return no && { ...no, same: no.q.turn === wanted.turn && !changedIn(no, wanted).length }
+    return no && { ...no, same: this.#sameRefusalTask(no.q, wanted.turn) && !changedIn(no, wanted).length }
   }
 
   /** The lines of `who` that `which` picks. */
@@ -535,8 +554,9 @@ export class Questions {
 
   /** `line` as it is asked, beside what the person said no to of the same before, in its task but for a run. */
   #beside<L extends Omit<Line, 'id'>>(who: string, turn: string | undefined, line: L): L {
-    const same = (had: Line) => had.digest === line.digest || !!line.about?.some((about) => had.about?.includes(about))
-    const no = (line.runs && this.#refusedOf(who, turn, line.runs)) ?? refusalOf(this.#of(who, (had, q) => q.turn === turn && same(had)))
+    const before = (had: Line, q: Question) =>
+      this.#sameRefusalTask(q, turn) && (had.digest === line.digest || !!line.about?.some((about) => had.about?.includes(about)))
+    const no = (line.runs && this.#refusedOf(who, turn, line.runs)) ?? refusalOf(this.#of(who, before))
     if (!no) return line
     const { changes, gives, cost, answer, cards } = no.line
     const document = this.#document?.()
@@ -572,6 +592,7 @@ export class Questions {
 
   /** The person wrote to `who` again, so what they said no to before no longer holds. */
   heard(who: string): Promise<void> {
+    this.#continued.delete(who)
     this.#heard.set(who, Date.now())
     return this.#inTurn(async () => {
       const lifts = (line: Line) => line.answer?.yes === false && !line.lifted
@@ -639,7 +660,7 @@ export class Questions {
         return { is: 'yes', no: yes.q.no, line: yes.line.id, waited: yes.line.answer!.at - yes.q.at }
       }
       const [stale] = yeses
-      if (wanted.free && no?.q.turn !== wanted.turn) {
+      if (wanted.free && (no ? !this.#sameRefusalTask(no.q, wanted.turn) : wanted.turn !== undefined)) {
         // It asks about its price as it is about to spend, if at all.
         if (stale) await this.#save(this.#with(stale.line, { used: true }))
         return { is: 'free' }
@@ -697,7 +718,7 @@ export class Questions {
       const cards = (of: Pick<Line, 'cards'>[]) => hash(of.map((l) => Object.entries(l.cards).map(([id, { was }]) => [id, was])))
       /** It said no to all of the very same, in this task. */
       const refused = (q: Question) =>
-        q.turn === asks.turn &&
+        this.#sameRefusalTask(q, asks.turn) &&
         lately(q.lines.map((line) => ({ q, line }))).filter(({ line }) => !line.answer!.yes).length === q.lines.length
       const same = this.#questions.find(
         (q) =>

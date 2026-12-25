@@ -52,8 +52,30 @@
   flex: none;
 }
 
-.at-work-ask {
+.at-work .at-work-ask,
+.at-work-list .at-work-ask {
+  background: var(--sr-warn-soft);
   color: var(--sr-warn);
+}
+
+.at-work .at-work-ask {
+  min-width: min-content;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+.at-work-ask-name,
+.mode-badge-name {
+  overflow: hidden;
+  max-width: 9em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-work-ask svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 /* The bar grows to the left, so what the pointer rests on stays under it. */
@@ -216,9 +238,9 @@
   border: 0;
 }
 
-/* One line, whatever stands beside the three words. */
-.at-work-list .mode-control-row {
-  flex-wrap: nowrap;
+/* A project override also has a way back to the global mode. */
+.at-work-list .mode-control-row > .link {
+  flex-basis: 100%;
 }
 
 .at-work-list footer {

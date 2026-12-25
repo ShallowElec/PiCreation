@@ -35,6 +35,9 @@
 }
 
 .agent-plate b {
+  overflow: hidden;
+  max-width: 10em;
+  text-overflow: ellipsis;
   font-weight: 600;
 }
 

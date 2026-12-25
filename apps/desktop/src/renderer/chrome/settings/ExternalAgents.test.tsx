@@ -1,17 +1,22 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { TokenRequest } from '@picreation/kernel/shared/admin'
+import { inPlaceOf, type ModeSet } from '@picreation/kernel/shared/agentMode'
+import { CALLS, type Session } from '@picreation/kernel/shared/api'
 import { ROLES, type Principal, type Scope } from '@picreation/kernel/shared/auth'
-import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import { PAGE_TOKEN_DAYS, type AgentTokenInfo, type MemberInfo } from '@picreation/kernel/shared/gateway'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import { parseArgs } from '@picreation/kernel/shared/rpc'
+import { keptAgentTokens } from '@picreation/kernel/testing'
+import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, expect, it, vi } from 'vitest'
-import type { AgentInstallResult, LocalPort, ServerShell } from '../../../shared/shell'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { SERVER_RAISE_VERSION, type AgentInstallResult, type LocalPort, type ServerShell } from '../../../shared/shell'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
 import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
 import { agentAccessLabel } from './agentTokens'
-import { ExternalAgents, Raise } from './ExternalAgents'
+import { ExternalAgents } from './ExternalAgents'
 import { ConfigPort } from './NewAgentToken'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
@@ -67,12 +72,16 @@ vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toa
 const skillDownload = vi.hoisted(() => vi.fn())
 vi.mock(import('../../actions/files'), () => ({ download: skillDownload }))
 
+beforeEach(() => {
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
+})
+
 /**
- * 外部 Agent in the desktop app, with no token given out yet, a step into its place, whose head's 返回 is the last of
+ * 外部 Agent in the desktop app, a step into its place, whose head's 返回 is the last of
  * `backs` the page gave it.
  */
-async function section(backs: (() => void)[] = [], scopes: Scope[] = []) {
-  vi.spyOn(api, 'devices').mockResolvedValue([])
+async function section(backs: (() => void)[] = [], scopes: Scope[] = [], tokens: Principal[] = []) {
+  vi.spyOn(api, 'devices').mockResolvedValue(tokens)
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -128,6 +137,14 @@ it('创建访问令牌 without a name is greyed, with a tip that says to name it
   expect(tipped()).toEqual([])
 })
 
+it('explains when an agent with no project allowance asks again, without promising a prompt for every spend', async () => {
+  const shown = await section([], [...ROLES.owner])
+  expect(shown.text()).toContain('每个任务首次花钱先问你')
+  expect(shown.text()).toContain('「全部放行」下不询问，也不限额')
+  await shown.click('仅查看')
+  expect(shown.text()).not.toContain('每个任务首次花钱先问你')
+})
+
 it('a token is not asked for until it has a name', async () => {
   const shown = await section()
   await shown.click('创建访问令牌')
@@ -137,15 +154,15 @@ it('a token is not asked for until it has a name', async () => {
   expect(createToken).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code' }))
 })
 
-it.each<[string, Scope[]]>([
-  ['the owner', ['view', 'edit', 'run', 'own', 'admin']],
-  ['a member', ['view', 'edit', 'run', 'own']],
-])('a new token of %s reaches all they do unless they choose less', async (_, scopes) => {
+it.each<[MemberInfo['role'], Scope[]]>([
+  ['owner', ['view', 'edit', 'run', 'own', 'admin']],
+  ['member', ['view', 'edit', 'run', 'own']],
+])('a new token for the %s role reaches all they do unless they choose less', async (role, scopes) => {
   const shown = await section([], scopes)
   await shown.type('令牌名称', 'Claude Code')
   await shown.click('创建访问令牌')
   expect(createToken).toHaveBeenLastCalledWith(expect.objectContaining({ scopes }))
-  expect(agentAccessLabel(scopes)).toBe('全部')
+  expect(agentAccessLabel(scopes, role)).toBe('全部')
 })
 
 it('the place’s 返回 on a token just made keeps the token on screen and says to copy it before 完成', async () => {
@@ -224,8 +241,8 @@ it.each<[string, LocalPort | null, string]>([
   expect(renderToStaticMarkup(<ConfigPort local={local} />).replaceAll(/<[^>]*>/g, '')).toBe(words)
 })
 
-/** 外部 Agent of a member's page on a server, whose gateway keeps `tokens`. */
-async function memberSection(tokens: AgentTokenInfo[] = []) {
+/** 外部 Agent of a person on a server, whose gateway keeps `tokens`. */
+async function memberSection(tokens: AgentTokenInfo[] = [], role: MemberInfo['role'] = 'member') {
   vi.spyOn(gateway, 'agentTokens.list').mockResolvedValue(tokens)
   const session = {
     document: { nodes: {}, edges: {} },
@@ -234,8 +251,8 @@ async function memberSection(tokens: AgentTokenInfo[] = []) {
     preferences: defaultPreferences('1.0.0'),
     app: { version: '1.0.0' },
     agents: [],
-    principal: { scopes: [...ROLES.member], account: MINE.account },
-    server: { name: '机房', role: 'member' },
+    principal: { scopes: [...ROLES[role]], account: MINE.account },
+    server: { name: '机房', role },
   }
   const shown = mount(<ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await shown.settle()
@@ -263,6 +280,7 @@ it('a member on a server in a browser makes a token for 30 days once they confir
   await shown.type('每个项目额度', '5')
   await shown.click('创建访问令牌')
   expect([made.mock.calls.length, shown.text().includes('创建访问令牌「Claude Code」')]).toEqual([0, true])
+  expect(shown.text()).toContain('权限全部')
   await shown.click('创建')
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code', ttlMs: 30 * 24 * 60 * 60 * 1000 }))
   expect(shown.text()).toContain('pa_shown_once')
@@ -384,14 +402,78 @@ it.each([
   expect([raiseToken.mock.calls, list.mock.calls.length]).toEqual([[['t1']], reads])
 })
 
-it('has a token raised on a server’s page only at a second press, as no native dialog asks there', async () => {
+const DAY = 24 * 60 * 60 * 1000
+const limits = { allowance: { amount: 5, currency: 'CNY' } }
+type Grants = Pick<TokenRequest, 'scopes' | 'ttlMs' | 'limits'>
+
+async function issued(grants: Grants, onPage = false) {
+  const { tokens, close } = await keptAgentTokens((message) => expect.fail(message))
+  onTestFinished(close)
+  const { info } = await tokens.add(MINE.account, { name: 'Codex', kind: 'agent', ...grants }, onPage)
+  return { tokens, info }
+}
+
+it.each<[string, Grants, string]>([
+  ['a read-only token', { scopes: ['view'], ttlMs: DAY }, '要设额度'],
+  ['an editing token', { scopes: ['view', 'edit'], ttlMs: DAY }, '要设额度'],
+  ['a permanent token', { scopes: [...ROLES.editor], ttlMs: null, limits }, '最长'],
+  ['a long-lived token', { scopes: [...ROLES.editor], ttlMs: (PAGE_TOKEN_DAYS + 1) * DAY, limits }, '最长'],
+])('in a browser, offers a new token instead of a refused raise for %s', async (_, grants, reason) => {
   desk.browser = true
-  const raise = vi.spyOn(gateway, 'agentTokens.raise').mockResolvedValue(undefined)
-  const shown = mount(<Raise token={OLD} onServer raised={() => undefined} />)
+  desk.marked = false
+  const { tokens, info } = await issued(grants, !grants.limits)
+  await expect(tokens.raise(info.account, info.id, { kind: 'browser' })).rejects.toThrow(reason)
+  const shown = await memberSection([info])
+  expect(shown.said()).not.toContain('改为「全部」')
+  expect(shown.text()).toContain(`请新建有额度、${PAGE_TOKEN_DAYS} 天内到期的令牌`)
+  expect(shown.said()).toContain('创建访问令牌')
+})
+
+it('raises a funded token on a server’s page only after confirmation and refreshes its grant', async () => {
+  desk.browser = true
+  desk.marked = false
+  const { tokens, info } = await issued({ scopes: [...ROLES.editor], ttlMs: PAGE_TOKEN_DAYS * DAY, limits }, true)
+  const shown = await memberSection([info])
+  vi.mocked(gateway['agentTokens.list']).mockImplementation(async () => tokens.of(info.account))
+  const raise = vi.spyOn(gateway, 'agentTokens.raise').mockImplementation(async (id) => {
+    await tokens.raise(info.account, id, { kind: 'browser' })
+  })
+  await shown.click('改为「全部」')
+  expect(shown.text()).toContain('它将能以你的身份做你能做的所有事')
+  await shown.click('取消')
   await shown.click('改为「全部」')
   expect(raise).not.toHaveBeenCalled()
   await shown.click('确认更改')
-  expect(raise).toHaveBeenCalledWith('t1')
+  expect(raise).toHaveBeenCalledWith(info.id)
+  await act(async () => {
+    await raise.mock.results[0]!.value
+  })
+  expect(shown.text()).toContain('Codex全部')
+  expect(shown.said()).not.toContain('改为「全部」')
+})
+
+it.each([false, true])('only offers a permanent token to a trusted desktop dialog (marked: %s)', async (marked) => {
+  desk.browser = true
+  desk.marked = marked
+  const native = vi.fn().mockResolvedValue(false)
+  desk.server = { version: SERVER_RAISE_VERSION, raiseToken: native }
+  const { info } = await issued({ scopes: [...ROLES.editor], ttlMs: null })
+  const shown = await memberSection([info])
+  expect(shown.said().includes('改为「全部」')).toBe(marked)
+  if (marked) await shown.click('改为「全部」')
+  expect(native.mock.calls).toEqual(marked ? [[info.id]] : [])
+})
+
+it.each<[MemberInfo['role'], string, boolean]>([
+  ['member', '全部', false],
+  ['owner', '自定义权限', true],
+])('labels and offers to raise a token with own but not admin according to its %s account', async (role, label, canRaise) => {
+  desk.browser = true
+  desk.marked = false
+  const { info } = await issued({ scopes: [...ROLES.member], ttlMs: DAY, limits })
+  const shown = await memberSection([info], role)
+  expect(shown.text()).toContain(`Codex${label}`)
+  expect(shown.said().includes('改为「全部」')).toBe(canRaise)
 })
 
 it('has the mode new agents begin with set, never to 全部放行', async () => {
@@ -408,4 +490,63 @@ it('refuses a cap of 0 for a task where it was typed, and keeps the cap in force
   await shown.type('每个任务最多', '0')
   await shown.press('每个任务最多', 'Enter')
   expect([shown.text(), saved.mock.calls]).toEqual([expect.stringContaining('需为大于 0 的金额，仍按 1 USD 计。'), []])
+})
+
+it('shows project overrides on both sides of the kernel’s limit for a single read', async () => {
+  const tokens = Array.from({ length: 101 }, (_, i) => ({ ...OLD, id: `t${i}`, name: `Codex ${i}` }))
+  const loose = inPlaceOf({ is: 'bypass' }, undefined)
+  vi.mocked(api.agentModesHere).mockImplementation(async (ids) => {
+    const [checked] = parseArgs(CALLS.agentModesHere, [ids])
+    return Object.fromEntries(checked.filter((id) => id === 't0' || id === 't100').map((id) => [id, loose]))
+  })
+  const shown = await section([], [...ROLES.owner], tokens)
+  expect(shown.text().match(/什么都直接做，不问你，花费也不设上限。/g)).toHaveLength(2)
+})
+
+it('offers no mode until a failed read is retried, and then shows the project’s instead of the global one', async () => {
+  vi.mocked(api.agentModesHere)
+    .mockRejectedValueOnce(new Error('连接已断开'))
+    .mockResolvedValue({ t1: inPlaceOf({ is: 'review' }, undefined) })
+  const shown = await section([], [...ROLES.owner], [OLD])
+  expect(shown.said()).not.toContain('全部放行')
+  expect(shown.text()).toContain('无法读取项目模式')
+  await shown.click('重新读取')
+  expect(shown.text()).toContain('改动先列成计划给你看')
+})
+
+it('does not offer the last mode after the token holding the global mode could not be refreshed', async () => {
+  const shown = await section([], [...ROLES.owner], [OLD])
+  expect(shown.said()).toContain('全部放行')
+  vi.spyOn(console, 'error').mockReturnValue()
+  vi.mocked(api.devices).mockRejectedValueOnce(new Error('连接已断开'))
+  await shown.settle(() => focused.forEach((read) => read()))
+  expect(shown.said()).not.toContain('全部放行')
+  expect(shown.text()).toContain('无法读取项目模式')
+})
+
+it('keeps an idle agent’s new mode set in another window when an older read arrives last', async () => {
+  const first = Promise.withResolvers<Record<string, ModeSet>>()
+  vi.mocked(api.agentModesHere)
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue({ t1: inPlaceOf({ is: 'bypass' }, undefined) })
+  const on = vi.spyOn(api, 'on').mockClear()
+  const shown = await section([], [...ROLES.owner], [OLD])
+  expect(shown.said()).not.toContain('全部放行')
+  const activity = on.mock.calls.find(([channel]) => channel === 'activity')?.[1]
+  await shown.settle(() => {
+    activity?.({
+      own: { account: 'owner' },
+      entry: {
+        id: 'changed',
+        at: 1,
+        actor: 'user',
+        kind: 'setting',
+        title: '切换「Codex」的模式',
+        changes: [{ field: 'agentMode.t1' }],
+        outcome: 'done',
+      },
+    })
+  })
+  await shown.settle(() => first.resolve({}))
+  expect(shown.text()).toContain('什么都直接做，不问你，花费也不设上限。')
 })

@@ -66,6 +66,8 @@ export const QUESTION = 'question:'
 export interface AgentQuestion {
   id: string
   at: number
+  /** The same agent as in activity, even if two share a display name. */
+  actor: string
   /** What the agent is called, and what its task is, where it said. */
   agent: string
   task?: string

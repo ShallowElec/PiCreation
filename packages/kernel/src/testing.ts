@@ -18,6 +18,7 @@ import type {
   Supervised,
 } from '@picreation/plugin-api'
 import { type Classified, classifyFile, familyOrder } from './classify'
+import { AgentTokens } from './gateway/agentTokens'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
 export { readHeader } from './modelHeader'
@@ -28,6 +29,19 @@ import { Questions } from './questions'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 
 const OWNER = { id: 'test', env: [] }
+
+/** The gateway's own token store for a page test, never a real account's. */
+export async function keptAgentTokens(warn: (message: string) => void): Promise<{ tokens: AgentTokens; close(): Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-agent-tokens-'))
+  const tokens = new AgentTokens(join(dir, 'agent-tokens.json'), warn)
+  return {
+    tokens,
+    async close() {
+      await tokens.close()
+      await rm(dir, { recursive: true, force: true })
+    },
+  }
+}
 
 /** What agents asked in a project, as its kernel keeps it, in a folder that is gone once `close` is called. */
 export async function askedQuestions(warn: (message: string) => void): Promise<{ questions: Questions; close(): Promise<void> }> {

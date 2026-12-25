@@ -62,6 +62,17 @@ it('asks once however often, or at once, the same call is made, and gives it the
   expect(questions.pending()).toHaveLength(1)
 })
 
+it.each([
+  ['external:codex', 'owner', 'external:codex'],
+  ['agent:owner\npage-id', 'owner', 'agent:builtin'],
+  ['agent:ann\npage-id', 'ann', 'agent:ann'],
+])('identifies a question from %s by its activity actor, without the page id, past a restart', async (who, account, actor) => {
+  await (await open()).rule(wanted({}, { who, account }))
+  const [question] = (await open()).pending()
+  expect(question).toMatchObject({ actor, account })
+  expect(JSON.stringify(question)).not.toContain('page-id')
+})
+
 it('lets one call through on a yes, of two made at once', async () => {
   const questions = await open()
   await questions.rule(wanted())
@@ -138,6 +149,34 @@ it('gives the very same call the same no in its task, past a restart, and asks a
   const again = await open()
   expect(await again.rule(of('t1'))).toEqual({ is: 'no', no: 1 })
   expect(await again.rule(of('t2'))).toMatchObject({ is: 'wait', no: 2 })
+})
+
+it('a built-in agent keeps a no across automatic turns until the person writes again in that conversation', async () => {
+  const questions = await open()
+  const who = askerOf({ actor: 'agent:builtin', account: 'ann', client: 'tab' })
+  const plan = (turn: string) =>
+    questions.propose({ who, turn, agent: 'Agent', account: 'ann', plan: { summary: '清理', made: {} } }, [{ ...wanted().line, nth: 1 }])
+  await plan('first')
+  await answer(questions, false)
+  questions.continued(who, 'first', 'continued')
+  expect(await plan('continued')).toMatchObject({ refused: true })
+  const changed = wanted({ cards: { p: { name: '灯塔', was: 'b' } } }, { who, turn: 'continued', free: true })
+  expect(await questions.rule(changed)).toMatchObject({ is: 'wait' })
+  expect(questions.pending()).toMatchObject([{ lines: [{ refused: { gives: [] } }] }])
+  await answer(questions, false)
+
+  const runs = { 'generate\np': 's' }
+  const run = wanted({ digest: 'run', runs }, { who, turn: 'continued' })
+  await questions.rule(run)
+  await answer(questions, false)
+  const next = { who, turn: 'next' }
+  questions.continued(who, 'continued', next.turn)
+  expect(questions.refusedRun(next, runs)).toMatchObject({ same: true })
+  const other = askerOf({ actor: 'agent:builtin', account: 'ann', client: 'other' })
+  expect(questions.refusedRun({ ...next, who: other }, runs)).toBeUndefined()
+  await questions.heard(who)
+  expect(questions.refusedRun(next, runs)).toBeUndefined()
+  expect(await plan('new')).toMatchObject({ known: false })
 })
 
 it('shows another call about the same beside the no to the one before, also in a plan, and in no other task', async () => {

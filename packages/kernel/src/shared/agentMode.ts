@@ -57,6 +57,8 @@ export interface ModeShown {
   until?: number
   /** Set for the open project alone. */
   here?: true
+  /** While the project has its own mode, what it will follow if that is cleared or expires. */
+  global?: ModeSet
   /** What one press goes back to from 限时 or 全部放行, as `setAgentMode` takes it. */
   back?: AgentMode | null
 }
@@ -70,7 +72,7 @@ export function modeShown(here: ModeSet | undefined, own: ModeSet | undefined, n
   return {
     is,
     ...(timed ? { until: set.until } : {}),
-    ...(isHere ? { here: true as const } : {}),
+    ...(isHere ? { here: true as const, ...(own && { global: own }) } : {}),
     ...(timed || is === 'bypass' ? { back: set?.then ?? (isHere ? null : 'auto') } : {}),
   }
 }

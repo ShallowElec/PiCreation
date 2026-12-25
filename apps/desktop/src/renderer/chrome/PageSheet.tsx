@@ -2,7 +2,7 @@
 import { useEffect, useRef, type ComponentProps } from 'react'
 import { createPortal } from 'react-dom'
 import { holdsWords } from '../keys'
-import { escapes, held } from '../modal'
+import { escapes, held, ownsKeys } from '../modal'
 import { SidePanel } from './SidePanel'
 import './pageSheet.css'
 
@@ -18,7 +18,8 @@ export function PageSheet({
   // document has it before the window, on which the canvas lets go of what is selected by it.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!escapes(e) || held() || holdsWords(e.target)) return
+      // A place is under the sheet; a menu or a modal is above it.
+      if (!escapes(e) || (held() && !ownsKeys('place')) || holdsWords(e.target)) return
       e.stopPropagation()
       latest.current()
     }

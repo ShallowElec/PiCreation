@@ -7,13 +7,15 @@
  * a page with no shell that makes one asks the gateway itself, after a confirmation in the page, for a token the gateway
  * bounds (`PAGE_TOKEN_DAYS`, an allowance) and tells the person's other devices of.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { MODE_NAMES, modeShown, type AgentMode } from '@picreation/kernel/shared/agentMode'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { MODE_NAMES, type AgentMode } from '@picreation/kernel/shared/agentMode'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
+import { PAGE_TOKEN_DAYS, type MemberInfo } from '@picreation/kernel/shared/gateway'
 import { AGENT_SKILLS, SERVER_RAISE_VERSION, type AgentSkill } from '../../../shared/shell'
 import * as act from '../../actions'
 import { download } from '../../actions/files'
-import { MODE_NOTES, ModeControl, modesShown, useModesHere } from '../../agent/ModeControl'
+import { useMarked } from '../../agent/marked'
+import { MODE_NOTES, ModeSetting, useModeChanges, useModesHere } from '../../agent/ModeControl'
 import { Choice } from '../../canvas/controls'
 import { gateway, onGateway, onGatewayOpen } from '../../gateway'
 import { IconButton, Revoke } from '../../icons'
@@ -22,9 +24,8 @@ import { serverShell, shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip } from '../../ui/labels'
-import { useNow } from './Machines'
 import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
-import { agentAccessLabel, Grant, KEPT, keptSkills, listAgentTokens, listedToken, STOPPED, type ListedToken } from './agentTokens'
+import { Grant, hasFullAccess, KEPT, keptSkills, listAgentTokens, listedToken, STOPPED, type ListedToken } from './agentTokens'
 import { Making } from './NewAgentToken'
 import { When } from './Remote'
 import type { SettingId } from './settingsIndex'
@@ -99,35 +100,47 @@ function TurnCap({ store }: { store: Store }) {
 }
 
 export function ExternalAgents({ store }: { store: Store }) {
-  const kept = KEPT[useStore(store, (s) => (s.server ? 'server' : 'local'))]
+  const server = useStore(store, (s) => s.server)
+  const kept = server ? KEPT.server : KEPT.local
+  const role = server?.role ?? 'owner'
+  const marked = useMarked()
   const [tokens, setTokens] = useState<ListedToken[]>([])
   const own = useStore(store, (s) => s.principal.account)
-  const refresh = useCallback(() => void listAgentTokens(kept === KEPT.server).then(setTokens, act.failed), [kept])
-  const elsewhere = useStore(store, modesShown)
-  // A token is used from another window, the agent client's, so the list reads again as the person comes back to this
-  // one, and says when each was last used; the section shown again reads anew as it mounts.
-  useEffect(() => {
-    refresh()
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [refresh, elsewhere])
+  const latest = useRef(0)
+  const [stale, setStale] = useState(false)
+  const refresh = useCallback(() => {
+    const read = ++latest.current
+    void listAgentTokens(kept === KEPT.server).then(
+      (tokens) => {
+        if (read !== latest.current) return
+        setStale(false)
+        setTokens(tokens)
+      },
+      (error: unknown) => {
+        if (read !== latest.current) return
+        setStale(true)
+        act.failed(error)
+      },
+    )
+  }, [kept])
+  useModeChanges(store, refresh)
   // On a server, tokens are made, revoked and used from the person's other devices and the owner's page too: the
   // gateway tells of each, and what it told while its stream was down is read again when it is back.
   useEffect(() => {
     if (kept !== KEPT.server) return
     const stops = [
-      onGateway('agentTokens', (news) => news.account === own && setTokens(news.tokens.map(listedToken))),
+      onGateway('agentTokens', (news) => {
+        if (news.account !== own) return
+        latest.current++
+        setStale(false)
+        setTokens(news.tokens.map(listedToken))
+      }),
       onGatewayOpen(refresh),
     ]
     return () => stops.forEach((stop) => stop())
   }, [kept, own, refresh])
   const ids = useMemo(() => tokens.map((t) => t.id), [tokens])
-  const [here, readHere] = useModesHere(store, ids)
-  const now = useNow(tokens.some((t) => t.mode?.until !== undefined || here[t.id]?.until !== undefined))
-  const changed = () => {
-    refresh()
-    readHere()
-  }
+  const [here] = useModesHere(store, ids)
   return (
     <>
       {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}
@@ -139,14 +152,11 @@ export function ExternalAgents({ store }: { store: Store }) {
           {tokens.length === 0 ? (
             <Row label="尚无访问令牌" note="创建的访问令牌列在这里，可以随时撤销。" />
           ) : (
-            <TokenList tokens={tokens} revoke={(id) => void kept.revoke(id).catch(act.failed).then(refresh)}>
+            <TokenList tokens={tokens} role={role} revoke={(id) => void kept.revoke(id).catch(act.failed).then(refresh)}>
               {(t) => (
                 <>
-                  <Raise token={t} onServer={kept === KEPT.server} raised={changed} />
-                  <ModeControl
-                    agent={{ id: t.id, name: t.name, mode: modeShown(here[t.id], t.mode, now), ...(t.onPage && { onPage: true }) }}
-                    changed={changed}
-                  />
+                  {!hasFullAccess(t.scopes, role) && <Raise token={t} onServer={!!server} marked={marked} raised={refresh} />}
+                  <ModeSetting agent={t} here={stale ? 'failed' : here.get(t.id)} changed={refresh} />
                 </>
               )}
             </TokenList>
@@ -166,11 +176,18 @@ export function ExternalAgents({ store }: { store: Store }) {
  * Has a token that reaches less than 「全部」, as those made before there was one, reach it: after the desktop app's native
  * confirmation, else on a server's page after one in its row; in a browser on this machine's kernel there is no such way.
  */
-export function Raise({ token, onServer, raised }: { token: ListedToken; onServer: boolean; raised(): void }) {
+function Raise({ token, onServer, marked, raised }: { token: ListedToken; onServer: boolean; marked: boolean; raised(): void }) {
   const [asking, setAsking] = useState(false)
-  if (agentAccessLabel(token.scopes) === '全部') return null
-  // A server's page may be newer than the desktop app it opens in.
   const native = shell ? shell.security.raiseToken : serverShell && serverShell.version >= SERVER_RAISE_VERSION && serverShell.raiseToken
+  // The gateway requires the native dialog on a marked desktop, even if the page is newer than the app.
+  if (serverShell && marked && !native) return <small>权限少于「全部」。请更新桌面版后更改。</small>
+  // A raise keeps the allowance and expiry. The gateway checks the remaining time, not the original lifetime.
+  if (
+    onServer &&
+    !(native && marked) &&
+    (!token.limits?.allowance || token.expiresAt === null || token.expiresAt - Date.now() > PAGE_TOKEN_DAYS * 24 * 60 * 60 * 1000)
+  )
+    return <small>权限少于「全部」。请新建有额度、{PAGE_TOKEN_DAYS} 天内到期的令牌，或在已授权的桌面版更改。</small>
   const raise = async () => {
     setAsking(false)
     const done = native ? await native(token.id) : await gateway['agentTokens.raise'](token.id).then(() => true)
@@ -227,10 +244,12 @@ function Skills() {
 /** Tokens given out, each with what it may do, when it was last used and until when it holds, and 撤销, asked again in its row. */
 export function TokenList({
   tokens,
+  role,
   revoke,
   children,
 }: {
   tokens: ListedToken[]
+  role: MemberInfo['role']
   revoke(id: string): void
   /** What else is set of each, under it. */
   children?(token: ListedToken): ReactNode
@@ -243,7 +262,7 @@ export function TokenList({
           <div className="library-text">
             <span className="library-name">
               {t.name}
-              <Grant token={t} />
+              <Grant token={t} role={role} />
             </span>
             <When principal={t} now={Date.now()} />
             {children?.(t)}

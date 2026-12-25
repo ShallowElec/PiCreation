@@ -2,8 +2,8 @@
  * The tokens agents hold, as every page that names one has them: what they are called for what they reach, where they are
  * kept, and what the app says when it cannot set an agent up.
  */
-import type { Principal, Scope } from '@picreation/kernel/shared/auth'
-import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import { ROLES, type Principal, type Scope } from '@picreation/kernel/shared/auth'
+import type { AgentTokenInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
 import type { AgentConflict } from '../../../shared/shell'
 import { api } from '../../bridge'
@@ -15,7 +15,7 @@ export const TIERS = [
   { value: 'view', label: '仅查看', scopes: ['view'], note: '只能查看画布和图片。' },
   { value: 'edit', label: '可编辑', scopes: ['view', 'edit'], note: '可以查看和修改画布。' },
   { value: 'run', label: '可生成', scopes: ['view', 'edit', 'run'], note: '还可以生成图片和运行编辑步骤，可能产生费用。' },
-  { value: 'all', label: '全部', scopes: ['view', 'edit', 'run', 'own', 'admin'], note: '还可以改设置，管理插件、引擎、模型和机器。' },
+  { value: 'all', label: '全部', scopes: ROLES.owner, note: '还可以改设置，管理插件、引擎、模型和机器。' },
 ] as const satisfies readonly { value: string; label: string; scopes: readonly Scope[]; note: string }[]
 
 export type Tier = (typeof TIERS)[number]
@@ -31,10 +31,10 @@ export const listedToken = ({ lastSeen, ...token }: AgentTokenInfo): ListedToken
 })
 
 /** What a token may do, a chip each: its tier and its allowance. */
-export function Grant({ token: { scopes, limits } }: { token: Pick<ListedToken, 'scopes' | 'limits'> }) {
+export function Grant({ token: { scopes, limits }, role }: { token: Pick<ListedToken, 'scopes' | 'limits'>; role: MemberInfo['role'] }) {
   return (
     <>
-      <Chip>{agentAccessLabel(scopes)}</Chip>
+      <Chip>{agentAccessLabel(scopes, role)}</Chip>
       {limits?.allowance && <Chip>每个项目额度 {money(limits.allowance)}</Chip>}
     </>
   )
@@ -55,11 +55,14 @@ export const KEPT = {
 /** The current-account Agent principals the settings page lists. MCP has no online session state. */
 export const listAgentTokens = (onServer: boolean): Promise<ListedToken[]> => KEPT[onServer ? 'server' : 'local'].list()
 
+/** A member never needs admin. The gateway may store it after a raise, but enforces the person's current role. */
+export const hasFullAccess = (scopes: readonly Scope[], role: MemberInfo['role']): boolean =>
+  ROLES[role].every((scope) => scopes.includes(scope))
+
 /** The short permission name used in both settings and creative-project summaries. */
-export const agentAccessLabel = (scopes: readonly Scope[]): string => {
-  // A member's 全部 is what a member may, which is not the machine's.
-  const held = scopes.includes('own') ? [...new Set<Scope>([...scopes, 'admin'])] : scopes
-  const tier = TIERS.find((item) => item.scopes.length === held.length && item.scopes.every((scope) => held.includes(scope)))
+export const agentAccessLabel = (scopes: readonly Scope[], role: MemberInfo['role']): string => {
+  if (hasFullAccess(scopes, role)) return TIERS[3].label
+  const tier = TIERS.find((item) => item.scopes.length === scopes.length && item.scopes.every((scope) => scopes.includes(scope)))
   return tier?.label ?? '自定义权限'
 }
 

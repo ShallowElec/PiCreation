@@ -1,9 +1,10 @@
 import { inPlaceOf, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
+import { askedQuestions } from '@picreation/kernel/testing'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { act, type ReactNode } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AskCard } from '../ask/AskCard'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -21,6 +22,10 @@ vi.mock('../popover', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
+beforeEach(() => {
+  vi.spyOn(api, 'devices').mockResolvedValue([])
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
+})
 afterEach(() => vi.restoreAllMocks())
 
 const agent = (name: string, more: object = {}) =>
@@ -265,11 +270,41 @@ it('leads from 等你回答 to the question of that agent, before older ones', a
   expect(card.headings()).toEqual(['q2'])
 })
 
+async function waiting(name: string) {
+  const { questions, close } = await askedQuestions((message) => expect.fail(message))
+  try {
+    await questions.rule({
+      who: `external:${name}`,
+      agent: name,
+      account: 'owner',
+      joins: false,
+      as: () => 'move',
+      line: {
+        title: '移动',
+        effect: 'edit',
+        gives: [],
+        facts: [],
+        irreversible: false,
+        call: 'c1',
+        digest: 'move',
+        cards: {},
+        terms: [],
+        modes: ['review'],
+      },
+    })
+    return questions.pending()
+  } finally {
+    await close()
+  }
+}
+
 it('opens the question an agent waits with at one press beside its name', async () => {
-  const { store, click } = page([agent('Codex', { waiting: 'question:1' })])
-  act(() => store.set({ questions: [{ id: 'question:1', at: 1, agent: 'Codex', account: 'owner', lines: [] }] }))
+  const questions = await waiting('Codex')
+  const { id } = questions[0]!
+  const { store, click } = page([agent('Codex', { waiting: id })])
+  act(() => store.set({ questions }))
   await click('Codex：等你回答')
-  expect(store.state.question).toBe('question:1')
+  expect(store.state.question).toBe(id)
 })
 
 it.each([
@@ -277,9 +312,10 @@ it.each([
   ['at work for something else', [agent('Codex', moving)]],
 ])('leads to a question whose agent is %s', async (_, agents) => {
   const { store, click } = page(agents)
-  act(() => store.set({ questions: [{ id: 'question:1', at: 1, agent: 'Gemini', account: 'owner', lines: [] }] }))
+  const questions = await waiting('Gemini')
+  act(() => store.set({ questions }))
   await click('Gemini：等你回答')
-  expect(store.state.question).toBe('question:1')
+  expect(store.state.question).toBe(questions[0]!.id)
 })
 
 it('has one way to the agents in the bar with none at work and with one, whose open list stays as that begins', async () => {
@@ -307,6 +343,37 @@ it.each([
   expect(said().includes('Codex：全部放行，改回「全部审核」')).toBe(says)
 })
 
+it('keeps the time and the way back after an agent finishes until the grant expires', async () => {
+  vi.useFakeTimers({ now: 1000 })
+  try {
+    const own = inPlaceOf({ is: 'bypass', until: 4000 }, { is: 'review' })
+    vi.spyOn(api, 'devices').mockResolvedValue([
+      { id: 'Codex', kind: 'agent', name: 'Codex', scopes: ['view', 'edit', 'run'], mode: own, createdAt: 1, expiresAt: null },
+    ])
+    vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
+    const view = page([agent('Codex', { mode: modeShown(undefined, own, Date.now()) })])
+    await view.settle()
+    view.say()
+    expect(view.said()).toContain('Codex：全部放行，还剩 1 分钟，改回「全部审核」')
+    await view.settle(() => void vi.advanceTimersByTime(4000))
+    expect(view.said().some((word) => word.includes('改回'))).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('can take back a project-only grant for an idle built-in agent at one press', async () => {
+  vi.spyOn(api, 'devices').mockResolvedValue([])
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({ builtin: { is: 'bypass' } })
+  const reset = vi.spyOn(api, 'setAgentMode').mockResolvedValue(undefined)
+  const view = page([])
+  await view.settle()
+  const badge = view.said().find((word) => word.startsWith('Agent：全部放行') && word.includes('改回'))
+  expect(badge).toContain('仅此项目')
+  await view.click(badge!)
+  expect(reset).toHaveBeenCalledExactlyOnceWith({ agent: 'builtin', mode: null, here: true })
+})
+
 it('tells a screen reader that an agent begins, needs an answer and is stopped, and none of its steps', () => {
   const { say, text } = page([])
   say(agent('Codex', moving))
@@ -327,10 +394,12 @@ it.each([
 })
 
 it.each([
-  ['nothing for two minutes', { silent: 0, ...moving }, '一段时间没有动静'],
+  ['nothing for two minutes', { silent: 0, ...moving }, '2 分钟没有动静'],
   ['several pictures being made', { runs: 3, step: { ...moving.step, id: 'run:a', title: '正在生成' } }, '正在生成「灯塔」 等 3 项'],
+  ['an unanswered call', { waiting: 'q', step: { ...moving.step, over: true } }, '待确认：移动「灯塔」'],
   ['no call yet', {}, '正在思考'],
   ['its last call over', { step: { ...moving.step, over: true } }, '上一步：移动「灯塔」'],
 ])('says of an agent with %s what it does', (_, more, words) => {
+  vi.spyOn(Date, 'now').mockReturnValue(120_000)
   expect(doingText(agent('Codex', more))).toBe(words)
 })

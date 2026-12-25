@@ -706,6 +706,7 @@ it.each([
   ['a dot while one was at work just now', 60_000, true],
   ['none for one that called an hour ago', 3_600_000, false],
 ])('leads to the external agents, with %s', async (_, ago, dot) => {
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
   vi.spyOn(api, 'devices').mockResolvedValue([
     { id: 'a', kind: 'agent', name: 'Claude Code', scopes: ['view'], createdAt: 0, expiresAt: null, lastUsedAt: Date.now() - ago },

@@ -341,7 +341,7 @@ export class AgentService {
     return session
   }
 
-  async #prompt(text: string, caller: CallContext, title: string): Promise<{ turn: string }> {
+  async #prompt(text: string, caller: CallContext, title: string, continuedFrom?: string): Promise<{ turn: string }> {
     const session = this.#open()
     const conversation = this.#conversation(session, caller)
     if (conversation.running) return this.#steer(conversation.running, text)
@@ -371,6 +371,7 @@ export class AgentService {
     this.#turns.set(running.turn, running)
     this.#listen(session)
     const { turn, actor, accountName } = running
+    if (continuedFrom !== undefined) session.questions?.continued(conversation.asker, continuedFrom, turn)
     const agent = { turn, actor, account, standing: this.#o.mode(account), ...(accountName === undefined ? {} : { accountName }) }
     this.#o.live?.turnBegan(agent, session, () => this.#stop(running))
     this.#changed()
@@ -382,7 +383,7 @@ export class AgentService {
    * The person answered `question` of the agent in `session`: the turn that still runs hears it, else a yes starts the
    * conversation's next one. A no starts none, which would cost money to say nothing; the agent hears it when next asked.
    */
-  answered(session: Session, { who, lines }: Question): void {
+  answered(session: Session, { who, lines, turn }: Question): void {
     const conversation = [...(this.#conversations.get(session)?.values() ?? [])].find(({ asker }) => asker === who)
     if (!conversation || !session.questions) return
     const yes = lines.filter(({ answer }) => answer?.yes)
@@ -390,7 +391,12 @@ export class AgentService {
     const tell = async () => {
       const news = await session.questions!.news(who)
       if (news.length && this.#o.open() === session)
-        await this.#prompt(inNews(news), conversation.caller, `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`)
+        await this.#prompt(
+          inNews(news),
+          conversation.caller,
+          `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`,
+          turn,
+        )
     }
     tell().catch((error: unknown) => this.#o.warn(`could not tell the agent what the person answered: ${messageOf(error)}`))
   }

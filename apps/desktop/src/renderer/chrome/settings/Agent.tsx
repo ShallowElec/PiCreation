@@ -4,14 +4,14 @@
  * another window or by the CLI shows at once. A login's questions are asked under its provider's row, where it was
  * started, rather than in the corner.
  */
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
-import { BUILTIN, modeShown } from '@picreation/kernel/shared/agentMode'
+import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
-import { ModeControl, useModesHere } from '../../agent/ModeControl'
+import { ModeSetting, useModeChanges, useModesHere } from '../../agent/ModeControl'
 import { AskCard, useClaimAsks } from '../../ask/AskCard'
 import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
@@ -19,7 +19,6 @@ import { jump, placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
 import { Status, Chip as Tag } from '../../ui/labels'
-import { useNow } from './Machines'
 import { Group, Row, Setting, usePreferences } from './primitives'
 import { SETTINGS } from './settingsIndex'
 
@@ -110,11 +109,12 @@ const EFFORT = [
 /** How far the built-in agent goes by itself, which it may do otherwise in the open project (`agentModesHere`). */
 function OwnMode({ store }: { store: Store }) {
   const own = useStore(store, (s) => s.preferences.agentMode)
-  const [here, read] = useModesHere(store, OWN)
-  const now = useNow(true)
-  return <ModeControl agent={{ id: BUILTIN, name: 'Agent', mode: modeShown(here[BUILTIN], own, now) }} changed={read} />
+  const [ids, setIds] = useState<string[]>([])
+  const refresh = useCallback(() => setIds([BUILTIN]), [])
+  useModeChanges(store, refresh)
+  const [here, read] = useModesHere(store, ids)
+  return <ModeSetting agent={{ id: BUILTIN, name: 'Agent', mode: own }} here={here.get(BUILTIN)} changed={read} />
 }
-const OWN = [BUILTIN]
 
 /** A question of a login to a provider, which this page asks under that provider's row. */
 const providerLogin = (ask: PendingAsk) => ask.origin.kind === 'login' && ask.origin.provider !== undefined

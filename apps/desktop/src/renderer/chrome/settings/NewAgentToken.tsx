@@ -4,12 +4,13 @@
  */
 import type { McpLaunch } from '@picreation/kernel/shared/admin'
 import type { Scope } from '@picreation/kernel/shared/auth'
-import { PAGE_TOKEN_DAYS, type AgentMcp } from '@picreation/kernel/shared/gateway'
+import { PAGE_TOKEN_DAYS, type AgentMcp, type MemberInfo } from '@picreation/kernel/shared/gateway'
 import { useEffect, useState } from 'react'
 import {
   AGENT_CLIENTS,
   AGENT_SKILLS,
   SERVER_TOKENS_VERSION,
+  tokenSpending,
   type AgentClient,
   type AgentInstallRequest,
   type AgentTokenRequest,
@@ -143,6 +144,7 @@ function NewToken({
   const [days, setDays] = useState(String(PAGE_TOKEN_DAYS))
   const [asking, setAsking] = useState<AgentTokenRequest | null>(null)
   const [created, setCreated] = useState<(Made & { name: string }) | null>(null)
+  const role = store.state.server?.role ?? 'owner'
 
   // Kept in this component only, so the token is gone once the person is done or leaves the section.
   if (created) return <Created store={store} {...created} tokens={tokens} onDone={() => setCreated(null)} />
@@ -155,7 +157,14 @@ function NewToken({
     setCreated({ name: request.name, ...answer })
   }
   if (asking)
-    return <ConfirmToken request={asking} onCreate={() => finish(asking).then(() => setAsking(null))} onCancel={() => setAsking(null)} />
+    return (
+      <ConfirmToken
+        request={asking}
+        role={role}
+        onCreate={() => finish(asking).then(() => setAsking(null))}
+        onCancel={() => setAsking(null)}
+      />
+    )
 
   // Null when left empty, undefined when typed but not above 0.
   const runs = (tier.scopes as readonly Scope[]).includes('run')
@@ -187,13 +196,13 @@ function NewToken({
 
   return (
     <Group title="新建访问令牌" note="每个 Agent 客户端用一个访问令牌，便于分别撤销。创建前会再次确认。">
-      <Row label="权限" note={tier.note}>
+      <Row label="权限" note={tier.value === 'all' && role === 'member' ? '还可以改个人设置，管理自己的项目和密钥。' : tier.note}>
         <Choice value={tier.value} options={[...TIERS]} onChange={(v) => setTier(TIERS.find((t) => t.value === v) ?? tier)} />
       </Row>
       {runs && (
         <Row
           label="每个项目额度"
-          note={bounded ? '必填。额度内的花费直接执行，超出先询问。' : '额度内的花费直接执行，超出先询问；留空则每次询问。'}
+          note={`${bounded ? '必填。' : ''}${tokenSpending(bounded ? '超出额度再问' : '超出额度再问，留空则每个任务首次花钱先问你')}`}
         >
           <input
             className="pref-input budget"
@@ -306,7 +315,17 @@ function Install({ install, granted, made }: { install: Shell['security']['insta
  * A token the page is about to ask the gateway for, said back as it will be made: what it may do, for how long, and
  * that the person's other devices will hear of it. Only 创建 makes it.
  */
-function ConfirmToken({ request, onCreate, onCancel }: { request: AgentTokenRequest; onCreate(): Promise<void>; onCancel(): void }) {
+function ConfirmToken({
+  request,
+  role,
+  onCreate,
+  onCancel,
+}: {
+  request: AgentTokenRequest
+  role: MemberInfo['role']
+  onCreate(): Promise<void>
+  onCancel(): void
+}) {
   // A second click while the first is answered would make a second token.
   const [sending, setSending] = useState(false)
   const create = () => {
@@ -322,7 +341,7 @@ function ConfirmToken({ request, onCreate, onCancel }: { request: AgentTokenRequ
       note="持有它的 Agent 能以你的身份连接你在这台服务器上的项目，到期或撤销前一直有效；你的其他设备会收到通知。"
     >
       <Row label="权限">
-        <Grant token={request} />
+        <Grant token={request} role={role} />
         {request.ttlDays !== null && <Chip>{request.ttlDays} 天有效</Chip>}
       </Row>
       <Row label="访问令牌" note="创建后只显示一次。">

@@ -22,6 +22,7 @@ import { PageSheet } from '../chrome/PageSheet'
 import * as icon from '../icons'
 import { modelTitle } from '../labels'
 import { useStore, type State, type Store } from '../store'
+import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
 import {
   agreeing,
@@ -63,7 +64,12 @@ export function QuestionSheet({ store }: { store: Store }) {
   // The one last shown stays, to say how it ended.
   const [held, setHeld] = useState(here)
   if (here && here !== held) setHeld(here)
-  if (here && !readings[here.id]) setReadings({ ...readings, [here.id]: begun(here.lines) })
+  const reading = here && readings[here.id]
+  if (here && !reading) setReadings({ ...readings, [here.id]: begun(here.lines) })
+  // Another window answered the whole batch we opened with. The remaining lines can now be refused,
+  // but keep their ticks (or lack of them), rather than treating their arrival as a yes.
+  if (here && reading && !here.lines.some((line) => reading.opened.includes(line.id)))
+    setReadings({ ...readings, [here.id]: { ...reading, opened: here.lines.map((line) => line.id), word: '' } })
   const [last, setLast] = useState(id)
   if (last !== id) {
     setLast(id)
@@ -81,7 +87,7 @@ export function QuestionSheet({ store }: { store: Store }) {
       setReadings(({ [from]: reading, ...others }) =>
         next?.id === from && reading ? { ...others, [from]: goneOn(next.lines, reading) } : others,
       )
-      store.set({ question: next?.id ?? null })
+      if (store.state.question === from) store.set({ question: next?.id ?? null })
     },
     [answered, store],
   )
@@ -92,8 +98,11 @@ export function QuestionSheet({ store }: { store: Store }) {
   const arrived = id !== null && !here && !sending && unheard.has(id) && isAnswer
   useEffect(() => {
     if (arrived) goOn(id, [])
-    else if (id !== null && !question) store.set({ question: null })
-  }, [arrived, id, question, goOn, store])
+    else if (!here && !sending && over && isAnswer && store.state.question === id) {
+      store.set({ question: null })
+      toast(overText(over.agent, over))
+    } else if (id !== null && !question) store.set({ question: null })
+  }, [arrived, id, question, goOn, store, here, sending, over, isAnswer])
 
   if (id === null || !question || arrived) return null
   const answer = (reply: QuestionReply) => {
@@ -107,8 +116,9 @@ export function QuestionSheet({ store }: { store: Store }) {
       },
       (error: unknown) => {
         setSending(false)
-        const { message } = worded(error, 'question')
         if (!(error instanceof KernelError)) setUnheard((all) => new Set([...all, id]))
+        if (store.state.question !== id) return
+        const { message } = worded(error, 'question')
         if (!(error instanceof KernelError)) setProblem('没有收到回应，你的选择还在，请再试一次')
         else setProblem(error.code === 'unavailable' ? `${message}，你的选择还在` : message)
       },
@@ -133,8 +143,7 @@ export function QuestionSheet({ store }: { store: Store }) {
 }
 
 /** What the main button says is agreed to: 「允许删除 2 张」, or of several kinds 「同意 4 项，最多 US$0.16」. */
-function agreeText(lines: readonly QuestionLine[], doc: State['doc']): string {
-  const { most, unknown } = priceOfAll(lines)
+function agreeText(lines: readonly QuestionLine[], doc: State['doc'], { amounts, unknown }: ReturnType<typeof priceOfAll>): string {
   const titles = [...new Set(lines.map(({ title }) => title))]
   const ids = lines.flatMap(({ objects }) => objects.map((object) => object.id ?? ''))
   const deletes = lines.every(({ effect }) => effect === 'destructive')
@@ -144,8 +153,9 @@ function agreeText(lines: readonly QuestionLine[], doc: State['doc']): string {
     titles.length === 1
       ? `允许${titles[0]}${count > 1 || (deletes && ids.length) ? ` ${count} ${deletes ? unitOf(doc, ids) : '项'}` : ''}`
       : `同意 ${lines.length} 项`
-  const cost = most.map(money).join(' + ')
-  return `${what}${!cost ? '' : unknown ? `，${cost} 起` : `，最多 ${cost}`}`
+  const cost = amounts.map(money).join(' + ')
+  if (unknown) return `${what}，${cost ? `已知 ${cost}，另有未知费用` : '价格未知'}`
+  return cost ? `${what}，最多 ${cost}` : what
 }
 
 function Sheet({
@@ -175,7 +185,7 @@ function Sheet({
   const doc = useStore(store, (s) => s.doc)
   const at = useStore(
     store,
-    (s) => s.agents.find(({ waiting }) => waiting === question.id) ?? s.agents.find(({ name }) => name === question.agent),
+    (s) => s.agents.find(({ waiting }) => waiting === question.id) ?? s.agents.find(({ actor }) => actor === question.actor),
   )
   // The one it had stays once the agent is gone; one gone before has the first.
   const [colour, setColour] = useState(at?.colour ?? 0)
@@ -189,8 +199,9 @@ function Sheet({
   const later = lines.filter(({ id }) => !reading.opened.includes(id))
   const fates = fatesOf(lines, reading)
   const agreed = lines.filter(({ id }) => fates[id] === 'yes')
-  const reply = agreeing(lines, reading)
-  const { most, unknown } = priceOfAll(agreed)
+  const reply = agreeing(lines, reading, fates)
+  const price = priceOfAll(agreed)
+  const { amounts, unknown, caps } = price
   const isAll = agreed.length === lines.length
   const says = question.summary ?? question.task
   // What a yes as it stands would have done to each card, on the card.
@@ -198,7 +209,7 @@ function Sheet({
   if (over === undefined)
     for (const { title, objects } of agreed)
       for (const { id } of objects) if (id !== undefined) cards.set(id, new Set([...(cards.get(id) ?? []), title]))
-  const marked = JSON.stringify([...cards].map(([id, titles]) => [id, [...titles].join('、')]))
+  const marked = JSON.stringify([...cards].map(([id, titles]) => [id, `待确认：${[...titles].join('、')}`]))
   useEffect(() => {
     const marks = marksOf(store)
     marks.ask(agent, hue, new Map(JSON.parse(marked) as [string, string][]), store.state.doc)
@@ -273,7 +284,7 @@ function Sheet({
             onKeyDown={still}
             onClick={({ detail }) => detail > 1 || why !== undefined || answer(reply)}
           >
-            {agreeText(agreed, doc)}
+            {agreeText(agreed, doc, price)}
           </button>
         ) : (
           <button type="button" className="btn" onClick={others ? toNext : () => store.set({ question: null })}>
@@ -295,7 +306,7 @@ function Sheet({
           <p>{says}</p>
         </section>
       )}
-      <fieldset disabled={over !== undefined}>
+      <fieldset disabled={over !== undefined || sending}>
         {lines.length >= MANY && (
           <div className="question-all">
             <button
@@ -315,17 +326,23 @@ function Sheet({
           </>
         )}
       </fieldset>
-      {(most.length > 0 || unknown) && (
+      {(amounts.length > 0 || unknown) && (
         <div className="question-sum">
-          <Stat label={unknown ? '至少花' : '最多花'} mono>
-            {most.length ? most.map(money).join(' + ') : '价格未知'}
+          <Stat label={unknown ? '已知费用' : '最多花'} mono>
+            {amounts.length ? amounts.map(money).join(' + ') : '价格未知'}
           </Stat>
+          {caps.length > 0 && (
+            <Stat label="任务上限" mono>
+              {caps.map(money).join(' + ')}
+            </Stat>
+          )}
           <BudgetLeft store={store} />
         </div>
       )}
       {over === undefined && (
         <input
           className="question-word"
+          disabled={sending}
           maxLength={500}
           aria-label={`告诉 ${spaced(agent)}怎么改`}
           placeholder={`告诉 ${spaced(agent)}怎么改`}
@@ -388,7 +405,15 @@ function Row({
   ]
   const shown = open ? objects : objects.slice(0, NAMED)
   const changing = objects.filter(({ id }) => changes.some(({ node }) => node === id))
-  const more = why !== undefined || gives.length > 0 || models.length > 0 || !!platforms?.length || objects.length > NAMED
+  const more =
+    why !== undefined ||
+    gives.length > 0 ||
+    models.length > 0 ||
+    !!platforms?.length ||
+    objects.length > NAMED ||
+    changes.length > 0 ||
+    since.length > 0
+  const disclosure = { open, toggle: () => setOpen(!open) }
   return (
     <li className={`question-line${ticked ? '' : ' off'}${changed ? ' moved' : ''}`}>
       <button
@@ -422,13 +447,13 @@ function Row({
             {changing.slice(0, open ? undefined : 1).map((object, i) => (
               <div key={object.id ?? i} className="question-of">
                 <span>{object.name}</span>
-                <Changed changes={changes.filter(({ node }) => node === object.id)} names={names} />
+                <Changed changes={changes.filter(({ node }) => node === object.id)} names={names} disclosure={disclosure} />
               </div>
             ))}
             {!open && changing.length > 1 && <span className="question-gives">共 {changing.length} 项改动</span>}
           </>
         ) : (
-          <Changed changes={changes} names={names} />
+          <Changed changes={changes} names={names} disclosure={disclosure} />
         )}
         {!open && gives.length > 0 && !changes.length && (
           <span className="question-gives">{gives.map((given) => `${given.title}：${given.value}`).join('；')}</span>
@@ -451,7 +476,7 @@ function Row({
           <div className="question-refused">
             <Chip tone="warn">你之前拒绝过</Chip>
             {refused.word !== undefined && <span>你说：{refused.word}</span>}
-            {since.length ? <Changed changes={since} names={names} /> : <span>和那次一样</span>}
+            {since.length ? <Changed changes={since} names={names} disclosure={disclosure} /> : <span>和那次一样</span>}
           </div>
         )}
         {facts.map((fact) => (
@@ -468,16 +493,17 @@ function Row({
         )}
       </div>
       <span className="question-side">
-        <Price line={line} />
-        {/* That money does not come back is what its price says. */}
-        {irreversible && effect !== 'run' && <Chip tone="warn">不能撤销</Chip>}
-        {(more || objects.length > 1) && (
+        <span className="question-price">
+          <Price line={line} />
+          {irreversible && <Chip tone="warn">不能撤销</Chip>}
+        </span>
+        {more && (
           <button
             type="button"
             className="question-more"
             aria-expanded={open}
             aria-label={`${open ? '收起' : '展开'}${name}`}
-            onClick={() => setOpen(!open)}
+            onClick={disclosure.toggle}
           >
             <icon.ChevronDown />
           </button>
@@ -487,10 +513,10 @@ function Row({
   )
 }
 
-function Price({ line: { cost = [], unpriced, effect } }: { line: QuestionLine }) {
+function Price({ line: { cost = [], unpriced } }: { line: QuestionLine }) {
   if (cost.length) return <span className="ui-mono">{`${cost.map(money).join(' + ')}${unpriced ? ' 起' : ''}`}</span>
   if (unpriced) return <span>价格未知</span>
-  return effect === 'run' ? <span className="question-free">免费</span> : null
+  return <span className="question-free">免费</span>
 }
 
 /** A card by its name, with the way to it while it is there. */

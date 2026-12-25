@@ -40,6 +40,9 @@ const answer: FauxResponseStep = (context, options) => {
   const next = nextCall(context.messages)
   if (next) return next
   const last = context.messages.at(-1)
+  // A plan's answer is not proof a repeat was turned away: report the tool's own verdict.
+  if (last?.role === 'toolResult' && last.isError)
+    return fauxAssistantMessage(/^The person said no to q\d+ \(/.test(wordsOf(last)) ? '这次调用未获同意。' : '调用失败。')
   if (last?.role !== 'user') return fauxAssistantMessage('加好了。')
   const prompt = wordsOf(last)
   const signal = options?.signal

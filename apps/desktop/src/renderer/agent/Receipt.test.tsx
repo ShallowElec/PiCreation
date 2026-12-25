@@ -2,6 +2,7 @@ import type { Receipt } from '@picreation/kernel/shared/agent'
 import { CANCELLED, type ActivityNews, type ActivityPage, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { askedQuestions } from '@picreation/kernel/testing'
+import { inPlaceOf, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -20,6 +21,7 @@ vi.hoisted(() => {
 
 let hear: (news: ActivityNews) => void
 beforeEach(() => {
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
   vi.spyOn(api, 'on').mockImplementation(((channel: string, listener: typeof hear) => {
     // The page's own list listens too; the end is told to all of them.
     const before = hear
@@ -67,6 +69,7 @@ async function ended(
     openRequests: [],
     asks: [],
     questions: [],
+    preferences: {},
     project: { name: 'Sea' },
     plugins: { plugins: [] },
     contributions: { entries: [] },
@@ -228,12 +231,40 @@ it.each([
 })
 
 it('shows what the agent asks next though the pointer still rests on how the last task ended', async () => {
+  const questions = await pending()
   const view = await stoppedUnderPointer()
   await view.pass(1000)
-  const question = { id: 'question:1', at: 1, agent: 'Agent', account: 'owner', lines: [] }
-  await view.settle(() => view.store.set({ agents: [own({ id: 't2', waiting: question.id })], questions: [question] }))
+  const waiting = questions[0]!.id
+  await view.settle(() => view.store.set({ agents: [own({ id: 't2', waiting })], questions }))
   await view.click('Agent：等你回答')
-  expect([view.store.state.question, view.stops()]).toEqual([question.id, []])
+  expect([view.store.state.question, view.stops()]).toEqual([waiting, []])
+})
+
+it('keeps the next turn’s list and way back from 全部放行 available under the pointer, without another stop', async () => {
+  const view = await stoppedUnderPointer()
+  await view.pass(1000)
+  const mode = modeShown(undefined, inPlaceOf({ is: 'bypass' }, { is: 'auto' }))
+  await view.settle(() =>
+    view.store.set({
+      agents: [own({ id: 't2', mode })],
+      principal: { ...view.store.state.principal, scopes: ['view', 'edit', 'own'] },
+    }),
+  )
+  expect(view.said()).toEqual(expect.arrayContaining(['Agent：Agent', 'Agent：全部放行，改回「自动」']))
+  expect(view.stops()).toEqual([])
+  await view.fire('pointerout', 'at-work')
+  await view.pass(1000)
+  expect(view.stops()).toEqual(['停止「Agent」'])
+})
+
+it('keeps a question one press away while the pointer is on a different agent', async () => {
+  const questions = await pending()
+  const view = await ended([], {}, { agents: [codex()] })
+  await view.fire('pointerover', 'at-work')
+  const waiting = questions[0]!.id
+  await view.settle(() => view.store.set({ agents: [own({ waiting }), codex()], questions: questions.slice(0, 1) }))
+  await view.click('Agent：等你回答')
+  expect(view.store.state.question).toBe(waiting)
 })
 
 it('gives the bar to the agent that began meanwhile once the pointer left the result', async () => {
@@ -314,12 +345,12 @@ it('每一步 leads to the task in 活动', async () => {
   expect(view.store.state.place).toEqual({ place: 'activity', entry: 'end', from: CANVAS })
 })
 
-it('lists what its agent still waits for the person to decide, each a press from its sheet, and nothing of another’s', async () => {
+async function pending(external = 'Codex') {
   const asked = await askedQuestions((message) => expect.fail(message))
   try {
-    for (const [agent, title] of [
-      ['Agent', '删除'],
-      ['Codex', '移动'],
+    for (const [who, agent, title] of [
+      ['agent:owner\nwindow', 'Agent', '删除'],
+      ['external:codex', external, '移动'],
     ] as const) {
       const line = {
         title,
@@ -333,14 +364,22 @@ it('lists what its agent still waits for the person to decide, each a press from
         terms: [],
       } as const
       const wanted = { ...line, gives: [], facts: [], terms: [], modes: ['review' as const], price: { cost: [], unpriced: [], hourly: [] } }
-      const who = agent === 'Agent' ? 'agent:' : 'external:codex'
       await asked.questions.rule({ who, turn: 't1', agent, account: 'owner', joins: false, line: wanted, as: () => title })
     }
-    const view = await ended(THREE, {}, { questions: asked.questions.pending() })
-    expect(view.said().filter((said) => said.includes('想'))).toEqual(['Agent 想删除'])
-    await view.click('Agent 想删除')
-    expect([view.store.state.question, view.isOpen()]).toEqual([asked.questions.pending()[0]!.id, false])
+    return asked.questions.pending()
   } finally {
     await asked.close()
   }
+}
+
+it.each([
+  ['agent:builtin', 'Agent', 'Agent 想删除', 0],
+  ['external:codex', 'Agent', 'Agent 想移动', 1],
+  ['external:codex', 'Codex「工作室」', 'Codex『工作室』想移动', 1],
+] as const)('lists only what %s still waits for, even when its name %s is shared or quoted', async (actor, name, button, index) => {
+  const questions = await pending(name)
+  const view = await ended(THREE, { actor, name }, { questions })
+  expect(view.said().filter((said) => said.includes('想'))).toEqual([button])
+  await view.click(button)
+  expect([view.store.state.question, view.isOpen()]).toEqual([questions[index]!.id, false])
 })

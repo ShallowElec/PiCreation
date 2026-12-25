@@ -13,7 +13,7 @@ import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import { GATEWAY_CALLS, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
-import { AGENT_CLIENTS, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
+import { AGENT_CLIENTS, tokenSpending, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
 import { installAgent, type AgentInstallation } from './agentInstall'
 
 export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
@@ -100,11 +100,13 @@ const LIMITED = '这台电脑的权限和浏览器一样，经它加入的设备
 function grants(request: TokenRequest, holder: string): string[] {
   const allowance = request.limits?.allowance
   const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
-  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one. A new
-  // token never begins with 全部放行, the one mode that asks before none.
-  const asked = allowance ? `每个项目花费超过 ${allowance.amount} ${allowance.currency} 后` : '每次花钱'
-  const spending = `${asked}都会先问你，除非你把它的模式改为「全部放行」。`
-  return [`${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`]
+  const automatic = allowance
+    ? `每个项目额度为 ${allowance.amount} ${allowance.currency}，超出再问`
+    : '每个任务首次花钱先问你，超出同意的上限再问'
+  return [
+    `${holder}可以${allowed(request.scopes)}，${lasting(days)}。`,
+    ...(request.scopes.includes('run') ? [tokenSpending(automatic)] : []),
+  ]
 }
 
 /**
@@ -140,7 +142,7 @@ export function confirmLetLoose(parent: BrowserWindow | null, name: string, { he
   const where = `${server === undefined ? '' : `服务器「${server}」上`}${here ? '当前项目里' : '你的所有项目里'}`
   const detail = [
     `它在${where}做任何事都不再问你：花钱、删除、安装插件、更改设置、使用密钥和访问令牌，也不受预算和额度限制。`,
-    `${lengthOf(forMs)}。`,
+    `${lengthOf(forMs)}。${here ? '' : '其他项目的单独设置不变。'}`,
   ].join('\n\n')
   return confirmIn(parent, `让「${name}」全部放行？`, detail, '全部放行')
 }

@@ -77,7 +77,13 @@ function around(text: string, first: boolean, last: boolean): string {
 
 const clipped = (text: string) => ([...text].length > GONE ? `${[...text].slice(0, GONE).join('')}…` : text)
 
-function Change({ change, names }: { change: ActivityChange; names: Names }) {
+/** In a plan, one press on the row opens all of its changes together. */
+interface Disclosure {
+  open: boolean
+  toggle(): void
+}
+
+function Change({ change, names, disclosure }: { change: ActivityChange; names: Names; disclosure: Disclosure | undefined }) {
   const [was, is] = [valueText(change.field, change.before, names), valueText(change.field, change.after, names)]
   if (change.field === 'card' || change.secret || (was === undefined && is === undefined)) return <li>{changeText(change, names)}</li>
   const name = <span className="change-name">{fieldName(change, names)}</span>
@@ -92,20 +98,31 @@ function Change({ change, names }: { change: ActivityChange; names: Names }) {
   return (
     <li>
       {name}
-      <Long was={was} is={is} cut={cut} />
+      <Long was={was} is={is} cut={cut} disclosure={disclosure} />
     </li>
   )
 }
 
 /** A long value: what differs from what it `was`, and at a press both whole. `cut` where the record has only a part of them. */
-function Long({ was, is, cut }: { was: string | undefined; is: string | undefined; cut: boolean }) {
-  const [open, setOpen] = useState(false)
+function Long({
+  was,
+  is,
+  cut,
+  disclosure,
+}: {
+  was: string | undefined
+  is: string | undefined
+  cut: boolean
+  disclosure: Disclosure | undefined
+}) {
+  const [own, setOwn] = useState(false)
+  const { open, toggle } = disclosure ?? { open: own, toggle: () => setOwn(!own) }
   const parts = useMemo(() => apart(was ?? '', is ?? '', cut), [was, is, cut])
   const several = parts.filter(({ both }) => both === undefined).length > 1
   const whole = (side: 'old' | 'now') =>
     parts.map((part, i) => (part.both === undefined ? part[side] && <mark key={i}>{part[side]}</mark> : part.both))
   return (
-    <button type="button" className="change-text" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <button type="button" className="change-text" aria-expanded={open} onClick={toggle}>
       {open ? (
         <>
           {was !== undefined && <del>{is === undefined ? was : whole('old')}</del>}
@@ -129,11 +146,11 @@ function Long({ was, is, cut }: { was: string | undefined; is: string | undefine
   )
 }
 
-export const Changed = ({ changes, names }: { changes: readonly ActivityChange[]; names: Names }) =>
+export const Changed = ({ changes, names, disclosure }: { changes: readonly ActivityChange[]; names: Names; disclosure?: Disclosure }) =>
   changes.length > 0 && (
     <ul className="changes">
       {changes.map((change, i) => (
-        <Change key={i} change={change} names={names} />
+        <Change key={i} change={change} names={names} disclosure={disclosure} />
       ))}
     </ul>
   )

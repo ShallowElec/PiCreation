@@ -7,7 +7,9 @@ import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { holdModal } from '../modal'
 import { Store } from '../store'
+import * as notices from '../toast'
 import { AgentMark } from '../agent/AgentMark'
 import { openQuestion } from '../agent/results'
 import { QuestionSheet } from './QuestionSheet'
@@ -154,6 +156,65 @@ it('says what the agent wants, whose word its reason is, each thing it would do 
   expect(view.said()).toEqual(expect.arrayContaining(['拒绝', '同意 3 项，最多 US$0.16']))
 })
 
+it('keeps an unknown price separate from the known cost and the cap a yes grants for this task', async () => {
+  const { view, ask, run, open } = await page()
+  const unpriced = [{ task: 'image', on: 'local', model: 'demo', platform: 'demo' }]
+  await ask(run(0.25, { cap: usd(1), price: { cost: [usd(0.25)], unpriced, hourly: [] } }))
+  await open()
+  expect(view.text()).toContain('已知费用US$0.25')
+  expect(view.text()).toContain('任务上限US$1.00')
+  expect(view.said()).toContain('允许生成，已知 US$0.25，另有未知费用')
+})
+
+it('closes on Escape over settings, after the menu on top of it, without answering', async () => {
+  const { view, ask, open, line, answer, questions } = await page()
+  const closePlace = holdModal('place')
+  try {
+    await ask(line('移动'))
+    await open()
+    const escape = () => view.tell('keydown', { key: 'Escape', target: {}, stopPropagation: () => undefined })
+    const closeMenu = holdModal('menu', { above: true, covers: false })
+    try {
+      await escape()
+      expect(view.wants()).toBe('Codex 想移动')
+    } finally {
+      closeMenu()
+    }
+    await escape()
+    expect(view.wants()).toBeUndefined()
+    expect(answer).not.toHaveBeenCalled()
+    expect(questions.pending()).toHaveLength(1)
+  } finally {
+    closePlace()
+  }
+})
+
+it('says which changes are free and marks money that cannot be taken back on its own line', async () => {
+  const { view, ask, line, run, open } = await page()
+  await ask(line('移动'))
+  await ask(run(0.04), 'Claude')
+  await open()
+  expect(view.text()).toContain('免费')
+  expect(view.text()).not.toContain('最多花')
+  await view.click('还有 1 个')
+  expect(view.text()).toContain('US$0.04不能撤销')
+})
+
+it('shows both prompts in full on expanding a line of a long plan', async () => {
+  const { view, ask, line, cards, open } = await page()
+  const same = '海上日出'.repeat(499)
+  await ask(
+    line('改提示词', {
+      cards: cards('a'),
+      changes: [{ node: 'a', field: 'recipe.prompt', before: { text: `${same}白天` }, after: { text: `${same}夜里` } }],
+    }),
+  )
+  await open()
+  expect(view.text()).not.toContain(same)
+  await view.click('展开改提示词「灯塔」')
+  expect(view.text()).toContain(`${same}白天${same}夜里`)
+})
+
 /** The prompt of card `a` as a call would change it to `to`. */
 const prompt = (to: string) => ({ node: 'a', field: 'recipe.prompt', before: { text: '白天' }, after: { text: to } })
 
@@ -167,6 +228,28 @@ it('says that the person said no before, with their word, and each thing that is
   await open()
   const [, refused] = view.text().split('你之前拒绝过')
   for (const said of ['你说：太贵了', '4 → 1', '夜里 → 黄昏', 'US$0.16 → US$0.04']) expect(refused).toContain(said)
+})
+
+it.each([false, true])('compares fields, arguments and costs present only in one proposal (removed: %s)', async (removed) => {
+  const { view, ask, line, cards, open, questions } = await page()
+  const base = { cards: cards('a'), about: ['a'] }
+  const one = line('修改', { ...base, changes: [prompt('海上')] })
+  const more = line('修改', {
+    ...base,
+    digest: 'two',
+    changes: [prompt('海上'), { node: 'a', field: 'recipe.width', before: { text: '1024' }, after: { text: '1536' } }],
+    gives: [{ title: '张数', value: '四张' }],
+    cost: [usd(0.25)],
+  })
+  await ask(removed ? more : one)
+  const [{ id, lines }] = questions.pending() as [Pending]
+  await questions.answer(id, { yes: {}, no: [lines[0]!.id] }, ME)
+  await ask(removed ? one : more)
+  await open()
+  const [, compared] = view.text().split('你之前拒绝过')
+  expect(compared).toContain(removed ? '1536 → 1024' : '1024 → 1536')
+  expect(compared).toContain(removed ? '四张 → 无' : '四张')
+  expect(compared).toContain(removed ? 'US$0.25 → 免费' : '免费 → US$0.25')
 })
 
 it('names the first kinds of things a long plan would do, and counts them all', async () => {
@@ -208,6 +291,19 @@ it('ticks again what a line needs, with it', async () => {
   expect(ticks()).toEqual(['添加 true', '生成 true'])
 })
 
+it('can refuse the lines left after another window answered all those the sheet opened with', async () => {
+  const { view, ask, line, open, answer, questions, does, ticks } = await page()
+  await ask(line('移动'), 'Codex', true)
+  await open()
+  await does(() => ask(line('改名'), 'Codex', true))
+  const [{ id, lines }] = questions.pending() as [Pending]
+  await does(() => questions.answer(id, { yes: {}, no: [lines[0]!.id] }, ME))
+  expect(ticks()).toEqual(['改名 false'])
+  await view.click('拒绝')
+  expect(answer).toHaveBeenCalledExactlyOnceWith(id, { yes: {}, no: [lines[1]!.id] })
+  expect(questions.pending()).toEqual([])
+})
+
 it('shows a line that came since apart and unticked, answers it with nothing, and asks about it next', async () => {
   const { view, ask, line, open, answer, ticks, does, questions } = await page()
   await ask(line('移动'), 'Codex', true)
@@ -247,13 +343,17 @@ it.each<[string, (questions: Questions, id: string, line: { id: string; as: stri
   ['by one that asks for more', (q) => q.withdraw(() => true, 'covered'), 'Codex 已把它并入另一个询问'],
 ])('says how a question ended %s, and offers no answer to it any more', async (_, ends, said) => {
   const { view, ask, line, open, questions, does } = await page()
+  const notice = vi.spyOn(notices, 'toast').mockReturnValue(1)
   await ask(line('移动'))
   await open()
   const [question] = questions.pending()
   await does(() => ends(questions, question!.id, question!.lines[0]!))
-  expect([view.text().includes(said), view.said().includes('拒绝')]).toEqual([true, false])
-  await view.click('关闭')
+  expect(view.said()).not.toContain('拒绝')
+  const elsewhere = said.startsWith('已在')
+  expect(elsewhere ? notice.mock.calls.flat() : view.text()).toContain(said)
+  if (!elsewhere) await view.click('关闭')
   expect(view.wants()).toBeUndefined()
+  notice.mockRestore()
 })
 
 it('keeps what was ticked when no answer came back, and takes a second press after the first arrived for done', async () => {
@@ -270,6 +370,73 @@ it('keeps what was ticked when no answer came back, and takes a second press aft
   expect([ticks(), view.text().includes('你的选择还在')]).toEqual([['移动 true', '改名 false'], true])
   await does(() => questions.answer(id, taken, ME))
   expect(view.wants()).toBe('Claude 想生成')
+})
+
+it('does not reopen a sheet closed while an answer was on the way', async () => {
+  const { view, ask, line, open, answer, questions, does } = await page()
+  for (const agent of ['Codex', 'Claude']) await ask(line('移动'), agent)
+  await open()
+  const sent = Promise.withResolvers<void>()
+  answer.mockImplementationOnce(async (id, reply) => {
+    await sent.promise
+    return questions.answer(id, reply, ME)
+  })
+  await view.fire('click', '允许移动')
+  await view.fire('click', '关闭Agent 的询问')
+  await does(() => {
+    sent.resolve()
+    return answer.mock.results[0]!.value as Promise<unknown>
+  })
+  expect(view.wants()).toBeUndefined()
+  expect(questions.pending().map(({ agent }) => agent)).toEqual(['Claude'])
+})
+
+it('does not grant a changed prerequisite through its dependent’s tick', async () => {
+  const { view, plan, run, line, open, ticks, change, cards, answer } = await page()
+  await plan(line('修改', { cards: cards('a') }), run(0.04, { needs: [1] }))
+  await open()
+  await change('a')
+  await view.click('生成')
+  expect(ticks()).toEqual(['修改「灯塔」 false', '生成 false'])
+  await view.click('同意')
+  expect(answer).not.toHaveBeenCalled()
+  await view.click('修改「灯塔」')
+  expect(ticks()).toEqual(['修改「灯塔」 true', '生成 true'])
+})
+
+it('keeps a later question open if an answer sent before switching arrives late', async () => {
+  const { view, ask, line, open, answer, questions, does } = await page()
+  for (const agent of ['Codex', 'Claude', 'Pi']) await ask(line('移动'), agent)
+  await open()
+  const sent = Promise.withResolvers<void>()
+  answer.mockImplementationOnce(async (id, reply) => {
+    await sent.promise
+    return questions.answer(id, reply, ME)
+  })
+  await view.fire('click', '允许移动')
+  await view.fire('click', '还有 2 个')
+  await view.fire('click', '还有 2 个')
+  expect(view.wants()).toBe('Pi 想移动')
+  await does(() => {
+    sent.resolve()
+    return answer.mock.results[0]!.value as Promise<unknown>
+  })
+  expect(view.wants()).toBe('Pi 想移动')
+})
+
+it('can send a lost answer again, with the same lines and word', async () => {
+  const { view, ask, line, open, answer, questions } = await page()
+  await ask(line('移动'), 'Codex', true)
+  await ask(line('改名'), 'Codex', true)
+  await open()
+  await view.click('改名')
+  await view.type('告诉 Codex 怎么改', '名字保留')
+  answer.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  await view.click('允许移动')
+  expect(view.text()).toContain('你的选择还在')
+  await view.click('允许移动')
+  expect(answer.mock.calls[1]).toEqual(answer.mock.calls[0])
+  expect(questions.pending()).toEqual([])
 })
 
 it('goes on to the next question after an answer, and says how many wait', async () => {
@@ -320,9 +487,9 @@ it('marks on the canvas what a yes would do to each card, but one taken out, unt
   const { view, store, plan, line, run, cards, open } = await page()
   await plan(line('改名', { cards: cards('a') }), run(0.04, { cards: cards('a') }), run(0.12, { cards: cards('b') }))
   await open()
-  expect(view.text()).toMatch(/^Codex 改名、生成Codex 生成Codex/)
+  expect(view.text()).toMatch(/^Codex 待确认：改名、生成Codex 待确认：生成Codex/)
   await view.click('生成「海鸥」')
-  expect(view.text()).toMatch(/^Codex 改名、生成CodexCodex 想/)
+  expect(view.text()).toMatch(/^Codex 待确认：改名、生成CodexCodex 想/)
   await view.settle(() => store.set({ question: null }))
   expect(view.text()).toBe('')
 })

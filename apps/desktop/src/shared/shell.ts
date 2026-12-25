@@ -53,6 +53,9 @@ export interface LocalPort {
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
 export type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
+/** Spending by mode, both before the person makes a token and in the system's confirmation. */
+export const tokenSpending = (automatic: string) => `「全部审核」下先问你；「自动」下${automatic}；「全部放行」下不询问，也不限额。`
+
 /** The coding agents the desktop app installs PiCreation into, each by its own name. */
 export const AGENT_CLIENTS = { codex: 'Codex', 'claude-code': 'Claude Code' } as const
 

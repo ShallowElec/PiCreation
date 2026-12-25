@@ -243,7 +243,7 @@ function MemberTokens({ m }: { m: MemberInfo }) {
   return (
     <div className="member-tokens">
       <small>Agent 访问令牌</small>
-      <TokenList tokens={tokens} revoke={(id) => void gateway['agentTokens.revoke'](id).then(read, act.failed)} />
+      <TokenList tokens={tokens} role={m.role} revoke={(id) => void gateway['agentTokens.revoke'](id).then(read, act.failed)} />
     </div>
   )
 }

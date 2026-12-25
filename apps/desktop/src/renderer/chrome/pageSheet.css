@@ -45,6 +45,14 @@ body:has(.page-sheet) .canvas :is(.minimap, .zoom-cluster) {
   gap: 10px;
 }
 
+.page-sheet-name > .agent-who {
+  min-width: 0;
+}
+
+.page-sheet-name > .btn {
+  flex: none;
+}
+
 .page-sheet-name time {
   color: var(--sr-t3);
   font-size: 12.5px;

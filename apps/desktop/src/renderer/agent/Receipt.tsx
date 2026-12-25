@@ -22,7 +22,7 @@ import { held } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat, Status } from '../ui/labels'
-import { agentHue, agentName } from './marks'
+import { agentHue } from './marks'
 import { costsText } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
 import { endTone, endWord, hasSheet, openQuestion, setResult, type TaskResult } from './results'
@@ -272,7 +272,7 @@ function Result(o: {
         </p>
       )}
       {end.detail && <code className="task-detail">{end.detail}</code>}
-      <Waiting store={store} agent={agentName(end)} />
+      <Waiting store={store} end={end} />
       <WaysOn store={store} end={end} />
       {end.said && <p className="task-said">{saidText(end)}</p>}
       {lines.length ? (
@@ -284,15 +284,16 @@ function Result(o: {
   )
 }
 
-/** What `agent` still waits for the person to decide, each with the way to it. */
-function Waiting({ store, agent }: { store: Store; agent: string }) {
+/** What the agent whose task ended still waits for the person to decide, each with the way to it. */
+function Waiting({ store, end }: { store: Store; end: ActivityView }) {
   const questions = useStore(store, (s) => s.questions)
-  const its = questions.filter((question) => question.agent === agent)
+  const account = useStore(store, drafterOf)
+  const its = questions.filter((question) => question.actor === end.actor && question.account === account)
   if (!its.length) return null
   return (
     <section className="task-waiting">
       <h4>等你决定</h4>
-      {its.map(({ id, lines }) => (
+      {its.map(({ id, lines, agent }) => (
         <button key={id} type="button" className="btn small" onClick={() => openQuestion(store, id)}>
           {wants(agent, lines)}
         </button>

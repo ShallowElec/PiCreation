@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { answered, answerWith, launch, makePicture, openSample, stillCamera, test } from './app'
+import { answered, answerWith, launch, makePicture, openSample, stillCamera, test, unfoldPlaces } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
@@ -177,17 +177,38 @@ test('in 全部审核 the agent asks with a plan, and does the line the person l
   const { app, window, call, modes, inList, asks, sheet } = await beside()
   try {
     await inList(() => modes.getByRole('radio', { name: '全部审核' }).click())
-    const add = (prompt: string): [string, object] => ['create_pictures', { pictures: [{ prompt }] }]
-    const lines = [add('灯塔'), add('海鸥')].map(([tool, args]) => ({ tool, args }))
-    await call(['propose_plan', { summary: '先加两张图', lines }], add('灯塔'))
+    const calls: [string, object][] = ['灯塔', '海鸥'].map((prompt) => ['create_pictures', { pictures: [{ prompt }] }])
+    const lines = calls.map(([tool, args]) => ({ tool, args }))
+    // Try both in the same script: another prompt from the person would lift the refusal.
+    await call(['propose_plan', { summary: '先加两张图', lines }], ...calls)
 
     await asks.click()
     await expect(sheet).toContainText('先加两张图')
     await expect(window.locator('.node')).toHaveCount(0)
-    await sheet.getByRole('checkbox').nth(1).click()
-    await sheet.getByRole('button', { name: '允许添加图片' }).click()
+    const second = sheet.getByRole('checkbox').nth(1)
+    await second.press('Space')
+    await expect(second).not.toBeChecked()
+    const allow = sheet.getByRole('button', { name: '允许添加图片' })
+    await allow.press('Enter')
+    await expect(sheet).toContainText('回车不会回答，请点按钮，或按空格')
+    await expect(window.locator('.node')).toHaveCount(0)
+    await allow.press('Space')
 
     await expect(sheet).toHaveCount(0)
+    await expect(window.locator('.node')).toHaveCount(1)
+
+    // The first card may appear before the second call reaches the gate. Wait for that call's own outcome.
+    await unfoldPlaces(window)
+    await window.getByRole('button', { name: '活动', exact: true }).click()
+    const task = window.getByRole('region', { name: '任务详情' })
+    await expect(task).toContainText('Agent 说：这次调用未获同意。')
+    const declined = task.getByRole('listitem').filter({ hasText: '未同意' })
+    await declined.getByRole('button', { name: '详情' }).click()
+    await declined.getByRole('button', { name: '原始数据' }).click()
+    await expect(declined).toContainText('海鸥')
+    await window.keyboard.press('Escape')
+    await expect(task).toHaveCount(0)
+    await expect(asks).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node')).toContainText('灯塔')
   } finally {

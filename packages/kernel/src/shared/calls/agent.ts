@@ -4,6 +4,8 @@ import type { AgentState } from '../agent'
 import { modeRequestSchema, type ModeSet } from '../agentMode'
 import { call, type CallTable } from '../rpc'
 
+export const MODES_BATCH = 100
+
 export const agentCalls = {
   /** Stops an agent at work, by its id (`AgentAtWork`): what it does is aborted, its runs are called off, and its later calls refused. */
   stopAgent: call('edit', z.string().min(1)).returns({
@@ -23,7 +25,7 @@ export const agentCalls = {
     undo: { by: 'setAgentMode' },
   }),
   /** The modes that win over their own in the open project, of those of the caller's agents named that have one. */
-  agentModesHere: call('own', z.array(z.string().min(1)).max(100)).returns<Record<string, ModeSet>>({
+  agentModesHere: call('own', z.array(z.string().min(1)).max(MODES_BATCH)).returns<Record<string, ModeSet>>({
     plumbing: 'What the page draws the mode of an agent from that is not at work',
   }),
   /** Logs the agent in with a provider; what the login asks reaches the calling page as questions. */

@@ -168,14 +168,16 @@ it.each([
   [
     'its allowance, which counts in each project',
     { allowance: { amount: 5, currency: 'USD' } },
-    '每个项目花费超过 5 USD 后都会先问你，除非你把它的模式改为「全部放行」',
+    '「自动」下每个项目额度为 5 USD，超出再问',
   ],
-  ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你，除非你把它的模式改为「全部放行」'],
+  ['how a task gets its cap without an allowance', undefined, '「自动」下每个任务首次花钱先问你，超出同意的上限再问'],
 ])('asking for an agent token that may run says %s', async (_, limits, words) => {
   ask.mockResolvedValue(CANCEL)
   const { access } = calls(OFF)
   await access.createToken({ name: 'Claude', kind: 'agent', scopes: ['view', 'run'], ttlDays: 1, ...(limits && { limits }) })
   expect(shown()).toContain(words)
+  expect(shown()).toContain('「全部审核」下先问你')
+  expect(shown()).toContain('「全部放行」下不询问，也不限额')
 })
 
 it('names the token to reach all there is by the kernel’s list, not the page’s word, and raises it once allowed', async () => {
@@ -196,6 +198,7 @@ it.each([
   expect(await access.letLoose(request)).toBe(true)
   const said = `${(ask.mock.calls[0]?.[0] as { message: string }).message}${shown()}`
   expect(words.filter((word) => !said.includes(word))).toEqual([])
+  expect(said.includes('其他项目的单独设置不变')).toBe(!request.here)
   expect(made).toEqual([['agents.letLoose', request]])
 })
 
@@ -233,7 +236,7 @@ it('asks nothing about 全部放行 for an agent the kernel does not list', asyn
 it('asking to install into an agent names the files it writes and all the agent may do', async () => {
   ask.mockResolvedValue(CANCEL)
   await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view', 'run'] })
-  const said = ['~/.codex/config.toml', '~/.codex/skills', '查看画布、生成图片', '每次花钱都会先问你']
+  const said = ['~/.codex/config.toml', '~/.codex/skills', '查看画布、生成图片', '每个任务首次花钱先问你']
   expect(said.filter((words) => !shown().includes(words))).toEqual([])
 })
 

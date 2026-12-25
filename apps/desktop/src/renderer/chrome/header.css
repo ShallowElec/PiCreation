@@ -314,8 +314,12 @@ span.header-project > span {
 
 .header-right[data-tight~='8'] .at-work-button:has(> .agent-who) > :not(.agent-who, .ui-chip),
 .header-right[data-tight~='9']:has(.agent-who) .queue-pill,
-.header-right[data-tight~='9'] .mode-badge,
 .header-right[data-tight~='10'] .at-work-button > .ui-chip {
+  display: none;
+}
+
+.header-right[data-tight~='1'] .mode-badge-name,
+.header-right[data-tight~='8'] .at-work-ask-name {
   display: none;
 }
 
@@ -478,5 +482,29 @@ span.header-project > span {
 
   .header-pages button {
     width: 48px;
+  }
+}
+
+/* Keep the agent's question and stop in reach on a phone; only the project name yields its space. */
+@media (width < 540px) {
+  .frame-header:has(.at-work-ask, .mode-badge) {
+    grid-template-columns: minmax(28px, 1fr) auto minmax(148px, 1fr);
+    padding-inline: 4px;
+  }
+
+  .frame-header:has(.at-work-ask, .mode-badge) .header-pages button {
+    width: clamp(30px, 10vw, 42px);
+  }
+
+  .frame-header:has(.at-work-ask, .mode-badge) .header-left {
+    overflow: hidden;
+  }
+
+  .header-right:has(.at-work-ask, .mode-badge) .at-work :is(.btn, .home-nav-btn) {
+    padding-inline: 6px;
+  }
+
+  .header-right:has(.at-work-ask, .mode-badge) .at-work-ask svg {
+    display: none;
   }
 }

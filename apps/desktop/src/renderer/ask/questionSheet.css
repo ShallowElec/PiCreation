@@ -38,6 +38,14 @@
   overflow-wrap: anywhere;
 }
 
+/* The action stays at the foot, even when the person was reading the last line of a long plan. */
+.question-problem {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sr-s0);
+}
+
 .question-all {
   display: flex;
   justify-content: flex-end;
@@ -53,6 +61,7 @@
 }
 
 .question-line {
+  position: relative;
   display: grid;
   grid-template-columns: 24px 60px minmax(0, 1fr) auto;
   gap: 4px 10px;
@@ -183,6 +192,24 @@
   white-space: nowrap;
 }
 
+.question-price {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+
+/* The row opens its details, but its tick and every link still have their own press. */
+.question-more::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.question-line :is(.question-tick, .link, button.change-text) {
+  position: relative;
+  z-index: 1;
+}
+
 .question-free {
   color: var(--sr-t3);
 }
@@ -196,7 +223,7 @@
   color: var(--sr-t3);
 }
 
-.question-more:hover {
+.question-more:is(:hover, :focus-visible) {
   background: var(--sr-s3);
   color: var(--sr-t1);
 }
