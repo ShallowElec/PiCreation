@@ -1,8 +1,8 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { audible, CAPTION_HEIGHT, type PlayedCut } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
+import { audible, CAPTION_HEIGHT, captionFoot, type PlayedCut } from '@picreation/kernel/shared/timeline'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import { Said } from '../said'
 import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
 import { MonitorAudio } from './monitorAudio'
@@ -194,7 +194,16 @@ export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight 
   }, [cut.fps, length, onPause, onSeek, playing, stopAll])
 
   const aspect = `${cut.width} / ${cut.height}`
-  const height = cut.captionHeight ?? CAPTION_HEIGHT
+  // Their box, and with it the pointer, is gone where no caption is shown.
+  if (dragged && !captions.length) setDragged(null)
+  const captionBox = useRef<HTMLDivElement>(null)
+  const [block, setBlock] = useState(0)
+  // Only the page knows into how many lines they break.
+  useLayoutEffect(() => {
+    const box = captionBox.current
+    if (box) setBlock((100 * box.offsetHeight) / (box.offsetParent?.clientHeight || Infinity))
+  }, [captions, cut.captionSize, cut.width, cut.height])
+  const height = captionFoot(cut.captionHeight ?? CAPTION_HEIGHT, block)
   const screenStyle = { '--film-aspect': aspect } as CSSProperties
   return (
     <section className="film-monitor" aria-label="节目监视器">
@@ -274,6 +283,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight 
         ))}
         {captions.length > 0 && (
           <div
+            ref={captionBox}
             className={`film-monitor-captions${onCaptionHeight ? ' movable' : ''}`}
             style={{ '--caption-size': `${cut.captionSize ?? 4.4}cqh`, bottom: `${dragged?.to ?? height}%` } as CSSProperties}
             onPointerDown={(event) => {
@@ -284,6 +294,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight 
             }}
             onPointerMove={(event) => {
               if (!dragged) return
+              if (!event.buttons) return setDragged(null)
               const { offsetParent, offsetHeight } = event.currentTarget
               const share = 100 / (offsetParent?.clientHeight || 1)
               const to = Math.round(dragged.from + (dragged.y - event.clientY) * share)

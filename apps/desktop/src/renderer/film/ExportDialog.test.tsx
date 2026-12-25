@@ -450,3 +450,22 @@ it('says that a film was saved, and shows it there, when the dialog was closed a
   action!.run()
   expect(reveal).toHaveBeenCalledWith('/home/me/成片')
 })
+
+it('embeds the captions where they cannot be burnt in, unless the person asks for that', async () => {
+  const check = vi.spyOn(api, 'checkFilm').mockReset()
+  const message = '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」'
+  check.mockImplementation(async ({ captions }) => ({
+    durationFrames: 48,
+    errors: captions === 'burn' ? [{ code: 'caption-burn', message }] : [],
+    warnings: [],
+  }))
+  const spoken = { ...episode(), id: 'unburnt' }
+  spoken.cuts[0]!.captions = [{ id: 'line', start: 0, frames: 10, text: '船来了' }]
+  const page = mount(<ExportDialog store={store} episode={spoken} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ captions: 'embedded' }))
+  expect(page.text()).toContain('预检通过')
+  await page.type('字幕 烧录字幕', '')
+  await page.settle()
+  expect(page.text()).toContain(message)
+})

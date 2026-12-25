@@ -520,6 +520,9 @@ export function firstTransition(transition: FilmClip['transition'], clip: FilmCl
 /** Where captions stand in a cut that does not say. */
 export const CAPTION_HEIGHT = 8
 
+/** How high captions set to `height` end when they are drawn `block` tall, both in percent of the picture: none leaves its top. */
+export const captionFoot = (height: number, block: number): number => Math.max(0, Math.min(height, 100 - block))
+
 export function audible(cut: Pick<Cut, 'muted' | 'solo'>, track: Track): boolean {
   return !cut.muted.includes(track) && (!cut.solo.length || cut.solo.includes(track))
 }

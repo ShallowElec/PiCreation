@@ -568,3 +568,17 @@ it('leaves a caption an undo made blank while a redo can bring its words back', 
   await shown.settle()
   expect(execute).not.toHaveBeenCalled()
 })
+
+it('sets the size and the height of the captions in 剪辑设置 too, of a cut that has any', async () => {
+  const store = page(job({ state: 'done' }))
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('剪辑设置')
+  expect(shown.text()).not.toContain('全部字幕')
+  const captioned = film()
+  captioned.episodes[0]!.cuts[0]!.captions = [{ id: 'line', start: 0, frames: 24, text: '潮水' }]
+  await shown.settle(() => store.set({ doc: documentOf(captioned) }))
+  expect(shown.valueOf('字幕大小')).toBe('4.4')
+  await shown.type('字幕高度', '40')
+  await shown.fire('change', '字幕高度')
+  expect(shown.valueOf('字幕高度')).toBe('40')
+})

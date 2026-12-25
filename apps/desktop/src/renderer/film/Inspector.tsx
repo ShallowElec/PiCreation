@@ -174,6 +174,49 @@ function ActionRow({ children }: { children: ReactNode }) {
   return <div className="film-inspector-actions">{children}</div>
 }
 
+/** What goes for every caption of `cut`. */
+export function AllCaptions({
+  cut,
+  disabled,
+  change,
+  fail,
+}: {
+  cut: Cut
+  disabled: boolean
+  change(next: Cut): void
+  fail(message: string): void
+}) {
+  return (
+    <Section title="全部字幕">
+      <div className="film-inspector-grid">
+        <NumberField
+          label="字幕大小"
+          unit="%"
+          value={cut.captionSize ?? 4.4}
+          min={1}
+          max={12}
+          step={0.1}
+          disabled={disabled}
+          onValue={(captionSize) =>
+            captionSize < 1 || captionSize > 12 ? fail('字幕大小范围为 1 到 12') : change({ ...cut, captionSize })
+          }
+        />
+        <NumberField
+          label="字幕高度"
+          unit="%"
+          value={cut.captionHeight ?? CAPTION_HEIGHT}
+          min={0}
+          max={90}
+          disabled={disabled}
+          onValue={(captionHeight) =>
+            captionHeight < 0 || captionHeight > 90 ? fail('字幕高度范围为 0 到 90') : change({ ...cut, captionHeight })
+          }
+        />
+      </div>
+    </Section>
+  )
+}
+
 export function Inspector({
   cut,
   selected,
@@ -480,7 +523,9 @@ export function Inspector({
               }}
             >
               <option value="cut">切</option>
-              <option value="fade">淡入淡出</option>
+              <option value="fade" disabled={transition !== 'fade' && !firstTransition('fade', clip, cut.fps, before)}>
+                淡入淡出
+              </option>
               {/* The first picture has none before it to dissolve from. */}
               <option value="dissolve" disabled={!before}>
                 叠化
@@ -1001,35 +1046,7 @@ export function Inspector({
             </button>
           </ActionRow>
         </Section>
-        <Section title="全部字幕">
-          <div className="film-inspector-grid">
-            <NumberField
-              label="字幕大小"
-              unit="%"
-              value={cut.captionSize ?? 4.4}
-              min={1}
-              max={12}
-              step={0.1}
-              disabled={unavailable}
-              onValue={(captionSize) =>
-                captionSize < 1 || captionSize > 12 ? fail('字幕大小范围为 1 到 12') : applyChange({ ...cut, captionSize }, captionTracks)
-              }
-            />
-            <NumberField
-              label="字幕高度"
-              unit="%"
-              value={cut.captionHeight ?? CAPTION_HEIGHT}
-              min={0}
-              max={90}
-              disabled={unavailable}
-              onValue={(captionHeight) =>
-                captionHeight < 0 || captionHeight > 90
-                  ? fail('字幕高度范围为 0 到 90')
-                  : applyChange({ ...cut, captionHeight }, captionTracks)
-              }
-            />
-          </div>
-        </Section>
+        <AllCaptions cut={cut} disabled={unavailable} change={(next) => applyChange(next, captionTracks)} fail={fail} />
       </>
     )
   }

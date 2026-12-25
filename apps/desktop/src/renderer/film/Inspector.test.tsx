@@ -516,6 +516,12 @@ describe('a transition', () => {
     expect(chosen(props)).toMatchObject({ transition, transitionFrames })
   })
 
+  it('offers no 淡入淡出 where a clip is too short for one', () => {
+    const { page } = render({ cut: after(48, 1) })
+    const greyed = page.tagged('option').filter((option) => option['disabled'] !== undefined)
+    expect(greyed.map(({ value }) => value)).toEqual(['fade'])
+  })
+
   it('of 0 frames is none', async () => {
     const { props, set } = render({ cut: after(48, 48, { transition: 'dissolve', transitionFrames: 12 }) })
     await set('转场帧', '0')

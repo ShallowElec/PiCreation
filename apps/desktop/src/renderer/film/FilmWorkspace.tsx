@@ -39,7 +39,7 @@ import { Ring } from '../ui/meters'
 import { changeRate, makePicture, timecode } from './assemble'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
-import { Inspector } from './Inspector'
+import { AllCaptions, Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
@@ -796,6 +796,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                       </button>
                     ))}
                 </div>
+                {cut.captions.length > 0 && (
+                  <div className="film-inspector">
+                    <AllCaptions cut={cut} disabled={readOnly || cut.locked.includes('captions')} change={update} fail={toast} />
+                  </div>
+                )}
               </SidePanel>
             )}
           </SidePart>

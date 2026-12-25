@@ -426,7 +426,10 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const chosenOf = JSON.stringify([store.state.documentId, episode.id, cut.id])
   // Captions hidden in the preview are in no picture unless asked for.
   const shows = useMemo(() => !cut.muted.includes('captions') && captionLines(playedCut(cut)).length > 0, [cut])
-  const captions = choices[chosenOf] ?? (shows ? 'burn' : 'none')
+  // Which cut's captions cannot be burnt in here.
+  const [unburnt, setUnburnt] = useState<string>()
+  const picked = choices[chosenOf]
+  const captions = picked ?? (!shows ? 'none' : unburnt === chosenOf ? 'embedded' : 'burn')
   const chosen = useMemo<Output>(() => ({ format, captions }), [format, captions])
   const mark = useStore(store, (s) => s.preferences.aiMark)
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
@@ -468,6 +471,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     void api.checkFilm(payload).then(
       (next) => {
         if (!live) return
+        if (!picked && next.errors.some(({ code }) => code === 'caption-burn' || code === 'caption-font')) return setUnburnt(chosenOf)
         setPreflight(next)
         setChecking(false)
       },
@@ -482,7 +486,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       live = false
     }
     // `online`: a server that has the FFmpeg is asked anew once it is back. `cut`: a clip may play another version by then.
-  }, [payload, cut, busy, editable, online])
+  }, [payload, cut, busy, editable, online, picked, chosenOf])
 
   const selectIssue = (id: string | undefined) => {
     if (!id) return

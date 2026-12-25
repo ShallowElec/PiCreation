@@ -559,6 +559,31 @@ describe('film render', () => {
     expect(inspection.warnings.map(({ code }) => code)).toEqual(what.endsWith('gone') ? ['caption-size'] : [])
   })
 
+  it.each([
+    [
+      'refuses to burn in captions no font has the letters of',
+      ['706F', '5854'],
+      ['没有能显示这些字幕的字体，请安装后重试，或改用「内嵌字幕」'],
+      [],
+    ],
+    ['refuses it where there is no font at all', ['0'], ['没有能显示这些字幕的字体，请安装后重试，或改用「内嵌字幕」'], []],
+    ['names the odd letter that no font has', ['706F'], [], ['没有字体能显示「灯」']],
+  ])('%s', async (_, codes, errors, warnings) => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'e')))
+    value.captions[0]!.text = '灯塔a'.slice(0, codes.length > 1 ? 2 : 3)
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const run: typeof runtime.process.run = (options) => {
+      if (options.args.includes('verbose'))
+        for (const code of codes)
+          options.onLine?.('stderr', `[sub @ 0x55] fontselect: failed to find any fallback with glyph 0x${code} for font: (Arial, 700, 0)`)
+      return runtime.process.run(options)
+    }
+    const check = await preflightCut(value, async () => '/media', { runtime: { ...runtime, process: { run } }, captions: 'burn' })
+    const said = (issues: typeof check.errors) => issues.filter(({ code }) => code === 'caption-font').map(({ message }) => message)
+    expect([said(check.errors), said(check.warnings)]).toEqual([errors, warnings])
+  })
+
   it('asks for the captions’ font by the letters they have most of, not by one that comes first', async () => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
     value.captions[0]!.text = '한灯塔，灯塔'
@@ -789,8 +814,8 @@ describe('real FFmpeg export', () => {
 
   it.each([
     ['at the foot of the picture', 1280, 720, undefined],
-    ['where the person put it', 1280, 720, 50],
-    ['as high in an upright picture', 720, 1280, 50],
+    ['where the person put it', 640, 360, 50],
+    ['as high in an upright picture', 360, 640, 50],
   ])('burns a caption in %s, %i × %i, as the preview shows it', async (_, width, height, captionHeight) => {
     const timeline: Cut = { ...cut(a, b, voice), width, height, ...(captionHeight !== undefined && { captionHeight }) }
     // Which FFmpeg takes for a tag, and would leave out.
@@ -819,6 +844,45 @@ describe('real FFmpeg export', () => {
     expect(Math.min(...lines)).toBeGreaterThan(foot - height * 0.07)
     expect(Math.max(...lines)).toBeLessThan(foot)
     expect(Math.max(...lines)).toBeGreaterThan(foot - height * 0.03)
+  })
+
+  describe('captions set higher than they have room', () => {
+    /** The rows of the picture halfway that have letters, of an upright film with `texts` one after another at 90 %. */
+    const rows = async (captionHeight: number, ...texts: string[]) => {
+      const timeline: Cut = { ...cut(a, b, voice), width: 360, height: 640, captionHeight }
+      timeline.captions = texts.map((text, i) => ({ id: `line-${i}`, start: i ? 20 : 0, frames: i || texts.length < 2 ? 28 : 12, text }))
+      const { inspection } = await renderCut({
+        cut: timeline,
+        runtime: runtime(),
+        resolve: (asset) => paths.get(asset),
+        dir: await mkdtemp(join(directory, 'high-')),
+        format: 'webm',
+        captions: 'burn',
+      })
+      const sharp = await loadSharp()
+      const { data, info } = await sharp(inspection.framesAt.middle).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+      const lit = new Set<number>()
+      for (let i = 0; i < data.length; i += info.channels)
+        if (Math.min(data[i]!, data[i + 1]!, data[i + 2]!) > 180) lit.add(Math.floor(i / info.channels / info.width))
+      return { count: lit.size, top: Math.min(...lit), foot: Math.max(...lit), warnings: inspection.warnings.map(({ code }) => code) }
+    }
+
+    it.each([
+      ['of three lines', 'Ferry\nFerry\nFerry'],
+      ['of one line FFmpeg breaks', 'Ferry ferry ferry ferry ferry ferry ferry ferry ferry ferry ferry ferry'],
+    ])('%s come down until all their lines are in the picture', async (_, text) => {
+      const [middle, high] = [await rows(40, text), await rows(90, text)]
+      expect(Math.abs(high.count - middle.count)).toBeLessThan(4)
+      expect(high.top).toBeLessThan(640 * 0.03)
+      expect(high.warnings).not.toContain('caption-height')
+    })
+
+    it('leave others of the film where the person put them', async () => {
+      const { foot } = await rows(90, 'Ferry\nFerry\nFerry\nFerry', 'Ferry')
+      // FFmpeg takes the height in 288ths of the picture.
+      expect(foot).toBeLessThan(640 * (0.1 + 1 / 288))
+      expect(foot).toBeGreaterThan(640 * 0.07)
+    })
   })
 
   it('joins a dissolve followed by a dip to black without skipping its outgoing fade', async () => {
