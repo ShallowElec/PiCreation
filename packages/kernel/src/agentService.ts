@@ -14,7 +14,7 @@ import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import { agentKey } from './agentModes'
 import { accountOf, OWNER, refusal } from './auth'
-import { askerOf, titleOf, type Question } from './questions'
+import { askerOf, isNo, titleOf, type Question } from './questions'
 import { inNews } from './tools/questions'
 import type { Session } from './session'
 import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type ReceiptCounts } from './shared/agent'
@@ -403,6 +403,9 @@ export class AgentService {
     this.#conversations.get(session)?.delete(keyOf(caller))
     const asker = askerOf({ ...agentOf(caller.principal), client: caller.client })
     void session.questions?.withdraw(({ who }) => who === asker, 'gone')
+    session.questions
+      ?.forget(asker)
+      .catch((error: unknown) => this.#o.warn(`could not save that a conversation is over: ${messageOf(error)}`))
   }
 
   /**
@@ -745,7 +748,7 @@ export class AgentService {
     running.stop.abort()
     running.conversation.agent.abort()
     this.#o.asks.cancel((ask) => TURN_ASKS.has(ask.origin.kind) && ask.client === running.client)
-    void running.session.questions?.withdraw(({ turn }) => turn === running.turn, 'stopped')
+    void running.session.questions?.withdraw(({ turn }, line) => turn === running.turn && !isNo(line), 'stopped')
   }
 
   /** Has each entry of a running turn weighed against its caps, and the pages told what the turns spent. */

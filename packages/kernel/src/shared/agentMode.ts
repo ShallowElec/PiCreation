@@ -17,8 +17,12 @@ export const modeSetSchema = z.strictObject({
 })
 export type ModeSet = z.infer<typeof modeSetSchema>
 
+let latest = 0
+/** The time by the clock, or the latest it has said, as one set back would make 限时 last longer. */
+const timeNow = () => (latest = Math.max(latest, Date.now()))
+
 /** The mode `set` says now; undefined where none is set, or none was before one whose time is over. */
-export const modeNow = (set: ModeSet | undefined, now = Date.now()): AgentMode | undefined =>
+export const modeNow = (set: ModeSet | undefined, now = timeNow()): AgentMode | undefined =>
   set && (set.until === undefined || now < set.until ? set.is : set.then)
 
 /** `mode` as it takes the place of `was`: one for a time, and 全部放行, keep what was set for good before, to go back to. */

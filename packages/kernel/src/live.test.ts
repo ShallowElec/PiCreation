@@ -107,7 +107,8 @@ it('takes back what an agent asked here before it was last stopped elsewhere, as
     { id: 'since', who: 'external:codex', at: 6 },
     { id: 'another', who: 'external:other', at: 5 },
   ]
-  const withdraw = async (which: (q: { who: string; at: number }) => boolean) => void gone.push(...asked.filter(which).map((q) => q.id))
+  const withdraw = async (which: (q: { who: string; at: number }, line: object) => boolean) =>
+    void gone.push(...asked.filter((q) => which(q, {})).map((q) => q.id))
   Object.assign(session, { questions: { withdraw, waiting: () => [] } })
   live.signal({ ...codex, lastStop: 5 }, session)
   live.signal({ ...codex, lastStop: 5 }, session)

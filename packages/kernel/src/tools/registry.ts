@@ -51,8 +51,10 @@ export interface CallerContext {
 export interface ToolContext extends CallerContext {
   /** The project that was open when the call began. */
   session: Session
-  /** How far the agent goes by itself, for a tool that asks the person itself. */
-  mode: AgentMode
+  /** How far the agent goes by itself by now, for a tool that asks the person itself. */
+  readonly mode: AgentMode
+  /** Whether the call may still change what it does: not once the person set a mode that asks about it, with no yes to it. */
+  stands(): boolean
   /** The caller's handles in that project. */
   handles: Handles
   /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */

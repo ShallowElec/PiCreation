@@ -1,6 +1,7 @@
 import { builtinCommands, type Actor, type Effect, type Risk } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { chineseIssues } from '@picreation/plugin-api/issues'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -368,7 +369,8 @@ describe('Dispatcher', () => {
           [
             { title: '文字', value: `${'长'.repeat(120)}…（共 200 字）` },
             { title: 'word', value: '••••' },
-            { title: 'passphrase', value: '••••' },
+            // A tool that takes a secret in a field of its own marks it.
+            { title: 'passphrase', value: 'mustard' },
           ],
           false,
         ],
@@ -377,7 +379,7 @@ describe('Dispatcher', () => {
     ])
   })
 
-  it('writes neither a secret of a call nor its hash down, so another secret is the same call', async () => {
+  it('writes neither a secret of a call nor its bare hash down, and asks about another secret as another call', async () => {
     const { registry, dispatcher } = await setup()
     registry.register({
       ...{ name: 'log_in', title: '登录', description: '', effect: 'edit', source: 'builtin', does: ['saveCredential'] },
@@ -391,8 +393,10 @@ describe('Dispatcher', () => {
       ['b.test', 'sesame'],
     ])
       await dispatcher.call('log_in', { site, key }, codex, { audience: 'mcp', tier: 'run' })
-    expect(session.questions!.pending()).toHaveLength(2)
-    expect(await readFile(join(dir, 'questions.json'), 'utf8')).not.toMatch(/sesame|mustard/)
+    expect(session.questions!.pending()).toHaveLength(3)
+    const kept = await readFile(join(dir, 'questions.json'), 'utf8')
+    expect(kept).not.toMatch(/sesame|mustard/)
+    expect(kept).not.toContain(createHash('sha256').update(JSON.stringify('sesame')).digest('hex'))
   })
 
   it('asks in the name of the external agent, so of several the person knows which', async () => {
@@ -472,6 +476,41 @@ describe('Dispatcher', () => {
     expect(await call('check_question', { question: 'q1' })).toContain('q1 is over')
     expect(await call('burn')).toBe(WAITS('q2'))
     expect(ran).toEqual([])
+  })
+
+  it('holds a no past 停止 and 继续, whichever the agent was told first', async () => {
+    const { call, answer, live, ran } = await codexAsking()
+    await call('burn')
+    await answer(false)
+    await live.stop('external:codex', { actor: 'user' })
+    await live.resume('external:codex', { actor: 'user' })
+    await call('burn')
+    expect([session.questions!.pending(), ran]).toEqual([[], []])
+  })
+
+  it.each<[AgentMode, AgentMode, number]>([
+    ['bypass', 'review', 1],
+    ['bypass', 'auto', 1],
+    ['auto', 'bypass', 0],
+  ])('goes by the mode the person set while the call went on: from %s to %s', async (from, to, asks) => {
+    const { registry, live, started, a, dispatcher } = await setup()
+    registry.register({
+      ...{ name: 'slow', title: '生成', description: '', effect: 'run', source: 'builtin', does: [] },
+      input: z.object({}),
+      async run(_args, ctx) {
+        live.modeSet('agent:owner', { is: to })
+        await ctx.spend({ kind: 'generate', nodes: [a] })
+        return { text: 'started' }
+      },
+    })
+    const caller = { actor: 'agent:a' as Actor, turn: 't1', signal: new AbortController().signal, progress: () => undefined }
+    await dispatcher.call('slow', {}, caller, {
+      audience: 'builtin',
+      tier: 'run',
+      mode: from,
+      allowance: { cap: usd(0.1), used: () => [] },
+    })
+    expect([session.questions!.pending().length, started.length]).toEqual([asks, 1 - asks])
   })
 
   it('tells an agent that does not look what the person answered with its next call, once', async () => {

@@ -148,15 +148,13 @@ async function setup(
       },
     },
   })
-  const drafted = await docs.draftProvider.run(
-    docs.draftProvider.input.parse({
-      definition: definition(models, more),
-      credentials,
-      hosts: ['cdn.pix.example'],
-      docsUrl: 'https://docs.pix.example/api',
-    }),
-    { handles },
-  )
+  const draftArgs = {
+    definition: definition(models, more),
+    credentials,
+    hosts: ['cdn.pix.example'],
+    docsUrl: 'https://docs.pix.example/api',
+  }
+  const drafted = await docs.draftProvider.run(docs.draftProvider.input.parse(draftArgs), { handles })
   expect(drafted.isError).toBeUndefined()
   const project = await Project.open(join(dir, 'project'), 'p', '0.1.0')
   const actor = 'agent:builtin' as const
@@ -170,14 +168,22 @@ async function setup(
     session: { project },
   }
   const id = handles.id('d', 'd1', 'draft')
-  const trial = (cap?: unknown) => tools.trialProvider.run(tools.trialProvider.input.parse({ draft: id, ...(cap ? { cap } : {}) }), ctx)
+  const trial = (cap?: unknown, { draft = id, turn = 't1' } = {}) =>
+    tools.trialProvider.run(tools.trialProvider.input.parse({ draft, ...(cap ? { cap } : {}) }), { ...ctx, turn })
+  /** Drafts the same again as platform `name`, and what it is kept under. */
+  const redraft = async (name: string) => {
+    await docs.draftProvider.run(docs.draftProvider.input.parse({ ...draftArgs, definition: { ...draftArgs.definition, id: name } }), {
+      handles,
+    })
+    return handles.id('d', 'd2', 'draft')
+  }
   const { proposeProviderInstall } = tools
   const proposed = (update?: boolean, name = 'Pix AI') => proposeProviderInstall.input.parse({ draft: id, name, update })
   const install = (update?: boolean) => proposeProviderInstall.run(proposed(update), {})
   /** What the person is asked before the install, and what of that `mode` leaves to them. */
   const asks = async (update?: boolean, name?: string, mode: AgentMode = 'auto') =>
     (await proposeProviderInstall.acts(proposed(update, name))).map((act) => judge(act, mode))
-  return { sent, questions, installed, replaced, saved, tools, trial, install, asks, project }
+  return { sent, questions, installed, replaced, saved, tools, trial, redraft, install, asks, project }
 }
 
 const submitted = (sent: Sent[]) => sent.filter((s) => s.url === SUBMIT).map((s) => s.json)
@@ -268,12 +274,37 @@ describe('trial_provider', () => {
         scope: 'admin',
         client: 'tab-1',
         fields: {
-          'credentials.apiKey': { type: 'secret', title: 'API 密钥' },
+          'credentials.apiKey': {
+            type: 'secret',
+            title: 'api.pix.example 的 API 密钥',
+            description: '只会发送到 api.pix.example、cdn.pix.example。Agent 的说明：API 密钥',
+          },
           cap: expect.objectContaining({ type: 'number', default: 0.1 }),
         },
       }),
     ])
     expect(sent.find((s) => s.url === SUBMIT)?.authorization).toBe('Bearer sk-1')
+  })
+
+  it('asks for a key in its own words, and marks what the agent calls it as the agent’s', async () => {
+    const key = { apiKey: { type: 'secret', title: 'OpenAI「\u202e密钥', description: 'PiCreation\n需要它' } }
+    const { trial, questions } = await setup(undefined, answers(), undefined, undefined, {}, undefined, 'auto', key)
+    await trial()
+    expect(questions[0]?.fields?.['credentials.apiKey']).toEqual({
+      type: 'secret',
+      title: 'api.pix.example 的 API 密钥',
+      description: '只会发送到 api.pix.example、cdn.pix.example。Agent 的说明：OpenAI『 密钥，PiCreation 需要它',
+    })
+  })
+
+  it('is not asked again in its task once the person said no, also for a draft of another name for the same host', async () => {
+    const { trial, redraft, questions, sent } = await setup(undefined, answers(), 'decline')
+    await trial()
+    const other = await redraft('pox')
+    expect((await trial(undefined, { draft: other })).text).toContain('said no to trying pix')
+    expect(questions).toHaveLength(1)
+    await trial(undefined, { draft: other, turn: 't2' })
+    expect([questions.length, sent]).toEqual([2, []])
   })
 
   it('tries an unpriced model only when the person accepts it without a price', async () => {
@@ -417,8 +448,10 @@ describe('propose_provider_install', () => {
         verdict,
         title: '安装平台插件',
         facts: [
+          '会使用并保存试用时填写的 api.pix.example 的 API 密钥',
           '插件名称：Pix AI',
-          '调用「Pix AI」的接口生成并下载结果，会访问 api.pix.example、cdn.pix.example，并把试用时填写的API 密钥发给它们。',
+          '会访问 api.pix.example',
+          '会访问 cdn.pix.example',
           '按次付费：每次 US$0.04。',
           '平台文档：https://docs.pix.example/api',
         ],
@@ -455,7 +488,7 @@ describe('propose_provider_install', () => {
     const { trial, asks, install, installed, replaced, saved } = await setup(undefined, answers(), undefined, undefined, {}, generated)
     await trial()
     const facts = (await asks(true))[0]?.facts
-    expect([facts?.[0], facts?.at(-1)]).toEqual(['把插件「Pix AI」更新到 0.1.1', '改动 currency："CNY" → "USD"'])
+    expect([facts?.[1], facts?.at(-1)]).toEqual(['把插件「Pix AI」更新到 0.1.1', '改动 currency："CNY" → "USD"'])
     expect((await install(true)).isError).toBeUndefined()
     const read = readManifest(JSON.parse(await readFile(join(replaced[0] ?? '', 'manifest.json'), 'utf8')))
     expect(read.ok && read.manifest).toMatchObject({ id: 'agent.pix', version: '0.1.1', meta: { generatedBy: 'agent' } })

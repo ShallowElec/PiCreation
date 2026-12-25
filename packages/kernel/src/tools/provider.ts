@@ -32,6 +32,9 @@ export interface ProviderDraft {
   docsUrl: string
 }
 
+/** More hosts than this are no list a person reads before they say yes to it. */
+const MAX_HOSTS = 5
+
 /** Drafts this many deep are kept; a conversation that made more has moved on from the oldest. */
 const MAX_DRAFTS = 32
 
@@ -277,6 +280,11 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
     if (problem) issues.push(`hosts: ${problem}`)
     else hosts.add(host)
   }
+  if (hosts.size > MAX_HOSTS)
+    issues.push(
+      `hosts: it reaches ${hosts.size}, and at most ${MAX_HOSTS} can be put to the person; leave out what its calls and answers do ` +
+        'without, or name the subdomains of one host together, as *.example.com',
+    )
   const used = new Map(check.credentials)
   if (d.region && !used.has(d.region)) used.set(d.region, 'region')
   for (const [name, at] of used)

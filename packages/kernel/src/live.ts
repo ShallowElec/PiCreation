@@ -10,7 +10,7 @@ import { nameOf } from './activityChanges'
 import { callUnderWay, type CallRecord } from './activity'
 import { OWNER } from './auth'
 import type { PaidRequest } from './keptRuns'
-import { askerOf } from './questions'
+import { askerOf, isNo } from './questions'
 import type { RunOrigin } from './runs'
 import type { Session } from './session'
 import { agentKey } from './agentModes'
@@ -221,6 +221,11 @@ export class Live {
     this.#tell()
   }
 
+  /** The mode the person set `caller` to as a whole by now, which they may have changed since its call began. */
+  standing(caller: LiveCaller): ModeSet | undefined {
+    return this.#works.get(idOf(caller))?.caller.standing
+  }
+
   /** What aborts when a person stops `caller`; heard from before its call is recorded. */
   signal(caller: LiveCaller, session: Session): AbortSignal {
     const { actor, stoppedAt, lastStop } = caller
@@ -236,7 +241,7 @@ export class Live {
   wasStopped(actor: Actor, at = 0): void {
     if (at <= (this.#lifted.get(actor) ?? 0)) return
     this.#lifted.set(actor, at)
-    void this.#open()?.questions?.withdraw((q) => q.who === actor && q.at <= at, 'stopped')
+    void this.#open()?.questions?.withdraw((q, line) => q.who === actor && q.at <= at && !isNo(line), 'stopped')
   }
 
   /** Whether agent `actor` was stopped after `at`, let go on since or not. */
@@ -340,7 +345,7 @@ export class Live {
     if (stop) return
     const work = this.#works.get(actor)
     if (work && work.session === this.#open()) return this.#halt(work, { actor: `user:${account}`, account }, at)
-    void this.#open()?.questions?.withdraw(({ who }) => who === actor, 'stopped')
+    void this.#open()?.questions?.withdraw(({ who }, line) => who === actor && !isNo(line), 'stopped')
     this.#stops.set(actor, { at, last: at, caller, runs: [], downloads: 0, files: new Set(), made: 0, counts: { ...NOTHING }, entry: '' })
     this.#tell()
   }
@@ -366,7 +371,10 @@ export class Live {
     work.halt = new AbortController()
     work.end?.()
     // Whatever it asks for once it goes on is asked anew.
-    void session.questions?.withdraw(({ who, turn }) => (isBuiltin(caller.actor) ? turn === id : who === caller.actor), 'stopped')
+    void session.questions?.withdraw(
+      ({ who, turn }, line) => (isBuiltin(caller.actor) ? turn === id : who === caller.actor) && !isNo(line),
+      'stopped',
+    )
     this.#callOff(work, stop)
     this.#count(stop, session)
     stop.entry = this.#record(by, session, '停止', caller, stop.counts)

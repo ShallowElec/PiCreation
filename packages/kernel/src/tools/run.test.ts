@@ -7,10 +7,12 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { callUnderWay } from '../activity'
+import { AgentModes } from '../agentModes'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
 import { decided, questionsIn, replying } from '../fixtures/decided'
+import { askerOf } from '../questions'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
@@ -183,7 +185,7 @@ async function setup(
       false,
       undefined,
       undefined,
-      undefined,
+      await AgentModes.open(join(dir, 'modes.json'), unused),
       await questionsIn(dir),
     )
   session = await opened()
@@ -436,6 +438,44 @@ describe('generate', () => {
     expect(session.questions!.pending()).toHaveLength(1)
   })
 
+  it('asks before a run goes to a platform the yes to the task did not name, also with money left', async () => {
+    const o = { platform: 'fal' }
+    const { call, answer, queued } = await setup(['penny', 'penny', 'penny'], o)
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1'] })
+    await answer(true)
+    await call('generate', { items: ['p1'] })
+    await call('generate', { items: ['p2'] })
+    expect(queued()).toHaveLength(2)
+    o.platform = 'replicate'
+    await call('generate', { items: ['p3'] })
+    expect(await answer(true)).toMatchObject([{ lines: [{ facts: expect.arrayContaining(['图片和提示词会发送到 replicate']) }] }])
+    expect(queued()).toHaveLength(2)
+  })
+
+  it('asks nothing about a picture that is under way already, and starts nothing', async () => {
+    const { call, answer, queued } = await setup(['cloud'])
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1'] }, 't1', 'review')
+    await answer(true)
+    await call('generate', { items: ['p1'] }, 't1', 'review')
+    expect((await call('generate', { items: ['p1'] }, 't1', 'review')).text).toContain('already under way')
+    expect([queued().length, session.questions!.pending()]).toEqual([1, []])
+  })
+
+  it('asks about a run whose mode changed while it waited for its price', async () => {
+    const { call, queued } = await setup(['cloud'], { allowance: yuan(5) })
+    let priced = () => {}
+    vi.spyOn(backends, 'priceable').mockReturnValueOnce(new Promise((resolve) => (priced = () => resolve(undefined))))
+    await session.modes!.set('agent:owner', { is: 'bypass' })
+    const going = call('generate', { items: ['p1'] })
+    await vi.waitUntil(() => vi.mocked(backends.priceable).mock.calls.length > 0)
+    await session.modes!.set('agent:owner', { is: 'review' })
+    priced()
+    await going
+    expect([queued(), session.questions!.pending().length]).toEqual([[], 1])
+  })
+
   it('names as the most of a task what it has spent and what a yes adds, which is where it asks again', async () => {
     const { call, answer, queued } = await setup(['cloud', 'cloud'])
     const spent = (amount: number) =>
@@ -499,7 +539,7 @@ describe('an agent that read words from outside', () => {
   })
 
   it.each<[string, Actor | undefined, number]>([
-    ['not in the next turn, which the person began', undefined, 0],
+    ['also in the next turn of the same conversation', undefined, 1],
     ['also in another task, which it named itself', 'external:a' as Actor, 1],
   ])('no longer goes by an allowance: %s', async (_, actor, asks) => {
     const { call, answer } = await setup(['cloud', 'cloud', 'cloud'], { allowance: yuan(10), ...(actor ? { actor } : {}) })
@@ -510,6 +550,95 @@ describe('an agent that read words from outside', () => {
     expect(await answer(false)).toHaveLength(1)
     await call('generate', { items: ['p3'] }, 't2')
     expect(session.questions!.pending()).toHaveLength(asks)
+  })
+
+  it('is asked in the next turn however long after, and no more once that conversation is over', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { call, queued } = await setup(['cloud', 'cloud'], { allowance: yuan(10) })
+    hold = new Promise(() => undefined)
+    await call('read_page')
+    vi.setSystemTime(Date.now() + 25 * 60 * 60_000)
+    await call('generate', { items: ['p1'] }, 't2')
+    expect(session.questions!.pending()).toHaveLength(1)
+    await session.questions!.forget(askerOf({ actor: 'agent:a', client: 'tab' }))
+    await call('generate', { items: ['p2'] }, 't2')
+    expect(queued()).toHaveLength(1)
+  })
+})
+
+describe('a run the person said no to', () => {
+  /** The person said no to a run of p1 in t1. */
+  async function refused(models = ['cloud', 'cloud', 'cloud']) {
+    const all = await setup(models)
+    hold = new Promise(() => undefined)
+    await all.call('generate', { items: ['p1'] })
+    await all.answer(false)
+    return all
+  }
+
+  it.each<[string, string[], boolean]>([
+    ['by itself', ['p1'], false],
+    ['before another', ['p1', 'p2'], false],
+    ['after another, past a restart', ['p2', 'p1'], true],
+  ])('does not start with another order of cards: %s', async (_, items, again) => {
+    const { call, restart, queued } = await refused()
+    if (again) await restart()
+    const { text, isError } = await call('generate', { items })
+    expect([isError, queued(), session.questions!.pending()]).toEqual([true, [], []])
+    expect(text).toContain(items.length > 1 ? 'Nothing was started, as p1 is' : 'The person said no to q1')
+  })
+
+  it('does not start on the money or the yes the task has for others, and those do', async () => {
+    const { nodes, call, answer, queued } = await refused(['penny', 'penny', 'penny'])
+    await call('generate', { items: ['p2'] })
+    await answer(true)
+    await call('generate', { items: ['p2'] })
+    expect((await call('generate', { items: ['p1'] })).isError).toBe(true)
+    await call('generate', { items: ['p3'] })
+    expect(queued()).toEqual([nodes[1], nodes[2]])
+  })
+
+  it('is not put to the person again in a plan, in whatever company', async () => {
+    const { plan } = await refused()
+    const { text, isError } = await plan([{ tool: 'generate', args: { items: ['p2', 'p1'] } }])
+    expect([isError, text]).toEqual([true, expect.stringContaining('said no to line 1')])
+    expect(session.questions!.pending()).toEqual([])
+  })
+
+  it('does not start alone where the no was to it in a line of a plan with others', async () => {
+    const { call, plan, answer } = await setup(['cloud', 'cloud'])
+    await plan([{ tool: 'generate', args: { items: ['p1', 'p2'] } }])
+    await answer(false)
+    expect((await call('generate', { items: ['p2'] })).isError).toBe(true)
+  })
+
+  it('is asked about in another task, though that has money left', async () => {
+    const { nodes, call, answer, queued } = await refused(['penny', 'penny'])
+    await call('generate', { items: ['p2'] }, 't2')
+    await answer(true)
+    await call('generate', { items: ['p2'] }, 't2')
+    await call('generate', { items: ['p1'] }, 't2')
+    expect([queued(), session.questions!.pending().length]).toEqual([[nodes[1]], 1])
+    await answer(true)
+    await call('generate', { items: ['p1'] }, 't2')
+    expect(queued()).toEqual([nodes[1], nodes[0]])
+  })
+
+  it('does not start when the no came while it waited for its price', async () => {
+    const { nodes, call, decide, queued } = await setup(['penny', 'penny'])
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1'] })
+    await call('generate', { items: ['p2'] })
+    await decide((line) => (line.objects[0]?.id === nodes[1] ? true : undefined))
+    await call('generate', { items: ['p2'] })
+    let priced = () => {}
+    vi.spyOn(backends, 'priceable').mockReturnValueOnce(new Promise((resolve) => (priced = () => resolve(undefined))))
+    const going = call('generate', { items: ['p1'] })
+    await vi.waitUntil(() => vi.mocked(backends.priceable).mock.calls.length > 0)
+    await decide(false)
+    priced()
+    expect((await going).isError).toBe(true)
+    expect(queued()).toEqual([nodes[1]])
   })
 })
 
@@ -538,7 +667,7 @@ describe('propose_plan', () => {
         objects: [{ name: '第 1 步新建的卡片' }],
         needs: [1],
         cost: [yuan(0.3)],
-        facts: ['Agent 估计花费 ¥0.30'],
+        facts: ['Agent 估计花费 ¥0.30', expect.stringContaining('还不知道会发送到哪个平台')],
         irreversible: true,
       },
       { nth: 3, title: '生成', objects: [{ id: nodes[0], name: '灯塔' }], cost: [yuan(0.25)], irreversible: true },
@@ -559,6 +688,21 @@ describe('propose_plan', () => {
     expect(did(await call('generate', { items: ['p1'] }))).toBe('waits')
   })
 
+  it('asks again about a run of a card the plan makes, once it is known where that goes', async () => {
+    const { call, answer, plan, queued } = await setup([], { platform: 'fal' })
+    hold = new Promise(() => undefined)
+    await plan([
+      { tool: 'add', args: { name: '夜景' } },
+      { tool: 'generate', args: { items: ['$1'] }, estimate: yuan(0.3) },
+    ])
+    await answer(true)
+    const made = last(await call('add', { name: '夜景' }))
+    expect(did(await call('generate', { items: [made] }))).toBe('waits')
+    expect(await answer(true)).toMatchObject([{ lines: [{ facts: expect.arrayContaining(['图片和提示词会发送到 fal']) }] }])
+    await call('generate', { items: [made] })
+    expect(queued()).toHaveLength(1)
+  })
+
   it('turns away every call of a line the person took out, also one nothing else asks about, and asks when another task makes it', async () => {
     const { call, plan, decide, answer } = await setup(['cloud'])
     hold = new Promise(() => undefined)
@@ -569,6 +713,7 @@ describe('propose_plan', () => {
     expect((await call('look')).text).toContain('The person said no to q1 line 1 (添加)')
     expect([did(await add()), did(await call('generate', { items: ['p1'] })), did(await add())]).toEqual(['refused', 'done', 'refused'])
     expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('waits')
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ title: '添加' }] }])
     await answer(true)
     expect(did(await call('add', { name: '夜景' }, 't2'))).toBe('done')
   })

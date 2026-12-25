@@ -40,6 +40,8 @@ interface Call {
   within: ReturnType<typeof AsyncLocalStorage.snapshot>
   /** Its writes that would have gone over what someone changed, of which its agent hears as the call ends. */
   refused: Overwrites[]
+  /** It changed no more once the person set a mode that asks first. */
+  barred?: true
 }
 
 /** A tool in the registry, with the declaration it was built from. */
@@ -50,6 +52,9 @@ interface Offered {
 
 /** How far each effect reaches into the document; a tool runs no command that reaches further than it declares. */
 const REACH: Record<Effect, number> = { read: 0, edit: 1, run: 1, destructive: 2 }
+
+const BARRED =
+  'The person set a mode that asks before this while the call was going on, so it changed nothing more. See what it did change, then make the call again for the rest: they are asked then.'
 
 /** What a plugin's handler answers, as its process sent it: unchecked until here. */
 const RESULT = z.strictObject({ text: z.string(), isError: z.boolean().optional() })
@@ -139,6 +144,11 @@ export class PluginTools {
     const reach = session.effectOf(command)
     if (reach !== undefined && REACH[reach] > REACH[effect])
       return denied(`${command} ${reach === 'destructive' ? 'deletes from' : 'edits'} the project, which a ${effect} tool may not do`)
+    // Of a command the bus does not know, it says so itself.
+    if (reach !== undefined && reach !== 'read' && !ctx.stands()) {
+      running.barred = true
+      return denied(BARRED)
+    }
     let grant = {}
     if (reach === 'destructive') {
       // The yes the dispatcher got, from the person or the plan, was to the pictures the call names; the grant goes no further.
@@ -199,7 +209,8 @@ export class PluginTools {
     const call = randomUUID()
     const within = AsyncLocalStorage.snapshot()
     const refused: Overwrites[] = []
-    this.#calls.set(call, { within, plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [], refused })
+    const going: Call = { within, plugin, effect: data.effect, ctx, targets: def.targets?.(args, ctx) ?? [], refused }
+    this.#calls.set(call, going)
     let answer: unknown
     try {
       answer = await this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
@@ -231,7 +242,7 @@ export class PluginTools {
     if (!result.success) throw new Error(`plugin ${plugin} answered ${name} with no { text } result`)
     const { text, isError } = result.data
     for (const { tell } of refused) tell()
-    const told = [...new Set(refused.map(({ error }) => error.detail))]
+    const told = [...new Set(refused.map(({ error }) => error.detail)), ...(going.barred ? [BARRED] : [])]
     return { text: [text, ...told].join('\n'), ...(isError ? { isError } : {}) }
   }
 }

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { Activity, callUnderWay } from '../activity'
+import { AgentModes } from '../agentModes'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -120,7 +121,7 @@ async function setup(o: {
     o.account !== undefined,
     await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
     undefined,
-    undefined,
+    await AgentModes.open(join(dir, 'modes.json'), unused),
     await questionsIn(dir),
   )
   const add = () => {
@@ -342,6 +343,22 @@ describe('PluginTools', () => {
     expect(nameOf(a)).toBe('夜景')
     expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
+  })
+
+  it('has a plugin change nothing more once the person set a mode that asks first, and its agent hear of it', async () => {
+    const { pictures, call } = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        const name = (id: string) => tools.execute('test.paint', call, 'node.setParams', { id, params: { name: '夜景' } })
+        const first = name(items[0]!)
+        await session.modes!.set('agent:owner', { is: 'review' })
+        return { text: [first, name(items[1]!)].map((outcome) => outcome?.ok).join(' ') }
+      }),
+    })
+    const { text } = await call('paint_rename', { items: ['p1', 'p2'] })
+    expect(text).toContain('true false')
+    expect(text).toContain('set a mode that asks before this')
+    expect(pictures.map(nameOf)).toEqual(['夜景', '灯塔'])
   })
 
   it('has a plugin tool write nothing over what the person changed since the agent read it, and other fields as asked', async () => {

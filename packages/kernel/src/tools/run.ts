@@ -207,7 +207,8 @@ export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind
   const under = new Set(session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
   const since = Date.now()
   const lost = new Set(what === 'generate' ? nodes.filter((node) => session.lostJob(node, ctx.account) !== undefined) : [])
-  await ctx.spend({ kind: what, nodes })
+  // Nothing starts where all of it is under way already, so nothing is asked.
+  if (!nodes.every((node) => under.has(node))) await ctx.spend({ kind: what, nodes })
   const lines: string[] = []
   for (const node of nodes) {
     const seq = session.runs.latest(node)

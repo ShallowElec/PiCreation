@@ -96,7 +96,7 @@ function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDe
       if (run)
         acts.push({
           does: 'runSteps',
-          spends: add.length ? true : { kind: 'steps', nodes: [picture] },
+          spends: { kind: 'steps', nodes: [picture], ...(add.length ? { later: true } : {}) },
           known: [installs(await missingFor(ctx, [picture]))],
         })
       return acts

@@ -26,8 +26,8 @@ interface Known {
   facts?: readonly string[]
 }
 
-/** Runs that can be priced before they are started. */
-export type Quoted = Pick<SpendRequest, 'kind' | 'nodes'>
+/** The runs a call starts, which can be priced before; `later`, only once the call has changed what they are of. */
+export type Quoted = Pick<SpendRequest, 'kind' | 'nodes'> & { later?: true }
 
 export interface Act {
   /** The action, by its id in the catalogue. */

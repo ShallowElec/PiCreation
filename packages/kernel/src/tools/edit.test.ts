@@ -578,6 +578,7 @@ describe('edit tools', () => {
       session,
       handles,
       mode: 'auto',
+      stands: unused,
       grant: unused,
       missing: unused,
       spend: unused,

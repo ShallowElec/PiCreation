@@ -8,11 +8,10 @@ import { OWNER } from '../auth'
 import type { AgentMode } from '../shared/agentMode'
 import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { askerOf, cardState, digestOf, modesThat, PLACE, taskOf, type Question, type Questions } from '../questions'
+import { askerOf, cardState, modesThat, PLACE, runsOf, taskOf, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
-import { withoutSecrets } from '../activityChanges'
 import { actsOf, judge, type Act, type Quoted } from './acts'
-import { toldOf } from './asked'
+import { callDigest, toldOf } from './asked'
 import { PAST_BUDGET } from './consent'
 import type { Handles } from './handles'
 import { cardsAsked, readFacts } from './questions'
@@ -106,7 +105,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   // It is only looked at, which nobody needs to agree to.
   if (def.effect === 'read' && acts.every(({ verdict }) => verdict === 'do')) return null
   const spends = doing.flatMap((act) => act.spends ?? [])
-  const runs = spends.flatMap((spend) => (spend !== true && !spend.nodes.some((id) => PLACE.test(id)) ? [spend] : []))
+  const runs = spends.flatMap((spend) => (spend !== true && !spend.later && !spend.nodes.some((id) => PLACE.test(id)) ? [spend] : []))
   const quotes = (await Promise.all(runs.map(quote))).filter((need) => need !== null)
   /** Part of what it costs is known only once it is made. */
   const unknown = runs.length < spends.length
@@ -117,7 +116,11 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   const facts = [
     ...acts.flatMap((act) => act.facts),
     ...quotes.flatMap((need) => need.facts),
-    ...(guessed ? [`Agent 估计花费 ${money(estimate)}`] : unknown ? ['现在还不知道花费，运行前会再问一次'] : []),
+    ...(guessed
+      ? [`Agent 估计花费 ${money(estimate)}`, '现在还不知道会发送到哪个平台，如果要发送，运行前会再问一次']
+      : unknown
+        ? ['现在还不知道花费，运行前会再问一次']
+        : []),
   ]
   const platforms = [...new Set(quotes.flatMap((need) => need.platforms))]
   const document = ctx.session.bus.document
@@ -144,7 +147,10 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       ...(cost.length ? { cost } : {}),
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
       call: '',
-      digest: digestOf(tool, withoutSecrets(marked(def), args)),
+      digest: callDigest(def, marked(def), args, doing),
+      ...(spends.length
+        ? { runs: spends.flatMap((spend) => (spend === true ? runsOf(tool, targets) : runsOf(spend.kind, spend.nodes))) }
+        : {}),
       ...(def.about ? { about: `${tool}\n${def.about(args)}` } : {}),
       cards,
       planned: loose ? 'loose' : 'asIs',
@@ -152,7 +158,6 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       // In this mode the whole of a plan is one, with what of it needs no yes.
       modes: modesThat((other) => other === mode || (other !== 'bypass' && asksIn(other))),
       ...(unknown && !guessed ? {} : { price: { cost, unpriced, hourly: quotes.flatMap(({ price }) => price.hourly ?? []) } }),
-      ...(guessed ? { guessed: true as const } : {}),
       platforms,
       again: 'make that call as the plan has it',
     },

@@ -10,11 +10,11 @@ import type { Cost } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
-import { atMost, declared, nameOf, without, withoutSecrets } from '../activityChanges'
+import { atMost, declared, nameOf, without } from '../activityChanges'
 import type { Grants } from '../permissions'
 import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
-import { askerOf, cardState, digestOf, modesThat, renamed, taskOf, type Wanted } from '../questions'
+import { askerOf, cardState, modesThat, taskOf, type Wanted } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { Scope as TokenScope } from '../shared/auth'
@@ -26,7 +26,7 @@ import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { actsOf, judge, type Judged } from './acts'
-import { givenBy, toldOf } from './asked'
+import { callDigest, givenBy, toldOf } from './asked'
 import { Handles, resolveHandles } from './handles'
 import { SpendConsent } from './consent'
 import { proposed, resultsAside } from './plan'
@@ -322,11 +322,17 @@ export class Dispatcher {
     const handles = this.#handlesOf(session, caller.actor)
     const { questions } = session
     const cut = session.activity?.cut ?? ((text: string) => text)
-    const mode = modeNow(session.modes?.of(agentKey(caller))) ?? scope.mode ?? 'auto'
-    // The built-in agent's turn is one the person began; an external one names its tasks itself, so none clears it.
-    const reader = [askerOf(caller), caller.actor.startsWith('agent:') ? caller.turn : undefined] as const
+    /** The mode by now: the person may change it, or its time may run out, while the call goes on. */
+    const modeOf = (): AgentMode => {
+      const here = modeNow(session.modes?.of(agentKey(caller)))
+      const standing = this.#options.live?.standing(caller)
+      return here ?? (standing ? modeNow(standing) : scope.mode) ?? 'auto'
+    }
+    const mode = modeOf()
+    // What it read stays in its conversation past the turn or task it read it in, and may be what it does the next for.
+    const reader = [askerOf(caller), undefined] as const
     const outside = questions?.outside(...reader) ?? []
-    // What it may spend unasked was given before anybody knew what it would read.
+    // What it was given to spend was given before anybody knew what it would read.
     const allowance = mode === 'auto' && outside.length ? undefined : scope.allowance
     let approved = false
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
@@ -338,7 +344,10 @@ export class Dispatcher {
       ...caller,
       ...(turnLabel === undefined ? {} : { turnLabel }),
       session,
-      mode,
+      get mode() {
+        return modeOf()
+      },
+      stands: () => line !== undefined || doing.every((act) => act.spends || judge(act, modeOf(), outside.length > 0).verdict === 'do'),
       handles,
       missing: this.#options.missing,
       startTask: (title) => {
@@ -417,8 +426,7 @@ export class Dispatcher {
     const cards = cardsAsked(session.bus.document, targets)
     const title = titleOf(def, acts, asked)
     const facts = [...new Set(asked.flatMap((act) => act.facts))]
-    const told = withoutSecrets(registry.marked(def), args)
-    const digest = (made: Readonly<Record<string, string>> = {}) => digestOf(name, renamed(told, made))
+    const digest = (made: Readonly<Record<string, string>> = {}) => callDigest(def, registry.marked(def), args, doing, made)
     const wanted: Wanted = {
       who: askerOf(caller),
       ...taskOf(caller),
@@ -469,14 +477,15 @@ export class Dispatcher {
       caller,
       record,
       def,
-      mode,
-      allowance,
+      mode: modeOf,
+      allowance: scope.allowance,
       outside,
       line,
-      told,
+      digest,
       gives: () => givenBy(registry.marked(def), args, session.bus.document, def.words?.(ctx)),
-      acts: spends,
-      auto: doing.some((act) => act.spends && judge(act, 'auto').verdict !== 'do'),
+      targets,
+      acts: (now) => doing.flatMap((act) => (act.spends ? [judge(act, now, outside.length > 0)] : [])),
+      handle: (node) => handles.of('p', node),
       audience: scope.audience,
       turnCap: () => this.#options.turnCap(caller.account ?? OWNER),
     })
@@ -644,9 +653,9 @@ function outcomeOf(
   }
 }
 
-/** What is asked about, by name: the actions that are, where others of the call are not, else the whole of it. */
+/** What is asked about, by name: the actions that are, where others of the call are not, else the whole of it, as where only a plan has it asked. */
 const titleOf = (def: ToolDef, acts: Judged[], asked: Judged[]) =>
-  asked.length < acts.length ? [...new Set(asked.map(({ title }) => title))].join('、') : def.title
+  asked.length && asked.length < acts.length ? [...new Set(asked.map(({ title }) => title))].join('、') : def.title
 
 /**
  * `result` cut to what a model's context can take. The hint says how to get the rest: the next page when the tool

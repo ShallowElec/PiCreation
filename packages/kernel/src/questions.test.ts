@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Broadcast, ProjectDocument } from '@picreation/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { replying } from './fixtures/decided'
+import { modeHeld } from './modeSetter'
 import { askerOf, cardState, digestOf, Questions, type Change, type Wanted } from './questions'
 
 let dir: string
@@ -150,6 +151,18 @@ it('holds a no for whatever else is about the same in its task, also in a plan, 
   const plan = { who: 'external:codex', turn: 't1', agent: 'Codex', account: 'ann', plan: { summary: '读文档', made: {} } }
   await expect(questions.propose(plan, [{ ...page('c').line, nth: 1 }])).rejects.toThrow('said no to line 1')
   expect(await questions.rule(page('b', 't2'))).toMatchObject({ is: 'wait', no: 2 })
+})
+
+it.each<['auto' | 'bypass', string]>([
+  ['auto', 'no'],
+  ['bypass', 'wait'],
+])('has a no hold for its task past a change of mode to %s: %s', async (is, then) => {
+  const questions = await open()
+  const asked = wanted({ modes: ['review'] }, { turn: 't1' })
+  await questions.rule(asked)
+  await answer(questions, false)
+  await modeHeld({ modes: undefined, questions }, { modeSet: none }, 'external:codex', { is })
+  expect(await questions.rule(asked)).toMatchObject({ is: then })
 })
 
 it.each([

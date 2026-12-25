@@ -14,6 +14,7 @@ import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
 import { Ledger } from './ledger'
 import { NodeTypes } from './nodeTypes'
+import { askerOf } from './questions'
 import { Grants } from './permissions'
 import { Project } from './project'
 import { Session, type SessionBackends } from './session'
@@ -521,14 +522,17 @@ describe('AgentService', () => {
     expect(session.bus.document.nodes).toEqual({})
   })
 
-  it('新对话 takes back what the conversation before it asked for', async () => {
+  it('新对话 takes back what the conversation before it asked for, and forgets what that read from outside', async () => {
     const { agent, session, receipt } = await setup({
       models: fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定')]),
     })
     await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
     expect(session.questions!.pending()).toHaveLength(1)
+    const asker = askerOf({ actor: 'agent:builtin', client: 'tab' })
+    await session.questions!.reads(asker, undefined, 'docs.example')
     agent.reset({ client: 'tab' })
     await expect.poll(() => session.questions!.pending()).toEqual([])
+    await expect.poll(() => session.questions!.outside(asker, 'turn-2')).toEqual([])
   })
 
   it('stopping a turn ends the questions it put to its page', async () => {

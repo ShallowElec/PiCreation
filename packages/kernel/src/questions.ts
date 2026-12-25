@@ -48,8 +48,8 @@ const lineSchema = questionLineSchema.extend({
    * does, as to a deletion (`cardState`).
    */
   planned: z.enum(['loose', 'asIs']).optional(),
-  /** Its price is what the agent expects, as nothing can say it yet; nor where it goes. */
-  guessed: z.literal(true).optional(),
+  /** The runs it starts, each by its kind and card (`runsOf`), its cards named as a plan's lines name them. */
+  runs: z.array(z.string()).optional(),
   /** What a no to it covers for its task, whatever else of a call differs (`ToolDef.about`). */
   about: z.string().optional(),
   /** The call that asked, by its entry in 活动. */
@@ -113,7 +113,7 @@ const fileSchema = z.object({ next: z.number(), questions: z.array(keptSchema), 
 export interface Wanted extends Pick<Question, 'who' | 'turn' | 'agent' | 'task' | 'account' | 'scope' | 'node'> {
   /** It may stand with others in one question. */
   joins: boolean
-  line: Omit<Line, 'id' | 'answer' | 'told' | 'used' | 'by' | 'ran' | 'planned' | 'guessed' | 'nth' | 'why' | 'needs'>
+  line: Omit<Line, 'id' | 'answer' | 'told' | 'used' | 'by' | 'ran' | 'planned' | 'nth' | 'why' | 'needs'>
   /** Its digest with the cards of `made` named as a plan's lines name them. */
   as(made: Readonly<Record<string, string>>): string
   /** What each card is to a line of a plan, by id (`Line.planned`). */
@@ -134,6 +134,9 @@ export type Ruling =
   | { is: 'no'; no: number; word?: string }
   /** `known`: it was asked already. `changed`: why the yes it had is not for this, by the names of the cards that changed. */
   | { is: 'wait'; no: number; known: boolean; changed?: string[] }
+
+/** What the person said no to of runs an agent is about to start, the card first. */
+export type RunRefusal = Extract<Ruling, { is: 'no' }> & { node: string }
 
 /** What an answer is told to its agent as. */
 export interface News {
@@ -173,6 +176,9 @@ export const taskOf = ({ turn, loose }: { turn?: string | undefined; loose?: tru
 /** Whether `who` is the agent that goes by the mode of `key` (`agentKey`). */
 export const isAgent = (who: string, key: string): boolean => who.split('\n')[0] === key
 
+/** Whether the person said no to `line`, which holds for its task whatever becomes of its question. */
+export const isNo = ({ answer }: Pick<Line, 'answer'>): boolean => answer?.yes === false
+
 const waits = (question: Question) => question.lines.some(({ answer }) => !answer)
 /** Whether a yes `line` had is still there to be used. */
 const usable = ({ answer, used }: Line, now: number) => answer?.yes === true && !used && now - answer.at < YES_MS
@@ -197,6 +203,19 @@ function sorted(value: unknown): unknown {
 
 /** Call `tool` with `args`, its handles replaced by the ids they stand for. */
 export const digestOf = (tool: string, args: unknown): string => hash([tool, args])
+
+/**
+ * What starts a run of `kind` of each of `nodes`, by which a no to it holds whatever call starts it, in whatever order or
+ * company; of no card at all where it names none.
+ */
+export const runsOf = (kind: string, nodes: readonly string[]): string[] =>
+  [...new Set(nodes.length ? nodes : [''])].map((node) => `${kind}\n${node}`)
+
+/** Run `kind` of `nodes`, the same whichever tool starts it and in whatever order it names them. */
+export const runDigest = (
+  { kind, nodes }: { kind: string; nodes: readonly string[] },
+  made: Readonly<Record<string, string>> = {},
+): string => digestOf('run', { kind, nodes: [...new Set(nodes.map((id) => made[id] ?? id))].toSorted() })
 
 /** `value` with the cards of `made` in it named so, wherever one stands by itself. */
 export function renamed(value: unknown, made: Readonly<Record<string, string>>): unknown {
@@ -371,7 +390,7 @@ export class Questions {
 
   /**
    * `who` is about to read words of `source`, in `turn`; without one, whatever it does counts as done with them in mind,
-   * for as long as a yes lasts.
+   * for as long as a yes lasts, or the conversation of the built-in agent does (`forget`).
    */
   reads(who: string, turn: string | undefined, source: string): Promise<void> {
     return this.#inTurn(async () => {
@@ -384,7 +403,53 @@ export class Questions {
 
   #read(who: string, turn: string | undefined): Outside[] {
     const now = Date.now()
-    return this.#outside.filter((o) => o.who === who && (o.turn === undefined || o.turn === turn) && now - o.at < YES_MS)
+    return this.#outside.filter(
+      (o) => o.who === who && (o.turn === undefined || o.turn === turn) && (who.startsWith('agent:') || now - o.at < YES_MS),
+    )
+  }
+
+  /** The conversation `who` read words from outside in is over, and they with it. */
+  forget(who: string): Promise<void> {
+    return this.#inTurn(async () => {
+      this.#outside = this.#outside.filter((o) => o.who !== who)
+      await this.#write(this.#questions, this.#next)
+    })
+  }
+
+  /**
+   * What the person last said of `runs` (`runsOf`) that `who` is about to start by `call`: the no that holds for the task,
+   * past any other yes; `ask` where one they said no to in another task is not to go by what this one may do unasked.
+   * A generation runs the edit steps after it, so a no to those is one to it.
+   */
+  refusedRun(
+    { who, turn, call }: { who: string; turn?: string | undefined; call: string },
+    runs: readonly string[],
+  ): RunRefusal | 'ask' | undefined {
+    const now = Date.now()
+    let ask = false
+    for (const run of runs) {
+      const [kind = '', node = ''] = run.split('\n')
+      // What a line of a plan makes is no card yet, which nobody was asked about.
+      if (PLACE.test(node)) continue
+      const kinds = kind === 'generate' ? [kind, 'steps'] : [kind]
+      const said = this.#questions
+        .filter((q) => q.who === who)
+        .flatMap((q) => {
+          const same = kinds.flatMap((k) => runsOf(k, [q.plan?.made[node] ?? node]))
+          return q.lines.flatMap((line) =>
+            line.answer && now - line.answer.at < YES_MS && same.some((r) => line.runs?.includes(r)) ? [{ q, line }] : [],
+          )
+        })
+        .toSorted((a, b) => a.line.answer!.at - b.line.answer!.at)
+      const no = said.findLast(({ q, line }) => !line.answer!.yes && q.turn === turn)
+      const since = said.slice(no ? said.indexOf(no) + 1 : 0)
+      if (no && !since.some(({ line }) => line.answer!.yes && (!line.used || line.ran === call))) {
+        const { word } = no.line.answer!
+        return { is: 'no', no: no.q.no, node, ...(word === undefined ? {} : { word }) }
+      }
+      ask ||= said.at(-1)?.line.answer?.yes === false
+    }
+    return ask ? 'ask' : undefined
   }
 
   /** The numbers and titles of what `who` waits for. */
@@ -403,7 +468,8 @@ export class Questions {
       const { who, line } = wanted
       const now = Date.now()
       const asks = { ...shown(line), ...(wanted.free ? { modes: ['review', 'auto'] as AgentMode[] } : {}) }
-      const had = this.#had(wanted)
+      // Where the mode does not ask, only a plan says anything of it.
+      const had = this.#had(wanted).filter(({ line: l }) => !wanted.free || l.planned || l.answer?.yes === false)
       const open = had.find((l) => !l.line.answer)
       if (open) {
         // A yes to it as it was asked would not be one to this.
@@ -487,13 +553,15 @@ export class Questions {
         (q) => q.plan && q.who === asks.who && digests(q) === digests({ lines }) && (waits(q) || q.lines.some((l) => usable(l, now))),
       )
       if (same) return { no: same.no, known: true }
-      const refused = lines.find(({ digest, about }) =>
-        this.#questions.some(
-          (q) =>
-            q.who === asks.who &&
-            q.turn === asks.turn &&
-            q.lines.some((l) => (l.digest === digest || (about !== undefined && l.about === about)) && refuses(l, now)),
-        ),
+      const refused = lines.find(
+        ({ digest, about, runs = [] }) =>
+          typeof this.refusedRun({ who: asks.who, turn: asks.turn, call: '' }, runs) === 'object' ||
+          this.#questions.some(
+            (q) =>
+              q.who === asks.who &&
+              q.turn === asks.turn &&
+              q.lines.some((l) => (l.digest === digest || (about !== undefined && l.about === about)) && refuses(l, now)),
+          ),
       )
       if (refused)
         throw new KernelError(
@@ -535,7 +603,7 @@ export class Questions {
   /** Whether the yes to line `id`, which its call has used, says yes to `what` too. */
   covers(id: string, what: Covered): boolean {
     const line = this.#questions.flatMap((q) => q.lines).find((l) => l.id === id)
-    const goes = !!line?.guessed || what.platforms.every((platform) => line?.platforms?.includes(platform))
+    const goes = what.platforms.every((platform) => line?.platforms?.includes(platform))
     return !!line?.planned && goes && what.terms.every((term) => line.terms.includes(term)) && !dearer(line, what)
   }
 

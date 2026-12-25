@@ -68,16 +68,18 @@ export interface Need {
 /** How far an agent goes with a spend by itself. */
 export interface Consent {
   /** 全部放行 is held to nothing, as a person with no budget is; 全部审核 is asked about every spend. */
-  mode: AgentMode
+  readonly mode: AgentMode
   /** It needs a yes for something besides what it costs. */
-  asks?: boolean
-  /** Whether what it does at `platform` was agreed to in this task, for one that costs nothing there. */
+  readonly asks?: boolean
+  /** Whether the person let it send to `platform`: a yes to what a task spends is to the platforms it named alone. */
   sends(platform: string): boolean
   /**
    * Gets the yes, and what the actor may spend from then on when that gives it more; rejects without one, at once or
    * once the person has answered, while which the spend holds its cost.
    */
   ask(need: Need): Promise<Allowance | undefined>
+  /** Throws where the person said no to it since it was asked for, the last thing before it starts. */
+  stands?(): void
 }
 
 /** Who spends, and how to ask them. */
@@ -574,6 +576,7 @@ export class SpendGate {
       allowance = given ?? allowance
       // Stopped while it was priced, waited for its turn or was asked about, it orders nothing: this is the last step before.
       request.signal?.throwIfAborted()
+      request.consent?.stands?.()
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       const more = unheld(request) ? undefined : { whole: allowance !== undefined && !agreed, weigh }
@@ -775,7 +778,7 @@ export class SpendGate {
     const free = !adds.length && !unweighed.length && !others.length
     const platforms = consent ? this.#platforms([own, more], unpriced) : []
     /** Whether an agent's spend needs a yes that neither the budget nor its allowance asks for, and in 自动 too. */
-    const always = !!consent && (consent.asks === true || (free && platforms.some((platform) => !consent.sends(platform))))
+    const always = !!consent && (consent.asks === true || platforms.some((platform) => !consent.sends(platform)))
     const must = always || consent?.mode === 'review'
     const needs = (facts: string[], also: boolean, over: boolean) => async (): Promise<Allowance | undefined> => {
       const sent = platforms.length ? [`图片和提示词会发送到 ${platforms.join('、')}`] : []

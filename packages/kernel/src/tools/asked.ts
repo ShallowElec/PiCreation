@@ -3,12 +3,15 @@
  * gives it in the app's language (`asked`), or by its own where it has none, with its value cut short, so nothing an
  * agent asks for goes unsaid.
  */
+import { createHmac, randomBytes } from 'node:crypto'
 import type { ProjectDocument } from '@picreation/core'
 import type { z } from 'zod'
-import { atMost, branchesOf, changesOf, hides } from '../activityChanges'
+import { atMost, branchesOf, changesOf, isSecret } from '../activityChanges'
 import { plain } from '../plain'
+import { digestOf, renamed, runDigest } from '../questions'
 import { KernelError } from '../shared/rpc'
 import type { QuestionLine } from '../shared/question'
+import type { Act } from './acts'
 import { HANDLE_KEYWORD } from './handles'
 import { cardName } from './questions'
 import type { JsonSchema, ToolContext, ToolDef } from './registry'
@@ -31,7 +34,7 @@ interface Asked {
 export const asked = <T extends z.ZodType>(title: string, field: T, more: Omit<Asked, 'title'> = {}): T =>
   field.meta({ ...field.meta(), [ASKED_KEYWORD]: { title, ...more } satisfies Asked })
 
-/** The most of a value that is told, and fields. */
+/** The most of a value that is told, and fields of the call and of each item of a list in it, such as a card. */
 const LONGEST = 120
 const MOST = 24
 
@@ -98,7 +101,7 @@ export function givenBy(schema: JsonSchema, args: unknown, document: ProjectDocu
       handle: branches.some((s) => HANDLE_KEYWORD in s),
     })
     const name = said.title ?? title
-    if (branches.some((s) => s.writeOnly === true)) return say(name, HIDDEN)
+    if (hidden(branches)) return say(name, HIDDEN)
     if (Array.isArray(value)) {
       if (said.count) return say(name, `${value.length} ${said.count}`)
       const items = branches.flatMap((s) => (s.items === undefined || Array.isArray(s.items) ? [] : [s.items]))
@@ -107,24 +110,86 @@ export function givenBy(schema: JsonSchema, args: unknown, document: ProjectDocu
       return say(name, value.length ? value.map((item) => textOf(item, inner)).join('、') : '无')
     }
     if (typeof value !== 'object' || value === null) return say(name, textOf(value, said))
-    const given = value as Record<string, unknown>
-    for (const [key, item] of Object.entries(given)) {
+    let [told, more] = [0, 0]
+    for (const [key, item] of Object.entries(value)) {
       if (item === undefined) continue
-      const own = branches.flatMap((s): Sub[] =>
-        s.properties?.[key] !== undefined ? [s.properties[key]] : s.additionalProperties ? [s.additionalProperties] : [],
-      )
+      // Of a list, each item says its own, so many cards leave none unsaid.
+      const isList = Array.isArray(item) && item.some((each) => typeof each === 'object' && each !== null)
+      if (!isList && ++told > MOST) {
+        more++
+        continue
+      }
       // Only one of the forms of a union has the field where they differ in it, whose name it goes by then.
       const label = words(key) ?? key
-      if (hides(given, key)) say(label, HIDDEN)
-      else visit(item, own, label)
+      if (hidesFree(branches, key, item)) say(label, HIDDEN)
+      else visit(item, fieldOf(branches, key), label)
     }
+    if (more) say('另外', `还有 ${more} 项没有列出`)
   }
   visit(args, [schema], '')
-  return found.length > MOST ? [...found.slice(0, MOST), { title: '另外', value: `还有 ${found.length - MOST} 项没有列出` }] : found
+  return found
 }
 
 type Sub = z.core.JSONSchema._JSONSchema
 const HIDDEN = '••••'
+
+/** What `branches` say of field `key`. */
+const fieldOf = (branches: readonly JsonSchema[], key: string): Sub[] =>
+  branches.flatMap((s): Sub[] =>
+    s.properties?.[key] !== undefined ? [s.properties[key]] : s.additionalProperties ? [s.additionalProperties] : [],
+  )
+
+/** Whether a tool marks a field as one nobody is to read. */
+const hidden = (branches: readonly JsonSchema[]): boolean => branches.some((s) => s.writeOnly === true || s.format === 'password')
+
+/**
+ * Whether `key` of a record whose fields its tool does not name is a secret, by its own name: what another field says
+ * hides none, as whoever writes the call could then hide any value from the person. A number or a switch is none.
+ */
+const hidesFree = (branches: readonly JsonSchema[], key: string, value: unknown): boolean =>
+  !branches.some((s) => s.properties && Object.hasOwn(s.properties, key)) &&
+  typeof value !== 'number' &&
+  typeof value !== 'boolean' &&
+  isSecret(key)
+
+/** Never written down: a hash of a short secret could be guessed. After a restart what holds one is asked about again. */
+const KEY = randomBytes(32)
+
+/** `value`, given a tool whose input is `schema`, with what a question hides of it (`givenBy`) as a hash only this process can make. */
+function sealed(schema: JsonSchema, value: unknown, subs: readonly Sub[] = [schema]): unknown {
+  const seal = (secret: unknown) => ({ sealed: createHmac('sha256', KEY).update(JSON.stringify(secret)).digest('hex') })
+  const branches = subs.flatMap((sub) => [...branchesOf(schema, sub)])
+  if (hidden(branches)) return seal(value)
+  if (Array.isArray(value)) {
+    const items = branches.flatMap((s) => (s.items === undefined || Array.isArray(s.items) ? [] : [s.items]))
+    return value.map((item) => sealed(schema, item, items))
+  }
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => {
+        return [key, hidesFree(branches, key, item) ? seal(item) : sealed(schema, item, fieldOf(branches, key))]
+      }),
+  )
+}
+
+/**
+ * What a yes or a no to a call of `def` with `args` is to, its cards that are of `made` by the names a plan has for them:
+ * all it gives, also what the question hides, as another value would be another call. One that only starts runs is
+ * those runs, whatever order it names them in.
+ */
+export function callDigest(
+  def: Pick<ToolDef, 'name'>,
+  schema: JsonSchema,
+  args: unknown,
+  acts: readonly Act[],
+  made: Readonly<Record<string, string>> = {},
+): string {
+  const [only, ...others] = acts
+  if (typeof only?.spends === 'object' && !only.spends.later && !others.length) return runDigest(only.spends, made)
+  return digestOf(def.name, renamed(sealed(schema, args), made))
+}
 
 /** `text` cut short, which says how long it is then. */
 function long(text: string): string {

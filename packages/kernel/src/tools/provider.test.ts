@@ -210,6 +210,12 @@ describe('draft_provider', () => {
       { type: 'text', title: '地区' },
       'credentials.region: declared, but no template uses it',
     ],
+    [
+      'more hosts than a person reads',
+      'hosts',
+      ['a', 'b', 'c', 'd', 'e'].map((h) => `${h}.pix.example`),
+      'hosts: it reaches 6, and at most 5',
+    ],
     ['answers that may lead to any host', 'hosts', ['*'], 'hosts: * is not a host name'],
   ])('names the issue of %s and keeps nothing', async (_, path, value, issue) => {
     const { draft, handles } = setup({})

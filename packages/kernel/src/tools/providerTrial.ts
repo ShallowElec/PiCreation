@@ -35,6 +35,7 @@ import { money } from '../shared/image'
 import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { withoutPaths } from '../withoutPaths'
+import { askerOf, taskOf } from '../questions'
 import { origin } from '../spend'
 import type { Act } from './acts'
 import { asked } from './asked'
@@ -52,6 +53,8 @@ const REQUEST_MS = 60_000
  * waiting longer would, and the agent's turn waits on it.
  */
 const TRIAL_MS = 5 * 60_000
+/** How long a no to a trial holds for its task, as any other does. */
+const REFUSED_MS = 24 * 60 * 60_000
 const PROMPT = 'A red apple on a white table, soft daylight'
 /** The tasks a request can be made for without an input file, which a trial has none of, and what each makes. */
 const FROM_TEXT: Readonly<Record<string, MediaKind>> = {
@@ -192,12 +195,34 @@ const failed = (text: string, spent?: Cost): ToolResult => ({
 /** The id of the plugin a draft becomes. */
 const pluginOf = (draft: ProviderDraft) => `agent.${draft.definition.id}`
 
+/** Where the calls of `draft` go, which is where its credentials are sent. */
+const apiHosts = ({ definition: { baseUrl } }: ProviderDraft): string[] => [
+  ...new Set((typeof baseUrl === 'string' ? [baseUrl] : Object.values(baseUrl)).map((url) => new URL(url).hostname)),
+]
+
+/**
+ * What the app calls each credential of `draft`, by its name: after the platform's address, as its own title is worded by
+ * the agent, which could ask for another platform's key by it.
+ */
+function credentialTitles(draft: ProviderDraft): Map<string, string> {
+  const all = Object.entries(draft.credentials)
+  return new Map(
+    all.map(([name, { type }]) => {
+      const same = all.filter(([, other]) => other.type === type)
+      const nth = same.length > 1 ? ` ${same.findIndex(([other]) => other === name) + 1}` : ''
+      return [name, `${apiHosts(draft).join('、')} 的${type === 'secret' ? ' API 密钥' : '连接信息'}${nth}`]
+    }),
+  )
+}
+
 /** The ask fields of the credentials a trial needs, by `credentials.<name>`. An optional secret is left out. */
-function credentialFields({ credentials }: ProviderDraft): Record<string, AskField> {
+function credentialFields(draft: ProviderDraft): Record<string, AskField> {
+  const titles = credentialTitles(draft)
   return Object.fromEntries(
-    Object.entries(credentials).flatMap(([name, field]): [string, AskField][] => {
-      const { title, description } = field
-      const about = description === undefined ? {} : { description }
+    Object.entries(draft.credentials).flatMap(([name, field]): [string, AskField][] => {
+      const title = titles.get(name)!
+      const said = [nameIn(field.title), plain(field.description ?? '', 200)].filter(Boolean).join('，')
+      const about = { description: `只会发送到 ${draft.hosts.join('、')}。Agent 的说明：${said}` }
       if (field.type === 'secret') return field.optional ? [] : [[`credentials.${name}`, { type: 'secret', title, ...about }]]
       return [[`credentials.${name}`, { type: 'text', title, ...about, ...(field.optional ? { default: '' } : {}) }]]
     }),
@@ -205,11 +230,10 @@ function credentialFields({ credentials }: ProviderDraft): Record<string, AskFie
 }
 
 /**
- * What the plugin does and what it costs, as the person is told before it is installed: which hosts it reaches, which keys
- * it sends them, at what price. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
+ * What the plugin does and what it costs, as the person is told before it is installed: which keys it sends where, each
+ * host it reaches, at what price. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
  */
-function about(draft: ProviderDraft, name: string, backend: Backend): { does: string; costs: string } {
-  const keys = Object.values(draft.credentials).map((c) => nameIn(c.title))
+function about(draft: ProviderDraft, backend: Backend): { keys: string[]; hosts: string[]; costs: string } {
   const per = { run: '每次', second: '每秒', megapixel: '每百万像素' } as const
   const prices = backend.catalog().models.flatMap((m) => m.prices ?? [])
   const ranges = (Object.keys(per) as (keyof typeof per)[]).flatMap((unit) => {
@@ -219,7 +243,8 @@ function about(draft: ProviderDraft, name: string, backend: Backend): { does: st
     return [`${per[unit]} ${low === high ? low : `${low}–${high}`}`]
   })
   return {
-    does: `调用「${name}」的接口生成并下载结果，会访问 ${draft.hosts.join('、')}${keys.length ? `，并把试用时填写的${keys.join('、')}发给它们` : ''}。`,
+    keys: [...credentialTitles(draft).values()].map((title) => `会使用并保存试用时填写的 ${title}`),
+    hosts: draft.hosts.map((host) => `会访问 ${host}`),
     costs: ranges.length ? `按次付费：${ranges.join('，')}。` : '按次付费，平台没有公布价格。',
   }
 }
@@ -279,7 +304,7 @@ async function writePlugin(dir: string, id: string, name: string, draft: Provide
   await writeFile(join(dir, 'host', 'index.mjs'), HOST_CODE)
 }
 
-type TrialContext = Pick<ToolContext, 'actor' | 'signal' | 'client' | 'handles' | 'progress' | 'mode'> & {
+type TrialContext = Pick<ToolContext, 'actor' | 'account' | 'turn' | 'loose' | 'signal' | 'client' | 'handles' | 'progress' | 'mode'> & {
   session: { project: Pick<Project, 'putFile'> }
 }
 
@@ -298,6 +323,8 @@ interface ProposeArgs {
 export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialOptions) {
   /** The key each draft's trial worked with; a draft the conversation has moved on from takes it along. */
   const tried = new WeakMap<ProviderDraft, Credentials>()
+  /** The trials the person said no to, each for the platform and hosts of its draft, by the task it was said in. */
+  const refused: { by: string; platform: string; hosts: string[]; at: number }[] = []
 
   const draftOf = (id: string): ProviderDraft => {
     const draft = drafts.get(id)
@@ -330,6 +357,18 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     async run({ draft: id, cap = DEFAULT_CAP }: TrialArgs, ctx: TrialContext): Promise<ToolResult> {
       const draft = draftOf(id)
       const { definition } = draft
+      const by = `${askerOf(ctx)}\n${taskOf(ctx).turn ?? ''}`
+      const no = refused.find(
+        (r) =>
+          r.by === by &&
+          Date.now() - r.at < REFUSED_MS &&
+          (r.platform === definition.id || draft.hosts.some((host) => declares(r.hosts, host) || r.hosts.some((h) => declares([host], h)))),
+      )
+      if (no)
+        return failed(
+          `Nothing was sent, and the person was not asked again: they said no to trying ${no.platform} (${no.hosts.join(', ')}) in this task, ` +
+            'which holds for its hosts too. Go on without it, or tell them what it stops.',
+        )
       let answered = false
       const fetch = trialFetch(net, draft.hosts, () => (answered = true))
       const backend = createProvider(definition, {}, { fetch })
@@ -345,7 +384,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           `Nothing was sent: the cheapest request (${asked}) costs ${money(cost)}, over the cap of ${money(cap)}. ` +
             'Ask the person whether to try it at that price, and pass the cap they agree to.',
         )
-      const what = `${model}，${request.width}×${request.height}${request.duration ? `，${request.duration} 秒` : ''}，1 个`
+      const what = `${nameIn(model)}，${request.width}×${request.height}${request.duration ? `，${request.duration} 秒` : ''}，1 个`
       const asker = origin(ctx.actor, undefined).label
       const keys = credentialFields(draft)
       // In 全部放行 only the key is asked for, which nobody else has; the cap of the call bounds what it costs.
@@ -387,6 +426,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           )
       if (answer.action === 'unavailable')
         return failed('Nothing was sent: the person enters the key in PiCreation, which is not open. Ask them to open it, then try again.')
+      if (answer.action === 'decline') refused.push({ by, platform: definition.id, hosts: draft.hosts, at: Date.now() })
       if (answer.action !== 'accept') return failed(`Nothing was sent: the person did not approve the trial (${answer.action}).`)
       const { values } = answer
       if (cost && typeof values['cap'] === 'number' && cost.amount > values['cap'])
@@ -396,7 +436,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
         const value = values[`credentials.${name}`]
         const text = typeof value === 'string' ? value.trim() : ''
         if (text) credentials[name] = text
-        else if (!field.optional) return failed(`Nothing was sent: the person left ${field.title} empty.`)
+        else if (!field.optional) return failed(`Nothing was sent: the person left credentials.${name} empty.`)
       }
       const dir = await mkdtemp(join(tmpdir(), 'picreation-trial-'))
       try {
@@ -489,10 +529,11 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     does: ['installPlugin', 'saveCredential'],
     async acts(args: ProposeArgs): Promise<Act[]> {
       const { name, draft, version, changes } = await proposal(args)
-      const { does, costs } = about(draft, name, createProvider(draft.definition))
+      const { keys, hosts, costs } = about(draft, createProvider(draft.definition))
       const facts = [
+        ...keys,
         changes ? `把插件「${name}」更新到 ${version}` : `插件名称：${name}`,
-        does,
+        ...hosts,
         costs,
         `平台文档：${plain(draft.docsUrl, 300)}`,
         // Values from the docs page, which nobody vouches for.

@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentModes } from './agentModes'
 import { modeNow } from './shared/agentMode'
 
@@ -42,6 +42,17 @@ it('has 限时 go back to the mode set for good before, also where one 限时 fo
   await modes.set('external:a', { is: 'auto', until: 99 })
   const { of } = { of: (await open()).of('external:a') }
   expect([modeNow(of, 98), modeNow(of, 99)]).toEqual(['auto', 'review'])
+})
+
+it('is over once its time was, though the clock is set back since', () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 9e15 })
+  const timed = { is: 'bypass' as const, until: 9e15 + 60, then: 'review' as const }
+  expect(modeNow(timed)).toBe('bypass')
+  vi.setSystemTime(9e15 + 60)
+  expect(modeNow(timed)).toBe('review')
+  vi.setSystemTime(9e15)
+  expect(modeNow(timed)).toBe('review')
+  vi.useRealTimers()
 })
 
 it('goes by the mode from before when a new one cannot be saved', async () => {

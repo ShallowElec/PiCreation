@@ -4,7 +4,7 @@ import { accountOf } from './auth'
 import type { Live } from './live'
 import type { OwnActivity } from './ownActivity'
 import type { PersonStore } from './person'
-import { isAgent } from './questions'
+import { isAgent, isNo } from './questions'
 import type { Session } from './session'
 import { BUILTIN, inPlaceOf, MODE_NAMES, modeNow, type AgentMode, type ModeSet } from './shared/agentMode'
 import type { Preferences } from './shared/api'
@@ -22,7 +22,7 @@ const keyOf = (agent: string, account: string) => agentKey({ actor: agent === BU
 
 /**
  * Has `project` go by the mode agent `key` was set to, whichever kernel of a server it was set at: the pages are told, and
- * what it need not ask any more it does when it calls again.
+ * what it need not ask any more it does when it calls again. A no holds past it for its task, but for 全部放行, said since.
  */
 export async function modeHeld(
   project: Pick<Session, 'modes' | 'questions'> | null,
@@ -32,7 +32,11 @@ export async function modeHeld(
 ): Promise<void> {
   live.modeSet(key, own)
   const now = modeNow(project?.modes?.of(key)) ?? modeNow(own)
-  if (now) await project?.questions?.withdraw(({ who }, line) => isAgent(who, key) && !line.modes.includes(now), 'mode')
+  if (now)
+    await project?.questions?.withdraw(
+      ({ who }, line) => isAgent(who, key) && !line.modes.includes(now) && (now === 'bypass' || !isNo(line)),
+      'mode',
+    )
 }
 
 /** The modes in `modes`, the open project's, of those of `agents` that have one there, by the names `SetMode` takes. */
