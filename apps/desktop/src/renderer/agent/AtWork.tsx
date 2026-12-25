@@ -238,10 +238,11 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
   const others = agents.length + ended.length - (result ? 1 : 0)
   const connected = tokens?.some(({ lastUsedAt }) => lastUsedAt !== undefined && Date.now() - lastUsedAt < CONNECTED_MS)
   const isListed = !!first || others > 0
-  const waiting = result || gone ? undefined : first?.waiting
-  // A question outlives its agent, whose turn is over or whose kernel started again; not under a pointer on a result, which
-  // it would push from there.
-  const left = kept === undefined ? mine.find(({ id }) => !agents.some((a) => a.waiting === id)) : undefined
+  /** What the bar names has no question of its own: how a task ended, or an agent that left. */
+  const isPast = !!result || gone
+  const waiting = isPast ? undefined : first?.waiting
+  // A question outlives its agent, whose turn is over or whose kernel started again.
+  const left = mine.find(({ id }) => isPast || !agents.some((a) => a.waiting === id))
   const asked = mine.find(({ id }) => id === waiting) ?? left
   if (!result && !isListed && !asked && !(inBar && tokens)) return null
   const loose = !result && first && !gone && mayOwn ? modeAgent(first, tokens) : undefined
@@ -322,7 +323,7 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
           side="right"
           open={question === asked.id}
           set={(on) => (on ? openQuestion(store, asked.id) : store.set({ question: null }))}
-          className="btn small at-work-ask"
+          className={isPast ? 'btn small at-work-ask at-work-ask-before' : 'btn small at-work-ask'}
           aria-label={`${asked === left ? asked.agent : agentName(first!)}：等你回答`}
         >
           {asked === left && spaced(asked.agent)}等你回答

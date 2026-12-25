@@ -227,6 +227,15 @@ it.each([
   expect(view.text()).toContain(words)
 })
 
+it('shows what the agent asks next though the pointer still rests on how the last task ended', async () => {
+  const view = await stoppedUnderPointer()
+  await view.pass(1000)
+  const question = { id: 'question:1', at: 1, agent: 'Agent', account: 'owner', lines: [] }
+  await view.settle(() => view.store.set({ agents: [own({ id: 't2', waiting: question.id })], questions: [question] }))
+  await view.click('Agent：等你回答')
+  expect([view.store.state.question, view.stops()]).toEqual([question.id, []])
+})
+
 it('gives the bar to the agent that began meanwhile once the pointer left the result', async () => {
   const view = await stoppedUnderPointer()
   await view.pass(1000)

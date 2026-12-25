@@ -56,6 +56,11 @@
   color: var(--sr-warn);
 }
 
+/* The bar grows to the left, so what the pointer rests on stays under it. */
+.at-work-ask-before {
+  order: -1;
+}
+
 .at-work-doing {
   overflow: hidden;
   max-width: 260px;
