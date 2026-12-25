@@ -1,3 +1,3 @@
 export { createProvider } from './provider.ts'
-export { MESSAGES, NotAllowed, outsideDefinition, refusedKey, stalled, unreachable } from './http.ts'
-export type { Transport } from './http.ts'
+export { MESSAGES, NotAllowed, outsideDefinition, refusedKey, stalled, statedAmount, unreachable } from './http.ts'
+export type { Outcome, Transport } from './http.ts'

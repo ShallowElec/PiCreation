@@ -2,7 +2,7 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { IMAGE, OUT, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
-import { CARD_CHROME, CAST_ROW, NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
+import { CARD_CHROME, CAST_ROW, CONTROL_ROW, NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { shotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotAt } from '@picreation/kernel/shared/shotPlaces'
@@ -82,8 +82,10 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   })
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap
   const imageHeight = Math.max(...shots.map((shot) => shot.height))
-  // Each note stands clear of its card's words and of who comes along with it, at the height of all the others.
-  const noteTop = Math.max(...shots.map((shot) => shot.height + shot.room)) + CARD_CHROME.bottom + CARD_CHROME.top
+  // Each note stands clear of its card's words, of who comes along with it and of the controls it shows while selected, at
+  // the height of all the others.
+  const below = CARD_CHROME.bottom + CONTROL_ROW + CARD_CHROME.top
+  const noteTop = Math.max(...shots.map((shot) => shot.height + shot.room)) + below
   const noteHeight = Math.max(0, ...shots.map((shot) => (shot.words ? textBox(shot.words).h : 0)))
   const script = plan.script
   const scriptBox = script.trim() ? textBox(script) : null

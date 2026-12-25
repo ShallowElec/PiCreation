@@ -197,6 +197,18 @@ describe('readShots', () => {
     },
   )
 
+  it.each(['时间：1987 年冬', '注意：灯要暗', '人物小传：林夏，二十岁', '第一场：码头'])('gives %s no speaker', (line) => {
+    expect(shotsIn(line)).toMatchObject([{ people: '', sound: '', source: line }])
+  })
+
+  it('puts a sound cue into the sound of its shot, and names nobody', () => {
+    expect(shotsIn('音效：雷')).toMatchObject([{ people: '', sound: '雷', source: '音效：雷' }])
+  })
+
+  it('keeps what a crowd says, whom no picture could show', () => {
+    expect(shotsIn('众人：好！')).toMatchObject([{ people: '', sound: '众人：好！' }])
+  })
+
   it('keeps consecutive people and scene headings before the first action', () => {
     expect(shotsIn('人物：阿遥\n场景：海岛码头，黄昏\n她抬头看向远海。')).toEqual([
       {
@@ -236,5 +248,9 @@ it.each([
     '第一场：码头\n场景一：灯塔\n镜头1：海面\nINT. HOUSE: NIGHT\n近景：她的手\nCUT TO: 灯塔',
     [],
   ],
-  ['nothing of a title page, a time, an address or a voice of nobody', '导演：林\n晚上10:30 出发\nhttps://a.b/c\nNARRATOR: Night.', []],
+  [
+    'nothing of a title page, a time, an address or a voice of nobody',
+    '导演：林\n注意：灯要暗\n开场：海面\n结尾：灯塔\n服装：雨衣\n人物小传：林夏，二十岁\n晚上10:30 出发\nhttps://a.b/c\nNARRATOR: Night.',
+    [],
+  ],
 ])('speakersIn finds %s', (_, script, names) => expect(speakersIn(script)).toEqual(names))

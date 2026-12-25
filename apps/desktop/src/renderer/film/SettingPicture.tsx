@@ -1,13 +1,13 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
-import { fitChange, type Recipe } from '@picreation/kernel/shared/image'
+import { fitChange, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
-import { useId, useState, type ChangeEvent } from 'react'
+import { useId, useState, type ChangeEvent, type ReactNode } from 'react'
 import { failureOf } from '../../shared/failure'
 import * as act from '../actions'
-import { api } from '../bridge'
-import { DraftGo } from '../canvas/CardControls'
+import { api, randomId } from '../bridge'
+import { cancelLabel, DraftGo, isStopping } from '../canvas/CardControls'
 import { useNewPicture } from '../canvas/hooks/useNewPicture'
 import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
@@ -38,6 +38,14 @@ export function SettingPicture({
   const [open, setOpen] = useState(() => lacksPicture(entity))
   const [problem, setProblem] = useState<Worded | null>(null)
   const [importing, setImporting] = useState(false)
+  const [typed, setTyped] = useState<string>()
+  /** Has what was written be the 说明 of a new version. */
+  const keep = async (visit?: string): Promise<boolean> => {
+    if (!isUnsaved(entity, typed)) return true
+    const kept = await changeFilm(store, (now) => withNotes(now, entity.id, typed, randomId()), visit === undefined ? {} : { visit })
+    if (kept) setTyped((now) => (now === typed ? undefined : now))
+    return kept
+  }
   const made = madeHere(store, entity.id)
   // One that shows somebody else is not a picture of this one.
   const taken = new Set(
@@ -72,13 +80,15 @@ export function SettingPicture({
   }
   return (
     <div className="setting-picture" role="group" aria-label={`${entity.name} 参考图`}>
-      {writes && !isFrozen(film, store.state.doc.nodes, entity) && (
-        <input
-          className="setting-picture-notes"
-          aria-label={`${entity.name} 说明`}
-          placeholder="说明"
-          value={current?.notes ?? ''}
-          onChange={(event) => void changeFilm(store, (now) => withNotes(now, entity.id, event.target.value))}
+      {writes && (
+        <SettingNotes
+          entity={entity}
+          as="input"
+          frozen={isFrozen(film, store.state.doc.nodes, entity)}
+          typed={typed}
+          type={setTyped}
+          write={(notes) => void changeFilm(store, (now) => withNotes(now, entity.id, notes))}
+          save={() => void keep()}
         />
       )}
       <div className="setting-picture-ways">
@@ -101,7 +111,7 @@ export function SettingPicture({
             onChange={(event) => void upload(event)}
           />
         </label>
-        {mayRun && <FromNotes key={entity.current} store={store} entity={entity} made={made.own} />}
+        {mayRun && <FromNotes store={store} entity={entity} {...(isUnsaved(entity, typed) && { typed, keep })} />}
       </div>
       {open && choices.length > 0 && (
         <div className="setting-picture-choices" id={list}>
@@ -131,21 +141,106 @@ export function SettingPicture({
   )
 }
 
+/** Whether `typed` is a 说明 of `entity` that is not saved yet. */
+export const isUnsaved = (entity: Entity, typed: string | undefined): typed is string =>
+  typed !== undefined && typed !== entity.revisions.find(({ id }) => id === entity.current)?.notes
+
+/**
+ * The field of `entity`'s 说明. Of a version that stays as it is (`frozen`), what is written waits as `typed` until
+ * 保存新版本 makes it the next one's; it stays in the field whichever version the setting goes on to meanwhile.
+ */
+export function SettingNotes({
+  entity,
+  as: Field,
+  frozen,
+  typed,
+  type,
+  write,
+  save,
+  children,
+}: {
+  entity: Entity
+  as: 'input' | 'textarea'
+  frozen: boolean
+  typed: string | undefined
+  /** Takes what is written, or undefined once that is what is saved. */
+  type(notes: string | undefined): void
+  write(notes: string): void
+  save(notes: string): void
+  children?: ReactNode
+}) {
+  const { notes = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
+  const waits = isUnsaved(entity, typed)
+  const text = waits ? typed : notes
+  return (
+    <>
+      <Field
+        className={Field === 'input' ? 'setting-picture-notes' : undefined}
+        aria-label={`${entity.name} 说明`}
+        placeholder="说明"
+        value={text}
+        onChange={({ target }: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+          if (frozen || waits) type(target.value === notes ? undefined : target.value)
+          else write(target.value)
+        }}
+      />
+      {(waits || (frozen && Field === 'textarea')) && (
+        <div className="film-library-frozen">
+          {children}
+          <button type="button" onClick={() => save(text)}>
+            保存新版本
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** 生成 of a picture of `entity` from its 说明, as a card of the canvas. */
-function FromNotes({ store, entity, made }: { store: Store; entity: Entity; made: ReadonlySet<string> }) {
-  const { notes = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
+function FromNotes({
+  store,
+  entity,
+  typed,
+  keep,
+}: {
+  store: Store
+  entity: Entity
+  /** Written but not saved yet: `keep` saves it before the picture is made of it. */
+  typed?: string
+  keep?: (visit: string) => Promise<boolean>
+}) {
+  const { notes: saved = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
+  const notes = typed ?? saved
   const [base, setBase] = useState(() => act.newRecipe(store))
   const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
   const wordless = !notes.trim()
-  const running = useStore(store, (s) => [...made].some((id) => ['queued', 'running'].includes(s.runs.get(id)?.state ?? '')))
+  // One ordered before the page was loaded anew, or on another page, is known by its words.
+  const run = useStore(store, (s) =>
+    [...s.runs.values()].find(
+      ({ node, state }) =>
+        ['queued', 'running'].includes(state) &&
+        (madeHere(store, entity.id).own.has(node) || readImage(s.doc.nodes[node])?.recipe?.prompt === recipe.prompt),
+    ),
+  )
+  const ordering = useStore(store, (s) => s.starting.has(entity.id))
   const { blocked, issue, menu, go, cost } = useNewPicture({
     store,
     recipe,
     inputs: [],
     change: setBase,
-    create: (cost) => void makeFor(store, entity, recipe, cost),
+    create: (cost) => void makeFor(store, entity, recipe, cost, keep),
   })
-  if (running) return <span role="status">正在生成</span>
+  if (run || ordering)
+    return (
+      <>
+        <span role="status">生成中</span>
+        {run && (
+          <button type="button" disabled={isStopping(run)} onClick={() => act.stopRun(store, run.node)}>
+            {cancelLabel(run)}
+          </button>
+        )}
+      </>
+    )
   return (
     <span className="setting-picture-make">
       <DraftGo

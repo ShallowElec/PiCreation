@@ -30,7 +30,7 @@ import {
   type AxisKind,
   type Cell,
 } from '@picreation/kernel/shared/sweep'
-import type * as act from '../actions'
+import * as act from '../actions'
 import { Key, Off } from '../icons'
 import { gridNames, loraName, modelName, pickTier } from '../labels'
 import { useStore, type Store } from '../store'
@@ -360,6 +360,9 @@ function AxisFields({
  * to that model, for the cells that are what their names say; each cell makes `recipe.count` pictures, as the source
  * does, so the count and a priced check count that many times too.
  */
+/** What the seeds of the grid last ordered of each picture were drawn from. */
+const salts = new Map<string, number>()
+
 export function SweepFields({
   store,
   id,
@@ -379,7 +382,8 @@ export function SweepFields({
   const kinds = kindsOf(recipe, backend)
   const [own, setDrafts] = useState<[Draft, Draft]>(() => [empty(kinds[0] ?? null), empty(null)])
   const drafts = fitDrafts(own, kinds)
-  const [salt] = useState(() => Math.floor(Math.random() * 2 ** 32))
+  // A grid whose answer was lost closes this form: opened again, it draws the same, to ask for that grid and no other.
+  const [salt] = useState(() => (act.unansweredSet(store, act.gridOf(id)) && salts.get(id)) ?? Math.floor(Math.random() * 2 ** 32))
   // The same draws on every render, so the seeds shown, the one a sweep fixes and those 随机 draws, are the ones made.
   let draws = 0
   const random = () => ((salt + ++draws * 0x9e3779b9) >>> 0) / 2 ** 32
@@ -393,6 +397,7 @@ export function SweepFields({
   const library = useStore(store, (s) => s.models)
   const plugins = useStore(store, (s) => s.plugins)
   const envs = useStore(store, (s) => s.envs)
+  const ordering = useStore(store, (s) => s.starting.has(act.gridOf(id)))
   const principal = useStore(store, (s) => s.principal)
   // What keeps a cell from running here, as a card says it, which the grid then adds without starting.
   const stop = (r: Recipe) => {
@@ -445,13 +450,17 @@ export function SweepFields({
         {/* Waiting is no mistake: aria-disabled keeps the tip of what is left to set in reach. */}
         <button
           className="chip"
-          disabled={status.bad}
+          disabled={status.bad || ordering}
           aria-disabled={'waiting' in plan ? 'true' : undefined}
           aria-description={'waiting' in plan ? WAITING : undefined}
           data-tip={'waiting' in plan ? WAITING : undefined}
-          onClick={() => 'cells' in plan && create(plan.cells, plan.title, status.prices)}
+          onClick={() => {
+            if (!('cells' in plan)) return
+            salts.set(id, salt)
+            create(plan.cells, plan.title, status.prices)
+          }}
         >
-          生成网格
+          {ordering ? '生成中' : '生成网格'}
         </button>
       </div>
     </div>

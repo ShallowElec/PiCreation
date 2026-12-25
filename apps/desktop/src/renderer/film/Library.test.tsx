@@ -650,21 +650,16 @@ it('freezes a referenced setting revision and copies it before later edits', asy
     ],
     episodes: [{ ...film.episodes[0]!, shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }] }] }],
   }
-  const { edited, page } = render({ film: frozen })
+  const { edited, page, props } = render({ film: frozen })
   await page.click('设定')
   await page.click('管理')
-  expect(page.tagged('textarea').find((textarea) => textarea['aria-label'] === '林遥 说明')).toEqual(
-    expect.objectContaining({ disabled: '' }),
-  )
-  expect(page.text()).toContain('保存新版本')
+  await page.type('林遥 说明', '短发')
+  expect(props.onChange).not.toHaveBeenCalled()
   expect(page.said()).not.toContain('移除参考：林遥')
   expect(page.said()).not.toContain('添加图片：防波堤')
   await page.click('保存新版本')
   const saved = edited()
   const entity = saved.entities[0]!
-  expect(entity.revisions).toEqual([
-    expect.objectContaining({ id: 'rev-1', notes: '旧说明' }),
-    expect.objectContaining({ notes: '旧说明' }),
-  ])
+  expect(entity.revisions).toEqual([expect.objectContaining({ id: 'rev-1', notes: '旧说明' }), expect.objectContaining({ notes: '短发' })])
   expect(entity.current).not.toBe('rev-1')
 })

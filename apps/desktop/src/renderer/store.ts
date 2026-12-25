@@ -330,7 +330,8 @@ export interface State {
   added: readonly Added[]
   /**
    * The pictures whose start waits on this page for words that feed them (`awaitedBy`), each with what it waits for: a card
-   * says 排队中 by it, and starting the picture again does nothing.
+   * says 排队中 by it, and starting the picture again does nothing. A setting whose
+   * picture is being ordered is here too, as is a picture's comparison and grid (`comparisonOf`, `gridOf`).
    */
   starting: ReadonlyMap<string, string>
   /**
