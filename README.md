@@ -1,5 +1,7 @@
 # PiCreation
 
+![PiCreation: a girl leaps through three picture frames, from the sea through a harbour at night into cherry blossom](.github/images/cover.webp)
+
 English | [简体中文](README.zh-CN.md)
 
 A local-first AI image workbench: generation, editing and references are nodes on an infinite canvas, models plug in as plugins, and a built-in agent can do anything you can do on the canvas.
