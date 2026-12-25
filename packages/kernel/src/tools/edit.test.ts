@@ -77,6 +77,18 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
     { id: 'clip', name: 'Clip', tiers: ['high'], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
+    ...[
+      { backend: 'local', durations: [2, 4] },
+      { backend: 'cloud', durations: [6, 8] },
+    ].map(({ backend, durations }) => ({
+      id: 'fake-video',
+      name: 'Video',
+      tiers: ['high'],
+      capabilities: ['text-to-video', 'image-to-video'],
+      backend,
+      limits: { durations },
+    })),
+    { id: 'fixed', name: 'Fixed', tiers: ['high'], capabilities: ['text-to-video'], takes: ['prompt'] },
     { id: 'wordless', name: 'Wordless', tiers: ['high'], takes: ['size'] },
     // A workflow of plugin acme.flow, whose author marked its length as an input.
     {
@@ -449,6 +461,56 @@ describe('edit tools', () => {
     await call('inspect_item', { item: 'p1' })
     await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
+  })
+
+  it('fits only the video length and reports it even when the nearest length is already set', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'fake-video', output: 'video', duration: 2 }] })
+    const [id] = pictureIds()
+    user('image.setRecipe', { id, recipe: { loras: [{ id: 'ink', strength: 1 }] } })
+    await call('inspect_item', { item: 'p1' })
+    const before = picture(id!)!.recipe!
+    expect(before.duration).toBe(2)
+    const change = { items: ['p1'], duration: 6 }
+    expect((await call('edit_recipes', change)).text).toContain('4 s')
+    expect(picture(id!)?.recipe).toEqual({ ...before, duration: 4 })
+    expect((await call('edit_recipes', change)).text).toContain('already at 4 s')
+  })
+
+  it('previews and sets the length offered by the backend chosen in the same edit', async () => {
+    const { call, asked, placed } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'fake-video', output: 'video', duration: 2 }] })
+    const set = await call('edit_recipes', { items: ['p1'], runsOn: 'cloud', duration: 6 }, {}, 'review')
+    expect(asked[0]!.lines[0]!.changes).toMatchObject([{ field: 'recipe.duration', before: { value: 2 }, after: { value: 6 } }])
+    expect(picture(pictureIds()[0]!)?.recipe?.duration).toBe(6)
+    expect(set.text).toContain('6 s')
+    expect(placed).toEqual([['fake-video', 'cloud']])
+  })
+
+  it('uses one backend per model for the whole batch, even for earlier cards that left it out', async () => {
+    const { call, placed } = await setup()
+    const clip = { prompt: '灯塔', model: 'fake-video', output: 'video', duration: 2 }
+    const cloud = { ...clip, runsOn: 'cloud', duration: 8 }
+    const conflict = await call('create_pictures', { pictures: [{ ...clip, runsOn: 'local' }, cloud] })
+    expect(conflict).toMatchObject({ isError: true, text: expect.stringContaining('choose one runsOn for fake-video') })
+    expect(pictureIds()).toEqual([])
+    expect(placed).toEqual([])
+    const made = await call('create_pictures', { pictures: [clip, cloud] })
+    expect(pictureIds().map((id) => picture(id)?.recipe?.duration)).toEqual([6, 8])
+    expect(made.text).toContain('6 s')
+    expect(placed).toEqual([['fake-video', 'cloud']])
+  })
+
+  it('does not promise or change a length the video model does not take', async () => {
+    const { call } = await setup()
+    const fixed = { prompt: '灯塔', model: 'fixed', output: 'video' }
+    const made = await call('create_pictures', { pictures: [fixed] })
+    expect(made.text).toContain('fixed, 1024×1024, 1 per run')
+    const before = doc()
+    const refused = { isError: true, text: expect.stringContaining('does not take a duration') }
+    expect(await call('create_pictures', { pictures: [{ ...fixed, duration: 2 }] })).toMatchObject(refused)
+    expect(await call('edit_recipes', { items: ['p1'], duration: 2 })).toMatchObject(refused)
+    expect(doc()).toBe(before)
   })
 
   it('refuses to change the prompt of a picture whose text replaces it, as the picture is drawn from the text', async () => {
@@ -1099,6 +1161,27 @@ describe('edit tools', () => {
       expect(episode!.story.shots[1]).toMatchObject({ duration: '' })
       expect(episode!.story.shots[1]).not.toHaveProperty('held')
     }
+  })
+
+  it.each([
+    ['fake-video', 2, 2],
+    ['fake-video', 6, 4],
+    ['clip', 2.5, 2.5],
+  ])('uses the duration requested for a shot’s video on %s (%s seconds), fitted to the model', async (model, duration, actual) => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const video = { model, output: 'video', duration, inputs: [{ from: 'p1', role: 'first' }] }
+    const { text } = await call('create_pictures', { pictures: [video] })
+    expect(text).toContain('for shot 3, whose words it follows')
+    expect(text).toContain(`${actual} s, `)
+    expect(picture(pictureIds().at(-1)!)?.recipe).toMatchObject({ duration: actual, width: 1344, height: 768 })
+  })
+
+  it('fits the length of a new shot video to the backend picked for it', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const video = { model: 'fake-video', output: 'video', runsOn: 'cloud', duration: 8, inputs: [{ from: 'p1', role: 'first' }] }
+    const { text } = await call('create_pictures', { pictures: [video] })
+    expect(text).toContain('8 s')
+    expect(picture(pictureIds().at(-1)!)?.recipe?.duration).toBe(8)
   })
 
   it.each([

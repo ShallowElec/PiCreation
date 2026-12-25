@@ -164,6 +164,33 @@ it('binds settings by handle, keeps them on both halves, and makes the new cards
   expect(promptOf(session.bus.document, id).text).toContain('绿围巾')
 })
 
+it.each([
+  [{ limits: { durations: [2, 4] } }, '4 s of video'],
+  [{ takes: ['prompt' as const] }, 'video length set by the workflow'],
+])('quotes the video length before generation only where the model takes it: %s', async (options, length) => {
+  const { call } = await filmTools({
+    backends: [],
+    models: [{ id: 'short', backend: 'local', name: 'Short', tiers: ['high'], capabilities: ['text-to-video'], ...options }],
+  })
+  const reply = await call('edit_shots', {
+    operations: [
+      { ...add, seconds: 6 },
+      { ...picture, output: 'video' },
+    ],
+  })
+  expect(reply.text).toContain(`p1 unrun, ${length}.`)
+  const read = await call('read_film', { parts: ['shots'] })
+  expect(JSON.parse(read.text).shots).toMatchObject([{ seconds: 6, cards: ['p1'] }])
+})
+
+it('shows the current shot number alongside a card named before the storyboard was renumbered', async () => {
+  const { call, session } = await withResults()
+  await call('edit_shots', { operations: [{ op: 'change', shot: 'h1', number: '04' }] })
+  await call('edit_shots', { operations: [{ op: 'use', shot: 'h1', card: 'p1', asset: 'a2' }] }, { mode: 'review' })
+  const line = session.questions!.pending()[0]!.lines[0]!
+  expect(line.gives).toContainEqual({ title: '卡片', value: '「镜头 04（卡片：镜头 01）」' })
+})
+
 it('uses a chosen result, wires it as the first frame and follows the generated clip into the cut', async () => {
   const { session, call, card } = await withResults()
   const reply = await call('edit_shots', {

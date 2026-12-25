@@ -5,7 +5,7 @@ import { OWNER } from '../auth'
 import { editShots } from '../commands'
 import { othersPictures } from '../othersPictures'
 import { filmId, readFilm, type Episode } from '../shared/film'
-import { canMake, cardRects, fitChange, modelBlocker, runBlocker } from '../shared/image'
+import { canMake, cardRects, fitChange, modelBlocker, runBlocker, takes } from '../shared/image'
 import { CAST_ROW, NODE_SIZE, placeAround } from '../shared/layout'
 import { KernelError } from '../shared/rpc'
 import { lengthText, withLength } from '../shared/shotLength'
@@ -310,16 +310,24 @@ function plan(args: Input, ctx: ToolContext, options: FilmToolsOptions) {
     const inputs = card.first ? [card.first] : shotAt(draft.document.nodes, card.shot)!.shot.imageIds
     for (const id of inputs) sources.add(id)
   }
-  const ready: (string | null)[] = []
+  const ready: string[] = []
   if (cards.length) {
     const preview = act({ episode, steps: [], cards, removing: [] })
     for (const [i, id] of preview.ids.entries()) {
-      const { model, output } = cards[i]!.recipe
-      const offered = at.offering.models.some((m) => m.id === model) && canMake(at.offering, model, output)
+      const { recipe } = cards[i]!
+      const { model, output } = recipe
+      if (!at.offering.models.some((m) => m.id === model) || !canMake(at.offering, model, output)) {
+        ready.push(`unrun. Choose a model for ${output} with find_models and edit_recipes.`)
+        continue
+      }
+      const length =
+        output !== 'video'
+          ? ''
+          : takes(at.offering, recipe).duration
+            ? `, ${recipe.duration} s of video`
+            : ', video length set by the workflow'
       const why = runBlocker(draft.document, id, at.offering)
-      ready.push(
-        !offered ? `Choose a model for ${output} with find_models and edit_recipes.` : why && `${why}. Edit the shot or its recipe first.`,
-      )
+      ready.push(`unrun${length}. ${why ? `${why}. Edit the shot or its recipe first.` : 'Call generate.'}`)
     }
   }
   const board: Board = { episode, steps, removing, cards }
@@ -405,9 +413,7 @@ export function registerFilmShots(registry: ToolRegistry, options: FilmToolsOpti
       }
       const { ids } = (await writeFilm(ctx, at, editShots.id, board)) as { ids: string[] }
       const lines = final.flatMap(({ id }) => (affected.has(id) ? [ctx.handles.of('h', id)] : []))
-      const made = ids.map(
-        (id, i) => `${ctx.handles.of('h', board.cards[i]!.shot)}: ${ctx.handles.of('p', id)} unrun. ${ready[i] ?? 'Call generate.'}`,
-      )
+      const made = ids.map((id, i) => `${ctx.handles.of('h', board.cards[i]!.shot)}: ${ctx.handles.of('p', id)} ${ready[i]}`)
       return { text: [`${plural(final.length, 'shot')}.${lines.length ? ` Edited: ${lines.join(', ')}.` : ''}`, ...made].join('\n') }
     },
   })

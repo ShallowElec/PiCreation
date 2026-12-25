@@ -429,6 +429,19 @@ describe('find_models', () => {
     expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
   })
 
+  it('distinguishes the video lengths a model makes from its price per second and time per run', async () => {
+    const video: BackendModel = {
+      ...model('fake-video', 'moss', ['text-to-video']),
+      limits: { durations: [2, 4] },
+      prices: [{ tier: 'high', per: 'second', amount: 1, currency: 'USD' }],
+      seconds: 6,
+    }
+    const { text } = await tools(undefined, { ...info, models: [video] })('find_models')
+    expect(text).toContain('backend moss 「MOSS」')
+    expect(text).toContain('video durations: 2 s, 4 s · ')
+    expect(text).toContain('per second at high · about 6 s a run')
+  })
+
   it.each<[string, Record<string, string>, string[]]>([
     ['that no backend is chosen yet', {}, ['no backend chosen yet: pass runsOn', 'no backend chosen yet: pass runsOn']],
     ['which backend it runs on', { twin: 'cloudy' }, ['runs on cloudy', 'runs here']],
@@ -469,6 +482,7 @@ describe('find_models', () => {
     }
     const models = [model('remote', machine.id, ['text-to-image'])]
     const { text } = await tools(undefined, { ...info, models, backends: [...info.backends, machine] })('find_models')
+    expect(text).toContain(`backend ${machine.id} 「${machine.name}」 (remote machine)`)
     expect(
       text
         .split('\n')

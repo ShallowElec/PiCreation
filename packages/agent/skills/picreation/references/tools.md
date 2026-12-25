@@ -45,7 +45,9 @@ Examples:
 
 ## Making a film
 
-Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look. `edit_shots` turns passages into shots and adds their cards; pass those `p` handles to `generate`, then `wait_for_run`. For a proposal the person will review instead of live edits, use `read_story` and `suggest_storyboard`.
+Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look. For a proposal the person will review instead of live edits, use `read_story` and `suggest_storyboard`.
+
+Check the clip lengths in `find_models` before timing shots. `edit_shots` turns passages into shots and adds their cards. A shot's `seconds` sets its length in the cut; the video its card asks for may be shorter or longer. Check the returned seconds of video before spending, or change `duration` with `edit_recipes`. Pass the cards' `p` handles to `generate`, then `wait_for_run`.
 
 `edit_cut` and `edit_captions_and_sound` take timeline positions in frames. To work on a copy, name it in `edit_cut` and pass the returned cut handle in later calls. `look_at_film` takes seconds and shows the rendered frames. `export_film` checks the cut first; fix any missing media, then use `wait_for_run` on the `j` handle for the file link.
 

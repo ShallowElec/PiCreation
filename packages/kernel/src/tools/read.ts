@@ -624,7 +624,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '找模型',
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
-      'what it needs, where it runs when several backends offer it, base model, tiers, what it can do, and price. Use ' +
+      'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, video durations and price. Use ' +
       'the id in a recipe, and the backend as its runsOn when the model has no backend chosen yet.',
     effect: 'read',
     input: z.object({
@@ -667,13 +667,16 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         const place = placeOf(info, m.id)
         return [
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
-          `${excerpt(b?.name ?? m.backend, 40)} (${b?.cloud ? 'cloud' : 'this machine'})`,
+          `backend ${m.backend}${b && b.name !== m.backend ? ` 「${excerpt(b.name, 40)}」` : ''} (${b?.cloud ? 'cloud' : b?.machine ? 'remote machine' : 'this machine'})`,
           b?.ready ? 'ready' : b?.missing ? `needs ${excerpt(b.missing, 40)}` : 'not ready',
           // Also of one place that is not taken unasked, as a billed machine is: the agent must pass runsOn for it.
           ...(places.length > 1 || (places.length && place === undefined) ? [runsOnText(place, m.backend)] : []),
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           `tiers ${excerpt(m.tiers.join(', '))}`,
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
+          ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
+            ? [`video durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`]
+            : []),
           m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud ? 'price unknown' : 'free',
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
         ].join(' · ')

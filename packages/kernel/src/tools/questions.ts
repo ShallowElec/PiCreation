@@ -5,6 +5,8 @@ import { askerOf, cardState, type News, type Question, type Ruling } from '../qu
 import { nameIn } from '../plain'
 import { filmName, filmPlace } from '../shared/film'
 import { readImage } from '../shared/image'
+import { shotAt } from '../shared/shotPlaces'
+import { shotDisplayNumber } from '../shared/storyboard'
 import type { Audience, ToolDef, ToolResult } from './registry'
 
 /** Less than the minute many clients give a call. */
@@ -59,8 +61,14 @@ export const readFacts = (outside: readonly string[]): string[] =>
 export function cardName(document: ProjectDocument, id: string): string {
   if (filmPlace(id)) return nameIn(filmName(document.nodes, id))
   const node = document.nodes[id]
-  const name = node && (readImage(node)?.name ?? node.params.name)
-  return (typeof name === 'string' && nameIn(name)) || '未命名图片'
+  const picture = node && readImage(node)
+  const name = picture?.name ?? node?.params.name
+  const title = (typeof name === 'string' && nameIn(name)) || '未命名图片'
+  // A card keeps its name when another shot is inserted before it.
+  const at = picture?.shotId && shotAt(document.nodes, picture.shotId)
+  if (!at) return title
+  const current = nameIn(`镜头 ${shotDisplayNumber(at.shot, at.episode.story.shots.indexOf(at.shot))}`)
+  return title === current ? title : `${current}（卡片：${title}）`
 }
 
 /** The cards `ids` as a question about them keeps them, or one about `runs` of them (`Line.cards`). */
