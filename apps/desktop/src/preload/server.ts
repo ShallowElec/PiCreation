@@ -28,7 +28,7 @@ const channels = {
   reinvite: 'server:reinvite',
   save: 'page:save',
 } as const satisfies Partial<typeof shellChannels>
-const version = 6 satisfies typeof SHELL_VERSION
+const version = 7 satisfies typeof SHELL_VERSION
 
 /** Saves what the page holds, once the page said how. */
 let save = (): Promise<string[]> => Promise.resolve([])

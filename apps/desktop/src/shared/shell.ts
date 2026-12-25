@@ -72,12 +72,23 @@ export type AgentSkill = (typeof AGENT_SKILLS)[number]
  */
 export type AgentInstallRequest = { client: AgentClient } & Pick<AgentTokenRequest, 'scopes' | 'limits'>
 
+/** Only the local shell sees the configuration and the installed token ids. */
+export type AgentConnectionState = 'connected' | 'disconnected' | 'absent' | 'conflict' | 'unrevoked'
+export interface AgentRemoval {
+  client: AgentClient
+  skills: boolean
+}
+
+export type AgentRemovalResult =
+  { state: 'removed'; kept: string[]; backup?: string; unrevoked?: true } | Extract<AgentInstallResult, { state: 'cancelled' | 'conflict' }>
+
 /**
  * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `manual`, its servers
  * are written so that only the person can add one; `occupied`, something else has a skill's name there; `unreadable`, it
- * is not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app cannot write it.
+ * is not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app cannot write it;
+ * `unconfirmed`, the app wrote the configuration but could not check that the removal held.
  */
-export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'link' | 'busy' | 'denied'
+export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'link' | 'busy' | 'denied' | 'unconfirmed'
 
 /**
  * How an install ended, of a skill alone too: in place, `kept` naming the skills that are not as the app put them, which
@@ -90,7 +101,7 @@ export type AgentInstallResult =
   | { state: 'conflict'; kind: AgentConflict; path: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 6
+export const SHELL_VERSION = 7
 
 /** The version from which the shell of a server's page has `raiseToken`, `letLoose`, `approveJoin`, `invite` and `reinvite`. */
 export const SERVER_RAISE_VERSION = 6
@@ -349,6 +360,10 @@ export interface Shell {
      * it, in place of the one installed there before. Never starts the agent.
      */
     installAgent(request: AgentInstallRequest): Promise<AgentInstallResult>
+    agentConnections(): Promise<Record<AgentClient, AgentConnectionState>>
+    /** Revokes this installation's access without touching the person's configuration or skills. */
+    disconnectAgent(client: AgentClient): Promise<boolean>
+    removeAgent(request: AgentRemoval): Promise<AgentRemovalResult>
   }
   servers: Servers
 }
@@ -392,6 +407,9 @@ export const shellChannels = {
   raiseToken: 'security:raise-token',
   letLoose: 'security:let-loose',
   installAgent: 'security:install-agent',
+  agentConnections: 'security:agent-connections',
+  disconnectAgent: 'security:disconnect-agent',
+  removeAgent: 'security:remove-agent',
   servers: 'servers:list',
   serverStatus: 'servers:status',
   chooseServer: 'servers:choose',

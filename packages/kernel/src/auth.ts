@@ -354,6 +354,16 @@ export class Principals {
     }
   }
 
+  /** A name is not an identity: several clients and hand-made tokens can all be called Codex. */
+  installedAgents(file: string): { id: string; active: boolean }[] {
+    const tokens: { id: string; active: boolean }[] = []
+    const now = Date.now()
+    for (const { id, kind, installedIn, expiresAt } of this.#stored.values()) {
+      if (kind === 'agent' && installedIn === file) tokens.push({ id, active: expiresAt === null || now < expiresAt })
+    }
+    return tokens
+  }
+
   /** Makes a code a device redeems for a token with `scopes` that works `ttlMs` from then (null: for good). */
   startPairing({ scopes, ttlMs }: { scopes: Scope[]; ttlMs: number | null }): { code: string; expiresAt: number } {
     this.#forgetStale()

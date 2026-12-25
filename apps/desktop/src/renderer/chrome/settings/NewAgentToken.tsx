@@ -12,7 +12,9 @@ import {
   SERVER_TOKENS_VERSION,
   tokenSpending,
   type AgentClient,
+  type AgentConnectionState,
   type AgentInstallRequest,
+  type AgentRemoval,
   type AgentTokenRequest,
   type LocalPort,
   type Shell,
@@ -27,6 +29,7 @@ import { useBackTo } from '../../places/stepIn'
 import { serverShell, shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
+import { Switch } from '../../ui/inputs'
 import { Chip } from '../../ui/labels'
 import { loopback } from '../LanShare'
 import { Grant, keptSkills, STOPPED, TIERS, type ListedToken, type Tier } from './agentTokens'
@@ -63,6 +66,9 @@ async function fromPage({ ttlDays, ...request }: AgentTokenRequest): Promise<Mad
   return { id: answer.info.id, token: answer.token, reach: { server: answer.mcp } }
 }
 
+export type Connections = Record<AgentClient, AgentConnectionState> | 'loading' | 'failed'
+type Installation = { security: Shell['security']; connections?: Connections }
+
 /**
  * Making a token where the page is: through the shell of the desktop app's window, on this machine's kernel or on a
  * server, after its native confirmation; on a server with no such shell, from the page after a confirmation in it; in a
@@ -73,11 +79,13 @@ export function Making({
   onServer,
   tokens,
   made,
+  connections,
 }: {
   store: Store
   onServer: boolean
   tokens: readonly ListedToken[]
   made(): void
+  connections?: Connections
 }) {
   const marked = useMarked()
   if (onServer) {
@@ -97,7 +105,8 @@ export function Making({
     const answer = await createToken(request)
     return answer && { token: answer.token, ...(answer.mcp && { reach: { local: answer.mcp } }) }
   }
-  return <NewToken store={store} create={create} install={installAgent} tokens={tokens} made={made} />
+  const install = typeof installAgent === 'function' ? { security: shell.security, connections } : undefined
+  return <NewToken store={store} create={create} install={install} tokens={tokens} made={made} />
 }
 
 function FromTheCommandLine() {
@@ -135,7 +144,7 @@ function NewToken({
 }: {
   store: Store
   create(request: AgentTokenRequest): Promise<Made | null>
-  install?: Shell['security']['installAgent']
+  install?: Installation
   tokens: readonly ListedToken[]
   made(): void
   bounded?: 'browser' | 'desktop' | undefined
@@ -229,7 +238,14 @@ function NewToken({
   }
 
   return (
-    <Group title="新建访问令牌" note="每个 Agent 客户端用一个访问令牌，便于分别撤销。创建前会再次确认。">
+    <Group
+      title={install ? '本机一键接入与新建访问令牌' : '新建访问令牌'}
+      note={
+        install
+          ? `一键安装会添加 MCP 连接和 ${AGENT_SKILLS.length} 个 Skill，使用时需保持 PiCreation 运行。手动创建的令牌需单独撤销。`
+          : '每个 Agent 客户端用一个访问令牌，便于分别撤销。创建前会再次确认。'
+      }
+    >
       <Row label="权限" note={tier.value === 'all' && role === 'member' ? '还可以改个人设置，管理自己的项目和密钥。' : tier.note}>
         <Choice value={tier.value} options={tiers} onChange={(v) => setTier(tiers.find((t) => t.value === v) ?? tier)} />
       </Row>
@@ -266,7 +282,7 @@ function NewToken({
           <Choice value={days} options={terms} onChange={setTerm} />
         </Row>
       )}
-      {install && <Install install={install} granted={granted} made={made} />}
+      {install && <Install {...install} granted={granted} made={made} />}
       <Row label="名称" note="列表里用它区分访问令牌，例如客户端的名称。">
         <input
           className="pref-input"
@@ -296,54 +312,157 @@ function NewToken({
 /** What a token may do, as the form gives it. */
 type Grants = Omit<AgentInstallRequest, 'client'>
 
-/** Installs into a coding agent on this computer with what the form grants, and says how it went and what comes next. */
-function Install({ install, granted, made }: { install: Shell['security']['installAgent']; granted(): Grants | undefined; made(): void }) {
-  const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null)
-  // The native dialog takes a moment to come up, and a second press would only wait behind it.
-  const [installing, setInstalling] = useState(false)
+const CONNECTION: Record<AgentConnectionState, string> = {
+  connected: '已发出一键接入令牌。断开只撤销此令牌。',
+  disconnected: '配置仍在，没有一键接入的令牌。',
+  unrevoked: '撤销未保存。重启 PiCreation 后令牌可能仍可用，请重试断开。',
+  absent: '未接入',
+  conflict: '无法确认本机连接，请检查客户端配置。',
+}
+
+const OPERATIONS = { install: '安装', disconnect: '断开', remove: '移除' }
+type Report = { text: string; bad?: boolean; backup?: string; state?: AgentConnectionState }
+
+/** Only an install uses the form's grants. A native confirmation is the last step for all three operations. */
+function Install({ security, connections, granted, made }: Installation & { granted(): Grants | undefined; made(): void }) {
+  const [reports, setReports] = useState<Partial<Record<AgentClient, Report>>>({})
+  const [removing, setRemoving] = useState<AgentRemoval>()
+  const [busy, setBusy] = useState(false)
   const [local] = useLocalPort()
-  const start = async (client: AgentClient) => {
-    const grants = granted()
-    if (!grants || installing) return
-    setInstalling(true)
-    setSaid(null)
+  const start = async (client: AgentClient, action: keyof typeof OPERATIONS) => {
+    if (busy) return
+    const agent = AGENT_CLIENTS[client]
+    const say = (report: Report) => setReports((last) => ({ ...last, [client]: report }))
+    setBusy(true)
     try {
-      const result = await install({ client, ...grants })
-      const agent = AGENT_CLIENTS[client]
-      if (result.state === 'conflict') setSaid({ text: STOPPED[result.kind](result.path, agent), bad: true })
-      if (result.state !== 'installed') return
-      const kept = result.kept.length > 0 ? `。${keptSkills(result.kept, '安装')}` : ''
-      const old = result.unrevoked ? '。旧访问令牌撤销失败，请在「已发出的令牌」中撤销' : ''
-      setSaid({ text: `已安装，重启 ${agent} 后生效${kept}${old}`, bad: result.unrevoked })
-      made()
+      if (action === 'disconnect') {
+        if (!(await security.disconnectAgent(client))) return
+        say({ text: '已撤销一键接入的令牌，保留了配置和 Skill。', state: 'disconnected' })
+      } else if (action === 'install') {
+        const grants = granted()
+        if (!grants) return
+        const result = await security.installAgent({ client, ...grants })
+        if (result.state === 'cancelled') return
+        if (result.state === 'conflict') say({ text: STOPPED[result.kind](result.path, agent), bad: true })
+        else {
+          const kept = result.kept.length > 0 ? `。${keptSkills(result.kept, '安装')}` : ''
+          const old = result.unrevoked ? '。旧访问令牌撤销失败，请在「已发出的令牌」中撤销' : ''
+          say({ text: `已安装，重启 ${agent} 后生效${kept}${old}`, bad: result.unrevoked, state: 'connected' })
+        }
+      } else if (removing?.client === client) {
+        const result = await security.removeAgent(removing)
+        if (result.state === 'cancelled') return
+        if (result.state === 'conflict') {
+          const text =
+            result.kind === 'taken' || result.kind === 'manual'
+              ? `无法确认 ${result.path} 中的连接属于本机，未改动。请检查配置。`
+              : result.kind === 'link'
+                ? `无法安全修改链接 ${result.path}，未改动。${removing.skills ? '请保留 Skill 后重试。' : '请检查链接后重试。'}`
+                : STOPPED[result.kind](result.path, agent)
+          say({ text, bad: true })
+        } else {
+          const kept = result.kept.length ? `已保留 Skill「${result.kept.join('」「')}」。` : removing.skills ? '' : '已保留 Skill。'
+          const pending = result.unrevoked ? '访问令牌撤销失败，请在「已发出的令牌」中撤销。' : ''
+          say({ text: `已移除连接，重启 ${agent} 后生效。${kept}${pending}`, bad: result.unrevoked, backup: result.backup })
+        }
+      }
+    } catch {
+      // Never echo an IPC error that may include the client's configuration.
+      say({ text: `${OPERATIONS[action]}未完成，请检查本机配置和访问令牌后重试。`, bad: true })
     } finally {
-      setInstalling(false)
+      setBusy(false)
+      if (action === 'remove') setRemoving(undefined)
     }
+    made()
   }
   return (
     <>
-      <Row
-        label="一键安装"
-        note={`添加 MCP 连接和 ${AGENT_SKILLS.length} 个 Skill，使用时需保持 PiCreation 运行。`}
-        detail={
-          said && (
-            <small role="status" className={said.bad ? 'bad' : undefined}>
-              {said.text}
-            </small>
-          )
-        }
-      >
-        {(Object.keys(AGENT_CLIENTS) as AgentClient[]).map((client) => (
-          <button
-            key={client}
-            className={installing ? 'link unavailable' : 'link'}
-            aria-disabled={installing ? 'true' : undefined}
-            onClick={() => void start(client).catch(act.failed)}
-          >
-            {`安装到 ${AGENT_CLIENTS[client]}`}
+      {connections === 'loading' && <Row label="正在读取本机连接…" />}
+      {connections === 'failed' && (
+        <Row label="无法读取本机连接">
+          <button className="link" aria-label="重新读取本机连接" onClick={made}>
+            重新读取
           </button>
-        ))}
-      </Row>
+        </Row>
+      )}
+      {(Object.keys(AGENT_CLIENTS) as AgentClient[]).map((client) => {
+        const agent = AGENT_CLIENTS[client]
+        const last = reports[client]
+        const unavailable = typeof connections === 'string'
+        if (unavailable && !last) return null
+        const state = unavailable ? undefined : connections?.[client]
+        const issued = state === 'connected' || state === 'unrevoked'
+        const installed = issued || state === 'disconnected'
+        const choosing = installed && removing?.client === client
+        const install = state === 'connected' ? '重新安装' : installed ? '重新接入' : '接入'
+        const disconnect = state === 'unrevoked' ? '重试断开' : '断开'
+        const report = !choosing && last && (last.bad || !state || !last.state || state === last.state) ? last : undefined
+        const status = state === 'unrevoked' ? <span className="bad">{CONNECTION[state]}</span> : state && CONNECTION[state]
+        const note = report && !report.bad && (state === 'absent' || state === 'disconnected') ? undefined : status
+        return (
+          <Row
+            key={client}
+            label={agent}
+            note={choosing ? '移除本机 MCP 连接，保留备份和改过的 Skill。' : note}
+            detail={
+              report && (
+                <div className="agent-feedback" role="status">
+                  <small className={report.bad ? 'bad' : undefined}>{report.text}</small>
+                  {report.backup && <small>备份：{report.backup}</small>}
+                </div>
+              )
+            }
+          >
+            {!unavailable && !choosing && (
+              <button
+                className="link"
+                disabled={busy}
+                aria-label={state ? `${install} ${agent}` : `安装到 ${agent}`}
+                onClick={() => void start(client, 'install')}
+              >
+                {state ? install : '安装'}
+              </button>
+            )}
+            {issued && !choosing && (
+              <button
+                className="link"
+                disabled={busy}
+                aria-label={`${disconnect} ${agent}`}
+                onClick={() => void start(client, 'disconnect')}
+              >
+                {disconnect}
+              </button>
+            )}
+            {installed && (
+              <button
+                className="link quiet-link"
+                disabled={busy}
+                aria-expanded={choosing}
+                aria-label={choosing ? `取消移除 ${agent}` : `移除 ${agent} 连接`}
+                onClick={() => setRemoving(choosing ? undefined : { client, skills: false })}
+              >
+                {choosing ? '取消' : '移除…'}
+              </button>
+            )}
+            {choosing && (
+              <>
+                <label className="agent-skill-switch">
+                  <Switch
+                    checked={removing.skills}
+                    label="同时移除 Skill"
+                    disabled={busy}
+                    onChange={(skills) => setRemoving({ client, skills })}
+                  />
+                  同时移除 Skill
+                </label>
+                <button className="link bad" disabled={busy} aria-label={`继续移除 ${agent}`} onClick={() => void start(client, 'remove')}>
+                  继续移除
+                </button>
+              </>
+            )}
+          </Row>
+        )
+      })}
       <ConfigPort local={local} />
     </>
   )

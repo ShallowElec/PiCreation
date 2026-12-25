@@ -165,6 +165,8 @@ const routes: Readonly<Record<string, Route>> = {
   'shell.saveDeviceBackground': fixed(settingTarget('sky')),
   'shell.saveSkill': externalAgents,
   'shell.installAgent': externalAgents,
+  'shell.disconnectAgent': externalAgents,
+  'shell.removeAgent': externalAgents,
   'shell.openSite': fixed({ kind: 'place', place: 'models', section: 'sites' }),
   'shell.copyImage': cards('select'),
   'shell.dragOut': cards('select'),

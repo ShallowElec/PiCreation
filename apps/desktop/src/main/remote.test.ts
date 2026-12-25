@@ -47,10 +47,19 @@ const SKILLS = join(import.meta.dirname, '../../../../packages/agent/skills')
 function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/nowhere', heard?: (name: string) => void) {
   let state = served
   const made: unknown[][] = []
+  const installs = new Map<string, string>()
   const admin = vi.fn((name: string, ...args: unknown[]) => {
     if (name === 'remote.get') return Promise.resolve(state)
     if (name === 'lanShare.get') return Promise.resolve(lan)
     if (name === 'tokens.list') return Promise.resolve([{ id: 't1', name: 'Codex', kind: 'agent', scopes: ['view', 'edit'] }])
+    if (name === 'tokens.forConfig') {
+      const id = installs.get(String(args[0]))
+      return Promise.resolve(id ? [{ id, active: true }] : [])
+    }
+    if (name === 'tokens.create' && typeof args[1] === 'string') installs.set(args[1], 'made')
+    if (name === 'tokens.revoke') {
+      for (const [config, id] of installs) if (id === (args[0] as { id: string }).id) installs.delete(config)
+    }
     made.push([name, ...args])
     heard?.(name)
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
@@ -148,6 +157,9 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
   ['a token name too long to read', (s) => s.createToken({ name: 'a'.repeat(65), kind: 'agent', scopes: ['view'], ttlDays: 1 })],
   ['a token lasting longer than ms can count', (s) => s.createToken({ name: 'a', kind: 'agent', scopes: ['view'], ttlDays: 1e15 })],
   ['an agent it does not install into', (s) => s.installAgent({ client: 'vim' as 'codex', scopes: ['view'] })],
+  ['an agent it does not disconnect', (s) => s.disconnectAgent('toString' as 'codex')],
+  ['an agent it does not remove', (s) => s.removeAgent({ client: 'not-an-agent' as 'codex', skills: false })],
+  ['a non-boolean selection of skills', (s) => s.removeAgent({ client: 'codex', skills: 'false' as never })],
   [
     'an allowance whose currency is words of the page’s own',
     (s) =>
@@ -252,6 +264,79 @@ async function homeFolder(): Promise<string> {
   person.home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
   return person.home
 }
+
+it.each(['codex', 'claude-code'] as const)(
+  'disconnects %s without rewriting it and removes only after native confirmation',
+  async (client) => {
+    const home = await homeFolder()
+    const folder = client === 'codex' ? '.codex' : '.claude'
+    const config = client === 'codex' ? join(home, folder, 'config.toml') : join(home, '.claude.json')
+    const original = client === 'codex' ? 'model = "local"\n' : '{"theme":"dark"}\n'
+    const kept = `${config}.before-picreation`
+    try {
+      await mkdir(join(home, folder))
+      await writeFile(config, original)
+      const { access, made } = calls(OFF, undefined, LAN_OFF, home)
+      ask.mockResolvedValue(ALLOW)
+      expect(await access.installAgent({ client, scopes: ['view'] })).toMatchObject({ state: 'installed' })
+      expect((await access.agentConnections())[client]).toBe('connected')
+      const before = readFileSync(config, 'utf8')
+      ask.mockResolvedValueOnce(CANCEL)
+      expect(await access.disconnectAgent(client)).toBe(false)
+      expect((await access.agentConnections())[client]).toBe('connected')
+      expect(await access.disconnectAgent(client)).toBe(true)
+      expect(readFileSync(config, 'utf8')).toBe(before)
+      expect((await access.agentConnections())[client]).toBe('disconnected')
+      ask.mockResolvedValueOnce(CANCEL)
+      expect(await access.removeAgent({ client, skills: true })).toEqual({ state: 'cancelled' })
+      expect(readFileSync(config, 'utf8')).toBe(before)
+      expect(shown(3)).toContain('同时移除')
+      const removed = await access.removeAgent({ client, skills: false })
+      expect(removed).toMatchObject({ state: 'removed', backup: `~${kept.slice(home.length)}` })
+      expect(shown(4)).toContain(`~${kept.slice(home.length)}`)
+      expect(shown(4)).not.toContain('pc_a_b')
+      expect((await access.agentConnections())[client]).toBe('absent')
+      expect(made.filter(([method]) => method === 'tokens.revoke')).toEqual([['tokens.revoke', { id: 'made' }]])
+      expect(readFileSync(kept, 'utf8')).toBe(original)
+      expect(readFileSync(config, 'utf8')).not.toContain('pc_a_b')
+      expect(readFileSync(join(home, folder, 'skills/picreation/SKILL.md'), 'utf8')).toContain('name: picreation')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)
+
+it('can disconnect even while the agent configuration is not valid', async () => {
+  const home = await homeFolder()
+  try {
+    const { access } = calls(OFF, undefined, LAN_OFF, home)
+    ask.mockResolvedValue(ALLOW)
+    await access.installAgent({ client: 'codex', scopes: ['view'] })
+    const file = join(home, '.codex/config.toml')
+    await writeFile(file, '[unfinished')
+    expect((await access.agentConnections()).codex).toBe('connected')
+    expect(await access.disconnectAgent('codex')).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe('[unfinished')
+    expect((await access.agentConnections()).codex).toBe('conflict')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('revokes a live connection when removing it without a separate disconnect', async () => {
+  const home = await homeFolder()
+  try {
+    const { access, made } = calls(OFF, undefined, LAN_OFF, home)
+    ask.mockResolvedValue(ALLOW)
+    await access.installAgent({ client: 'codex', scopes: ['view'] })
+    const result = await access.removeAgent({ client: 'codex', skills: true })
+    expect(result).toEqual({ state: 'removed', kept: [] })
+    expect(made.filter(([method]) => method === 'tokens.revoke')).toEqual([['tokens.revoke', { id: 'made' }]])
+    expect((await access.agentConnections()).codex).toBe('absent')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
 
 it('asking to install into an agent says that it found no configuration of its, and only then', async () => {
   ask.mockResolvedValue(CANCEL)

@@ -26,7 +26,7 @@ import { toast } from '../../toast'
 import { Chip } from '../../ui/labels'
 import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
 import { Grant, hasFullAccess, KEPT, keptSkills, listAgentTokens, listedToken, STOPPED, type ListedToken } from './agentTokens'
-import { Making } from './NewAgentToken'
+import { Making, type Connections } from './NewAgentToken'
 import { When } from './Remote'
 import type { SettingId } from './settingsIndex'
 
@@ -105,11 +105,28 @@ export function ExternalAgents({ store }: { store: Store }) {
   const role = server?.role ?? 'owner'
   const marked = useMarked()
   const [tokens, setTokens] = useState<ListedToken[]>([])
+  // Only the local desktop can match an installation to its tokens. Older windows can still install.
+  const security = server ? undefined : shell?.security
+  const inspect =
+    typeof security?.agentConnections === 'function' &&
+    typeof security.disconnectAgent === 'function' &&
+    typeof security.removeAgent === 'function'
+      ? security.agentConnections
+      : undefined
+  const [connections, setConnections] = useState<Connections>('loading')
   const own = useStore(store, (s) => s.principal.account)
   const latest = useRef(0)
   const [stale, setStale] = useState(false)
   const refresh = useCallback(() => {
     const read = ++latest.current
+    void inspect?.().then(
+      (states) => {
+        if (read === latest.current) setConnections(states)
+      },
+      () => {
+        if (read === latest.current) setConnections('failed')
+      },
+    )
     void listAgentTokens(kept === KEPT.server).then(
       (tokens) => {
         if (read !== latest.current) return
@@ -122,7 +139,7 @@ export function ExternalAgents({ store }: { store: Store }) {
         act.failed(error)
       },
     )
-  }, [kept])
+  }, [kept, inspect])
   useModeChanges(store, refresh)
   // On a server, tokens are made, revoked and used from the person's other devices and the owner's page too: the
   // gateway tells of each, and what it told while its stream was down is read again when it is back.
@@ -145,7 +162,7 @@ export function ExternalAgents({ store }: { store: Store }) {
     <>
       {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}
       <div data-setting={'agentTokenNew' satisfies SettingId}>
-        <Making store={store} onServer={kept === KEPT.server} tokens={tokens} made={refresh} />
+        <Making store={store} onServer={kept === KEPT.server} tokens={tokens} made={refresh} connections={inspect && connections} />
       </div>
       <div data-setting={'agentTokens' satisfies SettingId}>
         <Group title="已发出的令牌" note="撤销后，Agent 的下一次调用即被拒绝，进行中的调用也会停止。">

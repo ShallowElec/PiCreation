@@ -108,6 +108,35 @@ it('revokes the token an agent configuration held before once a new one is in it
   expect(store.list().map((p) => p.id)).toEqual(all.filter((id) => id !== old.principal.id))
 })
 
+it('identifies a desktop installation after a restart without selecting other tokens of the same name', async () => {
+  const store = await principals()
+  const name = { ...request(null), kind: 'agent' as const, name: 'Codex' }
+  const own = await store.create(name)
+  const first = await store.create(name, CODEX)
+  const second = await store.create(name, CODEX)
+  const other = await store.create(name, join(dir, 'other.toml'))
+  const device = await store.create(request(null), CODEX)
+  const restarted = await principals()
+  const installed = restarted.installedAgents(CODEX)
+  expect(new Set(installed.map(({ id }) => id))).toEqual(new Set([first.principal.id, second.principal.id]))
+  for (const { id } of installed) await restarted.revoke(id)
+  expect(restarted.installedAgents(CODEX)).toEqual([])
+  expect(new Set(restarted.list().map((p) => p.id))).toEqual(new Set([own.principal.id, other.principal.id, device.principal.id]))
+})
+
+it('keeps a failed disconnect available to retry without reporting that token as active', async () => {
+  const store = await principals()
+  const { principal } = await store.create({ ...request(null), kind: 'agent' }, CODEX)
+  expect(store.installedAgents(CODEX)).toEqual([{ id: principal.id, active: true }])
+  await rm(file)
+  await mkdir(file)
+  await expect(store.revoke(principal.id)).rejects.toThrow()
+  expect(store.installedAgents(CODEX)).toEqual([{ id: principal.id, active: false }])
+  await rm(file, { recursive: true })
+  await store.revoke(principal.id)
+  expect((await principals()).installedAgents(CODEX)).toEqual([])
+})
+
 it('leaves the token a new one replaced when the person made it', async () => {
   const store = await principals()
   const own = await store.create(request(null))

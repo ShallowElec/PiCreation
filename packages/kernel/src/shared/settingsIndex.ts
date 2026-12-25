@@ -99,14 +99,14 @@ export const SETTING_ROWS = {
     section: 'motion',
     label: '画布背景',
     note: '选择纯色、图片或星空。图片只保存在当前设备，不随项目分享。',
-    synonyms: ['背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度', 'background', 'wallpaper'],
+    synonyms: ['外观', '背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度', 'appearance', 'background', 'wallpaper'],
     change: { action: 'shell.saveDeviceBackground' },
   },
   motion: {
     section: 'motion',
     label: '动画速度',
     note: '选「跟随系统」时，若系统要求减少动态效果，则关闭全部动画。',
-    synonyms: ['动画', '减少动态效果', '速度', 'animation speed', 'reduce motion'],
+    synonyms: ['外观', '动画', '减少动态效果', '速度', 'appearance', 'animation speed', 'reduce motion'],
     change: preference('motion'),
   },
   ...animations,
@@ -121,7 +121,7 @@ export const SETTING_ROWS = {
     section: 'new',
     label: '运行于',
     note: '默认模型在哪里运行，和画布上「运行于」的选择相同。',
-    synonyms: ['运行位置', '平台', '引擎', 'runs on', 'backend'],
+    synonyms: ['运行位置', '平台', '引擎', '默认引擎', 'runs on', 'runsOn', 'backend', 'default engine'],
     change: { action: 'runOn' },
   },
   tier: {
@@ -209,7 +209,7 @@ export const SETTING_ROWS = {
     section: 'external-agents',
     label: '新建访问令牌',
     note: '每个 Agent 客户端用一个访问令牌，便于分别撤销。',
-    synonyms: ['MCP', 'Claude Code', 'Cursor', 'Codex', 'token'],
+    synonyms: ['MCP', 'Cursor', 'token'],
     change: { action: 'tokens.create' },
   },
   agentTokens: {
@@ -259,6 +259,12 @@ export const SETTING_ROWS = {
 
 /** Preferences changed elsewhere, without a row on the settings page. */
 export const OTHER_SETTINGS = {
+  defaultSky: {
+    label: '默认星空背景',
+    note: '在没有设置过画布背景的设备上，下次打开时生效。不替换本机已保存的背景。',
+    synonyms: ['外观', '画布背景', 'appearance', 'background', 'sky'],
+    change: preference('sky'),
+  },
   budget: { label: '项目预算', synonyms: ['花费上限', 'project budget'], change: preference('budget') },
   taskModels: { label: '付费工具确认', synonyms: ['工具额度', 'paid tasks'], change: preference('taskModels') },
   keys: { label: '快捷键', synonyms: ['按键', '键盘', 'keyboard shortcuts'], change: preference('keys') },

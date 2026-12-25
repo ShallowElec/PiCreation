@@ -58,6 +58,12 @@ it('does not fall through to someone else’s page or claim a hint was delivered
   expect(sent).toEqual([])
 })
 
+it.each(['shell.disconnectAgent', 'shell.removeAgent'])('offers %s only as a manual destination on the local desktop', async (id) => {
+  const { sent, point } = setup()
+  await expect(point(id, {}, 'browser')).resolves.toMatchObject({ status: 'hint' })
+  expect(sent).toMatchObject([{ client: 'desk', manual: true, target: { kind: 'place', place: 'settings', section: 'external-agents' } }])
+})
+
 it('finds the eligible desktop even when its browser was focused more recently and never applies an update itself', async () => {
   const { sent, point } = setup()
   await expect(point('shell.installUpdate', {}, 'browser')).resolves.toMatchObject({ status: 'hint' })

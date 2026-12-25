@@ -122,7 +122,7 @@ const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   sites: ['令牌', '访问令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],
   engine: ['后端', '预算', '花费', '余额', '显卡', 'GPU', 'API 密钥', '密钥', 'key', '云端平台'],
   plugins: ['安装', '停用'],
-  'external-agents': ['MCP', '令牌', 'SKILL.md'],
+  'external-agents': ['MCP', '令牌', 'SKILL.md', 'Codex', 'Claude Code', '一键安装', '接入', '断开', '移除', '备份'],
   general: ['远程访问', '配对码', '手机', '版本', '关于', '存储', '本机连接', '端口', '浏览器扩展'],
   keys: ['快捷键', '按键', '键盘'],
   members: ['邀请', '用户', '账号', '设备', '在线', '显卡时长'],

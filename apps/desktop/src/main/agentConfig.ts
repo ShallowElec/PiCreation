@@ -1,12 +1,12 @@
 /**
  * The text of a coding agent's configuration with PiCreation's MCP connection in it: added where there is none, its
- * address and token renewed in place where there is one to this computer. The file is the person's, so every other byte
+ * address and token renewed in place or the entry removed. The file is the person's, so every other byte
  * stays as it was, and an edit that would say anything else than it should is never handed out.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from 'smol-toml'
 import { LOOPBACK_HOSTS } from '../shared/external'
-import type { AgentConflict } from '../shared/shell'
+import type { AgentClient, AgentConflict } from '../shared/shell'
 
 /** What PiCreation's connection is called in a configuration. */
 const NAME = 'picreation'
@@ -106,6 +106,16 @@ const CODEX: Format = {
   also: (entry) => (entry?.['enabled'] === false ? { enabled: true } : {}),
 }
 
+/** Both renewal and removal must leave any other server of the same name alone. */
+function serverIn({ read, servers }: Format, file: string, current: string) {
+  const root = read(current)
+  const all = fields(root?.[servers] ?? {})
+  if (!root || !all) throw new Conflict('unreadable', file)
+  const entry = all[NAME]
+  if (entry !== undefined && !isOurs(entry)) throw new Conflict('taken', file)
+  return { root, all, entry }
+}
+
 /** A change to a configuration: what it holds at `path` from then on. */
 type Change = readonly [path: readonly string[], value: unknown]
 
@@ -113,12 +123,9 @@ type Change = readonly [path: readonly string[], value: unknown]
  * What configuration `file`, `current`, says, its `entry` of PiCreation's name, and what is to change: that entry whole
  * where there is none, or in one of ours only what it takes to work, the token it held being `replaced`.
  */
-function planFor({ read, servers, headers, also }: Format, file: string, current: string, { url, token }: Connection) {
-  const root = read(current)
-  const all = fields(root?.[servers] ?? {})
-  if (!root || !all) throw new Conflict('unreadable', file)
-  const entry = all[NAME]
-  if (entry !== undefined && !isOurs(entry)) throw new Conflict('taken', file)
+function planFor(format: Format, file: string, current: string, { url, token }: Connection) {
+  const { servers, headers, also } = format
+  const { root, entry } = serverIn(format, file, current)
 
   const at = [servers, NAME]
   const more = also(fields(entry))
@@ -231,4 +238,108 @@ export function claudeConfig(file: string, current: string, connection: Connecti
       : changes.reduce((edited, [path, value]) => put(edited, path, value), current)
   if (!isDeepStrictEqual(CLAUDE.read(text), wanted)) throw new Error('Claude Code 的配置编辑后与预期不符，未写入')
   return { text, added: entry === undefined, replaced }
+}
+
+/** Cut just the member and one adjoining comma. JSON.parse hides earlier keys of the same name. */
+function withoutClaude(file: string, source: string): string {
+  const only = (members: Member[], key: string) => {
+    const found = members.find((member) => member.key === key)
+    if (!found || found !== members.findLast((member) => member.key === key)) throw new Conflict('manual', file)
+    return found
+  }
+  const servers = only(membersOf(source, source.indexOf('{')), CLAUDE.servers)
+  const entries = membersOf(source, servers.start)
+  const entry = only(entries, NAME)
+  only(membersOf(source, entry.start), 'url')
+  const previous = entries[entries.indexOf(entry) - 1]
+  const from = previous ? source.indexOf(',', previous.end) : servers.start + 1
+  const to = !previous && entries.length > 1 ? source.indexOf(',', entry.end) + 1 : entry.end
+  return source.slice(0, from) + source.slice(to)
+}
+
+/**
+ * In valid TOML, follow the first two names of each table or dotted key. Strings (even multiline) and comments
+ * are single tokens: a header inside one never changes the table. Keep comments even on lines we take out.
+ */
+function withoutCodex(source: string): string {
+  const tokens = /"""(?:[^"\\]|\\.|"(?!""))*"{3,5}|'''.*?'{3,5}|"(?:[^"\\]|\\.)*"|'[^']*'|#[^\r\n]*|\r?\n|[\w-]+|\S|$/gs
+  const path = [CODEX.servers, NAME]
+  let table = 0
+  let matched = 0
+  let value = false
+  let depth = 0
+  let inline = false
+  let comma = -1
+  let start = source.startsWith('\uFEFF') ? 1 : 0
+  let end = start
+  let keep = 0
+  let result = ''
+  const cut = (to: number) => {
+    result += source.slice(keep, start)
+    keep = to
+  }
+  for (const { 0: token, index } of source.matchAll(tokens)) {
+    const after = index + token.length
+    if (!token || token[0] === '#' || token.endsWith('\n')) {
+      if (matched === path.length && end > start) cut(token[0] === '#' ? end : after)
+      start = after
+      if (depth === 0) {
+        matched = table
+        value = false
+      }
+      continue
+    }
+    // In mcp_servers = { ... } only the outer commas separate servers, not those in their settings.
+    if (depth === 0 && matched === 1 && token === '{') {
+      inline = true
+      depth = 1
+      start = after
+      value = false
+      continue
+    }
+    if (inline && depth === 1 && (token === ',' || token === '}')) {
+      if (matched === path.length) {
+        if (token === ',') cut(after)
+        else {
+          if (end > start) cut(end)
+          // With no comma after it, take the one after the last surviving sibling, across comments and dotted keys.
+          const text = result + source.slice(keep)
+          return comma < 0 ? text : text.slice(0, comma) + text.slice(comma + 1)
+        }
+      } else comma = result.length + index - keep
+      if (token === '}') break
+      matched = 1
+      start = after
+      value = false
+      continue
+    }
+    end = after
+    if (!value) {
+      if (token === '[') matched = 0
+      else if (token === ']') table = matched
+      else if (token === '=') value = true
+      else if (token !== '.' && matched >= 0 && matched < path.length) {
+        const name = /^['"]/.test(token) ? CODEX.read(`key = ${token}`)?.['key'] : token
+        matched = name === path[matched] ? matched + 1 : -1
+      }
+    }
+    if (token === '[' || token === '{') depth++
+    if (token === ']' || token === '}') depth--
+  }
+  return result + source.slice(keep)
+}
+
+/** The person's configuration without the local MCP entry, only if everything else still parses exactly as before. */
+export function withoutAgent(client: AgentClient, file: string, current: string): { text: string; removed: boolean } {
+  const format = client === 'codex' ? CODEX : CLAUDE
+  const { root, all, entry } = serverIn(format, file, current)
+  if (entry === undefined) return { text: current, removed: false }
+
+  const text = client === 'codex' ? withoutCodex(current) : withoutClaude(file, current)
+  const next = format.read(text)
+  delete all[NAME]
+  // An implicit TOML parent disappears along with its last child. An explicit one stays.
+  if (client === 'codex' && next?.[format.servers] === undefined && Object.keys(all).length === 0) delete root[format.servers]
+  if (!isDeepStrictEqual(next, root)) throw new Conflict('manual', file)
+  return { text, removed: true }
 }

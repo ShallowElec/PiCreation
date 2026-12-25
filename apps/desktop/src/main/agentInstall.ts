@@ -7,18 +7,15 @@
  */
 import { isUtf8 } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, linkSync, readFileSync, renameSync } from 'node:fs'
+import { existsSync, linkSync, readFileSync, realpathSync, renameSync } from 'node:fs'
 import { access, constants, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
-import { claudeConfig, codexConfig, Conflict, type Connection, type Edited } from './agentConfig'
+import { AGENT_SKILLS, type AgentClient, type AgentInstallResult, type AgentRemovalResult } from '../shared/shell'
+import { claudeConfig, codexConfig, Conflict, withoutAgent, type Connection, type Edited } from './agentConfig'
 
 /** The file in an installed skill that says what the others were as the app put them, which tells whether they changed since. */
 const MARK = '.picreation'
-
-/** What is in a skill's folder without the person having changed the skill: the mark, and Finder's notes on a folder it showed. */
-const UNCOUNTED: ReadonlySet<string> = new Set([MARK, '.DS_Store'])
 
 /**
  * Where in `folder` the app makes what it then moves to its place, by a name that tells what an install cut off left there. The
@@ -88,6 +85,21 @@ export interface AgentInstallation {
   connect(config: string): Promise<MadeConnection>
 }
 
+type AgentLocation = Pick<AgentInstallation, 'client' | 'home' | 'env' | 'skillSource'>
+
+/** Only what the person needs to see: `found` means the local connection, not just the file. */
+interface AgentInspection {
+  config: string
+  found: boolean
+  backup?: string
+}
+
+interface Removal extends AgentLocation {
+  skills: boolean
+  confirm(plan: AgentInspection & { skills: string }): Promise<boolean>
+  revoke(config: string): Promise<void>
+}
+
 /** Notes what failed where that is no reason to leave the rest, nor to give up what is done. */
 const failed = (error: unknown) => console.error('[agent install] went on without:', error)
 
@@ -95,9 +107,11 @@ const failed = (error: unknown) => console.error('[agent install] went on withou
  * Runs `work`; when it fails, takes back the steps it noted, the last first, and tidies up after them when it does not.
  * A conflict it met is how it ended.
  */
-async function allOrNothing(work: (steps: Step[]) => Promise<AgentInstallResult>): Promise<AgentInstallResult> {
+async function allOrNothing<T extends AgentInstallResult | AgentRemovalResult>(
+  work: (steps: Step[]) => Promise<T>,
+): Promise<T | Extract<AgentInstallResult, { state: 'conflict' }>> {
   const steps: Step[] = []
-  let result: AgentInstallResult
+  let result: T
   try {
     result = await work(steps)
   } catch (error) {
@@ -182,16 +196,19 @@ async function clearLeftovers(folder: string): Promise<void> {
 
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-/** The files of skill `folder`, by their paths in it. */
-async function filesOf(folder: string): Promise<string[]> {
+/** The files of skill `folder`, by their paths in it. An empty folder is never part of an install. */
+async function filesOf(folder: string, installed = false): Promise<string[]> {
   const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+  const parents = installed && new Set(entries.map((entry) => entry.parentPath))
   return entries
-    .filter((entry) => !entry.isDirectory() && !UNCOUNTED.has(entry.name))
+    .filter((entry) => !entry.isDirectory() || (parents && !parents.has(join(entry.parentPath, entry.name))))
+    .filter((entry) => !entry.isFile() || entry.name !== '.DS_Store')
     .map((entry) => {
       const path = relative(folder, join(entry.parentPath, entry.name))
       // No skill the app ships holds a link, so one is the person's: it goes by a name that no file has.
       return entry.isFile() ? path : `${path}/`
     })
+    .filter((path) => path !== MARK)
     .sort()
 }
 
@@ -209,10 +226,14 @@ async function markOf(folder: string, files: readonly string[]): Promise<string>
  * Whether skill `folder` is as the app put it, by the mark it carries, or as the app ships it, by `shipped`. Its files are
  * read only once their names agree: a folder with others in it may hold anything, of any size.
  */
-async function isAsPut(folder: string, shipped: string): Promise<boolean> {
-  const marks = [shipped, await readFile(join(folder, MARK), 'utf8').catch(absent)]
-  const files = await filesOf(folder)
-  return marks.some((mark) => mark?.startsWith(namesOf(files))) && marks.includes(await markOf(folder, files))
+async function isAsPut(folder: string, shipped?: string): Promise<boolean> {
+  const mark = join(folder, MARK)
+  // Removal needs the install's own mark. A copy the person put there may match what the app ships too.
+  if (!shipped && !(await lstat(mark).catch(absent))?.isFile()) return false
+  const marks = [shipped, await readFile(mark, 'utf8').catch(absent)]
+  const files = await filesOf(folder, true)
+  const names = namesOf(files)
+  return marks.some((mark) => mark?.startsWith(names)) && marks.includes(await markOf(folder, files))
 }
 
 /**
@@ -264,6 +285,31 @@ async function putSkills(source: string, names: readonly string[], folder: strin
   return kept
 }
 
+/** Move only marked, unchanged skills aside until the configuration is in place. Never remove through a link. */
+async function removeSkills(folder: string, steps: Step[]): Promise<string[]> {
+  const kept: string[] = []
+  if ((await real(folder)) !== folder) throw new Conflict('link', folder)
+  for (const name of AGENT_SKILLS) {
+    const skill = join(folder, name)
+    const there = await lstat(skill).catch(absent)
+    if (!there) continue
+    if (!there.isDirectory() || !(await isAsPut(skill))) {
+      kept.push(name)
+      continue
+    }
+    const beside = temporaryIn(folder)
+    const moved = join(beside, 'old')
+    await mkdir(beside)
+    steps.push({ undo: () => rmdir(beside), done: () => remove(beside) })
+    if (realpathSync.native(folder) !== folder) throw new Conflict('busy', folder)
+    await rename(skill, moved)
+    steps.push({ undo: () => rename(moved, skill) })
+    // An editor could have saved, or a link taken its place, between checking and moving it.
+    if (!(await lstat(moved)).isDirectory() || !(await isAsPut(moved))) throw new Conflict('busy', skill)
+  }
+  return kept
+}
+
 /** Puts the app's skill `name`, from `source`, in `folder`, which the person picked, for an agent they set up by hand. */
 export async function saveSkill(source: string, name: string, folder: string): Promise<AgentInstallResult> {
   // The page names it, and another name could lead out of both folders.
@@ -272,13 +318,13 @@ export async function saveSkill(source: string, name: string, folder: string): P
 }
 
 /** Configuration `file` as it is, empty when there is none yet. */
-async function read(file: string): Promise<Buffer> {
+async function read(file: string, writing = true): Promise<Buffer> {
   const bytes = await readFile(file).catch(absent)
   if (!bytes) return Buffer.alloc(0)
   // It is edited as text, and bytes that are none would come back as others.
   if (!isUtf8(bytes)) throw new Conflict('unreadable', file)
   // The rename that writes it would get past a file made read-only.
-  await access(file, constants.W_OK)
+  if (writing) await access(file, constants.W_OK)
   return bytes
 }
 
@@ -338,12 +384,12 @@ async function holding<T>(lock: string | undefined, work: () => Promise<T>): Pro
  * Writes configuration `file`, which `link` leads to, as `edit` makes it of what it holds, and answers that; undefined, with
  * the file left alone, when it was saved meanwhile. What it held is kept as `copy` first, if that is given.
  */
-async function writeOnce(
+async function writeOnce<T extends { text: string }>(
   link: string,
   file: string,
   copy: Copy | undefined,
-  edit: (current: string) => Edited,
-): Promise<Edited | undefined> {
+  edit: (current: string) => T,
+): Promise<T | undefined> {
   // The person agreed to this file: a link put in its place since would be lost, and its own file not agreed to.
   if ((await real(link)) !== file) throw new Conflict('busy', file)
   const current = await read(file)
@@ -357,7 +403,9 @@ async function writeOnce(
     // As private: what it holds of other servers may be tokens too.
     if (copy) await writeFile(copied, current, { mode: 0o600, flush: true })
     // Synchronous, so that only a save in the instant between the two could be missed.
-    if (!current.equals(existsSync(file) ? readFileSync(file) : Buffer.alloc(0))) return undefined
+    const there = existsSync(file)
+    if (there && (!existsSync(link) || realpathSync.native(link) !== file)) throw new Conflict('busy', file)
+    if (!current.equals(there ? readFileSync(file) : Buffer.alloc(0))) return undefined
     if (copy) placeCopy(copied, copy)
     renameSync(temporary, file)
     placed = true
@@ -423,5 +471,59 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
       return { state: 'installed', kept: keptSkills, unrevoked: true }
     }
     return { state: 'installed', kept: keptSkills }
+  })
+}
+
+/** A token can still be revoked by the file it was made for when the file cannot be read. */
+export async function agentConfigPath({ client, home, env }: AgentLocation): Promise<string> {
+  const link = placesOf(client, home, env).config
+  return permitted(link, () => real(link))
+}
+
+/** Looks without creating either the configuration or a copy of it. */
+export async function inspectAgent(location: AgentLocation): Promise<AgentInspection> {
+  const config = await agentConfigPath(location)
+  return permitted(config, async () => {
+    const { removed: found } = withoutAgent(location.client, config, (await read(config, false)).toString())
+    const backup = (await copyOf(config, false))?.path
+    return { config, found, ...(backup && { backup }) }
+  })
+}
+
+/** Takes out the local connection, never restoring over later edits from the copy or backing up a token. */
+export async function removeAgent(removal: Removal): Promise<AgentRemovalResult> {
+  return allOrNothing(async (steps) => {
+    const { client, home, env } = removal
+    const plan = await inspectAgent(removal)
+    const { config } = plan
+    const { skills } = placesOf(client, home, env)
+    if (!(await removal.confirm({ ...plan, skills }))) return { state: 'cancelled' }
+
+    const kept = removal.skills ? await permitted(skills, () => removeSkills(skills, steps)) : []
+    if (plan.found) {
+      const places = placesOf(client, home, env)
+      const edit = (current: string) => {
+        const edited = withoutAgent(client, config, current)
+        if (!edited.removed) throw new Conflict('busy', config)
+        return edited
+      }
+      const written = await permitted(config, () => holding(places.lock, () => writeOnce(places.config, config, undefined, edit)))
+      if (!written) throw new Conflict('busy', config)
+      await delay(SAVING_MS)
+    }
+    // The agent may have saved its old configuration over ours, or made a new one while the person decided.
+    const after = await inspectAgent(removal).catch((error: unknown) => {
+      // Only a successful write can have taken the entry out without our knowing whether the change held.
+      throw plan.found ? new Conflict('unconfirmed', config) : error
+    })
+    if (after.config !== config) throw new Conflict(plan.found ? 'unconfirmed' : 'busy', config)
+    if (after.found) throw new Conflict('busy', config)
+    const result = { state: 'removed' as const, kept, ...(after.backup && { backup: after.backup }) }
+    try {
+      await removal.revoke(config)
+    } catch {
+      return { ...result, unrevoked: true }
+    }
+    return result
   })
 }

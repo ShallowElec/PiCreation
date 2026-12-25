@@ -10,7 +10,7 @@ import { keptAgentTokens, pageAction, pageCaller, Views } from '@picreation/kern
 import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { SERVER_RAISE_VERSION, type AgentInstallResult, type LocalPort, type ServerShell } from '../../../shared/shell'
+import { SERVER_RAISE_VERSION, type AgentInstallResult, type LocalPort, type ServerShell, type Shell } from '../../../shared/shell'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
@@ -48,12 +48,24 @@ const { createToken, raiseToken, installAgent, saveSkill, focused, tell } = vi.h
   const tell = (channel: string, payload: unknown) => listening.get(channel)?.forEach((heard) => heard({ data: JSON.stringify(payload) }))
   return { createToken: vi.fn(), raiseToken: vi.fn(), installAgent: vi.fn(), saveSkill: vi.fn(), focused, tell }
 })
-/** Whether the test puts the page in a browser, and the shell of a desktop window on a server, when it is in one. */
-const desk = vi.hoisted(() => ({ browser: false, server: undefined as Partial<ServerShell> | undefined, marked: true }))
+type Management = Pick<Shell['security'], 'agentConnections' | 'disconnectAgent' | 'removeAgent'>
+/** Whether the test puts the page in a browser, and which shell capabilities its window exposes. */
+const desk = vi.hoisted(() => ({
+  browser: false,
+  server: undefined as Partial<ServerShell> | undefined,
+  marked: true,
+  management: undefined as Management | undefined,
+}))
 vi.mock('../../agent/marked', () => ({ useMarked: () => desk.marked }))
 // The desktop app's window, whose shell makes tokens after its native confirmation.
 vi.mock(import('../../shell'), async (original) => {
-  const local = { security: { createToken, raiseToken, installAgent }, saveSkill, localPort: () => new Promise(() => undefined) }
+  const local = {
+    get security() {
+      return { createToken, raiseToken, installAgent, ...desk.management }
+    },
+    saveSkill,
+    localPort: () => new Promise(() => undefined),
+  }
   return {
     ...(await original()),
     get shell() {
@@ -68,6 +80,7 @@ afterEach(() => {
   desk.browser = false
   desk.server = undefined
   desk.marked = true
+  desk.management = undefined
 })
 const toasted = vi.hoisted(() => vi.fn())
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
@@ -210,6 +223,162 @@ it.each<[string, AgentInstallResult, string]>([
   const shown = await section()
   await shown.click('安装到 Claude Code')
   expect(shown.text()).toContain(words)
+})
+
+/** The desktop's public replies; a window without these three calls can still install. */
+function managed() {
+  const controls = {
+    agentConnections: vi.fn<Management['agentConnections']>().mockResolvedValue({ codex: 'connected', 'claude-code': 'connected' }),
+    disconnectAgent: vi.fn<Management['disconnectAgent']>(),
+    removeAgent: vi.fn<Management['removeAgent']>(),
+  }
+  desk.management = controls
+  return controls
+}
+
+it('disconnects only the chosen client, keeping its configuration and letting it reconnect with the current grants', async () => {
+  const { agentConnections, disconnectAgent } = managed()
+  disconnectAgent.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const shown = await section([], [...ROLES.owner])
+  await shown.type('每个项目额度', '0')
+  await shown.click('断开 Codex')
+  expect(shown.said()).toContain('断开 Codex')
+  agentConnections.mockResolvedValueOnce({ codex: 'disconnected', 'claude-code': 'connected' })
+  await shown.click('断开 Codex')
+  expect(disconnectAgent.mock.calls).toEqual([['codex'], ['codex']])
+  expect(shown.text()).toContain('保留了配置和 Skill')
+  expect(shown.said()).not.toContain('断开 Codex')
+  expect(shown.said()).toContain('断开 Claude Code')
+  await shown.click('仅查看')
+  installAgent.mockReset().mockResolvedValue({ state: 'installed', kept: [] })
+  await shown.click('重新接入 Codex')
+  expect(installAgent).toHaveBeenCalledExactlyOnceWith({ client: 'codex', scopes: ['view'] })
+  expect(shown.said()).toContain('断开 Codex')
+})
+
+it('keeps Skill removal opt-in for each attempt and gives the backup path only after the native confirmation', async () => {
+  const { agentConnections, removeAgent } = managed()
+  removeAgent.mockResolvedValueOnce({ state: 'cancelled' }).mockResolvedValueOnce({
+    state: 'removed',
+    kept: [],
+    backup: '~/.claude.json.before-picreation',
+  })
+  const shown = await section()
+  await shown.click('移除 Codex 连接')
+  await shown.click('同时移除 Skill')
+  await shown.click('取消移除 Codex')
+  expect(removeAgent).not.toHaveBeenCalled()
+  await shown.click('移除 Claude Code 连接')
+  await shown.click('同时移除 Skill')
+  await shown.click('继续移除 Claude Code')
+  expect(shown.text()).not.toContain('已移除')
+  agentConnections.mockResolvedValue({ codex: 'connected', 'claude-code': 'absent' })
+  await shown.click('移除 Claude Code 连接')
+  await shown.click('继续移除 Claude Code')
+  expect(removeAgent.mock.calls).toEqual([[{ client: 'claude-code', skills: true }], [{ client: 'claude-code', skills: false }]])
+  expect(shown.text()).toContain('重启 Claude Code 后生效')
+  expect(shown.text()).toContain('备份：~/.claude.json.before-picreation')
+  expect(shown.said()).toContain('接入 Claude Code')
+  expect(shown.said()).toContain('移除 Codex 连接')
+})
+
+it('names a modified Skill left in place and warns that removing the connection did not revoke the token', async () => {
+  const { agentConnections, removeAgent } = managed()
+  agentConnections.mockResolvedValueOnce({ codex: 'disconnected', 'claude-code': 'absent' })
+  removeAgent.mockResolvedValue({ state: 'removed', kept: ['picreation-shot-list'], unrevoked: true })
+  const shown = await section()
+  agentConnections.mockResolvedValue({ codex: 'absent', 'claude-code': 'absent' })
+  await shown.click('移除 Codex 连接')
+  await shown.click('同时移除 Skill')
+  await shown.click('继续移除 Codex')
+  expect(shown.text()).toContain('已保留 Skill「picreation-shot-list」')
+  expect(shown.text()).toContain('请在「已发出的令牌」中撤销')
+  expect(shown.text()).not.toContain('备份：')
+})
+
+it('shows the path that blocked removal without suggesting that the person delete a different connection', async () => {
+  const { removeAgent } = managed()
+  removeAgent.mockResolvedValue({ state: 'conflict', kind: 'taken', path: 'work/config.toml' })
+  const shown = await section()
+  await shown.click('移除 Codex 连接')
+  await shown.click('继续移除 Codex')
+  expect(shown.text()).toContain('work/config.toml')
+  expect(shown.text()).toContain('未改动')
+  expect(shown.text()).not.toContain('删除它后重试')
+  expect(shown.said()).toContain('断开 Codex')
+})
+
+it('offers to retry revocation even when the connection may already have been removed', async () => {
+  const { agentConnections, disconnectAgent, removeAgent } = managed()
+  removeAgent.mockResolvedValue({ state: 'conflict', kind: 'unconfirmed', path: 'work/config.toml' })
+  const shown = await section()
+  await shown.click('移除 Codex 连接')
+  await shown.click('继续移除 Codex')
+  expect(shown.text()).toContain('连接可能已移除')
+  expect(shown.text()).toContain('可在「已发出的令牌」中撤销')
+  expect(shown.text()).not.toContain('未改动')
+  expect(shown.said()).toContain('断开 Codex')
+  agentConnections.mockResolvedValueOnce({ codex: 'unrevoked', 'claude-code': 'absent' })
+  await shown.settle(() => focused.forEach((read) => read()))
+  expect(shown.text()).toContain('撤销未保存')
+  expect(shown.said()).toContain('移除 Codex 连接')
+  expect(shown.said()).toContain('重新接入 Codex')
+  disconnectAgent.mockResolvedValue(true)
+  agentConnections.mockResolvedValue({ codex: 'absent', 'claude-code': 'absent' })
+  await shown.click('重试断开 Codex')
+  expect(disconnectAgent).toHaveBeenCalledExactlyOnceWith('codex')
+  expect(shown.said()).toContain('接入 Codex')
+  expect(shown.text()).not.toContain('撤销未保存')
+})
+
+it('offers to keep the skills when they live behind a link, without calling it broken', async () => {
+  const { removeAgent } = managed()
+  removeAgent.mockResolvedValue({ state: 'conflict', kind: 'link', path: 'work/skills' })
+  const shown = await section()
+  await shown.click('移除 Codex 连接')
+  await shown.click('同时移除 Skill')
+  await shown.click('继续移除 Codex')
+  expect(shown.text()).toContain('work/skills')
+  expect(shown.text()).toContain('保留 Skill 后重试')
+  expect(shown.text()).not.toContain('失效的链接')
+})
+
+it('offers no destructive controls for a conflicting configuration and never echoes a raw IPC failure', async () => {
+  const { agentConnections, disconnectAgent } = managed()
+  agentConnections.mockResolvedValue({ codex: 'conflict', 'claude-code': 'connected' })
+  disconnectAgent.mockRejectedValue(new Error('private client configuration'))
+  const shown = await section()
+  expect(shown.said()).not.toContain('断开 Codex')
+  expect(shown.said()).not.toContain('移除 Codex 连接')
+  await shown.click('断开 Claude Code')
+  expect(shown.text()).not.toContain('private client configuration')
+  expect(shown.text()).toContain('断开未完成')
+})
+
+it('rechecks local connections on focus and never offers stale removal after a failed read', async () => {
+  const { agentConnections } = managed()
+  const first = Promise.withResolvers<Awaited<ReturnType<Management['agentConnections']>>>()
+  agentConnections.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('unavailable'))
+  const shown = await section()
+  expect(shown.said()).not.toContain('移除 Codex 连接')
+  await shown.settle(() => focused.forEach((read) => read()))
+  await shown.settle(() => first.resolve({ codex: 'connected', 'claude-code': 'connected' }))
+  expect(shown.text()).toContain('无法读取本机连接')
+  expect(shown.said()).not.toContain('移除 Codex 连接')
+  await shown.click('重新读取本机连接')
+  expect(shown.said()).toContain('移除 Codex 连接')
+})
+
+it('never manages local installations from a browser or a server project', async () => {
+  const { agentConnections } = managed()
+  desk.browser = true
+  const browser = await section()
+  expect(browser.text()).toContain('picreation-kernel tokens create')
+  desk.browser = false
+  const server = await memberSection()
+  expect(server.said()).toContain('创建访问令牌')
+  expect(server.said()).not.toContain('接入 Codex')
+  expect(agentConnections).not.toHaveBeenCalled()
 })
 
 it('lists a token that could not be revoked as it is from then on, and says why it was not', async () => {

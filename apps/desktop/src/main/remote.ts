@@ -13,8 +13,17 @@ import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import { GATEWAY_CALLS, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
-import { AGENT_CLIENTS, tokenSpending, type AgentTokenRequest, type PairRequest, type Shell } from '../shared/shell'
-import { installAgent, type AgentInstallation } from './agentInstall'
+import {
+  AGENT_CLIENTS,
+  tokenSpending,
+  type AgentClient,
+  type AgentConnectionState,
+  type AgentTokenRequest,
+  type PairRequest,
+  type Shell,
+} from '../shared/shell'
+import { Conflict } from './agentConfig'
+import { agentConfigPath, inspectAgent, installAgent, removeAgent, type AgentInstallation } from './agentInstall'
 
 export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
 
@@ -22,6 +31,11 @@ export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
 type Admin = <N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>) => ReturnType<AdminCalls[N]>
 
 const DAY_MS = 24 * 60 * 60 * 1000
+
+function clientName(client: AgentClient) {
+  if (typeof client !== 'string' || !Object.hasOwn(AGENT_CLIENTS, client)) throw new Error('请选择受支持的外部 Agent')
+  return AGENT_CLIENTS[client]
+}
 
 /** The longest agent name put in a dialog; a longer one could push what is granted out of sight. */
 const NAME_MAX = 64
@@ -251,6 +265,22 @@ export function security(
     return changed
   }
 
+  const connection = async (client: AgentClient): Promise<AgentConnectionState> => {
+    try {
+      const location = { client, ...computer }
+      const tokens = await admin('tokens.forConfig', await agentConfigPath(location))
+      // A broken or missing configuration need not keep the person from revoking its token.
+      if (tokens.length) return tokens.some(({ active }) => active) ? 'connected' : 'unrevoked'
+      return (await inspectAgent(location)).found ? 'disconnected' : 'absent'
+    } catch (error) {
+      if (error instanceof Conflict) return 'conflict'
+      throw error
+    }
+  }
+  const revoke = async (config: string) => {
+    for (const { id } of await admin('tokens.forConfig', config)) await admin('tokens.revoke', { id })
+  }
+
   return {
     remote: () => admin('remote.get'),
     setRemote: (change) => queued(() => setRemote(change)),
@@ -284,9 +314,43 @@ export function security(
       await admin('agents.letLoose', request)
       return true
     },
+    agentConnections: () => queued(async () => ({ codex: await connection('codex'), 'claude-code': await connection('claude-code') })),
+    disconnectAgent: (client) =>
+      queued(async () => {
+        const agent = clientName(client)
+        const config = await agentConfigPath({ client, ...computer })
+        if (!(await confirm(`断开 ${agent}？`, `撤销为 ${shown(config)} 接入时发出的访问令牌。配置和 Skill 会保留。`, '断开'))) return false
+        await revoke(config)
+        return true
+      }),
+    removeAgent: ({ client, skills }) =>
+      queued(async () => {
+        const agent = clientName(client)
+        if (typeof skills !== 'boolean') throw new Error('请选择是否同时移除 Skill')
+        const result = await removeAgent({
+          ...computer,
+          client,
+          skills,
+          revoke,
+          confirm(plan) {
+            const detail = [
+              plan.found
+                ? `从 ${shown(plan.config)} 移除 PiCreation 的 MCP 连接。`
+                : `在 ${shown(plan.config)} 中没有找到 PiCreation 连接。`,
+              '撤销为这个配置接入时发出的访问令牌。',
+              skills ? `同时移除 ${shown(plan.skills)} 中未修改的 PiCreation Skill，保留你改过的。` : '保留所有 Skill。',
+              ...(plan.backup ? [`保留备份：${shown(plan.backup)}`] : []),
+            ]
+            return confirm(`移除 ${agent} 的 PiCreation 连接？`, detail.join('\n\n'), '移除')
+          },
+        })
+        if (result.state === 'conflict') return { ...result, path: shown(result.path) }
+        if (result.state === 'removed' && result.backup) return { ...result, backup: shown(result.backup) }
+        return result
+      }),
     installAgent: ({ client, ...grant }) =>
       queued(async () => {
-        const agent = AGENT_CLIENTS[client]
+        const agent = clientName(client)
         const asked = { ...grant, name: agent, kind: 'agent', ttlDays: null } as const
         const request = agentTokenRequest(ADMIN_CALLS['tokens.create'], asked)
         const result = await installAgent({

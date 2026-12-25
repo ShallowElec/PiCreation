@@ -57,6 +57,9 @@ const shell: Shell = {
     raiseToken: (id) => ipcRenderer.invoke(shellChannels.raiseToken, id),
     letLoose: (request) => ipcRenderer.invoke(shellChannels.letLoose, request),
     installAgent: (request) => ipcRenderer.invoke(shellChannels.installAgent, request),
+    agentConnections: () => ipcRenderer.invoke(shellChannels.agentConnections),
+    disconnectAgent: (client) => ipcRenderer.invoke(shellChannels.disconnectAgent, client),
+    removeAgent: (request) => ipcRenderer.invoke(shellChannels.removeAgent, request),
   },
   servers: {
     list: () => ipcRenderer.invoke(shellChannels.servers),

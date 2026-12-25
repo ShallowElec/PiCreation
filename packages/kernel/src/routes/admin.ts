@@ -27,6 +27,7 @@ export function adminRoutes(
       setAgentMode(undefined, { ...request, mode: 'bypass', ...(forMs === undefined ? {} : { until: Date.now() + forMs }) }),
     'tokens.revoke': ({ id }) => principals.revoke(id),
     'tokens.installed': ({ id, replaced }) => principals.installed(id, replaced),
+    'tokens.forConfig': (file) => principals.installedAgents(file),
     'pair.start': (request) => ({
       ...principals.startPairing({ scopes: 'role' in request ? [...ROLES[request.role]] : request.scopes, ttlMs: request.ttlMs }),
       urls: remote.get().urls,

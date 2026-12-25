@@ -66,7 +66,7 @@ export const agentAccessLabel = (scopes: readonly Scope[], role: MemberInfo['rol
   return tier?.label ?? '自定义权限'
 }
 
-/** What stopped an install into `agent`, or a skill being saved by hand, with nothing changed, and the one thing that helps. */
+/** What stopped a change to an agent's configuration or skills, and how to proceed. */
 export const STOPPED: Record<AgentConflict, (path: string, agent?: string) => string> = {
   taken: (path) => `${path} 里已有名为 picreation 的连接，未改动。删除它后重试`,
   manual: (path) => `无法在 ${path} 里自动添加连接，未改动。新建访问令牌后手动添加`,
@@ -76,6 +76,7 @@ export const STOPPED: Record<AgentConflict, (path: string, agent?: string) => st
   link: (path) => `${path} 是失效的链接，未改动。修复链接后重试`,
   busy: (path, agent = 'Agent') => `${path} 一直在变化，未改动。退出 ${agent} 后重试`,
   denied: (path) => `无法写入 ${path}，未改动。检查路径和权限后重试`,
+  unconfirmed: (path) => `无法复查 ${path}。连接可能已移除，但令牌可能仍在。请重试移除或断开，也可在「已发出的令牌」中撤销。`,
 }
 
 /** Not that the person changed them: they may have put an older version there by hand. */

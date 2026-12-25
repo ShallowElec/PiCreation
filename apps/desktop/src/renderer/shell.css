@@ -3150,7 +3150,8 @@ input.number {
   font-size: 13.5px;
 }
 
-.models-switch {
+.models-switch,
+.agent-skill-switch {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3791,6 +3792,18 @@ input.number {
   flex-direction: column;
   gap: 4px;
   margin-top: 4px;
+}
+
+.agent-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.agent-feedback small:not(.bad) {
+  color: var(--sr-t2);
 }
 
 /* A chip under a row's words is as wide as what it says, as everywhere else. */

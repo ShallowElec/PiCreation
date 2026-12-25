@@ -146,6 +146,10 @@ export const ADMIN_CALLS = {
     plumbing: 'An install says its token is in place',
     of: 'shell.installAgent',
   }),
+  'tokens.forConfig': call('admin', absolutePath('配置文件')).returns<{ id: string; active: boolean }[]>({
+    plumbing: 'The local shell identifies only the agent tokens installed for this configuration',
+    of: 'shell.disconnectAgent',
+  }),
   /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */
   'pair.start': call('admin', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>({
     title: '生成配对码',
