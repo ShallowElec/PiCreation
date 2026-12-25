@@ -9,6 +9,7 @@ import * as act from '../actions'
 import { api, randomId } from '../bridge'
 import { cancelLabel, DraftGo, isStopping } from '../canvas/CardControls'
 import { useNewPicture } from '../canvas/hooks/useNewPicture'
+import { waiting, waitText } from '../canvas/RecipeBar'
 import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import { changeFilm } from './project'
@@ -233,7 +234,7 @@ function FromNotes({
   if (run || ordering)
     return (
       <>
-        <span role="status">生成中</span>
+        <span role="status">{waiting(run) ? waitText(run) : '生成中'}</span>
         {run && (
           <button type="button" disabled={isStopping(run)} onClick={() => act.stopRun(store, run.node)}>
             {cancelLabel(run)}
@@ -252,6 +253,7 @@ function FromNotes({
         wordless={wordless && !blocked && !issue && '先填写说明'}
         go={go}
         menu={menu}
+        keyless
         put={(model) => setBase((now) => fitChange(now, { model }, store.state.backend))}
       />
     </span>

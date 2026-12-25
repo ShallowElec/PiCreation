@@ -1,5 +1,6 @@
 /** Local, deterministic FFmpeg export. The route resolves every asset before this boundary. */
-import { access, mkdir, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
 import { cornerMark } from '../label/mark'
@@ -9,6 +10,8 @@ import {
   audible,
   captionLines,
   cutSchema,
+  CAPTION_HEIGHT,
+  captionFoot,
   fadeFrames,
   ownSounds,
   pictureLength,
@@ -16,6 +19,7 @@ import {
   shortBy,
   sourceEnd,
   type Cut,
+  type PlayedCaption,
   type PlayedClip,
   type PlayedCut,
   type PlayedSound,
@@ -25,7 +29,7 @@ import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../s
 import { NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { lengthText } from '../shared/shotLength'
-import { captionFont, type CaptionFont } from './captionFont'
+import { captionFont, lettersLacking, type CaptionFont } from './captionFont'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
@@ -62,7 +66,7 @@ interface BlackInterval {
   end: number
 }
 interface ExportWarning {
-  code: 'black' | 'silence' | 'duration-drift' | 'encoder' | 'incomplete-media' | 'caption-size'
+  code: 'black' | 'silence' | 'duration-drift' | 'encoder' | 'incomplete-media' | 'caption-size' | 'caption-height'
   message: string
   start?: number
   end?: number
@@ -224,6 +228,15 @@ async function drawsCaptions(runtime: FilmRuntime): Promise<boolean> {
   return !said.some((line) => line.startsWith('Unknown filter'))
 }
 
+async function lackingIn(text: string, runtime: FilmRuntime) {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-letters-'))
+  try {
+    return await lettersLacking(text, dir, (args) => run(runtime, args, { cwd: dir }))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 /** The clips' own sounds that nothing is heard of: their clip shows a still, or a video without a sound, as a new take may be. */
 async function silentSounds(cut: Cut, resolve: ResolveFilmAsset, runtime: FilmRuntime): Promise<string[]> {
   const own = ownSounds(cut).filter(({ track }) => audible(cut, track))
@@ -256,8 +269,18 @@ export async function preflightCut(
   if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
     errors.push({ code: 'encoder', message: '没有可用的音频编码器' })
   }
-  if (options?.runtime && options.captions === 'burn' && srtOf(cut) && !(await drawsCaptions(options.runtime)))
-    errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
+  if (options?.runtime && options.captions === 'burn' && srtOf(cut)) {
+    if (await drawsCaptions(options.runtime)) {
+      const { lacking, most } = await lackingIn(
+        captionLines(cut)
+          .map(({ text }) => text)
+          .join('\n'),
+        options.runtime,
+      )
+      if (most) errors.push({ code: 'caption-font', message: '没有能显示这些字幕的字体，请安装后重试，或改用「内嵌字幕」' })
+      else if (lacking.length) warnings.push({ code: 'caption-font', message: `没有字体能显示「${lacking.slice(0, 6).join('')}」` })
+    } else errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
+  }
   for (const [index, clip] of clips.entries()) {
     if (!clip.source) {
       errors.push({ code: 'empty-clip', message: '镜头没有媒体', item: clip.id })
@@ -311,11 +334,13 @@ export async function preflightCut(
 }
 
 /** Escapes SRT syntax by making each cue a single block; FFmpeg reads this sidecar, never caption text in a filter. */
-export function srtOf(cut: PlayedCut): string {
-  return captionLines(cut)
+export const srtOf = (cut: PlayedCut): string => srtFor(captionLines(cut), cut.fps)
+
+function srtFor(lines: readonly Pick<PlayedCaption, 'start' | 'frames' | 'text'>[], fps: number): string {
+  return lines
     .map(
       (caption, index) =>
-        `${index + 1}\n${srtTime(seconds(caption.start, cut.fps))} --> ${srtTime(seconds(caption.start + caption.frames, cut.fps))}\n${caption.text
+        `${index + 1}\n${srtTime(seconds(caption.start, fps))} --> ${srtTime(seconds(caption.start + caption.frames, fps))}\n${caption.text
           .replace(/\r/g, '')
           .replace(/\n{3,}/g, '\n\n')
           .trim()}\n`,
@@ -537,13 +562,81 @@ function trackSound(sound: PlayedSound, cut: PlayedCut): string[] {
   return filters
 }
 
-function captionStyle(cut: PlayedCut, font: CaptionFont | undefined): string {
-  // FFmpeg converts SRT to ASS at PlayResY 288. Pixel values here would scale twice on HD exports.
-  const height = 288
-  const size = number(((cut.captionSize ?? 4.4) * height * (font?.line ?? 1)) / 100)
-  const margin = Math.round(height * 0.08)
+/** FFmpeg converts SRT to ASS at this height. Pixel values would scale twice on HD exports. */
+const SCRIPT_HEIGHT = 288
+
+/** How tall a line of the cut's captions is drawn, in percent of the picture. */
+const lineOf = (cut: PlayedCut, font: CaptionFont | undefined): number => (cut.captionSize ?? 4.4) * (font?.line ?? 1)
+
+/** Captions that end `foot` percent of the picture above its foot. */
+function captionStyle(cut: PlayedCut, font: CaptionFont | undefined, foot: number): string {
+  const size = number((lineOf(cut, font) * SCRIPT_HEIGHT) / 100)
   const name = font?.name === undefined ? '' : `Fontname=${font.name},`
-  return `${name}Fontsize=${size},MarginV=${margin},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
+  return `${name}Fontsize=${size},MarginV=${Math.floor((foot * SCRIPT_HEIGHT) / 100)},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
+}
+
+/** A caption file of the export's folder, and the style it is drawn in. */
+interface Burnt {
+  file: string
+  style: string
+}
+
+/**
+ * The captions of `cut` as `ffmpeg` is to draw them in the folder `dir`, a file for each height they stand at: some may be
+ * too tall for the one the person set (`captionFoot`). How many lines each takes only FFmpeg knows, which breaks them, so
+ * where some might be too tall it draws each once. `sure` is false when it cannot tell.
+ */
+async function burntCaptions(
+  cut: PlayedCut,
+  font: CaptionFont | undefined,
+  dir: string,
+  written: (srt: string) => string,
+  ffmpeg: (args: string[]) => Promise<string[] | undefined>,
+): Promise<{ burn: Burnt[]; sure: boolean }> {
+  const height = cut.captionHeight ?? CAPTION_HEIGHT
+  const line = lineOf(cut, font)
+  const lines = captionLines(cut)
+  const asSet = { burn: [{ file: 'captions.srt', style: captionStyle(cut, font, height) }], sure: true }
+  // No letter is much wider than its em, nor a line than nine tenths of the picture.
+  const letters = (0.9 * 100 * cut.width) / (1.1 * (cut.captionSize ?? 4.4) * cut.height)
+  const most = ({ text }: PlayedCaption) => text.split('\n').reduce((sum, part) => sum + Math.max(1, Math.ceil(part.length / letters)), 0)
+  // Those shown at once stand on each other.
+  const stacks: PlayedCaption[][] = []
+  let end = 0
+  for (const caption of lines.toSorted((a, b) => a.start - b.start)) {
+    if (stacks.length && caption.start < end) stacks.at(-1)!.push(caption)
+    else stacks.push([caption])
+    end = Math.max(end, caption.start + caption.frames)
+  }
+  const tall = (stack: PlayedCaption[], rows: (caption: PlayedCaption) => number) => stack.reduce((sum, one) => sum + rows(one), 0) * line
+  if (stacks.every((stack) => height + tall(stack, most) <= 100)) return asSet
+  await writeFile(
+    join(dir, 'rows.srt'),
+    written(
+      srtFor(
+        lines.map(({ text }, start) => ({ start, frames: 1, text })),
+        1,
+      ),
+    ),
+    'utf8',
+  )
+  const width = 2 * Math.round((SCRIPT_HEIGHT * cut.width) / cut.height / 2)
+  const report = await ffmpeg([
+    ...['-nostats', '-f', 'lavfi', '-i', `color=black:s=${width}x${SCRIPT_HEIGHT}:r=1:d=${lines.length}`],
+    ...['-vf', `subtitles=filename=rows.srt:force_style='${captionStyle(cut, font, 0)}',bbox=min_val=60`, '-f', 'null', '-'],
+  ])
+  if (!report) return { ...asSet, sure: false }
+  const tops = new Map(
+    report.flatMap((said) => {
+      const [, n, top] = /bbox.* n:(\d+) .* y1:(\d+) /.exec(said) ?? []
+      return top === undefined ? [] : [[lines[Number(n)], Number(top)] as const]
+    }),
+  )
+  const rows = (caption: PlayedCaption) => Math.ceil(((SCRIPT_HEIGHT - (tops.get(caption) ?? SCRIPT_HEIGHT)) * 100) / SCRIPT_HEIGHT / line)
+  const files = Map.groupBy(stacks, (stack) => captionStyle(cut, font, captionFoot(height, tall(stack, rows))))
+  const burn = [...files].map(([style, group], i) => ({ file: `captions-${i}.srt`, style, group }))
+  for (const { file, group } of burn) await writeFile(join(dir, file), written(srtFor(group.flat(), cut.fps)), 'utf8')
+  return { burn: burn.map(({ file, style }) => ({ file, style })), sure: true }
 }
 
 /**
@@ -583,7 +676,7 @@ function pictureOf(
   part: Part,
   cut: PlayedCut,
   encoder: VideoEncoder,
-  { burn, mark }: { burn?: string | undefined; mark: boolean },
+  { burn, mark }: { burn: readonly Burnt[]; mark: boolean },
 ): { read: ClipInput[]; graph: string } {
   // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
   const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
@@ -626,8 +719,12 @@ function pictureOf(
   const finish = [
     ...(lead ? ['trim=start_frame=1', 'setpts=PTS-STARTPTS'] : []),
     // The captions are timed by the film.
-    ...(burn !== undefined
-      ? [`setpts=PTS+${part.start}/(${cut.fps}*TB)`, `subtitles=filename=captions.srt:force_style='${burn}'`, 'setpts=PTS-STARTPTS']
+    ...(burn.length
+      ? [
+          `setpts=PTS+${part.start}/(${cut.fps}*TB)`,
+          ...burn.map(({ file, style }) => `subtitles=filename=${file}:force_style='${style}'`),
+          'setpts=PTS-STARTPTS',
+        ]
       : []),
     encoder.upload?.filter ?? 'null',
   ]
@@ -806,13 +903,20 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const duration = seconds(check.durationFrames, cut.fps)
   const srt = srtOf(cut)
   const captions = join(options.dir, 'captions.srt')
-  const text = options.captions === 'srt' ? srt : withoutMarkup(srt, options.captions, options.format)
+  const written = (lines: string) => withoutMarkup(lines, options.captions, options.format)
+  const text = options.captions === 'srt' ? srt : written(srt)
   if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
   const burnt = options.captions === 'burn' && srt !== ''
-  const font = burnt
-    ? await captionFont(text, options.dir, (args) => run(options.runtime, args, { cwd: options.dir, signal: options.signal }))
-    : undefined
-  const burn = burnt ? captionStyle(cut, font) : undefined
+  const draw = (args: string[]) => run(options.runtime, args, { cwd: options.dir, signal: options.signal })
+  const font = burnt ? await captionFont(text, options.dir, draw) : undefined
+  const { burn, sure } = burnt
+    ? await burntCaptions(cut, font, options.dir, written, (args) =>
+        draw(args).catch((error: unknown) => {
+          if (options.signal?.aborted || error instanceof KernelError) throw error
+          return undefined
+        }),
+      )
+    : { burn: [], sure: true }
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
   if (layers.length && !audioEncoder) throw new KernelError('unavailable', '没有可用的音频编码器')
@@ -942,6 +1046,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   }
   for (const what of incomplete) inspection.warnings.push({ code: 'incomplete-media', message: `${what}的文件不完整，请检查后再发布` })
   if (burnt && !font) inspection.warnings.push({ code: 'caption-size', message: '读不出字幕字体的尺寸，烧录的字幕可能比预览小' })
+  if (!sure) inspection.warnings.push({ code: 'caption-height', message: '部分字幕可能超出画面顶部，请核对' })
   // The check before the export may have promised H.264.
   if (options.format === 'mp4' && encoder.codec === 'AV1')
     inspection.warnings.push({ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' })

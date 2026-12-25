@@ -350,9 +350,26 @@ it('counts the lines the caption file will have, one for the two halves of a lin
   const spoken = episode()
   spoken.cuts[0]!.captions = [0, 10, 30].map((start) => ({ id: `line-${start}`, start, frames: 10, text: '船来了' }))
   const page = mount(<ExportDialog store={store} episode={spoken} onClose={vi.fn()} onSelect={vi.fn()} />)
-  await page.type('字幕 烧录字幕', '')
   await page.settle()
   expect(page.text()).toContain('字幕2')
+})
+
+it('burns the captions in unless the person chose otherwise for this cut, also once it is opened again', async () => {
+  const check = vi.spyOn(api, 'checkFilm').mockReset().mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const spoken = episode()
+  spoken.cuts[0]!.captions = [{ id: 'line', start: 0, frames: 10, text: '船来了' }]
+  const open = async (of = spoken) => {
+    const page = mount(<ExportDialog store={store} episode={of} onClose={vi.fn()} onSelect={vi.fn()} />)
+    await page.settle()
+    return page
+  }
+  const page = await open()
+  expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ captions: 'burn' }))
+  await page.type('字幕 不导出', '')
+  await open()
+  expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ captions: 'none' }))
+  await open({ ...spoken, id: 'other' })
+  expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ captions: 'burn' }))
 })
 
 it('closes the export dialog with Escape', async () => {
@@ -432,4 +449,23 @@ it('says that a film was saved, and shows it there, when the dialog was closed a
   expect([text, action?.label, vi.mocked(keep).mock.calls]).toEqual(['已保存「初剪」', '在文件夹中显示', [[1]]])
   action!.run()
   expect(reveal).toHaveBeenCalledWith('/home/me/成片')
+})
+
+it('embeds the captions where they cannot be burnt in, unless the person asks for that', async () => {
+  const check = vi.spyOn(api, 'checkFilm').mockReset()
+  const message = '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」'
+  check.mockImplementation(async ({ captions }) => ({
+    durationFrames: 48,
+    errors: captions === 'burn' ? [{ code: 'caption-burn', message }] : [],
+    warnings: [],
+  }))
+  const spoken = { ...episode(), id: 'unburnt' }
+  spoken.cuts[0]!.captions = [{ id: 'line', start: 0, frames: 10, text: '船来了' }]
+  const page = mount(<ExportDialog store={store} episode={spoken} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ captions: 'embedded' }))
+  expect(page.text()).toContain('预检通过')
+  await page.type('字幕 烧录字幕', '')
+  await page.settle()
+  expect(page.text()).toContain(message)
 })

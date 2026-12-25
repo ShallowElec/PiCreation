@@ -72,6 +72,16 @@ test('exports a two-shot episode with inspected previews after switching episode
     await library.getByRole('button', { name: '填入镜头', exact: true }).last().click()
     await expect(editor.getByRole('button', { name: /镜待补画面$/ })).toHaveCount(0)
 
+    await views.getByRole('button', { name: '画布', exact: true }).click()
+    await expect(page.locator('.rail')).toBeVisible()
+    // Each page has a panel of its own.
+    await page.getByRole('button', { name: '设定与素材', exact: true }).click()
+    await library.getByRole('button', { name: '展开管理器', exact: true }).click()
+    await expect(page.locator('.rail')).toBeHidden()
+    await library.getByRole('button', { name: '收起管理器', exact: true }).click()
+    await expect(page.locator('.rail')).toBeVisible()
+    await views.getByRole('button', { name: '剪辑', exact: true }).click()
+
     await editor.getByRole('button', { name: '导出', exact: true }).click()
     const exportDialog = page.getByRole('dialog', { name: '导出成片' })
     await expect(exportDialog).toBeVisible()

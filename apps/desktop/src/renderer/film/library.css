@@ -19,6 +19,10 @@
   height: auto;
   padding: 0 28px 64px 64px;
 }
+/* The canvas's tools stand over its side panels, and have nothing to do on this page. */
+#root:has(.film-library.expanded) .rail {
+  visibility: hidden;
+}
 .film-library-head {
   position: sticky;
   top: 0;
@@ -276,6 +280,11 @@
   align-items: center;
   gap: 6px;
 }
+.film-library-frozen div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
 .film-library-frozen button {
   flex: none;
   margin-left: auto;
@@ -288,6 +297,10 @@
   text-overflow: ellipsis;
   min-width: 0;
   flex: 1;
+}
+/* Why it stays as it is, which is read to its end. */
+.film-library-frozen small + small {
+  white-space: normal;
 }
 .film-entity-ref {
   width: 100%;

@@ -656,10 +656,22 @@ it('freezes a referenced setting revision and copies it before later edits', asy
   await page.type('林遥 说明', '短发')
   expect(props.onChange).not.toHaveBeenCalled()
   expect(page.said()).not.toContain('移除参考：林遥')
+  expect(page.text()).toContain('已有镜头使用，保存新版本后才能更换图片')
   expect(page.said()).not.toContain('添加图片：防波堤')
   await page.click('保存新版本')
   const saved = edited()
   const entity = saved.entities[0]!
   expect(entity.revisions).toEqual([expect.objectContaining({ id: 'rev-1', notes: '旧说明' }), expect.objectContaining({ notes: '短发' })])
   expect(entity.current).not.toBe('rev-1')
+})
+
+it('lists the shots of a setting in the order of the storyboard', async () => {
+  const revision = { id: 'v1', created: 1, notes: '短发', avoid: '', references: [film.materials[0]!.source], variant: '' }
+  const lin: Entity = { id: 'lin', name: '林遥', kind: 'character', current: 'v1', revisions: [revision] }
+  const story = { title: '', script: '', shots: ['a', 'b', 'c'].map((id) => shotOf(id, id)) }
+  const shots = ['gone', 'c', 'a', 'b'].map((id) => ({ id, references: [{ entityId: 'lin', revisionId: 'v1' }] }))
+  const { page } = render({ film: { ...film, entities: [lin], episodes: [{ ...film.episodes[0]!, story, shots }] } })
+  await page.click('设定')
+  await page.type('林遥 说明', '长发')
+  expect(page.text()).toContain('镜头 1、镜头 2、镜头 3、镜头 已存档')
 })

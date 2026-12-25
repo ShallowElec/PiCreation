@@ -128,6 +128,8 @@ class FakeNode {
   getBoundingClientRect() {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
+  declare offsetHeight: number
+  declare offsetParent: object | null
   setPointerCapture = () => undefined
   hasPointerCapture = () => false
   releasePointerCapture = () => undefined
@@ -181,6 +183,8 @@ class FakeNode {
   // A canvas draws nothing, and what it shows is blank.
   getContext = () => new Proxy({}, { get: (_, name) => (name === 'getImageData' ? blank : () => undefined) })
 }
+// Of every element at once, as a browser's are, so that a test can give all of them a size.
+Object.assign(FakeNode.prototype, { offsetHeight: 0, offsetParent: null })
 
 const blank = (_x: number, _y: number, width: number, height: number) => ({
   data: new Uint8ClampedArray(width * height * 4),

@@ -5,6 +5,8 @@ import { lengthText } from '@picreation/kernel/shared/shotLength'
 import type { Version } from '@picreation/kernel/shared/shots'
 import {
   detached,
+  CAPTION_HEIGHT,
+  firstTransition,
   framesLeft,
   inPointAfter,
   laidOut,
@@ -172,6 +174,49 @@ function ActionRow({ children }: { children: ReactNode }) {
   return <div className="film-inspector-actions">{children}</div>
 }
 
+/** What goes for every caption of `cut`. */
+export function AllCaptions({
+  cut,
+  disabled,
+  change,
+  fail,
+}: {
+  cut: Cut
+  disabled: boolean
+  change(next: Cut): void
+  fail(message: string): void
+}) {
+  return (
+    <Section title="全部字幕">
+      <div className="film-inspector-grid">
+        <NumberField
+          label="字幕大小"
+          unit="%"
+          value={cut.captionSize ?? 4.4}
+          min={1}
+          max={12}
+          step={0.1}
+          disabled={disabled}
+          onValue={(captionSize) =>
+            captionSize < 1 || captionSize > 12 ? fail('字幕大小范围为 1 到 12') : change({ ...cut, captionSize })
+          }
+        />
+        <NumberField
+          label="字幕高度"
+          unit="%"
+          value={cut.captionHeight ?? CAPTION_HEIGHT}
+          min={0}
+          max={90}
+          disabled={disabled}
+          onValue={(captionHeight) =>
+            captionHeight < 0 || captionHeight > 90 ? fail('字幕高度范围为 0 到 90') : change({ ...cut, captionHeight })
+          }
+        />
+      </div>
+    </Section>
+  )
+}
+
 export function Inspector({
   cut,
   selected,
@@ -314,6 +359,13 @@ export function Inspector({
     const inUse = versions.findIndex(({ inUse }) => inUse)
     const short = shortBy(clip, cut.fps)
     const lost = cutOff.get(clip.id) ?? 0
+    const before = cut.clips
+      .slice(
+        0,
+        cut.clips.findIndex(({ id }) => id === clip.id),
+      )
+      .findLast((one) => !one.excluded)
+    const transition = clip.transitionFrames ? clip.transition : 'cut'
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
       applyEdit({ type: 'trimStart', clip: clip.id, frames: lengthFrom(clip, value, cut.fps) }, clipTracks)
@@ -449,12 +501,12 @@ export function Inspector({
             <NumberField
               label="转场帧"
               unit="帧"
-              value={clip.transitionFrames}
+              value={transition === 'cut' ? 0 : clip.transitionFrames}
               min={0}
-              disabled={unavailable}
+              disabled={unavailable || transition === 'cut'}
               onValue={(transitionFrames) =>
                 Number.isInteger(transitionFrames) && transitionFrames >= 0
-                  ? updateClip(clip, { transitionFrames })
+                  ? updateClip(clip, { transitionFrames, ...(!transitionFrames && { transition: 'cut' }) })
                   : fail('转场帧必须是非负整数')
               }
             />
@@ -462,13 +514,22 @@ export function Inspector({
           <Field label="转场">
             <select
               aria-label="转场"
-              value={clip.transition}
+              value={transition}
               disabled={unavailable}
-              onChange={(event) => updateClip(clip, { transition: event.currentTarget.value as FilmClip['transition'] })}
+              onChange={(event) => {
+                const next = event.currentTarget.value as FilmClip['transition']
+                const keeps = transition !== 'cut' && next !== 'cut'
+                updateClip(clip, { transition: next, ...(!keeps && { transitionFrames: firstTransition(next, clip, cut.fps, before) }) })
+              }}
             >
               <option value="cut">切</option>
-              <option value="fade">淡入淡出</option>
-              <option value="dissolve">叠化</option>
+              <option value="fade" disabled={transition !== 'fade' && !firstTransition('fade', clip, cut.fps, before)}>
+                淡入淡出
+              </option>
+              {/* The first picture has none before it to dissolve from. */}
+              <option value="dissolve" disabled={!before}>
+                叠化
+              </option>
             </select>
           </Field>
         </Section>
@@ -985,6 +1046,7 @@ export function Inspector({
             </button>
           </ActionRow>
         </Section>
+        <AllCaptions cut={cut} disabled={unavailable} change={(next) => applyChange(next, captionTracks)} fail={fail} />
       </>
     )
   }

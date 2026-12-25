@@ -56,7 +56,7 @@ describe('a cut nobody has edited', () => {
   it('goes on following it however it is named, sized and listened to, which anything put in it or locked ends', () => {
     /** Every other field of a cut. Of a new one somebody has to say here which it is. */
     const kept: Required<Omit<StoredCut, 'id' | 'board' | 'edited' | 'clips' | 'sounds' | 'captions' | 'locked'>> = {
-      ...{ name: '粗剪', fps: 24, width: 1080, height: 1920, language: '国语', captionSize: 5 },
+      ...{ name: '粗剪', fps: 24, width: 1080, height: 1920, language: '国语', captionSize: 5, captionHeight: 40 },
       ...{ muted: ['music'], solo: ['music'], sync: [] },
     }
     const edits: Pick<StoredCut, 'sounds' | 'captions' | 'locked'> = {
