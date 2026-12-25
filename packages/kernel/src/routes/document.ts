@@ -151,8 +151,8 @@ export function documentRoutes(
     undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // As for 停止: on a server a person takes back what their own agents did, and the project's owner what anyone's did.
     undoTask: (what, ctx) => {
-      const theirs = ctx.principal?.projectOwner === undefined ? {} : current().stepAccount(accountOf(ctx.principal))
-      return undoTask(current(), { actor: actorOf(ctx.principal), ...theirs }, what)
+      const theirs = current().stepAccount(accountOf(ctx.principal))
+      return undoTask(current(), { actor: actorOf(ctx.principal), ...theirs, only: ctx.principal?.projectOwner !== undefined }, what)
     },
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person, who spends of their own budget.

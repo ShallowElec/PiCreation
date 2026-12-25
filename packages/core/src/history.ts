@@ -28,7 +28,19 @@ export interface HistoryEntry {
   turn?: string
   /** The person the step is kept under (`Invocation.account`). */
   account?: string
+  /**
+   * The person who took back this step of an agent's. That was a step of their own: among the undone ones it is theirs to
+   * undo, which brings the agent's step back, and then among the others theirs to redo.
+   */
+  by?: TakenBack
   changes: Write[]
+}
+
+export interface TakenBack {
+  actor: Actor
+  account?: string
+  /** What they said should become of what was changed since the step; a redo does the same again. */
+  edited?: 'keep' | 'replace'
 }
 
 /** A change as history keeps it, with the revision it was made at: a turn's entry holds writes older than steps below it. */

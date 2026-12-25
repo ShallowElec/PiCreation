@@ -417,7 +417,7 @@ describe('Session', () => {
       const { session, old, made, idle } = await task()
       session.runs.start([made], 'generate', { actor: 'external:codex', account: OWNER, turn: 't', call: 'c1' })
       await idle()
-      expect(session.bus.undo(me)).toMatchObject({ ok: true, result: { held: [made] } })
+      expect(session.bus.undoTurn('t', me)).toMatchObject({ ok: true, result: { held: [made] } })
       expect([readImage(session.bus.document.nodes[made])?.results.length, promptOn(session, old)]).toEqual([2, '白天'])
     })
 
@@ -454,7 +454,7 @@ describe('Session', () => {
         end.resolve()
         await idle()
       }
-      const undone = session.bus.undo(me)
+      const undone = session.bus.undoTurn('t', me)
       const kept = !!session.bus.document.nodes[id]
       session.runs.cancel(id)
       end.resolve()
@@ -466,7 +466,7 @@ describe('Session', () => {
       const { session, old, made, idle } = await task()
       session.runs.start([old, made], 'generate', { actor: 'external:codex', account: OWNER, turn: 't', call: 'c1' })
       expect(session.runs.states().find((r) => r.node === made)?.state).toBe('queued')
-      session.bus.undo(me)
+      session.bus.undoTurn('t', me)
       const gone = !session.bus.document.nodes[made] && !session.runs.has(made)
       await idle()
       expect(gone).toBe(true)
@@ -488,13 +488,90 @@ describe('Session', () => {
       expect([promptOn(session, old), !!session.bus.document.nodes[made], !!entry().undone]).toEqual(['白天', true, false])
       expect(undo(made)).toMatchObject({ ok: true })
       expect([session.bus.document.nodes[made], entry().undone]).toEqual([undefined, true])
-      session.bus.redo(me)
+      session.bus.undo(me)
       expect([!!session.bus.document.nodes[made], entry().undone]).toEqual([true, false])
       const [redo, undone] = session.activityFor(OWNER, { limit: 2 }).entries
       expect([redo, undone]).toMatchObject([
         { kind: 'redo', of: [entry().id], targets: [{ id: made }] },
         { kind: 'undo', of: [entry().id], targets: [{ id: made }] },
       ])
+    })
+
+    describe('with a picture it made in the place of another', () => {
+      const shown = (session: Session, id: string) => {
+        const p = readImage(session.bus.document.nodes[id])!
+        return [shownResult(p)?.asset, p.results.length]
+      }
+      /** `did` the task to `old` besides, whose picture was made for the person first; `was` and `is` are what that shows and has. */
+      async function generated(did: 'words' | 'nothing', account?: string) {
+        const opened = did === 'words' ? await task(!!account) : { ...(await open(undefined, undefined, !!account)), old: '' }
+        const { session, create, idle } = opened
+        const old = opened.old || create(params())
+        const by = { account: account ?? OWNER, turn: 't' }
+        session.runs.start([old], 'generate', { actor: 'user', account: OWNER, call: 'c0' })
+        await idle()
+        const was = shown(session, old)
+        session.runs.start([old], 'generate', { actor: 'external:codex', ...by, call: 'c1' })
+        await idle()
+        return { ...opened, old, was, is: shown(session, old) }
+      }
+
+      it.each(['words', 'nothing'] as const)(
+        'shows the picture it had before again and keeps the new one, the task having changed %s else, and one undo brings the new one back',
+        async (did) => {
+          const { session, old, was, is } = await generated(did)
+          expect(undoTask(session, me, { task: 't' })).toMatchObject({ ok: true })
+          expect(shown(session, old)).toEqual([was[0], is[1]])
+          expect(session.bus.undo(me)).toMatchObject({ ok: true, result: { restored: true } })
+          expect(shown(session, old)).toEqual(is)
+          session.bus.redo(me)
+          expect(shown(session, old)).toEqual([was[0], is[1]])
+        },
+      )
+
+      it('takes back that of one card alone', async () => {
+        const { session, old, made, was, is } = { made: '', ...(await generated('words')) }
+        undoTask(session, me, { task: 't', cards: [made] })
+        expect(shown(session, old)).toEqual(is)
+        undoTask(session, me, { task: 't', cards: [old] })
+        expect(shown(session, old)).toEqual([was[0], is[1]])
+      })
+
+      it('leaves the picture the person has chosen since', async () => {
+        const { session, old, is } = await generated('words')
+        const chosen = readImage(session.bus.document.nodes[old])!.results.length - 1
+        session.bus.execute({ command: 'node.setParams', args: { id: old, params: { current: chosen } }, actor: 'user' })
+        const now = shown(session, old)
+        expect(now).not.toEqual(is)
+        undoTask(session, me, { task: 't' })
+        expect(shown(session, old)).toEqual(now)
+      })
+
+      it('changes nothing the second time it is asked, as when the first answer was lost', async () => {
+        const { session, old } = await generated('words')
+        undoTask(session, me, { task: 't' })
+        const after = session.bus.document
+        expect(undoTask(session, me, { task: 't' })).toMatchObject({ ok: false })
+        expect(session.bus.document).toBe(after)
+        expect(promptOn(session, old)).toBe('白天')
+      })
+
+      it('puts it back though the project was closed since', async () => {
+        const { session, old, was, is } = await generated('nothing')
+        await session.close()
+        const { session: again } = await open()
+        expect(undoTask(again, me, { task: 't' })).toMatchObject({ ok: true })
+        expect(shown(again, old)).toEqual([was[0], is[1]])
+      })
+
+      it('puts back for a person on a server only what was made for them', async () => {
+        const { session, old, was, is } = await generated('nothing', 'ann')
+        const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account, only: true }, { task: 't' })
+        expect(undo('bo')).toMatchObject({ code: 'denied' })
+        expect(shown(session, old)).toEqual(is)
+        expect(undo('ann')).toMatchObject({ ok: true })
+        expect(shown(session, old)[0]).toBe(was[0])
+      })
     })
 
     it('answers which words the person has written since, and changes nothing until it is told what becomes of them', async () => {
@@ -556,11 +633,11 @@ describe('Session', () => {
 
     it('leaves what an agent did for one person on a server to that person and the project’s owner', async () => {
       const { session, old } = await task(true)
-      const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account }, { task: 't' })
+      const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account, only: true }, { task: 't' })
       expect(undo('bo')).toMatchObject({ code: 'denied' })
       expect(undo('ann')).toMatchObject({ ok: true })
       expect(promptOn(session, old)).toBe('白天')
-      session.redo('user:ann', undefined, 'ann')
+      session.bus.undoByAccount('ann', { actor: 'user:ann' })
       expect(undoTask(session, { actor: 'user:owner' }, { task: 't' })).toMatchObject({ ok: true })
     })
   })
@@ -3811,11 +3888,11 @@ describe('Session', () => {
       expect(readImage(session.bus.document.nodes[id])?.startedBy).toEqual({ account: 'ann', name: 'Ann' })
     })
 
-    it("keeps each step under its person's account, so a person's undo takes their own and their agent's, never another's", async () => {
+    it("keeps each step under its person's account, so a person's undo takes their own, never their agent's or another's", async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const [id, other] = [create(params()), create(params())]
       const set = (change: Partial<ImageParams>, on = id) => ({ command: 'node.setParams', args: { id: on, params: change } })
-      const night = session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
+      session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
       session.bus.execute({
         ...set({ size: 300 }),
         actor: 'agent:ann',
@@ -3827,7 +3904,7 @@ describe('Session', () => {
       const snow = session.execute(set({ name: '雪景' }, other), pageOf('bob', 'bob'))
       session.bus.undoByAccount('ann', { actor: ann.actor })
       expect([session.history(ann.actor, ann.account), session.history(bob.actor, bob.account)]).toEqual([
-        { undo: '修改', undoRev: night.rev, redo: 'Agent：放大' },
+        { undo: undefined, undoRev: undefined, redo: '修改' },
         { undo: '修改', undoRev: snow.rev, redo: undefined },
       ])
     })
