@@ -4,6 +4,7 @@
  * (`../questions.ts`).
  */
 import { z } from 'zod'
+import { costSchema } from './steps'
 
 /** One thing an agent wants to do, which the person lets it do or not apart from the rest of the question. */
 export const questionLineSchema = z.object({
@@ -15,6 +16,10 @@ export const questionLineSchema = z.object({
   facts: z.array(z.string()),
   /** Neither undo nor the trash brings back what it does. */
   irreversible: z.boolean(),
+  /** What it is expected to cost, by currency, but for what nobody knows the price of. */
+  cost: z.array(costSchema).optional(),
+  /** What a yes lets its task spend in all from then on, without asking again. */
+  cap: costSchema.optional(),
 })
 export type QuestionLine = z.infer<typeof questionLineSchema>
 

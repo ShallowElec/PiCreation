@@ -345,7 +345,12 @@ const agreed = (steps: Step[], { tasks, shown = {} }: RunPlaces): NonNullable<St
   )
 
 /** What a step's check says it costs. */
-const planOf = ({ costs, unpriced = [], hourly = [] }: StepCheck): Estimate => ({ cost: costs, unpriced, hourly })
+const planOf = ({ costs, unpriced = [], hourly = [], shown }: StepCheck): Estimate => ({
+  cost: costs,
+  unpriced,
+  hourly,
+  goes: Object.values(placesShown(shown)).map((place) => place.backend),
+})
 
 /** Where the step of `check`, made as a run of it starts, goes in a run that goes to `places`. */
 const placesOf = ({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces =>
@@ -1175,7 +1180,7 @@ export class Session {
       cost: cost ? [cost] : [],
       unpriced: unknown ? Array.from({ length: requests }, () => unknown) : [],
       ...byTheHour(at, requests, cost),
-      ...(at ? { at } : {}),
+      ...(at ? { at, goes: [at.on] } : {}),
       untold: price !== null && !cost,
       missed: price === undefined,
       ...(price ? { asks: { price, steps: {} } } : {}),

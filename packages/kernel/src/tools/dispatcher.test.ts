@@ -138,6 +138,21 @@ function register(registry: ToolRegistry, ran: string[]): void {
       return { text: 'started' }
     },
   })
+  registry.register({
+    name: 'make_twice',
+    title: '生成',
+    description: 'Spends on two things, the first of them free.',
+    effect: 'run',
+    input: items,
+    source: 'builtin',
+    does: [],
+    async run({ items }, ctx) {
+      await ctx.spend({ kind: 'spend', title: '准备', estimate: async () => [], spend: async () => [] })
+      await ctx.spend({ kind: 'generate', nodes: items })
+      ran.push(`make ${items.join(',')}`)
+      return { text: 'started' }
+    },
+  })
 }
 
 /**
@@ -218,6 +233,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   })
   const dispatcher = new Dispatcher({
     missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     live,
     session: () => session,
@@ -540,6 +556,7 @@ describe('Dispatcher', () => {
     const own = await Activity.open(join(dir, 'own.jsonl'), { cut: (text) => text, warn: unused })
     const alone = new Dispatcher({
       missing: async () => null,
+      turnCap: () => ({ amount: 1, currency: 'USD' }),
       registry,
       session: unused,
       own: async () => own,
@@ -585,14 +602,14 @@ describe('Dispatcher', () => {
     ['a no', { action: 'decline' }, false, '没有同意这笔花费'],
     ['a way that cannot carry it', null, false, '需要确认花费'],
   ])(
-    'with no page, asks about a run past the allowance the caller’s way, and runs it only on a yes (%s)',
+    'with no page, holds a call that has spent already at its next spend past the allowance, asking the caller’s way (%s)',
     async (_, answer, runs, text) => {
       const reached: string[] = []
       const { call, ran } = await setup('accept', 2, (ask) => {
         reached.push(ask.title)
         return answer && Promise.resolve(answer)
       })
-      const result = await call('make', { items: ['p1'] })
+      const result = await call('make_twice', { items: ['p1'] })
       expect({ reached, ran: ran.length > 0, text: result.text }).toEqual({
         reached: ['Agent想生成'],
         ran: runs,
@@ -601,6 +618,27 @@ describe('Dispatcher', () => {
     },
   )
 
+  it('holds a call at a spend of its own once it has changed a card, which it would change again if made again', async () => {
+    const { call, registry, asked, waited, a } = await setup('accept', 2)
+    registry.register({
+      name: 'dub',
+      title: '配音',
+      description: 'Moves a card, then spends.',
+      effect: 'run',
+      input: z.object({ item: handle('p') }),
+      source: 'builtin',
+      does: [],
+      async run({ item }, ctx) {
+        write(ctx, 'node.move', { moves: [{ id: item, position: { x: 90, y: 0 } }] }, [])
+        await ctx.spend({ kind: 'spend', title: '生成配音', estimate: async () => [usd(2)], spend: async () => [usd(2)] })
+        return { text: 'dubbed' }
+      },
+    })
+    expect(await call('dub', { item: 'p1' })).toEqual({ text: 'dubbed' })
+    expect([asked.map(({ title }) => title), waited]).toEqual([['Agent想生成配音'], []])
+    expect(session.bus.document.nodes[a]?.position.x).toBe(90)
+  })
+
   it('withdraws the question about a run past the allowance once its caller gives up, and starts nothing', async () => {
     let reached!: () => void
     const asking = new Promise<void>((resolve) => (reached = resolve))
@@ -608,7 +646,7 @@ describe('Dispatcher', () => {
       reached()
       return new Promise<never>(() => undefined)
     })
-    const result = call('make', { items: ['p1'] })
+    const result = call('make_twice', { items: ['p1'] })
     await asking
     stop.abort()
     expect(asks.pending()).toEqual([])

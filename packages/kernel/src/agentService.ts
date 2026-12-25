@@ -11,6 +11,7 @@ import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/
 import { MESSAGES } from '@picreation/provider-kit'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
+import { agentKey } from './agentModes'
 import { accountOf, OWNER, refusal } from './auth'
 import { askerOf, titleOf, type Question } from './questions'
 import { inNews } from './tools/questions'
@@ -752,6 +753,8 @@ export class AgentService {
    * one currency into the other, so a turn always has a cap on its model calls.
    */
   #reached(running: Running): boolean {
+    const { actor, account, session } = running
+    if ((modeNow(session.modes?.of(agentKey({ actor, account }))) ?? modeNow(this.#o.mode(account))) === 'bypass') return false
     const { entries, total } = running.session.ledger.turn(running.turn)
     const cap = running.modelCap
     if (

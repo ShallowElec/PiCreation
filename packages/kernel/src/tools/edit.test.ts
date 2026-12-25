@@ -195,6 +195,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants,

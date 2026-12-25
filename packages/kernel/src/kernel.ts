@@ -1218,6 +1218,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     accountNeeded: options.principalHeader ?? false,
     ask: (request, signal, via) => asks.ask(request, signal, via),
+    platform: (id) => backends.platform(id),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
   const tools = new ToolRegistry()
@@ -1271,6 +1272,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     grants,
     plans,
     spend,
+    turnCap: (account) => preferences(account).agent.turnCap,
     served: options.principalHeader !== undefined,
     missing: async (id) => {
       if (await components.present(id)) return null

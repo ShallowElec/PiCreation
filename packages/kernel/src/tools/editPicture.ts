@@ -12,6 +12,7 @@ import { KernelError } from '../shared/rpc'
 import { staleSteps, stepsOf, type Link, type Step, type StepCheck } from '../shared/steps'
 import { changedStep, handleOf, kindOf, notRetired, pictureOf, write } from './edit'
 import { installs, type Act } from './acts'
+import { Waits } from './consent'
 import { handle } from './handles'
 import { costText } from './read'
 import type { ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -124,6 +125,7 @@ function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDe
         lines.push(...(await startRuns(ctx, [item], 'steps')))
       } catch (error) {
         // The steps changed all the same, which the model must know before it tries again.
+        if (error instanceof Waits) return { ...error.answer, text: [...lines, error.answer.text].join('\n') }
         if (error instanceof KernelError) return notRun(lines, error.message)
         throw error
       }

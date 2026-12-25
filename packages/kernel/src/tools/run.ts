@@ -14,7 +14,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { kindOf, money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { costSchema, resultsOf, staleSteps } from '../shared/steps'
-import { NOTHING, type SpendGate } from '../spend'
+import { HEADROOM, NOTHING, upToCent, type SpendGate } from '../spend'
 import type { Plans } from './dispatcher'
 import { installs } from './acts'
 import { handle } from './handles'
@@ -37,8 +37,6 @@ export interface RunToolsOptions {
 const MAX_WAIT_S = 60
 /** New results a wait shows as images; the rest it links to. */
 const MAX_IMAGES = 4
-/** How much above its estimate a plan's cap starts, since an estimate is only about what a run will cost. */
-const HEADROOM = 1.2
 const MAX_ITEMS = 50
 const MAX_STEPS = 20
 /** Pictures to be deleted that a plan's question names; the rest it counts. */
@@ -491,14 +489,6 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       }
     },
   })
-}
-
-/**
- * `amount` rounded up to a cent, so a cap is never below the estimate it is offered for, however small. The product is
- * cut to 12 digits first, so the noise of binary fractions (1.85 × 1.2 × 100 = 222.00000000000003) does not add a cent.
- */
-function upToCent(amount: number): number {
-  return Math.ceil(Number((amount * 100).toPrecision(12))) / 100
 }
 
 /** The picture the plan's question is about: the first one any step names. */

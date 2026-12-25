@@ -162,6 +162,7 @@ async function setup(o: {
   }
   const dispatcher = new Dispatcher({
     missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants,
@@ -256,11 +257,11 @@ describe('PluginTools', () => {
 
   it.each<[string, Effect, AskAnswer['action'], string, Cost[]]>([
     ['as the calling agent’s, once the person agrees', 'run', 'accept', 'spent', [yuan(0.6)]],
-    ['as nothing when the person declines', 'run', 'decline', '未生成配音：没有同意这笔花费', []],
+    ['as nothing when the person declines', 'run', 'decline', 'The person said no to q1 (生成配音)', []],
     ['as nothing for a tool that may not spend', 'edit', 'accept', 'paint_dub is not a run tool', []],
   ])('puts what a plugin tool spends through the budget gate %s', async (_, effect, answer, said, ledger) => {
     let spent = false
-    const { call, asked } = await setup({
+    const { call, waited } = await setup({
       tools: [declared('dub', effect)],
       answer,
       invoke: async (_plugin, _target, _method, _args, options) => {
@@ -272,8 +273,9 @@ describe('PluginTools', () => {
         return { text: outcome ?? 'no payer' }
       },
     })
-    expect((await call('paint_dub', { items: ['p1'] })).text).toBe(said)
-    expect([spent, asked.map((a) => a.title)]).toEqual([said === 'spent', effect === 'run' ? ['Agent想生成配音'] : []])
+    expect((await call('paint_dub', { items: ['p1'] })).text).toContain(said)
+    const titles = waited.flatMap(({ lines }) => lines.map((line) => line.title))
+    expect([spent, titles]).toEqual([said === 'spent', effect === 'run' ? ['生成配音'] : []])
     expect(session.ledger.turn('t1').total).toEqual(ledger)
   })
 

@@ -1,17 +1,22 @@
 /** What agents are told of the questions their calls put to the person (`../questions.ts`), and the tool to wait on one. */
+import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
-import { askerOf, type News, type Question } from '../questions'
-import type { ToolDef } from './registry'
+import { askerOf, cardState, type News, type Question, type Ruling } from '../questions'
+import { readImage } from '../shared/image'
+import type { Audience, ToolDef, ToolResult } from './registry'
 
 /** Less than the minute many clients give a call. */
 const WAIT_MS = 45_000
 
+/** What an agent does after a yes. */
+const AGAIN = 'make that same call again'
+
 /** What the person decided, one a line; what to do now is said with each, as a small model may read only that. */
 export const inNews = (news: readonly News[]): string =>
   news
-    .map(({ no, title, yes }) =>
+    .map(({ no, title, yes, again = AGAIN }) =>
       yes
-        ? `The person said yes to q${no} (${title}): make that same call again now, it will go through once.`
+        ? `The person said yes to q${no} (${title}): ${again} now, it will go through once.`
         : `The person said no to q${no} (${title}): do not do it, nor the same thing another way, unless they ask for it.`,
     )
     .join('\n')
@@ -19,6 +24,40 @@ export const inNews = (news: readonly News[]): string =>
 /** What waits, a line each. */
 export const inWaiting = (waiting: readonly (Pick<Question, 'no'> & { title: string })[]): string =>
   waiting.map(({ no, title }) => `Still waiting for the person: q${no} (${title}).`).join('\n')
+
+/**
+ * What a call hears that did nothing: what waits, what to do now and what not, first and by itself, as small models read.
+ * `again` is what it does after a yes.
+ */
+export function ruledOut(ruling: Exclude<Ruling, { is: 'yes' }>, title: string, audience: Audience, again = AGAIN): ToolResult {
+  const q = `q${ruling.no}`
+  if (ruling.is === 'no') return { text: inNews([{ no: ruling.no, title, yes: false }]), isError: true }
+  return {
+    text: [
+      `Not done yet: it waits for the person to say yes (${q}: ${title}).`,
+      `Go on with what does not need it. Do not make this call again before they answer, and do not try to get the same done another way.`,
+      audience === 'mcp'
+        ? `When nothing else is left to do, call check_question ${q}. After a yes, ${again}.`
+        : `When nothing else is left to do, say what waits and end your turn: you will be told what they decide. After a yes, ${again}.`,
+      ...(ruling.changed
+        ? [
+            `Their earlier yes was not for this: ${ruling.changed.length ? `${ruling.changed.join('、')} changed since` : 'what it would do or cost changed since'}.`,
+          ]
+        : []),
+    ].join('\n'),
+  }
+}
+
+/** What the person knows card `id` by. */
+function cardName(document: ProjectDocument, id: string): string {
+  const node = document.nodes[id]
+  const name = node && (readImage(node)?.name ?? node.params.name)
+  return typeof name === 'string' && name !== '' ? name : '未命名图片'
+}
+
+/** The cards `ids` as a question about them keeps them. */
+export const cardsAsked = (document: ProjectDocument, ids: readonly string[]): Question['lines'][number]['cards'] =>
+  Object.fromEntries(ids.map((id) => [id, { name: cardName(document, id), was: cardState(document, id) }]))
 
 export const checkQuestion: ToolDef<{ question: string }> = {
   name: 'check_question',

@@ -10,13 +10,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Actor, ProjectDocument } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Activity } from './activity'
 import { agentKey } from './agentModes'
 import { writeAtomic } from './project'
 import { AGENT_MODES, type AgentMode } from './shared/agentMode'
 import { QUESTION, questionLineSchema, type AgentQuestion, type QuestionReply } from './shared/question'
+import { money } from './shared/image'
 import { KernelError } from './shared/rpc'
+import { costSchema, listedSchema } from './shared/steps'
+import { beyond } from './spend'
 
 /** How long a yes may wait for its call, after which what was agreed to may be long past what the person has in mind. */
 const YES_MS = 24 * 60 * 60_000
@@ -32,10 +36,24 @@ const lineSchema = questionLineSchema.extend({
   terms: z.array(z.string()),
   /** The modes in which it is to be asked about. */
   modes: z.array(z.enum(AGENT_MODES)),
+  /** What it was weighed at, which its yes covers. */
+  price: z
+    .object({
+      cost: z.array(costSchema),
+      unpriced: z.array(z.object({ task: z.string(), on: z.string(), model: z.string(), platform: z.string() })),
+      hourly: z.array(listedSchema.extend({ requests: z.number(), each: costSchema })),
+    })
+    .optional(),
+  /** The platforms it goes to. */
+  platforms: z.array(z.string()).optional(),
+  /** What the agent does after a yes, in place of the same call again, where that would do over what the call had done. */
+  again: z.string().optional(),
   answer: z.object({ yes: z.boolean(), at: z.number() }).optional(),
   /** The agent was told the answer. */
   told: z.boolean().optional(),
   used: z.boolean().optional(),
+  /** The task that used its yes, which its `cap` and its platforms hold for. */
+  by: z.string().optional(),
 })
 type Line = z.infer<typeof lineSchema>
 
@@ -63,7 +81,9 @@ const fileSchema = z.object({ next: z.number(), questions: z.array(keptSchema) }
 export interface Wanted extends Pick<Question, 'who' | 'turn' | 'agent' | 'task' | 'account' | 'scope' | 'node'> {
   /** It may stand with others in one question. */
   joins: boolean
-  line: Omit<Line, 'id' | 'answer' | 'told' | 'used'>
+  /** What its task has spent so far in `currency`. */
+  spent?: (currency: string) => number
+  line: Omit<Line, 'id' | 'answer' | 'told' | 'used' | 'by'>
 }
 
 /** What a call may do: go ahead on the yes it had, wait for the answer to `no`, or leave it as the person said no. */
@@ -78,6 +98,7 @@ export interface News {
   no: number
   title: string
   yes: boolean
+  again?: string | undefined
 }
 
 /** What the pages, 活动 and the agent itself hear of a change. */
@@ -182,8 +203,25 @@ export class Questions {
       ...(node === undefined ? {} : { node }),
       lines: lines
         .filter(({ answer }) => !answer)
-        .map(({ id, title, objects, facts, irreversible }) => ({ id, title, objects, facts, irreversible })),
+        .map(({ id, title, objects, facts, irreversible, cost, cap }) => ({
+          ...{ id, title, objects, facts, irreversible },
+          ...(cost ? { cost } : {}),
+          ...(cap ? { cap } : {}),
+        })),
     }))
+  }
+
+  /**
+   * What yeses that task `turn` of `who` used let it do more of: spend up to `cap` in all, in place of the caps before, and
+   * send to `platforms`. Nothing of one taken back (`withdraw`), or older than a yes may be.
+   */
+  given(who: string, turn: string): { cap?: Cost; platforms: string[] } {
+    const now = Date.now()
+    const lines = this.#questions
+      .filter((q) => q.who === who)
+      .flatMap((q) => q.lines.filter(({ by, answer }) => by === turn && answer && now - answer.at < YES_MS))
+    const cap = lines.toSorted((a, b) => a.answer!.at - b.answer!.at).findLast((line) => line.cap)?.cap
+    return { ...(cap ? { cap } : {}), platforms: lines.flatMap(({ platforms = [] }) => platforms) }
   }
 
   /** The numbers and titles of what `who` waits for. */
@@ -214,14 +252,20 @@ export class Questions {
       const yeses = had.filter((l) => usable(l.line, now))
       const yes = yeses.find((l) => same(l.line, line))
       if (yes) {
-        await this.#save(this.#with(yes.line, { used: true, told: true }))
+        // The cap was offered on top of what the task had spent; the one that uses it may be another, or have spent more.
+        const { cap } = yes.line
+        const raised = cap && { ...cap, amount: cap.amount + (wanted.spent?.(cap.currency) ?? 0) }
+        const { turn } = wanted
+        await this.#save(
+          this.#with(yes.line, { used: true, told: true, ...(turn === undefined ? {} : { by: turn }), ...(raised ? { cap: raised } : {}) }),
+        )
         return { is: 'yes', no: yes.q.no, waited: yes.line.answer!.at - yes.q.at }
       }
       const [stale] = yeses
       const changed = stale && changedIn(stale.line, line)
       const asked: Line = {
         ...line,
-        ...(changed ? { facts: [...line.facts, changed.length ? `${changed.join('、')}在上次同意后改过` : '和上次同意的内容不同'] } : {}),
+        ...(changed ? { facts: [...line.facts, since(stale.line, line, changed)] } : {}),
         id: randomUUID(),
       }
       // One that was agreed to as it was is no use any more.
@@ -229,7 +273,7 @@ export class Questions {
       const joined = wanted.joins
         ? rest.find((q) => q.open && q.who === who && q.turn === wanted.turn && q.scope === wanted.scope && waits(q))
         : undefined
-      const { joins, line: _line, ...asks } = wanted
+      const { joins, line: _line, spent: _spent, ...asks } = wanted
       const question: Question = joined
         ? { ...joined, lines: [...joined.lines, asked] }
         : { ...asks, id: `${QUESTION}${randomUUID()}`, no: this.#next, at: now, ...(joins ? { open: true } : {}), lines: [asked] }
@@ -262,15 +306,18 @@ export class Questions {
     })
   }
 
-  /** Takes back the lines `which` picks, with the yeses to them not used yet, whether that can be written or not. */
+  /**
+   * Takes back the lines `which` picks, with the yeses to them and what those let a task go on doing (`given`), whether
+   * that can be written or not.
+   */
   withdraw(which: (question: Question, line: Line) => boolean): Promise<void> {
     return this.#inTurn(async () => {
-      const gone = this.#questions.flatMap((q) => q.lines.filter((line) => !line.used && which(q, line)))
+      const gone = this.#questions.flatMap((q) => q.lines.filter((line) => which(q, line)))
       if (!gone.length) return
       this.#questions = this.#questions
         .map((q) => ({ ...q, lines: q.lines.filter((line) => !gone.includes(line)) }))
         .filter((q) => q.lines.length)
-      this.#tell({ over: gone.flatMap(({ call, answer }) => (answer?.yes === false ? [] : [{ call, how: 'withdrawn' }])) })
+      this.#tell({ over: gone.flatMap(({ call, answer, used }) => (answer?.yes === false || used ? [] : [{ call, how: 'withdrawn' }])) })
       await this.#write(this.#questions, this.#next).catch((error: unknown) =>
         this.#warn(`could not save that agents' questions were withdrawn, ${this.#file}: ${String(error)}`),
       )
@@ -282,7 +329,7 @@ export class Questions {
     return this.#inTurn(async () => {
       const told = (q: Question, line: Line) => q.who === who && !!line.answer && !line.told
       const news = this.#questions.flatMap((q) =>
-        q.lines.filter((line) => told(q, line)).map(({ title, answer }) => ({ no: q.no, title, yes: answer!.yes })),
+        q.lines.filter((line) => told(q, line)).map(({ title, answer, again }) => ({ no: q.no, title, yes: answer!.yes, again })),
       )
       if (news.length)
         await this.#save(this.#questions.map((q) => ({ ...q, lines: q.lines.map((l) => (told(q, l) ? { ...l, told: true } : l)) })))
@@ -295,7 +342,7 @@ export class Questions {
     const stands = () => {
       const question = this.#questions.find((q) => q.who === who && q.no === no)
       if (!question) return 'gone'
-      return waits(question) ? 'waiting' : question.lines.map(({ title, answer }) => ({ no, title, yes: answer!.yes }))
+      return waits(question) ? 'waiting' : question.lines.map(({ title, answer, again }) => ({ no, title, yes: answer!.yes, again }))
     }
     const now = stands()
     if (now !== 'waiting' || signal.aborted) return now
@@ -350,8 +397,22 @@ export class Questions {
   }
 }
 
-/** Whether a yes to `was` is one to `is`: of the same cards as they were, and risking nothing more. */
-const same = (was: Line, is: Wanted['line']) => !changedIn(was, is).length && is.terms.every((term) => was.terms.includes(term))
+/** Whether a yes to `was` is one to `is`: of the same cards as they were, risking nothing more and costing no more. */
+const same = (was: Line, is: Wanted['line']) =>
+  !changedIn(was, is).length && is.terms.every((term) => was.terms.includes(term)) && !dearer(was, is)
+
+/** Whether `is` costs more than a yes to `was` covers. */
+function dearer(was: Line, is: Wanted['line']): boolean {
+  if (!is.price) return false
+  const { cost, unpriced } = beyond(was.price ?? { cost: [], unpriced: [] }, is.price).past
+  return cost.length > 0 || unpriced.length > 0
+}
+
+/** What the person is told of why a yes to `was` is not one to `is`, whose cards `changed`. */
+const since = (was: Line, is: Wanted['line'], changed: string[]): string => {
+  if (changed.length) return `${changed.join('、')}在上次同意后改过`
+  return dearer(was, is) && was.cost?.length ? `比上次同意的贵，当时是 ${was.cost.map(money).join(' + ')}` : '和上次同意的内容不同'
+}
 
 /** The names of the cards that are not as they were in `was`. */
 const changedIn = (was: Line, is: Wanted['line']): string[] =>

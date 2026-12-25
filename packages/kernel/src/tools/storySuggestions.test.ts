@@ -129,6 +129,7 @@ beforeEach(async () => {
   registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => catalog })
   dispatcher = new Dispatcher({
     missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants: new Grants(),

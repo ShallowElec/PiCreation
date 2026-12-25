@@ -171,6 +171,7 @@ function tools(view?: ClientView, models: BackendInfo | ((account: string) => Ba
   })
   const dispatcher = new Dispatcher({
     missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants: new Grants(),

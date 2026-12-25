@@ -290,6 +290,7 @@ async function setup(
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => current,
     grants,
@@ -476,6 +477,16 @@ describe('AgentService', () => {
     if (plan) plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: plan, destructive: [] })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     expect(await receipt(turn)).toMatchObject({ outcome: 'capped', message: expect.stringContaining('上限') })
+  })
+
+  it('stops no turn at a cap while the person has it in 全部放行', async () => {
+    const models = fauxAgentModels(
+      [calls(['add_note', { name: '灯塔' }]), calls(['add_note', { name: '海' }]), fauxAssistantMessage('加好了。')],
+      { cost: 0.6 },
+    )
+    const { agent, receipt } = await setup({ models, mode: 'bypass' })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '加好了。' })
   })
 
   it.each<[string, (asks: Ask) => Promise<void>]>([

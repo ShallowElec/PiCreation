@@ -4489,7 +4489,7 @@ describe('Session', () => {
       expect({ held, named, weighed }).toEqual({
         held: [{ t: { places: placed('cloud'), cost: costs } }],
         named: { t: placed('cloud') },
-        weighed: { cost: costs, unpriced },
+        weighed: { cost: costs, unpriced, goes: ['cloud'] },
       })
     })
 

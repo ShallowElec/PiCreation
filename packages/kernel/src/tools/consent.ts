@@ -1,0 +1,164 @@
+/**
+ * How far one tool call goes with what it spends: by the agent's mode, and where that needs a yes, by the question the
+ * call puts to the person, which it ends at (`questions.ts`). The budget gate weighs and says what a yes is needed for;
+ * this has it asked, and says what a yes given before still covers.
+ */
+import type { CallRecord } from '../activity'
+import type { AgentMode } from '../shared/agentMode'
+import { OWNER } from '../auth'
+import { money, sumCosts } from '../shared/image'
+import { KernelError } from '../shared/rpc'
+import { askerOf, digestOf, type Ruling, type Wanted } from '../questions'
+import type { Session } from '../session'
+import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need } from '../spend'
+import type { Cost } from '@picreation/plugin-api'
+import type { Judged } from './acts'
+import { cardsAsked, ruledOut } from './questions'
+import type { Audience, CallerContext, ToolContext, ToolDef, ToolResult } from './registry'
+
+type Request = Parameters<ToolContext['spend']>[0]
+
+/** Ends a call whose spend has no yes yet; its message says so to the model, and what to do. */
+export class Waits extends KernelError {
+  readonly answer: ToolResult
+  constructor(answer: ToolResult) {
+    super('refused', answer.text)
+    this.answer = answer
+  }
+}
+
+interface Parts {
+  session: Session
+  caller: CallerContext
+  record: CallRecord
+  def: ToolDef
+  args: unknown
+  mode: AgentMode
+  /** The person approved a plan for the turn, whose cap is `allowance`. */
+  planned: boolean
+  allowance: Allowance | undefined
+  /** What its runs do besides what they cost, as `mode` has them, and whether 自动 asks about any of that. */
+  acts: readonly Judged[]
+  auto: boolean
+  audience: Audience
+  turnCap(): Cost
+}
+
+export class SpendConsent {
+  readonly #p: Parts
+  /** What the call may spend without asking. */
+  readonly allowance: Allowance | undefined
+  /** What the call says where a spend of it has no yes yet. */
+  waits: ToolResult | undefined
+  #spent = false
+
+  constructor(parts: Parts) {
+    this.#p = parts
+    // In 全部审核 each spend is asked about by itself, so none stands for another but as a plan has it.
+    const own = parts.mode === 'review' && !parts.planned ? undefined : parts.allowance
+    this.allowance = own ?? (parts.mode === 'auto' ? this.#ofTask() : undefined)
+  }
+
+  /** What a yes of the task lets it spend. */
+  #ofTask(): Allowance | undefined {
+    const { session, caller } = this.#p
+    const { turn } = caller
+    const cap = turn === undefined ? undefined : session.questions?.given(askerOf(caller), turn).cap
+    return cap && turn !== undefined ? { cap, used: () => session.ledger.turn(turn).total } : undefined
+  }
+
+  of(request: Request): Consent {
+    const { session, caller, mode, planned, acts, record } = this.#p
+    const { turn } = caller
+    const sent = turn === undefined ? [] : (session.questions?.given(askerOf(caller), turn).platforms ?? [])
+    // Made again after a yes, the call would do over what it did before this spend, and pay again for one before it. A
+    // run can be started by itself then; anything else is held until the person answers, as a run is at a step.
+    const over = this.#spent || (request.kind === 'spend' && record.changes.length > 0)
+    this.#spent = true
+    return {
+      mode: mode === 'review' && planned ? 'auto' : mode,
+      asks: acts.some(({ verdict, risks }) => verdict !== 'do' && risks.length > 0),
+      sends: (platform) => sent.includes(platform),
+      ...(over ? {} : { ask: (need) => this.#ask(request, need) }),
+    }
+  }
+
+  async #ask(request: Request, need: Need): Promise<Allowance | undefined> {
+    const { session, caller, record, def, args, mode, acts, auto, audience } = this.#p
+    const { questions } = session
+    if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
+    const { turn } = caller
+    const { signal: _signal, ...what } = request
+    const run = what.kind === 'spend' ? undefined : { ...what, nodes: [...new Set(what.nodes)].toSorted() }
+    const cards = cardsAsked(session.bus.document, run?.nodes ?? (what.kind === 'spend' ? (what.targets ?? []) : []))
+    const cost = sumCosts(need.price.cost)
+    const cap = this.#offered(cost)
+    const facts = [
+      ...new Set([
+        ...acts.flatMap((act) => act.facts),
+        ...need.facts,
+        ...(cap ? [`同意后，这个任务最多可以再花 ${money(cap)}，不再逐次询问`] : []),
+      ]),
+    ]
+    const again =
+      run && record.changes.length
+        ? `start that run alone, with generate and what: ${run.kind}, as what this call changed before it is done`
+        : undefined
+    const wanted: Wanted = {
+      who: askerOf(caller),
+      ...(turn === undefined ? {} : { turn }),
+      agent: origin(caller.actor, undefined).label,
+      ...(record.task.task === undefined ? {} : { task: record.task.task }),
+      account: caller.account ?? OWNER,
+      ...(def.admin ? { scope: 'admin' as const } : {}),
+      ...(Object.keys(cards)[0] === undefined ? {} : { node: Object.keys(cards)[0] }),
+      joins: mode === 'review',
+      ...(turn === undefined ? {} : { spent: (currency: string) => amountIn(session.ledger.turn(turn).total, currency) }),
+      line: {
+        title: need.title,
+        objects: Object.values(cards).map((card) => card.name),
+        facts,
+        irreversible: need.price.cost.length > 0 || need.price.unpriced.length > 0,
+        call: record.id,
+        // A run is the same run whichever tool starts it.
+        digest: run ? digestOf('run', run) : digestOf(def.name, [args, need.title]),
+        cards,
+        terms: [...new Set([...acts.flatMap((act) => [...act.risks, ...act.facts]), ...need.platforms])],
+        modes: need.always || auto ? ['review', 'auto'] : ['review'],
+        price: { cost: need.price.cost, unpriced: need.price.unpriced, hourly: need.price.hourly ?? [] },
+        platforms: need.platforms,
+        ...(cost.length ? { cost } : {}),
+        ...(cap ? { cap } : {}),
+        ...(again ? { again } : {}),
+      },
+    }
+    const ruling = await questions.rule(wanted)
+    caller.signal.throwIfAborted()
+    if (ruling.is === 'yes') {
+      record.waited = ruling.waited
+      record.agreed = true
+      return mode === 'auto' ? (this.#p.allowance ?? this.#ofTask()) : undefined
+    }
+    const unknown = [...new Set(need.price.unpriced.map(({ platform }) => platform))]
+    const price = [...cost.map(money), ...unknown.map((platform) => `a price nobody knows on ${platform}`)].join(' + ')
+    throw this.#waiting(ruling, price && ruling.is === 'wait' ? `${need.title}, about ${price}` : need.title, audience, again)
+  }
+
+  #waiting(ruling: Exclude<Ruling, { is: 'yes' }>, title: string, audience: Audience, again: string | undefined): Waits {
+    this.#p.record.ruled = ruling
+    this.waits = ruledOut(ruling, title, audience, again)
+    return new Waits(this.waits)
+  }
+
+  /** What a yes lets the task spend from then on, where nothing says it yet: this and about as much more as a turn may. */
+  #offered(cost: Cost[]): Cost | undefined {
+    const { mode, allowance, caller, turnCap } = this.#p
+    const [only, other] = cost
+    if (mode !== 'auto' || allowance || caller.turn === undefined || !only || other) return undefined
+    const most = turnCap()
+    const { currency } = only
+    return { currency, amount: Math.max(upToCent(only.amount * HEADROOM), most.currency === currency ? most.amount : 0) }
+  }
+}
+
+const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => sum + (c.currency === currency ? c.amount : 0), 0)

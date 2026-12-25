@@ -9,10 +9,13 @@ import { z } from 'zod'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
+import { decided, questionsIn } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest, AskValues } from '../shared/ask'
+import type { AgentMode } from '../shared/agentMode'
+import type { AgentQuestion } from '../shared/question'
 import { IMAGE, type ImageParams, type Recipe } from '../shared/image'
 import { SpendGate } from '../spend'
 import { Dispatcher, Plans } from './dispatcher'
@@ -129,7 +132,18 @@ afterEach(async () => {
  * The run tools over a session with a picture of each of `models`, which the model knows as p1, p2… The person answers
  * questions as `answers` say, one each, in order; a yes takes each field's default unless `values` say otherwise.
  */
-async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer['action'] | AskValues)[]; account?: string } = {}) {
+async function setup(
+  models: string[],
+  o: {
+    budget?: Cost
+    answers?: (AskAnswer['action'] | AskValues)[]
+    account?: string
+    /** The platform every model runs on, by name; none for this machine. */
+    platform?: string
+    /** What a video needs that is still to install. */
+    missing?: string
+  } = {},
+) {
   let ids = 0
   session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
@@ -148,6 +162,11 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     new Grants(),
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    undefined,
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
   const nodes = models.map((model, i) => {
     const [name, count] = model.split('×') as [string, string | undefined]
@@ -181,7 +200,7 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     does: [],
     run: async (_args, ctx) => ({ text: nodes.map((id) => ctx.handles.of('p', id)).join(' ') }),
   })
-  const spend = new SpendGate({ session: () => session, budget: () => o.budget ?? null, ask, warn: unused })
+  const spend = new SpendGate({ session: () => session, budget: () => o.budget ?? null, ask, warn: unused, platform: () => o.platform })
   const plans = new Plans()
   registerRunTools(registry, {
     spend,
@@ -191,7 +210,8 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     turnCap: () => ({ amount: 1, currency: 'USD' }),
   })
   const dispatcher = new Dispatcher({
-    missing: async () => null,
+    missing: async () => (o.missing === undefined ? null : { name: o.missing }),
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants: new Grants(),
@@ -208,11 +228,19 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     progress: () => undefined,
     ...(o.account === undefined ? {} : { account: o.account }),
   }
-  const call = (name: string, args: unknown = {}) => dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run' })
+  const call = (name: string, args: unknown = {}, turn = 't1', mode: AgentMode = 'auto') =>
+    dispatcher.call(name, args, { ...caller, turn }, { audience: 'builtin', tier: 'run', mode })
+  /** Answers all that waits, and what that was. */
+  const answer = async (yes: boolean): Promise<AgentQuestion[]> => {
+    const waiting = session.questions!.pending()
+    for (const { id, account, lines } of waiting)
+      await session.questions!.answer(id, Object.fromEntries(lines.map((line) => [line.id, yes])), { account, admin: true })
+    return waiting
+  }
   await call('look')
   const plan = (items: string[]) => call('propose_plan', { summary: '画灯塔', steps: [{ text: '生成灯塔', effect: 'run', items }] })
   const queued = () => session.runs.states().map((r) => r.node)
-  return { nodes, asked, call, plan, queued }
+  return { nodes, asked, call, answer, plan, queued }
 }
 
 describe('generate', () => {
@@ -227,8 +255,10 @@ describe('generate', () => {
   })
 
   it('tells the agent, and the person asked for its plan, that the price of a platform is not known', async () => {
-    const { asked, call, plan } = await setup(['open'], { answers: ['accept', 'accept'] })
+    const { asked, call, answer, plan } = await setup(['open'], { answers: ['accept'] })
     await plan(['p1'])
+    expect((await call('generate', { items: ['p1'] })).text).toContain('(q1: 生成, about a price nobody knows on fal)')
+    await answer(true)
     expect((await call('generate', { items: ['p1'] })).text).toContain('Estimate: an unknown price on fal.')
     expect(asked[0]?.details?.slice(1)).toEqual([
       { type: 'costs', rows: [{ label: '生成灯塔', cost: [], unpriced: true }], total: [] },
@@ -249,17 +279,18 @@ describe('generate', () => {
     ['a paid run asks first, and a no starts nothing', 'cloud', 1, false],
     ['a free run starts without asking', 'local', 0, true],
   ])('with no plan, %s', async (_, model, questions, started) => {
-    const { nodes, asked, call, queued } = await setup([model])
+    const { nodes, call, queued } = await setup([model])
     hold = new Promise(() => undefined)
-    await call('generate', { items: ['p1'] })
+    const asked: AgentQuestion[] = []
+    await decided(session, () => call('generate', { items: ['p1'] }), false, asked)
     expect(asked).toHaveLength(questions)
     expect(queued()).toEqual(started ? nodes : [])
   })
 
   it('runs a picture anew whose run was just called off once that has ended, at its estimate, and does not tell of it as under way', async () => {
-    const { nodes, call } = await setup(['cloud'], { answers: ['accept', 'accept'] })
+    const { nodes, call } = await setup(['cloud'])
     hold = new Promise(() => undefined)
-    await call('generate', { items: ['p1'] })
+    await decided(session, () => call('generate', { items: ['p1'] }), true)
     const ends = Promise.withResolvers<void>()
     ending = ends.promise
     session.runs.cancel(nodes[0]!)
@@ -274,8 +305,121 @@ describe('generate', () => {
     await plan(['p1'])
     await session.ledger.add({ at: 1, actor: 'agent:a', turn: 't1', kind: 'llm', title: '对话', cost: [yuan(0.1)], estimated: true })
     await call('generate', { items: ['p1'] })
-    expect(asked.map((a) => a.origin.kind)).toEqual(['plan', 'agent'])
+    expect(asked.map((a) => a.origin.kind)).toEqual(['plan'])
+    expect(session.questions!.pending()).toHaveLength(1)
     expect(queued()).toEqual([])
+  })
+
+  it('in 自动, a yes to a task’s first paid run lets it spend up to the cap it named, and no other task', async () => {
+    const { nodes, call, answer, queued } = await setup(['cloud×4', 'cloud', 'cloud'])
+    hold = new Promise(() => undefined)
+    const first = await call('generate', { items: ['p1'] })
+    expect(first.text).toMatch(/^Not done yet: it waits for the person to say yes \(q1: 生成, about ¥1\.00\)/)
+    expect([queued(), first.isError]).toEqual([[], undefined])
+    const facts = ['预计花费 ¥1.00。', '同意后，这个任务最多可以再花 ¥1.20，不再逐次询问']
+    expect(await answer(true)).toMatchObject([
+      { lines: [{ title: '生成', objects: ['灯塔'], irreversible: true, cost: [yuan(1)], facts }] },
+    ])
+    await call('generate', { items: ['p1'] })
+    expect(queued()).toEqual([nodes[0]])
+    // ¥0.25 more is past the ¥1.2, of which the run under way takes ¥1.
+    expect((await call('generate', { items: ['p2'] })).text).toContain('Not done yet')
+    session.runs.cancel(nodes[0]!)
+    await vi.waitUntil(() => !queued().length)
+    await session.questions!.withdraw((_, line) => !line.used)
+    await call('generate', { items: ['p2'] })
+    expect([queued(), session.questions!.pending()]).toEqual([[nodes[1]], []])
+    await call('generate', { items: ['p3'] }, 't2')
+    expect(session.questions!.pending()).toHaveLength(1)
+  })
+
+  it('lets only one of two paid runs at once go on what is left of a task’s cap', async () => {
+    const { call, answer, queued } = await setup(['cloud', 'cloud', 'cloud'])
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1', 'p2'] })
+    // ¥0.6, of which this takes ¥0.5.
+    await answer(true)
+    await call('generate', { items: ['p1', 'p2'] })
+    for (const node of queued()) session.runs.cancel(node)
+    await vi.waitUntil(() => !queued().length)
+    await session.ledger.add({ at: 1, actor: 'agent:a', turn: 't1', kind: 'tool', title: '生成', cost: [yuan(0.2)], estimated: false })
+    await Promise.all([call('generate', { items: ['p1'] }), call('generate', { items: ['p2'] })])
+    expect([queued().length, session.questions!.pending().length]).toEqual([1, 1])
+  })
+
+  it('has 停止 take back what a yes let a task spend', async () => {
+    const { nodes, call, answer, queued } = await setup(['cloud', 'penny'])
+    await call('generate', { items: ['p1'] })
+    await answer(true)
+    await call('generate', { items: ['p1'] })
+    await session.questions!.withdraw(() => true)
+    await call('generate', { items: ['p2'] })
+    expect(session.questions!.pending()).toMatchObject([{ lines: [{ cost: [yuan(0.003)] }] }])
+    expect(queued()).not.toContain(nodes[1])
+  })
+
+  it('asks anew, saying what it was, about a run that costs more by now than the yes to it', async () => {
+    const { call, answer, queued } = await setup(['cloud'])
+    await call('generate', { items: ['p1'] })
+    await answer(true)
+    vi.spyOn(backends, 'check').mockResolvedValue({ ok: true, cost: yuan(0.4) })
+    expect((await call('generate', { items: ['p1'] })).text).toContain('Their earlier yes was not for this')
+    expect(await answer(true)).toMatchObject([
+      { lines: [{ cost: [yuan(0.4)], facts: expect.arrayContaining(['比上次同意的贵，当时是 ¥0.25']) }] },
+    ])
+    expect(queued()).toEqual([])
+    vi.mocked(backends.check).mockResolvedValue({ ok: true, cost: yuan(0.3) })
+    await call('generate', { items: ['p1'] })
+    expect([queued().length, session.questions!.pending()]).toEqual([1, []])
+  })
+
+  it('in 全部审核, asks about every run, also a free one, and names no cap', async () => {
+    const { call, answer, queued } = await setup(['local', 'cloud'])
+    hold = new Promise(() => undefined)
+    const run = (item: string) => call('generate', { items: [item] }, 't1', 'review')
+    await run('p1')
+    expect(await answer(true)).toMatchObject([{ lines: [{ title: '生成', irreversible: false, facts: [] }] }])
+    await run('p1')
+    expect(queued()).toHaveLength(1)
+    await run('p2')
+    const [{ lines }] = (await answer(true)) as [AgentQuestion]
+    expect(lines).toMatchObject([{ cost: [yuan(0.25)], facts: ['预计花费 ¥0.25。'] }])
+    expect(lines[0]).not.toHaveProperty('cap')
+  })
+
+  it('in 全部放行, runs past the budget and at a price nobody knows without asking', async () => {
+    const { asked, call } = await setup(['cloud', 'open'], { budget: yuan(0.1) })
+    await call('generate', { items: ['p1', 'p2'] }, 't1', 'bypass')
+    const { text } = await call('wait_for_run', { runs: ['r1', 'r2'] })
+    expect([text.match(/done, 1 new result/g)?.length, asked, session.questions!.pending()]).toEqual([2, [], []])
+  })
+
+  it('in 自动, asks once a task before a free run sends anything to a platform, and not for one on this machine', async () => {
+    const { call, answer, queued } = await setup(['local', 'local', 'local'], { platform: 'fal' })
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1'] })
+    expect(await answer(true)).toMatchObject([{ lines: [{ irreversible: false, facts: ['图片和提示词会发送到 fal'] }] }])
+    await call('generate', { items: ['p1'] })
+    await call('generate', { items: ['p2'] })
+    expect([queued().length, session.questions!.pending()]).toEqual([2, []])
+    await call('generate', { items: ['p3'] }, 't2')
+    expect(session.questions!.pending()).toHaveLength(1)
+  })
+
+  it.each([
+    ['cloud', { cost: [yuan(0.25)] }],
+    ['local', {}],
+  ])('asks about what a run installs first and what it costs in one question, whose one yes starts it (%s)', async (model, cost) => {
+    const { nodes, call, answer, queued } = await setup([model], { missing: 'FFmpeg' })
+    hold = new Promise(() => undefined)
+    const video = { ...recipe(model, 1), output: 'video' }
+    const outcome = session.execute({ command: 'image.setRecipe', args: { id: nodes[0], recipe: video } }, undefined)
+    expect(outcome.ok).toBe(true)
+    await call('generate', { items: ['p1'] })
+    const asked = await answer(true)
+    expect(asked).toMatchObject([{ lines: [{ ...cost, facts: expect.arrayContaining(['会先下载安装 FFmpeg']) }] }])
+    await call('generate', { items: ['p1'] })
+    expect([queued(), session.questions!.pending()]).toEqual([nodes, []])
   })
 })
 
@@ -285,7 +429,8 @@ describe('propose_plan', () => {
     await plan(['p1'])
     expect((await plan(['p1'])).text).toMatch(/^Declined: do not proceed/)
     await call('generate', { items: ['p1'] })
-    expect(asked.map((a) => a.origin.kind)).toEqual(['plan', 'plan', 'agent'])
+    expect(asked.map((a) => a.origin.kind)).toEqual(['plan', 'plan'])
+    expect(session.questions!.pending()).toHaveLength(1)
     expect(queued()).toEqual([])
   })
 

@@ -479,6 +479,7 @@ it.each(['trial_provider', 'propose_provider_install'])(
     registry.register(tools.proposeProviderInstall)
     const dispatcher = new Dispatcher({
       missing: async () => null,
+      turnCap: () => ({ amount: 1, currency: 'USD' }),
       registry,
       session: () => expect.fail('a refused call reads no project'),
       grants: new Grants(),

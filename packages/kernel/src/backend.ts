@@ -1960,6 +1960,11 @@ export class Backends {
     return { call, chosen: { ready, model } }
   }
 
+  /** The name of the platform that backend `id` is; undefined for one that runs on the person's own machines. */
+  platform(id: string): string | undefined {
+    return this.#catalogs.get(id)?.cloud ? (this.#declared.find((d) => d.id === id)?.name ?? id) : undefined
+  }
+
   /** Who runs a call: the model and its backend, by the names the user reads. */
   #runs(backend: string, model: string): ModelOnBackend {
     return { model, backend: this.#declared.find((d) => d.id === backend)?.name ?? backend }

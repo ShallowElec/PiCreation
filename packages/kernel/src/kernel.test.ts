@@ -685,7 +685,39 @@ it('with a budget a price nobody knows is asked about unless the person chose th
       answers.push([await tool('generate', { items: [items] }), await run()])
     }
     const refused = expect.stringContaining('需要确认花费，打开 PiCreation 后重试')
-    expect(answers).toEqual([...Array.from({ length: 5 }, () => [refused, refused]), [refused, 'started']])
+    const waits = expect.stringContaining('waits for the person to say yes (q1: 生成, about a price nobody knows on cloud)')
+    expect(answers).toEqual([...Array.from({ length: 5 }, () => [waits, refused]), [waits, 'started']])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('asks before an agent’s run at no cost sends a picture to a platform, though its token has an allowance', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await writePlugin(dir, 'cloud', cloud("{ ok: true, cost: { amount: 0, currency: 'USD' } }"))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  const tool = async (name: string, args: object) => {
+    const mcp = { fetch: (request: Request, principal: never) => kernel.mcp(request, principal) } as never
+    const principal = agent(['view', 'edit', 'run'], { allowance: { amount: 5, currency: 'USD' } })
+    const { body } = await modern(mcp, principal, 'tools/call', { name, arguments: args })
+    return (body.result?.['content'] as { text: string }[])[0]!.text
+  }
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0)
+    const params = { name: '灯塔', recipe: newPictureRecipe(defaultSettings([]), backend, '灯塔'), results: [], current: 0, size: 100 }
+    await kernel.execute({
+      command: 'node.create',
+      args: { type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, steps: [], outputs: {} } },
+    })
+    const [item] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
+    expect(await tool('generate', { items: [item] })).toContain('waits for the person to say yes')
+    expect((await kernel.session()).questions).toMatchObject([{ lines: [{ facts: ['图片和提示词会发送到 cloud'] }] }])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

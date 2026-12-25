@@ -5,13 +5,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { Activity } from '../activity'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
+import { decided, questionsIn } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { Contribution } from '../shared/api'
+import type { AgentQuestion } from '../shared/question'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { IMAGE, readImage, type Recipe } from '../shared/image'
 import { SpendGate } from '../spend'
@@ -148,6 +151,11 @@ async function setup(answers: AskAnswer['action'][] = []) {
     new Grants(),
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    await Activity.open(join(dir, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
+    undefined,
+    undefined,
+    await questionsIn(dir),
   )
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }]
   const params = { name: '灯塔', recipe, results, current: 0, size: 200, steps: [], outputs: {} }
@@ -195,6 +203,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
   const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: unused })
   const dispatcher = new Dispatcher({
     missing: async () => null,
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
     registry,
     session: () => session,
     grants: new Grants(),
@@ -289,19 +298,24 @@ describe('edit_picture', () => {
   })
 
   it.each([
-    ['declines', 'decline', 'Not run: 未运行：没有同意这笔花费', 0],
-    ['agrees', 'accept', 'r1 for p1: running', 1],
-  ] as const)('running asks for permission through the run effect, and when the person %s', async (_, answer, said, ran) => {
-    const { call, asked, queued } = await setup([answer])
-    const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
-    expect(asked.map((a) => a.origin.kind)).toEqual(['agent'])
-    expect(result.text).toContain(said)
-    expect(queued()).toHaveLength(ran)
+    ['declines', false, 'The person said no to q1', 0],
+    ['agrees', true, 'r1 for p1: running', 1],
+  ] as const)('keeps the step while its paid run waits, and adds it once: when the person %s', async (_, yes, said, ran) => {
+    const { call, picture, queued } = await setup()
+    const waits = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
+    expect(waits.text).toMatch(/^p1 edit steps, in order:\ns1 [^\n]*\nNot done yet: it waits for the person to say yes \(q1: 运行/)
+    expect(waits.text).toContain('After a yes, start that run alone, with generate and what: steps')
+    expect(waits).not.toHaveProperty('isError')
+    const [{ id, account, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { [lines[0]!.id]: yes }, { account, admin: true })
+    expect((await call({ picture: 'p1', run: true })).text).toContain(said)
+    expect([picture()?.steps.length, queued().length]).toEqual([1, ran])
   })
 
   it('runs the steps anew right after their run was called off, and does not tell of that one as under way', async () => {
-    const { call, picture } = await setup(['accept', 'accept'])
-    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
+    const { call, picture } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    await decided(session, () => call({ picture: 'p1', run: true }), true)
     const { node } = session.runs.states()[0]!
     session.runs.cancel(node)
     expect(picture()?.steps).toHaveLength(1)

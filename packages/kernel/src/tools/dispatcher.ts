@@ -5,7 +5,7 @@
  * grants, once its agent's mode, a plan or the person let the call through, so a call that comes around it is still stopped.
  */
 import { randomUUID } from 'node:crypto'
-import type { Actor, Change, EdgeRecord, Effect, ProjectDocument } from '@picreation/core'
+import type { Actor, Change, EdgeRecord, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
@@ -14,20 +14,20 @@ import { atMost, declared, nameOf, without } from '../activityChanges'
 import type { Grants } from '../permissions'
 import { STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
-import { askerOf, cardState, digestOf, modesThat, type Ruling } from '../questions'
+import { askerOf, digestOf, modesThat } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { Scope as TokenScope } from '../shared/auth'
 import { agentKey } from '../agentModes'
 import { OWNER } from '../auth'
 import { modeNow, type AgentMode } from '../shared/agentMode'
-import { readImage } from '../shared/image'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { actsOf, judge, type Judged } from './acts'
 import { Handles, resolveHandles } from './handles'
-import { inNews, inWaiting } from './questions'
+import { SpendConsent } from './consent'
+import { cardsAsked, inNews, inWaiting, ruledOut } from './questions'
 import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
 /** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
@@ -96,6 +96,8 @@ export interface DispatcherOptions {
   grants: Grants
   plans: Plans
   spend: Pick<SpendGate, 'run'>
+  /** What the person `account` lets one turn of an agent spend, which a yes to a task's first spend offers at least. */
+  turnCap(account: string): Cost
   /** `ToolContext.missing`. */
   missing: ToolContext['missing']
   /** The person's own activity, for a call their agent makes while no project is open; none to do without. */
@@ -350,8 +352,9 @@ export class Dispatcher {
             ...(caller.client ? { client: caller.client } : {}),
             ...(caller.via ? { via: caller.via } : {}),
             signal: request.signal ? AbortSignal.any([caller.signal, request.signal]) : caller.signal,
+            consent: consent.of(request),
           },
-          allowance,
+          consent.allowance,
         )
       },
     }
@@ -363,7 +366,23 @@ export class Dispatcher {
     const acts = doing.map((act) => judge(act, mode))
     // Stopped or given up while that was found out: it has done nothing yet, and does nothing now.
     caller.signal.throwIfAborted()
-    const asked = acts.filter(({ verdict }) => verdict !== 'do')
+    // What a run needs besides its price is asked with that, in one question: two would each wait for the other's yes.
+    const spends = acts.filter((_, i) => doing[i]?.spends)
+    const asked = acts.filter((act) => act.verdict !== 'do' && !spends.includes(act))
+    const consent = new SpendConsent({
+      session,
+      caller,
+      record,
+      def,
+      args,
+      mode,
+      planned: plan !== undefined,
+      allowance,
+      acts: spends,
+      auto: doing.some((act) => act.spends && judge(act, 'auto').verdict !== 'do'),
+      audience: scope.audience,
+      turnCap: () => this.#options.turnCap(caller.account ?? OWNER),
+    })
     if (asked.length) {
       // A plan names what it deletes; a tool that names no targets is approved for nothing in particular, so it asks.
       const destructive = def.effect === 'destructive'
@@ -372,8 +391,7 @@ export class Dispatcher {
         const title = titleOf(def, acts, asked)
         const { questions } = session
         if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
-        const document = session.bus.document
-        const cards = Object.fromEntries(targets.map((id) => [id, { name: cardName(document, id), was: cardState(document, id) }]))
+        const cards = cardsAsked(session.bus.document, targets)
         const facts = [...new Set(asked.flatMap((act) => act.facts))]
         const ruling = await questions.rule({
           who: askerOf(caller),
@@ -394,7 +412,7 @@ export class Dispatcher {
             digest: digestOf(name, args),
             cards,
             terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
-            modes: modesThat((other) => doing.some((act) => judge(act, other).verdict !== 'do')),
+            modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other).verdict !== 'do')),
           },
         })
         caller.signal.throwIfAborted()
@@ -408,7 +426,17 @@ export class Dispatcher {
     }
     approved = true
     const written = caller.turn === undefined ? 0 : session.bus.turnChanges(caller.turn).length
-    const { spent, ...result } = await def.run(args, ctx)
+    const ran = await def.run(args, ctx).catch((error: unknown) => {
+      // It stopped at the question, whatever a plugin's tool made of that on the way.
+      const waits = consent.waits
+      if (!waits || caller.signal.aborted) throw error
+      return waits
+    })
+    const { spent, ...result } = ran
+    if (ran === consent.waits) return ran
+    // A plugin's tool may go on without what it could not spend, and says only so; the agent hears what waits all the same.
+    if (consent.waits && !ran.text.includes(consent.waits.text))
+      return { ...ran, ...consent.waits, text: `${consent.waits.text}\n\n${ran.text}` }
     // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
     // that changed none, such as one that starts a run, names those it was pointed at, unless it only looked at them.
     const changed = caller.turn === undefined ? [] : cardsOf(session.bus.turnChanges(caller.turn).slice(written))
@@ -530,33 +558,6 @@ function outcomeOf(
 /** What is asked about, by name: the actions that are, where others of the call are not, else the whole of it. */
 const titleOf = (def: ToolDef, acts: Judged[], asked: Judged[]) =>
   asked.length < acts.length ? [...new Set(asked.map(({ title }) => title))].join('、') : def.title
-
-/** What the person knows card `id` by. */
-function cardName(document: ProjectDocument, id: string): string {
-  const node = document.nodes[id]
-  const name = node && (readImage(node)?.name ?? node.params.name)
-  return typeof name === 'string' && name !== '' ? name : '未命名图片'
-}
-
-/** What a call hears that did nothing: what waits, what to do now and what not, first and by itself, as small models read. */
-function ruledOut(ruling: Exclude<Ruling, { is: 'yes' }>, title: string, audience: Audience): ToolResult {
-  const q = `q${ruling.no}`
-  if (ruling.is === 'no') return { text: inNews([{ no: ruling.no, title, yes: false }]), isError: true }
-  return {
-    text: [
-      `Not done yet: it waits for the person to say yes (${q}: ${title}).`,
-      `Go on with what does not need it. Do not make this call again before they answer, and do not try to get the same done another way.`,
-      audience === 'mcp'
-        ? `When nothing else is left to do, call check_question ${q}. After a yes, make this same call again.`
-        : 'When nothing else is left to do, say what waits and end your turn: you will be told what they decide. After a yes, make this same call again.',
-      ...(ruling.changed
-        ? [
-            `Their earlier yes was not for this: ${ruling.changed.length ? `${ruling.changed.join('、')} changed since` : 'what it would do changed since'}.`,
-          ]
-        : []),
-    ].join('\n'),
-  }
-}
 
 /**
  * `result` cut to what a model's context can take. The hint says how to get the rest: the next page when the tool

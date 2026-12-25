@@ -89,6 +89,27 @@ it.each<[string, Partial<Wanted['line']>, string[] | undefined, string[]]>([
   expect(questions.pending()[0]?.lines[0]?.facts).toEqual(facts)
 })
 
+const yuan = (amount: number) => ({ amount, currency: 'CNY' })
+it('lets a task spend up to the cap of the yes it used, on top of what it had spent, past a restart and for a day', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const priced = (turn: string) =>
+    wanted(
+      { price: { cost: [yuan(1)], unpriced: [], hourly: [] }, cap: yuan(1.2), platforms: ['fal'] },
+      { turn, spent: (currency) => (currency === 'CNY' ? 0.5 : 0) },
+    )
+  const questions = await open()
+  await questions.rule(priced('t1'))
+  await answer(questions, true)
+  // The conversation goes on in another turn once it is answered.
+  await questions.rule(priced('t2'))
+  const again = await open()
+  expect(again.given('external:codex', 't2')).toEqual({ cap: yuan(1.7), platforms: ['fal'] })
+  const nothing = { platforms: [] }
+  expect([again.given('external:codex', 't1'), again.given('external:other', 't2')]).toEqual([nothing, nothing])
+  vi.setSystemTime(Date.now() + 24 * 60 * 60_000)
+  expect(again.given('external:codex', 't2')).toEqual(nothing)
+})
+
 it('takes no yes of the day before', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   const questions = await open()
