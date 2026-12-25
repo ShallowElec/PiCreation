@@ -541,6 +541,44 @@ describe('a platform that is done and gives nothing', () => {
     60_000,
   )
 
+  it('has what it says later that it charged above that put down as a line of its own, once', async () => {
+    Object.assign(platform, { empty: true, charged: 0.2 })
+    const id = await ordered('picture')
+    platform.says = 'completed'
+    const { id: request } = await lost(id)
+    platform.charged = 0.35
+    await kernel.reconnect(request)
+    await soon(async () => expect((await seen()).said).toBe('「云平台」已计费 US$0.35，但没有给出结果'))
+    await kernel.close()
+    await start()
+    await ready()
+    platform.empty = false
+    await kernel.reconnect(request)
+    await soon(async () => expect(await seen()).toEqual({ said: undefined, spent: [usd(0.35)], open: [] }))
+    await soon(async () => expect(await booked()).toEqual([0.2, 0.15]))
+  }, 60_000)
+
+  it('has the rest put down as a picture comes that costs more than was said before', async () => {
+    Object.assign(platform, { empty: true, charged: 0.2 })
+    const id = await ordered('picture')
+    platform.says = 'completed'
+    const { id: request } = await lost(id)
+    Object.assign(platform, { empty: false, charged: 0.35 })
+    await kernel.reconnect(request)
+    await soon(async () => expect(await seen()).toEqual({ said: undefined, spent: [usd(0.35)], open: [] }))
+    await soon(async () => expect(await booked()).toEqual([0.2, 0.15]))
+  }, 60_000)
+
+  it('says nothing of money for a free model, and lets go of its request', async () => {
+    await kernel.close()
+    await writePlugin(0)
+    await start()
+    platform.empty = true
+    await ordered('picture')
+    platform.says = 'completed'
+    await soon(async () => expect(await seen()).toEqual({ said: '平台没有返回结果', spent: [], open: [] }))
+  }, 60_000)
+
   it('has what it was doing as the app closed booked once, at the next start', async () => {
     Object.assign(platform, { empty: true, charged: 0.2 })
     const id = await ordered('picture')

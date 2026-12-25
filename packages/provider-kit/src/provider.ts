@@ -43,6 +43,7 @@ import {
   redact,
   said,
   send,
+  statedAmount,
   wordsOf,
   type Outcome,
   type Paid,
@@ -666,9 +667,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const stated = (answer: Json, of?: Record<string, Json>): Cost | undefined => {
       const where = { response: answer, ...(of && { job: of }) }
       const values = (model?.cost ?? op.cost ?? []).flatMap(({ path, rate }) => {
-        const value = first(where, path)
-        const number = value === null || value === undefined || value === '' ? NaN : Number(value)
-        return Number.isFinite(number) ? [number * rate] : []
+        const amount = statedAmount(first(where, path))
+        return amount === undefined ? [] : [amount * rate]
       })
       return values.length ? { amount: Math.round(values.reduce((sum, v) => sum + v, 0) * 1e6) / 1e6, currency: def.currency } : undefined
     }

@@ -21,6 +21,7 @@ import {
   type Progress,
   type RequestDescription,
 } from '@picreation/plugin-api'
+import { statedAmount } from '@picreation/provider-kit'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
@@ -132,7 +133,7 @@ const MADE = z
   .object({
     outputs: z.array(OUTPUT),
     seed: spared(z.int()),
-    cost: spared(COST),
+    cost: spared(COST.extend({ amount: z.unknown().transform(statedAmount).pipe(z.number()) })),
     gpuSeconds: spared(z.number().nonnegative()),
     note: spared(z.string().trim()),
   })

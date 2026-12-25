@@ -332,6 +332,13 @@ describe('a provider definition', () => {
     ['is done and names its charge', { status: 'done', charged: 20 }, { empty: 'done', cost }, []],
     ['is done and names no charge', { status: 'done' }, { empty: 'done' }, []],
     ['is done and names a charge of nothing', { status: 'done', charged: 0 }, {}, ['ended']],
+    ['is done and names its charge as text', { status: 'done', charged: ' 20 ' }, { empty: 'done', cost }, []],
+    ...[-1, true, [30], { amount: 30 }, '1,20', '', null].map((charged): [string, Json, object, string[]] => [
+      `is done and names a charge that is none, ${JSON.stringify(charged)}`,
+      { status: 'done', charged },
+      { empty: 'done' },
+      [],
+    ]),
     ['gives a file that is none and names its charge', { ...DONE, charged: 20 }, { empty: 'done', cost }, []],
     ['gives a file that is none for nothing', { ...DONE, charged: 0 }, {}, ['ended']],
     ['gives a file that is none and names no charge', DONE, { code: 'unfetched' }, []],

@@ -59,6 +59,12 @@ export const MESSAGES = {
   nothing: '平台没有返回结果',
 }
 
+/** The amount an answer states as a charge by `value`, a number or a text that is one; undefined for anything else, or below zero. */
+export function statedAmount(value: unknown): number | undefined {
+  const amount = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  return Number.isFinite(amount) && amount >= 0 ? amount : undefined
+}
+
 /**
  * What a run's error says besides (`RunError`) of a request the platform answered, for the kernel's books: `cost` is what
  * the answer says was charged. `empty` is of one that made nothing: `over`, refused or failed there, which only its charge
