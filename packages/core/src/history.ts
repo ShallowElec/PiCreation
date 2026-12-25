@@ -40,6 +40,9 @@ export interface HistoryEntry {
   changes: Write[]
 }
 
+/** The revision the step was last made, undone or redone at. */
+export const lastOf = ({ at, changes }: HistoryEntry): number => at ?? changes.at(-1)?.rev ?? 0
+
 export interface TakenBack {
   actor: Actor
   account?: string
@@ -308,6 +311,8 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     applied.push({ table, id, ...(stored ? { before: stored } : {}), ...(next ? { after: next } : {}) })
   }
   const steps = Map.groupBy(changes, keyOf)
+  /** The deletions taken back of records that otherwise stay whole. */
+  const undeleted: Taken[] = []
   for (const change of compact(applied)) {
     const { table, id, before: current, after: next } = change
     const step = steps.get(keyOf(change)) ?? []
@@ -318,6 +323,7 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     // One the step deleted comes back as it was deleted: left as it is now, it would stay gone for good.
     const whole = current ?? (last.after ? undefined : (last.replaced ?? last.before))
     const stays = whole && linked(whole)
+    if (stays && !current) undeleted.push({ write: last, to: whole })
     doc = withRecord(doc, table, id, stays ? whole : undefined)
     applied.push({ table, id, before: next, ...(stays ? { after: whole } : {}) })
     conflict(table, id, 'kept')
@@ -332,7 +338,7 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     doc: made.length > 0 ? doc : start,
     applied: made,
     conflicts: [...conflicts.values()],
-    taken: taken.filter(({ write }) => !refused.has(keyOf(write))),
+    taken: [...undeleted, ...taken.filter(({ write }) => !refused.has(keyOf(write)))],
     words,
   }
 }
@@ -497,7 +503,7 @@ export function rebase(history: HistoryEntry[], taken: readonly Taken[], spoken:
 
 /**
  * Puts the writes `carried` by an undone step back in the steps of `history` they are of, now that its redo left `doc` and
- * is `again` in history, but for those to a record that was made anew without it.
+ * is `again` in history, but for those to a record that was made anew without it. A step that had left stands where it did.
  */
 export function restore(history: HistoryEntry[], again: HistoryEntry, carried: readonly Carried[], doc: ProjectDocument): void {
   const back = new Set(again.changes.flatMap((write) => (!write.before && write.after ? [keyOf(write)] : [])))
@@ -512,8 +518,12 @@ export function restore(history: HistoryEntry[], again: HistoryEntry, carried: r
   for (const { step: of, write } of carried) {
     if (!back.has(keyOf(write)) && doc[write.table][write.id]) continue
     const step = of.id === again.id ? again : of
-    if (!history.includes(step)) history.push(step)
     step.changes = [...step.changes, write].sort((a, b) => a.rev - b.rev)
+  }
+  for (const { step } of carried) {
+    if (!step.changes.length || step.id === again.id || history.includes(step)) continue
+    const later = history.findIndex((other) => lastOf(other) > lastOf(step))
+    history.splice(later < 0 ? history.length : later, 0, step)
   }
   for (const step of [again, ...carried.map(({ step }) => step)]) deepFreeze(step.changes)
 }

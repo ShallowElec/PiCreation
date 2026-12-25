@@ -14,6 +14,7 @@ import {
 } from './document'
 import {
   keyOf,
+  lastOf,
   parted,
   rebase,
   release,
@@ -736,8 +737,8 @@ export class CommandBus {
    * The step a travel of `target` would take, or say it cannot: the newest of which something can go back, or
    * of which nobody was told yet that nothing can. Those it passes over stay in history: they can go back once the writes
    * over them are undone. One that came to nothing without meeting anyone goes with the step before it instead, as a
-   * correction of words that others took out since would keep those it corrected from going. `records` is given the keys of
-   * the records that decided it.
+   * correction of words that others took out since would keep those it corrected from going; but not one that made what
+   * someone has deleted, which is there again once that is undone. `records` is given the keys of the records that decided it.
    */
   #next(command: 'undo' | 'redo', target: UndoTarget | undefined, records?: Set<string>): Next | undefined {
     let nil: HistoryEntry['changes'] = []
@@ -749,7 +750,7 @@ export class CommandBus {
       const next: Next = { entry, changes, ...(restores === undefined ? {} : { restores }) }
       const { outcome, conflicts } = this.#taking(directionOf(command, next), next, this.#editedAgain(next))
       if (outcome === 'done' || (outcome === 'conflict' && !this.#tried.has(entry))) return next
-      if (conflicts.length === 0 && restores === undefined) nil = changes
+      if (conflicts.length === 0 && restores === undefined && entry.changes.every(({ table, id }) => this.#doc[table][id])) nil = changes
     }
     return undefined
   }
@@ -940,9 +941,6 @@ const isAgent = (actor: Actor) => actor.startsWith('agent:') || actor.startsWith
 /** Whether `next` is undone or done again: to undo having taken back an agent's step is to redo that step. */
 const directionOf = (asked: 'undo' | 'redo', { restores }: Next): 'undo' | 'redo' =>
   restores === undefined ? asked : restores ? 'redo' : 'undo'
-
-/** The revision the step was last made, undone or redone at. */
-const lastOf = ({ at, changes }: HistoryEntry): number => at ?? changes.at(-1)?.rev ?? 0
 
 /** What the step is called to whoever undoes or redoes it. */
 const labelOf = ({ entry: { label }, restores }: Next): string => (restores === undefined ? label : `撤销：${label}`)

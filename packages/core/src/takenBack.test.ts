@@ -119,6 +119,51 @@ describe('an agent’s work taken back by name', () => {
     expect(bus.document.nodes[card]!.params).toEqual({ b: 2 })
   })
 
+  it('still asks of a card it made and deleted, once that is back with what a person did to it', () => {
+    const { bus, run, create, set, takeBack } = setup()
+    const card = create(agent)
+    set(card, { a: 1 })
+    run('node.delete', { ids: [card] }, agent)
+    takeBack('keep')
+    takeBack('replace')
+    bus.undo(me)
+    expect(bus.undoPreview({ steps: bus.stepsOf('t1') })?.conflicts).toEqual([{ table: 'nodes', id: card, kind: 'removes-edited' }])
+    takeBack('keep')
+    expect(bus.document.nodes[card]!.params).toEqual({ a: 1 })
+  })
+
+  it('leaves the person’s own steps in the order they were made, once undone, though a step of theirs had gone with its card', () => {
+    const { bus, create, set, takeBack } = setup()
+    const other = create({ actor: 'system' })
+    const card = create(agent)
+    set(card, { a: 1 })
+    set(other, { b: 1 })
+    set(other, { b: 2 })
+    takeBack('replace')
+    bus.undo(me)
+    const seen = [1, 2, 3].map(() => {
+      bus.undo(me)
+      return [card, other].map((id) => bus.document.nodes[id]!.params)
+    })
+    expect(seen).toEqual([
+      [{ a: 1 }, { b: 1 }],
+      [{ a: 1 }, {}],
+      [{}, {}],
+    ])
+  })
+
+  it('has the line a person drew to a card it deleted there again after they undid and redid their steps before', () => {
+    const { bus, run, create, connect, takeBack } = setup()
+    const [from, to] = [create(), create()]
+    connect(from, to)
+    const before = bus.document
+    run('node.delete', { ids: [from] }, agent)
+    takeBack()
+    expect(bus.document).toEqual(before)
+    for (const way of ['undo', 'undo', 'redo', 'redo'] as const) expect(bus[way](me)).toMatchObject({ ok: true })
+    expect(bus.document).toEqual(before)
+  })
+
   it.each([
     ['one person', [{ actor: 'user' }]],
     [
@@ -145,6 +190,8 @@ describe('an agent’s work taken back by name', () => {
       const had = new Map<string, Set<unknown>>()
       /** The words people wrote that are there, with who wrote each. */
       const said = () => [...JSON.stringify(bus.document.nodes).matchAll(/([pq])\d+;/g)].map(([word]) => word)
+      /** The words that taking an agent's work back brought back. */
+      const brought = new Set<string>()
       const log: string[] = []
       const check = (what: string, isRight: boolean) => expect(isRight, `seed ${seed}: ${what}\n${log.join('\n')}`).toBe(true)
       const isSame = (what: string, wanted: unknown) => expect(bus.document, `seed ${seed}: ${what}\n${log.join('\n')}`).toEqual(wanted)
@@ -155,7 +202,7 @@ describe('an agent’s work taken back by name', () => {
         for (const { id, params } of Object.values(bus.document.nodes))
           check('no value a field never had', params.seed === undefined || !!had.get(id)?.has(params.seed))
       }
-      for (let i = 0; i < 25; i++) {
+      for (let i = 0; i < 60; i++) {
         const who = pick(people)
         const turn = pick(['t1', 't2'])
         const isPerson = random() < 0.5
@@ -197,7 +244,9 @@ describe('an agent’s work taken back by name', () => {
           // An agent's edit that is brought back replaces again what it had replaced.
           const since = restored ? Math.max(-1, ...agents().filter((at) => !had.includes(at))) : -1
           const lost = words.filter((one) => !one.startsWith(who === people[0] ? 'p' : 'q') && !said().includes(one))
-          check('no word of another’s is lost untold', !!told || lost.every((one) => parseInt(one.slice(1)) < since))
+          // Words that were there only since a 撤销 brought them back go as that is undone.
+          const isLedBack = (one: string) => parseInt(one.slice(1)) < since || (!!restored && brought.has(one))
+          check('no word of another’s is lost untold', !!told || lost.every(isLedBack))
           check(`what was undone is there to redo${restored ? ', 撤销 too' : ''}`, travel('redo', who).ok)
           isSame('undo and redo lead back', before)
         } else {
@@ -211,6 +260,7 @@ describe('an agent’s work taken back by name', () => {
             continue
           }
           const after = bus.document
+          for (const one of said()) if (!words.includes(one)) brought.add(one)
           if (edited !== 'replace')
             check(
               'what is kept is there',
