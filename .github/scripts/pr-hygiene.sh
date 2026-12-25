@@ -22,26 +22,31 @@ CODE_MARKERS="$TEST_FN\.only\(|$TEST_FN\.skip\([[:space:]]*['\"\`]|\b(TODO|FIXME
 
 failed=0
 
-path=''
-while IFS= read -r line; do
-  case "$line" in
-    '+++ b/'*) path="${line#+++ b/}" ;;
-    '+++ "b/'*) path="${line#+++ \"b/}"; path="${path%\"}" ;;
-    '+++'*) path='' ;;
-    '+'*)
-      [[ -z "$path" || "$path" =~ $SKIP_PATHS ]] && continue
-      added="${line#+}"
-      if grep -qE "$CODE_MARKERS" <<< "$added"; then
-        echo "::error file=$path::Added line has a focused or skipped test, a TODO/FIXME or a debugger statement: ${added:0:160}"
-        failed=1
-      fi
-      if [[ ! "$path" =~ $TESTS ]] && grep -qiE "$FAKE_DONE" <<< "$added"; then
-        echo "::error file=$path::Added comment passes off unfinished work (\"for now\", \"in a real implementation\", \"placeholder\"…). Finish it, or leave it out and open an issue: ${added:0:160}"
-        failed=1
-      fi
-      ;;
-  esac
-done < <(git -c core.quotePath=false diff -U0 --no-color "$BASE...$HEAD")
+# Every added line and, at the same line number, its path: the patterns then run over all of them at once, as a process
+# for each line takes many minutes on a large pull request.
+added="$(mktemp -d)"
+trap 'rm -rf "$added"' EXIT
+git -c core.quotePath=false diff -U0 --no-color "$BASE...$HEAD" | awk -v lines="$added/lines" -v paths="$added/paths" '
+  /^diff --git / { header = 1; path = "" }
+  /^@@ / { header = 0 }
+  header && /^\+\+\+ "?b\// { path = $0; sub(/^\+\+\+ "?b\//, "", path); sub(/"?\t?$/, "", path) }
+  !header && /^\+/ { print substr($0, 2) > lines; print path > paths }
+'
+touch "$added/lines" "$added/paths"
+
+while IFS=: read -r number line; do
+  path="$(sed -n "${number}p" "$added/paths")"
+  [[ "$path" =~ $SKIP_PATHS ]] && continue
+  echo "::error file=$path::Added line has a focused or skipped test, a TODO/FIXME or a debugger statement: ${line:0:160}"
+  failed=1
+done < <(grep -anE "$CODE_MARKERS" "$added/lines")
+
+while IFS=: read -r number line; do
+  path="$(sed -n "${number}p" "$added/paths")"
+  [[ "$path" =~ $SKIP_PATHS || "$path" =~ $TESTS ]] && continue
+  echo "::error file=$path::Added comment passes off unfinished work (\"for now\", \"in a real implementation\", \"placeholder\"…). Finish it, or leave it out and open an issue: ${line:0:160}"
+  failed=1
+done < <(grep -aniE "$FAKE_DONE" "$added/lines")
 
 while IFS= read -r -d '' added_file; do
   if [[ "$added_file" == *.md && ! "$added_file" =~ $MARKDOWN_ALLOWED ]]; then

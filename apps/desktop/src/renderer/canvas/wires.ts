@@ -236,7 +236,7 @@ export const portNote: Record<Socket, string> = {
 /** Where a text's line puts its words in the picture's prompt, as its menus say it. */
 export const joinName: Record<TextMode, string> = { before: '加在前面', after: '加在后面', replace: '替换' }
 
-/** A placeholder takes precedence over the line's order, except on old lines that use the snippet literally. */
+/** A `{prompt}` in the text takes precedence over the line's order, except on old lines that use the snippet literally. */
 export const templateJoin = (mode: TextMode | undefined, words: string | undefined) =>
   mode && words?.includes(OWN_PROMPT) ? `按 ${OWN_PROMPT} 插入` : undefined
 
