@@ -7,7 +7,7 @@ import { Again, Generate, Play, Stop } from '../../icons'
 import { mayContinue } from '../../chrome/queue'
 import { useKeyOf } from '../../registry'
 import { awaitStart, StartMenu } from '../../firstRun/start'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import type { useNewCost } from '../hooks/useCheck'
 import { saidOf, useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
@@ -75,6 +75,7 @@ export function RunButton({
   const at = useRef<HTMLSpanElement>(null)
   const model = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.model)
   const starts = useStore(store, (s) => startsFrom(s.backend, blocked))
+  const studio = useStore(store, (s) => holds(s, 'edit') && !!readImage(s.doc.nodes[id])?.recipe?.creation?.studio)
   const stopped = useStopped(store, id)
   const ordering = useStore(store, (s) => s.starting.has(act.comparisonOf(id)))
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
@@ -92,7 +93,13 @@ export function RunButton({
         className="card2d-run"
         aria-description={tip}
         data-tip={tip}
-        onClick={needs || declined || offTier || starts ? () => shown[1](true) : go}
+        onClick={
+          studio && (needs || blocked || input || refusal)
+            ? () => store.set({ studio: { id } })
+            : needs || declined || offTier || starts
+              ? () => shown[1](true)
+              : go
+        }
       >
         {label === '生成' ? <Generate /> : <Again />}
         {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
@@ -101,7 +108,7 @@ export function RunButton({
           <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? refusal?.label)}</span>
         )}
       </button>
-      {needs && !lacksApart && (
+      {needs && !lacksApart && !studio && (
         <ReadinessChip
           store={store}
           state={needs}

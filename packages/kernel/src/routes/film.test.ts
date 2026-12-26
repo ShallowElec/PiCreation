@@ -245,6 +245,30 @@ it('answers an edit as not saved when its write fails while the next one’s is 
   expect([await second, save.mock.calls.length]).toMatchObject([{ ok: true, rev: rev + 2 }, 2])
 })
 
+it('reads display geometry, fractional frame rate and picture duration for tracking without installing anything', async () => {
+  const read = (asset: string) => kernel.dispatch('studioMediaInfo', [asset], { principal: viewer })
+  const local = vi.spyOn(Components.prototype, 'present').mockResolvedValue(null)
+  await expect(read(sources[0]!.asset)).resolves.toMatchObject({ kind: 'image', width: 64, height: 36 })
+  const clip = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  await expect(read(clip)).rejects.toThrow('FFmpeg')
+  local.mockResolvedValue({ path: 'ffmpeg', encoders })
+  vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(async (_owner, _handle, _spec, onLine) => {
+    const streams = [
+      {
+        codec_type: 'video',
+        width: 480,
+        height: 320,
+        duration: '1.001',
+        avg_frame_rate: '24000/1001',
+        side_data_list: [{ rotation: -90 }],
+      },
+    ]
+    onLine('stdout', JSON.stringify({ format: { duration: '1.5' }, streams }))
+    return { code: 0, tail: [] }
+  })
+  await expect(read(clip)).resolves.toEqual({ kind: 'video', asset: clip, width: 320, height: 480, duration: 1.001, fps: 24000 / 1001 })
+  await expect(read('b'.repeat(64) + '.mp4')).rejects.toMatchObject({ code: 'not-found' })
+})
 it('rejects stale cut values, absent picture media and callers without the required scopes', async () => {
   const request = await output()
   await expect(kernel.dispatch('checkFilm', [{ ...request, cut: { ...cut, name: 'old copy' } }], {})).rejects.toMatchObject({

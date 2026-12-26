@@ -12,12 +12,12 @@ import { migrateCreation, oldCreation } from './shared/creationMigration'
 import { filmTypeNames } from './shared/film'
 import { IMAGE, promptOf, readImage, settingsFor, stepChain } from './shared/image'
 import { withAvoided, withSettings } from './shared/shotWords'
-import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
+import { FILM_TYPES, isFilmType, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 7
+export const FORMAT = 8
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -30,16 +30,18 @@ export interface RawProject {
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Applies `change` to the params of every image node, given with the node's id. */
-function mapParams(file: Json, change: (params: Json, id: string) => Json): Json {
+/** Applies `change` to every picture, and `film` when given to the records of a film. */
+function mapParams(file: Json, change: (params: Json, id: string) => Json, film?: (type: FilmType, params: Json) => Json): Json {
   const document = isObject(file['document']) ? file['document'] : {}
   const nodes = isObject(document['nodes']) ? document['nodes'] : {}
   const changed = Object.fromEntries(
-    Object.entries(nodes).map(([id, node]) =>
-      isObject(node) && node['type'] === 'image' && isObject(node['params'])
-        ? [id, { ...node, params: change(node['params'], id) }]
-        : [id, node],
-    ),
+    Object.entries(nodes).map(([id, node]) => {
+      if (!isObject(node)) return [id, node]
+      const { type, params } = node
+      if (!isObject(params)) return [id, node]
+      const next = type === IMAGE ? change(params, id) : film && isFilmType(type) ? film(type, params) : params
+      return [id, next === params ? node : { ...node, params: next }]
+    }),
   )
   return { ...file, document: { ...document, nodes: changed } }
 }
@@ -99,6 +101,8 @@ const steps: Record<number, (file: Json) => Json> = {
   5: (file) => ({ ...mapParams(file, (params) => mapOutputs(params, producedTo6)), version: 6 }),
   // Format 7 keeps designs on recipes, and the editable source of a drawn control map beside its PNG.
   6: (file) => ({ ...mapParams(file, (params) => mapRecipes(params, migrateCreation)), version: 7 }),
+  // Format 8 adds optional project media to recipes and editable layers and tracking to individual results.
+  7: (file) => ({ ...file, version: 8 }),
 }
 
 /** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
@@ -359,8 +363,54 @@ function to6(file: Json): { file: Json; lost: string[] } {
   return { file: { ...pictures, version: 6 }, lost: lost() }
 }
 
+/** Format 7's strict film sources have no frame rate. The cut, the export and a picture's result keep their own. */
+function filmTo7(lose: (what: string) => void) {
+  const source = (s: Json) => {
+    if (s['fps'] === undefined) return s
+    lose('处影片素材的原始帧率（保留剪辑和导出帧率）')
+    const { fps: _fps, ...rest } = s
+    return rest
+  }
+  const field = (p: Json, key: string, change: (item: Json) => Json): Json => {
+    const value = p[key]
+    if (isObject(value)) return { ...p, [key]: change(value) }
+    if (Array.isArray(value)) return { ...p, [key]: value.map((item: unknown) => (isObject(item) ? change(item) : item)) }
+    return p
+  }
+  const sourced = (p: Json) => field(p, 'source', source)
+  return (type: FilmType, p: Json) => {
+    if (type === 'material') return sourced(p)
+    if (type === 'entity') return field(p, 'revisions', (r) => field(r, 'references', source))
+    if (type === 'cut') return field(field(p, 'clips', sourced), 'sounds', sourced)
+    if (type === 'export') return field(field(p, 'video', source), 'stills', source)
+    return p
+  }
+}
+
+/** Format 8 → 7: the composite or processed video is already the main asset, independent of its editable sources. */
+function to7(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const ordinary = (recipe: Json) => {
+    const creation = recipe['creation']
+    if (!isObject(creation) || creation['studio'] === undefined) return recipe
+    lose('组创作工具参数和输入素材（旧版只能按普通参数重跑）')
+    const { studio: _studio, ...design } = creation
+    const { creation: _creation, ...rest } = recipe
+    return Object.keys(design).length ? { ...rest, creation: design } : rest
+  }
+  const flattened = (result: Json) => {
+    if (result['layers'] === undefined && result['tracking'] === undefined) return result
+    const { layers, tracking, ...rest } = result
+    if (layers !== undefined) lose('组可编辑图层（保留合成图）')
+    if (tracking !== undefined) lose('组追踪蒙版和轨迹（保留结果视频）')
+    return rest
+  }
+  const pictures = mapParams(file, (params) => mapRecipes(params, ordinary, flattened), filmTo7(lose))
+  return { file: { ...pictures, version: 7 }, lost: lost() }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
-const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 6: to6, 5: to5, 4: to4, 3: to3, 2: to2, 1: to1 }
+const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 7: to7, 6: to6, 5: to5, 4: to4, 3: to3, 2: to2, 1: to1 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {

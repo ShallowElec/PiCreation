@@ -22,6 +22,7 @@ import { Chip, KeyHints } from '../ui/labels'
 import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import { lookGestures, lookTransform, WHOLE, type Look } from './look'
+import { StudioButton } from './studio/Studio'
 import { currentOf, keyOf, pickable, shownOf, stepStrip, type OnStrip, type Review, type ReviewItem, type Step, type Strip } from './review'
 
 const FLIGHT_MS = 420
@@ -432,6 +433,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
               <Trash />
             </IconButton>
           )}
+          {mayEdit && current && <StudioButton store={store} id={current.node} result={current.result} />}
           {mayEdit && (
             <TextButton label="做同款" disabled={!shownPicture?.recipe} onClick={commands.same}>
               <Recipe />

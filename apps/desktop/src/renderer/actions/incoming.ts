@@ -18,6 +18,7 @@ import { relabelled } from '@picreation/kernel/shared/aiLabel'
 import type { Drawing } from '@picreation/kernel/shared/drawing'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
+import type { StudioMedia } from '@picreation/kernel/shared/studio'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from '@picreation/kernel/shared/calls/assets'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
 import { api, randomId } from '../bridge'
@@ -101,19 +102,22 @@ const dataUrl = (url: string): string | undefined => (url.startsWith('data:') ? 
 
 /** Whether `file` is JSON, such as a workflow: by its type, or by its name where the system gives it none. */
 const isJson = (file: File): boolean => file.type === 'application/json' || file.name.toLowerCase().endsWith('.json')
+const isVideo = (file: File) => file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name)
 
 /** Why `source` is not for the canvas, as far as its type and size say, which needs no card to tell; null when it may be. */
-function unfit(source: Source): string | null {
+function unfit(source: Source, landing: Landing): string | null {
   if (!('file' in source)) return null
   const { file } = source
   // Said before the file is read, since the kernel refuses it anyway.
   if (isJson(file)) return file.size > SOURCE_BYTES ? SOURCE_TOO_LARGE : null
+  if (isVideo(file)) return 'into' in landing ? '视频不能接到图片端口，请将它放到空白画布上' : null
   return file.type.startsWith('image/') ? null : `「${file.name}」不是图片，没有导入`
 }
 
 /** What the kernel keeps of something brought in: a stored picture with what its file says, or a workflow, not made yet. */
 interface Brought {
   asset?: string
+  video?: StudioMedia
   name: string
   info: PictureInfo
 }
@@ -335,9 +339,11 @@ export async function importPictures(
 ): Promise<string[]> {
   const { project, doc } = store.state
   const person = personOf(store.state)
+  // The same person's files still belong here after a kernel restart, even with a new document id.
+  const sameProject = () => store.state.project.dir === project.dir && personOf(store.state) === person
   const before = 'into' in landing && !landing.draft ? replacedLine(doc, landing.into, landing.role)?.id : undefined
   const fit = sources.filter((source) => {
-    const why = unfit(source)
+    const why = unfit(source, landing)
     if (why) toast(why)
     return !why
   })
@@ -347,7 +353,7 @@ export async function importPictures(
   if (!places.length) return []
   const files = fit.map((source, i) => {
     const file = 'file' in source ? source.file : undefined
-    const src = 'url' in source ? dataUrl(source.url) : file && !isJson(file) ? URL.createObjectURL(file) : undefined
+    const src = 'url' in source ? dataUrl(source.url) : file && !isJson(file) && !isVideo(file) ? URL.createObjectURL(file) : undefined
     return { source, card: { key: randomId(), name: nameOf(source), rect: { ...places[i]!, ...size }, src, begun } }
   })
   store.set({ arriving: [...store.state.arriving, ...files.map((f) => f.card)] })
@@ -407,7 +413,7 @@ export async function importPictures(
     // or replace a line someone else connected while a file was being read.
     if ('into' in landing) {
       await store.caughtUp()
-      if (store.state.project.dir !== project.dir || personOf(store.state) !== person) return []
+      if (!sameProject()) return []
       if (!landing.draft) {
         if (replacedLine(store.state.doc, landing.into, landing.role)?.id !== before) toast('输入已更改，图片已导入')
         else for (const added of ids) await connect(store, added, landing.into, landing.role)
@@ -424,12 +430,22 @@ export async function importPictures(
     const read: (Brought & { file: Dropped })[] = []
     for (const file of some) {
       const { source, card } = file
+      if (!sameProject()) {
+        leave(store, keysOf(some))
+        return []
+      }
       try {
         if ('file' in source && isJson(source.file)) {
           const found = await workflow(source.file)
           if (found) read.push({ file, ...found })
           // Asked again, it is still none.
           else change(store, keysOf([file]), { notMade: { message: '不是 ComfyUI 工作流' } })
+        } else if ('file' in source && isVideo(source.file)) {
+          const asset = await api.importMedia(source.file)
+          if (!waiting(file) || !sameProject()) continue
+          const video = await api.studioMediaInfo(asset)
+          if (video.kind !== 'video') throw new Error('文件中没有可读取的视频')
+          read.push({ file, asset, name: card.name, info: { width: video.width, height: video.height, recipe: null }, video })
         } else {
           const asset = await bring(source)
           read.push({ file, asset, name: card.name, info: await api.pictureInfo(asset) })
@@ -440,7 +456,7 @@ export async function importPictures(
       }
     }
     // Another project's by now, the canvas gets none of them.
-    if (store.state.project.dir !== project.dir) leave(store, keysOf(some))
+    if (!sameProject()) leave(store, keysOf(some))
     reshape(store, keysOf(some), new Map(read.map((b) => [b.file.card.key, b.info])), view)
     const cards = new Map(store.state.arriving.map((a) => [a.key, a]))
     // None waits here any more once someone else has signed in.
@@ -455,7 +471,7 @@ export async function importPictures(
       const params: ImageParams = {
         name: info.name ?? (recipe && asset !== undefined ? nameFromPrompt(recipe.prompt) : name),
         recipe,
-        results: asset === undefined ? [] : [{ asset, width, height, ...made }],
+        results: b.video ? [b.video] : asset === undefined ? [] : [{ asset, width, height, ...made }],
         current: 0,
         size: NODE_SIZE,
         steps: [],

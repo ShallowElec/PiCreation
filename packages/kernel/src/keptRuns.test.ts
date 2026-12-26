@@ -3,7 +3,7 @@ import type * as FsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { KeptRuns } from './keptRuns'
+import { KeptRuns, lacks } from './keptRuns'
 import { defaultRecipe } from './shared/image'
 
 /** Which writes, and which renames from one path to another, fail as on a full disk, or as the app is killed before them. */
@@ -107,6 +107,39 @@ describe('KeptRuns.open', () => {
     })
     expect(kept.list()[0]?.job.drawing).toEqual(drawing)
     expect(kept.paid()[0]?.request).toEqual(request)
+  })
+
+  it('keeps unsent studio snapshots, recovered layers and submitted settings distinct across two starts', async () => {
+    const file = join(dir, 'runs.json')
+    const media = [{ asset: `${'1'.repeat(64)}.png`, kind: 'image' as const, width: 64, height: 64 }]
+    const spec = { kind: 'layerd' as const, layers: 2 }
+    const studio = { spec, media }
+    const source = { ...recipe, creation: { studio } }
+    const queued = { ...job, recipe: source }
+    const layer = { asset: `${'3'.repeat(64)}.png`, name: '山', x: 0, y: 0, opacity: 1, scale: 1, visible: false }
+    const result = { asset: `${'2'.repeat(64)}.png`, width: 64, height: 64, layers: [layer], made: { recipe: source, inputs: [], at: 3 } }
+    const finished = { node: job.node, results: [result], shown: 1 }
+    const unsent = { job: queued, results: [], index: 0 }
+    const request = { model: recipe.model, creation: { studio: spec } }
+    const order = { ...paid, status: 'sent', state: run.state, request }
+    await writeFile(file, JSON.stringify([unsent, { finished }, { paid: order }]))
+    for (let i = 0; i < 2; i++) {
+      const kept = await KeptRuns.open(file, (error) => {
+        throw error
+      })
+      expect(kept.list()).toEqual([unsent])
+      expect(kept.paid()).toEqual([order])
+      expect(kept.finished()).toEqual([finished])
+      await kept.save()
+    }
+    const params = { name: '山', recipe: source, current: 0, size: 200, results: [result] }
+    const document = { nodes: { a: { id: 'a', type: 'image', position: { x: 0, y: 0 }, params } }, edges: {} }
+    const other = { ...result, layers: [{ ...layer, visible: true }] }
+    expect(lacks(document, { ...finished, results: [other] })).toBe(true)
+    const revised = { ...source, creation: { studio: { ...studio, media: [{ ...media[0]!, asset: `${'4'.repeat(64)}.png` }] } } }
+    const changed = { ...result, made: { ...result.made, recipe: revised } }
+    expect(lacks(document, { ...finished, results: [changed] })).toBe(true)
+    expect(lacks(document, { ...finished, results: [{ ...result, made: { ...result.made, at: 4 } }] })).toBe(false)
   })
 
   it('reads failures with and without a category from the same project', async () => {

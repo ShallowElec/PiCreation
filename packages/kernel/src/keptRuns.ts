@@ -18,6 +18,7 @@ import { ledgerEntrySchema } from './ledger'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
 import { migrateCreation, migrateSubmitted } from './shared/creationMigration'
+import { sameGeneration } from './shared/delivery'
 import { drawingSchema } from './shared/drawing'
 import { inputSchema, readImage, recipeSchema, resultSchema, type Result } from './shared/image'
 import { offerSchema, runPlacesSchema, shownPriceSchema, type RunPlaces, type ShownPrice } from './shared/places'
@@ -242,7 +243,7 @@ function cutOff(request: PaidRequest): PaidRequest {
 /** Whether the card of `made` is in `document` without what was made for it. */
 export function lacks(document: ProjectDocument, made: Finished): boolean {
   const listed = readImage(document.nodes[made.node])?.results
-  return !!listed && !made.results.every(({ asset }) => listed.some((r) => r.asset === asset))
+  return !!listed && !made.results.every((result) => listed.some((r) => sameGeneration(r, result)))
 }
 
 /** What the name of a file kept as it was damaged has after the file's own (`KeptRuns.open`). */

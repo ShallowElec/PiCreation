@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-layerd",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "LayerD 设计稿拆层",
+  "description": "在本机用处理器逐层提取海报或设计稿中的元素，补绘遮挡处，保留原尺寸和透明度。无需显卡。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-layerd",
+  "engines": { "@picreation/plugin-api": "^0.7.8" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "layerd",
+        "name": "LayerD 设计稿拆层",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "cyberagent/layerd-birefnet@679f743cd001fb5d6360e59e8e1904678c5fa734+Carve/LaMa-ONNX@c3c0c9e468934d62e79c329e35d82dd09ff8c444",
+            "name": "LayerD · BiRefNet + LaMa",
+            "precision": "FP32",
+            "format": "safetensors + ONNX",
+            "sha256": "28f8acba2736067bf2eb8152f2d3ce75a388dd4e4e57f068b30760a8fe1c44d0",
+            "offer": "layerd",
+            "note": "使用处理器，耗时随提取的图层数增加。"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "layerd",
+        "name": "LayerD 运行环境",
+        "note": "处理器版 PyTorch、ONNX Runtime 和图像处理库，安装后约占 1.1 GB",
+        "bytes": 320000000,
+        "project": "python/",
+        "python": "3.12",
+        "torch": false
+      }
+    ]
+  }
+}

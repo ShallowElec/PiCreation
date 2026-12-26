@@ -17,7 +17,7 @@ import {
 } from './api'
 import { SERVER_MACHINE } from './calls/machines'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, shownFor, type Recipe } from './image'
-import type { LibraryModel, ModelState } from './models'
+import { costsNothing, type LibraryModel, type ModelState } from './models'
 import type { Lack } from './steps'
 
 /**
@@ -338,13 +338,6 @@ export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-back
  * that draws the picture anew with the selection marked on it is slower and at times puts something else there.
  */
 export const goesByItself = (m: Pick<BackendModel, 'selection'>, task: Capability): boolean => !SMALL_TOOLS.has(task) || !shownFor(m, task)
-
-/**
- * Whether what model `m` does on backend `b` costs nothing: not on a platform, which gets the picture too, nor on a
- * machine paid for by the time, nor on a server whose owner has set a price for its GPU.
- */
-export const costsNothing = (b: { cloud?: boolean; billed?: boolean }, m: Pick<BackendModel, 'prices'>): boolean =>
-  !b.cloud && !b.billed && !m.prices?.some((p) => p.amount > 0)
 
 /** Whether `c`, the machine's Python, is of version `minor`, e.g. '3.12': an environment is built from no other. */
 const isPython = (c: ComponentInfo, minor: string) => !!c.path && !!c.version?.startsWith(`${minor}.`)

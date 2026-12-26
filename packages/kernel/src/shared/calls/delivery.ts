@@ -1,11 +1,28 @@
 /** Calls that get pictures out of the app: exports, contact sheets and share links. */
 import { z } from 'zod'
 import { exportSchema, sheetSchema, shareSchema, type ExportResult, type ShareInfo } from '../delivery'
+import { PICTURE_ID } from '../mediaId'
 import { absolutePath, call, nodeIds, type CallTable } from '../rpc'
+import { layersSchema, type Layer } from '../studio'
 
 const exportId = z.string().min(1).max(128)
+const layerEdit = z.strictObject({
+  id: z.string().min(1).max(256),
+  resultIndex: z.int().nonnegative(),
+  asset: z.string().regex(PICTURE_ID),
+  layers: layersSchema,
+})
+export type LayerEdit = z.infer<typeof layerEdit>
+export type Composition = { asset: string; width: number; height: number; layers: Layer[] }
 
 export const deliveryCalls = {
+  /** Stores a composite and its full-size sources, never changing the result they came from. */
+  composeLayers: call('edit', layerEdit).returns<Composition>({
+    plumbing: 'Makes the still of an edited layer stack before pasting a new card',
+    of: 'canvas.paste',
+  }),
+  /** A layered document or a rendered image, served like other downloads without accepting a file path. */
+  prepareLayers: call('view', layerEdit, z.enum(['png', 'psd', 'svg', 'webp'])).returns<string>({ of: 'exportPictures' }),
   /** Writes pictures as files into `folder`, never over a file there; `job` names the export in its `export` events. */
   exportPictures: call('own', exportSchema, absolutePath('导出位置'), z.string()).returns<ExportResult>({
     title: '导出图片',

@@ -294,6 +294,25 @@ describe('image.removeResults', () => {
     expect([removed, state(bus)]).toEqual([{ results: left.map(asset), shown: asset(shown), label: '删除结果' }, before])
   })
 
+  it('removes just the chosen design when two runs share a composite, never the other on a stale delete', () => {
+    const bus = pictureWith(1)
+    const p = readImage(bus.document.nodes['p'])!
+    const results = [7, 8, 9].map((at) => ({
+      ...p.results[0]!,
+      made: { recipe: p.recipe!, inputs: [], at },
+      layers: [{ asset: asset(at), name: '云', x: 0, y: 0, scale: 1, opacity: 1, visible: false }],
+    }))
+    bus.execute({ command: 'node.setParams', args: { id: 'p', params: { results } }, actor: 'user' })
+    expect(remove(bus, [0])).toMatchObject({ ok: false })
+    const args = { id: 'p', assets: [{ asset: asset(0), at: 9 }] }
+    const drop = () => bus.execute({ command: 'image.removeResults', args, actor: 'user' })
+    expect(drop()).toMatchObject({ ok: true })
+    expect(drop()).toMatchObject({ ok: false })
+    const left = readImage(bus.document.nodes['p'])!
+    expect(left.results.map((r) => r.layers![0]!.asset)).toEqual([asset(7), asset(8)])
+    expect(left.results[left.current]!.made?.at).toBe(8)
+  })
+
   it('removing the results not liked keeps the liked ones with their marks', () => {
     const bus = pictureWith(0)
     remove(bus, [0, 2])

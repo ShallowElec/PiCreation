@@ -19,6 +19,7 @@ import {
   stepChain,
   storedTextMode,
   type Recipe,
+  type Result,
   type Role,
   type Socket,
 } from './shared/image'
@@ -304,8 +305,8 @@ const replacePicture = defineCommand({
 
 /**
  * Removes results of a picture, as one undo step: 删除这张 one, 只保留喜欢的 those not liked. They are named by their
- * files, which a picture lists once each (a run's picture the same as one it has is that one), not by their places,
- * which shift as results go: a request sent from a copy that is behind, as a second click before the first removal
+ * files and, where two designs share a preview, the time each was made. Places shift as results go:
+ * a request sent from a copy that is behind, as a second click before the first removal
  * reaches the page, would take whatever result moved into the place. One no longer there is refused. The one shown
  * stays shown; when it goes, the newest one left is. Their files stay in assets/, where only 清理未使用的文件 takes
  * what nothing uses, so undo brings them back as they were. An imported picture keeps its one result, as it can never
@@ -316,17 +317,29 @@ const removeResults = defineCommand({
   title: '删除结果',
   effect: 'destructive',
   about: { at: 'canvas', risks: [], note: '共享项目里删除别人做的图片时，只有删除的人能撤销' },
-  args: z.strictObject({ id: z.string(), assets: z.array(z.string()).min(1) }),
+  args: z.strictObject({
+    id: z.string(),
+    assets: z.array(z.union([z.string(), z.strictObject({ asset: z.string(), at: z.int().nullable() })])).min(1),
+  }),
   run(tx, { id, assets }) {
     const node = tx.node(id)
     const p = readImage(node)
     if (!p) throw new CommandError('this node is not a picture')
-    const missing = assets.find((asset) => !p.results.some((r) => r.asset === asset))
-    if (missing !== undefined) throw new CommandError(`this picture has no result ${missing}`)
-    const gone = new Set(assets)
-    const results = p.results.filter((r) => !gone.has(r.asset))
+    const gone = new Set<Result>()
+    for (const target of assets) {
+      const asset = typeof target === 'string' ? target : target.asset
+      let found: Result | undefined
+      for (const result of p.results) {
+        if (result.asset !== asset || (typeof target !== 'string' && (result.made?.at ?? null) !== target.at)) continue
+        if (found) throw new CommandError('多份结果使用同一张预览图，请重新选择要删除的结果')
+        found = result
+      }
+      if (!found) throw new CommandError(`this picture has no result ${asset}`)
+      gone.add(found)
+    }
+    const results = p.results.filter((r) => !gone.has(r))
     if (!p.recipe && results.length === 0) throw new CommandError('an imported picture keeps its result')
-    const shown = results.findIndex((r) => r.asset === p.results[p.current]?.asset)
+    const shown = results.findIndex((r) => r === p.results[p.current])
     const current = shown >= 0 ? shown : Math.max(results.length - 1, 0)
     tx.put('nodes', { ...node, params: { ...node.params, results, current } })
   },

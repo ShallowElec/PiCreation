@@ -269,12 +269,14 @@ export const othersOf = (
   backend: BackendInfo,
   roles: readonly Role[],
 ): act.ModelPick[] =>
-  (also ?? []).filter(
-    (a) =>
-      !(a.model === recipe.model && a.tier === recipe.tier) &&
-      backend.models.some((m) => m.id === a.model && m.tiers.includes(a.tier) && canMake(backend, m.id, recipe.output)) &&
-      !modelBlocker(backend, a.model, roles),
-  )
+  recipe.creation?.studio
+    ? []
+    : (also ?? []).filter(
+        (a) =>
+          !(a.model === recipe.model && a.tier === recipe.tier) &&
+          backend.models.some((m) => m.id === a.model && m.tiers.includes(a.tier) && canMake(backend, m.id, recipe.output)) &&
+          !modelBlocker(backend, a.model, roles),
+      )
 
 /**
  * The model picked in 对比 among `others` that the last run of picture `id` was refused for (`refusedPick`), with the

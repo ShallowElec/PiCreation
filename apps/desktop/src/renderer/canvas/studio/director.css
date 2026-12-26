@@ -1,0 +1,246 @@
+.studio-direction {
+  container: direction / inline-size;
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  color: var(--ui-ink);
+
+  & > section,
+  & .direction-shot,
+  & .direction-write {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+  }
+
+  & > section > .btn {
+    justify-self: start;
+  }
+
+  & small {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ui-dim);
+    overflow-wrap: anywhere;
+  }
+
+  & small[role='alert'] {
+    color: var(--sr-err);
+  }
+
+  & :is(input, textarea)::placeholder {
+    color: var(--ui-quiet);
+  }
+
+  & :is(input, textarea)[aria-invalid='true'] {
+    border-color: var(--sr-warn);
+  }
+
+  & textarea {
+    width: 100%;
+    resize: vertical;
+    field-sizing: content;
+    min-height: 2.6em;
+    max-height: 13em;
+    user-select: text;
+  }
+
+  & textarea[rows='2'] {
+    min-height: 4.2em;
+  }
+
+  & input[type='number'] {
+    width: 6.3em;
+  }
+
+  & audio {
+    width: min(270px, 100%);
+    height: 34px;
+  }
+}
+
+.direction-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  align-items: center;
+
+  & > label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ui-dim);
+  }
+}
+
+.direction-board {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--ui-lift);
+
+  & .direction-title {
+    max-width: 15em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  & select {
+    flex: 1 1 140px;
+    text-overflow: ellipsis;
+  }
+}
+
+.direction-reel {
+  display: flex;
+  gap: 9px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px;
+
+  & button {
+    flex: 0 0 clamp(120px, 17cqw, 168px);
+    background: var(--ui-inset);
+    color: var(--ui-dim);
+    border-radius: 9px;
+    overflow: hidden;
+  }
+
+  & button:is(:hover, :focus-visible) {
+    box-shadow: 0 0 0 1px var(--ui-dim);
+  }
+
+  & button[aria-pressed='true'] {
+    background: var(--pia-paper);
+    color: var(--pia-sun);
+    box-shadow: 0 0 0 2px var(--pia-edge);
+  }
+
+  & button > span {
+    display: flex;
+    justify-content: space-between;
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+}
+
+.direction-reel img,
+.direction-asset > :is(img, video) {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: var(--ui-ground);
+}
+
+.direction-ruler {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--ui-hair);
+
+  & span {
+    height: 100%;
+    background: var(--pia-sun);
+    box-shadow: inset -1px 0 var(--ui-pane);
+  }
+
+  & span:nth-child(even) {
+    background: var(--ui-video);
+  }
+}
+
+.direction-leg,
+.direction-speech {
+  display: grid;
+  grid-template-columns: minmax(146px, 21%) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.direction-leg > label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ui-dim);
+}
+
+.direction-assets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.direction-asset,
+.direction-shot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-s1);
+
+  & > .direction-row > .icon-button {
+    margin-inline-start: auto;
+  }
+
+  & > :is(img, video) {
+    max-height: 150px;
+    border-radius: 6px;
+  }
+
+  & > .btn {
+    justify-self: start;
+  }
+}
+
+.direction-camera {
+  flex: 1 1 135px;
+}
+
+@container direction (min-width: 550px) {
+  .direction-asset:only-child {
+    grid-template-columns: clamp(180px, 30%, 260px) minmax(0, 1fr);
+    align-items: center;
+
+    & > :is(img, video, audio) {
+      grid-column: 1;
+      grid-row: 1 / span 3;
+    }
+  }
+}
+
+@container direction (max-width: 490px) {
+  .direction-leg,
+  .direction-speech {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .direction-leg > label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .direction-board .direction-title {
+    max-width: 70%;
+  }
+
+  .direction-board select {
+    flex-basis: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .studio-direction :is(button, select, input:not([type='file'])) {
+    min-height: 38px;
+    min-width: 38px;
+  }
+}

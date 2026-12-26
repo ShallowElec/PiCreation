@@ -109,10 +109,12 @@ function serverName(base: string): string {
 export class Comfy {
   readonly base: string
   readonly #log: (message: string) => void
+  readonly #studio: boolean
 
-  constructor(base: string, log: (message: string) => void) {
+  constructor(base: string, log: (message: string) => void, mode?: 'studio') {
     this.base = base.replace(/\/+$/, '')
     this.#log = log
+    this.#studio = mode === 'studio'
   }
 
   /** Calls the API and reads its JSON answer; a failure says what went wrong in words for the user. */
@@ -132,6 +134,8 @@ export class Comfy {
       body === undefined ? {} : body instanceof FormData ? { method: 'POST', body } : { method: 'POST', body: JSON.stringify(body) }
     return fetch(`${this.base}${path}`, {
       ...init,
+      // A loopback server must not forward a studio upload or prompt to another origin by redirecting it.
+      ...(this.#studio ? { redirect: 'error' } : {}),
       ...(body === undefined || body instanceof FormData ? {} : { headers: { 'content-type': 'application/json' } }),
       ...(signal ? { signal } : {}),
     }).catch((error: unknown) => this.#cut(error, signal))
@@ -196,12 +200,17 @@ export class Comfy {
   }
 
   /** Uploads an input picture under a name of its own; resolves with the name LoadImage takes. */
-  async upload(file: string, signal: CancelSignal): Promise<string> {
+  async upload(file: string, signal: CancelSignal, type = 'image/png'): Promise<string> {
     const form = new FormData()
-    form.append('image', new Blob([await readFile(file)], { type: 'image/png' }), `${randomUUID()}.png`)
-    form.append('type', 'input')
+    const filename = `${randomUUID()}.${type === 'image/jpeg' ? 'jpg' : type === 'image/webp' ? 'webp' : 'png'}`
+    form.append('image', new Blob([await readFile(file, { signal: signal as AbortSignal })], { type }), filename)
+    form.append('type', this.#studio ? 'temp' : 'input')
     form.append('subfolder', 'picreation')
     const { name, subfolder } = await this.json<{ name: string; subfolder?: string }>('/upload/image', form, signal as AbortSignal)
+    if (this.#studio) {
+      if (name !== filename || subfolder !== 'picreation') throw new Error('本机 ComfyUI 没有确认轨迹生成的临时图片')
+      return `picreation/${name} [temp]`
+    }
     return subfolder ? `${subfolder}/${name}` : name
   }
 

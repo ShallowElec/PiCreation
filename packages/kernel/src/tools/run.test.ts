@@ -548,6 +548,46 @@ it.each([
   expect(end.said ?? '').not.toContain('已经画好帆船')
 })
 
+it.each([false, true])('counts a local split as one result and checks its attached layers (damaged: %s)', async (damaged) => {
+  const catalog = computeCatalog()
+  catalog.backends.find((b) => b.id === 'desk')!.local = true
+  const model = catalog.models.find((m) => m.id === 'local')!
+  model.capabilities = ['studio-image']
+  model.creative = { studio: { kind: 'layerd' } }
+  const png = (background: string) => sharp({ create: { width: 64, height: 64, channels: 4, background } }).png()
+  vi.spyOn(backends, 'runner').mockReturnValue({
+    async generate(_, hooks) {
+      const outputs = []
+      for (const color of ['red', 'green', 'blue']) {
+        const file = join(dir, `${color}.png`)
+        await png(color).toFile(file)
+        outputs.push({ kind: 'image' as const, file, mime: 'image/png', width: 64, height: 64 })
+      }
+      await hooks.made(0, { outputs })
+    },
+  })
+  const { nodes, registry, dispatcher } = await setup(['local'], { catalog })
+  const media = [{ kind: 'image', asset: await session.project.putAsset(await png('white').toBuffer()), width: 64, height: 64 }]
+  const studio = { spec: { kind: 'layerd', layers: 2 }, media }
+  session.execute({ command: 'image.setRecipe', args: { id: nodes[0], recipe: { creation: { studio } } } }, undefined)
+  const models = fauxAgentModels([
+    fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: ['r1'] }), { stopReason: 'toolUse' }),
+    async () => {
+      const card = session.bus.document.nodes[nodes[0]!]!.params as ImageParams
+      if (damaged) await writeFile(session.project.assetPath(card.results[0]!.layers![1]!.asset)!, 'broken')
+      return fauxAssistantMessage('全部完成')
+    },
+  ])
+  const service = serviceFor(registry, dispatcher, models)
+  const { turn } = await service.prompt('只用本机，拆分海报图层。')
+  const words = expect.stringContaining(damaged ? '生成文件缺失' : '已生成 1 个结果')
+  const outcome = damaged ? { outcome: 'error', message: words } : { outcome: 'done', reply: words }
+  await expect
+    .poll(async () => (await service.state(OWNER)).receipts.find((r) => r.turn === turn))
+    .toMatchObject({ ...outcome, counts: { generated: 1 } })
+})
+
 it.each(['p1', 'p2'])('reconciles a failed run only when its own card succeeds next (redrawing %s)', async (next) => {
   const live = new Live({
     open: () => session,
@@ -1079,6 +1119,8 @@ describe('catalogue runs', () => {
     })
     for (const tool of editTools({
       views: { of: () => undefined, active: () => undefined, command: unused },
+      prepared: { add: unused },
+      mediaInfo: unused,
       catalog: () => catalog,
       newRecipe,
       runOn,
@@ -1612,6 +1654,46 @@ describe('a run the person said no to', () => {
     const result = await call('generate', { items: ['p1'] }, 't1', 'review')
     expect(result.text).toContain(changed ? 'Not done yet' : 'The person said no to q1')
     expect(queued()).toEqual([])
+  })
+  it('reviews a changed source on a refused studio run without publishing its file identity in the question', async () => {
+    vi.spyOn(backends, 'offering').mockReturnValue({
+      models: [
+        {
+          id: 'cloud',
+          name: 'Layers',
+          tiers: [],
+          backend: 'fal',
+          capabilities: ['studio-image'],
+          creative: { studio: { kind: 'layerd' } },
+        },
+      ],
+      backends: [{ id: 'fal', local: true, offers: { loras: [], vaes: [], samplers: [], schedulers: [], controls: [] } }],
+    })
+    const { call, nodes, answer } = await setup(['cloud'])
+    const args = { items: ['p1'] }
+    const set = (hash: string) =>
+      done('image.setRecipe', {
+        id: nodes[0],
+        recipe: {
+          width: 96,
+          height: 64,
+          creation: {
+            studio: {
+              spec: { kind: 'layerd', layers: 4 },
+              media: [{ kind: 'image', asset: hash.repeat(64) + '.png', width: 96, height: 64 }],
+            },
+          },
+        },
+      })
+    set('a')
+    await call('generate', args, 't1', 'review')
+    const facts = session.questions!.pending()[0]?.lines[0]?.facts
+    expect(facts).toContainEqual(expect.stringContaining('设计稿拆层'))
+    expect(JSON.stringify(facts)).not.toContain('a'.repeat(64))
+    await answer(false)
+    expect((await call('generate', args, 't1', 'review')).text).toContain('The person said no')
+    set('b')
+    expect((await call('generate', args, 't1', 'review')).text).toContain('Not done yet')
   })
   it('shows the effective guidance in approval and compares the actual motion words on a refused video', async () => {
     vi.spyOn(backends, 'offering').mockReturnValue({

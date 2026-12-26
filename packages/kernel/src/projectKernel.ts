@@ -624,8 +624,11 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   tools.register(finishTask)
   tools.register(checkQuestion)
   const newRecipe = (prompt: string, account: string) => newPictureRecipe(settings(account), catalog(account), prompt)
+  const prepared = new PreparedDownloads(base)
   for (const tool of editTools({
     views,
+    prepared,
+    mediaInfo: (session, asset) => render.studioMediaInfo(session, asset),
     catalog,
     newRecipe,
     runOn: (model, backend, account) => backends.runOn(model, backend, account),
@@ -666,7 +669,6 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     listen && ((host, port, tls) => listen(kernel, host, port, tls, true, true)),
     LAN_SHARE,
   )
-  const prepared = new PreparedDownloads(base)
   const thumbnailAt = thumbnails(thumbDir)
   registerReadTools(tools, {
     views,

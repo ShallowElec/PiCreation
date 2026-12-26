@@ -396,6 +396,10 @@ export function useEditMode(m: EditMode) {
       if (!item?.p.recipe) return
       const { doc } = store.state
       const made = item.p.results[result ?? item.p.current]?.made
+      if ((made?.recipe ?? item.p.recipe).creation?.studio) {
+        store.set({ studio: { id, result: result ?? item.p.current, reuse: true } })
+        return
+      }
       const source = promptSource(doc, id)
       const text = source && !(made && snippetDifference(doc, id, made)) ? source : undefined
       const was =

@@ -18,6 +18,14 @@ To move to a new release: set `RELEASE` in `host/managed.ts` (tag, archive addre
 
 Each checkpoint is a model whose id is its name in ComfyUI (`SD15/dreamshaper_8.safetensors`). It runs in a built-in workflow: CheckpointLoaderSimple, the LoRAs chained through LoraLoader, VAELoader when a VAE is chosen, CLIPTextEncode for the description and for what must not appear, KSampler, VAEDecode and PreviewImage, which leaves the picture in ComfyUI's temp folder rather than among the user's outputs. Text to image starts from EmptyLatentImage; a redraw loads the input picture, scales it to the size asked (ImageScale, lanczos, centred crop) and encodes it, with the strength as KSampler's `denoise`; an inpaint loads the mask's red channel (LoadImageMask) and keeps the latent outside it (SetLatentNoiseMask). A sampler or scheduler ComfyUI does not list, such as one picked for another backend, becomes `euler` or `normal`.
 
+## Wan-Move trajectories
+
+轨迹生成 uses the [Wan-Move 480p workflow](https://docs.comfy.org/tutorials/video/wan/wan-move), without the optional distilled LoRA. It needs the managed ComfyUI or a trusted local instance explicitly set at a loopback origin, not one found by default. Use the pinned ComfyUI v0.45.0 with the built-in WanMoveTracksFromCoords and WanMoveTrackToVideo nodes. The plugin requires a primary CUDA GPU with at least 12 GB of VRAM and 32 GB of system RAM. In 引擎与平台, download the four missing safetensors for the managed instance (about 24.7 GB in total); for a separate instance put them in its own `models` folders as listed on the model. No node pack is needed.
+
+Draw on the centred crop (832×480, or 480×832 in portrait). Each radius is a fraction of the short side. Paths are timed over 81 frames at 16 fps; the model samples the paths every fourth frame on an 8-pixel grid. A run sends the still to ComfyUI's temporary folder and saves the MP4 in its `output/video` folder as well as in the project.
+
+To exercise the native nodes without weights, set `PICREATION_COMFYUI_ROOT` to the local release folder and `PICREATION_COMFYUI_PYTHON` to its environment's Python executable, and run `pnpm exec vitest run plugins/backend-comfyui/host/wanMove.test.ts`. The test starts an isolated, offline CPU server with no custom nodes.
+
 ## Imported workflows
 
 Each `.json` file in the folders under the plugin's setting 工作流文件夹 is a model of its own, named after the file: a workflow in API format (saved from ComfyUI with Export (API)) as it is, and one saved in the editor's format, with `nodes` and `links`, converted on every refresh as a template is (below). A file that is neither, cannot be read or cannot be converted is listed all the same, with the note 不支持; checking a run of it says why, and a run fails with that before anything is uploaded:

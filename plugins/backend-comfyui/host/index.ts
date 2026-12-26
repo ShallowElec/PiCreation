@@ -15,7 +15,7 @@
 import { createHash, randomInt } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { basename, extname, join, posix } from 'node:path'
+import { basename, extname, isAbsolute, join, posix } from 'node:path'
 import type {
   Backend,
   BackendCatalog,
@@ -49,6 +49,7 @@ import { imageInputsOf, marksOf, picturesLacking, type Marks } from './marks.ts'
 import type { Nodes } from './nodes.ts'
 import { stepsOf } from './packSteps.ts'
 import { downloadOf, lacking, libraryKindOf, listedFiles, relocate, templatesOf, type ModelFile, type Template } from './templates.ts'
+import { inspectMove, LOCAL_ONLY, MOVE, moveGraph, moveOrigin, moveProblem, NEED_MOVE, type MoveSetup } from './wanMove.ts'
 import {
   builtIn,
   capabilitiesOf,
@@ -114,6 +115,7 @@ interface Offers {
   schedulers: string[]
   loras: string[]
   vaes: string[]
+  move?: MoveSetup
 }
 
 /**
@@ -233,6 +235,14 @@ async function outputOf(file: string, r: GenerateRequest): Promise<Output | null
   return mime && { kind: 'image', file, mime, width: r.width, height: r.height }
 }
 
+/** A plan may name a future input, but a submission always has to supply an actual still. */
+async function moveSource(r: GenerateRequest): Promise<string> {
+  const file = r.media![0]!
+  const input = isAbsolute(file) && (await outputOf(file, r).catch(() => null))
+  if (!input) throw new Error('无法读取轨迹生成的起始图片，请选择项目内的 PNG、JPEG 或 WebP 图片')
+  return input.mime
+}
+
 export class ComfyBackend implements Backend {
   readonly id = 'comfyui'
   /** The plugin's own ComfyUI's engines, the node packs its workflows need or it has, and the files its templates lack. */
@@ -339,6 +349,7 @@ export class ComfyBackend implements Backend {
         tiers: [],
         ...file('checkpoints', name),
       })),
+      ...(offers?.move && moveOrigin(this.#base, this.#managed, this.#host.credentials.get('url')) ? [offers.move.model] : []),
       ...(offers ? this.#workflows : []).flatMap((w) => {
         // One that cannot be converted never runs, so nothing set up would make it.
         const lacking = w.unsupported ? [] : this.#lacks(w, this.#needs)
@@ -392,8 +403,8 @@ export class ComfyBackend implements Backend {
     return () => this.#listeners.delete(listener)
   }
 
-  #comfy(server: string): Comfy {
-    return new Comfy(server, (message) => this.#host.log(message, 'warn'))
+  #comfy(server: string, mode?: 'studio'): Comfy {
+    return new Comfy(server, (message) => this.#host.log(message, 'warn'), mode)
   }
 
   /** The ComfyUI to use: the one at the address saved, else the managed one, started if need be, else the usual one. */
@@ -468,6 +479,18 @@ export class ComfyBackend implements Backend {
       const chosen = this.#workflows.flatMap((w) => w.marks?.fields.filter((f) => f.field.field.type === 'choice') ?? [])
       const classes = [...new Set([...loaded.map((f) => f.loader), ...chosen.map((f) => f.type)])]
       loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
+      // Never ask the registry to supply these nodes. A workflow/template with a similar name is not proof of support.
+      const local = moveOrigin(comfy.base, managed, saved)
+      if (local && (needs?.info['WanMoveTrackToVideo'] || needs?.info['WanMoveTracksFromCoords'])) {
+        offers.move = await inspectMove(
+          this.#comfy(local, 'studio'),
+          managed ? this.#host.models.list() : undefined,
+          AbortSignal.timeout(LIST_TIMEOUT_MS),
+        ).catch((error: unknown) => {
+          this.#skip(MOVE, message(error))
+          return undefined
+        })
+      }
     }
     if (refresh !== this.#refreshes) return this.#newest
     this.#update(() => {
@@ -707,8 +730,9 @@ export class ComfyBackend implements Backend {
     const files = new Map<string, Lacking>()
     if (!this.#needs?.managed) return files
     const downloads = this.#host.downloads.list()
-    const lack = (file: ModelFile, video: boolean, note: string) => {
+    const lack = (file: ModelFile, video: boolean, note: string, size?: number) => {
       const request = downloadOf(file, video)
+      if (size) request.size = size
       const target = join(request.into === 'models' ? this.#host.models.dir : this.#host.dataDir, request.file)
       const download = downloads.find((d) => d.file === target && d.state !== 'done' && d.state !== 'cancelled')
       const item: LibraryItem = {
@@ -716,6 +740,7 @@ export class ComfyBackend implements Backend {
         kind: libraryKindOf(file),
         name: basename(file.name),
         note,
+        ...(size ? { size, licence: { name: 'Apache-2.0', commercial: true } } : {}),
         state: 'available',
       }
       if (download?.state === 'failed') Object.assign(item, { state: 'failed', problem: download.problem ?? '下载失败' })
@@ -726,6 +751,8 @@ export class ComfyBackend implements Backend {
       }
       files.set(item.id, { item, request, target, ...(download ? { download } : {}) })
     }
+    // The native graph's immutable, hash-checked sources take precedence over a template's mutable URL.
+    for (const file of this.#offers?.move?.missing ?? []) lack(file, true, '轨迹生成「Wan-Move」需要', file.size)
     for (const { template } of this.#workflows)
       for (const file of template?.missing ?? []) {
         const known = files.get(`${FILE}${file.directory}/${file.name}`)
@@ -1030,6 +1057,15 @@ export class ComfyBackend implements Backend {
    */
   async describe(r: GenerateRequest): Promise<RequestDescription> {
     const uploaded = (path: string) => `picreation/${basename(path)}`
+    if (r.model === MOVE || r.creation?.studio) {
+      const refused = this.#refused(r)
+      if (refused) throw new Error(refused)
+      return {
+        title: 'Wan-Move 轨迹生成（本机工作流）',
+        format: 'comfy-api',
+        body: moveGraph(r, r.seed, `${uploaded(r.media![0]!)} [temp]`, this.#offers!.move!.names),
+      }
+    }
     const named = async ({ init, mask, firstFrame, lastFrame, references }: GenerateRequest): Promise<Uploaded> => ({
       ...(init ? { image: uploaded(init.path) } : {}),
       ...(mask ? { mask: uploaded(mask) } : {}),
@@ -1101,7 +1137,15 @@ export class ComfyBackend implements Backend {
 
   async check(r: GenerateRequest): Promise<CheckResult> {
     const refused = this.#refused(r)
-    return refused ? { ok: false, reason: refused } : { ok: true }
+    if (refused) return { ok: false, reason: refused }
+    if (r.model === MOVE && !r.planning) {
+      try {
+        await moveSource(r)
+      } catch (error) {
+        return { ok: false, reason: message(error) }
+      }
+    }
+    return { ok: true }
   }
 
   /**
@@ -1110,6 +1154,12 @@ export class ComfyBackend implements Backend {
    * model file removed since.
    */
   #refused(r: GenerateRequest): string | undefined {
+    if (r.model === MOVE || r.creation?.studio) {
+      const problem = moveProblem(r)
+      if (problem) return problem
+      if (!moveOrigin(this.#base, this.#managed, this.#host.credentials.get('url'))) return LOCAL_ONLY
+      return this.#offers?.move ? this.#offers.move.problem : NEED_MOVE
+    }
     const workflow = this.#workflowOf(r.model)
     if (workflow?.unsupported) return workflow.unsupported
     const lacking = workflow?.marks && picturesLacking(workflow.marks, r)
@@ -1133,7 +1183,7 @@ export class ComfyBackend implements Backend {
 
   async #run(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
     if (r.kind === 'audio') throw new Error('ComfyUI 只能生成图片和视频')
-    if (r.kind === 'video' && !r.model.startsWith(WORKFLOW) && !r.model.startsWith(TEMPLATE))
+    if (r.kind === 'video' && r.model !== MOVE && !r.model.startsWith(WORKFLOW) && !r.model.startsWith(TEMPLATE))
       throw new Error('ComfyUI 的大模型只能生成图片：视频要用保存视频的工作流或模板')
     if (r.kind === 'video' && (r.duration === undefined || r.fps === undefined)) throw new Error('视频请求缺少时长或帧率')
     const refused = this.#refused(r)
@@ -1142,6 +1192,8 @@ export class ComfyBackend implements Backend {
     try {
       return await this.#make(r, job, kept)
     } catch (error) {
+      if (r.model === MOVE && (error as Partial<Failure>).code === 'out_of_memory')
+        throw Object.assign(error as Error, { message: 'Wan-Move 显存不足，请关闭占用显存的程序或换用显存更大的本机显卡' })
       const gone = ['comfy_stopped', 'comfy_unreachable'].includes((error as Partial<Failure>).code ?? '')
       const ended = gone && !job.credentials['url'] ? await this.#runner?.ended() : undefined
       throw ended === undefined ? error : stopFailure(error as Error, ended)
@@ -1156,7 +1208,11 @@ export class ComfyBackend implements Backend {
     })
     const follow = { signal: job.signal, progress: job.progress, ...(r.preview ? { preview: r.preview } : {}) }
     const seed = kept?.seed ?? r.seed ?? randomInt(2 ** 32)
-    let comfy = this.#comfy(kept?.server ?? address.url)
+    const moving = r.model === MOVE
+    const server = moving ? moveOrigin(address.url, address.managed, this.#host.credentials.get('url')) : address.url
+    const changed = kept && (kept.managed !== address.managed || (!kept.managed && kept.server !== server))
+    if (!server || (moving && (address.managed !== this.#managed || changed))) throw new Error(LOCAL_ONLY)
+    let comfy = moving ? this.#comfy(server, 'studio') : this.#comfy(kept?.server ?? server)
     // The plugin's own ComfyUI takes a new port each time it starts, so one kept from before then is gone, and its
     // queue with it. A workflow the server no longer has, because it restarted too, runs again from the start.
     const gone = kept?.managed && kept.server !== address.url
@@ -1177,18 +1233,27 @@ export class ComfyBackend implements Backend {
     try {
       images = kept && !gone ? await comfy.resume(kept, follow) : null
       if (!images) {
-        comfy = this.#comfy(address.url)
-        const upload = (file: string) => comfy.upload(file, job.signal)
-        const graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame, references }) => ({
-          ...(init ? { image: await upload(init.path) } : {}),
-          ...(mask ? { mask: await upload(mask) } : {}),
-          ...(firstFrame ? { first: await upload(firstFrame) } : {}),
-          ...(lastFrame ? { last: await upload(lastFrame) } : {}),
-          ...(references?.length ? { references: await Promise.all(references.map(upload)) } : {}),
-        }))
-        images = await comfy.run(graph, follow, (queued) =>
-          job.submitted({ ...queued, server: address.url, managed: address.managed, seed }),
-        )
+        let graph: Graph
+        if (moving) {
+          job.progress({ phase: '检查本机 Wan-Move 轨迹节点、模型和显存' })
+          const signal = AbortSignal.any([job.signal as AbortSignal, AbortSignal.timeout(LIST_TIMEOUT_MS)])
+          const setup = await inspectMove(comfy, address.managed ? this.#host.models.list() : undefined, signal)
+          if (setup.problem) throw new Error(setup.problem)
+          const type = await moveSource(r)
+          const image = await comfy.upload(r.media![0]!, job.signal, type)
+          graph = moveGraph(r, seed, image, setup.names)
+        } else {
+          comfy = this.#comfy(server)
+          const upload = (file: string) => comfy.upload(file, job.signal)
+          graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame, references }) => ({
+            ...(init ? { image: await upload(init.path) } : {}),
+            ...(mask ? { mask: await upload(mask) } : {}),
+            ...(firstFrame ? { first: await upload(firstFrame) } : {}),
+            ...(lastFrame ? { last: await upload(lastFrame) } : {}),
+            ...(references?.length ? { references: await Promise.all(references.map(upload)) } : {}),
+          }))
+        }
+        images = await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server, managed: address.managed, seed }))
       }
       await this.#holding(comfy)
     } finally {

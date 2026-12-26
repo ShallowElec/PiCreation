@@ -1,4 +1,6 @@
-import type { ExportMeta, Made } from '@picreation/plugin-api'
+import { trajectorySchema, type ExportMeta, type Made } from '@picreation/plugin-api'
+import { sameGeneration } from './shared/delivery'
+import { studioMedia, type Layer } from './shared/studio'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import type { Job } from './backend'
 import { lacks, type Finished, type KeptRun, type KeptRuns, type PaidRequest } from './keptRuns'
@@ -88,7 +90,10 @@ export class GenerationResults {
   async #store(asked: Job, made: Made, at: number, ms: number, sentTo: string | undefined): Promise<Result[]> {
     // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
     const job = { ...asked, recipe: renamedRecipe(asked.recipe, (kind, id) => this.#use.backends.current(kind, id)) }
-    const share = made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
+    const spec = job.recipe.creation?.studio?.spec
+    const stack = spec?.kind === 'layerd' || spec?.kind === 'layered'
+    const grouped = stack || spec?.kind === 'track'
+    const share = grouped ? made.cost : made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
     const provenance = this.#use.backends.provenance(job, sentTo)
     const modelName = provenance?.models.find((m) => m.kind === 'model')?.name
     const meta: ExportMeta = {
@@ -116,11 +121,33 @@ export class GenerationResults {
       ...(provenance ? { provenance } : {}),
     }
     const results: Result[] = []
-    for (const output of made.outputs) {
-      if (output.kind === 'image') await this.#use.backends.embed(output.file, output.mime, meta)
-      const media = await storeMedia(this.#use.project, output, label)
-      results.push({ ...media, made: record })
-    }
+    if (grouped) {
+      const [main, ...parts] = made.outputs
+      if (!main || main.kind === 'audio' || parts.some((p) => p.kind === 'audio' || p.width !== main.width || p.height !== main.height))
+        throw new Error('缺少合成结果或附属素材尺寸不一致')
+      if (stack) {
+        if (!parts.length || parts.length > spec.layers || made.outputs.some((p) => p.kind !== 'image' || p.mime !== 'image/png'))
+          throw new Error('拆层需要合成图和同尺寸的 PNG 图层')
+        const layers: Layer[] = []
+        for (const part of parts) {
+          const { asset } = await storeMedia(this.#use.project, part, label)
+          layers.push({ asset, name: '图层 ' + (layers.length + 1), x: 0, y: 0, scale: 1, opacity: 1, visible: true })
+        }
+        results.push({ ...(await storeMedia(this.#use.project, main, label)), made: record, layers })
+      } else {
+        const path = trajectorySchema.safeParse(made.trajectory)
+        const [mask] = parts
+        if (!path.success || main.kind !== 'video' || parts.length !== 1 || mask?.kind !== 'video')
+          throw new Error('追踪需要效果视频、蒙版视频和完整运动轨迹')
+        const tracking = { mask: studioMedia(await storeMedia(this.#use.project, mask, label)), points: path.data }
+        results.push({ ...(await storeMedia(this.#use.project, main, label)), made: record, tracking })
+      }
+    } else
+      for (const output of made.outputs) {
+        if (output.kind === 'image' && !spec) await this.#use.backends.embed(output.file, output.mime, meta)
+        const media = await storeMedia(this.#use.project, output, label)
+        results.push({ ...media, made: record })
+      }
     this.#use.backends.used(job)
     return results
   }
@@ -185,7 +212,7 @@ export class GenerationResults {
     const listed = [...p.results]
     let current: number | undefined
     for (const [i, result] of results.entries()) {
-      let at = listed.findIndex((r) => r.asset === result.asset)
+      let at = listed.findIndex((r) => sameGeneration(r, result))
       if (at < 0) at = listed.push(result) - 1
       if (i < shown) current ??= at
     }

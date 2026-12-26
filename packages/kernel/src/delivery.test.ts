@@ -368,6 +368,25 @@ describe('exporting pictures', () => {
       ])
     })
 
+    it('does not substitute the current plain recipe for a studio run that made the same preview', async () => {
+      const node = await picture('渡船', recipe('渡船', 5))
+      const p = readImage((await kernel.session()).document.nodes[node])!
+      const result = p.results[0]!
+      const studio = { spec: { kind: 'layerd', layers: 2 }, media: [{ kind: 'image', asset: result.asset, width: 64, height: 48 }] }
+      const first = { ...result, made: { recipe: { ...p.recipe!, creation: { studio } }, inputs: [], at: 4 } }
+      const pictures = [{ node, state: { step: null, asset: result.asset, at: 4 } }]
+      const out = await folder()
+      const exportFirst = () => kernel.exportPictures(options([], { pictures, metadata: true }), out, 'job')
+      const set = (results: object[]) =>
+        kernel.execute({ command: 'node.setParams', args: { id: node, params: { results, current: results.length - 1 } } })
+      await set([first, result])
+      await exportFirst()
+      const png = await kernel.importImage(await readFile(join(out, '渡船.png')))
+      expect((await kernel.pictureInfo(png)).recipe).toBeNull()
+      await set([result])
+      await expect(exportFirst()).rejects.toThrow('要导出的图片已删除')
+    })
+
     it('refuses one that is gone, and writes no other in its place', async () => {
       const { node } = await edited()
       const out = await folder()
@@ -740,6 +759,46 @@ describe('recipe files', () => {
     expect(inputEdges(after, a2 ?? '')).toEqual([])
     expect(file?.pictures[0]?.inputs).toEqual([{ role: 'control', name: '外面' }])
     expect(file?.pictures[0]?.model).toEqual({ id: 'moss-image', name: 'MOSS Image' })
+  })
+
+  it('refuses standalone settings for a studio recipe, even among ordinary pictures, and exports only the finished image', async () => {
+    const plain = await picture('临海', recipe('蓝天', 7))
+    const source = readImage((await kernel.session()).document.nodes[plain])!.results[0]!
+    const studio = {
+      spec: { kind: 'layerd' as const, layers: 2 },
+      media: [{ kind: 'image' as const, asset: source.asset, width: source.width, height: source.height }],
+    }
+    const id = await picture('合成图', { ...recipe('灯塔', 5), creation: { studio } })
+    const out = await folder()
+    await expect(kernel.saveRecipes([plain, id], out)).rejects.toThrow(/复制整张卡片或导出项目/)
+    expect(await readdir(out)).toEqual([])
+    expect(await kernel.recipeText([id])).toBeNull()
+    await kernel.exportPictures(options([id], { metadata: true }), out, 'job')
+    const file = await readFile(join(out, '合成图.png'))
+    expect(file.includes(source.asset)).toBe(false)
+    expect((await kernel.pictureInfo(await kernel.importImage(file))).recipe).toBeNull()
+  })
+
+  it('never lets a separate recipe file select project media for a studio operation or a masked edit', () => {
+    const asset = `${'e'.repeat(64)}.png`
+    const studio = { spec: { kind: 'layerd', layers: 3 }, media: [{ kind: 'image', asset, width: 64, height: 48 }] }
+    const edit = { id: 's', on: true, ...inpaint(asset) }
+    const imported = (creation: object) => {
+      const p = {
+        name: '图',
+        size: 80,
+        position: { x: 0, y: 0 },
+        model: { id: 'm' },
+        recipe: { ...recipe('灯塔', 1), creation },
+        edits: [edit],
+        inputs: [],
+      }
+      return importRecipes(JSON.stringify({ app: 'PiCreation', kind: 'recipes', version: 2, exported: '', pictures: [p] }), p.position)
+    }
+    expect(imported({ studio })).toMatch(/无法携带创作工具所需的素材/)
+    const plain = imported({})
+    if (typeof plain === 'string') throw new Error(plain)
+    expect(plain.nodes[0]?.params.steps[0]?.settings['mask']).toBeNull()
   })
 
   it('carry the values of plugins’ recipe fields, kept whether their plugin is here or not', async () => {

@@ -29,6 +29,7 @@ import {
   type Progress,
   recipeFieldProblem,
   type RequestDescription,
+  type StudioTool,
   type SelectionWay,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugin-api/quality'
@@ -62,6 +63,7 @@ import {
 import { isPictureAsset } from './shared/mediaId'
 import {
   autoV2,
+  costsNothing,
   entryOf,
   familyOf,
   formerRefs,
@@ -74,6 +76,8 @@ import {
 } from './shared/models'
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { creativePlan } from './shared/creativePlan'
+import { directorFrames } from './shared/studio'
+import { annotate } from './annotation'
 import { withoutLegacyDesign } from './shared/creationMigration'
 import type { Drawing } from './shared/drawing'
 import { NEED_KIND, readiness } from './shared/readiness'
@@ -88,17 +92,7 @@ import {
   type Offer,
   type StepPlaces,
 } from './shared/places'
-import {
-  costsNothing,
-  engineProblem,
-  goesByItself,
-  modelForTask,
-  notApproved,
-  ownMachine,
-  pageElsewhere,
-  SMALL_TOOLS,
-  unfitWhy,
-} from './shared/standing'
+import { engineProblem, goesByItself, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS, unfitWhy } from './shared/standing'
 import {
   asksNoMore,
   perRun,
@@ -527,7 +521,8 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
         (!m.creative.transparent || allowed.includes('text-to-image') || allowed.includes('image-to-image')) &&
         (!m.creative.background || allowed.includes('references')) &&
         (!m.creative.motion || allowed.includes('text-to-video') || allowed.includes('image-to-video')) &&
-        (!m.creative.drawing || allowed.includes('control'))
+        (!m.creative.drawing || allowed.includes('control')) &&
+        (!m.creative.studio || supportsStudio(m.creative.studio, allowed))
       if (!supports) return refused(`模型「${m.name}」的创作工具与能力不匹配，请更新插件`, `model ${m.name}: invalid creative tools`)
     }
     const problem = selectionProblem(m)
@@ -542,6 +537,28 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
  */
 const carriersOf = (m: ModelChoice): readonly string[] | undefined =>
   'carriedBy' in m && Array.isArray(m.carriedBy) ? m.carriedBy.filter((a): a is string => typeof a === 'string') : undefined
+
+function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[]) {
+  if ((video && kind !== 'reference' && kind !== 'portrait' && kind !== 'track') || (audio && kind !== 'direct' && kind !== 'reference'))
+    return false
+  switch (kind) {
+    case 'annotate':
+      return allowed.includes('references')
+    case 'direct':
+      return allowed.includes('image-to-video')
+    case 'reference':
+      return allowed.includes('references') && allowed.includes('text-to-video')
+    case 'track':
+    case 'move':
+      return allowed.includes('studio-video')
+    case 'portrait':
+      return allowed.includes('studio-image') && allowed.includes('studio-video')
+    case 'layerd':
+    case 'layered':
+    case 'relight':
+      return allowed.includes('studio-image')
+  }
+}
 
 /** A recipe's model and sampling in a request's terms. */
 const sampling = (r: Recipe) => ({
@@ -574,7 +591,7 @@ export function requestFor(
   dir: string,
 ): GenerateRequest {
   const r = job.recipe
-  const path = (input: Input) => {
+  const path = (input: Pick<Input, 'asset'>) => {
     const file = assetPath(input.asset)
     if (!file) throw new Error('找不到输入图片：重新连接或断开')
     return file
@@ -585,6 +602,9 @@ export function requestFor(
   const info = 'models' in catalog ? catalog : catalog.offering
   const on = 'models' in catalog ? undefined : catalog.on
   const plan = creativePlan(info, r, job.inputs, on)
+  const studio = plan.creation?.studio
+  const active = studio && r.creation?.studio
+  const duration = studio?.kind === 'direct' ? directorFrames(studio) / 24 : r.duration
   const adapter = control && (r.control.adapter || plan.control?.id || controlFor(info, r.model, catalog.controls, on, r.control.kind)?.id)
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
   const plugins = withoutLegacyDesign(currentValues(r))
@@ -593,10 +613,11 @@ export function requestFor(
     ...sampling(r),
     prompt: plan.prompt,
     ...(plan.creation && { creation: plan.creation }),
+    ...(active && { media: active.media.map(path) }),
     seed: r.seed === null ? null : (r.seed + index) % 2 ** 32,
     width: r.width,
     height: r.height,
-    ...(r.output === 'image' ? {} : { duration: r.duration }),
+    ...(r.output === 'image' ? {} : { duration }),
     ...(r.output === 'video' ? { fps: r.fps } : {}),
     ...(init ? { init: { path: path(init), strength: r.strength } } : {}),
     ...(references.length ? { references: references.map(path) } : {}),
@@ -1193,9 +1214,19 @@ export class Backends {
         own.set(id, c.id)
         return [listedBefore.length > 0 ? { ...c, id, formerIds: [...(c.formerIds ?? []), ...listedBefore] } : { ...c, id }]
       })
+    const models = named(reported.models, names.model)
+    // A worker's local runtime is local to the worker, not to the project that owns these files.
+    const declared = this.#declared.find((d) => d.id === backend)
+    if (!reported.local || reported.cloud || this.#proxies.has(backend) || declared?.machine !== undefined || declared?.billed) {
+      for (const m of models)
+        if (m.creative?.studio) {
+          const { studio: _, ...other } = m.creative
+          m.creative = other
+        }
+    }
     this.#catalogs.set(backend, {
       ...reported,
-      models: named(reported.models, names.model),
+      models,
       loras: named(reported.loras, names.lora),
       vaes: named(reported.vaes, names.vae),
       controls: named(reported.controls, names.control),
@@ -2888,6 +2919,7 @@ export class Backends {
   /** Why the actual picture inputs in a queued job do not fit the model at its selected running place. */
   #inputIssue(catalog: BackendCatalog, job: Job): string | null {
     // Text snippets have already been composed into the recipe prompt; only image roles travel in a queued job.
+    if (job.recipe.creation?.studio) return creativePlan(catalog, job.recipe, job.inputs).problem ?? null
     return (
       inputIssue(
         catalog,
@@ -3088,6 +3120,7 @@ export class Backends {
       let job: Job
       try {
         if (sent) {
+          if (sent.request?.creation?.studio || asked.recipe.creation?.studio) throw new Error('本机创作任务不能作为平台订单恢复')
           on = await this.#holder(sent.to, asked.account, signal)
           // What it reads was sent with it.
           job = { ...asked, inputs: [] }
@@ -3105,6 +3138,13 @@ export class Backends {
       const dir = await this.#folder(backend, 'run')
       try {
         const request = { ...(sent?.request ?? requestFor(job, i, catalog, assetPath, dir)), dir, preview: join(dir, 'preview.png') }
+        if (job.recipe.creation?.studio && !request.creation?.studio) throw new Error('创作工具不可用，请检查本机模型和素材')
+        const spec = request.creation?.studio
+        if (spec) {
+          if (!catalog.local || catalog.cloud || this.#proxies.has(backend)) throw new Error('请使用本机创作模型')
+          signal.throwIfAborted()
+        }
+        const restore = spec?.kind === 'annotate' ? await annotate(request, spec) : undefined
         const started = Date.now()
         let last = 0
         let kept = state
@@ -3153,7 +3193,11 @@ export class Backends {
                 }
               : hooks.paid && ((to, r, price) => hooks.paid?.(i, to, r, price)),
           )
-          completed = !signal.aborted && !made.note && made.outputs.length === 1
+          if (restore) {
+            signal.throwIfAborted()
+            await restore(made)
+          }
+          completed = !signal.aborted && !made.note && (made.outputs.length === 1 || !!spec)
         } finally {
           clearInterval(ticking)
           finish?.(completed)

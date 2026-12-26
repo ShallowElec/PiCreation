@@ -1,0 +1,55 @@
+.studio-relight .ui-digits {
+  margin-left: auto;
+  color: var(--ui-dim);
+}
+
+.relight-ray {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: #fff;
+  stroke: #fff;
+  stroke-width: 1.5;
+  filter: drop-shadow(0 1px 1px #000b);
+
+  & line {
+    stroke-dasharray: 4 4;
+  }
+}
+
+.relight-source {
+  position: absolute;
+  translate: -50% -50%;
+  border: 2px solid white;
+  border-radius: 50%;
+  width: 19px;
+  height: 19px;
+  background: currentColor;
+  box-shadow:
+    0 0 0 1px #0009,
+    0 2px 7px #0006;
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  & i {
+    position: absolute;
+    inset: -4px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    box-shadow: 0 0 5px currentColor;
+    pointer-events: none;
+  }
+}
+
+.relight-swatch {
+  display: inline-block;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  box-shadow: inset 0 0 0 1px #0002;
+}

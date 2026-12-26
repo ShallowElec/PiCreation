@@ -3,6 +3,7 @@ import type { ViewCommand } from '@picreation/kernel/shared/view'
 import { useEffect } from 'react'
 import { opensExternally } from '../../shared/external'
 import { failed } from '../actions'
+import { download } from '../actions/files'
 import { ACTION_MS } from '../actions/projects'
 import { api, client } from '../bridge'
 import { openShares } from '../chrome/ExportCard'
@@ -21,7 +22,8 @@ function offer(store: Store, command: ViewCommand, importRecipes: () => void): v
   const title = target.kind === 'agent' ? '查看给 Agent 的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
   const form = target.kind === 'place' && target.form
   const pending = !form ? '' : form.kind === 'token' ? '（尚未创建）' : '（尚未生成邀请）'
-  const suggest = () => toast(`${name} 建议：${title}${pending}`, ACTION_MS, { label: '去看看', run: show })
+  const suggest = () =>
+    toast(`${name} 建议：${title}${pending}`, ACTION_MS, { label: target.kind === 'layerDownload' ? '下载' : '去看看', run: show })
   const show = () => {
     const state = store.state
     if (!current() || account !== drafterOf(state) || !holds(state, 'edit') || state.closed || state.signedOut) return
@@ -37,6 +39,10 @@ function offer(store: Store, command: ViewCommand, importRecipes: () => void): v
       if (where.section && !sections.some((s) => s.id === where.section)) return void toast('当前账号或设备无法打开此页面')
       jump(store, where)
       return
+    }
+    if (target.kind === 'layerDownload') {
+      if (!manual || !/^[0-9a-f-]{36}$/.test(target.id)) return
+      return download(`export/${target.id}`)
     }
     if (target.kind === 'external') {
       if (!opensExternally(target.url, false)) return void toast('只能打开 HTTPS 网页')

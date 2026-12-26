@@ -1,0 +1,303 @@
+import { studioSpecSchema, trajectorySchema, type StudioTool, type StudioKind, type StudioSpec } from '@picreation/plugin-api'
+import { z } from 'zod'
+import { mediaAssetSchema, kindOf, type MediaAsset } from './media'
+import { PICTURE_ID, mediaKindOf } from './mediaId'
+
+/** Frozen media references belong to the project, never to a plugin's parameter bag. */
+const source = mediaAssetSchema
+  .required({ kind: true })
+  .extend({ poster: z.string().regex(PICTURE_ID).optional() })
+  .strict()
+  .refine((m) => mediaKindOf(m.asset) === m.kind || (m.kind === 'audio' && m.asset.endsWith('.mp4')), '素材格式与类型不符')
+export type StudioMedia = z.infer<typeof source>
+export function studioMedia(m: MediaAsset): StudioMedia {
+  const { asset, width, height, poster, duration, fps } = m
+  return { kind: kindOf(m), asset, width, height, ...(poster && { poster }), ...(duration && { duration }), ...(fps && { fps }) }
+}
+export const studioSchema = z
+  .strictObject({ spec: studioSpecSchema, media: z.array(source).min(1).max(15) })
+  .refine(
+    ({ spec, media }) =>
+      spec.kind !== 'reference' ||
+      (spec.subjects.length === media.length && media.every((_, i) => spec.subjects.some((s) => s.index === i))),
+    '请给每份素材分别指定用途',
+  )
+export type Studio = z.infer<typeof studioSchema>
+export type TimedPoint = z.infer<typeof trajectorySchema>[number]
+const offset = z.number().min(-2).max(2)
+export const MAX_LAYERS = 32
+export const layerSchema = z.strictObject({
+  asset: z.string().regex(PICTURE_ID),
+  name: z.string().trim().min(1).max(240),
+  x: offset,
+  y: offset,
+  scale: z.number().min(0.01).max(4),
+  opacity: z.number().min(0).max(1),
+  visible: z.boolean(),
+})
+export type Layer = z.infer<typeof layerSchema>
+export const layersSchema = z.array(layerSchema).min(1).max(MAX_LAYERS)
+export const trackingSchema = z.strictObject({ mask: source.refine((m) => m.kind === 'video'), points: trajectorySchema })
+
+export const studioTitle: Record<StudioKind, string> = {
+  annotate: '批注改图',
+  direct: '关键帧导演',
+  reference: '参考导演',
+  layerd: '设计稿拆层',
+  layered: '生成式拆层',
+  track: '视频追踪',
+  relight: '重新打光',
+  portrait: '人像表演',
+  move: '轨迹生成',
+}
+
+/** Inputs can be incomplete while editing; the stored recipe is validated separately on apply. */
+export function studioDefault(kind: StudioKind, first: StudioMedia): Studio {
+  const media = [first]
+  switch (kind) {
+    case 'annotate':
+      return { media, spec: { kind, mode: 'guide', marks: [] } }
+    case 'direct':
+      return { media, spec: { kind, segments: [] } }
+    case 'reference':
+      return {
+        media,
+        spec: {
+          kind,
+          seconds: 5,
+          subjects: [{ index: 0, role: first.kind === 'image' ? '人物' : first.kind === 'video' ? '动作' : '声音' }],
+          shots: [{ start: 0, end: 5, camera: '固定机位', action: '' }],
+        },
+      }
+    case 'layerd':
+      return { media, spec: { kind, layers: 6 } }
+    case 'layered':
+      return { media, spec: { kind, layers: 4, resolution: 640 } }
+    case 'track':
+      return { media, spec: { kind, effect: 'mask', amount: 0.7, points: [] } }
+    case 'relight':
+      return { media, spec: { kind, x: 0.15, y: 0.2, color: '#FFE5BF', strength: 0.8, mode: 'light' } }
+    case 'portrait':
+      return {
+        media,
+        spec: { kind, face: [0.2, 0.1, 0.8, 0.85], yaw: 0, pitch: 0, roll: 0, eyes: 0, mouth: 0, smile: 0, gazeX: 0, gazeY: 0, motion: 1 },
+      }
+    case 'move':
+      return { media, spec: { kind, tracks: [], steps: 30 } }
+  }
+}
+
+export function studioOutput({ spec, media }: Studio): 'image' | 'video' {
+  switch (spec.kind) {
+    case 'track':
+    case 'move':
+    case 'direct':
+    case 'reference':
+      return 'video'
+    case 'portrait':
+      return media.length > 1 ? 'video' : 'image'
+    case 'annotate':
+    case 'layerd':
+    case 'layered':
+    case 'relight':
+      return 'image'
+  }
+}
+export const directorFrames = (s: Extract<StudioSpec, { kind: 'direct' }>) => s.segments.reduce((sum, p) => sum + p.frames - 1, 1)
+
+const unit = (value: number) => Math.max(0, Math.min(1, value))
+
+/** Masks and motion hints refer to the uncropped frame. Native tracks are already in output space. */
+export function projectTrack(points: TimedPoint[], aspect: number | undefined, output: number): { points: TimedPoint[]; clipped: number } {
+  if (!aspect || aspect === output) return { points, clipped: 0 }
+  const scaleX = Math.max(1, aspect / output)
+  const scaleY = Math.max(1, output / aspect)
+  let clipped = 0
+  const projected = points.map((p) => {
+    const x = 0.5 + (p.x - 0.5) * scaleX
+    const y = 0.5 + (p.y - 0.5) * scaleY
+    if (x < 0 || x > 1 || y < 0 || y > 1) clipped++
+    return { x: unit(x), y: unit(y), t: p.t }
+  })
+  return { points: projected, clipped }
+}
+
+const firstVisual = (media: Studio['media']) => media.find((m) => m.kind !== 'audio')
+
+export function moveSize(media: Studio['media']) {
+  const first = firstVisual(media)
+  const portrait = first && first.width < first.height
+  return { width: portrait ? 480 : 832, height: portrait ? 832 : 480, duration: 81 / 16, fps: 16 }
+}
+
+export function studioSize({ spec, media }: Studio): { width: number; height: number; duration?: number; fps?: number } {
+  if (spec.kind === 'move') return moveSize(media)
+  const first = firstVisual(media)
+  const width = first?.width ?? 832,
+    height = first?.height ?? 480
+  const clip = spec.kind === 'direct' || spec.kind === 'reference'
+  const step = clip || spec.kind === 'annotate' ? 32 : 1
+  const factor = Math.min(1, (clip ? 832 : 4096) / Math.max(width, height))
+  const side = (n: number) => Math.max(64, step * Math.round((n * factor) / step))
+  const size = { width: side(width), height: side(height) }
+  if (clip) return { ...size, fps: 24, duration: spec.kind === 'direct' ? Math.max(1, directorFrames(spec) / 24) : spec.seconds }
+  const video = spec.kind === 'track' ? first : spec.kind === 'portrait' ? media[1] : undefined
+  return video
+    ? { ...size, duration: Math.max(1, Math.min(60, video.duration ?? 1)), fps: Math.max(1, Math.min(60, Math.round(video.fps ?? 24))) }
+    : size
+}
+
+/** Runs, approvals and the inspector use the same validation. A saved operation never falls through to text-only generation. */
+export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' | 'video' | 'audio'): string | null {
+  const { spec, media } = studio
+  if (spec.kind !== tool.kind) return `当前模型不支持「${studioTitle[spec.kind]}」，请重新选择本机模型`
+  if (!media.length) return '请选择素材'
+  if (tool.maxInputs && media.length > tool.maxInputs) return `最多使用 ${tool.maxInputs} 份素材`
+  const checked = studioSchema.safeParse(studio)
+  if (!checked.success) return `请检查${studioTitle[spec.kind]}的素材、数量或参数范围`
+  if (studioOutput(studio) !== output) return '输出类型与创作工具不符，请重新保存创作设置'
+  const first = media[0]!
+  if (spec.kind !== 'reference' && first.kind !== (spec.kind === 'track' ? 'video' : 'image'))
+    return spec.kind === 'track' ? '请添加要追踪的视频' : '请先选择一张原图'
+  for (const [i, m] of media.entries()) {
+    if (m.kind !== 'image' && !m.duration) return `素材 ${i + 1} 缺少时长，请重新导入`
+    if (m.kind === 'audio' && m.asset.endsWith('.mp4')) return '声音参考仅支持 WAV、MP3，请先转换音频格式'
+    if (m.kind === 'audio' && !tool.audio) return '本机模型缺少音频参考组件，请先安装或移除声音'
+    if (m.kind === 'video' && spec.kind === 'reference' && !tool.video) return '本机模型缺少视频参考组件，请先安装或移除视频'
+  }
+  const images = media.filter((m) => m.kind === 'image').length
+  switch (spec.kind) {
+    case 'annotate': {
+      if (media.length > 10 || media.length !== images) return '批注仅支持原图和最多 9 张参考图'
+      const seen = new Set<string>()
+      for (const m of spec.marks) {
+        if (m.shape === 'arrow' && spec.mode === 'strict') return '严格保留区域外像素时请用圈或笔刷，箭头只适用于引导'
+        if (m.reference !== undefined && m.reference >= images) return '批注引用的图片已移除，请重新选择'
+        if (seen.has(m.color.toUpperCase())) return '请为每个批注选择不同的颜色'
+        seen.add(m.color.toUpperCase())
+      }
+      break
+    }
+    case 'direct': {
+      if (
+        images !== spec.segments.length + 1 ||
+        media.length !== images + Number(!!spec.audio) ||
+        (spec.audio && media.at(-1)?.kind !== 'audio')
+      )
+        return '每两个相邻关键帧之间需要一段动作，音频需放在最后'
+      if (directorFrames(spec) > 60 * 24) return '合计时长不能超过 60 秒，请减少镜头或缩短分段'
+      break
+    }
+    case 'reference': {
+      const videos = media.filter((m) => m.kind === 'video').length
+      if (images > 9 || videos > 3 || media.length - images - videos > 3) return '最多 9 张图片、3 段视频和 3 段音频'
+      for (const [i, m] of media.entries()) {
+        if (m.kind !== (i < images ? 'image' : i < images + videos ? 'video' : 'audio')) return '参考素材请按图片、视频、声音排序'
+        if (m.kind !== 'audio' && Math.max(m.width, m.height) > 4 * Math.min(m.width, m.height))
+          return '参考图和视频的长边不能超过短边的 4 倍'
+        if (m.kind === 'video' && Math.round(m.duration! * 24) < 13) return '参考视频需至少 13 帧（按 24 帧/秒）'
+      }
+      let previous = 0
+      for (const shot of spec.shots) {
+        if (shot.start < previous || shot.end <= shot.start || shot.end > spec.seconds) return '镜头时间不能重叠或超过片长'
+        if (shot.speaker !== undefined && (!shot.dialogue || shot.speaker >= images)) return '请为发言角色选择图片并填写台词'
+        previous = shot.end
+      }
+      break
+    }
+    case 'track': {
+      if (media.length !== 1 || !first.fps) return '请选择可读取帧率的单个视频'
+      if (first.duration! > 60 || first.fps > 60) return '请先裁到 60 秒内、每秒不超过 60 帧'
+      if (spec.points[0]?.frame !== 0 || !spec.points[0].positive) return '请先在第一帧点选追踪目标'
+      if (spec.effect === 'caption' && !spec.caption?.trim()) return '请输入要跟随目标的文字'
+      if (spec.effect !== 'caption' && spec.caption !== undefined) return '请先选择跟随文字效果'
+      const frames = Math.max(1, Math.round(first.duration! * first.fps))
+      if (spec.points.some((p) => p.frame >= frames)) return '修正点超出视频范围'
+      break
+    }
+    case 'relight':
+      if (images !== media.length || images !== (spec.mode === 'light' ? 1 : 2)) return '灯光模式只用一张前景图，背景模式需再选一张背景图'
+      break
+    case 'portrait': {
+      if (media.length !== (spec.driverFace ? 2 : 1) || (media[1] && media[1].kind !== 'video'))
+        return '请为驱动视频标记人脸范围，或移除视频'
+      if (media[1] && (!media[1].fps || media[1].duration! > 60 || media[1].fps > 60))
+        return '请使用帧率已知、60 秒内且不超过每秒 60 帧的驱动视频'
+      break
+    }
+    case 'move':
+    case 'layerd':
+    case 'layered':
+      if (media.length !== 1) return '此工具只接收一张原图'
+  }
+  return null
+}
+
+/** Translate indexed controls once, before review and execution. No asset identity is put in prompts. */
+export function studioInstructions({ spec, media }: Studio, prompt: string): { spec: StudioSpec; prompt: string } {
+  if (spec.kind === 'direct') {
+    const segments = spec.segments.map((part) => {
+      const words = [prompt.trim(), part.prompt].filter(Boolean).join('\n')
+      return { ...part, prompt: spec.audio && !words.includes('<Audio 1>') ? words + '\nUse <Audio 1> as the reference voice.' : words }
+    })
+    return { spec: { ...spec, segments }, prompt: segments[0]!.prompt }
+  }
+  if (spec.kind === 'annotate') {
+    const shape = { circle: '圈内', arrow: '箭头指向处', brush: '涂抹处' }
+    const marks = spec.marks.map(
+      (m) => m.color + ' ' + shape[m.shape] + (m.reference ? '（参考图 ' + (m.reference + 1) + '）' : '') + '：' + m.text,
+    )
+    return { spec, prompt: [prompt, '编辑图 1，彩色标记只用于指示位置，成图中移除所有标记。', ...marks].filter(Boolean).join('\n') }
+  }
+  if (spec.kind !== 'reference') return { spec, prompt }
+  const counts = { image: 0, video: 0, audio: 0 }
+  const definitions = media.map(({ kind }, i) => {
+    const n = ++counts[kind]
+    const ref = kind === 'image' ? `<Subject ${n}> from <Picture ${n}>` : kind === 'video' ? `<Video ${n}>` : `<Audio ${n}>`
+    return ref + ': ' + spec.subjects.find((s) => s.index === i)!.role
+  })
+  const shots = spec.shots.map(({ start, end, camera, action, speaker, dialogue }, i) => {
+    const actor = speaker === undefined ? 'Voice-over' : `<Subject ${speaker + 1}> (S${speaker + 1})`
+    return `[Shot ${i + 1}] ${start}–${end}s. Camera: ${camera}. ${action}${dialogue ? ' ' + actor + ' <d>' + dialogue + '</d>' : ''}`
+  })
+  const audio = definitions.slice(definitions.length - counts.audio)
+  return {
+    spec,
+    prompt: [
+      'subject_definitions:',
+      ...definitions,
+      'summary:',
+      prompt,
+      'retention_analysis:',
+      ...definitions,
+      'detailed_description:',
+      ...shots,
+      'overall_soundscape:',
+      ...audio,
+      'Match the action and dialogue of each shot.',
+      'non_diegetic_music: None.',
+    ].join('\n'),
+  }
+}
+export function studioSummary({ spec, media }: Studio): string {
+  const title = studioTitle[spec.kind]
+  switch (spec.kind) {
+    case 'annotate':
+      return `${title} · ${spec.marks.length} 处 · ${spec.mode === 'strict' ? '区域外保留原像素' : '标记引导'}`
+    case 'direct':
+      return `${title} · ${spec.segments.length + 1} 张关键帧 · ${directorFrames(spec)} 帧${spec.audio ? ' · 有参考音频' : ''}`
+    case 'reference':
+      return `${title} · ${spec.shots.length} 镜头 · ${media.length} 份参考素材`
+    case 'layerd':
+    case 'layered':
+      return `${title} · 目标 ${spec.layers} 层`
+    case 'move':
+      return `${title} · ${spec.tracks.length} 条原生路径`
+    case 'track':
+      return `${title} · ${{ mask: '蒙版', blur: '背景模糊', spotlight: '聚光', cutout: '透明抠像', blurSubject: '主体模糊', tintSubject: '主体调色', tintBackground: '背景调色', caption: '文字跟随' }[spec.effect]} · ${spec.points.length} 个点`
+    case 'portrait':
+      return `${title} · ${spec.driverFace ? '视频驱动' : '表情与角度'}`
+    case 'relight':
+      return `${title} · ${spec.mode === 'light' ? spec.color : '参考背景'}`
+  }
+}

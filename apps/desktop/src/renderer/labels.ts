@@ -15,6 +15,7 @@ import {
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
+import { studioTitle } from '@picreation/kernel/shared/studio'
 import { autoV2, creativeTags, modelTitle as titleOf, refHash, type CreativeTag, type LibraryEntry } from '@picreation/kernel/shared/models'
 import type { Names } from '@picreation/kernel/shared/sweep'
 
@@ -91,6 +92,7 @@ export const gridNames = (backend: BackendInfo): Names => ({
 /** An untitled draft can already have a subject. Hidden or unfinished lettering never supplies a title. */
 export function creationTitle({ creation, output, prompt }: Recipe): string | undefined {
   if (!creation || prompt.trim()) return
+  if (creation.studio) return studioTitle[creation.studio.spec.kind]
   if (output === 'video') return creation.motion && nameFromPrompt(creation.motion.subject)
   if (output !== 'image') return
   const box = creation.regions?.find((r) => !r.hidden && r.caption.trim())
@@ -137,8 +139,14 @@ const TOOL_NAMES = {
   'creative:transparent': '透明素材',
   'creative:drawing': '绘制构图',
   'creative:motion': '运动提示',
+  'creative:studio': '创作工具箱',
 } satisfies Record<CreativeTag, string>
-const named: Partial<Record<Capability, string>> = { ...CAPABILITY_NAMES, ...TOOL_NAMES }
+const named: Partial<Record<Capability, string>> = {
+  ...CAPABILITY_NAMES,
+  ...TOOL_NAMES,
+  'studio-image': '图片创作工具',
+  'studio-video': '视频创作工具',
+}
 
 /** What capability `c` is called, or undefined for one a step plugin and a backend agree on that the app does not know. */
 export const capabilityName = (c: Capability): string | undefined => named[c]
@@ -183,7 +191,9 @@ const CAPABILITY_TAGS: [string, Capability[]][] = [
 /** What a model can do, as tags in a fixed order. */
 export function capabilityTags(capabilities: readonly Capability[], creative?: CreativeTools): string[] {
   const tags = CAPABILITY_TAGS.filter(([, needs]) => needs.some((c) => capabilities.includes(c))).map(([tag]) => tag)
-  if (creative) for (const tag of creativeTags(creative)) tags.push(TOOL_NAMES[tag])
+  if (creative)
+    for (const tag of creativeTags(creative))
+      tags.push(tag === 'creative:studio' && creative.studio ? studioTitle[creative.studio.kind] : TOOL_NAMES[tag])
   return tags
 }
 

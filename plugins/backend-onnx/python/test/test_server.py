@@ -23,6 +23,8 @@ class Cancelled(Exception): pass
 
 class BadModel(Exception): pass
 
+class StudioProblem(Exception): pass
+
 def short_of_memory(error):
     return isinstance(error, MemoryError)
 
@@ -47,7 +49,13 @@ def load(run, p):
 def work(run, p):
     raise MemoryError("Unable to allocate 91.6 MiB for an array")
 
-TASKS = {"size": size, "wait": wait, "load": load, "work": work}
+def video(run, p):
+    run.progress(0.5, "追踪主体")
+    if not p.get("visible"):
+        raise StudioProblem("请重新点选")
+    return {"fps": 24, "duration": 2, "trajectory": [{"x": 0.5, "y": 0.4, "t": 0}, {"x": 1, "y": 0.6, "t": 1}]}
+
+TASKS = {"size": size, "wait": wait, "load": load, "work": work, "track": video}
 """,
 }
 
@@ -78,6 +86,19 @@ class Lines(unittest.TestCase):
         answers = self.ask(("load", {"model": {}}), ("work", {"model": {}}), ("size", {"model": {}}), ("size", size), ("polish", {}))
         self.assertEqual([answers[place]["error"]["code"] for place in (0, 1, 2, 4)], ["model", "memory", "error", "method"])
         self.assertEqual(answers[3], {"result": {"width": 640, "height": 480}})
+
+    def test_studio_progress_and_answers_belong_to_the_right_job(self):
+        for rid, visible in enumerate((False, True)):
+            request = {"id": rid, "method": "track", "params": {"model": {}, "visible": visible}}
+            self.server.stdin.write(json.dumps(request) + "\n")
+            self.server.stdin.flush()
+            self.assertEqual(json.loads(self.server.stdout.readline()), {"id": rid, "event": "progress", "fraction": 0.5, "phase": "追踪主体"})
+            reply = json.loads(self.server.stdout.readline())
+            self.assertEqual(reply["id"], rid)
+            if visible:
+                self.assertEqual(reply["result"]["trajectory"][-1], {"x": 1, "y": 0.6, "t": 1})
+            else:
+                self.assertEqual(reply["error"], {"code": "studio", "message": "请重新点选"})
 
     def test_cancel_ends_the_task_that_runs_and_one_that_waits_for_its_turn(self):
         wait = ("wait", {"model": {}})

@@ -19,7 +19,7 @@ interface Stream {
 export async function mediaSource(e: MediaContext, input: string) {
   const entries =
     'stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation'
-  const text = await ffmpeg(e, ['-v', 'error', '-show_entries', entries, '-of', 'json', input], true)
+  const text = await ffmpeg(e, ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', entries, '-of', 'json', input], true)
   const { streams } = JSON.parse(text) as { streams: Stream[] }
   const video = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
   if (!video) throw new Error('NCNN 读不出输入文件的画面')
@@ -28,7 +28,15 @@ export async function mediaSource(e: MediaContext, input: string) {
   // FFmpeg rotates portrait footage when decoding it to PNGs.
   const rotation = video.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? Number(video.tags?.rotate ?? 0)
   const turned = Math.abs(rotation) % 180 === 90
-  return { input, rate, audio, width: turned ? video.height : video.width, height: turned ? video.width : video.height }
+  return {
+    input,
+    rate,
+    audio,
+    codec: video.codec_name,
+    rotation,
+    width: turned ? video.height : video.width,
+    height: turned ? video.width : video.height,
+  }
 }
 
 const pattern = (dir: string) => join(dir.replaceAll('%', '%%'), '%08d.png')

@@ -375,6 +375,9 @@ importers:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
+      ag-psd:
+        specifier: 34.2.8
+        version: 34.2.8
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -478,6 +481,21 @@ importers:
       '@picreation/provider-kit':
         specifier: workspace:*
         version: link:../../packages/provider-kit
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/backend-layerd:
+    devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
@@ -1906,6 +1924,9 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
+  ag-psd@34.2.8:
+    resolution: {integrity: sha512-iE/W/m8gOOncQUbSfs7CTZ6CK1yL7a43pXCyG9IRHPjQEpJ6A3hv5od3PgNnV9UIQ0uhvBQDiydbq+qcRcTz3w==}
+
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
@@ -3025,6 +3046,9 @@ packages:
 
   package-manager-detector@1.9.0:
     resolution: {integrity: sha512-zAMfbta9nPA8AKkA4WdmNAT8R8s6Dk0/xwPsqNnRidMFcLo1YkLuPDTgs2f64XdzS8vbLNnoJ+uUIkgbz7oRHA==}
+
+  pako@2.1.0:
+    resolution: {integrity: sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug==}
 
   partial-json@0.1.7:
     resolution: {integrity: sha512-Njv/59hHaokb/hRUjce3Hdv12wd60MtM9Z5Olmn+nehe0QDAsRtRbJPvJ0Z91TusF0SuZRIvnM+S4l6EIP8leA==}
@@ -4809,6 +4833,11 @@ snapshots:
 
   acorn@8.19.0: {}
 
+  ag-psd@34.2.8:
+    dependencies:
+      base64-js: 1.5.1
+      pako: 2.1.0
+
   agent-base@7.1.4: {}
 
   agent-base@9.0.0: {}
@@ -6048,6 +6077,8 @@ snapshots:
       retry: 0.13.1
 
   package-manager-detector@1.9.0: {}
+
+  pako@2.1.0: {}
 
   partial-json@0.1.7: {}
 

@@ -1,0 +1,245 @@
+.studio-motion {
+  & > .layout-workspace {
+    grid-template-rows: auto auto auto;
+    gap: 0;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  & .layout-tools small {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+
+  & .layout-hint {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  & input[type='range'] {
+    min-width: 36px;
+    accent-color: var(--pia-sun);
+  }
+
+  & .field,
+  & .studio-radius {
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  & .field .label,
+  & .studio-radius {
+    color: var(--ui-dim);
+    font-size: 13px;
+  }
+
+  & .field .label {
+    min-width: 4em;
+  }
+  & .studio-radius input {
+    flex: 1;
+  }
+  & .studio-radius span {
+    width: 4em;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  & .choice {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  & .choice button {
+    min-height: 32px;
+  }
+  & .studio-caution {
+    color: var(--sr-warn);
+  }
+  & select {
+    min-width: 0;
+    width: 100%;
+    padding: 6px 8px;
+    background: var(--ui-inset);
+    color: var(--ui-ink);
+    border-radius: 7px;
+    border: 1px solid var(--ui-hair);
+    text-overflow: ellipsis;
+  }
+
+  & .studio-motion-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+
+    & .motion-subject {
+      min-width: 0;
+      margin-top: 0;
+    }
+    & input[type='number'] {
+      width: 7em;
+    }
+  }
+
+  & :is(.studio-motion-row, .studio-presets, .studio-tracks) .btn {
+    padding-inline: 9px;
+  }
+
+  & .motion-board > img {
+    opacity: 1;
+  }
+  & .motion-board > svg {
+    overflow: hidden;
+    stroke-width: 2px;
+  }
+  & .motion-point {
+    font-variant-numeric: tabular-nums;
+  }
+  & .studio-dense {
+    width: 9px;
+    height: 9px;
+    border-width: 1px;
+  }
+}
+
+.studio-presets {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.studio-tracks {
+  & button {
+    max-width: 100%;
+  }
+  & i {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px #0004;
+  }
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.studio-frames {
+  & input.number {
+    flex: none;
+    box-sizing: border-box;
+    width: 4.6em;
+    text-align: right;
+    padding: 5px 7px;
+  }
+  & input.number:focus-visible {
+    outline: 1px solid var(--pia-sun);
+  }
+  & button {
+    padding-inline: 4px;
+  }
+  & span {
+    min-width: 0;
+    white-space: nowrap;
+  }
+}
+
+.studio-marks {
+  max-height: min(28dvh, 260px);
+  overflow: auto;
+  overscroll-behavior: contain;
+
+  & .motion-row {
+    grid-template-columns: minmax(0, 1fr) 32px;
+  }
+  & .motion-row svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.studio-frame-note {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  width: max-content;
+  max-width: 95%;
+  border-radius: 6px;
+  background: var(--ui-pane);
+  color: var(--ui-ink);
+  padding: 6px 10px;
+  pointer-events: none;
+}
+
+.studio-pin.motion-point {
+  --pin: #087855;
+  width: 21px;
+  height: 21px;
+  font-size: 16px;
+  font-weight: 700;
+  border-color: white;
+  background: var(--pin);
+  color: white;
+  &[data-positive='false'] {
+    --pin: #b72a49;
+  }
+  &.active {
+    outline: 2px solid var(--pin);
+    background: var(--pin);
+    color: white;
+  }
+}
+
+.studio-aim {
+  z-index: 2;
+  padding: 4px;
+  border-radius: 50%;
+  background: #000a;
+}
+
+.studio-face {
+  --region: var(--pia-sun);
+  pointer-events: none;
+  &.active {
+    background: none;
+  }
+  & > i {
+    pointer-events: auto;
+  }
+  & .studio-face-grip {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    translate: -50% -50%;
+    padding: 5px;
+    color: var(--sr-ink);
+    line-height: 0;
+    border-radius: 6px;
+    background: var(--region);
+    cursor: move;
+    box-shadow: 0 1px 4px #0006;
+    & svg {
+      pointer-events: none;
+    }
+  }
+}
+
+@media (width >= 740px) and (height >= 680px) {
+  .studio-motion > .layout-workspace {
+    position: sticky;
+    top: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .studio-motion .studio-frames input.number {
+    min-height: 38px;
+  }
+  .studio-motion .studio-dense::before {
+    inset: -2px;
+  }
+}

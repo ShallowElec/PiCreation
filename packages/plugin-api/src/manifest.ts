@@ -27,8 +27,9 @@ import { explainIssues } from './issues'
  * of a backend's model variants. 0.7.5 lets a plugin keep all stderr out of logs and failure messages. 0.7.6 lets
  * individual models override the backend's handling of transparent inputs and each engine show its own connection fields.
  * 0.7.7 adds declarative creative tools, planned input checks and managed native engine installations.
+ * 0.7.8 adds local studio operations with ordered media inputs and grouped outputs for layers and tracking.
  */
-export const API_VERSION = '0.7.7'
+export const API_VERSION = '0.7.8'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

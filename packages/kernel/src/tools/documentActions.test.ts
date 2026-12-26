@@ -114,6 +114,24 @@ describe('Catalogue document commands', () => {
     expect(existsSync(join(dir, ASSETS, asset))).toBe(true)
   })
 
+  it('does not accept studio file ids through raw catalogue edits or their previews', async () => {
+    const asset = `${'a'.repeat(64)}.png`
+    const recipe = { creation: { studio: { media: [{ asset }] } } }
+    const result = { asset, layers: [{ asset }] }
+    for (const [id, args] of [
+      ['image.setRecipe', { id: card, recipe }],
+      ['image.setRecipes', { items: [{ id: card, recipe }] }],
+      ['node.setParams', { id: card, params: { results: [result] } }],
+      ['canvas.paste', { nodes: [{ ...note, key: 'paste', params: { recipe } }], edges: [] }],
+    ] as const) {
+      expect(() => previewCommand(entry(id), args, ctx)).toThrow(/edit_studio/)
+      await expect(documentAction(entry(id), args, ctx)).rejects.toMatchObject({
+        code: 'invalid',
+        message: expect.stringContaining('edit_layers'),
+      })
+    }
+  })
+
   it('does not commit after a stop while the agent’s model source is being fetched', async () => {
     const stop = new AbortController()
     const before = ctx.session.bus.document

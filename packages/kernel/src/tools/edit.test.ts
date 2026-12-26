@@ -207,6 +207,8 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
   const placed: [string, string][] = []
   const tools = editTools({
     views,
+    prepared: { add: unused },
+    mediaInfo: unused,
     catalog: () => offering,
     newRecipe: (prompt) => defaultRecipe(settings, offering, prompt),
     runOn: async (model, backend) => void placed.push([model, backend]),

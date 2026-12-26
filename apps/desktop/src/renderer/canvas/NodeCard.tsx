@@ -24,6 +24,7 @@ import {
 import { stillOf } from '@picreation/kernel/shared/media'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { studioSummary } from '@picreation/kernel/shared/studio'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import * as act from '../actions'
@@ -71,6 +72,7 @@ import { runBlocker } from './ModelPicker'
 import { InputPorts } from './Ports'
 import { staleWhy } from './RecipeBar'
 import { runLook } from './runLook'
+import { StudioButton } from './studio/Studio'
 import type { Pulse } from './view'
 import { readInputs } from './wires'
 
@@ -345,6 +347,7 @@ function PictureCardView(props: CardProps) {
   const title = p.recipe && !renaming && p.name === nameFromPrompt('') ? (creationTitle(p.recipe) ?? p.name) : p.name
   const older = p.results.length - 1
   const recipe = tier === 'full' ? p.recipe : null
+  const studio = recipe?.creation?.studio
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
   const controls = !!recipe && (solo || choosing[0] || needing[0] || (hovered && !selected))
@@ -483,7 +486,7 @@ function PictureCardView(props: CardProps) {
                   {note}
                 </p>
               )}
-              {recipe && (
+              {recipe && !studio && (
                 <CardInputs
                   store={store}
                   model={recipe.model}
@@ -500,7 +503,9 @@ function PictureCardView(props: CardProps) {
                 />
               )}
               <div className="card2d-line">
-                {from && fromText && recipe ? (
+                {studio ? (
+                  <span className="card2d-prompt">{studioSummary(studio)}</span>
+                ) : from && fromText && recipe ? (
                   <PromptWith
                     store={store}
                     target={solo ? id : undefined}
@@ -522,11 +527,13 @@ function PictureCardView(props: CardProps) {
                     {solo && mayEdit && recipe && <SnippetPort />}
                   </>
                 )}
+                {mayEdit && !recipe && result && <StudioButton store={store} id={id} />}
                 {mayEdit && recipe && (
                   <ModelTools
                     key={id}
                     target={id}
                     asset={!clip ? result?.asset : undefined}
+                    hasResult={!!result}
                     planned={planForCard(backend, recipe, linkedInputs, cast)}
                     store={store}
                     recipe={recipe}
@@ -594,7 +601,7 @@ function PictureCardView(props: CardProps) {
               )}
             </div>
           )}
-          {p.recipe && (
+          {p.recipe && (!p.recipe.creation?.studio || wired) && (
             <InputPorts
               store={store}
               model={p.recipe.model}

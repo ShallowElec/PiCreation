@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import type {
   Backend,
@@ -15,7 +16,7 @@ import { checkControl, generateImage, imageChoices, imageProblem } from './image
 import { interpolate, rifeChoice, rifeProblem } from './rife.ts'
 import { superResolution } from './superResolution.ts'
 import { upscale, upscaleChoices, upscaleProblem } from './upscale.ts'
-import { generateVideo, videoChoices, videoProblem } from './video.ts'
+import { generateVideo, runVideo, videoChoices, videoProblem } from './video.ts'
 import { bundled, toolFor, Weights } from './weights.ts'
 
 const missing = '请先在「引擎与平台」安装 NCNN 本地引擎'
@@ -37,8 +38,12 @@ class Ncnn implements Backend {
 
   constructor(ctx: PluginContext) {
     this.#ctx = ctx
-    const programs = (this.#programs = new Binaries(ctx, () => this.#running > 0))
-    const weights = (this.#weights = new Weights(ctx))
+    const programs = (this.#programs = new Binaries(
+      ctx,
+      () => this.#running > 0,
+      () => this.#cpu,
+    ))
+    const weights = (this.#weights = new Weights(ctx, () => programs.h3))
     const source = (id: string) => (id.startsWith('engine:') || bundled(id) ? programs : weights)
     this.library = {
       state: () => {
@@ -55,6 +60,10 @@ class Ncnn implements Backend {
           }
           return true
         })
+        if (!cpu && programs.h3.problem) {
+          const core = engine.find((i) => i.id === 'engine:ncnn')
+          if (core) core.tip = programs.h3.problem
+        }
         return { ...state, items: [...engine, ...weights.items(), ...tools] }
       },
       onChange: (listener) => {
@@ -90,7 +99,13 @@ class Ncnn implements Backend {
       }
       for (const listener of this.#libraryListeners) listener()
     }
-    this.#off = [programs.onChange(changed), weights.onChange(changed), ctx.settings.onChange(changed)]
+    let cpu = this.#cpu
+    const settingsChanged = () => {
+      if (cpu && !this.#cpu) void programs.refresh().catch(() => ctx.log('NCNN 无法刷新 Vulkan 设备', 'warn'))
+      cpu = this.#cpu
+      changed()
+    }
+    this.#off = [programs.onChange(changed), weights.onChange(changed), ctx.settings.onChange(settingsChanged)]
   }
 
   async start() {
@@ -111,9 +126,9 @@ class Ncnn implements Backend {
   #describe(): BackendCatalog {
     const installed = !!this.#programs.command('zimage')
     const cpu = this.#cpu
-    const { models, controls } = installed ? imageChoices(this.#weights.available) : { models: [], controls: [] }
+    const { models, controls } = installed ? imageChoices(this.#weights.available, this.#programs.annotation) : { models: [], controls: [] }
     if (installed) {
-      if (!cpu) models.push(...videoChoices(this.#weights.available))
+      if (!cpu) models.push(...videoChoices(this.#weights.available, this.#programs.h3))
       if (this.#programs.command('rife')) models.push(rifeChoice)
       for (const model of upscaleChoices) {
         if (cpu && model.id === 'realesrgan') continue
@@ -146,27 +161,42 @@ class Ncnn implements Backend {
     return () => this.#catalogListeners.delete(listener)
   }
 
-  #problem(r: GenerateRequest) {
+  #problem(r: GenerateRequest, executing = false) {
     if (this.#removing) return '正在移除 NCNN 文件，请稍后重试'
     if (!this.#programs.command('zimage')) return missing
     const tool = toolFor(r.model)
     if (this.#cpu && tool === 'h3') return 'MiniMax-H3 视频生成需要 Vulkan，请在「引擎与平台」中切换运行设备'
     if (this.#cpu && tool === 'realesrgan') return 'Real-ESRGAN 需要 Vulkan，请切换运行设备或选择 Real-CUGAN'
-    if (!tool || !this.#catalog.models.some((m) => m.id === r.model)) return fromModels
+    if (tool === 'h3' && this.#programs.h3.problem) return this.#programs.h3.problem
+    const model = this.#catalog.models.find((m) => m.id === r.model)
+    if (!tool || !model) return fromModels
+    const studio = r.creation?.studio
+    if (studio && studio.kind !== model.creative?.studio?.kind) return '所选模型或引擎不支持此创作工具，请更新 NCNN 引擎或切换模型'
     if (r.vae || r.loras.length) return 'NCNN 使用模型配套的 VAE，请移除自选的 VAE 和 LoRA'
     if (tool === 'rife') return rifeProblem(r)
     if (tool === 'realesrgan' || tool === 'realcugan') return upscaleProblem(r)
-    return tool === 'h3' ? videoProblem(r) : imageProblem(r, this.#weights.available)
+    const problem = tool === 'h3' ? videoProblem(r, model.creative?.studio) : imageProblem(r, this.#weights.available)
+    if (problem) return problem
+    if (studio && (executing || !r.planning)) {
+      for (const path of r.media!) {
+        const file = statSync(path, { throwIfNoEntry: false })
+        if (!file?.isFile() || !file.size) return '创作素材缺失或不完整，请重新导入'
+      }
+    }
   }
 
   async check(r: GenerateRequest): Promise<CheckResult> {
     const reason = this.#problem(r)
     if (reason) return { ok: false, reason }
-    if (r.control && r.planning !== true) {
+    if (!r.planning && (r.control || (r.kind === 'video' && r.creation?.studio))) {
+      this.#running++
       try {
-        await checkControl({ ctx: this.#ctx, request: r })
+        if (r.control) await checkControl({ ctx: this.#ctx, request: r })
+        else await runVideo({ ctx: this.#ctx, request: r, command: this.#programs.command('h3')!, root: this.#weights.root })
       } catch (error) {
-        return { ok: false, reason: error instanceof Error ? error.message : '无法读取控制图' }
+        return { ok: false, reason: error instanceof Error ? error.message : '无法检查 NCNN 素材或设备' }
+      } finally {
+        this.#running--
       }
     }
     return { ok: true }
@@ -175,7 +205,7 @@ class Ncnn implements Backend {
   async generate(request: GenerateRequest, job: JobContext): Promise<Made> {
     if (job.signal.aborted) throw job.signal.reason
     this.#weights.refresh()
-    const problem = this.#problem(request)
+    const problem = this.#problem(request, true)
     if (problem) throw new Error(problem)
     const tool = toolFor(request.model)!
     const command = this.#programs.command(tool)
