@@ -1,6 +1,7 @@
 /** What a page shows of the built-in agent: its login providers, the turns running and the receipts of the last turns. */
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import type { CreationProgress } from './creation'
 
 /**
  * Who the built-in agent acting for the person with `account` is in the history, the ledger and the broadcasts: on a
@@ -37,6 +38,8 @@ export interface AgentTurn {
   label: string
   /** What it does now, such as the title of the tool running. */
   status: string
+  /** Consecutive checks since the last action or new instruction, including calls that found no match. */
+  inspections?: number
   /** What the turn has spent so far, per currency: its model calls, its runs and its tools. */
   spent: Cost[]
   /** What its model calls have cost, against the cap they may reach (USD, the currency models are priced in). */
@@ -89,7 +92,7 @@ export interface Receipt {
   /** When it ended, in ms since the epoch. */
   at: number
   outcome: TurnOutcome
-  /** The model's last reply. */
+  /** The reply shown to the person, grounded in the turn's results when it made pictures or checked a film. */
   reply: string
   /** Why it stopped, in words for the person, when it did not end by itself. */
   message?: string
@@ -103,6 +106,8 @@ export interface Receipt {
 }
 
 export interface AgentState {
+  /** The open project's film, independent of whether the last conversation turn has ended. */
+  creation?: CreationProgress
   providers: AgentProvider[]
   running: AgentTurn[]
   /** The last 20 turns of the open project, newest first. */

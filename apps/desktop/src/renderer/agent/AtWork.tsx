@@ -7,6 +7,7 @@
  * it stays open as an agent begins.
  */
 import type { Place } from '@picreation/core'
+import type { AgentTurn } from '@picreation/kernel/shared/agent'
 import { BUILTIN, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/shared/live'
 import { spaced } from '@picreation/kernel/shared/reason'
@@ -35,10 +36,11 @@ import { listAgentTokens, type ListedToken } from '../chrome/settings/agentToken
 import { useNow } from '../chrome/settings/Machines'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, Status, StatusDot } from '../ui/labels'
+import { CreationEntry } from './Creation'
 import { agentHue, agentName } from './marks'
 import { ModeBadge, ModeControl, useModeChanges, useModesHere, type ModeAgent } from './ModeControl'
 import { Results, Who as Named } from './Receipt'
-import { costsText } from './receiptText'
+import { costsText, turnCosts, turnText } from './receiptText'
 import { atWorkOf, endedOf, hasSheet, openQuestion, openResult, resultsOf, type TaskResult } from './results'
 import './atWork.css'
 
@@ -62,16 +64,18 @@ export function stoppedText(stopped: AgentStopped): string {
 }
 
 /** What it does now, in a line: 「移动「灯塔」」. */
-export function doingText({ step, stopped, silent, runs, waiting }: AgentAtWork): string {
+export function doingText({ step, stopped, silent, runs, waiting }: AgentAtWork, turn?: AgentTurn): string {
   if (stopped) return stoppedText(stopped)
   if (silent !== undefined) return `${Math.floor((Date.now() - silent) / 60_000)} 分钟没有动静`
   if (waiting) return step ? `待确认：${stepText(step, runs, false)}` : '等你回答'
+  // The live step can still be the previous edit while the built-in agent checks the available models.
+  if (turn && (!step || (turn.inspections && !runs))) return turnText(turn)
   return step ? stepText(step, runs) : '正在思考'
 }
 
 /** The same for the bar, which says how many pictures are being made rather than of what. */
-const shortDoing = (agent: AgentAtWork): string =>
-  agent.step?.id.startsWith('run:') && !agent.stopped ? `${agent.step.title} ${agent.runs}` : doingText(agent)
+const shortDoing = (agent: AgentAtWork, turn?: AgentTurn): string =>
+  agent.step?.id.startsWith('run:') && agent.runs && !agent.stopped ? `${agent.step.title} ${agent.runs}` : doingText(agent, turn)
 
 function stepText(step: AgentStep, runs: number, over = !!step.over): string {
   const name = step.target?.name
@@ -196,7 +200,13 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
       {children}
       {mayEdit && <Told agents={agents} />}
       {slot && !away ? (
-        createPortal(<AtWork store={store} named={named} inBar={tight ? 'tight' : 'wide'} />, slot)
+        createPortal(
+          <>
+            <CreationEntry store={store} />
+            <AtWork store={store} named={named} inBar={tight ? 'tight' : 'wide'} />
+          </>,
+          slot,
+        )
       ) : (
         <div className="at-work-corner">
           <AtWork store={store} named={named} />
@@ -212,6 +222,8 @@ const HOLD_MS = 1000
 
 function AtWork({ store, named, inBar }: { store: Store; named: string | undefined; inBar?: 'wide' | 'tight' }) {
   const all = useStore(store, (s) => s.agents)
+  const builtin = useStore(store, (s) => s.agent)
+  const turn = builtin?.running.find((t) => t.client === client)
   const following = useStore(store, (s) => s.following)
   const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
   const results = useStore(store, (s) => s.results)
@@ -236,11 +248,19 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
   const pressed = useRef<string>(undefined)
   // The one followed is the one the page shows.
   const there = agents.find((a) => a.id === (held?.id ?? following))
-  const first = there ?? held ?? agents.find((a) => a.id === named) ?? agents[0]
-  const gone = !!held && !there
-  const doing = first && (gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : shortDoing(first))
+  // Show a new turn of the same agent immediately, but never put its stop under the previous turn's pointer.
+  const left = !!held && !there
+  const next = left ? agents.find((a) => a.actor === held.actor && !a.stopped) : undefined
+  const first = there ?? next ?? held ?? agents.find((a) => a.id === named) ?? agents[0]
+  const gone = left && !next
+  const preview = first && inBar && elsewhere === undefined && builtin?.creation?.turn === first.id
+  const spent = first && !gone && !preview && (turnCosts(builtin, first.id) ?? first.spent)
+  const starting = gone && held.actor.startsWith('agent:') && !held.locked && turn && turn.turn !== held.id
+  const running = first && builtin?.running.find((t) => t.turn === first.id)
+  const doing =
+    first && (starting ? turnText(turn) : gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : shortDoing(first, running))
   // A turn of the built-in agent that was stopped has nothing to press either (`Stop`).
-  const stops = !!first && !idle && !gone && first.silent === undefined && !(first.stopped && first.actor.startsWith('agent:'))
+  const stops = !!first && !idle && !left && !kept && first.silent === undefined && !(first.stopped && first.actor.startsWith('agent:'))
   const letGoSoon = () => {
     clearTimeout(letGo.current)
     if (holding.current.pointer || holding.current.focus) return
@@ -281,8 +301,10 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
   )
   // How a task ended is news, which one that only sat there since is not.
   const isNews = !held && (!first || first.silent !== undefined || (first.stopped && !first.stopped.wants))
-  const result = results.find(({ end }) => end.id === kept) ?? (isNews ? ended[0] : undefined)
-  // A result held under the pointer need not be in `ended`: its agent may already be on its next task.
+  const pinned = kept && results.find(({ end }) => end.id === kept)
+  const mark = pinned ? (ended.find(({ end }) => end.actor === pinned.end.actor) ?? pinned) : isNews ? ended[0] : undefined
+  const superseded = mark && agents.some((a) => a.actor === mark.end.actor && a.id !== mark.end.turn && !a.stopped)
+  const result = superseded || (turn && mark?.end.actor.startsWith('agent:') && turn.turn !== mark.end.turn) ? undefined : mark
   const current = first && (!result || !isNews)
   const others = agents.length + ended.length - (result && ended.includes(result) ? 1 : 0)
   const connected = tokens?.some(({ lastUsedAt }) => lastUsedAt !== undefined && Date.now() - lastUsedAt < CONNECTED_MS)
@@ -328,7 +350,7 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
           look={`home-nav-btn ${result || first ? 'at-work-button' : 'agents-button'}`}
           label={current ? `Agent：${agentName(first)}` : others > 0 ? `其他 ${others} 个 Agent` : '外部 Agent'}
           tip={current ? false : !!result || inBar === 'tight'}
-          description={current ? (gone ? doing || undefined : doingText(first)) : connected ? '已连接' : undefined}
+          description={current ? (gone ? doing || undefined : doingText(first, running)) : connected ? '已连接' : undefined}
           menuClass="flyout at-work-list"
           align={inBar && elsewhere !== undefined ? 'left' : 'window'}
           menu={list}
@@ -342,10 +364,12 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
               {waiting !== undefined && asked?.id !== waiting && <Chip tone="warn">等你回答</Chip>}
               {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
               {!gone && first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
-              {(gone || first.waiting === undefined) && doing && (
-                <span className={gone || first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
+              {(gone || first.waiting === undefined) && (!preview || first.stopped) && doing && (
+                <span className={gone || first.silent !== undefined || running?.inspections ? 'at-work-doing' : 'at-work-doing wide-word'}>
+                  {doing}
+                </span>
               )}
-              {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
+              {spent && spent.length > 0 && <span className="at-work-spent ui-mono wide-word">本轮 {costsText(spent, false)}</span>}
               {others > 1 && <CountBadge count={others} />}
               <icon.ChevronDown />
             </>
@@ -408,6 +432,7 @@ function EndedPill({ store, result: { end, word, tone } }: { store: Store; resul
       set={(on) => (on ? openResult(store, end.id) : store.set({ result: null }))}
       className="home-nav-btn at-work-button"
       aria-label={`任务结果：${spaced(name)}${word}`}
+      aria-description={end.outcome === 'failed' ? end.reason : undefined}
     >
       <Named name={name} hue={agentHue(end)} />
       <HowEnded word={word} tone={tone} />
@@ -513,6 +538,7 @@ function AgentList({
   close(): void
 }) {
   const rows = useStanding(agents)
+  const builtin = useStore(store, (s) => s.agent)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   // There from the start or not at all, as it would push the rows down.
@@ -565,10 +591,13 @@ function AgentList({
           const here = agents.some((a) => a.id === agent.id)
           // Nothing of its goes on, so there is nothing to follow or to stop.
           const over = !here || agent.silent !== undefined
-          const { at, target } = agent.step ?? {}
+          const running = builtin?.running.find((t) => t.turn === agent.id)
+          // A check between calls must not link to the card of an earlier edit.
+          const { at, target } = agent.step?.over && running?.inspections && !agent.waiting ? {} : (agent.step ?? {})
           const away = !over && !agent.stopped && at && AWAY[at]
           const card = !over && !agent.stopped && at === 'canvas' ? target : undefined
-          const text = !here ? '已结束' : over ? agent.step && stepText(agent.step, 0) : doingText(agent)
+          const text = !here ? '已结束' : over ? agent.step && stepText(agent.step, 0) : doingText(agent, running)
+          const spent = here ? (turnCosts(builtin, agent.id) ?? agent.spent) : undefined
           const asked = questions.some(({ id }) => id === agent.waiting)
           const moded = mayOwn ? modeAgent(agent, tokens) : undefined
           const ago = here && agent.silent !== undefined && <time>{Math.max(1, Math.floor((now - agent.silent) / 60_000))} 分钟前</time>
@@ -647,9 +676,9 @@ function AgentList({
                     </button>
                   )}
                   {ago}
-                  {!!agent.spent?.length && (
-                    <Stat label="已花" mono>
-                      {costsText(agent.spent, false)}
+                  {!!spent?.length && (
+                    <Stat label="本轮" mono>
+                      {costsText(spent, false)}
                     </Stat>
                   )}
                 </div>

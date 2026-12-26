@@ -1,0 +1,472 @@
+/** A task's next setup step comes from the same catalogues as the engine cards. Only do_actions can start it. */
+import { totalmem } from 'node:os'
+import type { GpuDevice, LibraryItem } from '@picreation/plugin-api'
+import { z } from 'zod'
+import { OWNER } from '../auth'
+import { computeModels, matchesCompute } from '../computeTarget'
+import { cudaDevice, diskOf, fits } from '../firstRun'
+import type { KernelParts, LocalCompute } from '../parts'
+import { plain } from '../plain'
+import { shownWith } from '../said'
+import type { BackendModel, BackendSummary, EnvInfo, GpuState } from '../shared/api'
+import { RESERVE, SERVER_MACHINE, type MachineInfo } from '../shared/calls/machines'
+import { canMake, placeOf } from '../shared/image'
+import { KernelError } from '../shared/rpc'
+import { sizeText } from '../shared/size'
+import { costsNothing, engineBuilds, engineState, keyReason, localStart, notApproved } from '../shared/standing'
+import { matchPage } from '../sites/kit'
+import type { ToolContext, ToolRegistry, ToolResult } from './registry'
+
+const outputs = ['image', 'video'] as const
+type Output = (typeof outputs)[number]
+const noun = { image: '图片', video: '视频' }
+const input = z.strictObject({
+  capability: z.enum(outputs).optional().describe('Omit to check both image and video generation.'),
+  machine: z.string().min(1).optional().describe('local or an exact machine id from this tool. Never a host or login.'),
+  model: z.string().min(1).optional().describe('An exact model id or name to check.'),
+})
+
+interface WorkerIndex {
+  call(name: 'rescanModels', args: [], signal: AbortSignal): Promise<unknown>
+}
+
+interface Parts {
+  backends: Pick<KernelParts['backends'], 'info'>
+  plugins: Pick<KernelParts['plugins'], 'running'>
+  machines: Pick<KernelParts['machines'], 'list'> & { reachable(id: string): WorkerIndex | undefined }
+  machinePreferences(): { remoteMachines: boolean }
+  gateway?: KernelParts['gateway']
+  gpuMonitor?: Pick<LocalCompute['gpuMonitor'], 'devices'>
+  envs?: Pick<LocalCompute['envs'], 'list' | 'installProblem'>
+  contributions: Pick<KernelParts['contributions'], 'list'>
+  sites: Pick<KernelParts['sites'], 'sites'>
+  library: { dir: string }
+  downloads(): Pick<ReturnType<KernelParts['downloads']>, 'downloads'>
+}
+
+type Line = { id: string; args: unknown[]; once?: string }
+interface Setup {
+  name: string
+  capability?: Output
+  runsOn?: string
+  bytes: number | null
+  lines: Line[]
+  licence?: { name: string; commercial: boolean } | undefined
+}
+
+const cut = shownWith(() => [])
+const say = (text: string) => plain(cut(text), 100)
+// An id must round-trip. Never disclose or return a shortened file path as a usable model id.
+const usable = (id: string) => id.length <= 240 && cut(id) === id && plain(id, 240) === id
+const gpu = ({ index, name, totalBytes, usedBytes, unified }: GpuState['devices'][number] & { unified?: boolean }) => ({
+  index,
+  name: say(name),
+  totalBytes,
+  usedBytes,
+  unified,
+})
+const unknownSize = '无法确认完整下载大小，已按下载限制暂停，请确认下载额度或改用大小已知的模型'
+const over = (bytes: number, limit: number) => `需要下载 ${sizeText(bytes)}，超过剩余的 ${limit ? sizeText(limit) : '0 B'} 限额`
+const installed = (i: LibraryItem) => i.state === 'installed' || i.state === 'update'
+
+/** What the installer would reject, before recommending a gigabyte-scale environment. */
+async function envProblem(parts: Parts, env: EnvInfo, devices: readonly GpuDevice[]) {
+  if (env.state === 'installing') return '运行环境正在安装'
+  if (env.state === 'failed') return env.problem ?? '运行环境安装失败'
+  if (env.state !== 'ready') return parts.envs!.installProblem(env.plugin, env.id, devices)
+  return undefined
+}
+
+function available(parts: Parts, b: BackendSummary, machines: MachineInfo[]): string | undefined {
+  if (b.machine !== undefined) {
+    const m = machines.find((m) => m.id === b.machine)
+    if (!m) return '找不到远程机器'
+    if (b.machineOffline || m.state.state !== 'connected') return '远程机器未连接'
+    if (m.unanswered) return '远程引擎尚未停止'
+  } else if (!b.cloud && !parts.plugins.running(b.plugin)) return b.starting ? '插件正在启动' : '引擎插件未安装、已停用或启动失败'
+  return b.library?.unsupported ?? keyReason(b)
+}
+
+/** A worker may offer workflows without owning their files. Neither a template count nor an engine's file list proves readiness. */
+export function remoteModelIssue(
+  backends: BackendSummary[],
+  models: BackendModel[],
+  matches: (m: BackendModel) => boolean,
+  expected: boolean,
+) {
+  const remote = backends.filter((b) => b.machine && !b.cloud && !b.machineOffline)
+  if (!remote.length)
+    return expected
+      ? { reason: '未收到远程生成引擎的模型目录', next: '检查远程机器连接，在远程机器上安装或启用生成引擎后重新检查算力。' }
+      : undefined
+  const running = remote.filter((b) => b.ready || b.noModels)
+  if (!running.length) {
+    const absent = remote.find((b) => !b.library?.unsupported && engineBuilds(b).length && engineState(b) === 'absent')
+    if (absent) return { reason: `远程引擎「${say(absent.name)}」尚未安装`, next: '在远程机器上安装或连接兼容的引擎，然后重新检查算力。' }
+    const first = remote[0]!
+    return {
+      reason: say(first.library?.unsupported ?? first.problem ?? first.busy ?? '远程引擎尚未就绪'),
+      next: '检查远程引擎的启动状态，待引擎报告模型后重新检查算力。',
+    }
+  }
+  const offered = models.filter((m) => running.some((b) => b.id === m.backend))
+  const matched = offered.filter(matches)
+  const choices = matched.length ? matched : offered
+  const incomplete = choices.length > 0 && choices.every((m) => !m.approval && (m.lacking?.length || m.unfit))
+  const templates = incomplete && choices.every((m) => m.opensInEngine)
+  const gap = running.find((b) => b.unindexed)
+  if (gap && (!matched.length || incomplete))
+    return {
+      reason: `${templates ? '仅列出未就绪的工作流模板；' : ''}远程引擎发现 ${gap.unindexed} 个文件，Worker 模型库未索引或尚未完成 SHA-256 校验`,
+      next: '把对应的完整文件放入该 Worker 的模型库，确保文件名唯一，再重新检查算力。校验完成前不能使用。',
+    }
+  if (incomplete)
+    return {
+      reason: templates
+        ? '远程引擎只列出了未就绪的工作流模板，没有匹配的可用模型'
+        : say(choices[0]!.unfit ?? `远程模型缺少${choices[0]!.lacking!.join('、')}`),
+      next: '补齐所需的模型文件和节点，或在远程引擎和 Worker 模型库中添加兼容模型，再重新检查算力。',
+    }
+  if (!matched.length)
+    return {
+      reason: '远程引擎未列出匹配的可用模型',
+      next: '核对模型名称和生成类型；确认远程引擎和 Worker 模型库都能识别该文件，再重新检查算力。',
+    }
+}
+
+/** Only an already connected admin client can refresh the worker's configured roots. Hashing finishes via normal catalogue events. */
+const scans = new WeakMap<WorkerIndex, { turn: string; done: Promise<unknown> }>()
+
+/** An item without declared capabilities is not a generator, except for the plugin's recommended first picture. */
+function offers(item: LibraryItem, capability: Output, starter: LibraryItem | undefined, listed: BackendModel[]): boolean {
+  if (item.kind !== 'model' || listed.some((m) => m.id === item.id && (m.unfit || m.approval || m.lacking?.length))) return false
+  return item.capabilities
+    ? item.capabilities.some((c) => c === `text-to-${capability}` || c === `image-to-${capability}`)
+    : capability === 'image' && item === starter
+}
+
+/** The engine build and model are separate items. Installed files never count as a runnable catalogue entry. */
+function librarySetup(b: BackendSummary, envs: EnvInfo[], capability: Output, model?: LibraryItem): Setup | string | undefined {
+  const builds = engineBuilds(b)
+  const build = builds.find((i) => i.recommended)
+  const needEngine = !b.ready && !b.noModels && !builds.some(installed)
+  const download = (i: LibraryItem): Line => ({ id: 'libraryCall', args: ['download', [i.id], b.id] })
+  if (needEngine && builds.length && !build) return '没有适配此机器的推荐引擎版本'
+  const items = [...(needEngine && build ? [build] : []), ...(model && !installed(model) ? [model] : [])]
+  const stuck = items.find((i) => i.state !== 'available')
+  if (stuck) return stuck.problem ?? (stuck.state === 'failed' ? '下载失败' : stuck.paused ? '下载已暂停' : '正在下载，请等待已有任务')
+  if (items.some((i) => !usable(i.id))) return '没有可安全使用的下载编号'
+  const lines = items.map(download)
+  // A managed engine build brings its own Python environment. Only a standalone environment needs envInstall.
+  const env = !builds.length && !b.ready && envs.find((e) => e.state !== 'ready')
+  if (env) lines.unshift({ id: 'envInstall', args: [env.plugin, env.id] })
+  if (!lines.length) return model && installed(model) ? '模型已下载，但引擎尚未报告就绪' : undefined
+  return {
+    name: say(model ? `${b.name} · ${model.name}` : b.name),
+    capability,
+    runsOn: b.id,
+    // Python's declared bytes are an estimate, excluding Python itself and uv, not a bound.
+    bytes: env || items.some((i) => i.size === undefined) ? null : items.reduce((sum, i) => sum + i.size!, 0),
+    lines,
+    licence: model?.licence && { name: say(model.licence.name), commercial: model.licence.commercial },
+  }
+}
+
+async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolContext): Promise<ToolResult> {
+  const target = ctx.compute ?? 'owned'
+  const admin = !!ctx.principal?.scopes.includes('admin')
+  const local = admin && !parts.gateway && (target === 'owned' || target === 'local') && (!query.machine || query.machine === 'local')
+  const remote = admin && (target === 'owned' || target === 'remote') && query.machine !== 'local'
+  const enabled = remote && (!!parts.gateway || parts.machinePreferences().remoteMachines)
+  const machines = enabled ? parts.machines.list().filter((m) => !query.machine || m.id === query.machine) : []
+  let info = parts.backends.info(ctx.account ?? OWNER)
+  if (!parts.gateway && ctx.turn && machines.length) {
+    let refreshed = false
+    for (const m of machines) {
+      if (m.id === SERVER_MACHINE || m.state.state !== 'connected' || m.unanswered) continue
+      if (!info.backends.some((b) => b.machine === m.id && !b.cloud && !b.machineOffline && (b.unindexed || b.noModels))) continue
+      const worker = parts.machines.reachable(m.id)
+      if (!worker) continue
+      let scan = scans.get(worker)
+      if (scan?.turn !== ctx.turn) {
+        scan = { turn: ctx.turn, done: worker.call('rescanModels', [], ctx.signal) }
+        scans.set(worker, scan)
+      }
+      try {
+        await scan.done
+        refreshed = true
+      } catch (cause) {
+        ctx.signal.throwIfAborted()
+        throw new KernelError('unavailable', '刷新远程模型库失败，请检查 Worker 的连接和模型库读取权限后重试', { cause })
+      }
+    }
+    if (refreshed) info = parts.backends.info(ctx.account ?? OWNER)
+  }
+  const devices = local ? (parts.gpuMonitor?.devices() ?? []) : []
+  const ramBytes = local ? totalmem() : 0
+  const envs = local ? (parts.envs?.list() ?? []) : []
+  const requested = query.capability ? [query.capability] : outputs
+  const selected = (m: { id: string; name: string; fileSuffix?: string }) =>
+    !query.model || m.id === query.model || m.name === query.model || (m.fileSuffix !== undefined && m.name + m.fileSuffix === query.model)
+  const here = info.backends.filter((b) => matchesCompute(b, target) && (!query.machine || (b.machine ?? 'local') === query.machine))
+  const problems = new Map(here.map((b) => [b, admin ? available(parts, b, machines) : undefined]))
+  const runnable = computeModels(info, target)
+  const priority = (m: BackendModel) => {
+    const backend = here.find((b) => b.id === m.backend)
+    return backend && costsNothing(backend, m) ? 0 : 1
+  }
+  if (runnable.length > 1 && target === 'owned') runnable.sort((a, b) => priority(a) - priority(b))
+  const ready = requested.flatMap((capability) => {
+    const list = []
+    for (const m of runnable) {
+      const b = here.find((b) => b.id === m.backend)
+      if (!b || problems.get(b) || !selected(m) || !canMake({ models: [m], backends: [b] }, m.id, capability) || !usable(m.id)) continue
+      list.push({
+        capability,
+        model: m.id,
+        runsOn: b.id,
+        name: say(m.name),
+        fromText: m.capabilities.includes(`text-to-${capability}`),
+        mayCost: !costsNothing(b, m),
+        ...(placeOf(info, m.id) !== b.id && { select: { lines: [{ id: 'runOn', args: [m.id, b.id], once: `place:${b.id}:${m.id}` }] } }),
+      })
+      if (list.length === 3) break
+    }
+    return list
+  })
+  const missing = requested.filter((kind) => !ready.some((m) => m.capability === kind))
+  const relevant = (m: BackendModel) =>
+    selected(m) && ((!!query.model && !!m.unfit) || missing.some((kind) => canMake({ models: [m], backends: here }, m.id, kind)))
+  const blockers = new Set<string>()
+  const reject = (why: string) => blockers.add(say(why))
+  const setups: Setup[] = []
+  if (missing.length && !admin) reject('没有管理机器和安装引擎的权限，需要所有者授权')
+  if (missing.length && remote && !machines.length && (!local || query.machine)) {
+    if (!enabled && !query.machine) {
+      reject('远程机器功能已关闭，启用时可能连接按时计费的机器')
+      setups.push({
+        name: '启用远程机器',
+        bytes: 0,
+        lines: [{ id: 'savePreferences', args: [{ remoteMachines: true }], once: 'enable-machines' }],
+      })
+    } else reject(query.machine ? '没有这台远程机器，请核对机器编号' : '没有已配置的远程机器，需由本人核对主机指纹并添加机器')
+  }
+  if (missing.length && admin) {
+    if (info.starting && !here.length) reject('引擎插件正在启动，尚未收到模型目录')
+    for (const b of here) {
+      const problem = problems.get(b)
+      if (problem) {
+        reject(`${b.name}：${problem}`)
+        continue
+      }
+      if (b.cloud || b.machine === SERVER_MACHINE) continue
+      const own = b.machine ? [] : envs.filter((e) => e.plugin === b.plugin)
+      const state = engineState(b, own)
+      if (state === 'installing' || state === 'starting') {
+        reject(`${b.name}：${state === 'installing' ? '正在安装，请等待已有任务' : '正在启动'}`)
+        continue
+      }
+      const listed = info.models.filter((m) => m.backend === b.id && selected(m))
+      for (const m of listed) {
+        if (blockers.size >= 5) break
+        if (!relevant(m)) continue
+        const why = m.unfit ?? (m.approval && notApproved(m.approval)) ?? (m.lacking?.length ? `缺少${m.lacking.join('、')}` : undefined)
+        if (why) reject(`${m.name}：${why}`)
+      }
+      const start = localStart([b], own, b.machine)
+      for (const capability of missing) {
+        const found = listed.some(
+          (m) => !m.unfit && !m.approval && !m.lacking?.length && canMake({ models: [m], backends: [b] }, m.id, capability),
+        )
+        const candidates = found ? [undefined] : b.library?.items.filter((i) => selected(i) && offers(i, capability, start?.model, listed))
+        if (!candidates?.length) continue
+        const env = own.find((e) => e.state !== 'ready')
+        const why = env && (await envProblem(parts, env, devices))
+        if (why) {
+          reject(`${b.name}：${why}`)
+          continue
+        }
+        for (const model of candidates) {
+          const plan = librarySetup(b, own, capability, model)
+          if (typeof plan === 'string') reject(`${b.name}：${plan}`)
+          else if (plan) setups.push(plan)
+        }
+      }
+      const why = b.library?.problem ?? b.problem
+      if (!b.ready && why) reject(`${b.name}：${why}`)
+    }
+    if (local && missing.includes('image') && !setups.some((s) => s.capability === 'image')) {
+      const card = cudaDevice(devices)
+      const plans = parts.contributions.list('starterPlans', { enabled: true })
+      for (const { plugin, id, data } of plans) {
+        const key = `${plugin}/${id}`
+        if (!selected({ id: key, name: data.name })) continue
+        const b = here.find((b) => b.plugin === plugin && b.id === data.backend)
+        const env = envs.find((e) => e.plugin === plugin && e.id === data.env)
+        if (!b || problems.get(b) || !env || b.starting) continue
+        if (!card || !fits(data, card.totalBytes, ramBytes)) {
+          reject(`${data.name} 需要 NVIDIA 独立显卡、${data.vramGb} GB 显存${data.ramGb ? `和 ${data.ramGb} GB 内存` : ''}`)
+          continue
+        }
+        const issue = await envProblem(parts, env, devices)
+        if (issue) {
+          reject(issue)
+          break
+        }
+        if (
+          !matchPage(
+            (await parts.sites.sites()).map((s) => s.rule),
+            data.page,
+          )
+        ) {
+          reject('缺少读取模型网站的插件')
+          continue
+        }
+        const file = parts.downloads().downloads.find((d) => d.starter === key)
+        if (file) {
+          reject(file.problem ?? (file.state === 'done' ? '模型已下载，但引擎尚未报告就绪' : '已有下载记录，请先检查原任务'))
+          break
+        }
+        if (data.signIn) {
+          reject(`${data.name} 需要本人先登录并同意模型许可`)
+          continue
+        }
+        setups.push({
+          name: say(data.name),
+          capability: 'image',
+          runsOn: b.id,
+          bytes: null,
+          licence: { name: say(data.licence.name), commercial: data.licence.commercial },
+          lines: [{ id: 'startStarter', args: [key] }],
+        })
+        break
+      }
+    }
+    for (const m of machines) {
+      if (m.state.state !== 'disconnected' || m.id === SERVER_MACHINE) continue
+      if (target !== 'remote' && !query.machine && !here.some((b) => b.machine === m.id)) continue
+      setups.push({
+        name: `连接${m.billed ? '按时计费的' : ''}远程机器「${say(m.name)}」`,
+        bytes: 0,
+        lines: [{ id: 'machinesConnect', args: [m.id], once: `connect:${m.id}` }],
+      })
+    }
+  }
+  let freeBytes: number | undefined
+  let step: Setup | undefined
+  let limit: string | undefined
+  for (const setup of setups) {
+    const bytes = setup.bytes
+    if (ctx.downloadLimit !== undefined && (bytes === null || bytes > ctx.downloadLimit)) {
+      limit ??= bytes === null ? unknownSize : over(bytes, ctx.downloadLimit)
+      continue
+    }
+    const b = here.find((b) => b.id === setup.runsOn)
+    if (b && bytes !== null && bytes > 0) {
+      const machine = machines.find((m) => m.id === b.machine)
+      if (!machine) freeBytes ??= (await diskOf(parts.library.dir)).freeBytes
+      const room = machine ? machine.disk && machine.disk.free - RESERVE : freeBytes
+      if (room !== undefined && bytes > room) {
+        limit ??= `${say(b.name)} 磁盘空间不足，需要 ${sizeText(bytes)}`
+        continue
+      }
+    }
+    step = setup
+    break
+  }
+  ctx.signal.throwIfAborted()
+  const needs = missing.map((kind) => noun[kind]).join('和')
+  const gap = here.some((b) => b.unindexed && !problems.get(b))
+  const recovery =
+    missing.length && remote && (gap || (!step && !limit && !local))
+      ? remoteModelIssue(
+          here.filter((b) => !problems.get(b)),
+          info.models,
+          relevant,
+          !here.length && !info.starting && machines.some((m) => m.state.state === 'connected'),
+        )
+      : undefined
+  const reason = !missing.length
+    ? undefined
+    : (recovery?.reason ?? (step ? `${needs}生成尚未就绪` : (limit ?? [...blockers][0] ?? `没有可用的${needs}模型或兼容的引擎插件`)))
+  const suggestion =
+    recovery?.next ??
+    (step &&
+      `${step.name}${step.bytes === null ? '（完整下载大小未知）' : step.bytes ? `（下载 ${sizeText(step.bytes)}）` : ''}，经授权后准备并复查`)
+  const report = {
+    target,
+    ready,
+    ...(ready.some((m) => m.select) && {
+      use: 'Pass runsOn directly to create_pictures or edit_recipes unless already selected. Use select only for actions without runsOn.',
+    }),
+    missing,
+    blockers: [...new Set([...(reason ? [reason] : []), ...blockers])].slice(0, 5),
+    ...(recovery && { guidance: recovery.next }),
+    downloadLimit: ctx.downloadLimit,
+    ...(local && { local: { ramBytes, gpus: devices.slice(0, 4).map(gpu), freeBytes } }),
+    ...(remote && {
+      machines: machines.slice(0, 8).map(({ id, name, state, billed, gpus, rate }) => ({
+        id,
+        name: say(name),
+        state: state.state,
+        billed,
+        rate: rate && { amount: rate.amount, currency: say(rate.currency) },
+        gpus: gpus?.slice(0, 4).map(gpu),
+      })),
+    }),
+    ...(step && {
+      setup: { name: step.name, capability: step.capability, runsOn: step.runsOn, bytes: step.bytes, licence: step.licence },
+      next: { lines: step.lines },
+      verify: { tool: 'prepare_compute', args: { capability: step.capability ?? query.capability, machine: query.machine } },
+    }),
+  }
+  return {
+    text: JSON.stringify(report),
+    computeReport: { ready: !missing.length, ...(reason && { reason }), ...(suggestion && { next: suggestion }) },
+  }
+}
+
+export function registerComputeTools(registry: ToolRegistry, parts: Parts): void {
+  registry.register({
+    name: 'prepare_compute',
+    title: '检查生成算力',
+    description:
+      'Find ready image/video models. Pass runsOn directly to create_pictures or edit_recipes unless already selected. ' +
+      'Use select only for actions without runsOn, such as storyboard cards. For setup, pass next to do_actions, wait, then recheck.',
+    source: 'builtin',
+    effect: 'read',
+    input,
+    does: [],
+    run: (args, ctx) => prepare(parts, args, ctx),
+  })
+}
+
+/** The per-turn reservation is shared by catalogue lines and the dedicated download_model tool. */
+export function reserveDownload(ctx: Pick<ToolContext, 'downloadLimit' | 'reserveDownload'>, bytes: number | undefined): void {
+  if (ctx.downloadLimit === undefined) return
+  if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || !ctx.reserveDownload)
+    throw new KernelError('refused', unknownSize)
+  if (bytes > ctx.downloadLimit) throw new KernelError('refused', over(bytes, ctx.downloadLimit))
+  ctx.reserveDownload(bytes)
+}
+
+export function reserveSiteDownload(
+  parts: { sites: Pick<KernelParts['sites'], 'offer'>; library: Pick<KernelParts['library'], 'list'>; gateway: KernelParts['gateway'] },
+  request: { offer: string; group?: string | undefined; files?: string[] | undefined },
+  ctx: Pick<ToolContext, 'downloadLimit' | 'reserveDownload'>,
+): void {
+  if (ctx.downloadLimit === undefined) return
+  const offer = parts.sites.offer(request.offer)
+  const files =
+    request.group !== undefined
+      ? offer?.groups.find((g) => g.id === request.group)?.files
+      : request.files?.map((id) => offer?.files.find((file) => file.id === id))
+  const known = !parts.gateway && request.files && new Set(parts.library.list().map((m) => m.sha256))
+  let bytes = 0
+  for (const file of files ?? []) {
+    if (file?.sha256 && known && known.has(file.sha256)) continue
+    if (file?.size === undefined) throw new KernelError('refused', unknownSize)
+    bytes += file.size
+  }
+  reserveDownload(ctx, files?.length ? bytes : undefined)
+}

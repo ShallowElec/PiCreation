@@ -6,6 +6,7 @@ import type { ActivityChange, ActivityView } from '@picreation/kernel/shared/act
 import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import * as act from '../actions'
 import { stopCounts } from '../agent/AtWork'
+import { CreationFacts } from '../agent/Creation'
 import { agentHue } from '../agent/marks'
 import { costsText } from '../agent/receiptText'
 import { Choice } from '../canvas/controls'
@@ -242,6 +243,7 @@ function TaskPanel(o: {
   const ran = startedRuns(entries)
   const [first, last] = [entries[0]!, entries.at(-1)!]
   const agent = isAgent(first)
+  const creation = entries.findLast((e) => e.kind === 'end')?.creation
   const waited = entries.reduce((sum, e) => sum + (e.waited ?? 0), 0)
   const took = Math.max(...entries.map(endOf)) - first.at - waited
   const agreed = entries.find((e) => e.agreed) ?? entries.find((e) => e.within)
@@ -265,10 +267,11 @@ function TaskPanel(o: {
         <Stat label="开始">{clock(first.at)}</Stat>
         {agent && last.outcome !== 'running' && took >= 1000 && <Stat label="用时">{timeLeft(took / 1000)}</Stat>}
         {waited >= 1000 && <Stat label="等你">{timeLeft(waited / 1000)}</Stat>}
-        {o.cost && <Stat label="花费">{o.cost}</Stat>}
+        {o.cost && <Stat label={agent ? '本轮花费' : '花费'}>{o.cost}</Stat>}
         {o.model && <Stat label="其中模型费用">{o.model}</Stat>}
         {agreed && <Stat label="谁同意的">{agreedBy(agreed, o.account)}</Stat>}
       </div>
+      {creation && <CreationFacts progress={creation} historical />}
       <Lines store={o.store} task={task} lines={lines} names={o.names} own={o.own} />
       <ol className="activity-steps">
         {stepsOf(entries).map((step) => (

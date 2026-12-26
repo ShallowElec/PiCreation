@@ -156,6 +156,53 @@ it('says what the agent wants, whose word its reason is, each thing it would do 
   expect(view.said()).toEqual(expect.arrayContaining(['拒绝', '同意 3 项，最多 US$0.16']))
 })
 
+it('names the remote destination and time billing before approving a location change without a per-run price', async () => {
+  const { view, ask, line, open, questions, answer } = await page()
+  const title = '将 SD 1.5 的运行位置设为 ComfyUI（AutoDL-Pi）'
+  await ask(
+    line(title, {
+      timeBilled: true,
+      gives: [
+        { title: '模型', value: 'SD 1.5' },
+        { title: '运行于', value: 'ComfyUI（AutoDL-Pi）' },
+      ],
+    }),
+  )
+  await open()
+  expect(view.wants()).toBe(`Codex 想${title}`)
+  expect(view.text()).toContain('按时计费')
+  expect(view.text()).not.toMatch(/免费|价格未知|最多花/)
+  await view.click(`展开${title}`)
+  expect(view.text()).toContain('模型SD 1.5运行于ComfyUI（AutoDL-Pi）')
+  const question = questions.pending()[0]!
+  const [item] = question.lines
+  await view.click(`允许${title}，机器按时计费`)
+  expect(answer).toHaveBeenCalledExactlyOnceWith(question.id, { yes: { [item!.id]: item!.as }, no: [] })
+})
+
+it('does not call per-use charges a maximum while a time-billed item is selected', async () => {
+  const { view, plan, line, run, open } = await page()
+  await plan(line('选择远程机器', { timeBilled: true }), run(0.25))
+  await open()
+  expect(view.text()).toContain('已知费用US$0.25')
+  expect(view.said()).toContain('同意 2 项，已知 US$0.25，机器按时计费')
+  expect(view.text()).not.toMatch(/最多花|免费/)
+  await view.click('选择远程机器')
+  expect(view.said()).toContain('允许生成，最多 US$0.25')
+})
+
+it('compares a new fixed price against time billing, not a free refused action', async () => {
+  const { view, ask, line, cards, open, questions } = await page()
+  const target = { cards: cards('a'), about: ['a'] }
+  await ask(line('生成', { ...target, timeBilled: true }))
+  const [{ id, lines }] = questions.pending() as [Pending]
+  await questions.answer(id, { yes: {}, no: [lines[0]!.id] }, ME)
+  await ask(line('生成', { ...target, digest: 'fixed', cost: [usd(0.25)] }))
+  await open()
+  expect(view.text()).toContain('按时计费 → US$0.25')
+  expect(view.text()).not.toContain('免费')
+})
+
 it('keeps an unknown price separate from the known cost and the cap a yes grants for this task', async () => {
   const { view, ask, run, open } = await page()
   const unpriced = [{ task: 'image', on: 'local', model: 'demo', platform: 'demo' }]

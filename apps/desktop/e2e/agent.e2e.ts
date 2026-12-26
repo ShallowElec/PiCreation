@@ -5,7 +5,7 @@ import { answered, answerWith, launch, makePicture, openSample, stillCamera, tes
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
 
 /** The agent's place in the bar once its turn is over, which opens what it came to. */
-const markOf = (window: Page, how = '完成') => window.getByRole('button', { name: `任务结果：Agent ${how}` })
+const markOf = (window: Page, how = '本轮结束') => window.getByRole('button', { name: `任务结果：Agent ${how}` })
 
 /** Starts the app with the agent's line open, and gives the ways to speak to it and to see what it asks. */
 async function beside() {
@@ -25,9 +25,13 @@ async function beside() {
   /** Opens its list as it works, does `set` with the control of its mode there, and stops it. */
   const inList = async (set: () => Promise<void>) => {
     await say('等到停止')
-    await atWork.getByRole('button', { name: 'Agent：Agent' }).click()
+    const list = atWork.getByRole('button', { name: 'Agent：Agent' })
+    await list.click()
     await set()
-    await window.keyboard.press('Escape')
+    // Pressing the mode badge outside the list has already dismissed it. A second Escape folds the prompt itself.
+    if ((await list.getAttribute('aria-expanded')) === 'true') await window.keyboard.press('Escape')
+    await expect(list).toHaveAttribute('aria-expanded', 'false')
+    await expect(line).toBeEditable()
     await atWork.getByRole('button', { name: '停止「Agent」' }).click()
     await expect(markOf(window, '已停止')).toBeVisible()
   }
@@ -41,6 +45,60 @@ async function beside() {
     sheet: window.getByRole('complementary', { name: 'Agent 的询问' }),
   }
 }
+
+test('a film check leaves the real delivery blocker in view and continuing edits a draft without submitting', async () => {
+  const { app, window } = await beside()
+  try {
+    const input = window.getByRole('textbox', { name: '让 Agent 做' })
+    await input.fill('只检查短片《白帆》能不能导出 MP4，只用本机 GPU。')
+    await input.press('Enter')
+    const progress = window.getByRole('button', { name: '创作进度', exact: true })
+    await expect(progress).toContainText('创作受阻')
+    await expect(markOf(window, '检查已结束')).toBeVisible()
+    await app.evaluate(({ BrowserWindow }) => {
+      const [main] = BrowserWindow.getAllWindows()
+      main?.setMinimumSize(1, 1)
+      main?.setContentSize(360, 760)
+    })
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(360)
+    await expect(progress).toBeInViewport({ ratio: 1 })
+    await progress.click()
+    const plan = window.getByRole('region', { name: '创作进度' })
+    await expect(plan).toContainText('本轮只做了检查')
+    await expect(plan).toContainText('仅本机')
+    await expect(plan).toContainText('时间线没有画面')
+    await plan.getByRole('button', { name: '继续创作' }).click()
+    await expect(plan.getByRole('textbox', { name: '继续创作的指令' })).toHaveValue(/保留我的修改/)
+    await plan.getByRole('button', { name: '取消' }).click()
+    await plan.getByRole('button', { name: /前往分镜/ }).click()
+    await expect(plan).toHaveCount(0)
+    await expect(progress).toBeInViewport({ ratio: 1 })
+    await progress.click()
+    await expect(plan).toContainText('本轮只做了检查')
+    await expect(plan).toContainText('创作受阻')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a stalled model search explains the stop without creating a picture or hiding the next step', async () => {
+  const { app, window, call } = await beside()
+  try {
+    const lookup: [string, object] = ['find_models', { text: 'missing checkpoint' }]
+    await call(lookup, lookup, lookup, lookup, ['create_pictures', { pictures: [{ prompt: '不应执行' }] }])
+    const mark = markOf(window, '失败')
+    await expect(mark).toBeVisible()
+    const receipt = window.getByRole('complementary', { name: '任务结果' })
+    if (!(await receipt.isVisible())) await mark.click()
+    const reason = receipt.locator('.task-reason')
+    await expect(reason).toContainText('已停止查找')
+    await expect(reason).toContainText('继续')
+    await expect(reason).toBeInViewport({ ratio: 1 })
+    await expect(window.locator('.node')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
 
 /** Adds a video, which costs ¥1.00 to make, and makes it. */
 const PAID: [string, object][] = [

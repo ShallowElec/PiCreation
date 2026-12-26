@@ -22,6 +22,7 @@ import type { AgentModes } from './agentModes'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { OWNER } from './auth'
 import type { Backends, CallCheck, Job, Runner, TaskCall } from './backend'
+import { computeRefusal, matchesCompute } from './computeTarget'
 import { DepthMaps } from './depthMaps'
 import type { EditSteps } from './editSteps'
 import { stoppedWords } from './estimate'
@@ -29,12 +30,12 @@ import { FilmJobs } from './film/jobs'
 import type { ProjectPeople } from './gatewayLink'
 import { GenerationRuns, upstreamFirst } from './generation'
 import { GenerationResults } from './generationResults'
-import type { KeptRun, KeptRuns, PaidRequest } from './keptRuns'
+import type { Finished, KeptRun, KeptRuns, PaidRequest } from './keptRuns'
 import type { Ledger } from './ledger'
 import type { NodeTypes } from './nodeTypes'
 import type { PaidRequests, Paying } from './paid'
 import type { Grants } from './permissions'
-import { PictureJobs } from './pictureJobs'
+import { forAccount, PictureJobs } from './pictureJobs'
 import type { Project } from './project'
 import { ProjectEdits } from './projectEdits'
 import type { Questions } from './questions'
@@ -48,6 +49,7 @@ import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, Sa
 import type { Principal } from './shared/auth'
 import type { Dearer, ObjectPoint } from './shared/calls/document'
 import type { Account } from './shared/calls/worker'
+import type { ComputeTarget } from './shared/creation'
 import {
   madeFrom,
   madeNow,
@@ -65,7 +67,7 @@ import type { CurrentIds } from './shared/models'
 import type { JobCheck, NamedPlaces, ShownPlaces, ShownPrice } from './shared/places'
 import { KernelError } from './shared/rpc'
 import type { Listed, StepCheck, StepsRun, Tool, Unpriced } from './shared/steps'
-import type { Estimate, GenerationTerms, Spend, StepTerms, WeighMore } from './spend'
+import type { Estimate, GenerationTerms, Spend, SpendRequest, StepTerms, WeighMore } from './spend'
 import { StepRuns } from './stepRuns'
 import { visitTurn } from './undo'
 
@@ -177,7 +179,7 @@ export class Session {
   /** The runs under way that 活动 follows, by their picture, with what that showed as they began. */
   readonly #runEntries = new Map<string, { call: string; at: number; shown: string | undefined; held: boolean; cancelled?: true }>()
   readonly #unsubscribe: () => void
-  readonly #backends: Pick<SessionBackends, 'priceable' | 'platforms'>
+  readonly #backends: Pick<SessionBackends, 'priceable' | 'platforms' | 'listed' | 'offering'>
   readonly #kept: KeptRuns
   /** The requests that cost money, each kept until its platform's final answer. */
   readonly #paid: PaidRequests
@@ -403,6 +405,10 @@ export class Session {
     return this.#results.generated(by, node)
   }
 
+  watchGenerated(turn: string, receive: (made: Finished) => void): () => void {
+    return this.#results.watch(turn, receive)
+  }
+
   /** The requests that cost money and have not come to their platform's final answer. */
   paidRequests(): PaidRequest[] {
     return this.#paid.all()
@@ -457,6 +463,47 @@ export class Session {
 
   runSteps(node: string, origin?: RunOrigin, terms: Partial<StepTerms> = {}): void {
     this.#steps.start(node, origin, terms)
+  }
+
+  /** A held job uses its saved recipe, not whatever its card or the current default says now. */
+  checkCompute(
+    target: ComputeTarget,
+    { kind, account, anew }: SpendRequest,
+    { weighed, jobs, waiting }: Pick<GenerationTerms, 'weighed' | 'jobs' | 'waiting'>,
+  ): void {
+    const info = this.#backends.offering(account)
+    const check = (backend: string | undefined) => {
+      const at = 'backends' in info ? info.backends.find((b) => b.id === backend) : undefined
+      if (!matchesCompute(at, target)) throw computeRefusal(target)
+    }
+    for (const [node, estimate] of weighed) {
+      if (kind === 'generate') {
+        if (waiting.has(node) || (!anew && this.lostJob(node, account) !== undefined)) continue
+        const job = jobs.get(node) ?? this.job(node, account)
+        if (typeof job === 'string') throw new KernelError('refused', job)
+        check(this.#backends.listed(forAccount(job, account))?.on)
+      } else if (kind === 'held') {
+        const held = this.#kept.list().find((entry) => entry.job.node === node)
+        if (!held) throw computeRefusal(target)
+        if (held.index < held.job.recipe.count) check(this.#backends.listed(forAccount(held.job, account))?.on)
+      }
+      // A step may fetch a prior order. Only the request itself can distinguish that from a new engine call.
+      for (const backend of estimate.goes ?? []) {
+        const fetching =
+          kind !== 'generate' &&
+          this.#paid
+            .all()
+            .some(
+              (r) =>
+                r.node === node &&
+                r.to?.backend === backend &&
+                ownerOf(r) === (account ?? OWNER) &&
+                r.of?.kind === 'step' &&
+                (r.status === 'made' || r.status === 'lost' || r.status === 'sent'),
+            )
+        if (!fetching) check(backend)
+      }
+    }
   }
 
   job(node: string, account: string | undefined, blockerOf?: Parameters<PictureJobs['job']>[2], document?: ProjectDocument): Job | string {

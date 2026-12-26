@@ -146,7 +146,8 @@ export function QuestionSheet({ store }: { store: Store }) {
 }
 
 /** What the main button says is agreed to: 「允许删除 2 张」, or of several kinds 「同意 4 项，最多 US$0.16」. */
-function agreeText(lines: readonly QuestionLine[], doc: State['doc'], { amounts, unknown }: ReturnType<typeof priceOfAll>): string {
+function agreeText(lines: readonly QuestionLine[], doc: State['doc'], price: ReturnType<typeof priceOfAll>): string {
+  const { amounts, unknown, timeBilled } = price
   const titles = [...new Set(lines.map(({ title }) => title))]
   const ids = lines.flatMap(({ objects }) => objects.map((object) => object.id ?? ''))
   const deletes = lines.every(({ effect }) => effect === 'destructive')
@@ -157,8 +158,9 @@ function agreeText(lines: readonly QuestionLine[], doc: State['doc'], { amounts,
       ? `允许${titles[0]}${count > 1 || (deletes && ids.length) ? ` ${count} ${deletes ? unitOf(doc, ids) : '项'}` : ''}`
       : `同意 ${lines.length} 项`
   const cost = amounts.map(money).join(' + ')
-  if (unknown) return `${what}，${cost ? `已知 ${cost}，另有未知费用` : '价格未知'}`
-  return cost ? `${what}，最多 ${cost}` : what
+  const clock = timeBilled ? '，机器按时计费' : ''
+  if (unknown) return `${what}，${cost ? `已知 ${cost}，另有未知费用` : '价格未知'}${clock}`
+  return cost ? `${what}，${timeBilled ? '已知' : '最多'} ${cost}${clock}` : what + clock
 }
 
 function Sheet({
@@ -204,7 +206,7 @@ function Sheet({
   const agreed = lines.filter(({ id }) => fates[id] === 'yes')
   const reply = agreeing(lines, reading, fates)
   const price = priceOfAll(agreed)
-  const { amounts, unknown, caps } = price
+  const { amounts, unknown, timeBilled, caps } = price
   const isAll = agreed.length === lines.length
   const says = question.summary ?? question.task
   // What a yes as it stands would have done to each card, on the card.
@@ -329,11 +331,13 @@ function Sheet({
           </>
         )}
       </fieldset>
-      {(amounts.length > 0 || unknown) && (
+      {(amounts.length > 0 || unknown || caps.length > 0) && (
         <div className="question-sum">
-          <Stat label={unknown ? '已知费用' : '最多花'} mono>
-            {amounts.length ? amounts.map(money).join(' + ') : '价格未知'}
-          </Stat>
+          {(amounts.length > 0 || unknown) && (
+            <Stat label={unknown || timeBilled ? '已知费用' : '最多花'} mono>
+              {amounts.length ? amounts.map(money).join(' + ') : '价格未知'}
+            </Stat>
+          )}
           {caps.length > 0 && (
             <Stat label="任务上限" mono>
               {caps.map(money).join(' + ')}
@@ -498,6 +502,7 @@ function Row({
       <span className="question-side">
         <span className="question-price">
           <Price line={line} />
+          {line.timeBilled && <span className="question-clock">按时计费</span>}
           {irreversible && <Chip tone="warn">不能撤销</Chip>}
         </span>
         {more && (
@@ -516,10 +521,10 @@ function Row({
   )
 }
 
-function Price({ line: { cost = [], unpriced } }: { line: QuestionLine }) {
+function Price({ line: { cost = [], unpriced, timeBilled } }: { line: QuestionLine }) {
   if (cost.length) return <span className="ui-mono">{`${cost.map(money).join(' + ')}${unpriced ? ' 起' : ''}`}</span>
   if (unpriced) return <span>价格未知</span>
-  return <span className="question-free">免费</span>
+  return timeBilled ? null : <span className="question-free">免费</span>
 }
 
 /** A card by its name, with the way to it while it is there. */

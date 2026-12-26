@@ -471,6 +471,15 @@ export class PythonEnvs {
     return [...this.#envs.values()].map((env) => this.#info(env))
   }
 
+  /** Check the same build the installer would pick, without starting uv or downloading anything. */
+  async installProblem(plugin: string, id: string, devices: readonly GpuDevice[]): Promise<string | undefined> {
+    const env = this.#envs.get(`${plugin}/${id}`)
+    if (!env) return '没有找到这个运行环境'
+    if (!env.spec.torch) return undefined
+    const build = await this.#buildFor(env, devices)
+    return 'problem' in build ? build.problem : undefined
+  }
+
   /** The state of environment `id` of `plugin`, derived ones too; undefined when it has none of that id. */
   info(plugin: string, id: string): EnvInfo | undefined {
     const env = this.#envs.get(`${plugin}/${id}`) ?? this.#derived.get(`${plugin}/${id}`)
@@ -894,10 +903,13 @@ export class PythonEnvs {
     throw failure
   }
 
-  async #torchExtra(env: Env): Promise<string | null> {
+  async #buildFor(env: Env, devices: readonly GpuDevice[]) {
     const offered = extrasOf(await readFile(join(env.project, 'pyproject.toml'), 'utf8'))
-    const devices = await this.#deps.gpu.devices()
-    const build = torchBuild(devices.find((d) => d.vendor === 'nvidia') ?? devices[0], process.platform, offered)
+    return torchBuild(devices.find((d) => d.vendor === 'nvidia') ?? devices[0], process.platform, offered)
+  }
+
+  async #torchExtra(env: Env): Promise<string | null> {
+    const build = await this.#buildFor(env, await this.#deps.gpu.devices())
     if ('problem' in build) throw new Error(build.problem)
     return build.extra
   }

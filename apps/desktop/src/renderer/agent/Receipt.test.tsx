@@ -1,16 +1,18 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
 import { CANCELLED, type ActivityNews, type ActivityPage, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
+import type { CreationSnapshot } from '@picreation/kernel/shared/creation'
 import { askedQuestions } from '@picreation/kernel/testing'
 import { inPlaceOf, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { backgroundEntry } from '@picreation/kernel/testing'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { api } from '../bridge'
+import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { NO_FOCUS, Store, type State } from '../store'
 import { AgentsFrame, AgentsSlot } from './AtWork'
+import { PromptLine } from './PromptLine'
 import { MARK_MS } from './Receipt'
 
 // The page's modules read the window at import, and React checks it for a focused iframe on each commit.
@@ -89,6 +91,7 @@ async function ended(
   const view = mount(
     <AgentsFrame store={store}>
       <AgentsSlot />
+      <PromptLine store={store} open={false} close={() => undefined} field={{ current: null }} />
     </AgentsFrame>,
   )
   Object.assign(document, { hasFocus: () => true })
@@ -107,6 +110,19 @@ it.each<[string, boolean, ActivityView[], Partial<ActivityView>, Partial<State>]
   ['opens for a task that failed', true, [], { outcome: 'failed', reason: '连不上' }, {}],
   ['stays closed for less', false, [wrote('a')], {}, {}],
   ['stays closed for one the person stopped', false, THREE, { outcome: 'declined' }, {}],
+  ['stays closed while another prompt is being submitted', false, THREE, {}, { agentSending: Symbol() }],
+  [
+    'stays closed for an earlier prompt after a newer one was acknowledged',
+    false,
+    THREE,
+    {},
+    {
+      agentPrompts: [
+        { turn: 't2', text: '继续' },
+        { turn: 't1', text: '换成夜景' },
+      ],
+    },
+  ],
   ['stays closed while something is selected', false, THREE, {}, { selected: new Set(['a']) }],
   ['stays closed over the shot chosen in 分镜', false, THREE, {}, { workspace: 'board', focusShot: 's' }],
   ['stays closed while the film plays', false, THREE, {}, { workspace: 'edit', filmPlays: true }],
@@ -123,8 +139,9 @@ it('shows no mark for the task of another member', async () => {
 
 it('its mark opens what a small task came to, with the agent’s words told as its own', async () => {
   const view = await ended([wrote('a')], { said: '挪开了一点' })
-  await view.click('任务结果：Agent 完成')
-  for (const words of ['换成夜景', 'Agent 说：挪开了一点', '完成1 项']) expect(view.text()).toContain(words)
+  expect(view.said()).not.toContain('创作进度')
+  await view.click('任务结果：Agent 本轮结束')
+  for (const words of ['换成夜景', 'Agent 说：挪开了一点', '操作完成1 项']) expect(view.text()).toContain(words)
 })
 
 it.each<[string, string[], Partial<ActivityView>]>([
@@ -153,6 +170,15 @@ it.each<[string, Partial<ActivityView>, boolean]>([
   if (opens) return
   await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
   expect(view.said()).toContain('任务结果：Agent 失败 1')
+})
+
+it('lets the person inspect the generated picture when the model could not verify its contents', async () => {
+  const view = await ended([picture], { said: '已生成 1 个结果。当前模型不支持看图，画面内容尚未核验。' }, { workspace: 'script' })
+  expect(view.text()).toContain('画面内容尚未核验')
+  expect(view.store.state.workspace).toBe('script')
+  await view.click('查看')
+  expect(view.store.state.workspace).toBe('canvas')
+  expect(view.store.state.selected).toEqual(new Set(['a']))
 })
 
 it('counts only the actual generation, refusal and failure, not requests for approval', async () => {
@@ -185,7 +211,7 @@ it('reports the kept materials and a single call failure for a partially success
 
 it('keeps the item count of a successful import with its title', async () => {
   const view = await ended([entry('added', { title: '添加素材', outside: true, materialsKept: 3 })])
-  await view.click('任务结果：Agent 完成')
+  await view.click('任务结果：Agent 本轮结束')
   expect(view.text()).toContain('添加素材已保留 3 项素材，不能在这里撤销')
   expect(view.text()).not.toContain('失败')
 })
@@ -218,9 +244,9 @@ it.each<[string, Partial<State>]>([
 ])('how a task ended leads, once %s, to the task in 活动', async (_, at) => {
   const view = await ended([wrote('a')])
   await view.settle(() => view.store.set(at))
-  await view.click('任务结果：Agent 完成')
+  await view.click('任务结果：Agent 本轮结束')
   expect(view.store.state.place).toMatchObject({ place: 'activity', entry: 'end' })
-  expect(view.said()).not.toContain('任务结果：Agent 完成')
+  expect(view.said()).not.toContain('任务结果：Agent 本轮结束')
 })
 
 const codex = (more: Partial<AgentAtWork> = {}): AgentAtWork =>
@@ -289,6 +315,19 @@ it('shows what the agent asks next though the pointer still rests on how the las
   expect([view.store.state.question, view.stops()]).toEqual([waiting, []])
 })
 
+it.each(['pointerover', 'focusin'])('replaces a stale turn and its price on %s without putting a new stop in reach', async (event) => {
+  const view = await ended([], {}, { agents: [own({ spent: [{ amount: 0.42, currency: 'USD' }] })] })
+  await view.fire(event, 'at-work')
+  await view.settle(() =>
+    view.store.set({
+      agents: [own({ id: 't2', step: { id: 'new', title: '编辑分镜' }, spent: [{ amount: 0.13, currency: 'USD' }] })],
+    }),
+  )
+  expect(view.text()).toContain('编辑分镜本轮 US$0.13')
+  expect(view.text()).not.toMatch(/已结束|0\.42/)
+  expect(view.said()).not.toContain('停止「Agent」')
+})
+
 it('keeps the next turn’s list and way back from 全部放行 available under the pointer, without another stop', async () => {
   const view = await stoppedUnderPointer()
   await view.pass(1000)
@@ -300,6 +339,7 @@ it('keeps the next turn’s list and way back from 全部放行 available under 
     }),
   )
   expect(view.said()).toEqual(expect.arrayContaining(['Agent：Agent', 'Agent：全部放行，改回「自动」']))
+  expect(marks(view)).toEqual([])
   expect(view.stops()).toEqual([])
   await view.fire('pointerout', 'at-work')
   await view.pass(1000)
@@ -325,12 +365,21 @@ it('gives the bar to the agent that began meanwhile once the pointer left the re
   expect([marks(view), view.stops()]).toEqual([[], ['停止「Codex」']])
 })
 
+it('puts away the previous receipt when a new request is sent but still lets the person inspect it', async () => {
+  const view = await ended(THREE, {}, {}, undefined, { t1: [{ amount: 0.42, currency: 'USD' }] })
+  expect(view.text()).toContain('本轮花费US$0.42')
+  await view.settle(() => view.store.set({ agentPrompts: [{ turn: 't2', text: '继续' }] }))
+  expect(view.text()).not.toContain('US$0.42')
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain('本轮花费US$0.42')
+})
+
 it('does not open again once it was closed, whatever came and went in the bar since', async () => {
   const view = await ended(THREE)
   await view.click('关闭任务结果')
   await view.settle(() => view.store.set({ agents: [codex()] }))
   await view.settle(() => view.store.set({ agents: [] }))
-  expect([view.isOpen(), marks(view)]).toEqual([false, ['任务结果：Agent 完成']])
+  expect([view.isOpen(), marks(view)]).toEqual([false, ['任务结果：Agent 本轮结束']])
 })
 
 it('opens once the question just answered has gone', async () => {
@@ -373,7 +422,7 @@ it('says of a task whose pictures were called off how many, not that it was done
 
 it('shows an empty ledger in the receipt without calling the task free', async () => {
   const view = await ended([wrote('a')], {}, {}, undefined, { t1: [] })
-  await view.click('任务结果：Agent 完成')
+  await view.click('任务结果：Agent 本轮结束')
   expect(view.text()).toContain('花费无费用记录')
   expect(view.text()).not.toMatch(/免费|¥0/)
 })
@@ -406,6 +455,193 @@ it.each([
   await view.click('任务结果：Agent 已停止')
   expect(view.text()).toMatch(words)
   expect(view.text()).not.toContain('无费用记录')
+})
+
+const film: CreationSnapshot = {
+  turn: 't1',
+  title: '制作《归航》',
+  state: 'blocked',
+  action: '本轮已结束',
+  reason: '缺少镜头画面',
+  next: '补齐第三镜',
+  compute: 'owned',
+  reads: 9,
+  shots: 3,
+  ready: 2,
+  captions: 4,
+  seconds: 12.5,
+  steps: [
+    { label: '剧本', done: true, at: 'script' },
+    { label: '分镜', done: true, at: 'board' },
+    { label: '算力', done: false, at: 'engines' },
+    { label: '画面', done: false, at: 'canvas' },
+    { label: '验收成片', done: false, at: 'cut' },
+  ],
+}
+const usd = (amount: number) => [{ amount, currency: 'USD' }]
+const filming = (creation: CreationSnapshot, on: Partial<State> = {}): Partial<State> => ({
+  agent: {
+    providers: [{ id: 'p', name: 'P', auth: ['api_key'], billing: 'metered', loggedIn: 'api_key', models: [], latest: null }],
+    running: [],
+    receipts: [],
+    creation: { ...creation, spent: usd(0.23) },
+  },
+  spent: usd(0.71),
+  ...on,
+})
+
+it('shows checks in the bar between calls and gives a waiting question precedence over the running status', async () => {
+  const questions = await pending()
+  const status = '上一步：查找模型'
+  const turn = { turn: 't2', client, label: '画灯塔', status, inspections: 4, spent: [], model: { spent: usd(0)[0]!, cap: usd(1)[0]! } }
+  const view = await ended([], {}, { agents: [own({ id: 't2' })], agent: { running: [turn], providers: [], receipts: [] } })
+  const button = view.tagged('button').find((b) => b['aria-label'] === 'Agent：Agent')
+  expect(button?.['aria-description']).toBe(`${status} · 连续检查 4 次`)
+  expect(view.text()).not.toContain('思考')
+  await view.settle(() => view.store.set({ agents: [own({ id: 't2', waiting: questions[0]!.id })], questions }))
+  expect(view.said()).toEqual(expect.arrayContaining(['Agent：等你回答', '停止「Agent」']))
+  expect(view.text()).not.toContain(status)
+  await view.click('Agent：等你回答')
+  expect(view.store.state.question).toBe(questions[0]!.id)
+})
+
+it('keeps a stopped search’s reason and next step visible without claiming delivery or covering the current edit', async () => {
+  const reason = '连续检查模型后仍未找到可运行的位置。请连接远程机器后重试。'
+  const view = await ended([], { outcome: 'failed', reason }, { workspace: 'board', focusShot: 's' }, { outcome: 'error', message: reason })
+  expect(view.isOpen()).toBe(false)
+  expect(marks(view)).toEqual(['任务结果：Agent 失败'])
+  expect(view.text()).toContain(reason)
+  await view.click('任务结果：Agent 失败')
+  expect(view.isOpen()).toBe(true)
+  expect(view.text().split(reason)).toHaveLength(2)
+  await view.click('关闭任务结果')
+  expect(view.text()).not.toContain(reason)
+})
+
+it('shows the current action and matching turn ledger in the closed plan even while the film has a gap', async () => {
+  const action = '正在准备分镜'
+  const creation: CreationSnapshot = { ...film, state: 'running', action }
+  const initial = filming(creation)
+  const view = await ended(
+    [],
+    {},
+    {
+      ...initial,
+      agent: {
+        ...initial.agent!,
+        running: [{ turn: 't1', label: film.title, status: action, spent: usd(0.23), model: { spent: usd(0.13)[0]!, cap: usd(1)[0]! } }],
+      },
+      agents: [own({ spent: usd(0.04) })],
+    },
+  )
+  expect(view.text()).toContain(action)
+  expect(view.text()).toContain('画面 2/3')
+  expect(view.text()).toContain('本轮 US$0.23')
+  expect(view.text()).not.toContain('US$0.04')
+  expect(view.said()).not.toContain('收起创作进度')
+})
+
+it('keeps the live film in reach on each workspace without opening a sheet over edits or changing pages until asked', async () => {
+  const view = await ended(THREE, { creation: film }, filming({ ...film, ready: 1 }))
+  expect(view.isOpen()).toBe(false)
+  expect(marks(view)).toEqual(['任务结果：Agent 本轮结束'])
+  expect(view.text().match(/创作受阻/g)).toHaveLength(1)
+  expect(view.text()).toContain('缺少镜头画面下一步：补齐第三镜')
+  for (const [label, page] of [
+    ['剧本：前往剧本', 'script'],
+    ['分镜：前往分镜', 'board'],
+    ['验收成片：前往剪辑', 'edit'],
+    ['画面：前往画布', 'canvas'],
+  ] as const) {
+    const before = view.store.state.workspace
+    await view.click('创作进度')
+    expect(view.store.state.workspace).toBe(before)
+    expect(view.text()).toContain('画面就绪1/3 镜')
+    await view.click(label)
+    expect(view.store.state.workspace).toBe(page)
+    expect(view.said()).not.toContain('收起创作进度')
+  }
+  await view.click('创作进度')
+  for (const fact of ['创作受阻', film.title, '2/5 步', '本轮只读9 次', '时间线12.5 秒', '字幕4 条', '缺少镜头画面', '下一步：补齐第三镜'])
+    expect(view.text()).toContain(fact)
+  expect(view.text()).toContain('本机或自有远程机器，不用云端平台')
+  await view.click('收起创作进度')
+  expect(view.said()).not.toContain('继续创作')
+  await view.click('创作进度')
+  await view.click('算力：前往引擎与平台')
+  expect(view.store.state.place.place).toBe('engines')
+})
+
+it('separates a read-only check from delivery and shows the same turn cost in the plan and the receipt, apart from the project', async () => {
+  const check = { ...film, checksOnly: true, action: '检查已结束', ready: 0 }
+  const view = await ended([], { creation: check }, filming(check), undefined, { t1: usd(0.23) })
+  expect(marks(view)).toEqual(['任务结果：Agent 检查已结束'])
+  await view.click('创作进度')
+  expect(view.text()).toContain('本轮花费US$0.23本项目累计US$0.71')
+  await view.click('收起创作进度')
+  await view.click('任务结果：Agent 检查已结束')
+  expect(view.text()).toContain('本轮花费US$0.23')
+  expect(view.text()).toContain('本轮结束时：创作受阻')
+  expect(view.text()).toContain('画面就绪0/3 镜')
+  expect(view.text()).not.toMatch(/成片已交付|完成任务/)
+})
+
+it('leaves delivery to the live film and keeps the earlier verification in the receipt after a manual edit', async () => {
+  const { reason: _reason, ...facts } = film
+  const delivery: CreationSnapshot = { ...facts, state: 'delivered', action: '成片已核验', ready: 3, next: '预览成片' }
+  const view = await ended([], { creation: delivery }, filming(delivery))
+  expect(marks(view)).toEqual(['任务结果：Agent 本轮结束'])
+  expect(view.text().match(/成片已交付/g)).toHaveLength(1)
+  await view.settle(() => view.store.set(filming(film)))
+  expect(marks(view)).toEqual(['任务结果：Agent 本轮结束'])
+  expect(view.text().match(/创作受阻/g)).toHaveLength(1)
+  expect(view.text()).not.toContain('成片已交付')
+  expect(view.text()).toContain('缺少镜头画面')
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain('本轮结束时：成片已交付')
+})
+
+it('leads to the waiting approval, without approving it or starting another turn', async () => {
+  const questions = await pending()
+  const waiting = questions[0]!.id
+  const creation = { ...film, state: 'waiting' as const }
+  const view = await ended([], { creation }, filming(creation, { questions, agents: [own({ waiting })] }))
+  await view.click('创作进度')
+  expect(view.said()).not.toContain('继续创作')
+  await view.click('查看待确认事项')
+  expect(view.store.state.question).toBe(waiting)
+})
+
+it.each(['interrupted', 'blocked'] as const)('lets the person review and send a continuation once when %s', async (state) => {
+  const prompt = vi
+    .spyOn(api, 'agentPrompt')
+    .mockClear()
+    .mockReturnValue(new Promise(() => undefined))
+  const creation = { ...film, state }
+  const view = await ended([], { creation, said: '重复提交' }, filming(creation, { workspace: 'edit' }))
+  await view.click('创作进度')
+  await view.click('继续创作')
+  const draft = view.valueOf('继续创作的指令')
+  expect(draft).toContain('继续上次的创作')
+  expect(draft).toContain('不要重复提交')
+  expect(prompt).not.toHaveBeenCalled()
+  await view.type('继续创作的指令', '请继续，保留新字幕')
+  await view.click('发送并继续')
+  await view.click('收起创作进度')
+  await view.click('创作进度')
+  await view.click('发送并继续')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('请继续，保留新字幕')
+  expect(view.store.state.workspace).toBe('edit')
+})
+
+it('does not offer to restart work while a generation is still in flight after the turn', async () => {
+  const { changes: _none, ...run } = picture
+  const view = await ended([{ ...run, outcome: 'running' }], { creation: film }, filming(film))
+  await view.click('创作进度')
+  expect(view.text()).toContain('后台进行中')
+  expect(view.said()).not.toContain('继续创作')
+  await view.settle(() => hear({ entry: picture }))
+  expect(view.said()).toContain('继续创作')
 })
 
 it('每一步 leads to the task in 活动', async () => {

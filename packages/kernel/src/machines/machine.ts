@@ -88,6 +88,7 @@ interface KnownBackend {
   version: string
   catalog: BackendCatalog
   library?: LibraryState
+  unindexed?: number
   /** It has `edit` (`BackendSummary.edits`). */
   edits?: true
 }
@@ -513,8 +514,10 @@ function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBack
       name: b.name,
       plugin: b.plugin,
       version: versions[b.plugin] ?? '',
+      ...(b.unindexed && count.safeParse(b.unindexed).success && { unindexed: b.unindexed }),
       catalog: {
         ready: b.ready,
+        ...(b.noModels && { noModels: true as const }),
         // One not reported yet has no catalog there, so its problem is only the worker's word for starting, which names
         // no place and so fits a server as well as a remote machine: as what it is busy with, it reads as starting.
         ...(b.starting ? { busy: b.problem ?? STARTING } : b.problem ? { problem: b.problem } : {}),
@@ -963,6 +966,7 @@ export class Machine {
           version: b.version,
           machine: this.id,
           ...(!offered && this.id !== SERVER_MACHINE ? { machineOffline: true as const } : {}),
+          ...(connected && b.unindexed && { unindexed: b.unindexed }),
           ...(this.#record.billed ? { billed: true } : {}),
         },
         this.calls,
@@ -1735,8 +1739,8 @@ export class Machine {
   }
 
   /** Makes call `name` of the worker's while connected; refused, saying why, otherwise. */
-  call<T>(name: string, args: unknown[]): Promise<T> {
-    return this.#connected().call<T>(name, args)
+  call<T>(name: string, args: unknown[], signal?: AbortSignal): Promise<T> {
+    return this.#connected().call<T>(name, args, signal)
   }
 
   /**

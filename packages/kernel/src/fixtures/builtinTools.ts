@@ -1,6 +1,7 @@
 import { editStepContributionSchema } from '@picreation/plugin-api'
 import type { Contribution } from '../shared/api'
 import { siteTools } from '../sites/tools'
+import { registerComputeTools } from '../tools/compute'
 import { startTask } from '../tools/dispatcher'
 import { editTools } from '../tools/edit'
 import { editPicture } from '../tools/editPicture'
@@ -63,6 +64,16 @@ export function builtinTools() {
     render: { missing: unused, preview: unused, export: unused },
   })
   registerRunTools(registry, { spend: { estimate: unused } })
+  registerComputeTools(registry, {
+    backends: { info: unused },
+    plugins: { running: unused },
+    contributions: { list: unused },
+    sites: { sites: unused },
+    machines: { list: unused, reachable: unused },
+    machinePreferences: unused,
+    library: { dir: '' },
+    downloads: unused,
+  })
   registerGeneral(registry, unused)
   return registry
 }

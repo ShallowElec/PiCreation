@@ -22,10 +22,11 @@ import { held } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat, Status } from '../ui/labels'
+import { CreationFacts } from './Creation'
 import { agentHue } from './marks'
 import { costsText } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
-import { endTone, endWord, hasSheet, openQuestion, setResult, type TaskResult } from './results'
+import { hasSheet, openQuestion, setResult, turnResult, type TaskResult } from './results'
 import './receipt.css'
 
 /** How long how a task ended stays in the bar; that of one that failed stays until it was opened. */
@@ -38,18 +39,26 @@ const LOOKS = 50
 
 /** Hears of each task that ends here, and draws the sheet of the one that is open. */
 export function Results({ store }: { store: Store }) {
-  const account = useStore(store, drafterOf)
   const results = useStore(store, (s) => s.results)
   const open = useStore(store, (s) => s.result)
+  const asked = useStore(store, (s) => s.agentPrompts[0]?.turn)
+  // A new request retires the preceding turn's sheet, not a receipt the person chooses to inspect while it runs.
+  useEffect(() => {
+    if (!asked || !store.state.result) return
+    const prior = store.state.results.find(({ end }) => end.id === store.state.result)?.end
+    if (prior?.actor.startsWith('agent:') && prior.turn !== asked) store.set({ result: null })
+  }, [store, asked])
   useEffect(
     () =>
       api.on('activity', ({ own, entry }: ActivityNews) => {
-        if (own || entry?.kind !== 'end' || !isAgent(entry) || (entry.account !== undefined && entry.account !== account)) return
+        if (own || entry?.kind !== 'end' || !isAgent(entry)) return
+        const state = store.state
+        if (state.paused || state.closed || state.signedOut || (entry.account !== undefined && entry.account !== drafterOf(state))) return
         // An undo has its entry told again.
-        if (store.state.results.some(({ end }) => end.id === entry.id)) return
-        store.set({ results: [...store.state.results, { end: entry, word: endWord(entry), tone: endTone(entry) }] })
+        if (state.results.some(({ end }) => end.id === entry.id)) return
+        store.set({ results: [...state.results, { end: entry, ...turnResult(entry) }] })
       }),
-    [store, account],
+    [store],
   )
   // A press under way, such as a drag, is not to end over the sheet.
   const pressed = useRef(false)
@@ -70,21 +79,27 @@ export function Results({ store }: { store: Store }) {
 }
 
 /** Whether the sheet may open by itself: in the window the person is at, over the project, while they do nothing there. */
-function isFree({ focus, selected, workspace, focusShot, focusClip, filmPlays, exportDialog, ...state }: State): boolean {
+function isFree({ focus, selected, workspace, focusShot, focusClip, filmPlays, exportDialog, ...state }: State, turn?: string): boolean {
   // 分镜 and 剪辑 have the shot or clip chosen open at the right, where the sheet is.
   const chosen = workspace === 'canvas' ? selected.size > 0 : workspace !== 'script' && (!!focusShot || focusClip !== undefined)
   const inPicture = focus.depth || focus.edit || focus.review || focus.comparing
+  // A late result stays available in the bar, not over a new request or the edit the page is following.
+  if (state.agentSending || (state.agentEdit && state.followPrompt?.turn === turn)) return false
+  if (turn && state.agentPrompts[0]?.turn !== turn && state.agentPrompts.some((prompt) => prompt.turn === turn)) return false
+  if (state.agent?.running.some((t) => t.client === client && t.turn !== turn)) return false
   if (!document.hasFocus() || held() || state.question !== null || !hasSheet(state) || chosen || inPicture || filmPlays || exportDialog)
     return false
   const field = document.activeElement
   if (!field?.matches('input, textarea, select, [contenteditable="true"]')) return true
   // The agent's own line keeps the keys once it has sent what was typed there.
-  return field.matches('.agent-field') && (field as HTMLInputElement).value === ''
+  return field.matches('.agent-field') && (field as HTMLTextAreaElement).value === ''
 }
 
 /** Whether what a task came to is worth showing unasked. One the person stopped is no news to them. */
-const isWorthwhile = ({ outcome }: ActivityView, lines: readonly Line[]): boolean =>
-  outcome !== 'declined' && (outcome === 'failed' || lines.length >= MANY || lines.some((line) => line.made || hasFailed(line)))
+const isWorthwhile = ({ outcome, creation }: ActivityView, lines: readonly Line[]): boolean =>
+  !creation &&
+  outcome !== 'declined' &&
+  (outcome === 'failed' || lines.length >= MANY || lines.some((line) => line.made || hasFailed(line)))
 
 /** Reads 活动 for `results`, while there are any. */
 function Read(o: { store: Store; results: readonly TaskResult[]; open: string | null; pressed: RefObject<boolean> }) {
@@ -92,6 +107,29 @@ function Read(o: { store: Store; results: readonly TaskResult[]; open: string | 
   return o.results.map((result) => (
     <Ended key={result.end.id} store={o.store} result={result} read={read} open={result.end.id === o.open} pressed={o.pressed} />
   ))
+}
+
+/** A returned turn does not settle its jobs. Show the jobs until they can speak for themselves. */
+function standing(
+  end: ActivityView,
+  task: ReturnType<typeof tasksOf>[number] | undefined,
+  lines: readonly Line[],
+  settled: boolean,
+): Pick<TaskResult, 'word' | 'tone'> {
+  if (!settled) {
+    const running = lines.filter(({ run }) => run?.outcome === 'running')
+    const progress = running.some((line) => line.outside) ? '进行中' : '正在生成'
+    return { word: running.length ? `${progress} ${running.length}` : '后台进行中', tone: 'info' }
+  }
+  if (task && !end.creation?.checksOnly && (end.outcome === 'done' || end.outcome === 'unanswered')) {
+    const failures = failuresOf(task, lines)
+    if (failures) return { word: `失败 ${failures}`, tone: 'danger' }
+    for (const word of ['待你操作', '已取消', '已暂停', '没有做完']) {
+      const count = lines.reduce((n, line) => n + Number(runWord(line) === word), 0)
+      if (count) return { word: `${word} ${count}`, tone: word === '已取消' ? 'neutral' : 'warn' }
+    }
+  }
+  return turnResult(end)
 }
 
 /** Has the bar say how the task of `result` stands, opens its sheet when it may by itself, and draws it while it is open. */
@@ -115,23 +153,8 @@ function Ended({
   const lines = useMemo(() => (task ? linesOf(task, read.project) : []), [task, read.project])
   // An agent can finish before the pictures or background jobs it started.
   const settled = !task || hasSettled(task.entries)
-  const came = end.outcome === 'done' || end.outcome === 'unanswered'
-  const failures = came && settled && task ? failuresOf(task, lines) : 0
-  const running = came && !settled ? lines.filter(({ run }) => run?.outcome === 'running') : []
-  const progress = running.some((line) => line.outside) ? '进行中' : '正在生成'
-  const waiting = came && settled ? lines.filter((line) => runWord(line) === '待你操作').length : 0
-  const cancelled = came && settled ? lines.filter((line) => runWord(line) === '已取消').length : 0
-  const word = failures
-    ? `失败 ${failures}`
-    : running.length
-      ? `${progress} ${running.length}`
-      : waiting
-        ? `待你操作 ${waiting}`
-        : cancelled
-          ? `已取消 ${cancelled}`
-          : endWord(end)
-  const tone = failures ? 'danger' : running.length ? 'info' : waiting ? 'warn' : cancelled ? 'neutral' : endTone(end)
-  useEffect(() => setResult(store, id, { word, tone }), [store, id, word, tone])
+  const { word, tone } = standing(end, task, lines, settled)
+  useEffect(() => setResult(store, id, { word, tone, background: !settled }), [store, id, word, tone, settled])
 
   const ready = !offered && !!task && isWhole && settled
   const worthwhile = isWorthwhile(end, lines)
@@ -142,14 +165,14 @@ function Ended({
       const asked = held() || visibleAsks(store.state.asks, client).length > 0
       if (worthwhile && asked && ++looks < LOOKS) return
       clearInterval(looking)
-      const opens = worthwhile && store.state.result === null && !pressed.current && isFree(store.state)
+      const opens = worthwhile && store.state.result === null && !pressed.current && isFree(store.state, end.turn)
       setResult(store, id, { offered: true })
       if (opens) store.set({ result: id })
     }
     const looking = setInterval(offer, LOOK_MS)
     offer()
     return () => clearInterval(looking)
-  }, [store, id, ready, worthwhile, pressed])
+  }, [store, id, ready, worthwhile, pressed, end.turn])
 
   const onPage = useStore(store, hasSheet)
   const isRead = open && onPage && settled
@@ -253,12 +276,12 @@ function Result(o: {
       {(counts.length > 0 || cost.length > 0 || charged > 0) && (
         <div className="task-facts">
           {counts.map(([label, count]) => (
-            <Stat key={label} label={label}>
+            <Stat key={label} label={label === '完成' ? '操作完成' : label}>
               {count} 项
             </Stat>
           ))}
           {(cost.length > 0 || charged > 0) && (
-            <Stat label="花费" mono>
+            <Stat label="本轮花费" mono>
               {cost}
               {/* What a stop called off too late, of which no picture came. */}
               {charged > 0 && (
@@ -276,6 +299,7 @@ function Result(o: {
           )}
         </div>
       )}
+      {end.creation && <CreationFacts progress={end.creation} historical />}
       {end.outcome === 'failed' && end.reason && (
         <p className="task-reason">
           {/* It names where it is mended, such as 「设置 › Agent」 for a key refused, which leads there. */}
@@ -329,7 +353,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
   })
   const failing = receipt ? plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : [])) : []
   // A login refused fails again until it is changed where the message leads.
-  const again = receipt?.outcome === 'error' && receipt.failure !== 'key' ? asked : undefined
+  const again = !end.creation && receipt?.outcome === 'error' && receipt.failure !== 'key' ? asked : undefined
   return (
     <>
       {receipt?.outcome === 'capped' && (

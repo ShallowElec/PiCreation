@@ -9,7 +9,7 @@ import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import * as icon from '../icons'
-import type { Store } from '../store'
+import { useStore, type Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
 import { ShotImport, ShotImportButton } from './ShotImport'
 import { findSourceRange, isSourceChanged, resolveShotMedia, ShotThumbImage, type ShotRefStatus } from './shotPresentation'
@@ -155,6 +155,11 @@ export function ScriptWorkspace({
       savedScrollRef.current = null
     }
   }, [plan.script, plan.shots.length, showShotCol, extracting, showAnchors, requestSelection])
+
+  const edited = useStore(store, (s) => (s.agentEdit?.workspace === 'script' ? s.agentEdit : null))
+  useLayoutEffect(() => {
+    if (edited) editorRef.current?.scrollIntoView({ block: 'start' })
+  }, [edited])
 
   // Only as the page opens: a shot pressed later shows its passage, which this would scroll away from.
   useEffect(() => {

@@ -4,11 +4,13 @@ import { callUnderWay } from '../activity'
 import { accountOf, requireScope } from '../auth'
 import { NoFfmpeg } from '../film/ffmpeg'
 import { PER_SHEET } from '../film/preview'
+import { assessFilm, filmAvailable, filmPlan, filmProof, latestFilm } from '../filmAcceptance'
 import { nameIn } from '../plain'
 import { checkFilmMedia } from '../routes/film'
 import type { Session } from '../session'
 import { CANCELLED } from '../shared/activity'
-import { filmId, filmRecords, FIRST_CUT } from '../shared/film'
+import type { FilmGoal } from '../shared/creation'
+import { filmId, filmRecords, FIRST_CUT, readFilm, type FilmExport } from '../shared/film'
 import { filmUnderWay, type FilmIssue, type FilmJob } from '../shared/filmExport'
 import { followAgain, followCut } from '../shared/followCut'
 import { UNKNOWN } from '../shared/reason'
@@ -147,6 +149,23 @@ function delivered(session: Session, { id, output }: FilmJob): string {
   return ` · ${lengthText(video.duration ?? frames / fps)}${size}${subtitles ? ' · 单独 SRT' : ''}`
 }
 
+export const isFilmTarget = (goal: FilmGoal | undefined, episode: string, cut: string) =>
+  (!goal?.episode || goal.episode === episode) && (!goal?.cut || goal.cut === cut)
+
+/** An older export can still be downloaded. That does not make it the requested delivery. */
+export async function checkFilmExport(ctx: ToolContext, episodeId: string, record: FilmExport) {
+  const { session, filmGoal } = ctx
+  const { cutId } = record
+  const episode = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === episodeId)
+  if (!episode?.exports.includes(record) || !(await filmAvailable(session, record)))
+    return { available: false, note: 'File missing or changed. Check read_film and export_film again.' }
+  if (!isFilmTarget(filmGoal, episodeId, cutId) || latestFilm(episode, cutId, filmGoal?.format)?.id !== record.id)
+    return { available: true, note: 'Not the latest requested output. Check read_film before delivery.' }
+  const status = await assessFilm(session, { ...filmGoal, episode: episodeId, cut: cutId }, ctx.offering?.())
+  const note = status.delivered ? `已核对成片文件与当前剪辑。${status.next}` : `尚未通过交付核验：${status.reason}。${status.next}。`
+  return { available: true, note }
+}
+
 /** The call only queued these films. Each has its own result, even if nobody calls wait_for_run. */
 function followExports(jobs: FilmJob[], { session, actor, handles }: ToolContext): void {
   const ids = new Set(jobs.map(({ id }) => id))
@@ -163,7 +182,12 @@ function followExports(jobs: FilmJob[], { session, actor, handles }: ToolContext
     const ms = Date.now() - at
     if (state === 'done') {
       const title = activity.get(id)?.title
-      activity.end(id, { ms, outcome: 'done', ...(title && { title: `已${title}${delivered(session, job)}` }) })
+      activity.end(id, {
+        ms,
+        outcome: 'done',
+        filmProof: filmProof(session, id),
+        ...(title && { title: `已${title}${delivered(session, job)}` }),
+      })
     } else if (state === 'interrupted') activity.end(id, { ms, reason: '项目已关闭，导出中断' })
     else activity.end(id, { ms, outcome: 'failed', reason: state === 'cancelled' ? CANCELLED : (error ?? UNKNOWN) })
   }
@@ -192,12 +216,13 @@ function outputs(args: Export, ctx: ToolContext, options: FilmToolsOptions) {
   return requests(args).map((choice) => {
     const { doc, cut, episode, offering, stillOpen } = filmAt(ctx, options, choice)
     const expected = followCut(doc, episode, cut, offering)
+    const goal = isFilmTarget(ctx.filmGoal, episode.id, cut.id) ? ctx.filmGoal : undefined
     const output = {
       documentId: ctx.session.documentId,
       episodeId: episode.id,
       cut,
-      format: choice.format ?? 'mp4',
-      captions: captionChoice(expected, choice.captions),
+      format: choice.format ?? goal?.format ?? 'mp4',
+      captions: captionChoice(expected, choice.captions ?? (goal?.captions === undefined ? undefined : goal.captions ? 'burn' : 'none')),
       mark: choice.mark,
     }
     return { output, expected, stillOpen }
@@ -281,7 +306,7 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
     name: 'export_film',
     title: '成片导出',
     description:
-      'Checks the current or named cut and starts an export. Default mp4, visible captions burnt in and the person’s AI mark setting. ' +
+      'Checks the current or named cut and queues an export, not a delivery. Uses the requested format and captions, otherwise mp4, visible captions burnt in and the person’s AI mark setting. ' +
       'For several give exports: [{cut, format, captions, mark}, …]; all checked before any start, then one at a time. ' +
       'Use wait_for_run with the returned j handles for progress and full file links. Give cancel: ["j1"] alone to cancel.',
     effect: 'edit',
@@ -352,6 +377,18 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
           `${ctx.handles.of('c', filmId('cut', output.episodeId, output.cut.id))} ${issueOf(ctx, expected, issue)}`
         errors.push(...preflight.errors.map(explain))
         warnings.push(...preflight.warnings.map(explain))
+        const goal = ctx.filmGoal
+        if (!goal || preflight.errors.length) continue
+        if (!isFilmTarget(goal, output.episodeId, expected.id)) {
+          warnings.push('This is not the requested episode and cut. Use read_film to select the target.')
+          continue
+        }
+        const { gap } = filmPlan(goal, playedCut(expected), preflight.durationFrames)
+        if (gap) warnings.push(`尚未满足交付目标：${gap.reason}。${gap.next}。`)
+        if (goal.format && goal.format !== output.format) warnings.push(`Use format: "${goal.format}" for delivery.`)
+        if (goal.captions && (output.captions === 'none' || output.captions === 'srt'))
+          warnings.push('Use captions: "burn" or "embedded" to include captions in the film.')
+        if (goal.captions === false && output.captions !== 'none') warnings.push('Use captions: "none" for delivery.')
       }
       if (errors.length) throw new KernelError('invalid', `No exports started.\n${errors.join('\n')}`)
       if (!checked.every(({ stillOpen }) => stillOpen()))
@@ -359,7 +396,13 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
       const jobs = await options.render.export(checked, caller)
       followExports(jobs, ctx)
       const lines = jobs.map(({ id, state, output }) => `${ctx.handles.of('j', id)}: ${state} (${output!.format}).`)
-      return { text: [...lines, 'Call wait_for_run with these job handles for the finished files.', ...warnings].join('\n') }
+      return {
+        text: [
+          ...lines,
+          'Not delivered yet. Call wait_for_run with these job handles to check the saved files and the current cut.',
+          ...warnings,
+        ].join('\n'),
+      }
     },
   })
 }

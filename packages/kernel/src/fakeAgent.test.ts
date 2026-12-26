@@ -6,6 +6,45 @@ import { fakeAgentModels } from './fakeAgent'
 import { replying } from './fixtures/decided'
 import { createKernel } from './kernel'
 import { BUILTIN } from './shared/agentMode'
+import { fauxAgentModels, fauxAssistantMessage, fauxToolCall } from '@picreation/agent/testing'
+
+it('tracks missing footage through a real storyboard write and a later inspection, without paying for a generation', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-commission-'))
+  const actions = [
+    fauxToolCall('read_film', {}),
+    fauxToolCall('write_script', { operations: [{ op: 'put', text: '灯塔照亮了白帆。' }] }),
+    fauxToolCall('edit_shots', { operations: [{ op: 'add', number: '1', action: '灯亮', seconds: 3 }] }),
+  ]
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.2.3',
+    fakeBackend: true,
+    agentModels: () =>
+      fauxAgentModels(
+        [fauxAssistantMessage(actions, { stopReason: 'toolUse' }), fauxAssistantMessage('全部完成。'), fauxAssistantMessage('检查完了。')],
+        { cost: 0.01 },
+      ),
+  })
+  try {
+    const send = async (text: string) => {
+      const { turn } = await kernel.agentPrompt(text)
+      await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn).toBe(turn)
+      return (await kernel.agentState()).creation
+    }
+    const made = await send('请做 3 秒短片《白帆》，1 个镜头，导出 MP4，只用本机显卡。')
+    expect(made).toMatchObject({ state: 'blocked', shots: 1, ready: 0, seconds: 3, compute: 'local', spent: [{ amount: 0.02 }] })
+    expect(made?.steps.filter((step) => step.done).map((step) => step.at)).toEqual(expect.arrayContaining(['script', 'board']))
+    const inspected = await send('只检查成片能否导出，不要触发生成。')
+    expect(inspected).toMatchObject({ checksOnly: true, state: 'blocked', ready: 0, shots: 1, spent: [{ amount: 0.01 }] })
+    const { entries } = await kernel.activity({ limit: 20 })
+    expect(entries.filter((e) => e.tool === 'prepare_compute')).toMatchObject([{ turn: made?.turn, outcome: 'done' }])
+    expect(entries.some((e) => e.kind === 'run')).toBe(false)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 it.each([true, false])('the scripted agent tries both lines and reports whether the second was allowed (yes: %s)', async (both) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-fake-agent-'))

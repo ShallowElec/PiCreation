@@ -151,6 +151,14 @@ const state = (envs: PythonEnvs) => envs.list()[0]!.state
 /** The directory of the environment whose python `python` is. */
 const envDir = (python: string) => dirname(dirname(python))
 
+it('checks the installed driver against the builds in the plugin lock without starting an install', async () => {
+  const { envs, declare } = make()
+  await declare()
+  expect(await envs.installProblem(PLUGIN, SPEC.id, [{ ...ADA, driver: '400.0' }])).toContain('驱动')
+  expect(await envs.installProblem(PLUGIN, SPEC.id, [ADA])).toBeUndefined()
+  expect(await calls()).toEqual([])
+})
+
 it('installs with a venv, a hashed export and one hashed wheels-only pip install per index, in order, with the proxy', async () => {
   const { envs, declare } = make()
   await declare()

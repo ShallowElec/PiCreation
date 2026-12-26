@@ -2,6 +2,7 @@
 import { CANCELLED, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
 import { MODE_NAMES } from '@picreation/kernel/shared/agentMode'
 import { SETTLED, type OpenRequest } from '@picreation/kernel/shared/api'
+import type { CreationSnapshot } from '@picreation/kernel/shared/creation'
 import type { Cost } from '@picreation/plugin-api'
 import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
 import { costsText } from '../agent/receiptText'
@@ -147,6 +148,7 @@ export function changeText(change: ActivityChange, names: Names): string {
 
 /** What was done to what: 「修改提示词「灯塔」」, and of several, how many. */
 export function entryTitle({ title, kind, targets = [], changes, outside }: ActivityView, names: Names): string {
+  if (kind === 'end') return '本轮结束'
   if (kind === 'run' && outside) return title
   if (kind === 'setting' && changes?.[0]) return `${title}「${fieldName(changes[0], names)}」`
   const verb = kind === 'undo' ? `撤销：${title}` : kind === 'redo' ? `重做：${title}` : title
@@ -208,9 +210,23 @@ const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: To
 /** Of a whole task: stopped by a person, or left by its agent without a word. */
 const ENDS: typeof OUTCOMES = { declined: { word: '已停止', tone: 'neutral' }, unanswered: { word: '已离开', tone: 'neutral' } }
 
+/** A turn may only have checked the film. Its result and the state of the film are separate. */
+export const CREATION_STATUS: Record<CreationSnapshot['state'], { word: string; tone: Tone }> = {
+  running: { word: '创作中', tone: 'info' },
+  waiting: { word: '待你确认', tone: 'warn' },
+  blocked: { word: '创作受阻', tone: 'warn' },
+  partial: { word: '尚未交付', tone: 'neutral' },
+  interrupted: { word: '创作中断', tone: 'warn' },
+  delivered: { word: '成片已交付', tone: 'ok' },
+}
+
 /** How `entry` ended in a word, for what did not simply come to be done. */
 export function outcomeOf(entry: ActivityView): { word: string; tone: Tone } | undefined {
   const { kind, outcome, reason, outside } = entry
+  if (kind === 'end' && outcome === 'done' && entry.creation) {
+    if (entry.creation.checksOnly) return { word: '检查已结束', tone: 'neutral' }
+    if (entry.creation.state !== 'running') return CREATION_STATUS[entry.creation.state]
+  }
   const word = requestWord(entry)
   if (word === '询问已取消' || word === '已有相同申请') return { word, tone: 'neutral' }
   if (word) return { word, tone: word === '已允许' ? 'info' : 'warn' }

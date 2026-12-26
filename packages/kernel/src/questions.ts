@@ -106,6 +106,9 @@ const lineSchema = questionLineSchema.extend({
 })
 type Line = z.infer<typeof lineSchema>
 
+/** A location choice can have no immediate price. A run's quote can have hourly and per-use charges together. */
+const timeBilling = ({ timeBilled, price }: Line) => (timeBilled || price?.hourly.length ? { timeBilled: true as const } : {})
+
 const keptSchema = z.object({
   id: z.string(),
   /** What the agent calls it by, `q3`: its number in this project. */
@@ -516,6 +519,7 @@ export class Questions {
       ...(needs?.length ? { needs } : {}),
       ...(changes?.length ? { changes } : {}),
       ...(cost ? { cost } : {}),
+      ...timeBilling(line),
       ...(cap ? { cap } : {}),
       ...(platforms?.length ? { platforms } : {}),
       ...(refused ? { refused } : {}),
@@ -681,6 +685,7 @@ export class Questions {
       gives,
       ...(changes ? { changes } : {}),
       ...(cost ? { cost } : {}),
+      ...timeBilling(no.line),
       ...(since.length ? { since } : {}),
       ...(answer?.word === undefined ? {} : { word: answer.word }),
     }
@@ -708,6 +713,11 @@ export class Questions {
         this.#questions.map((q) => (q.who === who ? { ...q, lines: q.lines.map((l) => (lifts(l) ? { ...l, lifted: true } : l)) } : q)),
       )
     })
+  }
+
+  /** The turn's page may have closed since it asked. No question text or answer crosses to another account. */
+  waitingForTurn(account: string, turn: string): boolean {
+    return this.#questions.some((q) => q.account === account && q.turn === turn && waits(q))
   }
 
   /** The numbers and titles of what `who` waits for. */
@@ -911,9 +921,14 @@ export class Questions {
   planned(wanted: Wanted, atSpend: boolean): boolean {
     const now = Date.now()
     return this.#had(wanted).some(
-      ({ line }) =>
-        line.planned &&
-        (!line.answer || usable(line, now) || (!atSpend && !line.answer.yes && !line.lifted && now - line.answer.at < YES_MS)),
+      ({ q, line }) =>
+        (line.planned && (!line.answer || usable(line, now))) ||
+        // A refused edit is still refused if somebody else has since chosen the billed machine for this model.
+        (!atSpend &&
+          (line.planned || (line.timeBilled && this.#sameRefusalTask(q, wanted.turn))) &&
+          line.answer?.yes === false &&
+          !line.lifted &&
+          now - line.answer.at < YES_MS),
     )
   }
 

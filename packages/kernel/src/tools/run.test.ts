@@ -1,6 +1,7 @@
+import { fauxAgentModels, fauxAssistantMessage, fauxToolCall } from '@picreation/agent/testing'
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -8,12 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Activity, callUnderWay } from '../activity'
 import { AgentModes } from '../agentModes'
+import { AgentService } from '../agentService'
 import { OWNER } from '../auth'
 import { Downloads } from '../downloads'
 import { Live } from '../live'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
+import { computeCatalog } from '../fixtures/computeCatalog'
 import { decided, questionsIn, replying } from '../fixtures/decided'
 import { agent } from '../mcp/testing'
 import { askerOf } from '../questions'
@@ -22,13 +25,16 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentMode } from '../shared/agentMode'
+import type { BackendInfo } from '../shared/api'
+import type { ComputeTarget } from '../shared/creation'
 import { ROLES } from '../shared/auth'
 import { filmId } from '../shared/film'
 import type { AgentQuestion } from '../shared/question'
-import { IMAGE, OUT, PROMPT, type ImageParams, type Recipe } from '../shared/image'
+import { IMAGE, OUT, placeOf, PROMPT, type ImageParams, type Recipe } from '../shared/image'
 import { TEXT, TEXT_OUT } from '../shared/text'
 import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
+import { editTools } from './edit'
 import { registerGeneral, type ActionAnswer } from './general'
 import { handle, Handles } from './handles'
 import { longWork } from './longWork'
@@ -163,6 +169,8 @@ async function setup(
   o: {
     budget?: Cost
     account?: string
+    compute?: ComputeTarget
+    catalog?: BackendInfo
     /** The agent, the built-in one unless said, and what it may spend without asking. */
     actor?: Actor
     allowance?: Cost
@@ -176,6 +184,16 @@ async function setup(
 ) {
   let ids = 0
   const grants = new Grants()
+  const catalog = o.catalog ?? (o.compute && computeCatalog())
+  if (catalog) {
+    const listed = backends.listed
+    vi.spyOn(backends, 'offering').mockReturnValue(catalog)
+    vi.spyOn(backends, 'listed').mockImplementation((job) => {
+      const at = placeOf(catalog, job.recipe.model)
+      const price = listed(job)
+      return at && price ? { ...price, on: at } : undefined
+    })
+  }
   const opened = async () =>
     new Session(
       await Project.open(dir, 'p', '0.1.0'),
@@ -301,6 +319,7 @@ async function setup(
   const dispatcher = new Dispatcher({
     ...(o.live && { live: o.live }),
     owner: () => agent([...ROLES.owner]),
+    ...(catalog && { offering: () => catalog, billed: (id: string) => catalog.backends.find((b) => b.id === id && b.billed)?.name }),
     missing: async () => (o.missing === undefined ? null : { name: o.missing }),
     turnCap: () => o.turnCap ?? { amount: 1, currency: 'USD' },
     registry,
@@ -317,6 +336,7 @@ async function setup(
     signal: new AbortController().signal,
     progress: () => undefined,
     ...(o.account === undefined ? {} : { account: o.account }),
+    ...(o.compute && { compute: o.compute }),
   }
   const call = (name: string, args: unknown = {}, turn = 't1', mode: AgentMode = 'auto', signal = caller.signal) =>
     dispatcher.call(
@@ -365,6 +385,7 @@ async function setup(
     asked,
     call,
     registry,
+    dispatcher,
     addWork,
     answer,
     decide,
@@ -375,6 +396,109 @@ async function setup(
     meanwhile: (does: () => void) => void (meanwhile = does),
   }
 }
+
+function serviceFor(registry: ToolRegistry, dispatcher: Dispatcher, models: ReturnType<typeof fauxAgentModels>) {
+  registry.register({ ...registry.get('look')!, name: 'canvas_view' })
+  return new AgentService({
+    open: () => session,
+    secrets: () => ({ get: unused, set: unused }),
+    models: () => models,
+    registry,
+    dispatcher,
+    asks: { ask: unused, cancel: unused },
+    preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
+    mode: () => ({ is: 'bypass' }),
+    systemPrompt: 'Generate the selected picture.',
+    emit: () => undefined,
+    newId: () => 'local-turn',
+    warn: unused,
+    error: unused,
+  })
+}
+
+it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {
+  const catalog = computeCatalog()
+  catalog.backends.find((b) => b.id === 'worker')!.billed = true
+  const { registry, dispatcher, queued } = await setup(['remote'], { catalog })
+  const models = fauxAgentModels([
+    fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+    (context) => fauxAssistantMessage(JSON.stringify(context.messages.at(-1))),
+  ])
+  const service = serviceFor(registry, dispatcher, models)
+  const { turn } = await service.prompt('只用本机，别用远程机器或云端平台。')
+  await expect.poll(async () => (await service.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply).toContain('local')
+  expect(queued()).toEqual([])
+  expect(session.generated(turn)).toBe(0)
+})
+
+it.each([
+  ['text only', false, undefined, '画面内容尚未核验'],
+  ['vision with a preview', true, undefined, '没有看到帆船'],
+  ['a replaced file', true, 0, '生成文件缺失、已更改或无法读取'],
+  ['a damaged unselected second file', true, 1, '生成文件缺失、已更改或无法读取'],
+] as const)('grounds a generation receipt in the returned picture: %s', async (_, vision, damaged, expected) => {
+  const live = new Live({
+    open: () => session,
+    emit: () => undefined,
+    keepStopped: unused,
+    downloads: { underWay: unused, filesOf: unused, cancel: unused },
+  })
+  const corrupt = damaged !== undefined
+  const { registry, dispatcher, nodes } = await setup([damaged === 1 ? 'local×2' : 'local'], { live })
+  const models = fauxAgentModels([
+    fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: ['r1'] }), { stopReason: 'toolUse' }),
+    async (context) => {
+      const last = context.messages.at(-1)
+      const saw = last?.role === 'toolResult' && last.content.some((c) => c.type === 'image')
+      if (corrupt) {
+        const card = session.bus.document.nodes[nodes[0]!]!.params as ImageParams
+        await writeFile(session.project.assetPath(card.results[damaged]!.asset)!, 'broken')
+      }
+      return fauxAssistantMessage(saw ? '没有看到帆船' : '已经画好帆船')
+    },
+  ])
+  const resolve = models.resolve
+  models.resolve = async (...args) => ({ ...(await resolve(...args)), input: vision ? ['text', 'image'] : ['text'] })
+  const service = serviceFor(registry, dispatcher, models)
+  const { turn } = await service.prompt('请画一艘帆船')
+  const words = expect.stringContaining(expected)
+  await expect
+    .poll(async () => (await service.state(OWNER)).receipts[0])
+    .toMatchObject(corrupt ? { outcome: 'error', message: words } : { outcome: 'done', reply: words })
+  const end = session.activity!.newest(1)[0]!
+  expect(end).toMatchObject({ turn, kind: 'end', ...(corrupt ? { outcome: 'failed', reason: words } : { said: words }) })
+  expect(end.said ?? '').not.toContain('已经画好帆船')
+})
+
+it('checks both outputs but compares the canvas only with the final take after a redraw in the same turn', async () => {
+  const live = new Live({
+    open: () => session,
+    emit: () => undefined,
+    keepStopped: unused,
+    downloads: { underWay: unused, filesOf: unused, cancel: unused },
+  })
+  const { registry, dispatcher, nodes } = await setup(['local'], { live })
+  const draw = () => fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' })
+  const wait = (run: string) => fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: [run] }), { stopReason: 'toolUse' })
+  const models = fauxAgentModels([
+    draw(),
+    wait('r1'),
+    () => {
+      const args = { id: nodes[0], recipe: { ...recipe('local', 1), width: 128 } }
+      session.execute({ command: 'image.setRecipe', args }, undefined)
+      return draw()
+    },
+    wait('r2'),
+    fauxAssistantMessage('画好了'),
+  ])
+  const service = serviceFor(registry, dispatcher, models)
+  await service.prompt('先画一张，再把画幅加宽重画')
+  await expect.poll(async () => (await service.state(OWNER)).receipts[0]).toMatchObject({ outcome: 'done', counts: { generated: 2 } })
+  const card = session.bus.document.nodes[nodes[0]!]!.params as ImageParams
+  expect(card.results.map((result) => result.width)).toEqual([64, 128])
+  expect(card.current).toBe(1)
+})
 
 describe('wait_for_run across tools', () => {
   it('does not present a previous generation as a new run of up-to-date steps', async () => {
@@ -388,7 +512,7 @@ describe('wait_for_run across tools', () => {
     expect(runHandles(ctx, 'steps', nodes, since, before)).toEqual([])
   })
 
-  it('gives a catalogue reconnect a handle for the retrieved result, without placing a second order', async () => {
+  it.each(['reconnect', 'generate'])('recovers a paid platform result via %s without reordering it', async (via) => {
     const fresh = backends.runner(() => null)
     let submitted = 0
     vi.spyOn(backends, 'runner').mockReturnValue({
@@ -403,12 +527,14 @@ describe('wait_for_run across tools', () => {
         await fresh.generate(job, hooks)
       },
     })
-    const { nodes, call, addWork } = await setup(['open'])
+    const { nodes, call, addWork } = via === 'reconnect' ? await setup(['open']) : await setup(['cloud'], { compute: 'local' })
     session.generate(nodes)
-    await vi.waitUntil(() => !session.runs.has(nodes[0]!))
+    await session.runs.settled()
+    expect(session.runs.has(nodes[0]!)).toBe(false)
     const id = session.openRequests(OWNER)[0]!.id
-    addWork('reconnect', async () => session.reconnect(OWNER, id), [id])
-    expect(await call('start_work')).toMatchObject({ text: '{"handle":"r1"}' })
+    if (via === 'reconnect') addWork('reconnect', async () => session.reconnect(OWNER, id), [id])
+    const started = via === 'reconnect' ? await call('start_work') : await call('generate', { items: ['p1'] })
+    expect(started.text).toMatch(via === 'reconnect' ? /^\{"handle":"r1"\}$/ : /r1 for p1/)
     expect((await call('wait_for_run', { runs: ['r1'] })).text).toContain('r1 for p1: done, 1 new result')
     expect(submitted).toBe(1)
   })
@@ -452,7 +578,9 @@ describe('wait_for_run across tools', () => {
     await call('generate', { items: ['p1'] })
     const { images } = await call('wait_for_run', { runs: ['r1'] })
     const still = { kind: 'image', asset: images![0]!.asset, name: 'still' }
-    const asset = `${'a'.repeat(64)}.webm`
+    const file = join(dir, 'scene.webm')
+    await writeFile(file, Buffer.from('1a45dfa3', 'hex'))
+    const asset = await session.project.putFile(file)
     const about = { id: 'first', kind: 'export' as const, cut: 'scene', by: { id: OWNER, name: 'owner' } }
     await session.films.start(about, async () => {
       const params = {
@@ -817,6 +945,202 @@ describe('catalogue runs', () => {
 
   const run = (node: unknown) => ({ id: 'run', args: [[node]] })
   const steps = (until: string | null, options = {}) => ({ id: 'runSteps', args: ['p1', until, options], once: 'steps' })
+
+  it.each(['cloud', 'unknown', 'shared'])('blocks a pre-existing %s card through both generation paths even in bypass', async (model) => {
+    const { actions, call, queued } = await catalogue([model], { compute: 'owned' })
+    const direct = await call('generate', { items: ['p1'] }, 't1', 'bypass')
+    expect(direct).toMatchObject({ isError: true, text: expect.stringContaining('owned') })
+    expect(await actions([{ ...run('p1'), once: 'render' }], false, 'bypass')).toMatchObject([{ status: 'failed' }])
+    expect([queued(), session.questions!.pending()]).toEqual([[], []])
+  })
+
+  async function rentedModel() {
+    const catalog = computeCatalog()
+    const model = `sha256:${'a'.repeat(64)}`
+    const worker = catalog.backends.find((b) => b.id === 'worker')!
+    worker.billed = true
+    worker.name = 'ComfyUI（AutoDL-Pi）'
+    const remote = catalog.models.find((m) => m.id === 'remote')!
+    const other = { ...worker, id: 'studio@other', machine: 'other', name: 'Studio（备用机）' }
+    catalog.backends.push(other)
+    catalog.models.push({ ...remote, id: model, name: 'SD 1.5' }, { ...remote, id: model, name: '另一台的名称', backend: other.id })
+    const { call, registry, answer, queued } = await setup([], { compute: 'remote', catalog })
+    const keptSource = vi.fn(async () => undefined)
+    const newRecipe = vi.fn(() => recipe(model, 1))
+    const placed: [string, string][] = []
+    const runOn = async (id: string, backend: string) => {
+      placed.push([id, backend])
+      catalog.runsOn[id] = backend
+    }
+    registerGeneral(registry, async ({ id }, args) => {
+      if (id !== 'runOn') throw new Error(id)
+      return runOn(...(args as [string, string]))
+    })
+    for (const tool of editTools({
+      views: { of: () => undefined, active: () => undefined, command: unused },
+      catalog: () => catalog,
+      newRecipe,
+      runOn,
+      billed: (id) => catalog.backends.find((b) => b.id === id && b.billed)?.name,
+      keptSource,
+      pluginOf: unused,
+      newId: unused,
+      steps: () => [],
+    }))
+      registry.register(tool)
+    const select = { lines: [{ id: 'runOn', args: [model, worker.id], once: 'place' }] }
+    return { call, answer, queued, catalog, model, remote, worker, other, placed, keptSource, newRecipe, select }
+  }
+
+  it('asks once to move a model, not to use that choice on a card, and separately for the actual run', async () => {
+    const { call, answer, queued, model, worker, placed, select } = await rentedModel()
+    await call('do_actions', select)
+    expect(placed).toEqual([])
+    const [choice] = await answer(true)
+    expect(choice?.lines).toMatchObject([
+      {
+        title: '将 SD 1.5 的运行位置设为 ComfyUI（AutoDL-Pi）',
+        gives: [
+          { title: '模型', value: 'SD 1.5' },
+          { title: '运行于', value: worker.name },
+        ],
+        facts: [`「${worker.name}」按时计费`],
+        timeBilled: true,
+      },
+    ])
+    expect(JSON.stringify(choice)).not.toContain('sha256:')
+    expect((await call('do_actions', select, 'continued')).isError).toBeUndefined()
+    const target = { model, runsOn: worker.id }
+    const add = await call('create_pictures', { pictures: [{ prompt: '灯塔', ...target }] }, 'continued')
+    expect(add.text).toContain('Added p1')
+    const edit = await call('edit_recipes', { items: ['p1'], prompt: { append: '，水彩' }, runsOn: worker.id }, 'continued')
+    expect(edit.text).toContain('set prompt')
+    expect(session.questions!.pending()).toEqual([])
+    expect(placed).toEqual([[model, worker.id]])
+    await call('generate', { items: ['p1'] }, 'continued')
+    expect((await answer(false))[0]?.lines).toMatchObject([{ cost: [yuan(0.25)] }])
+    expect(queued()).toEqual([])
+  })
+
+  it('previews and applies the layout supported by the chosen copy only after approving the new location', async () => {
+    const { call, answer, catalog, model, worker, other, placed } = await rentedModel()
+    catalog.runsOn[model] = worker.id
+    catalog.models.find((m) => m.id === model && m.backend === worker.id)!.capabilities = ['text-to-image', 'moss-layout']
+    catalog.models.find((m) => m.id === model && m.backend === other.id)!.capabilities = ['text-to-image', 'ideogram-layout']
+    const title = { label: 'text', caption: '标题', text: '海上', bbox: [0.1, 0.2, 0.9, 0.4] }
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model, runsOn: worker.id, regions: [title] }] })
+    const regions = () =>
+      (Object.values(session.bus.document.nodes)[0]!.params as ImageParams).recipe?.plugins?.['picreation.backend-moss']?.['regions']
+    const colored = { ...title, palette: ['#AB1052'] }
+    const edit = () => call('edit_recipes', { items: ['p1'], runsOn: other.id, regions: [colored] })
+    await edit()
+    expect(regions()).toEqual([title])
+    const [question] = await answer(true)
+    expect(question?.lines[0]?.timeBilled).toBe(true)
+    expect(question?.lines[0]?.gives).toContainEqual({ title: '画面布局', value: '1 个区域' })
+    await edit()
+    expect(placed).toEqual([[model, other.id]])
+    expect(regions()).toEqual([colored])
+  })
+
+  it('describes the selected machine’s copy of a model in a recipe change instead of the file hash', async () => {
+    const { call, answer, catalog, model, remote, worker } = await rentedModel()
+    catalog.runsOn[remote.id] = worker.id
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: remote.id }] })
+    await call('edit_recipes', { items: ['p1'], model, runsOn: worker.id })
+    const [question] = await answer(false)
+    expect(question?.lines).toMatchObject([
+      {
+        timeBilled: true,
+        changes: expect.arrayContaining([expect.objectContaining({ field: 'recipe.model', after: { text: 'SD 1.5' } })]),
+      },
+    ])
+    expect(JSON.stringify(question)).not.toContain('sha256:')
+  })
+
+  it('still asks for another model, another machine and a separate change of the default', async () => {
+    const { call, answer, catalog, model, remote, worker, other, placed, select } = await rentedModel()
+    catalog.runsOn[model] = worker.id
+    const create = (model: string, runsOn: string) => call('create_pictures', { pictures: [{ prompt: '新图', model, runsOn }] })
+    await create(remote.id, worker.id)
+    expect((await answer(false))[0]?.lines).toMatchObject([{ timeBilled: true, facts: [`「${worker.name}」按时计费`] }])
+    await create(model, other.id)
+    expect((await answer(false))[0]?.lines).toMatchObject([{ timeBilled: true, facts: [`「${other.name}」按时计费`] }])
+    await call('do_actions', select)
+    expect((await answer(false))[0]?.lines).toMatchObject([{ timeBilled: true, facts: [`「${worker.name}」按时计费`] }])
+    expect(placed).toEqual([])
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('rechecks an inferred model after approval, and keeps a declined edit declined even if the location is now selected', async () => {
+    const { call, answer, catalog, remote, worker, placed, newRecipe } = await rentedModel()
+    const create = () => call('create_pictures', { pictures: [{ prompt: '灯塔', runsOn: worker.id }] })
+    await create()
+    expect((await answer(true))[0]?.lines).toMatchObject([{ title: `将 SD 1.5 的运行位置设为 ${worker.name}` }])
+    newRecipe.mockReturnValue(recipe(remote.id, 1))
+    await create()
+    expect((await answer(false))[0]?.lines).toMatchObject([{ title: `将 ${remote.name} 的运行位置设为 ${worker.name}` }])
+    catalog.runsOn[remote.id] = worker.id
+    expect((await create()).text).toContain('said no')
+    expect(placed).toEqual([])
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('does not silently restore a selected machine changed while the card’s source was being read', async () => {
+    const { call, catalog, model, worker, other, keptSource, placed } = await rentedModel()
+    catalog.runsOn[model] = worker.id
+    keptSource.mockImplementationOnce(async () => {
+      catalog.runsOn[model] = other.id
+      return undefined
+    })
+    const result = await call('create_pictures', { pictures: [{ prompt: '灯塔', model, runsOn: worker.id }] })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('运行位置已更改') })
+    expect(catalog.runsOn[model]).toBe(other.id)
+    expect(placed).toEqual([])
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('checks raw recipe edits and engine changes, not just specialised tools', async () => {
+    const { actions } = await catalogue(['local'], { compute: 'owned' })
+    const before = session.bus.document
+    const edit = { id: 'image.setRecipe', args: { id: 'p1', recipe: { model: 'cloud' } } }
+    expect(await actions([edit])).toMatchObject([{ status: 'failed' }])
+    const choose = { id: 'runOn', args: ['shared', 'provider'], once: 'engine' }
+    expect(await actions([choose], false, 'bypass')).toMatchObject([{ status: 'failed' }])
+    expect(session.bus.document).toBe(before)
+  })
+
+  it('refuses to release a held platform job even if its card now uses a local model', async () => {
+    const { actions, nodes, restart } = await catalogue(['cloud'], { compute: 'owned' })
+    session.runs.hold(true)
+    session.generate(nodes, { actor: 'user' })
+    await restart()
+    session.resume()
+    const args = { id: nodes[0], recipe: { model: 'local' } }
+    expect(session.execute({ command: 'image.setRecipe', args }, undefined).ok).toBe(true)
+    const line = { id: 'continueRuns', args: [['p1']], once: 'resume' }
+    expect(await actions([line], false, 'bypass')).toMatchObject([{ status: 'failed', reason: expect.stringContaining('本机') }])
+    expect(session.runs.states()).toMatchObject([{ state: 'queued', paused: true }])
+  })
+
+  it('rechecks the chosen place after approval and releases the once key if the destination changed', async () => {
+    const catalog = computeCatalog()
+    catalog.runsOn['shared'] = 'desk'
+    const { actions, queued, answer } = await catalogue(['shared'], { compute: 'local', catalog })
+    const line = { ...run('p1'), once: 'submit' }
+    expect(await actions([line])).toMatchObject([{ status: 'waiting' }])
+    await answer(true)
+    const reserve = session.ledger.reserve.bind(session.ledger)
+    vi.spyOn(session.ledger, 'reserve').mockImplementationOnce(async (...args) => {
+      const release = await reserve(...args)
+      catalog.runsOn['shared'] = 'provider'
+      return release
+    })
+    expect(await actions([line])).toMatchObject([{ status: 'failed', reason: expect.stringContaining('本机') }])
+    expect(queued()).toEqual([])
+    catalog.runsOn['shared'] = 'desk'
+    expect(await actions([line], false, 'bypass')).toMatchObject([{ status: 'done', result: { runs: ['r1'] } }])
+  })
 
   it('asks before keeping a still when indexing the project may install FFmpeg', async () => {
     const { actions } = await catalogue(['local'], { missing: 'FFmpeg' })

@@ -359,6 +359,35 @@ it('says a task the person stopped was stopped, and what the agent said of it as
   expect(view.text()).not.toContain('未同意')
 })
 
+it('preserves the film check and what it found rather than calling an empty cut a completed task', async () => {
+  const end = entry('end', {
+    kind: 'end',
+    actor: 'agent:builtin',
+    title: '完成任务',
+    task: '验收短片',
+    turn: 't',
+    creation: {
+      turn: 't',
+      title: '短片',
+      state: 'blocked',
+      checksOnly: true,
+      steps: [],
+      reads: 1,
+      shots: 0,
+      ready: 0,
+      captions: 0,
+      seconds: 0,
+      action: '检查已结束',
+      reason: '时间线没有画面',
+      next: '添加分镜',
+    },
+  })
+  const view = await shown(page([end]))
+  expect(view.said().find((row) => row.startsWith('验收短片'))).toContain('检查已结束')
+  for (const fact of ['本轮结束时：创作受阻', '时间线没有画面', '下一步：添加分镜']) expect(view.text()).toContain(fact)
+  expect(view.text()).not.toMatch(/完成任务|成片已交付/)
+})
+
 it('does not call the whole task undone when the batch rolled back an edit but kept some materials', async () => {
   const failed = { turn: 't', tool: 'do_actions', outcome: 'failed' as const }
   const batch = entry('batch', { ...failed, title: '执行操作' })

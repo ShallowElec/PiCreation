@@ -72,6 +72,12 @@ async function library({ devices, engine = false, build = {}, slow = false, card
 const card = (gib: number): GpuDevice => ({ index: 0, name: 'RTX 4090', vendor: 'nvidia', driver: '580.95.05', totalBytes: gib * GIB })
 const mac = (gib: number): GpuDevice => ({ index: 0, name: 'Apple M4', vendor: 'apple', totalBytes: gib * GIB, unified: true })
 
+it('offers the two generative models for new pictures, not the edit-only one, even when none is the starter', async () => {
+  const { lib } = await library({ devices: [card(24)] })
+  const makers = lib.state().items.filter((i) => i.capabilities?.includes('text-to-image'))
+  expect(makers.map((i) => i.id)).toEqual(['model:sd15-q8', KLEIN])
+})
+
 it.each<[string, string, GpuDevice[], boolean]>([
   ['recommends', 'without a GPU', [], true],
   ['recommends', 'whose GPU shares the system memory', [mac(24)], true],

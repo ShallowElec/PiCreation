@@ -75,6 +75,17 @@ export class FilmJobs {
     return this.#job?.id === id ? this.#job : this.#exports.get(id)
   }
 
+  /** A later cut in a batch may still be waiting behind another episode's export. */
+  exporting(episode: string, cut: string): FilmJob | undefined {
+    const matches = (job: FilmJob | null | undefined) => job?.output?.episodeId === episode && job.output.cutId === cut
+    if (filmUnderWay(this.#job) && matches(this.#job)) return this.#job
+    for (const id of this.#queued) {
+      const job = this.#exports.get(id)
+      if (matches(job)) return job
+    }
+    return undefined
+  }
+
   /** Unlike the page's single job, this includes cancellations that never reached the front of a batch. */
   watch(changed: (job: FilmJob) => void): () => void {
     this.#waiting.add(changed)

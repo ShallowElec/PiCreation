@@ -1,9 +1,10 @@
 /** The catalogue tools share the page's handlers. Each line is a call of its own to the dispatcher, not a grant to a batch. */
-import type { Effect, ProjectDocument } from '@picreation/core'
+import { equal, type Change, type Effect, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { isSecret } from '../activityChanges'
 import { EFFECT_SCOPE, refusal } from '../auth'
+import { chooseModel, computeRefusal, matchesCompute, runCompute, selectedOffering } from '../computeTarget'
 import { othersPictures } from '../othersPictures'
 import { givenArgs, ownFolder } from '../ownFolder'
 import { nameIn } from '../plain'
@@ -12,14 +13,17 @@ import { CALLS } from '../shared/api'
 import { workerCalls } from '../shared/calls/worker'
 import { risksOf, type CatalogueEntry } from '../shared/catalogue'
 import { GATEWAY_CALLS } from '../shared/gateway'
+import { readImage } from '../shared/image'
 import type { AddedMaterial, MaterialEntry, MaterialsPage } from '../shared/materials'
+import { modelTitle } from '../shared/models'
+import type { QuestionLine } from '../shared/question'
 import { worded } from '../shared/reason'
 import { KernelError, parseArgs, type CallTable } from '../shared/rpc'
 import type { SpendRequest, Spender } from '../spend'
 import { agentHistory } from '../undo'
 import { actions, personOnly, registerFindAction, resultIndex, resultLookup, settingCall } from './actionIndex'
 import { importArgs } from './actionImports'
-import { billing, installs, takesFrom, type Act } from './acts'
+import { billing, installs, locationTitle, takesFrom, type Act } from './acts'
 import { batchResults } from './batchResults'
 import { asked, ASKED_KEYWORD } from './asked'
 import { Waits } from './consent'
@@ -29,7 +33,7 @@ import { once } from './once'
 import { pageInputs } from './pageActions'
 import { publicResult, registerReadApp } from './readApp'
 import type { JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
-import { beforeRuns, missingFor, runHandles } from './run'
+import { beforeRuns, checkGeneration, missingFor, runHandles } from './run'
 
 export type Invoke = (entry: CatalogueEntry, args: unknown, ctx: ToolContext) => Promise<unknown>
 
@@ -40,6 +44,8 @@ export interface ActionCall {
   document: ProjectDocument
   args: unknown
   schema: JsonSchema
+  /** Named positional arguments for the person; the digest still uses the actual ids. */
+  gives?: QuestionLine['gives']
   historyRev?: number
   wroteDocument?: boolean
   spent?: Cost[]
@@ -160,7 +166,7 @@ function forQuestion(id: string, args: unknown, secret: boolean) {
 function invokePublic(invoke: Invoke, entry: CatalogueEntry, args: unknown, ctx: ToolContext) {
   return longWork(entry, args, ctx, async () => {
     try {
-      const result = await invoke(entry, args, ctx)
+      const result = await runCompute.run(ctx.compute, invoke, entry, args, ctx)
       if (entry.id === 'queryMaterials' && Array.isArray(args) && args[0].in === 'results' && (result as MaterialsPage).total === 0)
         return publicResult(entry.id, { ...(result as MaterialsPage), hint: resultIndex })
       if (entry.id === 'selectObject' && result && typeof result === 'object' && 'why' in result)
@@ -215,10 +221,57 @@ function actionTitle({ id, title }: CatalogueEntry, args: unknown, ctx: ToolCont
       return `重命名项目为「${label(args[0])}」`
     case 'saveCollection':
       return args[0].name ? `${title}「${label(args[0].name)}」` : title
-    case 'runOn':
-      return `将「${label(args[0])}」的运行引擎设为「${label(args[1])}」`
     default:
       return title
+  }
+}
+
+function locationChoice(args: unknown, ctx: ToolContext) {
+  const [model, backend] = parseArgs(CALLS.runOn, args)
+  const info = ctx.offering?.()
+  const offered = info?.models.find((m) => m.id === model && m.backend === backend)
+  const place = info?.backends.find((b) => b.id === backend)
+  const billed = place?.billed ? place.name : ctx.billed?.(backend)
+  const label = (value: string) => nameIn(ctx.session.activity?.cut(value) ?? value)
+  const name = label(offered?.name && offered.name !== model ? offered.name : modelTitle([], [], { model, refs: [] }))
+  const where = label(place?.name ?? billed ?? backend)
+  return {
+    title: offered ? locationTitle(name, where) : `将「${name}」的运行引擎设为「${where}」`,
+    gives: [
+      { title: '模型', value: name },
+      { title: '运行于', value: where },
+    ],
+    known: billed !== undefined || ctx.billed ? billing(billed) : undefined,
+  }
+}
+
+/** Catalogue commands can add cards and replace recipes without going through the specialised tools. */
+function checkCompute(ctx: ToolContext, id: string, args: unknown, changes: Change[]): void {
+  const { compute } = ctx
+  if (!compute) return
+  if (id === 'colabGenerate' && compute !== 'cloud') throw computeRefusal(compute)
+  if (id === 'runOn') {
+    const [model, backend] = parseArgs(CALLS.runOn, args)
+    if (!selectedOffering(ctx.offering?.(), compute, backend).models.some((m) => m.id === model)) throw computeRefusal(compute)
+  }
+  if (id === 'selectObject') {
+    const [, , at] = parseArgs(CALLS.selectObject, args)
+    if (
+      at &&
+      !matchesCompute(
+        ctx.offering?.().backends.find((b) => b.id === at.on),
+        compute,
+      )
+    )
+      throw computeRefusal(compute)
+  }
+  let offering: ReturnType<typeof selectedOffering> | undefined
+  for (const { before, after } of changes) {
+    if (!after || !('params' in after)) continue
+    const recipe = readImage(after)?.recipe
+    if (!recipe || (before && 'params' in before && equal(recipe, readImage(before)?.recipe))) continue
+    offering ??= selectedOffering(ctx.offering?.(), compute)
+    chooseModel(offering, compute, recipe)
   }
 }
 
@@ -237,6 +290,8 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
   const before = draft?.document ?? ctx.session.bus.document
   const run = running(id, args, ctx, before)
   const changes = command ? previewCommand(entry, args, ctx, draft) : []
+  checkCompute(ctx, id, args, changes)
+  if (check && run?.kind === 'generate') checkGeneration(ctx, run.nodes, run.anew, before)
   const hint = source === 'page' || source === 'shell' || source === 'worker' || id === 'agentPrompt'
   const history = historyCalls.has(id)
   const preview = history ? agentHistory(ctx.session.bus, ctx.actor, id, args) : undefined
@@ -247,20 +302,20 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
     (fix && Array.isArray(args) ? [String(args[0])] : [...new Set(changes.filter((c) => c.table === 'nodes' && c.before).map((c) => c.id))])
   const secret = privateInput(entry)
   const plugin = id === 'runPluginCommand' && Array.isArray(args) ? ctx.pluginEffect?.(String(args[0])) : undefined
-  const on = id === 'runOn' && Array.isArray(args) && ctx.billed ? billing(ctx.billed(String(args[1]))) : undefined
-  const free = run?.free || on?.not?.includes('money')
+  const location = id === 'runOn' ? locationChoice(args, ctx) : undefined
+  const free = run?.free || location?.known?.not?.includes('money')
   const pays = !hint && !free && (risksOf(entry, args).includes('money') || plugin === 'run')
   if (pays) checkReach({ ...entry, scope: 'run' }, ctx)
   if (pays && !line.once && !check) throw new KernelError('invalid', `Give ${id} a once key and reuse it on retry.`)
   const effect: Effect = history ? 'destructive' : pays || run ? 'run' : (entry.effect ?? (entry.undo === 'look' ? 'read' : 'edit'))
-  const title = actionTitle(requested, args, ctx)
+  const title = location?.title ?? actionTitle(requested, args, ctx)
   const schema: JsonSchema = {
     type: 'object',
     properties: { input: { [ASKED_KEYWORD]: { title: '参数' }, ...(secret && { writeOnly: true }) } },
   }
   // A navigation hint cannot run the command, spend, or send its arguments to the page.
   const act: Act = { does: hint ? { title, undo: 'look', risks: [] } : entry.id, args }
-  if (on) act.known = [on]
+  if (location?.known) act.known = [location.known]
   if (preview?.facts.length) act.known = [{ also: ['overwrite'], facts: preview.facts }]
   if (id === 'machineDownload' || fix?.fix.action.kind === 'machineDownload') {
     const target = fix?.fix.action.kind === 'machineDownload' ? fix.fix.action.machine : Array.isArray(args) ? String(args[0]) : ''
@@ -299,7 +354,9 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
         ran = true
         current.signal.throwIfAborted()
         if (!current.stands()) throw new KernelError('refused', 'The mode changed. Submit this line again for review.')
+        checkCompute(current, id, args, changes)
         if (run) {
+          if (run.kind === 'generate') checkGeneration(current, run.nodes, run.anew)
           const since = Date.now()
           const prior = beforeRuns(current, run.nodes)
           await current.spend(run)
@@ -352,6 +409,7 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
     nth,
     document: before,
     args: forQuestion(id, input, secret),
+    ...(location && { gives: location.gives }),
     schema,
     secret,
     check,

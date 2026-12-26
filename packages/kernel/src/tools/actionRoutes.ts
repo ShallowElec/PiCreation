@@ -1,9 +1,11 @@
 /** Calls already authorized by the dispatcher go through the same routes, scopes and argument checks as a page. */
 import type { Json } from '@picreation/plugin-api'
-import { requireScope } from '../auth'
+import { OWNER, requireScope } from '../auth'
+import { computeRefusal, matchesCompute } from '../computeTarget'
 import type { GatewayLink } from '../gatewayLink'
 import { connectionPrice } from '../machines/machine'
 import type { Machines } from '../machines/machines'
+import type { KernelParts } from '../parts'
 import type { ServerAdmin } from '../serverAdmin'
 import { ADMIN_CALLS } from '../shared/admin'
 import { CALLS } from '../shared/api'
@@ -13,6 +15,7 @@ import { GATEWAY_CALLS, type GatewayCall } from '../shared/gateway'
 import { KernelError, parseArgs, type CallContext, type CallTable } from '../shared/rpc'
 import { needsPersonalForm } from '../shared/view'
 import { personOnly } from './actionIndex'
+import { reserveDownload, reserveSiteDownload } from './compute'
 import type { Invoke } from './general'
 import { startWork } from './longWork'
 import { publicResult } from './readApp'
@@ -25,6 +28,15 @@ interface Options {
   answerPage: Dispatch
   admin: Dispatch
   machines: Pick<Machines, 'machine'>
+  parts: {
+    backends: Pick<KernelParts['backends'], 'info'>
+    plugins: Pick<KernelParts['plugins'], 'running' | 'catalog'>
+    library: Pick<KernelParts['library'], 'list' | 'state'>
+    downloads: KernelParts['downloads']
+    components: Pick<KernelParts['components'], 'list'>
+    sites: Pick<KernelParts['sites'], 'offer'>
+    gateway: KernelParts['gateway']
+  }
   gateway?: Pick<GatewayLink, 'ask'> | null | undefined
   serverAdmin?: Pick<ServerAdmin, 'forwarded'> | null | undefined
   hint: Invoke
@@ -62,7 +74,64 @@ function transferOf(id: string, args: unknown, ctx: ToolContext) {
   return undefined
 }
 
-export function actionRoutes({ answerPage, admin, gateway, serverAdmin, hint, machines }: Options): Invoke {
+/** Check again after consent: an engine may have gone away or the remaining download allowance may have changed. */
+function checkSetup(id: string, args: unknown, ctx: ToolContext, parts: Options['parts']) {
+  const { compute } = ctx
+  if (id === 'libraryCall') {
+    const [method, items, backend] = parseArgs(CALLS.libraryCall, args)
+    if (method === 'cancel' || method === 'remove') return
+    if (!parts.gateway || method !== 'download') requireScope(ctx.principal, 'admin')
+    const b = parts.backends.info(ctx.account ?? OWNER).backends.find((b) => b.id === backend)
+    if (!b?.library || b.machineOffline || (!b.machine && !parts.plugins.running(b.plugin)))
+      throw new KernelError('unavailable', '这个位置没有可管理的引擎或插件未运行。用 prepare_compute 检查可用位置。')
+    if (compute && !matchesCompute(b, compute)) throw computeRefusal(compute)
+    if (method === 'refresh') return
+    if (b.library.unsupported) throw new KernelError('refused', '引擎与这台机器不兼容。用 prepare_compute 检查可用位置。')
+    const item = b.library.items.find((i) => i.id === items[0])
+    if (!item) throw new KernelError('not-found', '这个引擎没有这项下载。请使用 prepare_compute 返回的项目编号。')
+    if (method === 'use') {
+      if (item.kind !== 'engine' || (item.state !== 'installed' && item.state !== 'update'))
+        throw new KernelError('refused', '只能切换到已经安装的引擎版本')
+      return
+    }
+    if (item.state === 'installed' || (item.state === 'downloading' && !item.paused))
+      throw new KernelError('conflict', '已经安装或正在下载，请等待已有任务并用 prepare_compute 复查')
+    reserveDownload(ctx, item.size)
+    return
+  }
+  if (
+    compute &&
+    (id === 'machinesConnect' ||
+      id === 'machineInstall' ||
+      (id === 'savePreferences' && parseArgs(CALLS.savePreferences, args)[0].remoteMachines))
+  ) {
+    if (compute !== 'owned' && compute !== 'remote') throw computeRefusal(compute)
+  }
+  if (compute && (id === 'envInstall' || id === 'envRepair' || id === 'startStarter') && compute !== 'owned' && compute !== 'local')
+    throw computeRefusal(compute)
+  if (ctx.downloadLimit === undefined) return
+  if (id === 'downloadModel') return reserveSiteDownload(parts, parseArgs(CALLS.downloadModel, args)[0], ctx)
+  if (id === 'resumeDownload') {
+    const [key] = parseArgs(CALLS.resumeDownload, args)
+    return reserveDownload(ctx, parts.downloads().downloads.find((d) => d.id === key)?.size)
+  }
+  if (id === 'downloadModelAgain') {
+    const [key] = parseArgs(CALLS.downloadModelAgain, args)
+    return reserveDownload(ctx, parts.library.state().models.find((m) => m.id === key)?.size)
+  }
+  if (id === 'componentInstall') {
+    const [key] = parseArgs(CALLS.componentInstall, args)
+    return reserveDownload(ctx, parts.components.list().find((c) => c.id === key)?.size)
+  }
+  if (id === 'installFromCatalog' || id === 'updatePlugin') {
+    const [key] = parseArgs(CALLS[id], args)
+    return reserveDownload(ctx, parts.plugins.catalog().plugins.find((p) => p.id === key)?.size)
+  }
+  if (['envInstall', 'envRepair', 'startStarter', 'reproduceExample', 'machineInstall', 'machineServerUpdate'].includes(id))
+    reserveDownload(ctx, undefined)
+}
+
+export function actionRoutes({ answerPage, admin, gateway, serverAdmin, hint, machines, parts }: Options): Invoke {
   return async (entry, args, ctx) => {
     const { id, source } = entry
     const table = calls[source]
@@ -114,15 +183,21 @@ export function actionRoutes({ answerPage, admin, gateway, serverAdmin, hint, ma
     )
       return hint(entry, id === 'saveCredential' ? [] : args, ctx)
     if (id === 'filmHasSound' && Array.isArray(args) && args[1]) throw forbidden()
+    checkSetup(id, args, ctx, parts)
     const transfer = transferOf(id, args, ctx)
     if (id === 'machineInstall' || transfer) {
       // Reserve the connection before returning a handle. The MCP request can end while the transfer is still running.
       requireScope(principal, 'admin')
+      if (transfer && ctx.compute && ctx.compute !== 'remote' && ctx.compute !== 'owned') throw computeRefusal(ctx.compute)
       const install = id === 'machineInstall' ? parseArgs(CALLS.machineInstall, args) : undefined
       const connection = transfer && machines.machine(transfer.machine).connection()
       const price = install?.[1].rate ? connectionPrice(entry.title, install[1].rate, install[1].idleMinutes) : connection?.price
       const start = () =>
         startWork(entry, ctx, async ({ signal }) => {
+          if (transfer && ctx.downloadLimit !== undefined) {
+            const model = parts.library.state().models.find((m) => m.id === transfer.model)
+            if (!model?.machines?.[transfer.machine]?.present) reserveDownload(ctx, model?.size)
+          }
           const approval =
             transfer && connection
               ? { transfer: { model: transfer.model, connect: connection.connect, signal } }

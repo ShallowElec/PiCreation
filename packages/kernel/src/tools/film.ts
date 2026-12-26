@@ -1,5 +1,7 @@
 /** One view of the script, storyboard and timeline, in the same handles the editing and rendering tools take. */
 import { z } from 'zod'
+import { assessFilm, latestFilm } from '../filmAcceptance'
+import type { FilmAssessment } from '../shared/creation'
 import { filmId, filmName, readFilm } from '../shared/film'
 import { followCut, shotRuns } from '../shared/followCut'
 import { reviewFrame } from '../shared/reviews'
@@ -10,7 +12,7 @@ import { shotDisplayNumber } from '../shared/storyboard'
 import { laidOut, pictureLength, type FilmSource } from '../shared/timeline'
 import { filmAt, filmFields, sawFilm, type FilmAt, type FilmToolsOptions } from './filmContext'
 import { registerFilmCut } from './filmCut'
-import { registerFilmRender } from './filmRender'
+import { isFilmTarget, registerFilmRender } from './filmRender'
 import { registerFilmStory } from './filmStory'
 import type { Handles } from './handles'
 import { excerpt } from './read'
@@ -26,18 +28,34 @@ const request = z.strictObject({
   offset: z.int().positive().optional(),
 })
 
-/** Only offsets actually given to this agent for this selection are continuations; a page switch does not advance rev. */
-const pages = new WeakMap<Handles, { rev: number; offsets: Map<string, Set<number>> }>()
+/** Jobs and files can change without advancing rev. Never splice a new assessment into the middle of an earlier page. */
+interface FilmPage {
+  offsets: Set<number>
+  acceptance: FilmAssessment & { job?: string }
+}
+const pages = new WeakMap<Handles, { rev: number; selections: Map<string, FilmPage> }>()
 
-function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, full, offset, rev }: z.infer<typeof request>) {
+async function acceptance(ctx: ToolContext, { episode, cut, offering }: FilmAt): Promise<FilmPage['acceptance']> {
+  const { session, filmGoal } = ctx
+  const goal = { ...filmGoal, episode: episode.id, cut: cut.id }
+  const status = await assessFilm(session, goal, offering)
+  if (!isFilmTarget(filmGoal, episode.id, cut.id))
+    return { ...status, delivered: false, reason: '这不是目标剧集或剪辑', next: '切换到目标版本再核验' }
+  const job = session.films.exporting(episode.id, cut.id) ?? latestFilm(episode, cut.id, goal.format)
+  return { ...status, ...(job && { job: ctx.handles.of('j', job.id) }) }
+}
+
+async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, full, offset, rev }: z.infer<typeof request>) {
   const { film, episode, cut, doc, offering } = at
   const parts = requested ?? PARTS
   const { handles } = ctx
-  const selection = JSON.stringify([episode.id, cut.id, full, parts])
+  const selection = JSON.stringify([episode.id, cut.id, full, parts, ctx.filmGoal])
   const prior = pages.get(handles)
-  const offsets = prior?.rev === at.rev ? prior.offsets : undefined
-  if ((offset === undefined) !== (rev === undefined) || (offset !== undefined && (rev !== at.rev || !offsets?.get(selection)?.has(offset))))
+  const selections = prior?.rev === at.rev ? prior.selections : undefined
+  const page = selections?.get(selection)
+  if ((offset === undefined) !== (rev === undefined) || (offset !== undefined && (rev !== at.rev || !page?.offsets.has(offset))))
     throw new KernelError('conflict', 'Call read_film again without rev or offset. Continue with that rev and its nextOffset together.')
+  const status = offset === undefined ? await acceptance(ctx, at) : page!.acceptance
   const seen = new Set<string>()
   const shownCards = new Set<string>()
   const storyId = filmId('story', episode.id)
@@ -61,7 +79,7 @@ function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, full, of
     cut: handles.of('c', cutId(cut.id)),
     episodes: film.episodes.map(({ id, name }) => ({ id: handles.of('e', id), name })),
   }
-  const answer: Record<string, unknown> = { ...index }
+  const answer: Record<string, unknown> = { ...index, acceptance: status }
   const { unreadable } = readFilm(doc.nodes)
   if (unreadable.length) answer['unreadable'] = unreadable.map((id) => filmName(doc.nodes, id))
   if (parts.includes('script')) {
@@ -201,10 +219,10 @@ function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, full, of
   }
   const { text, next } = scenePage(JSON.stringify(answer), at.rev, offset ?? 0)
   if (next !== undefined) {
-    const all = offsets ?? new Map<string, Set<number>>()
-    const cursors = all.get(selection) ?? new Set<number>()
-    all.set(selection, cursors.add(next))
-    if (!offsets) pages.set(handles, { rev: at.rev, offsets: all })
+    const all = selections ?? new Map<string, FilmPage>()
+    const offsets = offset === undefined ? new Set<number>() : page!.offsets
+    all.set(selection, { acceptance: status, offsets: offsets.add(next) })
+    if (!selections) pages.set(handles, { rev: at.rev, selections: all })
   } else {
     const script = parts.includes('script')
     const shots = parts.includes('shots')
@@ -227,7 +245,7 @@ export function registerFilmTools(registry: ToolRegistry, options: FilmToolsOpti
     name: 'read_film',
     title: '查看影片',
     description:
-      'Read the open episode and cut, or name their handles. Returns JSON: the script, shots and their generation cards, settings, timeline in frames, versions and media. Use full for complete records. For a chunk, repeat the same request with rev and offset=nextOffset and join chunks as JSON. Call again after a conflicting edit.',
+      'Read the open episode and cut, or name their handles. JSON includes acceptance (ready pictures, delivery gaps, next step and job for wait_for_run), script, shots and generation cards, settings, timeline in frames, versions and media. Use full for complete records. For a chunk, repeat the same request with rev and offset=nextOffset and join chunks as JSON. Call again after a conflicting edit.',
     effect: 'read',
     source: 'builtin',
     does: [],

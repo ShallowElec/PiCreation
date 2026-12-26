@@ -4,6 +4,7 @@
  * US$0.01, so the receipt has something to show. A prompt that holds `HOLD` is not answered until its turn is stopped,
  * so a test can see a turn run; one that begins with `CALLS` has the calls to make, one after another.
  */
+import { readFileSync } from 'node:fs'
 import type { AgentModels } from '@picreation/agent'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
 
@@ -25,9 +26,12 @@ const wordsOf = ({ content }: Message): string =>
  * it ends its turn at a call that waits for a yes, and makes that again after the answer, but for a plan.
  */
 function nextCall(messages: readonly Message[]) {
-  const from = messages.findLastIndex((message) => message.role === 'user' && wordsOf(message).startsWith(CALLS))
+  // Keep the replay out of the user's words. Tool arguments such as captions: "none" are not a request for subtitles.
+  const replay = process.env['PICREATION_AGENT_REPLAY']
+  const from = messages.findLastIndex((message) => message.role === 'user' && (replay || wordsOf(message).startsWith(CALLS)))
   if (from < 0) return undefined
-  const calls = JSON.parse(wordsOf(messages[from]!).slice(CALLS.length)) as Parameters<typeof fauxToolCall>[]
+  const script = replay ? readFileSync(replay, 'utf8') : wordsOf(messages[from]!).slice(CALLS.length)
+  const calls = JSON.parse(script) as Parameters<typeof fauxToolCall>[]
   const waits = (message: Message) => wordsOf(message).startsWith('Not done yet')
   if (messages.at(-1)?.role === 'toolResult' && waits(messages.at(-1)!)) return fauxAssistantMessage('等你回答。')
   const made = messages.slice(from).filter((m) => m.role === 'toolResult' && (m.toolName === 'propose_plan' || !waits(m)))
@@ -37,7 +41,8 @@ function nextCall(messages: readonly Message[]) {
 
 /** Adds a picture for the person's newest words, and once the tool has answered, says it is done. */
 const answer: FauxResponseStep = (context, options) => {
-  const next = nextCall(context.messages)
+  const tools = context.messages.some((m) => m.role === 'system' && m.toolsAdded?.length)
+  const next = tools && nextCall(context.messages)
   if (next) return next
   const last = context.messages.at(-1)
   // A plan's answer is not proof a repeat was turned away: report the tool's own verdict.
@@ -50,7 +55,7 @@ const answer: FauxResponseStep = (context, options) => {
   if (prompt.includes(HOLD) && signal)
     return new Promise((resolve) => signal.addEventListener('abort', () => resolve(fauxAssistantMessage('停了。')), { once: true }))
   // Layout requests have no tools; a vision answer requires the actual image part in the request.
-  if (!context.messages.some((m) => m.role === 'system' && m.toolsAdded?.length)) {
+  if (!tools) {
     const picture = typeof last.content !== 'string' && last.content.some((c) => c.type === 'image')
     return fauxAssistantMessage(
       JSON.stringify({

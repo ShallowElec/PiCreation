@@ -1,0 +1,182 @@
+/** Delivery concerns the playing cut, not a conversation, a storyboard count or the fact that an export was requested. */
+import { createHash } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
+import { sha256Of } from './download'
+import { preflightCut } from './film/render'
+import type { Session } from './session'
+import type { FilmAssessment, FilmGoal } from './shared/creation'
+import { readFilm, type Episode, type FilmExport } from './shared/film'
+import type { CaptionExport } from './shared/filmExport'
+import { followCut } from './shared/followCut'
+import { NOTHING_OFFERED, type Offering } from './shared/image'
+import { mediaKindOf } from './shared/mediaId'
+import { shotAt } from './shared/shotPlaces'
+import { cardOfShot } from './shared/shots'
+import { audible, captionLines, endOf, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
+
+/** Bind the renderer's inspection to the actual takes, trims, sound and words, not to their names or a project revision. */
+function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: boolean): string {
+  const clips = cut.clips.map((c) => [
+    [c.shotId, c.source?.asset, c.source?.kind, c.inFrame, c.frames, c.speed],
+    [c.fit, c.zoom, c.panX, c.panY, c.transition, c.transitionFrames, c.volume],
+  ])
+  const sounds = cut.sounds
+    .filter((s) => audible(cut, s.track))
+    .map((s) => [s.track, s.source.asset, s.start, s.frames, s.inFrame, s.speed, s.volume, s.fadeIn, s.fadeOut])
+  const captions = cut.captions.map((c) => [c.start, c.frames, c.text])
+  const { video, id, frames, fps, audio, subtitles } = record
+  const data = [
+    [episode, cut.id, cut.fps, cut.width, cut.height, audible(cut, 'dialogue')],
+    clips,
+    sounds,
+    [captions, cut.captionSize, cut.captionHeight, cut.muted.includes('captions'), captioned],
+    [id, record.created, video.asset, video.width, video.height, video.duration, frames, fps, audio, subtitles],
+    record.warnings?.map(({ code }) => code),
+  ]
+  return `${captioned ? 'cc' : 'video'}:${createHash('sha256').update(JSON.stringify(data)).digest('hex')}`
+}
+
+// The run's activity keeps this over a restart. Manual exports need no agent activity to be usable in this session.
+const rendered = new WeakMap<Session, Map<string, string>>()
+
+export function rememberFilmExport(session: Session, episode: string, cut: Cut, choice: CaptionExport, record: FilmExport): void {
+  let proofs = rendered.get(session)
+  if (!proofs) rendered.set(session, (proofs = new Map()))
+  const played = playedCut(cut)
+  const captioned = (choice === 'burn' || choice === 'embedded') && captionLines(played).length > 0
+  proofs.set(record.id, proof(episode, played, record, captioned))
+}
+
+export const filmProof = (session: Session, id: string) => rendered.get(session)?.get(id) ?? session.activity?.get(id)?.filmProof
+
+async function fileOf(session: Session, asset: string) {
+  const path = session.project.peekAsset(asset)
+  if (!path) return
+  const file = await lstat(path).catch(() => undefined)
+  if (file?.isFile() && file.size > 0) return { path, file }
+}
+
+/** The asset name identifies the stored bytes. Stream them once, again only if the file changes. */
+const checked = new WeakMap<Session, Map<string, { stamp: string; valid: Promise<boolean> }>>()
+
+export async function filmAvailable(session: Session, { video }: FilmExport): Promise<boolean> {
+  return video.kind === 'video' && mediaKindOf(video.asset) === 'video' && assetAvailable(session, video.asset)
+}
+
+export async function assetAvailable(session: Session, asset: string): Promise<boolean> {
+  const found = await fileOf(session, asset)
+  if (!found) return false
+  const { path, file } = found
+  const stamp = `${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`
+  let files = checked.get(session)
+  if (!files) checked.set(session, (files = new Map()))
+  const last = files.get(asset)
+  if (last?.stamp === stamp) return last.valid
+  const valid = sha256Of(path).then(
+    (hash) => asset.startsWith(`${hash}.`),
+    () => false,
+  )
+  files.set(asset, { stamp, valid })
+  return valid
+}
+
+export function latestFilm(episode: Episode, cut: string, format?: FilmGoal['format']) {
+  return episode.exports.find((record) => record.cutId === cut && (!format || record.video.asset.endsWith(`.${format}`)))
+}
+
+const exportAgain = '按目标设置重新导出，等待文件保存后再核验'
+const checkCut = '检查目标剧集和剪辑，再继续制作'
+const absent = { shots: 0, ready: 0, captions: 0, seconds: 0, script: false, delivered: false, next: checkCut }
+
+// Splitting a storyboard shot does not add a shot. A clip placed directly in the cut has no storyboard id.
+const shotKey = (clip: PlayedClip) => (clip.shotId ? `shot:${clip.shotId}` : `clip:${clip.id}`)
+
+/** The same objective gaps can be reported before encoding and after inspecting the result. */
+export function filmPlan(goal: FilmGoal, cut: PlayedCut, frames: number) {
+  const lines = captionLines(cut).filter((line) => endOf(line) <= frames)
+  const shots = new Set(cut.clips.map(shotKey)).size
+  const seconds = frames / cut.fps
+  const facts = { shots, seconds, captions: lines.length }
+  const unmet = (reason: string, next: string) => ({ ...facts, gap: { reason, next } })
+  if (goal.shots !== undefined && goal.shots !== shots)
+    return unmet(`需要 ${goal.shots} 个镜头，当前 ${shots} 个`, '按目标调整当前剪辑中的镜头')
+  if (goal.seconds !== undefined && Math.round(goal.seconds * cut.fps) !== frames)
+    return unmet(`需要 ${goal.seconds} 秒，当前 ${Number(seconds.toFixed(3))} 秒`, '调整剪辑时长并核对字幕时间')
+  if (goal.orientation === 'landscape' && cut.width <= cut.height) return unmet('需要横屏成片', '调整剪辑分辨率为横屏')
+  if (goal.orientation === 'portrait' && cut.height <= cut.width) return unmet('需要竖屏成片', '调整剪辑分辨率为竖屏')
+  if ((goal.captions || goal.chineseCaptions) && !lines.length) return unmet('没有有效字幕', '在画面范围内添加非空字幕')
+  if (goal.chineseCaptions && !lines.some((line) => /\p{Script=Han}/u.test(line.text)))
+    return unmet('字幕中未找到中文', '给当前剪辑添加中文字幕')
+  const music = audible(cut, 'music') && cut.sounds.some((s) => s.track === 'music' && s.volume > 0)
+  if (goal.music === false && music) return unmet('剪辑中仍有可听的配乐轨', '将配乐轨静音或移除配乐')
+  if (goal.music && !music) return unmet('剪辑没有可听的配乐轨', '添加配乐并检查音量和静音设置')
+  return { ...facts, gap: undefined }
+}
+
+export async function assessFilm(session: Session, goal: FilmGoal, offering: Offering = NOTHING_OFFERED): Promise<FilmAssessment> {
+  const { document } = session.bus
+  const { episodes } = readFilm(document.nodes).film
+  const episode = episodes.find((e) => goal.episode === undefined || goal.episode === e.id)
+  if (!episode) return { ...absent, reason: '找不到目标剧集' }
+  const stored = episode.cuts.find((c) => goal.cut === undefined || goal.cut === c.id)
+  if (!stored) return { ...absent, reason: '找不到目标剪辑' }
+  const cut = followCut(document, episode, stored, offering)
+  const played = playedCut(cut)
+  const record = latestFilm(episode, cut.id, goal.format)
+  const saved = record && filmProof(session, record.id)
+  const captioned = saved?.startsWith('cc:') ?? false
+  const wantsWords = goal.chineseCaptions || goal.captions
+  const withWords = wantsWords ?? (record ? captioned || !!record.subtitles : !cut.muted.includes('captions'))
+  const { errors, durationFrames } = await preflightCut(cut, async (asset) => (await fileOf(session, asset))?.path, {
+    captions: withWords ? 'burn' : 'none',
+  })
+  const broken = new Set(errors.map((issue) => issue.item))
+  const missing = new Set<string>()
+  let generating = false
+  for (const clip of played.clips) {
+    if (broken.has(clip.id)) missing.add(shotKey(clip))
+    if (!clip.follows || !clip.shotId) continue
+    const card = shotAt(document.nodes, clip.shotId)?.card ?? cardOfShot(document, clip.shotId)
+    if (card && session.runs.has(card)) {
+      generating = true
+      missing.add(shotKey(clip))
+    }
+  }
+  const { gap, shots, captions, seconds } = filmPlan(goal, played, durationFrames)
+  const facts = { shots, ready: shots - missing.size, seconds, captions, script: !!episode.story.script.trim() }
+  const needs = (reason: string, next: string): FilmAssessment => ({ ...facts, delivered: false, reason, next })
+  if (session.films.exporting(episode.id, cut.id)) return { ...needs('成片仍在排队或导出', '等待导出并核对保存的文件'), exporting: true }
+  if (!shots) return needs('时间线没有画面', episode.story.shots.length ? '把分镜放入当前剪辑' : '添加分镜或放入已有画面')
+  if (generating) return needs('镜头画面仍在生成', '等待生成结束，再检查剪辑采用的版本')
+  if (errors.length) {
+    const issue = errors[0]!
+    if (missing.size) return needs(`${missing.size} 个镜头未就绪：${issue.message}`, '生成或替换缺失的画面，并检查截取范围')
+    return needs(issue.message, '调整声音或字幕，确保素材可用且不超出画面')
+  }
+  if (gap) return needs(gap.reason, gap.next)
+  if (!record) {
+    const last = session.films.job
+    if (last?.output?.episodeId === episode.id && last.output.cutId === cut.id && (!goal.format || last.output.format === goal.format))
+      return needs(last.state === 'done' ? '找不到已导出的成片记录' : '上次导出未成功完成', exportAgain)
+    if (goal.format && latestFilm(episode, cut.id)) return needs(`尚无 ${goal.format.toUpperCase()} 成片`, exportAgain)
+    return { ...facts, delivered: false, next: '导出当前剪辑并等待文件保存' }
+  }
+  const job = session.films.get(record.id)
+  const run = session.activity?.get(record.id)
+  if ((job && job.state !== 'done') || (run && run.outcome !== 'done')) return needs('导出未成功完成', exportAgain)
+  if (!saved) return needs('无法确认旧成片对应的剪辑版本', exportAgain)
+  if (proof(episode.id, played, record, captioned) !== saved) return needs('成片与当前剪辑或镜头版本不一致', exportAgain)
+  if (wantsWords && !captioned) return needs('成片中没有字幕', '选择烧录或内嵌字幕后重新导出')
+  if (goal.captions === false && (captioned || record.subtitles)) return needs('导出包含不需要的字幕', '关闭导出字幕后重新导出')
+  if (goal.silent === true && record.audio) return needs('成片仍有音轨', '静音原声和其他音轨后重新导出')
+  if ((goal.silent === false || goal.music) && !record.audio) return needs('成片没有音轨', '检查原声或添加声音后重新导出')
+  const { width, height, duration } = record.video
+  if (width !== cut.width || height !== cut.height || record.fps !== cut.fps) return needs('成片尺寸或帧率不符', exportAgain)
+  if (Math.abs(record.frames - durationFrames) > 1 || !duration || Math.abs(duration - seconds) > 1 / cut.fps + 0.001)
+    return needs('成片时长与剪辑不一致', exportAgain)
+  if (record.warnings?.some(({ code }) => code === 'incomplete-media')) return needs('导出检测到素材不完整', '替换损坏的素材后重新导出')
+  if (!(await filmAvailable(session, record))) return needs('成片文件缺失、已更改或无法读取', exportAgain)
+  if (document !== session.bus.document || session.films.exporting(episode.id, cut.id)) return needs('核验期间项目已更改', checkCut)
+  const review = goal.music !== undefined && record.audio ? '仅核对了配乐轨，素材内的音乐和观感仍需预览确认' : '内容和观感仍需预览确认'
+  return { ...facts, delivered: true, next: `可交付成片；${review}` }
+}

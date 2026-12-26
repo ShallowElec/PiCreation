@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
+import { computeCatalog } from '../fixtures/computeCatalog'
 import { questionsIn } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { askerOf } from '../questions'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, BackendModel } from '../shared/api'
+import type { ComputeTarget } from '../shared/creation'
 import { FRAME } from '../shared/frame'
 import { IMAGE, PROMPT, type ImageParams, type Recipe, type Result } from '../shared/image'
 import { NOTE, TEXT, TEXT_OUT } from '../shared/text'
@@ -165,7 +167,12 @@ function add(type: string, x: number, y: number, params: unknown): string {
  * The read tools over the session and `models`, or each account's, with the page `tab` looking at `view` when one is
  * given, called by an agent acting for `account` when one is given.
  */
-function tools(view?: ClientView, models: BackendInfo | ((account: string) => BackendInfo) = info, account?: string) {
+function tools(
+  view?: ClientView,
+  models: BackendInfo | ((account: string) => BackendInfo) = info,
+  account?: string,
+  compute?: ComputeTarget,
+) {
   const views = new Views({ present: () => true, emit: unused })
   if (view) views.report('tab', view)
   const registry = new ToolRegistry()
@@ -193,6 +200,7 @@ function tools(view?: ClientView, models: BackendInfo | ((account: string) => Ba
     signal: new AbortController().signal,
     progress: () => undefined,
     ...(account === undefined ? {} : { account }),
+    ...(compute && { compute }),
   }
   return async (name: string, args: unknown = {}) => {
     const out = await dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'read' })
@@ -418,6 +426,49 @@ describe('inspect_item', () => {
 })
 
 describe('find_models', () => {
+  it.each([
+    ['local', ['shared', 'local']],
+    ['remote', ['remote']],
+    ['owned', ['shared', 'local', 'remote']],
+    ['cloud', ['cloud', 'shared']],
+  ] as const)('returns only ready, compatible offers on %s compute', async (compute, ids) => {
+    const catalog = computeCatalog()
+    catalog.models.push({ ...model('partial', 'worker', ['text-to-image']), lacking: ['encoder'] })
+    const { text } = await tools(undefined, catalog, undefined, compute)('find_models', { capability: 'text-to-image' })
+    expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
+  })
+
+  it('identifies the local backend to select for a model also offered on a platform', async () => {
+    const { text } = await tools(undefined, computeCatalog(), undefined, 'local')('find_models', { text: 'shared' })
+    expect(text).toContain('choose runsOn desk')
+    expect(text).toContain('directly in create_pictures or edit_recipes')
+  })
+
+  it('reports withheld files separately from incomplete workflows instead of equating a ready worker with ready models', async () => {
+    const backend = { id: 'worker', name: '远程引擎', plugin: 'test.worker', ready: true, machine: 'mine', offers, unindexed: 1 }
+    const template = { ...model('template:sky', backend.id, ['text-to-image']), opensInEngine: true as const, lacking: ['节点包 A'] }
+    const catalog = { runsOn: {}, backends: [backend], models: [template] }
+    const check = await tools(undefined, catalog, undefined, 'remote')('find_models', { text: 'unlisted.safetensors', ready: true })
+    expect(check.computeReport).toMatchObject({
+      ready: false,
+      reason: expect.stringMatching(/模板.*未索引.*SHA-256/),
+      next: expect.stringContaining('Worker 的模型库'),
+    })
+    expect(check.text).toContain('prepare_compute')
+    expect(check.text).toContain(check.computeReport!.reason)
+    expect(check.text).not.toContain('template:sky')
+    const find = tools(undefined, catalog)
+    expect((await find('find_models')).text).toContain('not ready: 缺少节点包 A')
+    expect((await find('find_models', { ready: true })).text).not.toContain('template:sky')
+  })
+
+  it('explains why the matching model cannot run without suggesting a platform instead', async () => {
+    const { text } = await tools(undefined, computeCatalog(), undefined, 'owned')('find_models', { text: 'oversize', ready: true })
+    expect(text).toContain('Out of memory')
+    expect(text).toContain('prepare_compute')
+    expect(text).not.toContain('provider')
+  })
+
   it.each<[string, Record<string, unknown>, string[]]>([
     ['every model', {}, ['moss-image-sft', 'nano']],
     ['part of the name', { text: 'Nan' }, ['nano']],

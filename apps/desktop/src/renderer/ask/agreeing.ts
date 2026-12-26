@@ -115,15 +115,19 @@ export function changeOf(line: Line, { read, ticks }: Reading): string | undefin
   if (!was || was.as === line.as) return undefined
   return priceOf(was) === priceOf(line) ? '内容变了，请重新勾选' : '价格变了，请重新勾选'
 }
-const priceOf = ({ cost, unpriced, cap }: Line): string => JSON.stringify([cost, unpriced, cap])
+const priceOf = ({ cost, unpriced, cap, timeBilled }: Line): string => JSON.stringify([cost, unpriced, cap, timeBilled])
 
-const costText = (cost: readonly Cost[]) => (cost.length ? cost.map(money).join(' + ') : '免费')
+function costText({ cost = [], timeBilled }: Pick<Line, 'cost' | 'timeBilled'>): string {
+  if (!cost.length) return timeBilled ? '按时计费' : '免费'
+  return cost.map(money).join(' + ') + (timeBilled ? ' + 按时计费' : '')
+}
 
 /**
  * What of `line` is otherwise than when the person said no to it, each as it was then and as it is now: what it changes,
  * what it gives, what it costs, and what its cards hold since. What it does now alone the line says itself.
  */
-export function sinceNo({ refused, changes = [], gives, cost = [] }: Line): ActivityChange[] {
+export function sinceNo(line: Line): ActivityChange[] {
+  const { refused, changes = [], gives } = line
   if (!refused) return []
   const wasChanged = refused.changes ?? []
   const same = (a: ActivityChange, b: ActivityChange) => a.node === b.node && a.field === b.field && a.line === b.line
@@ -142,9 +146,7 @@ export function sinceNo({ refused, changes = [], gives, cost = [] }: Line): Acti
     ...gives
       .filter(({ title }) => !refused.gives.some((was) => was.title === title))
       .map(({ title, value }): ActivityChange => ({ field: 'given', title, after: { text: value } })),
-    ...(refused.cost?.length || cost.length
-      ? [{ field: 'cost', title: '花费', before: { text: costText(refused.cost ?? []) }, after: { text: costText(cost) } }]
-      : []),
+    { field: 'cost', title: '花费', before: { text: costText(refused) }, after: { text: costText(line) } },
   ]
   return [...pairs.filter(({ before, after }) => JSON.stringify(before) !== JSON.stringify(after)), ...(refused.since ?? [])]
 }
@@ -154,9 +156,12 @@ export function priceOfAll(lines: readonly Line[]) {
   const limits = new Map<string, Cost>()
   for (const { cap } of lines) if (cap && cap.amount > (limits.get(cap.currency)?.amount ?? 0)) limits.set(cap.currency, cap)
   const costs = sumCosts(lines.flatMap(({ cost = [] }) => cost)).filter(({ amount }) => amount > 0)
-  if (lines.some(({ unpriced }) => unpriced)) return { amounts: costs, unknown: true, caps: [...limits.values()] }
+  const unknown = lines.some(({ unpriced }) => unpriced)
+  const timeBilled = lines.some((line) => line.timeBilled)
+  // A machine's clock is not included in the sum of per-run charges.
+  if (unknown || timeBilled) return { amounts: costs, unknown, timeBilled, caps: [...limits.values()] }
   for (const cost of costs) if (cost.amount > (limits.get(cost.currency)?.amount ?? 0)) limits.set(cost.currency, cost)
-  return { amounts: [...limits.values()], unknown: false, caps: [] }
+  return { amounts: [...limits.values()], unknown, timeBilled, caps: [] }
 }
 
 /** The answer the main button gives: only to lines that were shown, each `as` it was read. */

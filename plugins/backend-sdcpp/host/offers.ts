@@ -31,8 +31,9 @@ const file = (
  * SD 1.5 at 8-bit, converted by sd.cpp's own tool into one GGUF file that holds its text encoder and VAE too: small
  * enough to download first, quick enough on a CPU, and under a licence that allows commercial use.
  */
-const SD15: ModelOffer = {
+const SD15: ModelOffer & Pick<LibraryItem, 'capabilities'> = {
   id: 'model:sd15-q8',
+  capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
   name: 'Stable Diffusion 1.5',
   note: 'Q8_0 量化，只用 CPU 也能运行',
   licence: { name: 'CreativeML OpenRAIL-M', commercial: true },
@@ -52,7 +53,7 @@ const SD15: ModelOffer = {
 }
 
 /** A model that runs on a graphics card, with each file for the family or part models.ts names so, which the user may have already. */
-interface ForCard extends Omit<ModelOffer, 'files' | 'tip'> {
+interface ForCard extends Omit<ModelOffer, 'files' | 'tip'>, Pick<LibraryItem, 'capabilities'> {
   family: string
   /** What comes with it, for its tip. */
   holds: string[]
@@ -69,6 +70,7 @@ const KLEIN: ForCard = {
   family: 'flux2',
   apple: true,
   id: 'model:flux2-klein-4b',
+  capabilities: ['text-to-image', 'references', 'instruct-edit'],
   name: 'FLUX.2 klein 4B',
   note: '生成和修改图片',
   holds: ['文本编码器', 'VAE'],
@@ -121,6 +123,7 @@ const LORAS = 'Qwen-Image-Edit-2511-LoRA'
 const QWEN: ForCard = {
   family: 'qwen-image-edit',
   id: 'model:qwen-image-edit-2511',
+  capabilities: ['instruct-edit', 'camera-angle'],
   name: 'Qwen-Image-Edit-2511',
   note: '修改图片和换机位',
   holds: ['文本编码器', 'VAE', 'LoRA'],

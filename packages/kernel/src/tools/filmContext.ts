@@ -116,11 +116,19 @@ export function filmAt(ctx: ToolContext, options: FilmToolsOptions, args: Select
     now: options.now(),
     selection: { episode: args.episode, cut: args.cut },
     stillOpen() {
+      if (args.cut !== undefined) return true
       const current = view()
-      return (
-        (selected !== undefined || current.episode === page.episode) &&
-        (args.cut !== undefined || current.cuts[episode.id] === page.cuts[episode.id])
+      if (
+        ctx.session.bus.document === doc &&
+        (selected ?? current.episode) === (selected ?? page.episode) &&
+        current.cuts[episode.id] === page.cuts[episode.id]
       )
+        return true
+      // Following a write can report the implicit first episode and cut explicitly during export preflight.
+      // Only a change of the resolved selection invalidates the operation.
+      const currentFilm = readFilm(ctx.session.bus.document.nodes).film
+      const now = activeEpisode(openFilm(currentFilm, { episode: selected ?? current.episode, cuts: current.cuts }))
+      return now.id === episode.id && now.activeCut === cut.id
     },
   }
 }

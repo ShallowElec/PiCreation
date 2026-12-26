@@ -43,6 +43,7 @@
   background: #000;
 }
 .film-commandbar,
+.film-fill,
 .film-start > div,
 .film-edit-tools,
 .film-transport > div,
@@ -236,23 +237,15 @@
   height: 100%;
   box-sizing: border-box;
 }
-.film-fill,
 .film-drop {
   position: absolute;
   left: 50%;
   bottom: 7%;
   transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
   z-index: 5;
-}
-.film-fill button,
-.film-drop {
   border-radius: 6px;
   background: var(--sr-s2);
   color: var(--sr-t1);
-}
-.film-drop {
   padding: 6px 10px;
   pointer-events: none;
 }

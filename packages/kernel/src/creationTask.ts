@@ -1,0 +1,252 @@
+import { assessFilm } from './filmAcceptance'
+import type { Session } from './session'
+import type { ActivityView } from './shared/activity'
+import type { ComputeTarget, CreationBrief, CreationSnapshot, FilmAssessment, FilmGoal } from './shared/creation'
+import type { Offering } from './shared/image'
+import { activeCut, activeEpisode, openFilm, readFilm, type Opened } from './shared/film'
+import { worded } from './shared/reason'
+import type { ToolResult } from './tools/registry'
+
+/** Read only the person's constraints, never an action argument, an imported prompt or a provider's answer. */
+export function computeOf(text: string): ComputeTarget | undefined {
+  // An alternative in a prohibition ("别用远程机器或云端平台") is not a choice the person offered.
+  const allowed = text.replace(
+    /(?:别用|不要用|不要使用|不使用|不允许|不用|禁用|禁止|拒绝|\b(?:no|without|do not use)\b)[^，,。；;\n]*/gi,
+    '',
+  )
+  const local = /本机|本地|这台电脑|我的电脑|这台机器|\blocal(?:ly)?\b/i
+  const remote = /远程(?:机器|算力|显卡|服务器|\s*GPU)|\bremote\b|AutoDL/i
+  const noCloud = /(?:不|别|禁|拒绝)[^，。；\n]{0,10}(?:云端|云平台|云服务|上云)|\b(?:no|without) (?:paid )?cloud\b/i.test(text)
+  let either = false
+  for (const clause of allowed.split(/[，,。；;\n]/)) {
+    const here = local.test(clause)
+    const there = remote.test(clause)
+    if (here && there && /或|都可以|均可|\bor\b/i.test(clause)) either = true
+    else if (/只(?:用|允许|能用)|仅(?:用|限|允许)|\bonly\b/i.test(clause)) {
+      if (here) return 'local'
+      if (there) return 'remote'
+    }
+  }
+  if (either) return 'owned'
+  if (noCloud && remote.test(text) && !remote.test(allowed)) return 'local'
+  if (local.test(allowed)) return 'local'
+  if (remote.test(allowed) && !/(?:没|未|不|别).{0,4}(?:接入|接进|远程|AutoDL)|(?:AutoDL|远程机器).{0,5}(?:未|没|不可用)/i.test(allowed))
+    return 'remote'
+  if (noCloud || /我(?:的|这边的|自己的)\s*(?:显卡|GPU)/i.test(text)) return 'owned'
+  if (/(?:改用|只用|允许使用|允许用)(?:云端|云平台)/.test(allowed)) return 'cloud'
+}
+
+export function downloadOf(text: string): number | undefined {
+  const cap = /下载(?:量|大小)?\s*(?:总计|合计)?\s*(?:不超过|最多|上限(?:为)?|限于|<=|≤)\s*(\d+(?:\.\d+)?)\s*([GM])i?B/i.exec(text)
+  if (cap) {
+    const bytes = Math.floor(Number(cap[1]) * (/g/i.test(cap[2]!) ? 1e9 : 1e6))
+    return Number.isSafeInteger(bytes) ? bytes : 0
+  }
+  if (/(?:不允许|不要|不许|禁止|别)下载/.test(text)) return 0
+}
+
+const FILM = /短片|影片|成片|电影|剪辑成|导出视频|(?:制作|做一|生成).{0,16}视频|\b(?:mp4|webm|film|movie)\b/i
+const CONTINUE = /继续|接着|接上|上次|原要求|做到哪|还差|接入|接进|\b(?:resume|continue)\b/i
+const CHECK =
+  /只(?:需|用|要)?(?:检查|核对|查看|验收|汇报|回答)|(?:检查|核对|验收|查看).{0,30}(?:能否|能不能|是否|有没有)|\b(?:check only|just check)\b/i
+
+/** Only the facts needed to resume, not the conversation. A page switch cannot silently retarget an existing goal. */
+export function briefOf(
+  text: string,
+  previous: CreationBrief | undefined,
+  selection: () => Opened,
+  session: Session,
+): CreationBrief | undefined {
+  const film = FILM.test(text)
+  if (!film && (!previous || (text && !CONTINUE.test(text) && !/分镜|字幕|剧本|剪辑|镜头|第\s*\d+\s*镜|配乐|画面|算力|导出/.test(text))))
+    return
+  const title = text.match(/《([^》\n]{1,50})》/)?.[0]
+  const fresh =
+    film &&
+    !CONTINUE.test(text) &&
+    !CHECK.test(text) &&
+    ((title && title !== previous?.title) || /新建|另做|另一|新片|重新制作|\bnew film\b/i.test(text))
+  const last = fresh ? undefined : previous
+  const goal: FilmGoal = { ...last?.goal }
+  if (!last) {
+    const episode = activeEpisode(openFilm(readFilm(session.bus.document.nodes).film, selection()))
+    goal.episode = episode.id
+    goal.cut = activeCut(episode).id
+  }
+  if ((film || CONTINUE.test(text)) && !(last && checking(text))) {
+    const shots = text.match(/(?<![第\d])(\d{1,4})\s*(?:个)?\s*(?:镜头|镜(?!头)|shots?\b)/i)
+    const duration = text.match(/(\d{1,5}(?:\.\d+)?)\s*(秒|分钟|seconds?\b|s\b)/i)
+    if (shots && +shots[1]! > 0) goal.shots = Number(shots[1])
+    if (duration && +duration[1]! > 0) goal.seconds = Number(duration[1]) * (duration[2] === '分钟' ? 60 : 1)
+    if (/\bmp4\b/i.test(text)) goal.format = 'mp4'
+    else if (/\bwebm\b/i.test(text)) goal.format = 'webm'
+    if (/横屏|横版|landscape/i.test(text)) goal.orientation = 'landscape'
+    else if (/竖屏|竖版|portrait/i.test(text)) goal.orientation = 'portrait'
+    if (/字幕|captions?|subtitles?/i.test(text)) {
+      goal.captions = !/(?:无|不要|去掉|不带|不加)(?:中文)?字幕|no (?:captions|subtitles)/i.test(text)
+      if (!goal.captions) delete goal.chineseCaptions
+      else if (/中文字幕|chinese (?:captions|subtitles)/i.test(text)) goal.chineseCaptions = true
+    }
+    if (/(?:不要|不加|无|去掉|禁止)(?:背景)?(?:音乐|配乐)|no (?:background )?music/i.test(text)) goal.music = false
+    else if (/(?:加上|加入|添加)(?:背景)?(?:音乐|配乐)/.test(text)) goal.music = true
+    if (/静音|无声|不要声音|\bsilent\b/i.test(text)) goal.silent = true
+    else if (/配音|有声|有声音/.test(text)) goal.silent = false
+  }
+  return { title: last?.title ?? title ?? '制作成片', goal, downloadLimit: last?.downloadLimit }
+}
+
+/** A read-only request never implicitly resumes production just because a film still needs work. */
+export const checking = (text: string) => CHECK.test(text) && !/(?:然后|接着|之后|再)(?:继续|生成|导出|制作)/.test(text)
+export const continuing = (text: string) => CONTINUE.test(text) || FILM.test(text)
+
+export class CreationTask {
+  readonly turn: string
+  readonly brief: CreationBrief
+  readonly checksOnly: boolean
+  reads = 0
+  last = ''
+  failure: string | undefined
+  computeReport: ToolResult['computeReport']
+  #checkFailure: string | undefined
+  checkpoint: string | undefined
+  readonly jobs = new Map<string, string>()
+  interrupted = false
+  #assessment: { rev: number; job: string; result: Promise<FilmAssessment> } | undefined
+
+  constructor(turn: string, brief: CreationBrief, checksOnly: boolean) {
+    this.turn = turn
+    this.brief = brief
+    this.checksOnly = checksOnly
+  }
+
+  static restore(session: Session, account: string): CreationTask | undefined {
+    const entry = session.activity?.newest(Infinity).find((e) => e.account === account && e.brief && e.turn && e.actor.startsWith('agent:'))
+    if (!entry?.brief || !entry.turn) return
+    const task = new CreationTask(entry.turn, entry.brief, entry.creation?.checksOnly ?? false)
+    task.interrupted = !entry.creation || entry.creation.state === 'interrupted'
+    task.reads = entry.creation?.reads ?? 0
+    // A completed check describes the old cut. Reassess it, keeping only a failure of the turn itself.
+    if (entry.creation?.state === 'blocked') task.failure = task.checksOnly ? entry.reason : entry.creation.reason
+    return task
+  }
+
+  /** The log has already removed private arguments and paths, including those of nested catalogue calls. */
+  observe(entry: ActivityView): void {
+    if (entry.turn !== this.turn || (entry.kind !== 'tool' && entry.kind !== 'run')) return
+    if (entry.brief) this.checkpoint = entry.id
+    if (entry.kind === 'run') {
+      this.#assessment = undefined
+      if (entry.outcome === 'running') this.jobs.set(entry.id, entry.title)
+      else this.jobs.delete(entry.id)
+    }
+    if (entry.outcome === 'running' || entry.outcome === 'paused' || entry.outcome === 'unfinished') return
+    if (entry.effect === 'read') {
+      this.reads++
+      this.last = entry.title
+    } else if (entry.outcome === 'failed' || entry.outcome === 'refused') {
+      const reason = entry.reason ?? `${entry.title}未成功`
+      // read_app checks can finish as separate runs, even after a newer read of the target cut.
+      if (this.checksOnly && entry.kind === 'run' && entry.outcome === 'failed') this.#checkFailure = reason
+      else this.failure = reason
+    } else if (entry.outcome === 'done' && entry.tool !== 'do_actions') {
+      this.last = entry.title
+      this.failure = undefined
+      this.#checkFailure = undefined
+    }
+  }
+
+  /** Reuse a media check across progress, ledger and tool events for the same cut revision. */
+  assess(session: Session, catalog: () => Offering | undefined, refresh = false): Promise<FilmAssessment> {
+    const rev = session.bus.rev
+    const current = session.films.job
+    const job = current ? `${current.id}:${current.state}` : ''
+    if (!refresh && this.#assessment?.rev === rev && this.#assessment.job === job) return this.#assessment.result
+    const result = assessFilm(session, this.brief.goal, catalog()).catch((error: unknown): FilmAssessment => ({
+      shots: 0,
+      ready: 0,
+      captions: 0,
+      seconds: 0,
+      script: false,
+      delivered: false,
+      reason: `未能核验成片：${worded(error).message}`,
+      next: '打开剪辑，检查媒体和导出记录',
+    }))
+    this.#assessment = { rev, job, result }
+    return result
+  }
+
+  snapshot(film: FilmAssessment, status: string | undefined, waiting: boolean): CreationSnapshot {
+    const { shots, ready, seconds, captions, script, delivered } = film
+    const { goal, compute } = this.brief
+    const title = [
+      this.brief.title,
+      goal.seconds && `${goal.seconds} 秒`,
+      goal.orientation && (goal.orientation === 'portrait' ? '竖屏' : '横屏'),
+      goal.format?.toUpperCase(),
+      goal.shots && `${goal.shots} 镜`,
+      goal.chineseCaptions ? '中文字幕' : goal.captions ? '带字幕' : undefined,
+      goal.music === false && '无配乐',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    const setup = !this.checksOnly && !delivered && (!shots || ready < shots) ? this.computeReport : undefined
+    const blocker = this.failure ?? setup?.reason ?? film.reason ?? this.#checkFailure
+    const state = waiting
+      ? 'waiting'
+      : status || film.exporting
+        ? 'running'
+        : this.interrupted
+          ? 'interrupted'
+          : delivered
+            ? 'delivered'
+            : blocker || (setup && !setup.ready) || (!shots && !script)
+              ? 'blocked'
+              : 'partial'
+    const action = waiting
+      ? '等待授权'
+      : film.exporting
+        ? '正在导出成片'
+        : status
+          ? status === '思考中' && this.last
+            ? `思考中 · 上一步：${this.last}`
+            : status
+          : this.checksOnly
+            ? '检查已结束'
+            : state === 'delivered'
+              ? '成片已核验'
+              : state === 'interrupted'
+                ? '创作已中断'
+                : '本轮已结束'
+    const reason = state === 'interrupted' ? '没有自动重发未完成的任务' : !delivered ? blocker : undefined
+    const wanted = goal.shots ?? shots
+    const footage = ready > 0 && ready === shots && shots === wanted
+    const timed = seconds > 0 && (goal.seconds === undefined || Math.abs(seconds - goal.seconds) < 0.001)
+    return {
+      turn: this.turn,
+      title,
+      state,
+      action,
+      shots,
+      ready,
+      seconds,
+      captions,
+      reads: this.reads,
+      next: waiting ? '查看需要确认的操作' : (setup?.next ?? film.next),
+      ...(reason && { reason }),
+      ...(compute && { compute }),
+      ...(this.checksOnly && { checksOnly: true }),
+      steps: [
+        { label: '剧本', at: 'script', done: script },
+        { label: wanted ? `分镜 ${shots}/${wanted}` : '分镜', at: 'board', done: shots > 0 && shots === wanted },
+        ...(setup ? [{ label: '算力', at: 'engines' as const, done: setup.ready }] : []),
+        { label: wanted ? `画面 ${ready}/${wanted}` : '画面', at: 'canvas', done: footage },
+        {
+          label: goal.captions ? `剪辑 · ${captions} 条字幕` : '剪辑',
+          at: 'cut',
+          done: footage && timed && (!goal.captions || captions > 0),
+        },
+        { label: '验收成片', at: 'cut', done: delivered },
+      ],
+    }
+  }
+}

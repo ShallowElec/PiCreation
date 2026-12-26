@@ -8,7 +8,8 @@ import { actions } from './actionIndex'
 import type { AgentMode } from '../shared/agentMode'
 import { gate, risksOf, type CatalogueEntry } from '../shared/catalogue'
 import { sizeText } from '../shared/size'
-import { nameIn } from '../plain'
+import { nameIn, plain } from '../plain'
+import { digestOf } from '../questions'
 import type { SpendRequest } from '../spend'
 
 /** What an action no person has does, as a plugin's tool. */
@@ -24,6 +25,7 @@ interface Known {
   /** What it risks here that the action does not elsewhere. */
   also?: readonly Risk[]
   facts?: readonly string[]
+  timeBilled?: true
 }
 
 /** The runs a call starts, which can be priced before; `later`, only once the call has changed what they are of. */
@@ -32,6 +34,8 @@ export type Quoted = Pick<SpendRequest, 'kind' | 'nodes'> & { later?: true }
 export interface Act {
   /** The action, by its id in the catalogue. */
   does: string | Own
+  /** A specific target for a catalogue action whose own title is generic. */
+  title?: string
   /** What it is given, of settings only those that change; left out, it may risk all the action can. */
   args?: unknown
   known?: readonly Known[]
@@ -45,6 +49,7 @@ export interface Judged {
   risks: readonly Risk[]
   verdict: ReturnType<typeof gate>
   facts: readonly string[]
+  timeBilled?: true
   /** It cannot be taken back by undo or the trash. */
   irreversible: boolean
   /** It can be taken back and risks nothing, so 全部审核 may ask about it with others in one question. */
@@ -69,9 +74,19 @@ export const installs = (missing: { name: string; bytes?: number } | null): Know
     ? { not: [], facts: [`会先下载安装 ${nameIn(missing.name)}${missing.bytes === undefined ? '' : `（${sizeText(missing.bytes)}）`}`] }
     : { not: ['code'] }
 
+/** Keep the action readable even when the two full names do not fit the question title. */
+export function locationTitle(model: string, backend: string): string {
+  const title = `将 ${model} 的运行位置设为 ${backend}`
+  return title.length <= 40 ? title : `为 ${plain(model, 28)} 选择运行位置`
+}
+
+/** A card can infer a different model on retry even when the agent repeated the same arguments. */
+export const locationTerms = (acts: readonly Act[]): string[] =>
+  acts.flatMap(({ does, args }) => (does === 'runOn' && args !== undefined ? [digestOf(does, args)] : []))
+
 /** What sending a model to run elsewhere costs by itself: only a machine billed by the time does, named in `billed`. */
 export const billing = (billed: string | undefined): Known =>
-  billed === undefined ? { not: ['money'] } : { not: [], facts: [`「${nameIn(billed)}」按时计费`] }
+  billed === undefined ? { not: ['money'] } : { timeBilled: true, facts: [`「${nameIn(billed)}」按时计费`] }
 
 /** What deleting `theirs`, pictures others made in a shared project, takes from them: undo is by person, so not theirs. */
 export const takesFrom = (theirs: readonly { name: string; by: string }[]): Known =>
@@ -105,16 +120,17 @@ export const aboutOf = <A>(
 ) => (about ? [about(args)] : targets).map((what) => `${name}\n${what}`)
 
 /** What `mode` has become of `act` (`gate`). */
-export function judge({ does, args, known = [], spends }: Act, mode: AgentMode): Judged {
+export function judge({ does, title, args, known = [], spends }: Act, mode: AgentMode): Judged {
   const action = typeof does === 'string' ? entry(does) : does
   const not = new Set([...known.flatMap((k) => k.not ?? []), ...(spends ? (['money', 'send'] as const) : [])])
   const all = typeof does === 'string' && args !== undefined ? risksOf(entry(does), args) : action.risks
   const risks = [...new Set([...all.filter((risk) => !not.has(risk)), ...known.flatMap((k) => k.also ?? [])])]
   return {
-    title: action.title,
+    title: title ?? action.title,
     risks,
     verdict: gate(mode, { undo: action.undo, risks, own: false }),
     facts: known.flatMap((k) => k.facts ?? []),
+    ...(known.some((k) => k.timeBilled) && { timeBilled: true }),
     irreversible: risks.includes('purge'),
     ordinary: !risks.length && action.undo !== 'none',
   }

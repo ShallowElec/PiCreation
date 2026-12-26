@@ -17,7 +17,7 @@ import {
   type FilmSource,
   type StoredCut,
 } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent, useLayoutEffect } from 'react'
 import * as act from '../actions'
 import { AgentMark } from '../agent/AgentMark'
 import { filmPiece } from '../agent/marks'
@@ -209,6 +209,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     setAsked(section)
     openPanel(store, 'right', true)
   }
+  const edited = useStore(store, (s) => (s.agentEdit?.workspace === 'edit' ? s.agentEdit : null))
+  const available = !!edited?.piece && [cut.clips, cut.sounds, cut.captions].some((items) => items.some((item) => item.id === edited.piece))
+  useLayoutEffect(() => {
+    if (!available || !edited) return
+    jump(edited.piece)
+    if (!side) openPanel(store, 'right', true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seek only once per edit, as soon as the item exists in the open cut
+  }, [edited, available, store])
   const closeSide = () => {
     setAsked('inspector')
     openPanel(store, 'right', false)
@@ -456,6 +464,25 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             {placeholders.length} 镜待补画面
           </button>
         )}
+        {range && !range.clip.source && !readOnly && head.direction === 'paused' && !dropTarget && (
+          <div className="film-fill" role="group" aria-label="当前镜头">
+            <button
+              type="button"
+              className="film-tool"
+              onClick={() => {
+                jump(range.clip.id)
+                setLibrary(true)
+              }}
+            >
+              选择画面
+            </button>
+            {range.clip.shotId && (
+              <button type="button" className="film-tool" onClick={() => showShot(range.clip.id, range.clip.shotId)}>
+                查看分镜
+              </button>
+            )}
+          </div>
+        )}
         {library && chosen && !readOnly && (
           <select aria-label="替换时长" value={ripple ? 'ripple' : 'keep'} onChange={(e) => setRipple(e.target.value === 'ripple')}>
             <option value="keep">保持时长</option>
@@ -506,25 +533,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             {dropTarget && (
               <span className="film-drop">{dropTarget === 'append' ? '追加到末尾' : ripple ? '波纹替换' : '替换画面 · 保持时长'}</span>
             )}
-            {range && !range.clip.source && !readOnly && head.direction === 'paused' && !dropTarget && (
-              <div className="film-fill">
-                <button
-                  type="button"
-                  className="film-tool"
-                  onClick={() => {
-                    jump(range.clip.id)
-                    setLibrary(true)
-                  }}
-                >
-                  选择画面
-                </button>
-                {range.clip.shotId && (
-                  <button type="button" className="film-tool" onClick={() => showShot(range.clip.id, range.clip.shotId)}>
-                    查看分镜
-                  </button>
-                )}
-              </div>
-            )}
             {length ? (
               <Monitor
                 cut={played}
@@ -567,6 +575,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <Inspector
               cut={cut}
               selected={selected}
+              showWords={edited?.piece === selected}
               onChange={update}
               onEdit={edit}
               readOnly={readOnly}

@@ -3,6 +3,7 @@ import { CommandBus, equal, type Change, type ProjectDocument } from '@picreatio
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { editShots } from '../commands'
+import { chooseModel, selectedOffering } from '../computeTarget'
 import { othersPictures } from '../othersPictures'
 import { filmId, readFilm, type Episode } from '../shared/film'
 import { canMake, cardRects, fitChange, modelBlocker, runBlocker, takes } from '../shared/image'
@@ -131,7 +132,7 @@ function rows(
 /** Fit to an offered model and then to the shot's shape and length, exactly as in the storyboard and recipe bar. */
 function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, doc: ProjectDocument, cards: Card[]): Board['cards'] {
   if (!cards.length) return []
-  const { offering } = at
+  const offering = ctx.compute ? selectedOffering(at.offering, ctx.compute) : at.offering
   const account = ctx.account ?? OWNER
   const initial = options.newRecipe('', account)
   const available = new Set(referenceChoices(doc).map(({ id }) => id))
@@ -144,8 +145,9 @@ function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, d
     const roles = inputs.map(() => (from ? ('first' as const) : ('reference' as const)))
     const works = (id: string) => canMake(offering, id, output) && !modelBlocker(offering, id, roles)
     const listed = (id: string) => offering.models.some((one) => one.id === id)
-    const chosen =
-      model ?? (listed(initial.model) && works(initial.model) ? initial.model : offering.models.find(({ id }) => works(id))?.id)
+    const chosen = ctx.compute
+      ? chooseModel(offering, ctx.compute, { output, model }, initial.model, roles)
+      : (model ?? (listed(initial.model) && works(initial.model) ? initial.model : offering.models.find(({ id }) => works(id))?.id))
     if (
       (model && (!listed(model) || !works(model))) ||
       (!chosen && roles.length && offering.models.some((m) => canMake(offering, m.id, output)))
@@ -398,7 +400,9 @@ export function registerFilmShots(registry: ToolRegistry, options: FilmToolsOpti
       const models = [...new Set(board.cards.map(({ recipe }) => recipe.model))]
       if (models.length) {
         const kept = new Map(await Promise.all(models.map(async (id) => [id, await options.keptSource(id, ctx.account ?? OWNER)] as const)))
+        const current = ctx.compute && selectedOffering(options.catalog(ctx.account ?? OWNER), ctx.compute)
         for (const { recipe } of board.cards) {
+          if (current && ctx.compute) chooseModel(current, ctx.compute, recipe)
           const source = kept.get(recipe.model)
           if (source?.model === recipe.model) recipe.source = source
         }

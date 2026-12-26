@@ -1,6 +1,6 @@
 import type { ImportReport, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
-import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
+import { APP_COMMANDS, APP_KEYBINDINGS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -19,7 +19,7 @@ import { ZoomCluster } from './ViewMenu'
 // The page in a browser: its modules read the window, location and storage at import. React checks the window for a
 // focused iframe on each commit, and `act` warns unless told it runs in a test. Nothing is laid out, so nothing resizes.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
   vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
@@ -350,6 +350,31 @@ it.each([
   const before = adds()
   await page.settle(() => store!.set(at))
   expect([before, adds(), page.said().includes('页面')]).toEqual([true, false, true])
+})
+
+it.each(['script', 'board', 'edit'] as const)('opens the Agent line in %s without leaving that workspace', async (workspace) => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const entries = [
+    ...APP_COMMANDS.map((data) => ({ ...app, kind: 'commands', id: data.id, data })),
+    ...APP_KEYBINDINGS.map((data) => ({ ...app, kind: 'keybindings', id: data.command, data })),
+  ]
+  let store!: Store
+  const page = rail('canvas', { contributions: { entries } }, (s) => {
+    store = s
+    store.set({ workspace })
+  })
+  const slash = (isComposing: boolean, keyCode = 191) =>
+    page.settle(() => void window.dispatchEvent(Object.assign(new Event('keydown'), { key: '/', altKey: false, isComposing, keyCode })))
+  const hasLine = () => [...page.tagged('input'), ...page.tagged('textarea')].some((field) => field['aria-label'] === '让 Agent 做')
+  await slash(true)
+  expect(hasLine()).toBe(false)
+  await slash(false, 229)
+  expect(hasLine()).toBe(false)
+  await slash(false)
+  expect([page.valueOf('让 Agent 做'), store.state.workspace]).toEqual(['', workspace])
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view'] } }))
+  await slash(false)
+  expect(hasLine()).toBe(false)
 })
 
 it('the ✦ on the project page opens the places', async () => {

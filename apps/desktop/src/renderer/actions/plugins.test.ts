@@ -40,7 +40,13 @@ const plugin = (id: string, state: PluginInfo['state']): PluginInfo => ({
 })
 
 const storeWith = (plugins: PluginInfo[] = []) => {
-  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], plugins: { plugins, problems: [] } }
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    plugins: { plugins, problems: [] },
+    principal: { scopes: ['view', 'edit', 'admin'] },
+  }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 

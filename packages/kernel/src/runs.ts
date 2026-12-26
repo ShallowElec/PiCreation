@@ -10,6 +10,8 @@ import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
+import { runCompute } from './computeTarget'
+import type { ComputeTarget } from './shared/creation'
 import { worded } from './shared/reason'
 import type { Fix } from './gpu/fixes'
 import {
@@ -269,6 +271,7 @@ export interface RunHooks {
 
 interface Job extends ExecutionPlan {
   node: string
+  compute?: ComputeTarget
   kind: RunKind
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
@@ -539,6 +542,7 @@ export class RunQueue {
     // Every caller that starts a run knows who for, so one that does not is the kernel's bug, not the person's mistake.
     if (this.#hooks.accountNeeded && origin?.account === undefined)
       throw new KernelError('invalid', 'a run must name the account it is for')
+    const compute = runCompute.getStore()
     for (const node of nodes) {
       const before = this.#runningOf(node)
       if (before && shown && givesWay(before.progress.waits, shown)) {
@@ -554,7 +558,7 @@ export class RunQueue {
       this.#leave(node)
       const made = { ...(from === undefined ? {} : { from }), ...(until === undefined ? {} : { until }) }
       if (typeof planned === 'string') this.#failed.set(node, { kind, message: planned, seq, fixes: [], ...made })
-      else this.#waiting.push({ ...planned, node, kind, seq, ...(origin ? { origin } : {}), ...made })
+      else this.#waiting.push({ ...planned, node, kind, seq, ...(origin ? { origin } : {}), ...(compute && { compute }), ...made })
     }
     this.#changed()
     this.#pump()
@@ -615,7 +619,9 @@ export class RunQueue {
   unpause(nodes: readonly string[], laneOf: (node: string) => Lane | undefined = () => undefined): void {
     const held = this.#waiting.filter((j) => j.paused && nodes.includes(j.node))
     if (!held.length) return
+    const compute = runCompute.getStore()
     for (const job of held) {
+      if (compute) job.compute = compute
       delete job.paused
       job.lane = laneOf(job.node) ?? job.lane
     }
@@ -874,8 +880,8 @@ export class RunQueue {
       running.preview = { png, count: (running.preview?.count ?? 0) + 1 }
       this.#changed()
     }
-    running.ended = job
-      .run(running.abort.signal, progress, preview, (ask) => this.#aside(running, ask))
+    running.ended = runCompute
+      .run(job.compute, () => job.run(running.abort.signal, progress, preview, (ask) => this.#aside(running, ask)))
       .catch((error: unknown) => {
         const { message, detail } = worded(error, this.#hooks.accountNeeded)
         const shown = (text: string) => this.#hooks.shown?.(text) ?? text

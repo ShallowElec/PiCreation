@@ -181,6 +181,17 @@ async function record(app: ElectronApplication, home: string) {
   }
 }
 
+/** The backends that look for an engine on this machine or ask the network, which a first run in a test turns off. */
+export const PROBING = [
+  'picreation.a1111',
+  'picreation.backend-diffusers',
+  'picreation.diffusion-servers',
+  'picreation.backend-moss',
+  'picreation.backend-onnx',
+  'picreation.backend-sdcpp',
+  'picreation.comfyui',
+]
+
 const homes: string[] = []
 process.on('exit', () => homes.forEach((home) => rmSync(home, { recursive: true, force: true })))
 

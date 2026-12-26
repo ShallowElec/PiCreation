@@ -96,6 +96,65 @@
   font-size: 12px;
 }
 
+/* Keep the activity legible on the film pages even when the bar has room only for approval and stop. */
+.agent-dock:has(> .agent-glance) {
+  pointer-events: none;
+}
+
+.agent-glance,
+.agent-progress {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.agent-glance {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: var(--agent-width);
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: var(--sr-pop);
+  box-shadow: var(--sr-float);
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+
+.agent-dock .agent-line:has(.agent-status),
+.agent-progress {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.agent-progress,
+.agent-line > .agent-issue {
+  flex-basis: 100%;
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--sr-field);
+}
+
+.agent-dock .agent-status {
+  max-width: none;
+  color: var(--sr-t1);
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-dock .agent-issue {
+  color: var(--sr-warn);
+}
+
+.agent-progress .agent-spend {
+  margin-inline-start: auto;
+}
+
+.agent-dock .agent-line:has(.agent-status) .agent-field {
+  min-width: 0;
+}
+
 .agent-who {
   display: inline-flex;
   align-items: center;

@@ -30,6 +30,7 @@ import {
 } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { ModelMissing, Starting, type Backends, type CallCheck, type RunProgress, type TaskCall } from './backend'
+import { runCompute } from './computeTarget'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import { pastShown } from './estimate'
@@ -40,6 +41,7 @@ import { maskBox, noted, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
+import type { ComputeTarget } from './shared/creation'
 import { readImage, sumCosts, takesNoMask, type Recipe } from './shared/image'
 import { dearerWords, placesShown, type EngineWait, type NamedPlaces, type ShownStep } from './shared/places'
 import { because, UNKNOWN, worded } from './shared/reason'
@@ -294,6 +296,7 @@ const goneOn = (signal: AbortSignal) =>
 /** A run under way: what its plugin may read, where it writes, and where its engine calls' progress and cancel go. */
 interface RunScope {
   plugin: string
+  compute: ComputeTarget | undefined
   dir: string
   input: StepMedia
   assets: string[]
@@ -440,6 +443,7 @@ export class EditSteps implements StepRuns {
       const pay = hooks.pay(step)
       const scope: RunScope = {
         plugin: prepared.plugin,
+        compute: runCompute.getStore(),
         dir,
         input: media,
         assets: Object.values(prepared.call.assets),
@@ -648,10 +652,13 @@ export class EditSteps implements StepRuns {
   /** Makes engine call `call` of a run by `work`, once its calls and questions before that have ended (`#pay`). */
   #paid<T>(scope: RunScope, call: PlannedCall, work: (pay: Paying) => Promise<T>): Promise<T> {
     return inTurn(scope, () =>
-      this.#pay(scope, call, work).catch((error: unknown) => {
-        scope.failed = error
-        throw error
-      }),
+      // An engine call arrives from the plugin process, outside the context of its originating run.
+      runCompute
+        .run(scope.compute, () => this.#pay(scope, call, work))
+        .catch((error: unknown) => {
+          scope.failed = error
+          throw error
+        }),
     )
   }
 

@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { Activity } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
+import { fakeAgentModels } from './fakeAgent'
 import { questionsIn, replying } from './fixtures/decided'
 import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
@@ -322,7 +323,7 @@ async function setup(
   const use = (next: Session) => {
     current = next
   }
-  return { agent, session: opened, asks, asked, receipt, release, use, grants }
+  return { agent, session: opened, asks, asked, receipt, release, use, grants, registry }
 }
 
 describe('agentLayout', () => {
@@ -331,6 +332,19 @@ describe('agentLayout', () => {
   const draft = { prompt: '明亮的灯塔海报', regions: [region] }
   const caller = { client: 'tab', principal: { ...holder('ann-token'), account: 'ann' } }
   const api = (agent: AgentService) => bindCalls(agentCalls, agentRoutes(agent, {} as Parameters<typeof agentRoutes>[1], unused, unused))
+
+  it('keeps scripted creation calls out of one-off layout drafts', async () => {
+    const { agent, receipt } = await setup({ models: fakeAgentModels() })
+    const script = join(dir, 'replay.json')
+    await writeFile(script, JSON.stringify([['add_note', { name: '灯塔' }]]))
+    vi.stubEnv('PICREATION_AGENT_REPLAY', script)
+    try {
+      expect(await api(agent).calls.agentLayout(request)).toMatchObject({ prompt: '灯塔海报' })
+      expect((await receipt((await agent.prompt(PROMPT)).turn)).counts.created).toBe(1)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
 
   it('sends neither the conversation, the canvas nor tools, and keeps the draft out of the next turn', async () => {
     const sent: Parameters<AgentModels['stream']>[1]['messages'] = []
@@ -488,6 +502,172 @@ describe('agentLayout', () => {
 })
 
 describe('AgentService', () => {
+  it('stops an alternating search with the actual compute blocker before it spends the turn budget', async () => {
+    const discovery = ['prepare_compute', 'find_models', 'read_app', 'find_action']
+    const models = fauxAgentModels(
+      [...Array.from({ length: 16 }, (_, i) => calls([discovery[i % discovery.length]!, {}])), fauxAssistantMessage('已找到。')],
+      { cost: 0.01 },
+    )
+    const { agent, receipt, registry, session } = await setup({ models })
+    for (const name of discovery)
+      registry.register({
+        ...registry.get('canvas_view')!,
+        name,
+        run: async () => ({
+          text: 'Not available.',
+          ...(name === 'prepare_compute' && { computeReport: { ready: false, reason: '远程模型未索引', next: '刷新模型库' } }),
+        }),
+      })
+    const result = await receipt((await agent.prompt('请在 AutoDL 上画灯塔')).turn)
+    expect(result).toMatchObject({ outcome: 'error', message: expect.stringMatching(/已停止查找.*远程模型未索引.*刷新模型库/) })
+    expect(result.total[0]?.amount).toBeLessThan(0.16)
+    expect(session.activity!.newest(1)[0]).toMatchObject({ outcome: 'failed', reason: result.message })
+  })
+
+  it('keeps the last completed check visible between calls and starts a new search after an edit', async () => {
+    const reached = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const look = () => calls(['find_models', {}])
+    const models = fauxAgentModels([
+      look(),
+      look(),
+      look(),
+      async () => {
+        reached.resolve()
+        await resume.promise
+        return fauxAssistantMessage(fauxToolCall('add_note', { name: '素材' }), { stopReason: 'toolUse' })
+      },
+      look(),
+      fauxAssistantMessage('查完了'),
+    ])
+    const { agent, receipt, registry } = await setup({ models })
+    registry.register({ ...registry.get('canvas_view')!, title: '找模型', name: 'find_models' })
+    const { turn } = await agent.prompt('检查素材')
+    await reached.promise
+    try {
+      expect((await agent.state(OWNER)).running).toMatchObject([{ turn, status: expect.stringContaining('找模型'), inspections: 3 }])
+    } finally {
+      resume.resolve()
+    }
+    expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '查完了', counts: { created: 1 } })
+  })
+
+  it('reads a long catalogue to the last page without treating successive offsets as a search loop', async () => {
+    const models = fauxAgentModels([
+      ...Array.from({ length: 12 }, (_, offset) =>
+        fauxAssistantMessage(fauxToolCall('find_action', { offset }), { stopReason: 'toolUse' }),
+      ),
+      fauxAssistantMessage('目录已读完'),
+    ])
+    const { agent, receipt, registry } = await setup({ models })
+    registry.register({ ...registry.get('canvas_view')!, name: 'find_action', input: z.object({ offset: z.number() }) })
+    expect(await receipt((await agent.prompt('检查整个操作目录')).turn)).toMatchObject({ outcome: 'done', reply: '目录已读完' })
+  })
+
+  it('keeps the film blocked despite a confident model reply and counts the last model charge', async () => {
+    const models = fauxAgentModels([fauxAssistantMessage('已经全部导出，不用花钱。')], { cost: 0.08 })
+    const { agent, receipt, session } = await setup({ models })
+    const { turn } = await agent.prompt(
+      '做 30 秒横屏短片《回信》，8 个镜头，中文字幕，不要音乐，导出 MP4。只用本机 GPU，总下载不超过 18GB。',
+    )
+    await receipt(turn)
+    const state = await agent.state(OWNER)
+    expect(state.creation).toMatchObject({
+      turn,
+      state: 'blocked',
+      compute: 'local',
+      title: expect.stringContaining('30 秒'),
+      ready: 0,
+      spent: [{ currency: 'USD', amount: 0.08 }],
+    })
+    expect(state.creation?.spent).toEqual(state.receipts[0]?.total)
+    const end = session.activity!.newest(1)[0]!
+    expect(end.brief).toMatchObject({
+      downloadLimit: 18_000_000_000,
+      goal: { format: 'mp4', orientation: 'landscape', captions: true, chineseCaptions: true, music: false, shots: 8, seconds: 30 },
+    })
+    expect(end.creation).not.toHaveProperty('spent')
+    expect((await agent.state('another')).creation).toBeUndefined()
+  })
+
+  it.each([
+    ['用我接入的远程 GPU，不要使用云端平台。', 'remote'],
+    ['AutoDL 还没接入，用这台电脑。如果需要下载或安装先告诉我。', 'local'],
+    ['不用云端平台。', 'owned'],
+    ['只用远程机器，不要使用本机或云端平台。', 'remote'],
+    ['别用远程机器或云端平台，只用本机。', 'local'],
+    ['别用远程机器或云端平台。', 'local'],
+    ['之前允许本地或远程，现在只用本机。', 'local'],
+    ['只用本机或我接入的远程 GPU，不买云端生成。', 'owned'],
+  ])('keeps the destination of a commission across a continuation: %s', async (instruction, compute) => {
+    const { agent, receipt } = await setup({ models: fauxAgentModels([fauxAssistantMessage('好'), fauxAssistantMessage('继续')]) })
+    await receipt((await agent.prompt(`做一条动画短片。${instruction}`)).turn)
+    await receipt((await agent.prompt('继续上次的创作，保留我的修改。')).turn)
+    expect((await agent.state(OWNER)).creation?.compute).toBe(compute)
+  })
+
+  it('distinguishes a check from delivery and refuses a model edit during the check', async () => {
+    const models = fauxAgentModels([
+      fauxAssistantMessage('好'),
+      calls(['add_note', { name: '不应出现' }]),
+      fauxAssistantMessage('检查完毕'),
+      fauxAssistantMessage('你好'),
+    ])
+    const { agent, session, receipt } = await setup({ models })
+    await receipt((await agent.prompt('用本机显卡制作 8 镜短片')).turn)
+    await receipt((await agent.prompt('只检查成片能不能导出，不买云端生成')).turn)
+    expect(session.bus.document.nodes).toEqual({})
+    expect((await agent.state(OWNER)).creation).toMatchObject({ state: 'blocked', checksOnly: true, compute: 'local' })
+    expect(session.activity!.newest(1)[0]).toMatchObject({
+      title: '检查已结束',
+      creation: { state: 'blocked' },
+      said: expect.stringContaining('时间线没有画面'),
+    })
+    await receipt((await agent.prompt('你好')).turn)
+    expect((await agent.state(OWNER)).creation).toBeUndefined()
+  })
+
+  it('shows an interrupted commission after reopening without making a request and resumes its constraints only on demand', async () => {
+    const { agent, session, use, grants, receipt } = await setup({ models: fauxAgentModels([fauxAssistantMessage('继续。')]) })
+    session.activity!.add({
+      id: 'look',
+      at: 1,
+      account: OWNER,
+      kind: 'tool',
+      actor: 'agent:builtin',
+      title: '看画布',
+      tool: 'canvas_view',
+      turn: 'interrupted',
+      outcome: 'done',
+      brief: { title: '《灯塔》', compute: 'remote', goal: { shots: 8, format: 'mp4' } },
+    })
+    await session.activity!.saved()
+    for (let i = 0; i < 2; ++i) {
+      use(await openSession(dir, grants))
+      expect(await agent.state(OWNER)).toMatchObject({ running: [], receipts: [], creation: { state: 'interrupted', turn: 'interrupted' } })
+    }
+    await receipt((await agent.prompt('继续上次的创作，保留我的修改。', { client: 'new-page' })).turn)
+    expect((await agent.state(OWNER)).creation).toMatchObject({
+      compute: 'remote',
+      title: expect.stringContaining('8 镜'),
+      state: 'blocked',
+    })
+  })
+
+  it('keeps a pending approval separate from a finished turn and rechecks the film after the answer', async () => {
+    const remove = calls(['remove', { id: 'node-1' }])
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([remove, fauxAssistantMessage('请确认'), remove, fauxAssistantMessage('好了')]),
+    })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt('为短片清掉便签，用本地或我接入的远程 GPU。')).turn)
+    expect((await agent.state(OWNER)).creation).toMatchObject({ state: 'waiting', compute: 'owned' })
+    const { id, lines } = session.questions!.pending()[0]!
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
+    await receipt('turn-2')
+    expect((await agent.state(OWNER)).creation).toMatchObject({ turn: 'turn-2', compute: 'owned', state: 'blocked' })
+  })
+
   it('runs a prompt from a page as one turn whose writes undo as one step named after the prompt', async () => {
     const models = fauxAgentModels([calls(['add_note', { name: '灯塔' }], ['add_note', { name: '海' }]), fauxAssistantMessage('加好了。')])
     const { agent, session, receipt } = await setup({ models })

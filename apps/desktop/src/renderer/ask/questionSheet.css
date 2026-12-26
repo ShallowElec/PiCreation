@@ -214,6 +214,10 @@
   color: var(--sr-t3);
 }
 
+.question-clock {
+  color: var(--sr-warn);
+}
+
 .question-more {
   display: grid;
   place-items: center;
@@ -258,12 +262,19 @@
   color: var(--sr-t4);
 }
 
-/* A button that says a sum in several currencies takes a second line rather than push the other out. */
+/* A model and its machine can have long names. Never push the refusal or the price out of view. */
 .page-sheet > .side-panel > footer .btn.primary {
   min-width: 0;
   height: auto;
   min-height: 34px;
+  padding-block: 7px;
   white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.page-sheet > .side-panel > footer > .btn:not(.primary) {
+  flex: none;
 }
 
 /* What does not fit beside the words goes under them. */

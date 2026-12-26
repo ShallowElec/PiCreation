@@ -13,8 +13,8 @@ import type { ToolRegistry } from './registry'
 
 const passage = z.string().min(1).describe('Exact text in the script as left by the preceding operation, including any line breaks.')
 const occurrence = asked('第几处', z.int().positive().optional().describe('From 1. Required only if the passage occurs more than once.'))
-const text = asked('文字', z.string())
-const title = asked('剧本标题', z.string().optional())
+const text = asked('正文', z.string())
+const title = asked('场景名称', z.string().optional().describe('Scene name without enclosing quotes. Omit to keep it.'))
 const words = { put: '写入', replace: '替换', append: '追加', save: '保存版本', restore: '恢复版本' }
 const op = <T extends keyof typeof words>(name: T) => asked('操作', z.literal(name), { words })
 const script = z.strictObject({
@@ -25,7 +25,12 @@ const script = z.strictObject({
     z
       .array(
         z.union([
-          z.strictObject({ op: op('put'), text, title }),
+          z.strictObject({
+            op: op('put'),
+            title,
+            text: text.describe('Script body only, without the scene heading. Keep line breaks for shot splitting.'),
+            keepHeading: asked('保留同名首段', z.literal(true).optional().describe('Keep an intentional repeat of the scene name.')),
+          }),
           z.strictObject({ op: op('replace'), passage: asked('原文', passage), occurrence, text }),
           z.strictObject({ op: op('append'), passage: asked('插在原文后', passage.optional()), occurrence, text }),
           z.strictObject({ op: op('save'), name: asked('版本名', filmRecords['story-version'].shape.name) }),
@@ -36,6 +41,20 @@ const script = z.strictObject({
   ),
 })
 type Script = z.infer<typeof script>
+
+/** Only an independently named scene can identify a heading. An isolated quote alone can be dialogue. */
+function separateHeadings(args: Script, existing: Episode['story'] | undefined, requested?: string): void {
+  for (const change of args.operations) {
+    if (change.op !== 'put' || change.keepHeading) continue
+    const name = change.title || requested
+    if (!name || (!change.title && existing?.title && existing.title !== name)) continue
+    const heading = /^([^\r\n]+)\r?\n[ \t]*\r?\n(?=\s*\S)/.exec(change.text)
+    if (!heading || existing?.script.startsWith(heading[0])) continue
+    if (heading[1] !== name && !(requested === name && heading[1] === `「${name}」`)) continue
+    change.title = name
+    change.text = change.text.slice(heading[0].length)
+  }
+}
 
 function passageEnd(script: string, passage: string, occurrence?: number): number {
   let start = -1
@@ -94,7 +113,12 @@ export function registerFilmStory(registry: ToolRegistry, options: FilmToolsOpti
     effect: 'edit',
     does: ['film.save'],
     input: script,
-    targets: (args, ctx) => (args.newEpisode ? [] : [filmId('story', filmAt(ctx, options, args).episode.id)]),
+    targets(args, ctx) {
+      const episode = args.newEpisode ? undefined : filmAt(ctx, options, args).episode
+      // Resolve on the dispatcher's parsed copy before both direct calls and plans bind approval to these fields.
+      separateHeadings(args, episode?.story, ctx.sceneTitle)
+      return episode ? [filmId('story', episode.id)] : []
+    },
     would(args, ctx) {
       const at = filmAt(ctx, options, args)
       const next = written(at, args, options)

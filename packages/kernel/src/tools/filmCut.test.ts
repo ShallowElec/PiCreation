@@ -264,6 +264,33 @@ it('keeps a probe on its clip across an unrelated canvas edit', async () => {
   expect(playedCut(cut()).sounds).toMatchObject([{ source: video }])
 })
 
+it.each([false, true])(
+  'a page reporting the cut during a probe only cancels the edit if it switched cuts (switched: %s)',
+  async (switched) => {
+    const { call, edit, cut, current, views, routes } = await cutting()
+    await call('edit_cut', { copy: '副本' })
+    await call('read_film')
+    const episode = current()
+    const before = cut()
+    routes.filmHasSound = () => {
+      views.report('owner', {
+        focused: true,
+        viewport: { x: 0, y: 0, width: 500, height: 500, zoom: 1 },
+        selection: [],
+        film: { episode: episode.id, cuts: { [episode.id]: episode.cuts[switched ? 1 : 0]!.id } },
+      })
+      return true
+    }
+    const result = await edit([
+      { op: 'replace', item: 'i1', source: 'm1' },
+      { op: 'detach', item: 'i1' },
+    ])
+    expect(!!result.isError).toBe(switched)
+    const detached = expect.objectContaining({ sounds: [expect.objectContaining({ source: video })] })
+    expect(playedCut(cut())).toEqual(switched ? playedCut(before) : detached)
+  },
+)
+
 it('does not detach a probed take if its selected material was replaced without changing the cut', async () => {
   const { edit, cut, routes, session } = await cutting()
   const before = cut()

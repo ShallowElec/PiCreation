@@ -13,6 +13,7 @@ const refusedSchema = z.object({
   changes: z.array(changeSchema).optional(),
   gives: z.array(z.object({ title: z.string(), value: z.string() })),
   cost: z.array(costSchema).optional(),
+  timeBilled: z.literal(true).optional(),
   /** What its cards hold otherwise since, as a run goes by their recipes. */
   since: z.array(changeSchema).optional(),
   /** What the person said with their no. */
@@ -40,6 +41,8 @@ export const questionLineSchema = z.object({
   irreversible: z.boolean(),
   /** What it is expected to cost, by currency, but for what nobody knows the price of. */
   cost: z.array(costSchema).optional(),
+  /** The selected machine bills by time. Choosing it is not itself a quote for a run. */
+  timeBilled: z.literal(true).optional(),
   /** What a yes lets its task spend in all, without asking again. */
   cap: costSchema.optional(),
   /** The platforms it sends to. */

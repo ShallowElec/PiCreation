@@ -11,6 +11,8 @@ import type { KernelParts } from '../parts'
 import type { ActionCall, ActionAnswer } from './general'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AgentMode } from '../shared/agentMode'
+import type { BackendInfo } from '../shared/api'
+import type { ComputeTarget, CreationBrief, FilmGoal } from '../shared/creation'
 import { KernelError, type CallContext } from '../shared/rpc'
 import type { Act } from './acts'
 import { ASKED_KEYWORD, type Words } from './asked'
@@ -25,6 +27,14 @@ const EFFECTS: readonly Effect[] = ['read', 'edit', 'run', 'destructive']
 /** Who calls a tool, as its caller knows it. */
 export interface CallerContext {
   actor: Actor
+  /** Bound by the kernel from the person's request, never arguments supplied by a tool. */
+  compute?: ComputeTarget
+  /** Scene name explicitly given by the person in this turn, not a guess from dialogue in the script. */
+  sceneTitle?: string
+  filmGoal?: FilmGoal
+  checkpoint?: CreationBrief
+  downloadLimit?: number
+  reserveDownload?(bytes: number): void
   /** The agent's name, as its person gave it, for 活动; none for the built-in one. */
   name?: string
   /** The page the caller acts for, which questions go to; any page when left out. */
@@ -56,6 +66,7 @@ export interface ToolContext extends CallerContext, Pick<CallContext, 'principal
   keptSource?: KernelParts['keptSource']
   pluginEffect?(id: string): Effect
   billed?(backend: string): string | undefined
+  offering?(): BackendInfo
   deferred?(waits?: ToolResult): ToolResult | undefined
   /** Only the catalogue tool can have a line dispatched, with a fresh decision and record of its own. */
   action?(call: ActionCall): Promise<ActionAnswer>
@@ -109,6 +120,7 @@ interface ToolImage {
 
 export interface ToolResult {
   text: string
+  computeReport?: { ready: boolean; reason?: string; next?: string }
   /** A separate block so a structured reply is still one complete JSON value. */
   news?: string
   images?: ToolImage[]

@@ -17,6 +17,7 @@ import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer } from '../shared/ask'
 import type { AgentQuestion } from '../shared/question'
+import { computeCatalog } from '../fixtures/computeCatalog'
 import { decided, questionsIn } from '../fixtures/decided'
 import type { AgentMode } from '../shared/agentMode'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
@@ -138,7 +139,7 @@ afterEach(async () => {
 })
 
 /** `server` makes it a server's kernel, which keeps each step under the person it was for. */
-async function setup(answer: AskAnswer['action'] = 'accept', server = false, document?: ProjectDocument) {
+async function setup(answer: AskAnswer['action'] = 'accept', server = false, document?: ProjectDocument, offering: Offering = catalog) {
   if (document) await writeFile(join(dir, 'project.json'), JSON.stringify({ version: FORMAT, name: 'p', document }))
   const grants = new Grants()
   let ids = 0
@@ -174,8 +175,8 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
   const placed: [string, string][] = []
   const tools = editTools({
     views,
-    catalog: () => catalog,
-    newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt),
+    catalog: () => offering,
+    newRecipe: (prompt) => defaultRecipe(settings, offering, prompt),
     runOn: async (model, backend) => void placed.push([model, backend]),
     pluginOf: (backend) => (backend === 'local' ? 'acme.flow' : undefined),
     // The person brought the workflow in a file, of which they keep a copy.
@@ -265,6 +266,46 @@ const picture = (id: string) => readImage(doc().nodes[id])
 const pictureIds = () => Object.values(doc().nodes).flatMap((n) => (n.type === IMAGE ? [n.id] : []))
 
 describe('edit tools', () => {
+  it('uses the permitted location when adding, varying and editing a picture with a platform default', async () => {
+    const { call } = await setup('accept', false, undefined, computeCatalog())
+    await call('create_pictures', { pictures: [{ prompt: '港口' }] })
+    await call('create_pictures', { pictures: [{ prompt: '车站' }, { variantOf: 'p1' }] }, { compute: 'remote' })
+    expect(pictureIds().map((id) => picture(id)?.recipe?.model)).toEqual(['cloud', 'remote', 'remote'])
+    await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜景' } }, { compute: 'owned' })
+    expect(picture(pictureIds()[0]!)?.recipe).toMatchObject({ model: 'local', prompt: '港口，夜景' })
+  })
+
+  it('keeps the canvas intact when the only ready model is on a platform', async () => {
+    const available = computeCatalog()
+    available.models = available.models.filter((m) => m.backend === 'provider' || m.unfit)
+    const { call } = await setup('accept', false, undefined, available)
+    await call('create_pictures', { pictures: [{ prompt: '山路' }] })
+    const before = doc()
+    for (const [name, args] of [
+      ['create_pictures', { pictures: [{ prompt: '车站' }] }],
+      ['edit_recipes', { items: ['p1'], prompt: { set: '溪流' } }],
+    ] as const) {
+      expect(await call(name, args, { compute: 'owned' })).toMatchObject({
+        isError: true,
+        text: expect.stringContaining('prepare_compute'),
+      })
+      expect(doc()).toBe(before)
+    }
+  })
+
+  it('requires an explicit allowed runsOn when the same model currently runs on a platform', async () => {
+    const { call, placed } = await setup('accept', false, undefined, computeCatalog())
+    const add = (runsOn?: string) =>
+      call('create_pictures', { pictures: [{ prompt: '河谷', model: 'shared', runsOn }] }, { compute: 'local' })
+    expect((await add()).isError).toBe(true)
+    expect((await add('provider')).isError).toBe(true)
+    expect(pictureIds()).toEqual([])
+    expect((await add('desk')).text).toContain('shared runs on desk')
+    const edit = await call('edit_recipes', { items: ['p1'], runsOn: 'provider' }, { compute: 'remote' })
+    expect(edit.isError).toBe(true)
+    expect(placed).toEqual([['shared', 'desk']])
+  })
+
   it('undoes a turn of adding, changing, connecting and arranging pictures as one step named after the turn', async () => {
     const { call } = await setup()
     const results = [
@@ -314,7 +355,13 @@ describe('edit tools', () => {
     expect(refused.isError).toBe(true)
     expect(asked).toEqual([
       expect.objectContaining({
-        lines: [expect.objectContaining({ title: '更改运行于', facts: ['「演示后端（机房）」按时计费'] })],
+        lines: [
+          expect.objectContaining({
+            title: '将 M1 的运行位置设为 演示后端（机房）',
+            facts: ['「演示后端（机房）」按时计费'],
+            timeBilled: true,
+          }),
+        ],
       }),
     ])
     expect(placed).toEqual([])

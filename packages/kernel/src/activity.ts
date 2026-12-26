@@ -13,6 +13,7 @@ import { Lines } from './append'
 import type { Ruling } from './questions'
 import { originSchema } from './runs'
 import type { AskAnswer } from './shared/ask'
+import { briefSchema, progressSchema } from './shared/creation'
 import {
   activityKinds,
   activityOutcomes,
@@ -53,6 +54,9 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   reason: z.string().optional(),
   detail: z.string().optional(),
   said: z.string().optional(),
+  brief: briefSchema.optional(),
+  creation: progressSchema.optional(),
+  filmProof: z.string().optional(),
   agreed: z.boolean().optional(),
   waited: z.number().optional(),
   within: z.literal('allowance').optional(),

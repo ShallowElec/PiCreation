@@ -34,6 +34,7 @@ import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugi
 import { MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
+import { computeRefusal, matchesCompute, runCompute } from './computeTarget'
 import type { RunHistory } from './performance'
 import { measured, workload } from './shared/performance'
 import { APP } from './shared/aiLabel'
@@ -331,6 +332,7 @@ export interface DeclaredBackend {
   machine?: string
   /** Its remote machine is temporarily not connected, so its last catalog is only kept to explain what happened. */
   machineOffline?: true
+  unindexed?: number
   /** For a remote machine's, its name there, without the machine that `name` adds for lists of every machine's. */
   ownName?: string
   /** Runs on it are paid for by the time, so none lands there unless the person chose it. */
@@ -1582,6 +1584,7 @@ export class Backends {
           ...(c?.cloud ? { cloud: true } : {}),
           ...(d.machine === undefined ? {} : { machine: d.machine }),
           ...(d.machineOffline ? { machineOffline: true as const } : {}),
+          ...(d.unindexed && { unindexed: d.unindexed }),
           ...(d.ownName === undefined ? {} : { ownName: d.ownName }),
           ...(d.billed ? { billed: true as const } : {}),
           ...(!c?.ready && problem ? { problem } : {}),
@@ -3231,6 +3234,16 @@ export class Backends {
     // One picked up again was sent already. A remote machine's catalog does not say so here: its own kernel does this.
     const plain = state === undefined && this.#plainInputs(backend, request.model)
     const sent = plain ? await withPlainInputs(request) : request
+    const compute = runCompute.getStore()
+    // A plugin can restart or a model move while the run waits. Resuming never orders another job.
+    if (compute && state === undefined) {
+      const current = this.#catalogs.get(backend)
+      const at = this.#declared.find((d) => d.id === backend)
+      if (!current || !matchesCompute(declared, compute, catalog.cloud) || !matchesCompute(at, compute, current.cloud)) {
+        const error = computeRefusal(compute)
+        throw paid ? paid.failed(error, error) : error
+      }
+    }
     try {
       const made = await calls.generate(backend, sent, {
         ...call,

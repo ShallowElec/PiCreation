@@ -41,7 +41,7 @@ import {
   type ServerView,
   type WorkerState,
 } from './shared/calls/worker'
-import { entryOf, pathIn } from './shared/models'
+import { entryOf, MODEL_FORMATS, pathIn } from './shared/models'
 import { because, DISK_FULL, inWords, worded } from './shared/reason'
 import { KernelError, type CallContext, type Handlers, type WorkerCalls } from './shared/rpc'
 import { engineState } from './shared/standing'
@@ -314,20 +314,32 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
     }
     return shown
   }
-  const listed = <C extends Choice>(choices: C[]): C[] =>
+  const unindexed = new Map<string, number>()
+  const listed = <C extends Choice>(choices: C[], withheld?: (choice: C) => void): C[] =>
     choices.flatMap((c) => {
       const { file: _file, fileName: _fileName, formerIds, ...rest } = cut(c, 'note')
       const kept = formerIds?.filter((f) => pathIn(f) === undefined) ?? []
       const choice = kept.length > 0 ? { ...rest, formerIds: kept } : rest
       if (c.file === undefined && c.fileName === undefined) return [choice as C]
-      const sha256 = entryOf(c, models)?.sha256
-      return sha256 === undefined ? [] : [{ ...choice, sha256 } as C]
+      const entry = entryOf(c, models)
+      if (!entry?.sha256) {
+        withheld?.(c)
+        return []
+      }
+      const suffix = c.fileName?.startsWith(c.name) && c.fileName.slice(c.name.length)
+      const named = suffix && MODEL_FORMATS[suffix.toLowerCase()] === entry.format ? { fileSuffix: suffix } : {}
+      return [{ ...choice, sha256: entry.sha256, ...named } as C]
     })
+  const visible = listed(info.models, ({ backend }) => unindexed.set(backend, (unindexed.get(backend) ?? 0) + 1))
   return {
     ...info,
-    models: listed(info.models).map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
+    models: visible.map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
     backends: info.backends.map((b) => ({
       ...cut(b, 'problem', 'busy'),
+      ...(unindexed.has(b.id) && {
+        unindexed: unindexed.get(b.id)!,
+        ...(b.modelCount !== undefined && { modelCount: b.modelCount - unindexed.get(b.id)! }),
+      }),
       ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),
       ...(b.library
         ? {
