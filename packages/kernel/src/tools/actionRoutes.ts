@@ -15,7 +15,7 @@ import { GATEWAY_CALLS, type GatewayCall } from '../shared/gateway'
 import { KernelError, parseArgs, type CallContext, type CallTable } from '../shared/rpc'
 import { needsPersonalForm } from '../shared/view'
 import { personOnly } from './actionIndex'
-import { reserveDownload, reserveSiteDownload } from './compute'
+import { remaining, reserveDownload, reserveSiteDownload } from './compute'
 import type { Invoke } from './general'
 import { startWork } from './longWork'
 import { publicResult } from './readApp'
@@ -109,7 +109,7 @@ function checkSetup(id: string, args: unknown, ctx: ToolContext, parts: Options[
   }
   if (compute && (id === 'envInstall' || id === 'envRepair' || id === 'startStarter') && compute !== 'owned' && compute !== 'local')
     throw computeRefusal(compute)
-  if (ctx.downloadLimit === undefined) return
+  if (remaining(ctx) === undefined) return
   if (id === 'downloadModel') return reserveSiteDownload(parts, parseArgs(CALLS.downloadModel, args)[0], ctx)
   if (id === 'resumeDownload') {
     const [key] = parseArgs(CALLS.resumeDownload, args)
@@ -195,8 +195,8 @@ export function actionRoutes({ answerPage, admin, gateway, serverAdmin, hint, ma
       const start = () =>
         startWork(entry, ctx, async ({ signal }) => {
           // The first download limit can arrive while the connection price waits for consent.
-          if (install && ctx.downloadLimit !== undefined) reserveDownload(ctx, undefined)
-          if (transfer && ctx.downloadLimit !== undefined) {
+          if (install) reserveDownload(ctx, undefined)
+          if (transfer && remaining(ctx) !== undefined) {
             const model = parts.library.state().models.find((m) => m.id === transfer.model)
             if (!model?.machines?.[transfer.machine]?.present) reserveDownload(ctx, model?.size)
           }

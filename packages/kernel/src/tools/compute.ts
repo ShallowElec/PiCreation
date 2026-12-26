@@ -3,7 +3,7 @@ import { totalmem } from 'node:os'
 import type { GpuDevice, LibraryItem } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
-import { computeModels, matchesCompute } from '../computeTarget'
+import { computeModels, matchesCompute, type ComputeScope } from '../computeTarget'
 import { cudaDevice, diskOf, fits } from '../firstRun'
 import type { KernelParts, LocalCompute } from '../parts'
 import { plain } from '../plain'
@@ -442,16 +442,35 @@ export function registerComputeTools(registry: ToolRegistry, parts: Parts): void
 }
 
 type DownloadContext = Pick<ToolContext, 'limits' | 'downloadLimit' | 'reserveDownload'>
-const remaining = (ctx: DownloadContext) => ctx.limits?.downloadLimit ?? ctx.downloadLimit
+export const remaining = (ctx: DownloadContext) => ctx.limits?.downloadLimit ?? ctx.downloadLimit
 
-/** The per-turn reservation is shared by catalogue lines and the dedicated download_model tool. */
-export function reserveDownload(ctx: DownloadContext, bytes: number | undefined): void {
+/** Inspection and consent may check a download, but only starting it spends the allowance. */
+export function checkDownload(ctx: DownloadContext, bytes: number | undefined): number | undefined {
   const limit = remaining(ctx)
   if (limit === undefined) return
   if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || !ctx.reserveDownload)
     throw new KernelError('refused', unknownSize)
   if (bytes > limit) throw new KernelError('refused', over(bytes, limit))
-  ctx.reserveDownload(bytes)
+  return bytes
+}
+
+export function reserveDownload(ctx: DownloadContext, bytes: number | undefined): void {
+  const charge = checkDownload(ctx, bytes)
+  if (charge !== undefined) ctx.reserveDownload!(charge)
+}
+
+/** A queued run or a plugin can first need a component long after the call and its approval. */
+export function computeScope(ctx: DownloadContext & Pick<ToolContext, 'compute'>): ComputeScope | undefined {
+  if (!ctx.limits && ctx.downloadLimit === undefined) return ctx.compute
+  return {
+    get compute() {
+      return ctx.limits?.compute ?? ctx.compute
+    },
+    get downloadLimit() {
+      return remaining(ctx)
+    },
+    reserveComponent: (bytes) => reserveDownload(ctx, bytes),
+  }
 }
 
 export function reserveSiteDownload(

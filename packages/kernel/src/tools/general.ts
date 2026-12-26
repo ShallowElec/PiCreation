@@ -4,7 +4,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { isSecret } from '../activityChanges'
 import { EFFECT_SCOPE, refusal } from '../auth'
-import { chooseModel, computeRefusal, matchesCompute, runCompute, selectedOffering } from '../computeTarget'
+import { chooseModel, computeRefusal, matchesCompute, selectedOffering } from '../computeTarget'
 import { othersPictures } from '../othersPictures'
 import { givenArgs, ownFolder } from '../ownFolder'
 import { nameIn } from '../plain'
@@ -166,7 +166,7 @@ function forQuestion(id: string, args: unknown, secret: boolean) {
 function invokePublic(invoke: Invoke, entry: CatalogueEntry, args: unknown, ctx: ToolContext) {
   return longWork(entry, args, ctx, async () => {
     try {
-      const result = await runCompute.run(ctx.limits ?? ctx.compute, invoke, entry, args, ctx)
+      const result = await invoke(entry, args, ctx)
       if (entry.id === 'queryMaterials' && Array.isArray(args) && args[0].in === 'results' && (result as MaterialsPage).total === 0)
         return publicResult(entry.id, { ...(result as MaterialsPage), hint: resultIndex })
       if (entry.id === 'selectObject' && result && typeof result === 'object' && 'why' in result)
@@ -341,11 +341,11 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
     admin: machine || requested.scope === 'admin' || entry.scope === 'admin',
     targets: () => targets,
     about: () => (targets.length ? `${id}:${targets.join(',')}` : id),
-    async acts() {
+    async acts(_, current) {
       // Looking up even a still can index other projects' videos. An upload or path can need a newer FFmpeg for HEIC.
-      if (materials?.every((item) => 'result' in item)) return [{ ...act, known: [installs(await ctx.missing('ffmpeg'))] }]
+      if (materials?.every((item) => 'result' in item)) return [{ ...act, known: [installs(await current.missing('ffmpeg'))] }]
       if (!run) return [act]
-      return [{ ...act, spends: run, known: [installs(await missingFor(ctx, run.nodes, before))] }]
+      return [{ ...act, spends: run, known: [installs(await missingFor(current, run.nodes, before))] }]
     },
     ...(command && { would: () => ({ changes, rest: {} }) }),
     async run(_, current) {

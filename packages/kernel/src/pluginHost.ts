@@ -7,6 +7,7 @@ import type { Outcome } from '@picreation/provider-kit'
 import { z } from 'zod'
 import { callUnderWay } from './activity'
 import { nothing, Starting } from './backend'
+import { runCompute } from './computeTarget'
 import { workUnderWay, type DownloadWork } from './downloadWork'
 import type { Downloads } from './downloads'
 import { oomKills } from './oomKills'
@@ -466,7 +467,7 @@ export class PluginHost {
         ...(aside ? { aside } : {}),
         ...(account === undefined ? {} : { account }),
         over: over.signal,
-        ...(callUnderWay.getStore() || workUnderWay.getStore() ? { within: AsyncLocalStorage.snapshot() } : {}),
+        ...(callUnderWay.getStore() || workUnderWay.getStore() || runCompute.getStore() ? { within: AsyncLocalStorage.snapshot() } : {}),
         ...(engine === undefined ? {} : { engine }),
         ...(cloud ? { cloud } : {}),
       })
@@ -515,8 +516,8 @@ export class PluginHost {
     let child: ChildProcess
     try {
       // It outlives the tool call that may have started it, and what it does later is none of that.
-      child = workUnderWay.exit(() =>
-        callUnderWay.exit(() => fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })),
+      child = runCompute.exit(() =>
+        workUnderWay.exit(() => callUnderWay.exit(() => fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() }))),
       )
     } catch (error) {
       // As for want of memory. Not at once: whoever makes this host does not listen yet.

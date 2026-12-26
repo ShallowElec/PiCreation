@@ -2007,8 +2007,8 @@ describe('wait_for_run', () => {
     expect(result.images?.map((i) => i.mime)).toEqual(Array(8).fill('image/webp'))
   })
 
-  it('links every picture a run of edit steps made, with what the run cost once', async () => {
-    const { nodes, call } = await setup(['local'])
+  async function pictureWithSteps(live?: Live) {
+    const { nodes, call, registry, dispatcher } = await setup(['local'], live ? { live } : {})
     await call('generate', { items: ['p1'] })
     await call('wait_for_run', { runs: ['r1'] })
     const step = { id: 's', on: true, kind: 'acme.steps:redraw', version: 1, settings: {} }
@@ -2022,6 +2022,38 @@ describe('wait_for_run', () => {
         await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 10 * i, g: 0, b: 0 } } }).toFile(path)
       await hooks.store(job.steps[0]!, { outputs }, job.input.asset, [yuan(0.2)])
     })
+    return { call, registry, dispatcher }
+  }
+
+  it.each([true, false])('credits inspection of an edited picture without a new generation (vision: %s)', async (vision) => {
+    const live = new Live({
+      open: () => session,
+      emit: () => undefined,
+      keepStopped: unused,
+      downloads: { underWay: unused, filesOf: unused, cancel: unused },
+    })
+    const { registry, dispatcher } = await pictureWithSteps(live)
+    const models = fauxAgentModels([
+      fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'], what: 'steps' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: ['r1'] }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('改完后背景变暗了'),
+    ])
+    const resolve = models.resolve
+    models.resolve = async (...args) => ({ ...(await resolve(...args)), input: vision ? ['text', 'image'] : ['text'] })
+    const service = serviceFor(registry, dispatcher, models)
+    await service.prompt('执行编辑步骤并检查成图')
+    const report = vision ? '画面检查（模型判断）：改完后背景变暗了' : '当前模型不支持看图，画面内容尚未核验'
+    await expect
+      .poll(async () => (await service.state(OWNER)).receipts[0])
+      .toMatchObject({
+        counts: { generated: 0 },
+        outcome: 'done',
+        reply: expect.stringContaining(`编辑步骤已结束。${vision ? '\n' : ''}${report}`),
+      })
+  })
+
+  it('links every picture a run of edit steps made, with what the run cost once', async () => {
+    const { call } = await pictureWithSteps()
     await call('generate', { items: ['p1'], what: 'steps' })
     const { text, images } = await call('wait_for_run', { runs: ['r2'] })
     expect([text.match(/2 new results/)?.length, text.match(/picreation:/g)?.length, text.match(/cost/g)?.length, images?.length]).toEqual([

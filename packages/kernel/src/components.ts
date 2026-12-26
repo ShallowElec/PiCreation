@@ -17,6 +17,7 @@ import { messageOf, worded, type Worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
+import { runCompute } from './computeTarget'
 import { followInstall, workUnderWay } from './downloadWork'
 import { installFailure } from './installFailure'
 import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet, type Unusable } from './runtimes'
@@ -323,6 +324,9 @@ export class Components {
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
     if (s.unusable) throw new KernelError('unavailable', s.unusable.reason, { detail: s.unusable.detail })
+    // A tool's approval is not a download allowance. Only a new implicit install consumes it, never a join.
+    const scope = runCompute.getStore()
+    if (!s.job && typeof scope === 'object') scope.reserveComponent?.(s.latest?.size)
     // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
     // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
     await this.install(id).catch((error: unknown) => {

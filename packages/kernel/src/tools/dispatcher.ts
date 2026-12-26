@@ -11,6 +11,7 @@ import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without } from '../activityChanges'
+import { runCompute } from '../computeTarget'
 import { workUnderWay } from '../downloadWork'
 import type { Grants } from '../permissions'
 import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
@@ -31,6 +32,7 @@ import { told } from '../told'
 import { aboutOf, actsOf, judge, locationTerms, type Judged } from './acts'
 import { callDigest, givenBy, toldOf } from './asked'
 import { Handles, resolveHandles } from './handles'
+import { checkDownload, computeScope } from './compute'
 import { previewRun, SpendConsent } from './consent'
 import { beforeSpend } from './once'
 import { proposed, resultsAside } from './plan'
@@ -429,6 +431,8 @@ export class Dispatcher {
     const task = caller.turn === undefined ? undefined : tasks.get(caller.turn)
     const turnLabel = caller.turnLabel ?? (task === undefined ? undefined : `${caller.name ?? '外部 Agent'}：${task}`)
     const principal = scope.principal ?? (scope.audience === 'builtin' ? this.#options.owner?.() : undefined)
+    const compute = computeScope(caller)
+    let install: { bytes?: number } | null = null
     const ctx: ToolContext = {
       ...caller,
       get compute() {
@@ -453,7 +457,14 @@ export class Dispatcher {
       },
       stands: () => line !== undefined || doing.every((act) => act.spends || judge(act, modeOf()).verdict === 'do'),
       handles,
-      missing: this.#options.missing,
+      missing: async (id) => {
+        const missing = await this.#options.missing(id)
+        if (missing) {
+          checkDownload(caller, missing.bytes)
+          install = missing
+        }
+        return missing
+      },
       startTask: (title) => {
         const turn = this.#options.newId()
         tasks.set(turn, title)
@@ -517,7 +528,6 @@ export class Dispatcher {
       spend: (request) => {
         if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
         const signal = workUnderWay.getStore()?.signal ?? caller.signal
-        const compute = caller.limits ?? caller.compute
         return this.#options.spend.run(
           {
             ...request,
@@ -629,6 +639,7 @@ export class Dispatcher {
     }
     const consent = new SpendConsent({
       session,
+      install,
       ...(batch && { batch }),
       ...(action && { nth: action.nth }),
       caller,
@@ -658,7 +669,7 @@ export class Dispatcher {
             if (callUnderWay.getStore() === record) made ??= changes.find((c) => c.table === 'nodes' && c.before === undefined)?.id
             else for (const id of cardsOf(changes)) others.add(id)
           })
-    const run = def.run(args, ctx).finally(() => off?.())
+    const run = runCompute.run(compute, () => def.run(args, ctx)).finally(() => off?.())
     const ran = await run.catch((error: unknown) => {
       // It stopped at the question, whatever a plugin's tool made of that on the way.
       const waits = consent.waits

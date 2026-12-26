@@ -6,6 +6,8 @@ import { getPriority, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Components } from '../components'
+import { runCompute } from '../computeTarget'
+import { computeScope } from '../tools/compute'
 import { serve, type Server } from '../http'
 import type { ShellMessage } from '../cli'
 import { GatewayLink, type GatewayAnswer } from '../gatewayLink'
@@ -379,6 +381,15 @@ it.each([
   })
   const { asset } = cut.clips[0]!.source!
   expect(await kernel.dispatch('filmHasSound', [asset], { principal: ALICE })).toBe(known)
+  expect(downloads).not.toHaveBeenCalled()
+})
+
+it('never asks the worker to fetch a missing FFmpeg of unknown size under a download limit', async () => {
+  const downloads = vi.mocked(Components.prototype.found).mockClear()
+  vi.spyOn(Components.prototype, 'present').mockResolvedValue(null)
+  const args = [await output()]
+  const check = runCompute.run(computeScope({ downloadLimit: 1e9 }), () => kernel.dispatch('checkFilm', args, { principal: ALICE }))
+  await expect(check).rejects.toThrow('无法确认完整下载大小')
   expect(downloads).not.toHaveBeenCalled()
 })
 

@@ -127,6 +127,7 @@ export function filmRoutes(
   {
     current,
     backends,
+    components,
     ffmpeg,
     library,
     logs,
@@ -141,6 +142,7 @@ export function filmRoutes(
     KernelParts,
     | 'current'
     | 'backends'
+    | 'components'
     | 'ffmpeg'
     | 'library'
     | 'logs'
@@ -360,8 +362,9 @@ export function filmRoutes(
         await untilStopped(() => ffmpeg(false), signal)
         return null
       } catch (error) {
-        if (error instanceof NoFfmpeg && error.state === 'uninstalled') return { name: 'FFmpeg' }
-        throw error
+        if (!(error instanceof NoFfmpeg) || error.state !== 'uninstalled') throw error
+        const bytes = gateway ? undefined : components.list().find((c) => c.id === 'ffmpeg')?.size
+        return { name: 'FFmpeg', ...(bytes === undefined ? {} : { bytes }) }
       }
     },
     async preview(s: Session, cut: Cut, frames: number[], choice: Choice, ctx: Caller & { signal: AbortSignal }) {

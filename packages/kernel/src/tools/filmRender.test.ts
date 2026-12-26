@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fauxAgentModels, fauxAssistantMessage, fauxToolCall } from '@picreation/agent/testing'
 import { Components } from '../components'
 import { card, shot } from '../fakeFilm'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
@@ -53,7 +54,17 @@ async function save(next: Cut) {
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-agent-film-'))
-  kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.0', fakeBackend: true })
+  kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.0',
+    fakeBackend: true,
+    agentModels: () =>
+      fauxAgentModels([
+        fauxAssistantMessage(fauxToolCall('export_film', { format: 'webm', captions: 'none' }), { stopReason: 'toolUse' }),
+        ({ messages }) => fauxAssistantMessage(JSON.stringify(messages.findLast((m) => m.role === 'toolResult'))),
+      ]),
+  })
   const token = { name: 'Studio', kind: 'agent', scopes: ['view', 'edit', 'own'], ttlMs: null }
   principal = ((await kernel.admin('tokens.create', [token])) as { principal: Principal }).principal
   const sharp = await loadSharp()
@@ -151,6 +162,17 @@ it('asks before installing FFmpeg in auto, even when nobody has a page open', as
   expect(JSON.stringify(questions)).toContain('FFmpeg')
   expect(filmJob).toBeNull()
   expect(Components.prototype.found).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('honours 禁止下载 on export without blocking an installed encoder (installed: %s)', async (installed) => {
+  if (installed) installedEncoder()
+  const { turn } = await kernel.agentPrompt('导出当前剪辑，禁止下载。')
+  const reply = async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn)?.reply
+  await expect.poll(reply).toMatch(installed ? /wait_for_run/ : /下载/)
+  expect(Components.prototype.found).not.toHaveBeenCalled()
+  expect((await kernel.session()).questions).toEqual([])
+  const done = expect.objectContaining({ state: 'done' })
+  await expect.poll(async () => (await kernel.session()).filmJob).toEqual(installed ? done : null)
 })
 
 it('never downloads without approval if FFmpeg disappears after the gate', async () => {

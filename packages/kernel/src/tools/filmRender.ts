@@ -20,6 +20,7 @@ import { shotAt } from '../shared/shotPlaces'
 import { clipAt, pictureLength, playedCut, type Cut } from '../shared/timeline'
 import { installs, type Act } from './acts'
 import { asked } from './asked'
+import { checkDownload } from './compute'
 import { filmAt, filmCaller, filmFields, shotIn, type FilmToolsOptions } from './filmContext'
 import { handle } from './handles'
 import { backgroundEntry } from './longWork'
@@ -30,7 +31,10 @@ const installing = new WeakSet<ToolContext>()
 
 export async function filmInstall(options: FilmToolsOptions, ctx: ToolContext): Promise<ReturnType<typeof installs>> {
   const missing = await options.render.missing(ctx.signal)
-  if (missing) installing.add(ctx)
+  if (missing) {
+    checkDownload(ctx, missing.bytes)
+    installing.add(ctx)
+  }
   return installs(missing)
 }
 

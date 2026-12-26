@@ -17,6 +17,7 @@ import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need, type SpendGate, type SpendRequest } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
 import type { Judged } from './acts'
+import { checkDownload } from './compute'
 import { cardsAsked, readFacts, ruledOut } from './questions'
 import type { Audience, CallerContext, ToolContext, ToolDef, ToolResult } from './registry'
 
@@ -39,6 +40,8 @@ export class Waits extends KernelError {
 
 interface Parts {
   session: Session
+  /** The component a run told the person it would install before running. */
+  install: { bytes?: number } | null
   /** Lines of a single batch are asked together, never with an unrelated tool's question. */
   batch?: string | undefined
   nth?: number | undefined
@@ -214,6 +217,7 @@ export class SpendConsent {
         // Said while the price was looked up: made again, the call is put to them beside it.
         const no = this.#refused(request)
         if (no && no.id !== before?.id) throw this.#waiting(no, no.title, this.#p.audience, undefined)
+        if (this.#p.install) checkDownload(caller, this.#p.install.bytes)
       },
     }
   }

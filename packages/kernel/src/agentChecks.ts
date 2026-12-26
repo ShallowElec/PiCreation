@@ -99,7 +99,7 @@ export class PictureReview {
     }
     const missing = '生成文件缺失、已更改或无法读取，请检查任务结果。'
     const sizes = new Set<string>()
-    let reviewed = this.#files.size > 0
+    let reviewed = this.#files.size > 0 || this.#selected.size > 0
     for (const [asset, result] of this.#files) {
       if (!(await assetAvailable(session, asset))) return failed(missing)
       sizes.add(`${result.width}×${result.height}`)
