@@ -311,7 +311,7 @@ it('uses read_film handles for exact script, dialogue, role notes, video and cha
 it('imports an actual saved trajectory in full for native movement, samples it for prompt guidance, and keeps the mask separately addressable', async () => {
   const { add, edit, call, still, video, last } = await setup()
   const mask = await video()
-  const points = Array.from({ length: 40 }, (_, i) => ({ x: i / 39, y: 0.2, t: i / 39 }))
+  const points = Array.from({ length: 40 }, (_, i) => ({ x: i / 39, y: 0.25, t: i / 39 }))
   const { handle: path } = await add('追踪', [{ ...mask, tracking: { mask, points } }])
   const { handle: subject } = await add('主体', [await still('#ff0')])
   expect((await call('inspect_item', { item: path })).text).toContain(`points: "${path}"`)
@@ -321,7 +321,14 @@ it('imports an actual saved trajectory in full for native movement, samples it f
     prompt: '跑向右方',
     spec: { kind: 'move', steps: 12, tracks: [{ name: '猫', radius: 0.1, points: path }] },
   })
-  expect(last().recipe).toMatchObject({ steps: 12, output: 'video', creation: { studio: { spec: { tracks: [{ points }] } } } })
+  const projected = points.map(({ t }) => ({ x: expect.closeTo(t, 6), y: expect.closeTo(1 / 15, 6), t }))
+  expect(last().recipe).toMatchObject({
+    steps: 12,
+    width: 832,
+    height: 480,
+    output: 'video',
+    creation: { studio: { spec: { tracks: [{ points: projected }] } } },
+  })
   await edit({
     model: 'model-track',
     media: [{ card: path, mask: true }],
@@ -335,6 +342,50 @@ it('imports an actual saved trajectory in full for native movement, samples it f
   const sampled = last().recipe?.creation?.motion?.points
   expect(sampled).toHaveLength(16)
   expect([sampled?.[0], sampled?.at(-1)]).toEqual([points[0], points.at(-1)])
+})
+
+it('reports clipped tracking samples on a portrait crop without projecting explicit output coordinates', async () => {
+  const { add, call, still, video, last } = await setup()
+  const mask = await video()
+  const points = [
+    { x: 0.1, y: 0.25, t: 0 },
+    { x: 0.75, y: 1, t: 1 },
+  ]
+  const { handle: path } = await add('追踪', [{ ...mask, tracking: { mask, points } }])
+  const { handle: subject } = await add('竖图', [{ ...(await still('#ff0')), width: 64, height: 96 }])
+  const result = await call('edit_studio', {
+    model: 'model-move',
+    media: [subject],
+    prompt: '向右',
+    spec: {
+      kind: 'move',
+      steps: 12,
+      tracks: [
+        { name: '猫', radius: 0.1, points: path },
+        { name: '狗', radius: 0.1, points },
+      ],
+    },
+  })
+  expect(result.text).toContain('points clamped to the center crop: 1')
+  expect(last().recipe).toMatchObject({
+    width: 480,
+    height: 832,
+    creation: {
+      studio: {
+        spec: {
+          tracks: [
+            {
+              points: [
+                { x: 0, y: 0.25, t: 0 },
+                { x: expect.closeTo(14 / 15, 6), y: 1, t: 1 },
+              ],
+            },
+            { points },
+          ],
+        },
+      },
+    },
+  })
 })
 
 it('applies layer edits in order, keeps the original stack and prepares authenticated layer downloads without choosing a path', async () => {

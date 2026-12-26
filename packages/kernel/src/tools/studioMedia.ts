@@ -75,11 +75,16 @@ export function sourceOf(ctx: ToolContext, ref: Source): FilmSource {
   throw new KernelError('invalid', `No such source on ${ctx.handles.of('p', card)}. Check its results and saved inputs with inspect_item.`)
 }
 
-export function trackedPoints(ctx: ToolContext, card: string, limit?: number): TimedPoint[] {
-  const points = currentResult(inspected(ctx, card))?.tracking?.points
-  if (!points)
+export function trackedPath(ctx: ToolContext, card: string) {
+  const tracking = currentResult(inspected(ctx, card))?.tracking
+  if (!tracking)
     throw new KernelError('invalid', 'Use a video tracking card with a saved trajectory. Check its current result with inspect_item.')
-  if (!limit || points.length <= limit) return points
+  return tracking
+}
+
+export function trackedPoints(ctx: ToolContext, card: string, limit: number): TimedPoint[] {
+  const { points } = trackedPath(ctx, card)
+  if (points.length <= limit) return points
   return Array.from({ length: limit }, (_, i) => points[Math.round((i * (points.length - 1)) / (limit - 1))]!)
 }
 

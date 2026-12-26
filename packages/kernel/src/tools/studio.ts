@@ -9,13 +9,13 @@ import { filmId, readFilm } from '../shared/film'
 import { inputEdges, ownRecipe, placeOf, readImage, studioRecipe, type Offering, type Recipe } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { shotAt } from '../shared/shotPlaces'
-import { studioSummary, studioTitle, type Studio } from '../shared/studio'
+import { moveSize, projectTrack, studioSummary, studioTitle, type Studio } from '../shared/studio'
 import { asked } from './asked'
 import { hasPlaces } from './creation'
 import type { EditToolsOptions } from './edit'
 import { handle } from './handles'
 import type { ToolContext } from './registry'
-import { inspected, measured, mediaField, requireFile, sourceCard, sourceOf, trackedPoints } from './studioMedia'
+import { inspected, measured, mediaField, requireFile, sourceCard, sourceOf, trackedPath } from './studioMedia'
 
 const fieldNames = {
   source: '原文',
@@ -177,7 +177,7 @@ const spec = z.discriminatedUnion('kind', [
             points: z
               .union([move.tracks.element.shape.points, handle('p')])
               .describe(
-                'Normalized x,y,t in increasing time with endpoints t=0 and 1, or a p handle with a current tracking result to import the whole path.',
+                'Output x,y,t in [0,1] with increasing time from 0 to 1, or a p handle to project a tracking result into the center crop. Points outside the crop are clamped to its edges.',
               ),
           }),
         )
@@ -250,7 +250,7 @@ function words(ctx: ToolContext, source: string | TextSource): string {
   throw new KernelError('conflict', 'The shot, setting or version is no longer available as read. Call read_film with full:true again.')
 }
 
-function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>): StudioSpec {
+function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['media'], warnings?: string[]): StudioSpec {
   switch (s.kind) {
     case 'direct':
       return { ...s, segments: s.segments.map((p) => ({ ...p, prompt: words(ctx, p.prompt) })) }
@@ -265,11 +265,18 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>): StudioSpec {
           ...(dialogue !== undefined && { dialogue: words(ctx, dialogue) }),
         })),
       }
-    case 'move':
-      return {
-        ...s,
-        tracks: s.tracks.map((t) => ({ ...t, points: typeof t.points === 'string' ? trackedPoints(ctx, t.points) : t.points })),
-      }
+    case 'move': {
+      const { width, height } = moveSize(media)
+      const tracks = s.tracks.map(({ points, ...track }) => {
+        if (typeof points !== 'string') return { ...track, points }
+        const source = trackedPath(ctx, points)
+        const path = projectTrack(source.points, source.mask.width / source.mask.height, width / height)
+        if (path.clipped)
+          warnings?.push(`${nameIn(track.name)}: points clamped to the center crop: ${path.clipped}. Check the path before running.`)
+        return { ...track, points: path.points }
+      })
+      return { ...s, tracks }
+    }
     case 'annotate':
     case 'layerd':
     case 'layered':
@@ -386,15 +393,17 @@ export async function studioDraft(ctx: ToolContext, args: Args, options: EditToo
   const base = original(ctx, args)
   const saved = base?.creation?.studio
   const model = args.model ?? base!.model
-  const spec = args.spec ? resolveSpec(ctx, args.spec) : saved!.spec
+  const kind = (args.spec ?? saved!.spec).kind
   const prompt = args.prompt === undefined ? (base?.prompt ?? '') : words(ctx, args.prompt)
   const sources = args.media?.map((ref) => sourceOf(ctx, ref))
   const media: Studio['media'] = sources ? [] : saved!.media
   if (sources)
     for (const file of sources) {
       ctx.signal.throwIfAborted()
-      media.push(await measured(ctx, file, options.mediaInfo, spec.kind === 'track' || spec.kind === 'portrait'))
+      media.push(await measured(ctx, file, options.mediaInfo, kind === 'track' || kind === 'portrait'))
     }
+  const warnings: string[] = []
+  const spec = args.spec ? resolveSpec(ctx, args.spec, media, warnings) : saved!.spec
   const studio: Studio = { media, spec }
   const source = await options.keptSource(model, account)
   const available = options.catalog(account)
@@ -411,11 +420,11 @@ export async function studioDraft(ctx: ToolContext, args: Args, options: EditToo
     if (
       cards.some((id) => doc.nodes[id] !== bus.document.nodes[id]) ||
       args.media?.some((ref, i) => !equal(sources?.[i], sourceOf(ctx, ref))) ||
-      (args.spec && !equal(spec, resolveSpec(ctx, args.spec))) ||
+      (args.spec && !equal(spec, resolveSpec(ctx, args.spec, media))) ||
       (args.prompt !== undefined && prompt !== words(ctx, args.prompt))
     )
       throw new KernelError('conflict', 'A source changed. Call inspect_item or read_film again before using it.')
   }
   for (const file of media) requireFile(ctx, file.asset)
-  return { recipe, studio, cards, available }
+  return { recipe, studio, cards, available, warnings }
 }

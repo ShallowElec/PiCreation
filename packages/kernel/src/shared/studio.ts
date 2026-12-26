@@ -105,11 +105,36 @@ export function studioOutput({ spec, media }: Studio): 'image' | 'video' {
 }
 export const directorFrames = (s: Extract<StudioSpec, { kind: 'direct' }>) => s.segments.reduce((sum, p) => sum + p.frames - 1, 1)
 
+const unit = (value: number) => Math.max(0, Math.min(1, value))
+
+/** Masks and motion hints refer to the uncropped frame. Native tracks are already in output space. */
+export function projectTrack(points: TimedPoint[], aspect: number | undefined, output: number): { points: TimedPoint[]; clipped: number } {
+  if (!aspect || aspect === output) return { points, clipped: 0 }
+  const scaleX = Math.max(1, aspect / output)
+  const scaleY = Math.max(1, output / aspect)
+  let clipped = 0
+  const projected = points.map((p) => {
+    const x = 0.5 + (p.x - 0.5) * scaleX
+    const y = 0.5 + (p.y - 0.5) * scaleY
+    if (x < 0 || x > 1 || y < 0 || y > 1) clipped++
+    return { x: unit(x), y: unit(y), t: p.t }
+  })
+  return { points: projected, clipped }
+}
+
+const firstVisual = (media: Studio['media']) => media.find((m) => m.kind !== 'audio')
+
+export function moveSize(media: Studio['media']) {
+  const first = firstVisual(media)
+  const portrait = first && first.width < first.height
+  return { width: portrait ? 480 : 832, height: portrait ? 832 : 480, duration: 81 / 16, fps: 16 }
+}
+
 export function studioSize({ spec, media }: Studio): { width: number; height: number; duration?: number; fps?: number } {
-  const first = media.find((m) => m.kind !== 'audio')
+  if (spec.kind === 'move') return moveSize(media)
+  const first = firstVisual(media)
   const width = first?.width ?? 832,
     height = first?.height ?? 480
-  if (spec.kind === 'move') return { width: width >= height ? 832 : 480, height: width >= height ? 480 : 832, duration: 81 / 16, fps: 16 }
   const clip = spec.kind === 'direct' || spec.kind === 'reference'
   const step = clip || spec.kind === 'annotate' ? 32 : 1
   const factor = Math.min(1, (clip ? 832 : 4096) / Math.max(width, height))

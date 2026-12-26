@@ -1,6 +1,6 @@
 import { equal } from '@picreation/core'
 import { readImage, type Recipe } from '@picreation/kernel/shared/image'
-import { studioSize, type TimedPoint } from '@picreation/kernel/shared/studio'
+import { moveSize, projectTrack, type TimedPoint } from '@picreation/kernel/shared/studio'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Play, Plus, Trash } from '../../icons'
 import { useStore } from '../../store'
@@ -64,19 +64,6 @@ function usePaths(store: Props['store']) {
   }, [nodes])
 }
 
-/** The video mask and ordinary motion hints refer to the uncropped frame. A saved native track is already in output space. */
-function project({ track, aspect }: Source, output: number) {
-  if (!aspect || aspect === output) return { track, clipped: 0 }
-  let clipped = 0
-  const points = track.points.map((p) => {
-    const x = 0.5 + (p.x - 0.5) * Math.max(1, aspect / output)
-    const y = 0.5 + (p.y - 0.5) * Math.max(1, output / aspect)
-    if (x < 0 || x > 1 || y < 0 || y > 1) clipped++
-    return { x: unit(x), y: unit(y), t: p.t }
-  })
-  return { track: { ...track, points }, clipped }
-}
-
 function Timing({ points, index, change }: { points: TimedPoint[]; index: number; change: (t: number) => void }) {
   const [invalid, edit] = useState<string>()
   const point = points[index]!
@@ -128,7 +115,7 @@ function Timing({ points, index, change }: { points: TimedPoint[]; index: number
 }
 
 export function MoveEditor({ spec, media, store, set }: Props) {
-  const { width, height } = studioSize({ spec, media })
+  const { width, height } = moveSize(media)
   const paths = usePaths(store)
   const { tracks } = spec
   const board = useRef<HTMLDivElement>(null)
@@ -461,10 +448,10 @@ export function MoveEditor({ spec, media, store, set }: Props) {
             disabled={!paths.length || (full && !!points.length)}
             value=""
             onChange={(e) => {
-              const from = paths[Number(e.target.value)]!
-              const item = project(from, width / height)
-              note(item.clipped ? { points: item.track.points, original: from.track.points, count: item.clipped } : undefined)
-              add(item.track)
+              const { track: source, aspect } = paths[Number(e.target.value)]!
+              const { points: projected, clipped } = projectTrack(source.points, aspect, width / height)
+              note(clipped ? { points: projected, original: source.points, count: clipped } : undefined)
+              add(projected === source.points ? source : { ...source, points: projected })
             }}
           >
             <option disabled value="">

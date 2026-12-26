@@ -971,7 +971,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       return args.runsOn ? [edit, ...movesTo(ctx, available, [{ model, backend: args.runsOn }])] : [edit]
     },
     async run(args, ctx) {
-      const { recipe, studio, cards, available } = await studioDraft(ctx, args, options)
+      const { recipe, studio, cards, available, warnings } = await studioDraft(ctx, args, options)
       stillApproved(ctx)
       const { item, name, runsOn } = args
       const move = runsOn && needsMove(ctx, available, recipe.model, runsOn) ? runsOn : undefined
@@ -981,7 +981,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const handle = handleOf(ctx, id)
       const placed = move ? await runOn(new Map([[recipe.model, move]]), ctx) : ''
       return {
-        text: `${item ? 'Updated' : 'Added'} ${handle}: ${studioSummary(studio)} (${recipe.model}, ${recipe.width}×${recipe.height}). Saved ${studio.media.length} frozen inputs. Not run yet. Call generate with items: ["${handle}"].${placed}`,
+        text: [
+          `${item ? 'Updated' : 'Added'} ${handle}: ${studioSummary(studio)} (${recipe.model}, ${recipe.width}×${recipe.height}). Saved ${studio.media.length} frozen inputs. Not run yet.`,
+          ...warnings,
+          `Call generate with items: ["${handle}"].${placed}`,
+        ].join(' '),
       }
     },
   }
