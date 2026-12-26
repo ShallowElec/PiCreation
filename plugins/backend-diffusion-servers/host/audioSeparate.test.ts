@@ -221,15 +221,20 @@ it.skipIf(!cli || !weights)(
     const info = await stat(e.model)
     const hash = createHash('sha256')
     for await (const part of createReadStream(e.model, { signal })) hash.update(part)
+    const sha256 = hash.digest('hex')
     entries.push({
+      id: `sha256:${sha256}`,
+      kind: 'other',
       format: 'gguf',
       path: e.model,
       copies: [],
       size: info.size,
       modified: info.mtimeMs,
       downloaded: false,
-      sha256: hash.digest('hex'),
-    } as ModelEntry)
+      sha256,
+      source: {},
+      card: { name: basename(e.model) },
+    })
     const choice = samChoices(entries, e.ctx.models.dir, e.device, AUDIO_VERSION).find((m) => m.file === e.model)
     if (!choice) throw new Error('The provided weights are not a supported SAM Audio digest')
     e.request.model = choice.id
