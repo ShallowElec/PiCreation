@@ -1,5 +1,5 @@
 import { equal } from '@picreation/core'
-import type { Recipe } from '@picreation/kernel/shared/image'
+import { readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { JobCheck } from '@picreation/kernel/shared/places'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import {
@@ -26,7 +26,18 @@ import { jump, placeAt } from '../../places/places'
 import { holds, useStore, type Store } from '../../store'
 import { engineAt } from '../ModelPicker'
 import { aboutSeconds } from '../RecipeBar'
-import { planStudio, saveStudio, startStudio, studioChoices, updateProblem, type Choice, type Draft, type StudioStart } from './actions'
+import {
+  is3d,
+  planStudio,
+  saveStudio,
+  sourceProblem,
+  startStudio,
+  studioChoices,
+  updateProblem,
+  type Choice,
+  type Draft,
+  type StudioStart,
+} from './actions'
 import { AlignEditor } from './AlignEditor'
 import { CleanEditor } from './CleanEditor'
 import { ColorizeEditor } from './ColorizeEditor'
@@ -43,6 +54,7 @@ import { LipEditor } from './LipEditor'
 import { MangaEditor } from './MangaEditor'
 import { MarksEditor } from './MarksEditor'
 import { MatteEditor } from './MatteEditor'
+import { Model3dEditor } from './Model3dEditor'
 import { MoveEditor } from './MoveEditor'
 import { OcrEditor } from './OcrEditor'
 import { PinsEditor } from './PinsEditor'
@@ -53,6 +65,7 @@ import { RelightEditor } from './RelightEditor'
 import { RemakeEditor } from './RemakeEditor'
 import { RetargetEditor } from './RetargetEditor'
 import { RetypeEditor } from './RetypeEditor'
+import { Scene3dEditor } from './Scene3dEditor'
 import { SeparateEditor } from './SeparateEditor'
 import { SpatialEditor } from './SpatialEditor'
 import { resultsTitle, StudioResults } from './StudioResults'
@@ -86,16 +99,16 @@ export function StudioButton({ store, id, result }: { store: Store; id: string; 
 /** Keep the dialog above the canvas, not on a card that may unmount as the camera or selection changes. */
 export function StudioShell({ store }: { store: Store }) {
   const request = useStore(store, (s) => s.studio)
-  const [session, open] = useState<{ start: StudioStart; reuse: boolean }>()
+  const [session, open] = useState<{ start: StudioStart; reuse: boolean; requestId: string }>()
   const live = useStore(store, (s) => session?.start.visit.here() && holds(s, 'edit'))
   useLayoutEffect(() => {
     if (request) {
       const start = startStudio(store, request)
       store.set({ studio: null })
-      if (start) open({ start, reuse: request.id !== null && !!request.reuse })
+      if (start) open({ start, reuse: request.id !== null && !!request.reuse, requestId: randomId() })
     } else if (session && !live) open(undefined)
   }, [store, request, session, live])
-  return session && live ? <Toolbox {...session} close={() => open(undefined)} /> : null
+  return session && live ? <Toolbox key={session.requestId} {...session} close={() => open(undefined)} /> : null
 }
 
 const descriptions: Record<StudioKind, string> = {
@@ -118,6 +131,8 @@ const descriptions: Record<StudioKind, string> = {
   fusion: '分别指定参考图中的角色和用途',
   retarget: '让照片中的人物跟随视频动作',
   spatial: '用不同视角的照片重建空间',
+  model3d: '单张图片生成带材质的 GLB 模型',
+  scene3d: '调整材质、绑定动作、布光与运镜',
   lip: '按配音调整选中人物的口型',
   voice: '只需台词和声音描述，无需素材',
   align: '逐词校对时间，生成字幕或剪辑',
@@ -173,6 +188,28 @@ function ToolList({ list, inspecting, begin }: { list: Choice[]; inspecting: boo
       continue
     matching.set(kind, choice)
   }
+  const tile = (choice: Choice) => {
+    const { kind } = choice.tool
+    return (
+      <button
+        type="button"
+        key={kind}
+        data-studio-tool={kind}
+        aria-label={studioTitle[kind]}
+        disabled={inspecting}
+        onClick={() => begin(choice)}
+      >
+        <strong>{studioTitle[kind]}</strong>
+        <span>{descriptions[kind]}</span>
+        <small className={choice.blocked ? 'studio-warn' : ''}>
+          {choice.blocked ? '需配置 · ' : choice.choose ? '需选择位置 · ' : ''}
+          {choice.model.name}
+        </small>
+      </button>
+    )
+  }
+  const scene = matching.get('scene3d')
+  const model = matching.get('model3d')
   return (
     <>
       {searchable && (
@@ -188,30 +225,18 @@ function ToolList({ list, inspecting, begin }: { list: Choice[]; inspecting: boo
         </div>
       )}
       {query && !matching.size && <p role="status">没有匹配的工具，请更换关键词或素材。</p>}
-      <div className="studio-tools">
-        {[...matching].map(([kind, choice]) => (
-          <button
-            type="button"
-            key={kind}
-            data-studio-tool={kind}
-            aria-label={studioTitle[kind]}
-            disabled={inspecting}
-            onClick={() => begin(choice)}
-          >
-            <strong>{studioTitle[kind]}</strong>
-            <span>{descriptions[kind]}</span>
-            <small className={choice.blocked ? 'studio-warn' : ''}>
-              {choice.blocked ? '需配置 · ' : choice.choose ? '需选择位置 · ' : ''}
-              {choice.model.name}
-            </small>
-          </button>
-        ))}
-      </div>
+      {(scene || model) && (
+        <div className="studio-tools studio-tools-3d" role="group" aria-label="3D 创作">
+          {scene && tile(scene)}
+          {model && tile(model)}
+        </div>
+      )}
+      <div className="studio-tools">{[...matching.values()].map((choice) => !is3d(choice.tool.kind) && tile(choice))}</div>
     </>
   )
 }
 
-function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: boolean; close: () => void }) {
+function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStart; reuse: boolean; close: () => void; requestId: string }) {
   const [start, selectStart] = useState(opened)
   const { id, picture, index, result, visit } = start
   const { store } = visit
@@ -233,7 +258,6 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
   const [dirty, setDirty] = useState(false)
   const [discard, setDiscard] = useState<{ leave(): void }>()
   const [error, tell] = useState('')
-  const [key] = useState(randomId)
   const [inspecting, inspect] = useState(false)
   const request = useRef(0)
   const active = useRef(false)
@@ -243,8 +267,12 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
       active.current = false
     }
   }, [])
-  const online = useStore(store, (s) => s.online && start.cuts === store.cuts)
+  const connected = useStore(store, (s) => s.online && start.cuts === store.cuts)
   const source = page.kind === 'split' ? page.source : original
+  const three = !!result?.mesh || !!source?.mesh || (page.kind === 'edit' && is3d(page.initial.studio.spec.kind))
+  const node = useStore(store, (s) => (three && id !== null ? s.doc.nodes[id] : undefined))
+  const stale = useMemo(() => (three ? sourceProblem(start, readImage(node)) : undefined), [three, start, node])
+  const online = connected && !stale
   const choose = page.kind === 'choose'
   const list = options.filter(
     (c) => studioAccepts(c.tool, source) && (page.kind !== 'split' || c.tool.kind === 'layerd' || c.tool.kind === 'layered'),
@@ -267,7 +295,13 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
       jump(store, library ? placeAt('models') : engineAt(plugins, choice?.engine.plugin).at)
     })
   const ask = () => {
-    const which = result ? (index === picture?.current ? '当前显示的素材' : `第 ${index + 1} 个结果`) : '已保存的创作配方'
+    const which = source?.mesh
+      ? `第 ${index + 1} 个结果附带的 3D 模型`
+      : result
+        ? index === picture?.current
+          ? '当前显示的素材'
+          : `第 ${index + 1} 个结果`
+        : '已保存的创作配方'
     const text =
       picture && (result || picture.recipe?.creation?.studio)
         ? `请用本机创作工具处理画布上「${picture.name}」的${which}，保留原卡片，另存为新卡。我的要求是：`
@@ -285,7 +319,19 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
     try {
       const first = await resolvedMedia(input)
       const mask = transfer?.mask && (await resolvedMedia(transfer.mask))
-      if (!visit.here() || !active.current || token !== request.current) return
+      if (
+        !visit.here() ||
+        !active.current ||
+        token !== request.current ||
+        !store.state.online ||
+        start.cuts !== store.cuts ||
+        !holds(store.state, 'edit')
+      )
+        return
+      if (is3d(choice.tool.kind) && id !== null) {
+        const problem = sourceProblem(start, readImage(store.state.doc.nodes[id]))
+        if (problem) return tell(problem)
+      }
       const studio = studioDefault(choice.tool.kind, first)
       if (studio.spec.kind === 'ocr') {
         const expected = sourceExpected(result, first)
@@ -320,8 +366,8 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
     setBusy(true)
     tell('')
     try {
-      await saveStudio(start, action, keepOpen ? randomId() : key)
-      if (!keepOpen && visit.here()) close()
+      await saveStudio(start, action, keepOpen ? randomId() : requestId, () => active.current)
+      if (!keepOpen && active.current && visit.here()) close()
     } catch (e) {
       if (keepOpen) throw e
       tell(wordsOf(e, '保存失败，请重试').message)
@@ -383,8 +429,8 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
           {picture?.name}
           {result && picture && picture.results.length > 1 ? ` · 结果 ${index + 1}` : ''}
         </span>
-        {choose && source?.asset === start.source?.asset && (
-          <button type="button" className="btn studio-agent" onClick={ask}>
+        {choose && source?.asset === start.source?.asset && source?.mesh === start.source?.mesh && (
+          <button type="button" className="btn studio-agent" disabled={!online} onClick={ask}>
             <img src={companion} alt="" draggable={false} />
             交给小派
           </button>
@@ -402,7 +448,7 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
           dirty={setDirty}
           busy={busy}
           online={online}
-          error={error}
+          error={stale || error}
           save={(action) => void save(action)}
           setup={admin ? setup : undefined}
           ocr={ocr ? (media) => guard(() => void begin(ocr, media)) : undefined}
@@ -440,6 +486,7 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
               busy={busy || inspecting}
               online={online}
               options={options}
+              begin={(choice, input) => void begin(choice, input)}
               create={create}
               edit={(studio) => change(savedEditor(result.made!.recipe, options, false, studio))}
               maskTools={maskTools}
@@ -490,7 +537,13 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
                 {choose && (
                   <div className="studio-shortcuts">
                     {resultTitle && (
-                      <button type="button" className="btn" data-studio-results="" onClick={() => change({ kind: 'results' })}>
+                      <button
+                        type="button"
+                        className="btn"
+                        data-studio-results=""
+                        disabled={!!result?.mesh && !online}
+                        onClick={() => change({ kind: 'results' })}
+                      >
                         {resultTitle}
                       </button>
                     )}
@@ -499,6 +552,7 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
                         type="button"
                         className="btn"
                         aria-label="编辑当前配方"
+                        disabled={is3d(picture.recipe.creation.studio.spec.kind) && !online}
                         onClick={() => change(savedEditor(start.base, options, true))}
                       >
                         <Pencil />
@@ -506,7 +560,12 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
                       </button>
                     )}
                     {old?.creation?.studio && (
-                      <button type="button" className="btn" onClick={() => change(savedEditor(old, options, false))}>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={is3d(old.creation.studio.spec.kind) && !online}
+                        onClick={() => change(savedEditor(old, options, false))}
+                      >
                         复用结果配方
                       </button>
                     )}
@@ -523,7 +582,12 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
                     )}
                   </div>
                 )}
-                <ToolList key={source?.asset} list={list} inspecting={inspecting} begin={(choice) => void begin(choice)} />
+                <ToolList
+                  key={source?.mesh ?? source?.asset}
+                  list={list}
+                  inspecting={inspecting || !online}
+                  begin={(choice) => void begin(choice)}
+                />
                 {!list.length && (
                   <p role="status">
                     {info.starting
@@ -553,7 +617,7 @@ function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: b
             </div>
           )}
           {inspecting && <p role="status">正在读取素材信息…</p>}
-          {(error || !online) && <p role="alert">{error || '连接已更改，请重新打开创作工具箱'}</p>}
+          {(error || !online) && <p role="alert">{stale || error || '连接已更改，请重新打开创作工具箱'}</p>}
         </div>
       )}
       {discard && (
@@ -757,7 +821,10 @@ function ToolEditor({
     (adjusted ? '当前配方需要重新适配，请另存为新卡' : withSteps ? '此卡包含编辑步骤，请先更新配方，再从卡片运行' : undefined)
   const first = media[0]
   const prior = start.result?.made?.recipe.creation?.studio
-  const matches = first ? start.result?.asset === first.asset || prior?.media[0]?.asset === first.asset : prior?.spec.kind === 'voice'
+  const matches = first
+    ? (start.result?.asset === first.asset && start.result.mesh === first.mesh) ||
+      (prior?.media[0]?.asset === first.asset && prior.media[0].mesh === first.mesh)
+    : prior?.spec.kind === 'voice'
   const related = matches ? start.result : undefined
   const output = studioOutput(studio)
   const size = studioNativeSize(studio)
@@ -808,7 +875,7 @@ function ToolEditor({
           <Redo />
         </button>
       </div>
-      <div className="studio-body" inert={busy || placing}>
+      <div className="studio-body" inert={busy || placing || (is3d(spec.kind) && !online)}>
         {choice && <StudioInstall choice={choice} store={store} online={online} />}
         {choice ? (
           <Editor
@@ -864,8 +931,15 @@ function ToolEditor({
             <ol>
               {media.map((m, i) => (
                 <li key={i}>
-                  {sourceRole(studio, i)} · {m.kind === 'audio' ? '声音' : `${m.width} × ${m.height}`}
-                  {m.duration ? ` · ${+m.duration.toFixed(2)} 秒` : ''}
+                  {sourceRole(studio, i)} ·{' '}
+                  {spec.kind === 'scene3d' && i < spec.objects.length ? (
+                    'GLB'
+                  ) : (
+                    <>
+                      {m.kind === 'audio' ? '声音' : `${m.width} × ${m.height}`}
+                      {m.duration ? ` · ${+m.duration.toFixed(2)} 秒` : ''}
+                    </>
+                  )}
                 </li>
               ))}
             </ol>
@@ -879,6 +953,7 @@ function ToolEditor({
           <strong>
             {output === 'audio' ? '声音' : `${output === 'image' ? '图片' : '视频'} · ${size.width} × ${size.height}`}
             {size.duration && spec.kind !== 'direct' && spec.kind !== 'reference' ? ` · ${+size.duration.toFixed(2)} 秒` : ''}
+            {is3d(spec.kind) && ' + GLB'}
           </strong>
           <div role="status" aria-live="polite" className={message ? 'studio-warn' : ''}>
             {busy
@@ -952,6 +1027,13 @@ function sourceRole({ spec, media }: Studio, i: number) {
       return i ? '动作视频' : '人物全身图'
     case 'spatial':
       return `视角 ${i + 1}`
+    case 'model3d':
+      return '建模原图'
+    case 'scene3d': {
+      if (i < spec.objects.length) return `模型 ${i + 1} · ${spec.objects[i]!.name}`
+      const owner = spec.objects.find((o) => o.material.texture === i)
+      return owner ? `贴图 · ${owner.name}` : '动作视频'
+    }
     case 'lip':
       return i ? '配音' : '原视频'
     case 'ink':
@@ -1042,6 +1124,10 @@ function Editor({
       return <RetargetEditor {...props} spec={spec} />
     case 'spatial':
       return <SpatialEditor {...props} spec={spec} />
+    case 'model3d':
+      return <Model3dEditor {...props} spec={spec} />
+    case 'scene3d':
+      return <Scene3dEditor {...props} spec={spec} />
     case 'lip':
       return <LipEditor {...props} spec={spec} />
     case 'annotate':

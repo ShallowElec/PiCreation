@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { expect, it } from 'vitest'
 import { encodeMp4 } from '../../../../plugins/fake-backend/host/mp4.ts'
+import { triangle } from '../fakeMesh'
 import { decided } from '../fixtures/decided'
 import { unused } from '../fixtures/dispatching'
 import { filmTools } from '../fixtures/filmTools'
@@ -13,6 +14,7 @@ import type { BackendInfo } from '../shared/api'
 import { filmEdit, readFilm } from '../shared/film'
 import { defaultRecipe, IMAGE, readImage, type Recipe, type Result } from '../shared/image'
 import type { AgentQuestion } from '../shared/question'
+import { autoJoints, defaultRig, newScene, sceneObject } from '../shared/scene3d'
 import type { ViewCommand } from '../shared/view'
 import { NOTHING } from '../spend'
 import { Views } from '../views'
@@ -121,6 +123,11 @@ async function setup() {
         .toBuffer(),
     )
   const still = async (background: string): Promise<Result> => ({ width: 96, height: 64, asset: await png(background) })
+  const mesh = async (width = 1) => {
+    const file = join(session.project.dir, `triangle-${width}.glb`)
+    await writeFile(file, triangle(width))
+    return session.project.putMesh(file)
+  }
   const wav = async (sample = 0) => {
     const file = join(session.project.dir, 'voice.wav')
     // One second of mono 8 kHz, 16-bit PCM.
@@ -164,7 +171,7 @@ async function setup() {
     })
     return Buffer.concat(chunks).toString()
   }
-  return { session, call, live, views, commands, prepared, newRecipe, still, video, wav, add, edit, last, cards, placed, download }
+  return { session, call, live, views, commands, prepared, newRecipe, still, mesh, video, wav, add, edit, last, cards, placed, download }
 }
 
 it('finds local studio operations and snapshots marks, layers and older inputs without exposing their files or adding edges', async () => {
@@ -190,6 +197,224 @@ it('finds local studio operations and snapshots marks, layers and older inputs w
   expect(session.bus.document.edges).toEqual({})
   expect(session.bus.undoTurn('film', { actor: 'user' }).ok).toBe(true)
   expect(session.bus.document).toEqual(before)
+})
+
+const build = { kind: 'model3d', resolution: 192, texture: 1024, fill: 0.8, background: 'alpha' }
+
+it('distinguishes a planned GLB from a generated model and uses only its preview in ordinary tools', async () => {
+  const { session, add, call, still, mesh, edit, last, live } = await setup()
+  const image = await still('#123')
+  const source = await add('角色原画', [image])
+  const before = session.bus.document
+  const item = await edit({ name: '待建模', media: [source.handle], model: 'model-model3d', spec: build })
+  expect(live.list().find((who) => who.actor === 'external:film')?.step).toMatchObject({ at: 'canvas', target: { name: '待建模' } })
+  const recipe = last().recipe!
+  expect(recipe).toMatchObject({
+    output: 'image',
+    width: 768,
+    height: 768,
+    creation: { studio: { spec: build, media: [{ asset: image.asset }] } },
+  })
+  expect((await call('find_items', { text: '待建模' })).text).toContain('GLB planned')
+  expect((await call('find_items', { mesh: true })).text).not.toContain('待建模')
+  expect((await call('inspect_item', { item })).text).toContain('No results yet')
+  expect(await call('export_studio', { item, format: 'glb' })).toMatchObject({ isError: true })
+  expect(session.bus.undoTurn('film', { actor: 'user' }).ok).toBe(true)
+  expect(session.bus.document).toEqual(before)
+  const preview = await still('#abc')
+  const glb = await mesh()
+  const { handle: card } = await add('模型结果', [image, { ...preview, mesh: glb, made: { recipe, at: 1, inputs: [] } }], recipe)
+  expect((await call('find_items', { mesh: true })).text).toContain('GLB available on #2')
+  const inspection = await call('inspect_item', { item: card, result: 2, images: true })
+  expect(inspection.text).toContain(`export_studio {item:"${card}",result:2,format:"glb"}`)
+  expect(inspection.text).not.toContain(glb)
+  expect(inspection.images?.[0]?.asset).toBe(preview.asset)
+  await edit({ model: 'model-ocr', spec: { kind: 'ocr' }, media: [{ card, result: 2 }] })
+  expect(last().recipe?.creation?.studio?.media).toEqual([{ ...preview, kind: 'image' }])
+})
+
+it('keeps GLBs distinct behind identical previews and restores poses, materials, motion and camera from a saved render', async () => {
+  const { add, edit, last, call, mesh, still, video, live } = await setup()
+  const preview = await still('#abc')
+  const first = await mesh(),
+    second = await mesh(2)
+  const { handle: card } = await add('两版角色', [
+    { ...preview, mesh: first },
+    { ...preview, mesh: second },
+  ])
+  const clip = await video(128, 128)
+  const driver = await add('参考表演', [clip])
+  const scene = newScene()
+  const body = sceneObject('角色')
+  body.position = [1, 0.25, -1]
+  body.rotation = [0, 45, 0]
+  body.scale = 0.8
+  body.material = { color: '#88AABB', metalness: 0.4, roughness: 0.25, relief: 0.8, texture: 2 }
+  body.rig = { ...defaultRig(), joints: autoJoints(2, 1.4), motion: 3, strength: 0.75, travel: true, mirror: true }
+  scene.objects = [body, sceneObject('道具')]
+  scene.camera = { position: [2, 2, 5], target: [0, 1, 0], fov: 55, orbit: 90 }
+  scene.lights = [{ position: [2, 4, 3], power: 5, color: '#FFFEDD' }]
+  scene.output = 'video'
+  scene.width = scene.height = 128
+  scene.seconds = 1
+  scene.fps = 24
+  scene.frame = 16
+  const model = 'model-scene3d'
+  const item = await edit({ name: '舞台', model, spec: scene, media: [{ card, result: 2 }, card, card, driver.handle] })
+  expect(live.list().find((who) => who.actor === 'external:film')?.step).toMatchObject({ at: 'canvas', target: { name: '舞台' } })
+  const saved = last().recipe!
+  const image = { ...preview, kind: 'image' }
+  expect(saved).toMatchObject({ output: 'video', width: 128, height: 128, duration: 1, fps: 24 })
+  expect(saved.creation?.studio).toEqual({ spec: scene, media: [{ ...image, mesh: second }, { ...image, mesh: first }, image, clip] })
+  const plain = newScene()
+  await edit({ item, spec: plain, media: [card] })
+  const assembly = await mesh(3)
+  const { handle: render } = await add(
+    '渲染成品',
+    [{ ...clip, mesh: assembly, made: { recipe: saved, at: 1, inputs: [], seed: 78 } }],
+    last().recipe,
+  )
+  const history = { item: render, result: 1 }
+  const detail = await call('inspect_item', { ...history, studioOffset: 0 })
+  expect(detail.text).not.toMatch(/[a-f0-9]{64}\.(glb|png|mp4)/)
+  expect(JSON.parse(detail.text)).toMatchObject({
+    spec: scene,
+    media: [{ role: 'model', mesh: true }, { role: 'model', mesh: true }, { role: 'texture' }, { role: 'motion' }],
+  })
+  expect((await call('inspect_item', history)).text).toContain('original parts')
+  await edit({ reuse: render, result: 1, spec: { ...scene, output: 'image' } })
+  expect(last().recipe).toMatchObject({
+    seed: 78,
+    output: 'image',
+    creation: { studio: { spec: { ...scene, output: 'image' }, media: saved.creation!.studio!.media } },
+  })
+  await edit({ model, spec: plain, media: [{ card: render, result: 1, input: 0 }] })
+  expect(last().recipe?.creation?.studio?.media[0]?.mesh).toBe(second)
+  await edit({ model, spec: plain, media: [render] })
+  expect(last().recipe?.creation?.studio?.media).toEqual([{ ...clip, mesh: assembly }])
+})
+
+it('keeps a reused scene local and binds its new name and model selection to the chosen GLB', async () => {
+  const { add, call, edit, last, mesh, placed, session, still } = await setup()
+  const preview = await still('#123')
+  const first = await mesh()
+  const second = await mesh(2)
+  const { handle: card } = await add('道具', [
+    { ...preview, mesh: first },
+    { ...preview, mesh: second },
+  ])
+  const reuse = await edit({ model: 'model-scene3d', spec: newScene(), media: [card] })
+  const args = { reuse, name: '新布景', media: [{ card, result: 2 }], runsOn: 'local' }
+  const before = session.bus.document
+  expect(await call('edit_studio', args, { compute: 'remote', mode: 'bypass' })).toMatchObject({ isError: true })
+  expect(await call('edit_studio', args, { tier: 'edit', mode: 'review' })).toMatchObject({ isError: true })
+  expect(session.questions!.pending()).toEqual([])
+  expect(session.bus.document).toBe(before)
+  expect(placed).toEqual([])
+  const reply = await call('edit_studio', args, { compute: 'local' })
+  expect(reply.text).toContain('reusable GLB')
+  expect(reply.text).toContain('model-scene3d runs on local')
+  expect(last()).toMatchObject({ name: '新布景', recipe: { creation: { studio: { media: [{ mesh: second }] } } } })
+  expect(placed).toEqual([['model-scene3d', 'local']])
+  expect(session.runs.states()).toEqual([])
+})
+
+it('shows the linked model and changes before approval, rejects forged and stale scene inputs, and leaves generation separate', async () => {
+  const { add, call, mesh, still, session } = await setup()
+  const source = await still('#999')
+  const file = await mesh()
+  const { handle: card, id } = await add('演员', [source, { ...source, mesh: file }])
+  const model = 'model-scene3d'
+  const spec = newScene()
+  spec.objects[0]!.rig = defaultRig()
+  const args = { model, spec, media: [{ card, result: 2 }] }
+  const before = session.bus.document
+  for (const patch of [
+    { media: [card] },
+    { media: [file] },
+    { media: ['/tmp/character.glb'] },
+    { media: [{ card, mesh: file }] },
+    { media: [{ card, input: 0 }] },
+    { media: [...args.media, card] },
+    { licence: true },
+    { spec: { ...spec, objects: [{ ...spec.objects[0], mesh: file }] } },
+    { spec: { ...spec, objects: [{ ...spec.objects[0], rig: { ...defaultRig(), joints: [[0, 0, 0]] } }] } },
+    { spec: { ...spec, camera: { ...spec.camera, position: spec.camera.target } } },
+    { spec: { ...spec, width: 401 } },
+    { spec: { ...spec, frame: spec.seconds * spec.fps } },
+    { spec: { ...spec, objects: [{ ...spec.objects[0], rig: { ...defaultRig(), motion: 1 } }] }, media: [...args.media, card] },
+  ]) {
+    const refused = await call('edit_studio', { ...args, ...patch })
+    expect(refused.isError, refused.text).toBe(true)
+    expect(refused.text).not.toMatch(/\/tmp\/character|[a-f0-9]{64}\.glb/)
+  }
+  const questions: AgentQuestion[] = []
+  await decided(session, () => call('edit_studio', args, { mode: 'review' }), false, questions)
+  const facts = questions[0]!.lines[0]!.facts.join(' ')
+  expect(facts).toContain('第 2 个结果')
+  expect(facts).toContain('自动绑定')
+  expect(facts).toContain('方向光')
+  expect(JSON.stringify(questions)).not.toContain(file)
+  expect(session.bus.document).toBe(before)
+  expect(session.runs.states()).toEqual([])
+  session.execute({ command: 'node.setParams', args: { id, params: { results: [source] } } }, undefined)
+  expect(await call('edit_studio', args)).toMatchObject({ isError: true, text: expect.stringContaining('inspect_item') })
+})
+
+it('explains a future 3D source in a plan without treating it as an existing model', async () => {
+  const { session, add, call, still } = await setup()
+  const { handle } = await add('原画', [await still('#123')])
+  const before = session.bus.document
+  const lines = [
+    { tool: 'edit_studio', args: { model: 'model-model3d', media: [handle], spec: build } },
+    { tool: 'generate', args: { items: ['$1'] } },
+    { tool: 'edit_studio', args: { model: 'model-scene3d', media: [{ card: '$1', result: 1 }], spec: newScene() } },
+  ]
+  const bad = {
+    tool: 'edit_studio',
+    args: { model: 'model-scene3d', media: ['$1'], spec: { ...newScene(), seconds: 1, fps: 12, frame: 12 } },
+  }
+  const rejected = await call('propose_plan', { summary: '渲染越界帧', lines: [lines[0], bad] }, { mode: 'review' })
+  expect(rejected.isError).toBe(true)
+  expect(session.questions!.pending()).toEqual([])
+  await call('propose_plan', { summary: '从原画建模并布置场景', lines }, { mode: 'review' })
+  const approval = session.questions!.pending()[0]!.lines
+  expect(approval[0]!.facts.join(' ')).toContain('GLB')
+  expect(approval[2]!.facts.join(' ')).toContain('第 1 步新建的卡片')
+  expect(approval[2]!.facts.join(' ')).toContain('组合 GLB')
+  expect(session.bus.document).toBe(before)
+})
+
+it('prepares only the selected validated GLB, leaving download to the person and expiring it on removal', async () => {
+  const { add, call, mesh, still, session, prepared, views, commands } = await setup()
+  const preview = await still('#ffc')
+  const file = await mesh(2)
+  const { id, handle: item } = await add('设计模型', [preview, { ...preview, mesh: file }])
+  const pick = { item, result: 2, format: 'glb' }
+  expect(await call('export_studio', { item, format: 'glb' })).toMatchObject({ isError: true })
+  expect(await call('export_studio', { ...pick, path: '/tmp/scene.glb' })).toMatchObject({ isError: true })
+  const reply = await call('export_studio', pick, { tier: 'read', own: false })
+  expect(reply.text).not.toContain(file)
+  expect(reply.text).not.toContain(session.project.dir)
+  expect(reply.text).toContain('signed-in project')
+  const token = reply.text.match(/\/project\/export\/([^/]+)/)![1]!
+  const download = prepared.get(token)!
+  expect(download).toMatchObject({ name: '设计模型.glb', type: 'model/gltf-binary' })
+  const chunks: Uint8Array[] = []
+  await download.send(async (bytes) => {
+    chunks.push(bytes)
+  })
+  expect(Buffer.concat(chunks)).toEqual(triangle(2))
+  views.report('tab', { viewport: { x: 0, y: 0, width: 800, height: 600, zoom: 1 }, focused: true, selection: [] })
+  const actor = 'agent:builtin' as const
+  const found = (await call('find_items', { mesh: true }, { actor })).text.match(/^(p\d+) /m)![1]!
+  const button = await call('export_studio', { ...pick, item: found }, { actor })
+  expect(button.text).not.toContain('/export/')
+  expect(commands.at(-1)).toMatchObject({ manual: true, title: expect.stringContaining('GLB'), target: { kind: 'layerDownload' } })
+  await writeFile(session.project.assetPath(file)!, triangle(3))
+  await expect(download.send(unused)).rejects.toMatchObject({ code: 'invalid' })
+  session.execute({ command: 'node.setParams', args: { id, params: { results: [preview] } } }, undefined)
+  expect(prepared.get(token)).toBeNull()
 })
 
 it('restores the selected result’s studio inputs and seed, then reuses its pose with a different actor', async () => {

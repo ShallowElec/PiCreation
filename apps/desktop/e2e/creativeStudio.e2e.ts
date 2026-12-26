@@ -1,3 +1,6 @@
+import { cp, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { triangle } from '@picreation/kernel/testing'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
@@ -80,6 +83,53 @@ async function save(page: Page, run = false) {
   await button(dialog(page), run ? '保存并运行' : '另存为新卡').click()
   await expect(dialog(page)).toHaveCount(0)
 }
+
+test('carries an image reconstruction into a lit scene and reopens the editable scene without the original plugin files', async () => {
+  const home = newHome()
+  const folder = join(home, 'examples')
+  const local = join(folder, 'local')
+  await cp(env.PICREATION_PLUGIN_DIRS, folder, { recursive: true })
+  await writeFile(join(local, 'sample.glb'), triangle())
+  await sharp({ create: { width: 768, height: 768, channels: 4, background: '#557766' } })
+    .png()
+    .toFile(join(local, 'render.png'))
+  const app = await launch(home, { PICREATION_PLUGIN_DIRS: folder })
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'model3d')
+    await studio.getByRole('radio', { name: '顶点色', exact: true }).click()
+    await save(page, true)
+    await open(page, node(page, '图片建模'))
+    await studio.locator('[data-studio-results]').click()
+    await expect(studio.locator('[data-studio-export="glb"]')).toBeEnabled()
+    await studio.locator('[data-studio-handoff="scene3d"]').click()
+    await field(page, '对象名称').fill('青石')
+    await studio.getByRole('radio', { name: '材质与绑定', exact: true }).click()
+    const roughness = field(page, '粗糙度数值')
+    await roughness.fill('37')
+    await roughness.press('Enter')
+    await studio.getByRole('radio', { name: '灯光', exact: true }).click()
+    await button(studio, '添加灯光').click()
+    await save(page, true)
+    await expect(node(page, '三维场景')).toBeVisible(TWO_RUNS)
+  } finally {
+    await app.close()
+  }
+  const next = await launch(home, env)
+  try {
+    const page = await next.firstWindow()
+    const studio = await open(page, node(page, '三维场景'))
+    await studio.locator('[data-studio-results]').click()
+    await studio.locator('[data-studio-edit="scene3d"]').click()
+    await expect(field(page, '对象名称')).toHaveValue('青石')
+    await studio.getByRole('radio', { name: '材质与绑定', exact: true }).click()
+    await expect(field(page, '粗糙度数值')).toHaveValue('37%')
+    await studio.getByRole('radio', { name: '灯光', exact: true }).click()
+    await expect(field(page, '灯光 2 强度数值')).toBeVisible()
+  } finally {
+    await next.close()
+  }
+})
 
 test('the plugin host waits for a human before installing from the toolbox, and the accepted model can run', async () => {
   const app = await launch(newHome(), env)

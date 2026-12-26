@@ -232,6 +232,25 @@
     text-overflow: ellipsis;
   }
 }
+.studio-tools-3d + .studio-tools:not(:empty) {
+  padding-block-start: 10px;
+  border-top: 1px solid var(--ui-hair);
+  margin-block-start: 10px;
+}
+.studio-mesh:has(.scene-view-area .studio-preview) > aside .studio-preview {
+  display: none;
+}
+.studio-mesh > aside .studio-preview :is(img, video) {
+  height: clamp(150px, 26dvh, 296px);
+}
+.studio-mesh .studio-picture-row {
+  justify-content: center;
+  & .btn {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+}
 .studio-install {
   margin-top: 15px;
   font-size: 13px;

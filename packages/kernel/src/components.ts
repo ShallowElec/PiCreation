@@ -18,9 +18,20 @@ import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
 import { runCompute } from './computeTarget'
-import { followInstall, workUnderWay } from './downloadWork'
+import { followInstall, WorkCancelled, workUnderWay } from './downloadWork'
 import { installFailure } from './installFailure'
-import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet, type Unusable } from './runtimes'
+import {
+  DEFAULT_PYTHON,
+  MIN_PYTHON,
+  newer,
+  runtimes,
+  thisMachine,
+  type Found,
+  type Machine,
+  type Runtime,
+  type RuntimeNet,
+  type Unusable,
+} from './runtimes'
 
 /** A component as the index declares it: by the app or a plugin turned on, with what settings list it by. */
 export interface DeclaredComponent {
@@ -56,7 +67,16 @@ interface Status {
   system: Found | null
   ours: Found | null
   latest?: { version: string; size: number }
-  job?: { done: Promise<void>; abort: AbortController; fraction: number; bytesPerSecond?: number; etaSeconds?: number }
+  job?: {
+    done: Promise<Found | null>
+    abort: AbortController
+    minor?: string
+    share?(): void
+    removing?: boolean
+    fraction: number
+    bytesPerSecond?: number
+    etaSeconds?: number
+  }
   problem?: Worded
   /** Why the last look for it failed. */
   unlooked?: Worded
@@ -308,10 +328,29 @@ export class Components {
     return (await this.found(id)).path
   }
 
-  /**
-   * What `need` gives, with its version. When `fits` refuses both the app's download and the one found on the machine,
-   * e.g. a Python of another version than a lock is made for, the app's own is downloaded and given instead.
-   */
+  /** The interpreter for one lock. The Python shown in settings may be another installed minor. */
+  async python(minor: string, signal?: AbortSignal): Promise<{ path: string; version: string }> {
+    this.#here()
+    if (!/^\d+\.\d+$/.test(minor) || newer(MIN_PYTHON.join('.'), minor))
+      throw new KernelError('unavailable', `运行环境需要 Python ${MIN_PYTHON.join('.')} 或更高版本`)
+    const e = this.#entryOf('python')
+    const { runtime, status: s } = e
+    const matches = (f: Found | null): f is Found & { version: string } => !!f?.version?.startsWith(`${minor}.`)
+    const active = s.job
+    let found: Found | null = null
+    if (active?.minor !== minor) {
+      await (e.looked ?? this.#look(e))
+      signal?.throwIfAborted()
+      found = matches(s.ours) ? s.ours : await runtime.ours(minor)
+      found ??= matches(s.system) ? s.system : await runtime.system(minor)
+      if (active?.removing) throw new WorkCancelled('已取消安装 Python')
+    }
+    found ??= await this.#download(e, minor, signal)
+    if (!matches(found)) throw new KernelError('unavailable', `无法确认 Python ${minor} 的版本：请重新检查组件`)
+    return found
+  }
+
+  /** What `need` gives, with its version. A system runtime `fits` refuses gives way to the app's own download. */
   async found(id: ComponentId, fits: (found: Found) => boolean = () => true): Promise<Found> {
     this.#here()
     const e = await this.#provided(id)
@@ -324,17 +363,20 @@ export class Components {
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
     if (s.unusable) throw new KernelError('unavailable', s.unusable.reason, { detail: s.unusable.detail })
-    // A tool's approval is not a download allowance. Only a new implicit install consumes it, never a join.
-    const scope = runCompute.getStore()
-    if (!s.job && typeof scope === 'object') scope.reserveComponent?.(s.latest?.size)
+    return this.#download(e)
+  }
+
+  async #download(e: Entry, minor?: string, signal?: AbortSignal): Promise<Found> {
     // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
     // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
-    await this.install(id).catch((error: unknown) => {
-      const { message, detail } = s.problem ?? worded(error)
+    const found = await this.#install(e, 'implicit', minor, signal).catch((error: unknown) => {
+      if (error instanceof KernelError && error.code === 'refused') throw error
+      const { message, detail } = e.status.problem ?? worded(error)
       throw new KernelError('unavailable', message, { cause: error, detail })
     })
-    if (!s.ours) throw new KernelError('unavailable', s.problem?.message ?? `${id} 没有装好`, { detail: s.problem?.detail })
-    return s.ours
+    if (!found && minor) throw new WorkCancelled('已取消安装 Python')
+    if (!found) throw new KernelError('unavailable', `${e.id} 没有装好`)
+    return found
   }
 
   /** What `found` gives as it is on the machine now, null when it would download first. */
@@ -350,19 +392,43 @@ export class Components {
    * Downloads it (again, for an update); resolves when done, and rejects when it failed, which the state says too. One
    * called off resolves: it was removed, which whoever removed it knows, or its plugin is gone and it with it.
    */
-  install(id: ComponentId): Promise<void> {
-    if (this.#elsewhere !== undefined) return Promise.reject(new KernelError('unavailable', this.#elsewhere))
-    const e = this.#entryOf(id)
-    const { runtime, status: s } = e
+  async install(id: ComponentId): Promise<void> {
+    this.#here()
+    await this.#install(this.#entryOf(id), 'explicit')
+  }
+
+  async #install(
+    e: Entry,
+    mode: 'explicit' | 'implicit',
+    minor = e.id === 'python' ? DEFAULT_PYTHON : undefined,
+    signal?: AbortSignal,
+  ): Promise<Found | null> {
+    const { id, runtime, status: s } = e
     const status = () => `${id} ${Math.floor((s.job?.fraction ?? 1) * 100)}%`
+    // The two minors share one folder and one remove button, but neither is an answer to a request for the other.
+    while (minor && s.job && (s.job.minor !== minor || s.job.abort.signal.aborted)) {
+      const previous = s.job
+      await Promise.allSettled([previous.done])
+      if (previous.removing) return null
+    }
+    signal?.throwIfAborted()
+    workUnderWay.getStore()?.signal.throwIfAborted()
     if (s.job) {
+      s.job.share?.()
       followInstall(s.job.done, status)
       return s.job.done
     }
-    workUnderWay.getStore()?.signal.throwIfAborted()
+    // An explicit install already reserved its bytes. Only charge a new implicit job, after waiting for any other minor.
+    const scope = mode === 'implicit' && runCompute.getStore()
+    if (typeof scope === 'object') scope.reserveComponent?.(s.latest?.size)
     const abort = new AbortController()
     let shown = 0
-    const job: NonNullable<Status['job']> = { abort, fraction: 0, done: Promise.resolve() }
+    const job: NonNullable<Status['job']> = { abort, ...(minor && { minor }), fraction: 0, done: Promise.resolve(null) }
+    if (signal) {
+      const stop = () => abort.abort()
+      signal.addEventListener('abort', stop, { once: true })
+      job.share = () => signal.removeEventListener('abort', stop)
+    }
     const progress = ({ bytes, total, bytesPerSecond, etaSeconds }: Progress) => {
       job.fraction = total ? bytes / total : 0
       job.bytesPerSecond = bytesPerSecond
@@ -375,20 +441,24 @@ export class Components {
       }
     }
     job.done = runtime
-      .install({ signal: abort.signal, progress, need: (other) => this.need(other) })
+      .install({ signal: abort.signal, progress, need: (other) => this.need(other) }, minor)
       .then(async () => {
+        const found = await runtime.ours(minor)
+        if (minor && !found) throw new Error(`找不到可用的 Python ${minor}：请更新 uv 后重试`)
         delete s.problem
-        s.ours = await runtime.ours()
+        if (!minor || minor === DEFAULT_PYTHON || !s.ours?.version?.startsWith(`${DEFAULT_PYTHON}.`)) s.ours = found
         await this.#measure(e)
+        return found
       })
       .catch((error: unknown) => {
+        if (abort.signal.aborted) return null
         s.problem = installFailure(error, '安装时出错：重试')
         console.warn(`[components] ${id} did not install: ${messageOf(error)}`)
-        if (abort.signal.aborted) return
         const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
         throw new KernelError('unavailable', `「${name}」没有装好：${s.problem.message}`, { cause: error, detail: s.problem.detail })
       })
       .finally(() => {
+        job.share?.()
         delete s.job
         this.#emit()
       })
@@ -404,8 +474,11 @@ export class Components {
     this.#here()
     const { runtime, status: s } = this.#entryOf(id)
     if (s.ours?.bundled) return
-    s.job?.abort.abort()
-    await s.job?.done
+    if (s.job) {
+      s.job.removing = true
+      s.job.abort.abort()
+      await s.job.done
+    }
     await runtime.remove()
     s.ours = null
     delete s.disk

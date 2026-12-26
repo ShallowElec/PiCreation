@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
+import { triangle } from '../fakeMesh'
 import { dispatching, unused } from '../fixtures/dispatching'
 import { createKernel } from '../kernel'
 import { agent, modern } from '../mcp/testing'
@@ -53,6 +54,20 @@ it('reads the stored card by a handle and a path at the same revision, without a
     ],
   })
   expect(waited).toHaveLength(0)
+})
+
+it('reports a model attachment without its file identity, even by a direct result subpath', async () => {
+  const { a, session, call } = await project()
+  const file = join(session.project.dir, 'model.glb')
+  await writeFile(file, triangle())
+  const mesh = await session.project.putMesh(file)
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64, mesh }]
+  session.execute({ command: 'node.setParams', args: { id: a, params: { results } } }, undefined)
+  const reply = await call('read_app', {
+    reads: ['params.results', 'params.results.0.mesh'].map((path) => ({ id: 'document', args: { handle: 'p1', path } })),
+  })
+  expect(JSON.parse(reply.text).reads).toMatchObject([{ value: [{ mesh: true }] }, { value: true }])
+  expect(reply.text).not.toContain(mesh)
 })
 
 it('treats words read directly from a result as image content, even through a document subpath', async () => {

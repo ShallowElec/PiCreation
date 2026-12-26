@@ -1,7 +1,7 @@
 /** The model never supplies filenames, dimensions or playback metadata. A source is a selection in the open document. */
 import { z } from 'zod'
 import { filmId } from '../shared/film'
-import { currentResult, readImage, type ImageParams } from '../shared/image'
+import { currentResult, readImage, shownResult, type ImageParams } from '../shared/image'
 import { inWords } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { MAX_LAYERS, studioMedia, type StudioMedia, type TimedPoint } from '../shared/studio'
@@ -46,6 +46,7 @@ export const mediaField = z
     'Shown card p…, media a… or material m… from read_film; or {card,result?} for a raw result (1-based, default current). Add layer (1-based RGBA, back to front), mask:true (tracking or matte/keyer alpha), extra (1-based mask, depth, residual, drawing, page or intermediate frame), or input (zero-based frozen input; omit result for the live recipe).',
   )
 type Source = z.infer<typeof mediaField>
+type StudioSource = FilmSource & Pick<StudioMedia, 'mesh'>
 
 export function sourceCard(ctx: ToolContext, ref: Source): string | undefined {
   if (typeof ref !== 'string') return ref.card
@@ -80,15 +81,18 @@ export function extraOf(ctx: ToolContext, ref: z.infer<typeof extraField>) {
   return { file, name: `${selected.name} · 附加结果 ${ref.extra}` }
 }
 
-export function sourceOf(ctx: ToolContext, ref: Source): FilmSource {
+export function sourceOf(ctx: ToolContext, ref: Source): StudioSource {
   if (typeof ref === 'string') {
-    if (sourceCard(ctx, ref)) inspected(ctx, ref, true)
-    else {
-      const id = filmId('material', ref)
-      const { bus } = ctx.session
-      if (bus.document.nodes[id] && !ctx.handles.knows(id, bus.document.nodes[id], bus.writtenAt('nodes', id)))
-        throw new KernelError('conflict', 'This material changed. Call read_film again before using it.')
+    if (sourceCard(ctx, ref)) {
+      const card = inspected(ctx, ref, true)
+      const shown = shownResult(card)
+      if (!shown) throw new KernelError('invalid', '卡片还没有结果，请先生成并用 wait_for_run 等待完成。')
+      return { ...studioMedia(shown), name: card.name }
     }
+    const id = filmId('material', ref)
+    const { bus } = ctx.session
+    if (bus.document.nodes[id] && !ctx.handles.knows(id, bus.document.nodes[id], bus.writtenAt('nodes', id)))
+      throw new KernelError('conflict', 'This material changed. Call read_film again before using it.')
     return filmSource(ctx, ref)
   }
   const { card, result, layer, mask, input } = ref
@@ -147,12 +151,15 @@ export function requireFile(ctx: ToolContext, asset: string): void {
 /** Only old film records may lack the measurements a model needs. Probe their project files, never guess the frame rate. */
 export async function measured(
   ctx: ToolContext,
-  file: FilmSource,
+  file: StudioSource,
   info: (session: ToolContext['session'], asset: string) => Promise<StudioMedia>,
   fps: boolean,
 ): Promise<StudioMedia> {
   const { asset, width, height, kind } = file
   requireFile(ctx, asset)
-  if (!width || !height || (kind !== 'image' && !file.duration) || (kind === 'video' && fps && !file.fps)) return info(ctx.session, asset)
+  if (!width || !height || (kind !== 'image' && !file.duration) || (kind === 'video' && fps && !file.fps)) {
+    const media = await info(ctx.session, asset)
+    return file.mesh ? { ...media, mesh: file.mesh } : media
+  }
   return studioMedia({ ...file, width, height })
 }

@@ -1,6 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import { studioDefault } from '@picreation/kernel/shared/studio'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
 import { linOf, storyOf } from '../storyboard/fakeStory'
@@ -111,6 +112,18 @@ describe('the files a copied picture brings along', () => {
         ],
       },
       [file('1'), file('2', 'wav'), file('3', 'mp4'), file('4'), file('5'), file('6')],
+    ],
+    [
+      'only real model links, not file-like names, malformed links or ordinary plugin settings',
+      {
+        name: file('1', 'glb'),
+        steps: [{ settings: { model: file('2', 'glb') } }],
+        results: [
+          { asset: file('3'), mesh: '../model.glb' },
+          { asset: file('4'), mesh: file('5') },
+        ],
+      },
+      [file('3'), file('4')],
     ],
     [
       'the workflow file its recipe came from',
@@ -242,6 +255,45 @@ describe('copied cards on the system clipboard', () => {
     const p = doc.nodes['p']!
     const added = { ...doc, nodes: { ...doc.nodes, p: { ...p, params: { ...p.params, textMode: 'after' } } } }
     expect(transfer(copy(added, ['p', 't'], () => undefined)!).text).toBe('旧的描述，雾中灯塔\n\n雾中灯塔')
+  })
+
+  it('copies a model and scene together with distinct frozen models from the current and historical scenes', () => {
+    const p = described().nodes['p']!
+    const preview = { kind: 'image' as const, asset: file('1'), width: 768, height: 768 }
+    const model = { ...preview, mesh: file('2', 'glb') }
+    const previous = {
+      ...preview,
+      kind: 'video' as const,
+      asset: file('3', 'webm'),
+      poster: file('4'),
+      duration: 3,
+      fps: 12,
+      mesh: file('5', 'glb'),
+    }
+    const base = copiedRecipe(['p'])!
+    const recipe = { ...base, creation: { studio: studioDefault('scene3d', model) } }
+    const made = { recipe: { ...base, creation: { studio: studioDefault('scene3d', previous) } }, inputs: [], at: 1 }
+    const results = [
+      { ...preview, mesh: file('6', 'glb'), made },
+      { ...preview, mesh: file('7', 'glb') },
+    ]
+    const nodes = {
+      p: { ...p, params: { ...p.params, recipe, results } },
+      m: { ...p, id: 'm', params: { ...p.params, recipe: null, results: [model] } },
+    }
+    const { html, text } = transfer(copy({ nodes, edges: {} }, ['m', 'p'], () => undefined)!)
+    const pasted = incoming([], (type) => (type === 'text/html' ? html : text))
+    if (pasted?.kind !== 'copied') throw new Error('not a group')
+    expect(pasted.copied.nodes[1]?.params).toMatchObject({ recipe, results })
+    expect(assetsOf(pasted.copied).sort()).toEqual([
+      preview.asset,
+      model.mesh,
+      previous.asset,
+      previous.poster,
+      previous.mesh,
+      file('6', 'glb'),
+      file('7', 'glb'),
+    ])
   })
 
   it('keeps historical timed words and ordered video outputs on the card without copying their text as assets or prompts', () => {

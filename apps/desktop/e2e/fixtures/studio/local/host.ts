@@ -36,6 +36,8 @@ const tools: Record<StudioKind, string[]> = {
   manga: ['studio-image'],
   tween: ['studio-video'],
   keyer: ['studio-video'],
+  model3d: ['studio-image'],
+  scene3d: ['studio-image', 'studio-video'],
 }
 
 export function activate(context: PluginContext) {
@@ -117,6 +119,15 @@ export function activate(context: PluginContext) {
         return { outputs: [{ kind: 'audio', mime: 'audio/wav', file, duration: 1 }] }
       }
       const source = r.media![0]!
+      if (spec.kind === 'model3d' || spec.kind === 'scene3d') {
+        const mesh = join(r.dir, 'scene.glb')
+        const file = join(r.dir, 'render.png')
+        if (spec.kind === 'scene3d' && (r.meshes?.length !== spec.objects.length || !r.meshes[0]!.endsWith('.glb')))
+          throw new Error('场景需要对应的三维模型')
+        await copyFile(r.meshes?.[0] ?? new URL('./sample.glb', import.meta.url), mesh)
+        await copyFile(new URL('./render.png', import.meta.url), file)
+        return { mesh, outputs: [{ kind: 'image', file, mime: 'image/png', width: 768, height: 768 }] }
+      }
       const clip = async (name: string, input = source) => {
         const file = join(r.dir, name + '.mp4')
         await copyFile(input, file)

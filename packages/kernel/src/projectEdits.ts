@@ -4,6 +4,7 @@ import {
   builtinCommands,
   CommandBus,
   type Actor,
+  type Change,
   type Effect,
   type Invocation,
   type NodeRecord,
@@ -24,8 +25,19 @@ import type { History, Request, SaveState } from './shared/api'
 import type { Principal } from './shared/auth'
 import { sameGeneration } from './shared/delivery'
 import { choicesNamed } from './shared/exported'
-import { readImage, type GridAxis, type Offering, type Provenance, type Recipe } from './shared/image'
+import {
+  IMAGE,
+  readImage,
+  recipeSchema,
+  type GridAxis,
+  type ImageParams,
+  type Offering,
+  type Provenance,
+  type Recipe,
+  type Result,
+} from './shared/image'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
+import { invalidParams } from './shared/nodeTypes'
 import { readiness } from './shared/readiness'
 import { inWords, UNKNOWN } from './shared/reason'
 import { resolveRefs } from './shared/refs'
@@ -54,6 +66,42 @@ function hasMadeSince(node: NodeRecord, made: NodeRecord | undefined): boolean {
   }
   const outputs = new Set(Object.values(before?.outputs ?? {}).map((r) => r.asset))
   return Object.values(current.outputs).some((r) => !outputs.has(r.asset))
+}
+
+function linkedModels(recipe: Recipe | null, results?: Result[]): Set<string> | undefined {
+  let models: Set<string> | undefined
+  const inputs = (r: Recipe | null | undefined) => {
+    const studio = r?.creation?.studio
+    if (studio?.spec.kind !== 'scene3d') return
+    for (const m of studio.media) if (m.mesh) (models ??= new Set()).add(m.mesh)
+  }
+  inputs(recipe)
+  if (results)
+    for (const r of results) {
+      if (r.mesh) (models ??= new Set()).add(r.mesh)
+      inputs(r.made?.recipe)
+    }
+  return models
+}
+
+/** A model can disappear between adoption and paste. Don't prevent unrelated edits to a card already missing one. */
+function meshProblem(changes: readonly Change[], project: Pick<Project, 'peekAsset'>): string | null {
+  for (const { before, after } of changes) {
+    if (!after || !('params' in after) || after.type !== IMAGE) continue
+    const was = before && 'params' in before && before.type === IMAGE ? before : undefined
+    // NodeTypes.check has validated the new params. Only a new card brings history from outside the project:
+    // on existing cards even an incomplete result must survive recovery from the runs journal.
+    const { recipe, results } = after.params as ImageParams
+    if (was && (was.params['recipe'] === recipe || recipe?.creation?.studio?.spec.kind !== 'scene3d')) continue
+    const added = linkedModels(recipe, was ? undefined : results)
+    if (!added) continue
+    const previous = was && recipeSchema.safeParse(was.params['recipe'])
+    const kept = previous?.success ? linkedModels(previous.data) : undefined
+    for (const id of added) {
+      if (!kept?.has(id) && !project.peekAsset(id)) return invalidParams('图片', '项目缺少 3D 模型，请恢复模型文件或重新生成后再试')
+    }
+  }
+  return null
 }
 
 interface ProjectEditsOptions {
@@ -104,7 +152,10 @@ export class ProjectEdits {
       onStep,
       batch: currentBatch,
       authorize: authorizer(grants),
-      check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
+      check: (changes, doc) =>
+        nodeTypes.check(changes, doc) ??
+        meshProblem(changes, project) ??
+        stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
       basis: (node) => nodeTypes.basis(node),
       restate: (node) => nodeTypes.restate(node),
       prose: (node) => nodeTypes.prose(node),

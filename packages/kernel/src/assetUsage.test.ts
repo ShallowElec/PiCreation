@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { referencedAssets, unusedFiles } from './assetUsage'
+import { studioDefault } from './shared/studio'
 
 const used = `${'a'.repeat(64)}.png`
 const other = `${'b'.repeat(64)}.mp4`
@@ -34,6 +35,19 @@ it('does not carry files named by a voice prompt, transcript or word even when t
   const made = { recipe: { creation: { studio: align } } }
   const result = { ...source, asset: used, made, studioData: { words: [{ start: 0, end: 1, text: other }] } }
   expect(referencedAssets([{ job, results: [result] }])).toEqual(new Set([used, source.asset]))
+})
+
+it('protects models in live, historical and queued scenes, never a GLB named in plain text', () => {
+  const mesh = (c: string) => `${c.repeat(64)}.glb`
+  const preview = { kind: 'image' as const, asset: used, width: 768, height: 768 }
+  const source = (c: string) => ({ creation: { studio: studioDefault('scene3d', { ...preview, mesh: mesh(c) }) } })
+  const made = { recipe: source('b') }
+  const card = { name: mesh('e'), recipe: source('a'), results: [{ ...preview, mesh: mesh('c'), made }] }
+  const queued = { job: { recipe: source('d') } }
+  const assets = referencedAssets([card, queued, { prompt: mesh('f') }])
+  expect(assets).toEqual(new Set([used, mesh('a'), mesh('b'), mesh('c'), mesh('d')]))
+  const files = ['a', 'b', 'c', 'd', 'e'].map((c) => ({ name: mesh(c), bytes: 10, modified: 0 }))
+  expect(unusedFiles(files, assets, 0).map((f) => f.name)).toEqual([mesh('e')])
 })
 
 it('does not take an asset id read off an image for a file of that result, unless the result also uses it', () => {

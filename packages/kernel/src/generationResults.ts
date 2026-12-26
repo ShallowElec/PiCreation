@@ -19,7 +19,7 @@ import { renamedRecipe } from './shared/models'
 
 interface GenerationResultsOptions {
   edits: Pick<ProjectEdits, 'bus' | 'closed' | 'onDisk' | 'system'>
-  project: Pick<Project, 'putFile' | 'assetPath'>
+  project: Pick<Project, 'putFile' | 'putMesh' | 'assetPath'>
   backends: Pick<SessionBackends, 'current' | 'provenance' | 'used' | 'offering' | 'embed'>
   kept: Pick<KeptRuns, 'finish' | 'written'>
   paid: Pick<PaidRequests, 'find' | 'told'>
@@ -27,7 +27,7 @@ interface GenerationResultsOptions {
 }
 
 /** Validate the entire result before any of its files leave the request directory. */
-function studioParts({ spec, media }: Studio, { outputs, studioData, trajectory }: Made) {
+function studioParts({ spec, media }: Studio, { outputs, studioData, trajectory, mesh }: Made) {
   const [main, ...rest] = outputs
   if (!main || main.kind !== studioOutput({ spec, media })) throw new Error('创作工具返回的成品类型不正确')
   const checked = studioDataSchema.safeParse(studioData ?? {})
@@ -52,6 +52,23 @@ function studioParts({ spec, media }: Studio, { outputs, studioData, trajectory 
   let points: Made['trajectory']
   let evidence: StudioData | undefined
   switch (spec.kind) {
+    case 'model3d':
+    case 'scene3d': {
+      const width = spec.kind === 'model3d' ? 768 : spec.width
+      const height = spec.kind === 'model3d' ? 768 : spec.height
+      if (
+        !mesh?.endsWith('.glb') ||
+        rest.length ||
+        main.kind === 'audio' ||
+        main.width !== width ||
+        main.height !== height ||
+        (main.kind === 'image'
+          ? !png(main)
+          : spec.kind !== 'scene3d' || main.fps !== spec.fps || Math.abs(main.duration - spec.seconds) > 0.5 / spec.fps)
+      )
+        throw new Error('三维工具必须返回完整的 GLB 模型和与设置相符的渲染结果')
+      break
+    }
     case 'ink':
       if (outputs.length !== media.length || !outputs.every(sourceImage)) throw new Error('提线结果的数量和尺寸应与原图一致')
       break
@@ -265,10 +282,14 @@ export class GenerationResults {
       ...(provenance ? { provenance } : {}),
     }
     const results: Result[] = []
+    if (made.mesh !== undefined && studio?.spec.kind !== 'scene3d' && studio?.spec.kind !== 'model3d')
+      throw new Error('此工具不接收模型附件')
     if (studio) {
       const { main, rest, layerCount, points, evidence } = studioParts(studio, made)
+      const mesh = made.mesh && (await this.#use.project.putMesh(made.mesh))
       const store = (file: Output) => storeMedia(this.#use.project, file, label)
       const result: Result = { ...(await store(main)), made: record }
+      if (mesh) result.mesh = mesh
       if (evidence) result.studioData = evidence
       if (points) result.tracking = { mask: studioMedia(await store(rest[0]!)), points }
       else {

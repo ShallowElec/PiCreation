@@ -11,6 +11,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
 import {
+  IMAGE,
   PROMPT,
   promptOf,
   promptSource,
@@ -21,7 +22,7 @@ import {
   type Offering,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { ASSET_ID } from '@picreation/kernel/shared/mediaId'
+import { MESH_ID, SOURCE_ID } from '@picreation/kernel/shared/mediaId'
 import { settingsNamed, shotAt, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
 import { stepsOf } from '@picreation/kernel/shared/steps'
@@ -191,9 +192,9 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
   return copied.nodes.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))
 }
 
-type Media = { asset?: unknown; poster?: unknown; drawing?: { base?: unknown } }
+type Media = { asset?: unknown; poster?: unknown; mesh?: unknown; drawing?: { base?: unknown } }
 /** The files a copied recipe keeps independently of its lines on the canvas. */
-type Sourced = { source?: Media; creation?: { studio?: { media?: Media[] } } }
+type Sourced = { source?: Media; creation?: { studio?: { spec?: { kind?: unknown; objects?: unknown }; media?: Media[] } } }
 type CopiedResult = Media & { made?: { recipe?: Sourced | null }; layers?: Media[]; tracking?: { mask?: Media }; extras?: Media[] }
 /** An edit step's call as a copied card may hold it, whose settings may name files; and a result a step made with one. */
 type Called = { settings?: Record<string, unknown> }
@@ -208,23 +209,33 @@ export function assetsOf(copied: Copied): string[] {
   // A video's poster is a file of its own beside the video.
   const add = (m: Media) => {
     // A plugin's node type keeps params nothing checks, and the kernel refuses a paste naming anything but asset ids.
-    for (const v of [m.asset, m.poster, m.drawing?.base]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
+    for (const v of [m.asset, m.poster, m.drawing?.base]) if (typeof v === 'string' && SOURCE_ID.test(v)) found.add(v)
   }
-  const sources = (recipe: Sourced | null | undefined) => {
+  const model = (m: Media) => {
+    if (typeof m.mesh === 'string' && MESH_ID.test(m.mesh)) found.add(m.mesh)
+  }
+  const sources = (recipe: Sourced | null | undefined, image: boolean) => {
     if (recipe?.source) add(recipe.source)
-    const media = recipe?.creation?.studio?.media
-    if (Array.isArray(media)) media.forEach(add)
+    const studio = recipe?.creation?.studio
+    if (!Array.isArray(studio?.media)) return
+    const objects = image && studio.spec?.kind === 'scene3d' && studio.spec.objects
+    for (const [i, m] of studio.media.entries()) {
+      add(m)
+      if (Array.isArray(objects) && i < objects.length) model(m)
+    }
   }
   for (const n of copied.nodes) {
+    const image = n.type === IMAGE
     const { results = [], recipe } = n.params as { results?: CopiedResult[]; recipe?: Sourced | null }
     for (const r of results) {
       add(r)
-      sources(r.made?.recipe)
+      if (image) model(r)
+      sources(r.made?.recipe, image)
       if (Array.isArray(r.layers)) r.layers.forEach(add)
       if (r.tracking?.mask) add(r.tracking.mask)
       if (Array.isArray(r.extras)) r.extras.forEach(add)
     }
-    sources(recipe)
+    sources(recipe, image)
     // Edit steps keep files of their own: every result each step has, any of which can be chosen later, and those the
     // settings name, such as a painted mask: the step's own, and the ones each result was made with, which choosing it
     // brings back.
@@ -232,7 +243,7 @@ export function assetsOf(copied: Copied): string[] {
     const made = Object.values(outputs).flatMap((o) => [o, ...(o.variants ?? [])])
     made.forEach(add)
     for (const st of [...steps, ...made.map((r) => r.made?.step)])
-      for (const v of Object.values(st?.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
+      for (const v of Object.values(st?.settings ?? {})) if (typeof v === 'string' && SOURCE_ID.test(v)) found.add(v)
   }
   return [...found]
 }

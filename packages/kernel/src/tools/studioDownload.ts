@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import { projectMesh } from '../project'
 import type { Download } from '../routes/delivery'
 import type { Session } from '../session'
 import { cleanName } from '../shared/delivery'
+import { readImage } from '../shared/image'
+import { assetType } from '../shared/mediaId'
 import { inWords } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { studioFile } from '../shared/studioFiles'
@@ -10,7 +13,7 @@ import type { EditToolsOptions } from './edit'
 import { handle } from './handles'
 import { sendView } from './pageActions'
 import type { ToolContext, ToolDef } from './registry'
-import { resultFields, studioResult } from './studioMedia'
+import { requireFile, resultFields, studioResult } from './studioMedia'
 
 /** Neither a tool call nor an external agent token saves the file. The signed-in page makes that choice. */
 export function offerDownload(ctx: ToolContext, { views, prepared }: EditToolsOptions, file: Download, type: string, title: string) {
@@ -27,19 +30,35 @@ export function offerDownload(ctx: ToolContext, { views, prepared }: EditToolsOp
 const input = z.strictObject({
   item: asked('创作卡片', handle('p')),
   result: resultFields.result.describe('1-based, defaults to current.'),
-  format: asked('格式', z.enum(['svg', 'cube', 'srt', 'json'])),
+  format: asked('格式', z.enum(['glb', 'svg', 'cube', 'srt', 'json'])),
 })
 
-function download(session: Session, name: string, { text, extension, mime }: ReturnType<typeof studioFile>): Download {
+type Source = ReturnType<typeof studioFile> | { mesh: string; card: string; index: number }
+
+function download(session: Session, name: string, source: Source): Download {
   const here = new WeakRef(session)
-  const available = () => here.deref()?.closed === false
+  const available = () => {
+    const open = here.deref()
+    if (!open || open.closed) return false
+    if (!('mesh' in source)) return true
+    return (
+      readImage(open.bus.document.nodes[source.card])?.results[source.index]?.mesh === source.mesh &&
+      open.project.peekAsset(source.mesh) !== null
+    )
+  }
+  const extension = 'mesh' in source ? 'glb' : source.extension
   return {
     name: `${cleanName(name).slice(0, 112).toWellFormed()}.${extension}`,
-    type: mime,
+    type: 'mesh' in source ? assetType(source.mesh) : source.mime,
     available,
     async send(write) {
-      if (!available()) throw new KernelError('conflict', '项目已关闭，请重新准备下载')
-      await write(Buffer.from(text))
+      if (!available()) throw new KernelError('conflict', '项目已关闭或结果已更改，请重新准备下载')
+      if (!('mesh' in source)) return write(Buffer.from(source.text))
+      const file = here.deref()?.project.assetPath(source.mesh)
+      if (!file) throw new KernelError('not-found', '模型文件缺失，请恢复后重试')
+      const { bytes } = await projectMesh(file, source.mesh)
+      if (!available()) throw new KernelError('conflict', '项目已关闭或结果已更改，请重新准备下载')
+      await write(bytes)
     },
   }
 }
@@ -49,14 +68,20 @@ export function exportStudio(options: EditToolsOptions): ToolDef<z.infer<typeof 
     name: 'export_studio',
     title: '准备创作结果下载',
     description:
-      'Prepare vector paths as SVG, an unblended look as CUBE, aligned subtitles as SRT, or structured result data as JSON. Use inspect_item first. No paths or file contents. The person chooses whether to save.',
+      'Prepare an attached 3D model or assembled scene as GLB, vector paths as SVG, an unblended look as CUBE, aligned subtitles as SRT, or structured result data as JSON. Use inspect_item first. No paths or file contents. The person chooses whether to save.',
     source: 'builtin',
     effect: 'read',
     does: [],
     input,
     targets: ({ item }) => [item],
     async run({ item, result, format }, ctx) {
-      const { file, name } = studioResult(ctx, { card: item, result })
+      const { file, name, index } = studioResult(ctx, { card: item, result })
+      if (format === 'glb') {
+        if (!file.mesh) throw new KernelError('invalid', '请用 inspect_item 选择带有 GLB 模型的结果。')
+        requireFile(ctx, file.mesh)
+        const source = { mesh: file.mesh, card: item, index }
+        return offerDownload(ctx, options, download(ctx.session, name, source), 'GLB', '下载三维模型（GLB）')
+      }
       if (!file.studioData) throw new KernelError('invalid', '请用 inspect_item 选择带有创作数据的结果。')
       let output: ReturnType<typeof studioFile>
       try {

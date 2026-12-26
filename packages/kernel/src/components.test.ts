@@ -11,6 +11,7 @@ import { runCompute, type TurnLimits } from './computeTarget'
 import { computeScope } from './tools/compute'
 import { Contributions } from './contributions'
 import { HttpError } from './download'
+import { WorkCancelled } from './downloadWork'
 import type { NetRequest, Progress } from './net/service'
 import { ffmpegAsset, pickWheel, uvAsset, type Machine, type RuntimeNet } from './runtimes'
 import { worded } from './shared/reason'
@@ -205,6 +206,7 @@ describe('Components', () => {
     ['need', (c) => c.need('uv')],
     ['present', (c) => c.present('uv')],
     ['found', (c) => c.found('python')],
+    ['a locked Python', (c) => c.python('3.11')],
     ['install', (c) => c.install('uv')],
   ])('on a server’s project kernel, lists none and refuses %s without looking on the machine', async (_, ask) => {
     const m = machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })
@@ -231,7 +233,7 @@ describe('Components', () => {
       return ''
     }
     const components = new Components(root, fakeNet(), () => {}, appOnly, m)
-    const python = await components.found('python', (found) => !!found.version?.startsWith('3.12.'))
+    const python = await components.python('3.12')
     expect(python).toEqual({ path: own, version: '3.12.7' })
   })
 
@@ -396,30 +398,134 @@ describe('Components', () => {
     const NPM = mirror('npmmirror', 'npmmirror')
     /** A machine whose uv installs Python from the sources named in `serving` and says `said` when asked of another. */
     function uvMachine(serving: Tried, said: string): Machine {
-      const own = join(root, 'python/cpython-3.12.16-linux-x86_64-gnu/bin/python3')
-      const m = machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7', [`${own} --version`]: 'Python 3.12.16' })
+      const answers: Record<string, string> = { '/usr/bin/uv --version': 'uv 0.9.7' }
+      const m = machine(['/usr/bin/uv'], answers, { UV_PYTHON_INSTALL_MIRROR: 'https://ignored.example' })
       const answer = m.run
       m.run = async (command, args, options) => {
-        if ([command, ...args].join(' ') !== `/usr/bin/uv python install 3.12 --install-dir ${join(root, 'python')} --no-bin`)
+        const minor = args[2]
+        if ([command, ...args].join(' ') !== `/usr/bin/uv python install ${minor} --install-dir ${join(root, 'python')} --no-bin`)
           return answer(command, args, options)
-        ran.push({ command: 'uv python install', env: options!.env! })
+        ran.push({ command: `uv python install ${minor}`, env: options!.env! })
         if (!serving.some((s) => s.env['UV_PYTHON_INSTALL_MIRROR'] === options?.env?.['UV_PYTHON_INSTALL_MIRROR'])) {
           options?.failed?.(said)
           return null
         }
+        const own = join(root, `python/cpython-${minor}.16-linux-x86_64-gnu/bin/python3`)
+        answers[`${own} --version`] = `Python ${minor}.16`
         await mkdir(dirname(own), { recursive: true })
         await writeFile(own, '')
         return ''
       }
       return m
     }
-    const installs = () => ran.filter((r) => r.command === 'uv python install').map((r) => r.env)
+    const installs = () => ran.filter((r) => r.command.startsWith('uv python install '))
+    const variables = ({ env }: Tried[number]) => ({ PATH: '/usr/bin', UV_NO_CONFIG: '1', UV_CACHE_DIR: join(root, 'uv-cache'), ...env })
+
+    it('uses an exact system interpreter even when the ordinary Python is another minor', async () => {
+      const m = machine(['/usr/bin/uv'], {
+        '/usr/bin/uv --version': 'uv 0.9.7',
+        '/usr/bin/uv python find --system >=3.10': '/py/bin/python3.12',
+        '/py/bin/python3.12 --version': 'Python 3.12.9',
+        '/usr/bin/uv python find --system 3.11': '/py/bin/python3.11',
+        '/py/bin/python3.11 --version': 'Python 3.11.10',
+      })
+      const components = new Components(root, fakeNet(), () => {}, appOnly, m)
+      expect(await components.python('3.11')).toEqual({ path: '/py/bin/python3.11', version: '3.11.10' })
+      expect(await components.need('python')).toBe('/py/bin/python3.12')
+    })
+
+    it('does not implicitly fetch a different Python minor when downloads are forbidden', async () => {
+      const components = new Components(root, fakeNet(), () => {}, appOnly, uvMachine([ORIGIN], ''))
+      const current = await components.python('3.12')
+      const scope = computeScope({ downloadLimit: 0 })
+      await expect(runCompute.run(scope, () => components.python('3.11'))).rejects.toMatchObject({ code: 'refused' })
+      expect(await runCompute.run(scope, () => components.python('3.12'))).toEqual(current)
+      expect(installs().map((i) => i.command)).toEqual(['uv python install 3.12'])
+    })
+
+    it('shares a download per minor and reuses both after restart without changing the default', async () => {
+      const m = uvMachine([ORIGIN], '')
+      const open = () => new Components(root, fakeNet(), () => {}, appOnly, m)
+      const first = open()
+      const [scene, ordinary, other] = await Promise.all([first.python('3.11'), first.python('3.12'), first.python('3.11')])
+      expect(scene.version).toBe('3.11.16')
+      expect(ordinary.version).toBe('3.12.16')
+      expect(other).toEqual(scene)
+      expect(await first.need('python')).toBe(ordinary.path)
+      const again = open()
+      expect(await again.python('3.11')).toEqual(scene)
+      expect(await again.python('3.12')).toEqual(ordinary)
+      expect(await again.need('python')).toBe(ordinary.path)
+      expect(
+        installs()
+          .map((i) => i.command)
+          .sort(),
+      ).toEqual(['uv python install 3.11', 'uv python install 3.12'])
+      await again.remove('python')
+      expect(await again.present('python')).toBeNull()
+      expect(await readdir(root)).not.toContain('python')
+    })
+
+    it('refuses a wrong interpreter after uv reports success and keeps the previous minor usable', async () => {
+      const m = uvMachine([ORIGIN], '')
+      const components = new Components(root, fakeNet(), () => {}, appOnly, m)
+      const ordinary = await components.python('3.12')
+      const run = m.run
+      m.run = async (command, args, options) => (command.includes('cpython-3.11.') ? 'Python 3.12.16' : run(command, args, options))
+      await expect(components.python('3.11')).rejects.toMatchObject({
+        code: 'unavailable',
+        message: expect.stringContaining('Python 3.11'),
+      })
+      expect(await components.python('3.12')).toEqual(ordinary)
+      expect(components.list().find((c) => c.id === 'python')).toMatchObject({
+        state: 'installed',
+        problem: expect.stringContaining('Python 3.11'),
+      })
+    })
+
+    async function cancelledPython(shared: boolean) {
+      const started = Promise.withResolvers<AbortSignal>()
+      const resume = Promise.withResolvers<void>()
+      const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, ORIGIN] } })
+      const m = uvMachine([NJU], '')
+      const run = m.run
+      m.run = async (command, args, options) => {
+        if (args[1] === 'install') {
+          started.resolve(options!.signal!)
+          await resume.promise
+          if (options!.signal!.aborted) return null
+        }
+        return run(command, args, options)
+      }
+      const components = new Components(root, net, () => {}, appOnly, m)
+      const stop = new AbortController()
+      const first = components.python('3.11', stop.signal)
+      const signal = await started.promise
+      const other = shared ? components.python('3.11') : undefined
+      stop.abort()
+      resume.resolve()
+      return { first, other, signal, components }
+    }
+
+    it('cancels an interpreter download when its only installer leaves', async () => {
+      const { first, signal, components } = await cancelledPython(false)
+      await expect(first).rejects.toBeInstanceOf(WorkCancelled)
+      expect(signal.aborted).toBe(true)
+      expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'missing' })
+      expect(installs()).toEqual([])
+    })
+
+    it('finishes a shared interpreter download when another installer still needs it', async () => {
+      const { first, other, signal } = await cancelledPython(true)
+      expect(await first).toEqual(await other)
+      expect(signal.aborted).toBe(false)
+    })
 
     it('installs Python from the next source when uv cannot get the build it wants from the first', async () => {
       const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, NPM, ORIGIN] } })
       const components = new Components(root, net, () => {}, appOnly, uvMachine([NPM], 'error: 404 Not Found'))
-      await components.install('python')
-      expect(installs()).toEqual([NJU.env, NPM.env])
+      expect((await components.python('3.11')).version).toBe('3.11.16')
+      expect(installs().map((i) => i.env)).toEqual([variables(NJU), variables(NPM)])
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'installed' })
     })
 
@@ -440,14 +546,14 @@ describe('Components', () => {
         'Caused by: No space left on device (os error 28)',
       ].join('\n')
       await expect(components.install('python')).rejects.toMatchObject({ code: 'unavailable', message: `「Python」没有装好：${problem}` })
-      expect(installs()).toEqual([NJU.env, ORIGIN.env])
+      expect(installs().map((i) => i.env)).toEqual([variables(NJU), variables(ORIGIN)])
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem, detail })
     })
   })
 
   it.each<[string, (components: Components) => Promise<unknown>, number]>([
     ['the page installs Python', (c) => c.install('python'), 1],
-    ['a Python environment needs Python', (c) => c.found('python'), 0],
+    ['a Python environment needs Python', (c) => c.python('3.11'), 0],
   ])('says 没有装好 only where it names the runtime when %s and uv cannot be downloaded', async (_, ask, times) => {
     const components = new Components(root, fakeNet(), () => {}, appOnly, machine([], {}))
     const failure: unknown = await ask(components).catch((error: unknown) => error)

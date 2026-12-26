@@ -7,11 +7,13 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { encodeMp4 } from '../../../../plugins/fake-backend/host/mp4.ts'
 import { Activity, callUnderWay } from '../activity'
 import { AgentModes } from '../agentModes'
 import { AgentService } from '../agentService'
 import { OWNER } from '../auth'
 import { Downloads } from '../downloads'
+import { triangle } from '../fakeMesh'
 import { Live } from '../live'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
@@ -31,6 +33,7 @@ import { ROLES } from '../shared/auth'
 import { filmId } from '../shared/film'
 import type { AgentQuestion } from '../shared/question'
 import { IMAGE, OUT, placeOf, PROMPT, readImage, type ImageParams, type Recipe } from '../shared/image'
+import { defaultRig, newScene } from '../shared/scene3d'
 import { TEXT, TEXT_OUT } from '../shared/text'
 import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
@@ -728,6 +731,29 @@ describe('wait_for_run across tools', () => {
     expect(JSON.stringify(facts)).not.toContain(original.asset)
   })
 
+  it('announces a completed model by result number without attaching the mesh, source or preview', async () => {
+    const { nodes, call } = await setup(['local'])
+    await call('generate', { items: ['p1'] })
+    await call('wait_for_run', { runs: ['r1'] })
+    const id = nodes[0]!
+    const original = readImage(session.bus.document.nodes[id])!.results[0]!
+    const file = join(dir, 'model.glb')
+    await writeFile(file, triangle())
+    const mesh = await session.project.putMesh(file)
+    const studio = {
+      spec: { kind: 'model3d', resolution: 128, texture: 0, background: 'keep', fill: 0.85 },
+      media: [{ kind: 'image', asset: original.asset, width: original.width, height: original.height }],
+    }
+    const made = { ...original.made!, recipe: { ...original.made!.recipe, creation: { studio } } }
+    const results = [{ ...original, made, mesh }]
+    expect(session.execute({ command: 'node.setParams', args: { id, params: { results } } }, undefined).ok).toBe(true)
+    const reply = await call('wait_for_run', { runs: ['r1'] })
+    expect(reply.text).toContain('inspect_item with result:1')
+    expect(reply.text).toContain('export_studio glb')
+    expect(JSON.stringify(reply)).not.toMatch(/[a-f0-9]{64}\.(png|glb)/)
+    expect(reply.images).toEqual([])
+  })
+
   it.each(['reconnect', 'generate'])('recovers a paid platform result via %s without reordering it', async (via) => {
     const fresh = backends.runner(() => null)
     let submitted = 0
@@ -1129,6 +1155,44 @@ describe('generate', () => {
     expect((await plan([generate('p1')])).text).toContain('Nothing in this plan needs')
     await call('generate', { items: ['p1'] })
     expect([queued().length, session.questions!.pending()]).toEqual([1, []])
+  })
+
+  it('asks before installing FFmpeg to transfer motion even for a single frame, without naming the GLB file', async () => {
+    vi.spyOn(backends, 'offering').mockReturnValue({
+      models: [
+        {
+          id: 'local',
+          name: 'Stage',
+          tiers: [],
+          backend: 'fal',
+          capabilities: ['studio-image', 'studio-video'],
+          creative: { studio: { kind: 'scene3d' } },
+        },
+      ],
+      backends: [{ id: 'fal', local: true, offers: { loras: [], vaes: [], samplers: [], schedulers: [], controls: [] } }],
+    })
+    const { nodes, call, answer, queued } = await setup(['local'], { missing: 'FFmpeg' })
+    const spec = newScene()
+    spec.objects[0]!.rig = { ...defaultRig(), motion: 1 }
+    const file = join(dir, 'person.glb')
+    await writeFile(file, triangle())
+    const mesh = await session.project.putMesh(file)
+    const preview = await sharp({ create: { width: 128, height: 128, channels: 3, background: '#123' } })
+      .png()
+      .toBuffer()
+    const clip = join(dir, 'motion.mp4')
+    await writeFile(clip, encodeMp4(Array<Uint8Array>(24).fill(new Uint8Array(128 * 128 * 4)), 128, 128, 24))
+    const media = [
+      { kind: 'image', asset: await session.project.putAsset(preview), mesh, width: 128, height: 128 },
+      { kind: 'video', asset: await session.project.putFile(clip), width: 128, height: 128, duration: 1, fps: 24 },
+    ]
+    const change = { width: spec.width, height: spec.height, creation: { studio: { spec, media } } }
+    expect(session.execute({ command: 'image.setRecipe', args: { id: nodes[0], recipe: change } }, undefined).ok).toBe(true)
+    await call('generate', { items: ['p1'] }, 't1', 'review')
+    const asked = await answer(false)
+    expect(asked[0]!.lines[0]!.facts).toContain('会先下载安装 FFmpeg')
+    expect(JSON.stringify(asked)).not.toContain(mesh)
+    expect(queued()).toEqual([])
   })
 
   it.each([

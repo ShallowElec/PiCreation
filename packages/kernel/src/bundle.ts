@@ -11,7 +11,7 @@ import { createReadStream } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import type { ProjectDocument } from '@picreation/core'
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
@@ -19,12 +19,13 @@ import { referencedAssets } from './assetUsage'
 import { extract } from './extract'
 import { LEDGER } from './ledger'
 import { FORMAT, type RawProject } from './formats'
-import { parseProjectFile, sourceProblem, unusable } from './project'
+import { MESH_BYTES } from './mesh'
+import { parseProjectFile, projectMesh, sourceProblem, unusable } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { pathFreeChanges, type StepFields } from './shared/exported'
-import { offersFor, readImage, type ImageParams } from './shared/image'
-import { ASSET_ID } from './shared/mediaId'
+import { IMAGE, offersFor, readImage, type ImageParams, type Recipe } from './shared/image'
+import { ASSET_ID, MESH_ID } from './shared/mediaId'
 import { autoV2, entryFor, entryOf, pathFree, pathIn, refHash, type FileFacts } from './shared/models'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from './shared/calls/assets'
 import { BUNDLE_EXTENSION } from './shared/calls/bundle'
@@ -205,16 +206,48 @@ async function readLedger(dir: string): Promise<Uint8Array | null> {
   return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
 }
 
-/** A grouped result travels as a whole, including its primary file and every video's poster. */
-function groupedFiles(p: ImageParams | null, include: (id: string) => void): void {
-  for (const result of p?.results ?? []) {
-    if (!result.extras) continue
-    include(result.asset)
-    if (result.poster) include(result.poster)
-    for (const extra of result.extras) {
-      include(extra.asset)
-      if (extra.poster) include(extra.poster)
-    }
+/** An unreadable card must not silently bypass the model checks by giving an invalid mesh id or placement. */
+function mentionsMesh(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false
+  if ('mesh' in value || ('kind' in value && (value.kind === 'scene3d' || value.kind === 'model3d'))) return true
+  if ('asset' in value && typeof value.asset === 'string' && MESH_ID.test(value.asset)) return true
+  return Object.values(value).some(mentionsMesh)
+}
+
+/** Grouped outputs and editable scenes travel as a whole, including sources used only in a previous run. */
+function bundleImage(node: NodeRecord, files: Set<string>): ImageParams | null {
+  const p = readImage(node)
+  if (!p) {
+    if (node.type === IMAGE && mentionsMesh(node.params)) throw refused('三维素材记录损坏，请检查模型和预览')
+    return null
+  }
+  const include = (media: Pick<ImageParams['results'][number], 'asset' | 'poster' | 'mesh'>) => {
+    files.add(media.asset)
+    if (media.poster) files.add(media.poster)
+    if (media.mesh) files.add(media.mesh)
+  }
+  const scene = (recipe: Recipe | null | undefined) => {
+    const studio = recipe?.creation?.studio
+    if (studio?.spec.kind !== 'scene3d' && studio?.spec.kind !== 'model3d') return false
+    for (const media of studio.media) include(media)
+    return true
+  }
+  scene(p.recipe)
+  for (const result of p.results) {
+    if (scene(result.made?.recipe) && !result.mesh) throw refused('三维成品缺少模型，请重新生成后再导出项目')
+    if (!result.extras && !result.mesh) continue
+    include(result)
+    for (const extra of result.extras ?? []) include(extra)
+  }
+  return p
+}
+
+async function bundleMesh(path: string, id: string): Promise<Buffer> {
+  try {
+    return (await projectMesh(path, id)).bytes
+  } catch (error) {
+    if (error instanceof KernelError && error.code === 'invalid') throw refused(error.message)
+    throw error
   }
 }
 
@@ -234,15 +267,14 @@ export async function bundleOf(o: {
   // Opening a project brings its file up to the current format and saves it, so what is saved is one.
   const file = JSON.parse(await readFile(join(o.dir, PROJECT), 'utf8')) as { name: string; document: ProjectDocument }
   const grouped = new Set<string>()
-  const collect = (id: string) => grouped.add(id)
   const nodes = Object.entries(file.document.nodes).map(([id, node]) => {
-    const p = readImage(node)
-    groupedFiles(p, collect)
+    const p = bundleImage(node, grouped)
     return [id, p ? { ...node, params: { ...node.params, ...pathFreeChanges(p, o.fields) } } : node] as const
   })
   const project = Buffer.from(JSON.stringify({ ...file, document: { ...file.document, nodes: Object.fromEntries(nodes) } }, null, 2))
   const assets: { id: string; path: string; bytes: number }[] = []
   for (const id of [...referencedAssets([file.document])].sort()) {
+    if (MESH_ID.test(id) && !grouped.has(id)) continue
     const path = o.assetPath(id)
     const bytes = path === null ? null : await sizeOf(path)
     if (bytes === null && grouped.has(id)) throw refused('创作工具的成品或附加素材丢失，请恢复素材后再导出项目')
@@ -271,7 +303,11 @@ export async function writeBundle(bundle: Bundle, write: (chunk: Uint8Array) => 
   await zip.add(MANIFEST, manifest, true)
   await zip.add(PROJECT, bundle.project, true)
   if (bundle.ledger) await zip.add(LEDGER, bundle.ledger, true)
-  for (const { id, path } of bundle.assets) await zip.addFile(`assets/${id}`, path)
+  for (const { id, path } of bundle.assets) {
+    // Downloads can start well after the manifest was made. Only write the bytes whose hash and contents we checked.
+    if (MESH_ID.test(id)) await zip.add(`assets/${id}`, await bundleMesh(path, id))
+    else await zip.addFile(`assets/${id}`, path)
+  }
   await zip.finish()
 }
 
@@ -321,8 +357,18 @@ async function readManifest(path: string): Promise<BundleManifest> {
 /** Refuses an asset that is missing or whose bytes are not those its name is the hash of. */
 async function checkAsset(path: string, id: string): Promise<void> {
   if ((await entrySize(path, `assets/${id}`)) === null) throw refused(`项目文件里缺少 assets/${id}`)
+  if (MESH_ID.test(id)) {
+    await bundleMesh(path, id)
+    return
+  }
   const hash = createHash('sha256')
-  for await (const piece of createReadStream(path)) hash.update(piece as Buffer)
+  let first = true
+  for await (const piece of createReadStream(path)) {
+    const bytes = piece as Buffer
+    if (first && bytes.toString('latin1', 0, 4) === 'glTF') throw refused('三维模型不能当作图片、视频或声音')
+    first = false
+    hash.update(bytes)
+  }
   if (hash.digest('hex') !== id.slice(0, 64)) throw refused(`项目文件里的 assets/${id} 已损坏：内容和名字对不上`)
   // A workflow's JSON is read as one later, so it is held to what a dropped one is.
   const problem = id.endsWith('.json') ? sourceProblem(await readFile(path, 'utf8')) : null
@@ -384,14 +430,19 @@ export async function unpackBundle(
   const manifestFits = atMost(MANIFEST, DOCUMENT_LIMIT)
   await unpackChecked(archive, temp, (path, size) => path === MANIFEST && manifestFits(size))
   const manifest = await readManifest(join(temp, MANIFEST))
-  // Before any of it is unpacked, as a workflow's JSON is read whole to be checked.
-  if (manifest.assets.some(({ id, bytes }) => id.endsWith('.json') && bytes > SOURCE_BYTES)) throw refused(SOURCE_TOO_LARGE)
   const listed = new Map<string, SizeCheck>([
     [MANIFEST, manifestFits],
     [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],
     [LEDGER, atMost(LEDGER, LEDGER_LIMIT)],
-    ...manifest.assets.map(({ id, bytes }): [string, SizeCheck] => [`assets/${id}`, exactly(`assets/${id}`, bytes)]),
   ])
+  // Check files read whole before extracting any of them.
+  for (const { id, bytes } of manifest.assets) {
+    const path = `assets/${id}`
+    if (listed.has(path)) throw refused('项目文件的清单有重复的素材')
+    if (id.endsWith('.json') && bytes > SOURCE_BYTES) throw refused(SOURCE_TOO_LARGE)
+    if (MESH_ID.test(id)) atMost('三维模型', MESH_BYTES)(bytes)
+    listed.set(path, exactly(path, bytes))
+  }
   await unpackChecked(archive, temp, (path, size) => {
     const fits = listed.get(path)
     if (!fits) throw refused(`项目文件里有清单上没有的文件：${path}`)
@@ -408,10 +459,12 @@ export async function unpackBundle(
     // Nothing but the bundle's contents can make these fail, a newer format among them.
     throw unusable(error)
   }
-  const requireListed = (id: string) => {
+  const grouped = new Set<string>()
+  for (const node of Object.values(file.document.nodes)) bundleImage(node, grouped)
+  for (const id of grouped) {
     if (!listed.has(`assets/${id}`)) throw refused('项目文件的清单缺少创作工具的成品或附加素材，请重新导出项目')
   }
-  for (const node of Object.values(file.document.nodes)) groupedFiles(readImage(node), requireListed)
+  if (manifest.assets.some(({ id }) => MESH_ID.test(id) && !grouped.has(id))) throw refused('三维模型没有对应的项目预览')
   await rm(join(temp, MANIFEST))
   const asked = cleanName(manifest.name)
   const free = await freeName(asked)

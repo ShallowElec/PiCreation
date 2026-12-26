@@ -120,7 +120,8 @@ export function suppliesStudioFiles(args: unknown): boolean {
         params.results.some(
           (r: unknown) =>
             isPlainObject(r) &&
-            (r.layers !== undefined ||
+            (r.mesh !== undefined ||
+              r.layers !== undefined ||
               r.tracking !== undefined ||
               r.extras !== undefined ||
               r.studioData !== undefined ||

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { stacked, type ProjectDocument } from '@picreation/core'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { triangle } from './fakeMesh'
 import { FORMAT } from './formats'
 import { fileSays } from './label/file'
 import { Project, writeAtomic } from './project'
@@ -167,6 +168,49 @@ describe('Project', () => {
     expect(await project.putAsset(png(200))).not.toBe(first)
     expect(await readdir(join(dir, 'assets'))).toHaveLength(2)
     expect(first).toMatch(/^[0-9a-f]{64}\.png$/)
+  })
+
+  it('stores a model independently of its job file, reuses it and restores a trashed copy on demand', async () => {
+    const project = await Project.open(dir, 'p', '0.1.0')
+    const file = join(dir, 'scene.glb')
+    const bytes = triangle()
+    const id = `${createHash('sha256').update(bytes).digest('hex')}.glb`
+    await writeFile(file, bytes)
+    expect(await project.putMesh(file)).toBe(id)
+    expect(await project.putMesh(file)).toBe(id)
+    await rm(file)
+    expect(await readdir(join(dir, 'assets'))).toEqual([id])
+    await project.trashFiles([id])
+    expect(await readFile(project.assetPath(id)!)).toEqual(bytes)
+  })
+
+  it('restores a model from the trash when reopening the original backup after a downgrade', async () => {
+    const project = await Project.open(dir, '船', '1.0.0')
+    const file = join(dir, 'scene.glb')
+    const bytes = triangle()
+    await writeFile(file, bytes)
+    const mesh = await project.putMesh(file)
+    await rm(file)
+    const preview = { asset: await project.putAsset(png(1)), width: 64, height: 64 }
+    const params = { name: '船', recipe: null, results: [{ ...preview, mesh }], current: 0, size: 200 }
+    await project.save({ nodes: { n: { ...node, params } }, edges: {} })
+    await Project.downgrade(dir, 10)
+    await project.trashFiles([mesh])
+    await writeFile(join(dir, 'project.json'), await readFile(join(dir, `project.v${FORMAT}.json`)))
+    const restored = await Project.open(dir, '船', '1.0.0')
+    expect(readImage(restored.document.nodes['n'])?.results).toEqual([{ ...preview, mesh }])
+    expect(await readFile(join(dir, 'assets', mesh))).toEqual(bytes)
+  })
+
+  it('keeps mesh storage separate from ordinary imports and never publishes an invalid model', async () => {
+    const project = await Project.open(dir, 'p', '0.1.0')
+    const file = join(dir, 'scene.glb')
+    await writeFile(file, triangle())
+    await expect(project.putFile(file)).rejects.toThrow('格式无法打开')
+    await expect(project.putAsset(triangle())).rejects.toThrow('not a PNG')
+    await writeFile(file, png(1))
+    await expect(project.putMesh(file)).rejects.toMatchObject({ code: 'invalid' })
+    expect(await readdir(join(dir, 'assets'))).toEqual([])
   })
 
   it('refuses bytes that are not a picture', async () => {
@@ -440,7 +484,7 @@ describe('Project', () => {
     await writeFile(file, JSON.stringify(old))
     await Project.open(dir, 'p', old.app)
     const upgraded = await readFile(file, 'utf8')
-    expect(JSON.parse(upgraded)).toEqual({ ...old, version: 10 })
+    expect(JSON.parse(upgraded)).toEqual({ ...old, version: FORMAT })
     expect(await Project.downgrade(dir, 9)).toEqual([])
     expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(old)
     const project = await Project.open(dir, 'p', old.app)
@@ -461,8 +505,9 @@ describe('Project', () => {
     const down = JSON.parse(await readFile(file, 'utf8')) as { document: ProjectDocument }
     expect(down.document.nodes['n']?.params).toEqual({ ...params, results: [prior, { ...image, extras: [extra] }] })
     expect(await readFile(join(dir, 'project.v9.json'), 'utf8')).toBe(JSON.stringify(old))
-    expect(await readFile(join(dir, 'project.v10.json'), 'utf8')).toBe(upgraded)
-    const second = (await readdir(dir)).find((name) => name.startsWith('project.v10.') && name !== 'project.v10.json')
+    const backup = `project.v${FORMAT}`
+    expect(await readFile(join(dir, `${backup}.json`), 'utf8')).toBe(upgraded)
+    const second = (await readdir(dir)).find((name) => name.startsWith(`${backup}.`) && name !== `${backup}.json`)
     expect(await readFile(join(dir, second!), 'utf8')).toBe(saved)
   })
 

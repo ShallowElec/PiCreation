@@ -75,6 +75,7 @@ import { acceptsAdmin, isLoopback } from './admin'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
+import { projectMesh } from './project'
 import { codePage } from './codePage'
 import { accountOf, PRINCIPAL_HEADER, principalFor, refusal, REQUEST_HEADER } from './auth'
 import type { FileStore } from './fileStore'
@@ -88,7 +89,7 @@ import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
 import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type Update } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
-import { ASSET_TYPES } from './shared/mediaId'
+import { ASSET_TYPES, assetType, MESH_ID } from './shared/mediaId'
 import { ACCOUNT_HEADER } from './shared/calls/worker'
 import { inWords, UNKNOWN } from './shared/reason'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
@@ -336,14 +337,17 @@ const writer = (res: ServerResponse) => (chunk: Uint8Array) =>
  * Sends a file, or the one byte range a `Range` header asks for, which is how a browser seeks in a video; false when
  * there is no such file. Several ranges in one request are answered with the whole file, which the standard allows.
  */
-async function sendFile(req: IncomingMessage, res: ServerResponse, path: string, type: string): Promise<boolean> {
-  const size = await stat(path).then(
-    (s) => (s.isFile() ? s.size : null),
-    (error: unknown) => {
-      if (missing(error)) return null
-      throw error
-    },
-  )
+async function sendFile(req: IncomingMessage, res: ServerResponse, path: string | Buffer, type: string): Promise<boolean> {
+  const size =
+    typeof path === 'string'
+      ? await stat(path).then(
+          (s) => (s.isFile() ? s.size : null),
+          (error: unknown) => {
+            if (missing(error)) return null
+            throw error
+          },
+        )
+      : path.length
   if (size === null) return false
   const headers = { 'content-type': type, 'cache-control': IMMUTABLE, 'accept-ranges': 'bytes' }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
@@ -364,7 +368,8 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, path: string,
     return true
   }
   // A browser that seeks again drops the request it no longer needs; that is not a failure.
-  await pipeline(createReadStream(path, { start, end }), res).catch((error: unknown) => {
+  const source = typeof path === 'string' ? createReadStream(path, { start, end }) : [path.subarray(start, end + 1)]
+  await pipeline(source, res).catch((error: unknown) => {
     if (!res.destroyed) throw error
   })
   return true
@@ -802,7 +807,18 @@ export async function serve(
       return thumb(res, asset && isThumbWidth(width) ? await kernel.thumbnail(asset, width) : null)
     }
     const path = kernel.assetPath(id)
-    if (!path || !(await sendFile(req, res, path, TYPES[extname(id)] ?? 'application/octet-stream'))) fail(res, 404, 'no such picture')
+    if (path && MESH_ID.test(id)) {
+      // A GLB loader may follow embedded links. A project folder can change outside the app: serve only the bytes checked.
+      const mesh = await projectMesh(path, id).catch((error: unknown) => {
+        if (missing(error) || (error instanceof KernelError && error.code === 'invalid')) return null
+        throw error
+      })
+      if (!mesh) return fail(res, 404, 'no such model')
+      res.setHeader('x-content-type-options', 'nosniff')
+      await sendFile(req, res, mesh.bytes, assetType(id))
+      return
+    }
+    if (!path || !(await sendFile(req, res, path, assetType(id)))) fail(res, 404, 'no such picture')
   }
 
   /** A file of 素材库, or a small picture of it. */

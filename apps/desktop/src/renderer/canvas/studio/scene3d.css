@@ -1,0 +1,176 @@
+.studio-scene {
+  --pia-sun: #fff0be;
+  --pia-edge: var(--pia-sun);
+  --pia-paper: #363638;
+  --sr-star: var(--pia-sun);
+  --surface-height: clamp(228px, 94dvh - 372px, 516px);
+  grid-template-columns: minmax(0, 1fr) clamp(306px, 34%, 360px);
+
+  & > aside {
+    align-content: start;
+    padding: 0 5px 5px;
+    scrollbar-width: thin;
+  }
+
+  & .choice button {
+    min-width: 0;
+    padding-inline: 5px;
+    background: var(--ui-inset);
+    color: var(--ui-dim);
+  }
+
+  & .choice button:hover,
+  & .scene-objects button:hover {
+    background: var(--ui-lift);
+    color: var(--ui-ink);
+  }
+
+  & .choice button[aria-checked='true'],
+  & .btn[aria-pressed='true'],
+  & .scene-objects button[aria-pressed='true'] {
+    background: var(--pia-paper);
+    color: var(--pia-sun);
+  }
+
+  & .scene-panels {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 5px;
+    background: var(--ui-pane);
+  }
+
+  & .scene-panels .choice {
+    grid-template-columns: 1fr 2fr 1fr 1fr 1fr;
+  }
+
+  & .scene-panels button {
+    padding-inline: 2px;
+  }
+
+  & .scene-stage {
+    container: scene-stage / inline-size;
+    font-variant-numeric: tabular-nums;
+  }
+
+  & .scene-transport {
+    display: grid;
+    grid-template-columns: auto auto minmax(38px, 1fr) auto auto auto;
+    align-items: center;
+    gap: 6px;
+    padding-inline: 4px;
+  }
+
+  & .scene-transport .btn {
+    min-width: 32px;
+  }
+
+  & .scene-transport small {
+    min-width: 8.75em;
+    white-space: nowrap;
+  }
+
+  & .scene-caption {
+    flex-wrap: wrap;
+    padding-inline: 4px;
+  }
+
+  & .scene-objects,
+  & .scene-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  & .scene-objects button,
+  & .scene-name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  & .scene-objects button {
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: var(--ui-inset);
+    color: var(--ui-dim);
+    font-size: 13px;
+    text-align: left;
+  }
+
+  & .scene-objects button:only-child {
+    grid-column: 1 / -1;
+  }
+
+  & .scene-objects img {
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    object-fit: contain;
+    background: var(--ui-ground);
+  }
+
+  & .scene-objects span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & .scene-name input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  & .scene-pair .label {
+    min-width: 2em;
+  }
+
+  & .scene-pair input.number {
+    width: 100%;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.scene-model {
+  & > aside .choice {
+    grid-template-columns: none;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+
+  & .scene-stage > .studio-preview img {
+    height: var(--surface-height);
+    background: repeating-conic-gradient(#232325 0 25%, #2a2a2c 0 50%) 0 0 / 20px 20px;
+  }
+}
+
+@container scene-stage (width < 426px) {
+  .studio-scene .scene-transport {
+    grid-template-columns: auto auto minmax(38px, 1fr) auto auto;
+
+    & small {
+      grid-column: 1 / -1;
+      justify-self: end;
+    }
+  }
+}
+
+@media (width >= 740px) and (height >= 680px) {
+  .studio-scene > aside {
+    max-height: min(94dvh - 240px, 640px);
+    overflow: auto;
+    scroll-padding-top: 48px;
+  }
+}
+
+@media (width < 740px) {
+  .studio-scene {
+    --surface-height: clamp(200px, 36dvh, 330px);
+    grid-template-columns: minmax(0, 1fr);
+
+    & > aside {
+      padding-inline: 4px;
+    }
+  }
+}

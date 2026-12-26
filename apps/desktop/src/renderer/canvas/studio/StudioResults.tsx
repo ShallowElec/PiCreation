@@ -1,7 +1,9 @@
-import { thumbUrl } from '@picreation/kernel/shared/api'
+import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import type { Result } from '@picreation/kernel/shared/image'
-import { studioDefault, studioMedia, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
-import { useState, type ReactNode } from 'react'
+import { newScene } from '@picreation/kernel/shared/scene3d'
+import { studioAccepts, studioDefault, studioMedia, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
+import { useMemo, useState, type ReactNode } from 'react'
+import { download } from '../../actions/files'
 import type { Choice, Start } from './actions'
 import { confidence, DetectedLines, editOf, ReadingList, readings } from './DetectedLines'
 import { MediaPicker, outputLabel, StudioExport, type EditorProps } from './fields'
@@ -9,6 +11,7 @@ import { checkEdits, lettering } from './lettering'
 import { PictureSurface } from './PictureSurface'
 import { PinInspection } from './PinsEditor'
 import { Preview } from './Preview'
+import { SceneViewport } from './SceneViewport'
 
 type Props = {
   start: Start
@@ -16,6 +19,7 @@ type Props = {
   busy: boolean
   online: boolean
   options: Choice[]
+  begin(choice: Choice, source: StudioMedia): void
   create(choice: Choice, studio: Studio): void
   edit(studio: Studio): void
   maskTools(clip: StudioMedia, mask: StudioMedia): ReactNode
@@ -26,6 +30,7 @@ type Props = {
 }
 
 export function resultsTitle(result: Result) {
+  if (result.mesh) return '查看 3D 模型'
   const { lines, instances, cameras, art, lut, words, pinFrames, pages } = result.studioData ?? {}
   if (art) return `矢量路径 · ${art.paths.length} 条`
   if (lut) return '查看调色表'
@@ -284,9 +289,65 @@ function ResultActions({ result, busy, edit, create, options, maskTools }: Props
   )
 }
 
+function MeshResult({ result, mesh, busy, online, options, begin, edit, save }: Props & { mesh: string }) {
+  // Inspect the exported model as one object. Reapplying the original scene would transform it twice.
+  const [spec] = useState(newScene)
+  const media = useMemo(() => [studioMedia(result)], [result])
+  const source = media[0]!
+  const original = result.made?.recipe.creation?.studio
+  const kind = original?.spec.kind
+  const scene = options.find((c) => c.tool.kind === 'scene3d' && studioAccepts(c.tool, source))
+  const disabled = busy || !online
+  return (
+    <div className="studio-picture studio-mesh">
+      <div>
+        {online && <SceneViewport spec={spec} media={media} />}
+        <div className="studio-picture-row">
+          {scene && (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={disabled}
+              data-studio-handoff="scene3d"
+              onClick={() => begin(scene, source)}
+            >
+              用模型新建场景
+            </button>
+          )}
+          {original && (kind === 'scene3d' || kind === 'model3d') && (
+            <button type="button" className="btn" disabled={disabled} data-studio-edit={kind} onClick={() => edit(original)}>
+              {kind === 'scene3d' ? '编辑原场景' : '重新建模'}
+            </button>
+          )}
+        </div>
+        {kind === 'scene3d' && <small>新场景把模型作为一个整体。要分别修改物体、灯光和相机，请编辑原场景。</small>}
+        {!scene && <small>请先在工具列表配置本机「三维场景」。</small>}
+      </div>
+      <aside>
+        <Preview media={source} label={outputLabel(result, 0)} />
+        <div className="studio-picture-row">
+          <button
+            type="button"
+            className="btn"
+            disabled={disabled}
+            data-studio-export="glb"
+            onClick={() => download(assetUrl(mesh), '三维模型.glb')}
+          >
+            导出 GLB
+          </button>
+          <button type="button" className="btn" disabled={disabled} data-studio-save="0" onClick={() => save(source, '三维模型')}>
+            模型另存为新卡
+          </button>
+        </div>
+      </aside>
+    </div>
+  )
+}
+
 export function StudioResults(props: Props) {
   const { start, result, online, busy, save, chooseMedia, retype, selectVoice } = props
   const [index, select] = useState(0)
+  if (result.mesh) return <MeshResult {...props} mesh={result.mesh} />
   if (result.studioData?.lines) return <TextResults result={result} retype={retype} />
   const outputs = [studioMedia(result), ...(result.extras ?? [])]
   const recipe = result.made?.recipe

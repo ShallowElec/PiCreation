@@ -132,11 +132,13 @@ interface Choice {
   asset: string
   poster?: string | undefined
   media?: StudioMedia
+  meshResult?: { id: string; index: number }
 }
 
 /** Zero is the main output. Attachments retain the order of their source frames, views or layers. */
 export function outputLabel(result: Result, index: number): string {
   const kind = result.made?.recipe.creation?.studio?.spec.kind
+  if (!index && result.mesh) return kind === 'model3d' ? '模型预览图' : result.kind === 'video' ? '渲染视频' : '渲染图'
   if (kind === 'separate') return index ? '剩余声音' : '目标声音'
   if (kind === 'colorize') return `上色帧 ${index + 1}`
   if (kind === 'concept') return index ? `主体蒙版 ${index}` : '主体合成图'
@@ -156,22 +158,36 @@ export function outputLabel(result: Result, index: number): string {
 }
 
 export function resolvedMedia(media: StudioMedia) {
-  return media.kind === 'image' || (media.duration && (media.kind === 'audio' || media.fps)) ? media : api.studioMediaInfo(media.asset)
+  if (media.kind === 'image' || (media.duration && (media.kind === 'audio' || media.fps))) return media
+  // Probing the movie cannot recover the model attached to this particular result.
+  const metadata = api.studioMediaInfo(media.asset)
+  return media.mesh ? metadata.then((info) => ({ ...media, ...info, mesh: media.mesh })) : metadata
 }
 
 /** Only scan the project while a picker is open. Prefer each card as seen, not the pre-edit version. */
-function projectMedia(nodes: State['doc']['nodes']): Choice[] {
+function projectMedia(nodes: State['doc']['nodes'], meshOnly: boolean): Choice[] {
   const choices: Choice[] = []
   const seen = new Set<string>()
   function add(name: string, media: StudioMedia, attachment = false) {
     // A mask may be identical to a preview, or two frames to each other. Keep their searchable roles.
-    if (!attachment && seen.has(media.asset)) return
-    seen.add(media.asset)
+    const key = media.mesh ? `${media.asset}:${media.mesh}` : media.asset
+    if (!attachment && seen.has(key)) return
+    seen.add(key)
     choices.push({ name, asset: media.asset, kind: media.kind, poster: media.poster, media })
   }
   for (const node of Object.values(nodes)) {
     const picture = readImage(node)
     if (!picture) continue
+    if (meshOnly) {
+      // The model belongs to the original take, never its edit steps, extras or recipe inputs.
+      picture.results.forEach((result, index) => {
+        if (!result.mesh || result.kind === 'audio') return
+        const media = studioMedia(result)
+        const name = index === picture.current ? picture.name : `${picture.name} · 结果 ${index + 1}`
+        choices.push({ name, kind: media.kind, asset: media.asset, poster: media.poster, media, meshResult: { id: node.id, index } })
+      })
+      continue
+    }
     const shown = shownResult(picture)
     if (shown) add(picture.name, studioMedia(shown))
     picture.results.forEach((result, i) => {
@@ -182,6 +198,7 @@ function projectMedia(nodes: State['doc']['nodes']): Choice[] {
     })
     picture.recipe?.creation?.studio?.media.forEach((m, i) => add(`${picture.name} · 输入 ${i + 1}`, m))
   }
+  if (meshOnly) return choices
   const { film } = readFilm(nodes)
   for (const { source } of film.materials) if (!seen.has(source.asset)) choices.push(source)
   for (const entity of film.entities) {
@@ -195,6 +212,7 @@ interface PickerProps {
   kinds: MediaKind[]
   label: string
   handoff?: StudioKind
+  meshOnly?: boolean
   onPick(media: StudioMedia): void
 }
 
@@ -218,11 +236,11 @@ export function MediaPicker(props: PickerProps) {
   )
 }
 
-function Picker({ store, kinds, onPick, label, close }: PickerProps & { close(): void }) {
+function Picker({ store, kinds, onPick, label, close, meshOnly = false }: PickerProps & { close(): void }) {
   const input = useRef<HTMLInputElement>(null)
-  const [visit] = useState(() => store.operation())
+  const [visit] = useState(() => ({ ...store.operation(), cuts: store.cuts }))
   const nodes = useStore(store, (s) => s.doc.nodes)
-  const all = useMemo(() => projectMedia(nodes), [nodes])
+  const all = useMemo(() => projectMedia(nodes, meshOnly), [nodes, meshOnly])
   const [filter, search] = useState('')
   const query = filter.trim().toLowerCase()
   const shown = all.filter((c) => kinds.includes(c.kind) && c.name.toLowerCase().includes(query))
@@ -237,7 +255,7 @@ function Picker({ store, kinds, onPick, label, close }: PickerProps & { close():
   }, [])
   const pick = async (source: Choice | File) => {
     if (busy) return
-    const live = () => active.current && visit.here() && holds(store.state, 'edit') && store.state.online
+    const live = () => active.current && visit.here() && visit.cuts === store.cuts && holds(store.state, 'edit') && store.state.online
     if (!live()) return setError('项目已断开或没有编辑权限')
     setBusy(true)
     setError('')
@@ -255,6 +273,14 @@ function Picker({ store, kinds, onPick, label, close }: PickerProps & { close():
         media = await api.studioMediaInfo(asset)
       }
       if (!live()) return
+      if ('asset' in source && source.meshResult) {
+        const { id, index } = source.meshResult
+        const node = store.state.doc.nodes[id]
+        if (node !== nodes[id]) {
+          const result = readImage(node)?.results[index]
+          if (result?.asset !== media.asset || result.mesh !== media.mesh) throw new Error('原模型已更改，请重新选择')
+        }
+      }
       if (!kinds.includes(media.kind)) throw new Error(`请选择${kinds.map((k) => typeName[k]).join('、')}`)
       onPick(media)
       close()
@@ -271,21 +297,25 @@ function Picker({ store, kinds, onPick, label, close }: PickerProps & { close():
     <StudioDialog picker label={label} close={close}>
       <header className="studio-header">
         <strong>{label}</strong>
-        <button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>
-          从本地导入
-        </button>
-        <input
-          type="file"
-          ref={input}
-          hidden
-          aria-label={`本地文件：${label}`}
-          accept={kinds.map((k) => formats[k]).join(',')}
-          onChange={(e) => {
-            const file = e.target.files?.[0]
-            e.target.value = ''
-            if (file) void pick(file)
-          }}
-        />
+        {!meshOnly && (
+          <>
+            <button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>
+              从本地导入
+            </button>
+            <input
+              type="file"
+              ref={input}
+              hidden
+              aria-label={`本地文件：${label}`}
+              accept={kinds.map((k) => formats[k]).join(',')}
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (file) void pick(file)
+              }}
+            />
+          </>
+        )}
         <button type="button" className="btn" aria-label="取消选择素材" onClick={close}>
           <Close />
         </button>
@@ -296,14 +326,20 @@ function Picker({ store, kinds, onPick, label, close }: PickerProps & { close():
           type="search"
           autoFocus
           aria-label="搜索项目素材"
-          placeholder="搜索卡片、素材或角色"
+          placeholder={meshOnly ? '搜索画布上的模型' : '搜索卡片、素材或角色'}
           value={filter}
           onChange={(e) => search(e.target.value)}
         />
         {busy && <p role="status">正在读取素材…</p>}
         {error && <p role="alert">{error}</p>}
         {!shown.length && (
-          <p className="quiet">{query ? '未找到匹配的素材' : `暂无${kinds.map((k) => typeName[k]).join('、')}，可从本地导入`}</p>
+          <p className="quiet">
+            {query
+              ? '未找到匹配的素材'
+              : meshOnly
+                ? '画布上暂无模型，请先用「图片建模」生成。'
+                : `暂无${kinds.map((k) => typeName[k]).join('、')}，可从本地导入`}
+          </p>
         )}
         <div className="studio-sources">
           {shown.map((item, index) => {
@@ -326,7 +362,10 @@ function Picker({ store, kinds, onPick, label, close }: PickerProps & { close():
                   <span>音频</span>
                 )}
                 <span>{name}</span>
-                <small>{typeName[kind]}</small>
+                <small>
+                  {item.media?.mesh && 'GLB · '}
+                  {typeName[kind]}
+                </small>
               </button>
             )
           })}

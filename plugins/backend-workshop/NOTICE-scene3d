@@ -1,0 +1,29 @@
+MediaPipe Pose Landmarker Lite, BlazePose GHUM 3D, FP16 version 1 (Google)
+MediaPipe Tasks for Python 0.10.33, The MediaPipe Authors
+Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker
+https://developers.google.com/edge/mediapipe/legal/tos
+https://github.com/google-ai-edge/mediapipe/tree/v0.10.33
+
+The unmodified pose detector and landmark model bundle is downloaded
+separately from Google's versioned storage or its published LiteRT repository.
+https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
+https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite/blob/105f65fd3484e46a25fe517a3722932d4392083c/README.md
+SHA-256: 59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a
+
+Apache 2.0 permits use, modification and commercial redistribution subject
+to its conditions, including providing the license, retaining applicable
+notices and identifying changed files. No warranty is provided. Pose and
+depth estimates are for animation, not identification or medical measurement.
+
+Blender 4.5 LTS, bpy 4.5.18, copyright 2011–2026 Blender Foundation
+and contributors. Installed separately as a Python module.
+GNU General Public License, version 3 or later (GPL-3.0-or-later).
+https://pypi.org/project/bpy/4.5.18/
+https://github.com/blender/blender/tree/v4.5.18
+https://github.com/blender/blender/blob/v4.5.18/release/license/license.md
+
+Blender may be used commercially. Redistribution of Blender or modified
+versions requires compliance with the GPL, including the corresponding
+source and license obligations. The GPL does not automatically apply to
+artwork created with Blender.

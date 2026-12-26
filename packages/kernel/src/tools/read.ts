@@ -9,7 +9,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, CreativeTools, ModelField, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendInfo, BackendModel, RunState } from '../shared/api'
+import type { BackendInfo, BackendModel, BackendSummary, RunState } from '../shared/api'
 import type { Drawing } from '../shared/drawing'
 import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
@@ -45,6 +45,8 @@ import { withoutSecrets } from '../said'
 import { OWNER } from '../auth'
 import { computeModels, localStudio, matchesCompute } from '../computeTarget'
 import { KernelError } from '../shared/rpc'
+import { newScene } from '../shared/scene3d'
+import { sizeText } from '../shared/size'
 import { keyReason, notApproved } from '../shared/standing'
 import { runsOf } from '../shared/steps'
 import { studioNativeSize, studioSummary, studioTitle, type Studio } from '../shared/studio'
@@ -238,6 +240,7 @@ function brief(
   const prompt = p.recipe && runRecipe(doc, s.id, p.recipe).prompt
   const current = currentResult(p)
   const studio = p.recipe?.creation?.studio
+  const model = current?.mesh ? p.current : p.results.findIndex((r) => r.mesh)
   const from = p.recipe ? promptFrom(doc, s.id, handles) : ''
   const own = followsShot(doc, s.id) ? " (its shot's words)" : ''
   const shot = shots.get(p.shotId ?? '')
@@ -248,6 +251,7 @@ function brief(
       p.recipe ? `${excerpt(p.recipe.model)} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
       state(doc, s.id, runs.get(s.id)),
       ...(studio ? [studioSummary(studio)] : []),
+      ...(model >= 0 ? [`GLB available on #${model + 1}`] : makesMesh(studio?.spec.kind) ? ['GLB planned'] : []),
       ...(current && kindOf(current) !== 'image' ? [kindOf(current)] : []),
       ...(current?.layers ? [plural(current.layers.length, 'layer')] : []),
       ...(current?.tracking ? ['mask and trajectory'] : []),
@@ -319,8 +323,47 @@ function drawingText(handle: string, drawing: Drawing): string {
   return `Editable ${drawing.kind} drawing (draw_control reuse: "${handle}").${base} ${data}`
 }
 
+const makesMesh = (kind: Studio['spec']['kind'] | undefined) => kind === 'model3d' || kind === 'scene3d'
+
+/** Use the backend's offer id for setup, not a recipe id that may have changed to a file hash. */
+function studioGuide(model: BackendModel, backend: BackendSummary | undefined, problem?: string) {
+  const kind = model.creative?.studio?.kind
+  if (!kind) return []
+  const local = localStudio(model, backend)
+  const lines = [local ? `edit_studio: ${studioTitle[kind]}` : 'studio unavailable on this backend']
+  const library = local ? backend?.library : undefined
+  const item = library?.items.find((entry) => entry.kind === 'model' && entry.id === (model.offer ?? model.id))
+  const licence = model.licence ?? item?.licence
+  if (licence)
+    lines.push(
+      `licence ${excerpt(withoutSecrets(licence.name))}${licence.commercial ? '' : ' (restricted commercial use)'}; only the person may confirm terms in the app`,
+    )
+  if (!local || !backend || !makesMesh(kind)) return lines
+  if (kind === 'model3d')
+    lines.push('One still → textured or vertex-colored GLB + 768×768 PNG. Use the result in scene3d or export_studio glb.')
+  if (kind === 'scene3d')
+    lines.push(
+      'Find GLB results with find_items mesh:true. Place 1–6 models, edit materials, lights and camera, optionally rig one humanoid and transfer motion. FFmpeg required for motion or video. Render PNG or silent WebM + assembled GLB.',
+      `Single-model spec: ${JSON.stringify(newScene())}`,
+    )
+  if (model.processorOnly) lines.push('CPU')
+  if (item?.note) lines.push(excerpt(withoutSecrets(item.note)))
+  if (item?.tip) lines.push(excerpt(withoutSecrets(item.tip), 220))
+  if (!problem) return lines
+  const reason = library?.unsupported ?? library?.problem ?? backend.problem ?? backend.busy
+  if (reason && reason !== problem) lines.push(excerpt(withoutSecrets(reason), 160))
+  if (!item || model.unfit !== undefined || model.approval || library?.unsupported || library?.problem) return lines
+  if (item.state === 'downloading' && !item.paused) lines.push('Installation in progress. Check find_models again before generating.')
+  else if (item.state === 'available' || item.state === 'failed' || item.paused)
+    lines.push(
+      `Needs local installation${item.setup ? ' including the managed Python environment' : ''}${item.size ? ` (model files: ${sizeText(item.size)})` : ''}. Check prepare_compute first. With owner permission request do_actions libraryCall args ${JSON.stringify(['download', [item.id], backend.id])}, then wait_for_run and check find_models again.`,
+    )
+  return lines
+}
+
 function creativeCapability(tools: CreativeTools | undefined, name: string): boolean {
   if (!tools) return false
+  if (name === '3d') return makesMesh(tools.studio?.kind)
   if (tools.studio && (name === 'studio' || name === tools.studio.kind || name === studioTitle[tools.studio.kind])) return true
   switch (name) {
     case 'regions':
@@ -348,7 +391,12 @@ function creativeCapability(tools: CreativeTools | undefined, name: string): boo
 function studioView({ spec, media }: Studio) {
   return {
     spec: spec.kind === 'grade' && spec.lut ? { ...spec, lut: 'saved look; reuse this recipe' } : spec,
-    media: media.map(({ asset: _asset, poster: _poster, ...file }, input) => ({ input, ...file })),
+    media: media.map(({ asset: _asset, poster: _poster, mesh, ...file }, input) => ({
+      input,
+      ...file,
+      ...(mesh && { mesh: true }),
+      ...(spec.kind === 'scene3d' && { role: input < spec.objects.length ? 'model' : file.kind === 'image' ? 'texture' : 'motion' }),
+    })),
   }
 }
 
@@ -358,7 +406,8 @@ function studioDetail(studio: Studio, handle: string, result?: number) {
   const data = JSON.stringify(view)
   const detail =
     data.length > 10_000 ? `Inputs: ${JSON.stringify(view.media)}. Call inspect_item with studioOffset: 0${saved} for the full spec.` : data
-  return `${studioSummary(studio)}. Native output: ${JSON.stringify(studioNativeSize(studio))}. edit_studio reuse: "${handle}"${saved}. ${detail}`
+  const model = makesMesh(studio.spec.kind) ? ' + reusable GLB' : ''
+  return `${studioSummary(studio)}. Native output: ${JSON.stringify(studioNativeSize(studio))}${model}. edit_studio reuse: "${handle}"${saved}. ${detail}`
 }
 
 /** A run or a list of cards advertises evidence without attaching text, pixels or a binary look. */
@@ -410,6 +459,11 @@ function resultDetails(selected: Result, own: string, nth: number): string[] {
   const lines: string[] = []
   const ref = `card:"${own}",result:${nth}`
   const spec = made?.recipe.creation?.studio?.spec
+  if (selected.mesh)
+    lines.push(
+      `GLB available on #${nth} with ${kindOf(selected)} preview ${selected.width}×${selected.height}${selected.duration ? ` ${selected.duration}s` : ''}${selected.fps ? ` ${selected.fps} fps` : ''}. Use {${ref}} as one model in scene3d media or export_studio {item:"${own}",result:${nth},format:"glb"}.`,
+      ...(spec?.kind === 'scene3d' ? [`To edit its original parts instead, use edit_studio {reuse:"${own}",result:${nth}}.`] : []),
+    )
   if (made?.note && spec) lines.push(`Result #${nth} note: ${JSON.stringify(excerpt(withoutSecrets(made.note), 500))}`)
   if (extras) {
     const label = (spec && extrasOf[spec.kind]) ?? 'secondary outputs'
@@ -611,6 +665,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       model: z.string().min(1).optional().describe('Part of the model id, in any case'),
       seed: z.int().optional().describe('The seed of the recipe or of any result'),
       liked: z.boolean().optional().describe('true: has a liked result; false: has none'),
+      mesh: z.boolean().optional().describe('true: has a reusable GLB on at least one result; inspect_item lists the result numbers.'),
       frame: handle('f').optional(),
       after: z
         .string()
@@ -621,7 +676,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     }),
     source: 'builtin',
     does: ['page.search'],
-    async run({ text, model, seed, liked, frame, after, page }, ctx) {
+    async run({ text, model, seed, liked, mesh, frame, after, page }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
       const { pictures, texts, notes, frames } = sceneOf(doc)
@@ -638,12 +693,13 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           (model === undefined || !!p.recipe?.model.toLowerCase().includes(model.toLowerCase())) &&
           (seed === undefined || p.recipe?.seed === seed || made.some((m) => m.seed === seed)) &&
           (liked === undefined || p.results.some((r) => r.liked) === liked) &&
+          (mesh === undefined || p.results.some((r) => r.mesh) === mesh) &&
           (members === undefined || members.includes(id)) &&
           (since === undefined || made.some((m) => m.at !== undefined && m.at >= since))
         )
       })
       // A text has no model, seed, likes or results, so as in the page's search any other filter leaves texts out, and notes.
-      const wordsAlone = words !== undefined && [model, seed, liked, frame, after].every((f) => f === undefined)
+      const wordsAlone = words !== undefined && [model, seed, liked, mesh, frame, after].every((f) => f === undefined)
       const say = ({ t }: SceneText) => wordsAlone && `${t.name}\n${t.text}`.toLowerCase().includes(words)
       const [textHits, noteHits] = [texts.filter(say), notes.filter(say)]
       // Nodes keep the order they were added in, so the last is the newest.
@@ -676,7 +732,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '查看卡片',
     description:
       'One picture in full: its saved recipe, effective creative tools and run plan, inactive settings, reusable control drawing, inputs and outputs with their roles, ' +
-      'results and edit steps, frozen studio inputs, OCR lines, instance boxes, aligned words, manga pages, paths, looks, pin intervals, cameras and extras. Includes the selected generation’s addMaterials id when available. ' +
+      'results and edit steps, frozen studio inputs, GLB availability, scene parts, rigs, materials, OCR lines, instance boxes, aligned words, manga pages, paths, looks, pin intervals, cameras and extras. Includes the selected generation’s addMaterials id when available. ' +
       'With images:true, also the shown picture or a chosen result, image extra or layer, at most 1568 pixels on its longest side. ' +
       'Or one text or note in full: its name, the pictures a text feeds, and all its words.',
     effect: 'read',
@@ -804,6 +860,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               `${r.width}×${r.height}`,
               ...(made ? (made.seed === undefined ? [] : [`seed ${made.seed}`]) : ['imported']),
               ...(r.fps ? [`${r.fps} fps`] : []),
+              ...(r.mesh ? ['GLB available'] : []),
               ...(r.layers ? [plural(r.layers.length, 'layer')] : []),
               ...(r.tracking ? ['mask and trajectory'] : []),
               ...(r.extras ? [plural(r.extras.length, 'extra')] : []),
@@ -963,13 +1020,13 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       'Pass the model id and runsOn directly to create_pictures, edit_recipes or edit_studio unless the backend is already selected.',
     effect: 'read',
     input: z.object({
-      text: z.string().min(1).optional().describe('Part of the model id or name, in any case'),
+      text: z.string().min(1).optional().describe('Part of the model id, name, studio title or offer id, in any case'),
       capability: z
         .string()
         .min(1)
         .optional()
         .describe(
-          `Such as text-to-image, inpaint, regions, palette, style, snapback, transparent, motion, drawing, pose, scribble or lineart. For local editing use studio, a Chinese tool title or a kind: ${Object.keys(studioTitle).join(', ')}.`,
+          `Such as text-to-image, inpaint, regions, palette, style, snapback, transparent, motion, drawing, pose, scribble or lineart. Use 3d for local GLB tools including those not installed (omit ready). For local editing use studio, a Chinese tool title or a kind: ${Object.keys(studioTitle).join(', ')}.`,
         ),
       ready: z.boolean().optional().describe('true: only models that can run now'),
     }),
@@ -985,7 +1042,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           return 'needs a supported local studio backend'
         if (model.approval) return notApproved(model.approval)
         if (model.unfit !== undefined) return model.unfit
-        if (model.lacking?.length) return `缺少${model.lacking.join('、')}`
+        if (model.lacking?.length)
+          return makesMesh(model.creative?.studio?.kind) ? `needs ${model.lacking.join(', ')}` : `缺少${model.lacking.join('、')}`
         if (b.machineOffline) return 'machine offline'
         return b.missing ?? keyReason(b) ?? (b.ready ? undefined : (b.problem ?? 'backend not ready'))
       }
@@ -997,12 +1055,13 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           capability &&
           (capability.startsWith('studio-') ||
             capability === 'studio' ||
+            capability === '3d' ||
             (studio && (capability === studio.kind || capability === studioTitle[studio.kind]))) &&
           !localStudio(m, backends.get(m.backend))
         )
           return false
         if (words !== undefined) {
-          const title = studio ? `${studio.kind}\n${studioTitle[studio.kind]}` : ''
+          const title = studio ? `${m.offer ?? ''}\n${studio.kind}\n${studioTitle[studio.kind]}` : ''
           if (!`${m.id}\n${m.name}${m.fileSuffix ?? ''}\n${title}`.toLowerCase().includes(words)) return false
         }
         return capability === undefined || m.capabilities.includes(capability) || creativeCapability(m.creative, capability)
@@ -1027,10 +1086,15 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (!found.length && (compute || ready !== false)) {
         const reasons = new Set<string>()
         for (const model of info.models) {
-          if ((compute && !matchesCompute(backends.get(model.backend), compute)) || !matches(model)) continue
+          const backend = backends.get(model.backend)
+          if ((compute && !matchesCompute(backend, compute)) || !matches(model)) continue
           const why = blocked(model)
-          if (why) reasons.add(excerpt(why, 100))
-          if (reasons.size === 3) break
+          if (!why) continue
+          reasons.add(excerpt(why, 100))
+          // A scoped search lists only runnable models. Give setup guidance separately, never for another target.
+          if (compute && ready !== true && (words || capability) && makesMesh(localStudio(model, backend)?.kind))
+            head.push(`Not ready: ${excerpt(model.id, 100)} · ${studioGuide(model, backend, why).join(' · ')}`)
+          if (reasons.size === 3 || head.length >= 3) break
         }
         const recovery =
           ready !== false && (compute === 'remote' || ((!compute || compute === 'owned') && !reasons.size))
@@ -1067,14 +1131,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(m.tiers.length ? [`tiers ${excerpt(m.tiers.join(', '))}`] : []),
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
           ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
-          ...(m.creative?.studio
-            ? [localStudio(m, b) ? `edit_studio: ${studioTitle[m.creative.studio.kind]}` : 'studio unavailable on this backend']
-            : []),
-          ...(m.licence && m.creative?.studio
-            ? [
-                `licence ${excerpt(withoutSecrets(m.licence.name))}${m.licence.commercial ? '' : ' (restricted commercial use)'}; only the person may confirm terms in the app`,
-              ]
-            : []),
+          ...(m.creative?.studio ? studioGuide(m, b, why) : []),
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
             ? [`video durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`]
             : []),

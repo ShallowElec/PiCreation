@@ -1,22 +1,37 @@
 import { studioSpecSchema, trajectorySchema, type StudioTool, type StudioKind, type StudioSpec } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { mediaAssetSchema, kindOf, type MediaAsset } from './media'
-import { PICTURE_ID, mediaKindOf } from './mediaId'
+import { PICTURE_ID, MESH_ID, mediaKindOf } from './mediaId'
+import { newScene, sceneProblem } from './scene3d'
 
 /** Frozen media references belong to the project, never to a plugin's parameter bag. */
 const source = mediaAssetSchema
   .required({ kind: true })
-  .extend({ poster: z.string().regex(PICTURE_ID).optional() })
+  .extend({ poster: z.string().regex(PICTURE_ID).optional(), mesh: z.string().regex(MESH_ID).optional() })
   .strict()
   .refine((m) => mediaKindOf(m.asset) === m.kind || (m.kind === 'audio' && m.asset.endsWith('.mp4')), '素材格式与类型不符')
 export type StudioMedia = z.infer<typeof source>
-export const extrasSchema = z.array(source).min(1).max(12)
-export function studioMedia(m: MediaAsset): StudioMedia {
-  const { asset, width, height, poster, duration, fps } = m
-  return { kind: kindOf(m), asset, width, height, ...(poster && { poster }), ...(duration && { duration }), ...(fps && { fps }) }
+const flat = source.refine((m) => m.mesh === undefined, '附加媒体不能携带三维模型')
+export const extrasSchema = z.array(flat).min(1).max(12)
+export function studioMedia(m: MediaAsset & { mesh?: string | undefined }): StudioMedia {
+  const { asset, width, height, poster, duration, fps, mesh } = m
+  return {
+    kind: kindOf(m),
+    asset,
+    width,
+    height,
+    ...(poster && { poster }),
+    ...(duration && { duration }),
+    ...(fps && { fps }),
+    ...(mesh && { mesh }),
+  }
 }
 export const studioSchema = z
   .strictObject({ spec: studioSpecSchema, media: z.array(source).max(15) })
+  .refine(({ spec, media }) => {
+    const objects = spec.kind === 'scene3d' ? spec.objects.length : 0
+    return media.length >= objects && media.every((m, i) => (i < objects ? !!m.mesh && m.kind !== 'audio' : !m.mesh))
+  }, '三维模型只能放在场景物体对应的素材位')
   .refine(
     ({ spec, media }) => (spec.kind === 'voice' ? media.length === 0 : media.length > 0),
     '声音设计只需台词和描述，其余工具请先选择素材',
@@ -28,6 +43,20 @@ export const studioSchema = z
     '请给每份素材分别指定用途',
   )
 export type Studio = z.infer<typeof studioSchema>
+
+/** Reusing the render as an ordinary picture or movie does not copy the attached model into the new recipe. */
+export function cleanStudioMedia(studio: Studio): Studio {
+  const count = studio.spec.kind === 'scene3d' ? studio.spec.objects.length : 0
+  if (!studio.media.some((m, i) => i >= count && m.mesh !== undefined)) return studio
+  return {
+    ...studio,
+    media: studio.media.map((m, i) => {
+      if (i < count || !m.mesh) return m
+      const { mesh: _, ...preview } = m
+      return preview
+    }),
+  }
+}
 export type TimedPoint = z.infer<typeof trajectorySchema>[number]
 const offset = z.number().min(-2).max(2)
 export const MAX_LAYERS = 32
@@ -42,7 +71,7 @@ export const layerSchema = z.strictObject({
 })
 export type Layer = z.infer<typeof layerSchema>
 export const layersSchema = z.array(layerSchema).min(1).max(MAX_LAYERS)
-export const trackingSchema = z.strictObject({ mask: source.refine((m) => m.kind === 'video'), points: trajectorySchema })
+export const trackingSchema = z.strictObject({ mask: flat.refine((m) => m.kind === 'video'), points: trajectorySchema })
 
 export const studioTitle: Record<StudioKind, string> = {
   annotate: '批注改图',
@@ -77,6 +106,8 @@ export const studioTitle: Record<StudioKind, string> = {
   manga: '漫画拆解',
   tween: '线稿补间',
   keyer: '绿幕抠像',
+  model3d: '图片建模',
+  scene3d: '三维场景',
 }
 
 export const studioNeedsPrompt = (kind: StudioKind): boolean =>
@@ -87,6 +118,7 @@ export function studioAccepts(tool: StudioTool, media?: StudioMedia): boolean {
   const { kind } = tool
   if (kind === 'voice') return true
   if (!media) return false
+  if (kind === 'scene3d') return !!media.mesh && media.kind !== 'audio'
   if (kind === 'reference') return media.kind === 'image' || !!tool[media.kind]
   if (kind === 'separate' || kind === 'align') return media.kind !== 'image' && !!tool[media.kind]
   if (kind === 'grade') return media.kind !== 'audio'
@@ -100,6 +132,10 @@ export function studioDefault(kind: StudioKind, first?: StudioMedia): Studio {
   if (!first) throw new Error('请先选择创作素材')
   const media = [first]
   switch (kind) {
+    case 'model3d':
+      return { media, spec: { kind, resolution: 128, texture: 1024, fill: 0.85, background: 'remove' } }
+    case 'scene3d':
+      return { media, spec: newScene() }
     case 'ink':
       return { media, spec: { kind, style: 0 } }
     case 'pins':
@@ -184,6 +220,10 @@ export function studioOutput({ spec, media }: Studio): 'image' | 'video' | 'audi
     case 'align':
     case 'separate':
       return 'audio'
+    case 'scene3d':
+      return spec.output
+    case 'model3d':
+      return 'image'
     case 'ink':
     case 'vector':
     case 'manga':
@@ -251,6 +291,9 @@ export function studioSize({ spec, media }: Studio): { width: number; height: nu
   const width = first?.width ?? 832,
     height = first?.height ?? 480
   const seconds = (m?: StudioMedia) => Math.max(1, Math.min(60, m?.duration ?? 1))
+  if (spec.kind === 'model3d') return { width: 768, height: 768 }
+  if (spec.kind === 'scene3d')
+    return { width: spec.width, height: spec.height, ...(spec.output === 'video' && { duration: spec.seconds, fps: spec.fps }) }
   if (spec.kind === 'tryon') return { width: 576, height: 864 }
   if (spec.kind === 'voice') return { width: 1024, height: 256 }
   if (spec.kind === 'separate' || spec.kind === 'align') return { width: 1024, height: 256, duration: seconds(media[0]) }
@@ -372,8 +415,11 @@ export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' 
   if (spec.kind !== tool.kind) return `当前模型不支持「${studioTitle[spec.kind]}」，请重新选择本机模型`
   if (!media.length && spec.kind !== 'voice') return '请选择素材'
   if (tool.maxInputs && media.length > tool.maxInputs) return `最多使用 ${tool.maxInputs} 份素材`
-  const checked = studioSchema.safeParse(studio)
-  if (!checked.success) return `请检查${studioTitle[spec.kind]}的素材、数量或参数范围`
+  const checked = studioSchema.safeParse(cleanStudioMedia(studio))
+  if (!checked.success)
+    return spec.kind === 'scene3d'
+      ? (checked.error.issues[0]?.message ?? '请检查场景参数')
+      : `请检查${studioTitle[spec.kind]}的素材、数量或参数范围`
   if (studioOutput(studio) !== output) return '输出类型与创作工具不符，请重新保存创作设置'
   if (spec.kind === 'voice') return null
   const first = media[0]!
@@ -397,6 +443,15 @@ export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' 
     }
   }
   switch (spec.kind) {
+    case 'model3d':
+      if (media.length !== 1 || first.kind !== 'image') return '请使用一张主体清晰的图片建模'
+      return Math.min(first.width, first.height) < 32 ||
+        Math.max(first.width, first.height) > 8192 ||
+        first.width * first.height > 4096 ** 2
+        ? '建模需要宽高各 32–8192 像素且总像素不超过 4096 × 4096 的图片'
+        : null
+    case 'scene3d':
+      return sceneProblem(spec, media)
     case 'ink':
       return images === media.length && images <= 12 ? null : '请添加 1–12 张插画'
     case 'vector':
@@ -602,6 +657,12 @@ export function studioInstructions({ spec, media }: Studio, prompt: string): { s
 export function studioSummary({ spec, media }: Studio): string {
   const title = studioTitle[spec.kind]
   switch (spec.kind) {
+    case 'model3d':
+      return `${title} · 网格 ${spec.resolution} · ${spec.texture ? `${spec.texture} 像素贴图` : '顶点色'}`
+    case 'scene3d': {
+      const rig = spec.objects.find((o) => o.rig)?.rig
+      return `${title} · ${spec.objects.length} 个物体 · ${spec.lights.length} 盏灯${rig ? (rig.motion !== undefined ? ' · 动作迁移' : ' · 骨骼绑定') : ''} · ${spec.width}×${spec.height} · ${spec.output === 'video' ? `${spec.seconds} 秒 · ${spec.fps} 帧/秒` : `第 ${spec.frame + 1} 帧`}`
+    }
     case 'ink':
       return `${title} · ${spec.style ? '细节' : '轮廓'} · ${media.length} 张`
     case 'vector':

@@ -31,6 +31,8 @@ const guides: [StudioKind[], string][] = [
     'One-to-All 1.3B-v2 · Windows 或 Linux x64，支持 BF16 的 NVIDIA 显卡，显存至少 12 GiB，系统内存至少 16 GiB（推荐 24 GiB）。模型文件约占 30.16 GB，另需运行环境与缓存空间。',
   ],
   [['spatial'], 'DA3 Small · CPU。下载模型并安装 FFmpeg。'],
+  [['model3d'], 'TripoSR · 安装建模和前景分离模型。'],
+  [['scene3d'], '本机渲染与姿态识别。输出视频或从视频迁移动作需要 FFmpeg。'],
   [
     ['videoEdit', 'remake'],
     'Tela · Windows 或 Linux x64，NVIDIA RTX 30/40/50 系列，驱动 570 及以上。MiniMax H3 社区许可不覆盖欧盟、英国、韩国和美国。确认符合许可后，导入 H3 或 Viggle INT4 模型文件夹。',
@@ -72,7 +74,22 @@ export function StudioAsks({ store }: { store: Store }) {
   )
 }
 
-const bundled: StudioKind[] = ['ink', 'pins', 'vector', 'align', 'voice', 'grade', 'tryon', 'matte', 'clean', 'manga', 'tween', 'keyer']
+const bundled: StudioKind[] = [
+  'ink',
+  'pins',
+  'vector',
+  'align',
+  'voice',
+  'grade',
+  'tryon',
+  'matte',
+  'clean',
+  'manga',
+  'tween',
+  'keyer',
+  'model3d',
+  'scene3d',
+]
 const needed = (item: LibraryItem) => item.kind === 'model' && item.state !== 'installed' && item.state !== 'update'
 const local = (engine: BackendSummary) => engine.local && !engine.machine && !engine.cloud && !engine.billed
 

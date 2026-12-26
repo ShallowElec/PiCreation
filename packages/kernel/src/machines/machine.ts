@@ -57,7 +57,7 @@ import {
   type WorkerLine,
   type WorkerState,
 } from '../shared/calls/worker'
-import { ASSET_TYPES } from '../shared/mediaId'
+import { MEDIA_TYPES } from '../shared/mediaId'
 import { costSchema } from '../shared/steps'
 import {
   cardSchema,
@@ -303,7 +303,7 @@ interface Upload {
 }
 
 /** A picture's file name for a media type, so whoever reads it by name sees its format. */
-const extensionOf = (mime: string) => Object.entries(ASSET_TYPES).find(([, type]) => type === mime)?.[0] ?? ''
+const extensionOf = (mime: string) => Object.entries(MEDIA_TYPES).find(([, type]) => type === mime)?.[0] ?? ''
 
 /*
  * What the worker says is checked before the kernel acts on it: the machine is outside what the person trusts, as a
@@ -312,7 +312,7 @@ const extensionOf = (mime: string) => Object.entries(ASSET_TYPES).find(([, type]
 const count = z.int().nonnegative()
 const hex256 = z.string().regex(/^[0-9a-f]{64}$/)
 const jobFile = z.object({ index: count, sha256: hex256, size: count })
-const mime = z.enum(Object.values(ASSET_TYPES))
+const mime = z.enum(Object.values(MEDIA_TYPES))
 const size = { width: z.number().positive(), height: z.number().positive() }
 const timed = { duration: z.number().nonnegative() }
 const jobOutput = z.discriminatedUnion('kind', [

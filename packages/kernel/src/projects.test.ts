@@ -15,6 +15,7 @@ import { Project } from './project'
 import { MOVING_NOW, Projects } from './projects'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { defaultRecipe, IMAGE, NOTHING_OFFERED } from './shared/image'
+import { studioDefault } from './shared/studio'
 import { emptyCut } from './shared/timeline'
 import { Workspace } from './workspace'
 
@@ -734,7 +735,7 @@ it('empties trash older than 30 days', async () => {
   expect(await readdir(join(folder, '.trash'))).toEqual([batch])
 })
 
-it('blocks rollback of the whole library until new jobs and unwritten results are safe, without blocking earlier jobs', async () => {
+it.each([9, 10])('blocks rollback to %i until new jobs and unwritten results are safe, without blocking earlier jobs', async (to) => {
   const one = await project(join(folder, 'One'), '甲', [picture(1, 100)])
   const two = await project(join(folder, 'Two'), '乙', [picture(2, 100)])
   const file = KeptRuns.fileOf(root, two)
@@ -743,24 +744,64 @@ it('blocks rollback of the whole library until new jobs and unwritten results ar
     throw error
   })
   const base = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, NOTHING_OFFERED)
-  const media = [{ kind: 'image' as const, width: 64, height: 64, asset: asset(2) }]
-  const recipe = { ...base, creation: { studio: { spec: { kind: 'ink' as const, style: 1 as const }, media } } }
+  const media = { kind: 'image' as const, width: 64, height: 64, asset: asset(2) }
+  const recipe = { ...base, creation: { studio: studioDefault(to === 10 ? 'model3d' : 'ink', media) } }
   await kept.set({ job: { node: 'p2', recipe, inputs: [] }, results: [], index: 0 })
   const queued = await readFile(file, 'utf8')
-  await expect(library.downgrade(9, true, root)).rejects.toThrow('完成或取消待处理的任务')
+  await expect(library.downgrade(to, true, root)).rejects.toThrow('完成或取消待处理的任务')
   expect(await readFile(file, 'utf8')).toBe(queued)
-  const made = { recipe, inputs: [], at: 1 }
-  const finished = { node: 'p2', results: [{ ...media[0]!, made }], shown: 1 }
+  const result = to === 10 ? { ...media, mesh: `${'b'.repeat(64)}.glb` } : { ...media, made: { recipe, inputs: [], at: 1 } }
+  const finished = { node: 'p2', results: [result], shown: 1 }
   await kept.finish(finished, { run: true })
-  await expect(library.downgrade(9, false, root)).rejects.toThrow('恢复生成结果')
-  for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 10 })
+  await expect(library.downgrade(to, false, root)).rejects.toThrow('恢复生成结果')
+  for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: FORMAT })
   await kept.written(finished)
-  const previous = { ...base, creation: { studio: { spec: { kind: 'ocr' as const }, media } } }
-  await kept.set({ job: { node: 'p2', recipe: previous, inputs: [] }, results: [], index: 0 })
+  const previous = { ...base, creation: { studio: studioDefault(to === 10 ? 'ink' : 'ocr', media) } }
+  const job = { node: 'p2', recipe: previous, inputs: [] }
+  await kept.set({ job, results: [result], index: 1 })
+  await expect(library.downgrade(to, true, root)).rejects.toThrow('恢复生成结果')
+  await kept.set({ job, results: [], index: 0 })
   const compatible = await readFile(file, 'utf8')
-  await library.downgrade(9, false, root)
+  await library.downgrade(to, false, root)
   expect(await readFile(file, 'utf8')).toBe(compatible)
-  for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 9 })
+  for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: to })
+})
+
+it.each(['queued', 'damaged'])('protects a %s scene journal when the project file alone was restored to format 10', async (state) => {
+  const dir = await project(join(folder, 'Scene'), '船', [picture(1, 100)])
+  await Project.downgrade(dir, 10)
+  const file = KeptRuns.fileOf(root, dir)
+  await mkdir(dirname(file), { recursive: true })
+  const preview = { kind: 'image' as const, width: 768, height: 768, asset: asset(1), mesh: `${'b'.repeat(64)}.glb` }
+  const base = defaultRecipe({ model: 'm', tier: 'high', width: 768, height: 768, count: 1 }, NOTHING_OFFERED)
+  const recipe = { ...base, creation: { studio: studioDefault('scene3d', preview) } }
+  const run = { job: { node: 'p1', recipe, inputs: [] }, results: [], index: 0 }
+  const journal = JSON.stringify([run])
+  const original = state === 'queued' ? journal : journal.slice(0, -8)
+  if (state === 'damaged') warn = vi.fn()
+  await writeFile(file, original)
+  await expect(library.downgrade(10, true, root)).rejects.toThrow('完成或取消待处理的任务')
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+
+it('backs up the model link before flattening its preview and the format 10 file before reopening', async () => {
+  const card = picture(1, 100)
+  const preview = { asset: asset(1), width: 100, height: 50 }
+  const result = { ...preview, mesh: `${'a'.repeat(64)}.glb` }
+  const node = { ...card, params: { ...card.params, results: [result] } }
+  const dir = await project(join(folder, 'Model'), '船', [node])
+  const file = join(dir, 'project.json')
+  const before = await readFile(file, 'utf8')
+  const plan = await library.downgrade(10, false, root)
+  expect(plan[0]?.lost).toEqual([expect.stringContaining('3D 模型')])
+  expect(await readFile(file, 'utf8')).toBe(before)
+  await library.downgrade(10, true, root)
+  expect(await readFile(join(dir, `project.v${FORMAT}.json`), 'utf8')).toBe(before)
+  const flat = await readFile(file, 'utf8')
+  expect(JSON.parse(flat)).toMatchObject({ version: 10, document: { nodes: { p1: card } } })
+  expect(flat).not.toContain(result.mesh)
+  await Project.open(dir, '船', '1.2.3')
+  expect(await readFile(join(dir, 'project.v10.json'), 'utf8')).toBe(flat)
 })
 
 it('reports what a lossy down step drops and touches no project until forced', async () => {
@@ -843,7 +884,11 @@ it.each([
   [7, { kind: 'layerd', layers: 2 }],
   [8, { kind: 'ocr' }],
   [9, { kind: 'ink', style: 1 }],
+  [10, { kind: 'model3d', resolution: 128, texture: 1024, fill: 0.85, background: 'remove' }],
 ] as const)('checks both the job and the submitted studio spec of a paid request before returning to format %i', async (to, spec) => {
+  // A 3D order is invalid even in the current app: these jobs must never reach a paid platform.
+  const warnings: string[] = []
+  warn = (message) => warnings.push(message)
   const dir = await project(join(folder, 'A'), 'A', [picture(1, 256)])
   const media = [{ kind: 'image', asset: asset(1), width: 512, height: 512 }]
   const pending = { ...plain, recipe: { ...recipe, creation: { studio: { spec, media } } } }
@@ -855,7 +900,20 @@ it.each([
   await writeFile(file, sent)
   await expect(library.downgrade(to, true, root)).rejects.toThrow(/完成或取消/)
   expect(await readFile(file, 'utf8')).toBe(sent)
+  expect(warnings.some((message) => message.includes('任务记录'))).toBe(to === 10)
   expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: FORMAT })
+})
+
+it('keeps a restored old file from hiding a newer paid request, even if another project is ready to roll back', async () => {
+  const dir = await project(join(folder, 'Restored'), '原稿', [picture(1, 256)])
+  await Project.downgrade(dir, 8)
+  const other = await project(join(folder, 'Other'), '新稿')
+  const request = { creation: { studio: { kind: 'ink', style: 1 } } }
+  const file = await journal(dir, [{ paid: { ...order, status: 'sent', of: { ...order.of, job: plain }, request } }])
+  const before = await readFile(file, 'utf8')
+  await expect(library.downgrade(9, true, root)).rejects.toThrow(/「原稿」.*完成或取消/)
+  expect(await readFile(file, 'utf8')).toBe(before)
+  expect(JSON.parse(await readFile(join(other, 'project.json'), 'utf8'))).toMatchObject({ version: FORMAT })
 })
 
 it('keeps partially completed runs intact when the next app cannot read their detached analysis', async () => {

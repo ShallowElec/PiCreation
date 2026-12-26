@@ -122,6 +122,7 @@ describe('Catalogue document commands', () => {
       ['image.setRecipe', { id: card, recipe }],
       ['image.setRecipes', { items: [{ id: card, recipe }] }],
       ['node.setParams', { id: card, params: { results: [result] } }],
+      ['node.setParams', { id: card, params: { results: [{ asset, mesh: `${'b'.repeat(64)}.glb` }] } }],
       ['node.create', { ...note, params: { results: [{ asset, extras: [{ asset }] }] } }],
       ['canvas.paste', { nodes: [{ ...note, key: 'paste', params: { results: [{ asset, studioData: { lines: [] } }] } }], edges: [] }],
       ['canvas.paste', { nodes: [{ ...note, key: 'paste', params: { recipe } }], edges: [] }],

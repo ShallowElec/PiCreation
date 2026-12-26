@@ -8,6 +8,7 @@ import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
 import { KernelError } from '@picreation/kernel/shared/rpc'
+import { studioDefault } from '@picreation/kernel/shared/studio'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -387,6 +388,24 @@ it('pastes a studio card with its composite still visible and the studio operati
     args: { nodes: [{ params: { recipe, results: [{ asset }] } }] },
   })
   expect(vi.mocked(toast).mock.calls[0]?.[0]).toContain('创作工具')
+})
+
+it.each(['input', 'result'])('refuses the entire paste when a scene’s %s model is unavailable', async (which) => {
+  const { position, params } = picture('灯塔')
+  const input = { kind: 'image' as const, asset: `${'1'.repeat(64)}.png`, width: 768, height: 768, mesh: `${'2'.repeat(64)}.glb` }
+  const recipe = { ...(params as ImageParams).recipe!, creation: { studio: studioDefault('scene3d', input) } }
+  const result = { ...input, mesh: `${'3'.repeat(64)}.glb`, made: { recipe, inputs: [] } }
+  const missing = which === 'input' ? input.mesh : result.mesh
+  vi.spyOn(api, 'adoptAssets').mockImplementation(async (ids) => ids.filter((id) => id === missing))
+  const execute = vi.spyOn(api, 'execute')
+  const nodes = [
+    { key: 'a', type: IMAGE, position, params },
+    { key: 'b', type: IMAGE, position, params: { ...params, recipe, results: [result] } },
+  ]
+  const ids = await paste(cardsPage(), { kind: 'picreation/pictures', nodes, edges: [] }, position)
+  expect(ids).toEqual([])
+  expect(execute).not.toHaveBeenCalled()
+  expect(vi.mocked(toast).mock.calls[0]?.[0]).toMatch(/缺少 3D 模型.*原项目/)
 })
 
 it('never pastes a private card into a project opened while its files were being copied', async () => {

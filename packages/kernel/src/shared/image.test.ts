@@ -551,6 +551,24 @@ describe('runnableModels', () => {
 })
 
 describe('resultSchema', () => {
+  const mesh = `${'a'.repeat(64)}.glb`
+  const preview = { asset: assetId('p', 0), width: 768, height: 768, mesh }
+
+  it('keeps a model on a still or video copied to a new card without the original recipe', () => {
+    const video = { ...preview, asset: `${'b'.repeat(64)}.webm`, kind: 'video', poster: preview.asset }
+    for (const copy of [preview, video]) expect(resultSchema.parse(copy)).toEqual(copy)
+  })
+
+  it.each([
+    ['a mesh as the picture', { asset: mesh }],
+    ['an audio preview', { kind: 'audio', asset: `${'c'.repeat(64)}.wav` }],
+    ['a hidden audio file', { asset: `${'c'.repeat(64)}.wav` }],
+    ['an external model', { mesh: `../${mesh}` }],
+    ['a picture as the model', { mesh: preview.asset }],
+  ] as const)('rejects %s', (_, patch) => {
+    expect(resultSchema.safeParse({ ...preview, ...patch }).success).toBe(false)
+  })
+
   it('reads a result stored before results recorded when, how fast and by what they were made', () => {
     const old = { asset: `${'0'.repeat(64)}.png`, width: 1024, height: 768, made: { recipe, inputs: [], seed: 7 } }
     expect(resultSchema.parse(old)).toEqual(old)
@@ -558,6 +576,11 @@ describe('resultSchema', () => {
 })
 
 describe('recipeSchema', () => {
+  it('does not let a model file stand in for a workflow to give to an importer', () => {
+    const source = { model: 'm', plugin: 'acme', asset: `${'a'.repeat(64)}.glb` }
+    expect(recipeSchema.safeParse({ ...recipe, source }).success).toBe(false)
+  })
+
   it('reads a recipe stored before recipes kept the models they name by hash, as naming none', () => {
     const { refs: _, ...old } = recipe
     expect(recipeSchema.parse(old).refs).toEqual([])

@@ -26,6 +26,7 @@ import { creativePlan, drawingAdapter, type CreativeSource } from './creativePla
 import { drawingSchema } from './drawing'
 import { creationSchema } from './regions'
 import {
+  cleanStudioMedia,
   extrasSchema,
   layersSchema,
   trackingSchema,
@@ -39,7 +40,7 @@ import {
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { kindOf, mediaAssetSchema, mediaKinds } from './media'
-import { ASSET_ID, isPictureAsset } from './mediaId'
+import { isPictureAsset, mediaKindOf, MESH_ID, SOURCE_ID } from './mediaId'
 import { filmId, filmPlace } from './film'
 import { onCanvas } from './nodeTypes'
 import { cardSettings, settingName, settingsNamed, shotAt, type SettingRef, type ShotSetting } from './shotPlaces'
@@ -235,7 +236,7 @@ export const recipeSchema = z.object({
    * workflow's JSON or the picture that carried one, by asset, with the model and the plugin whose importer read it. The
    * project holds the file, so the model can be read from it again wherever the project goes.
    */
-  source: z.object({ model: z.string(), plugin: z.string(), asset: z.string().regex(ASSET_ID) }).optional(),
+  source: z.object({ model: z.string(), plugin: z.string(), asset: z.string().regex(SOURCE_ID) }).optional(),
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
@@ -395,18 +396,25 @@ const generationRecordSchema = z.object({
 export type GenerationRecord = z.infer<typeof generationRecordSchema>
 
 /** A card's use of a file. The flat shape is also the project and recovery journal format. */
-export const resultSchema = mediaAssetSchema.extend({
-  layers: layersSchema.optional(),
-  tracking: trackingSchema.optional(),
-  /** Attachments are part of this result, not alternative generations. */
-  extras: extrasSchema.optional(),
-  studioData: studioDataSchema.optional(),
-  /** The source of this particular control map, not of a replacement or an edited version. */
-  drawing: drawingSchema.optional(),
-  made: generationRecordSchema.optional(),
-  /** Marked as liked while picking: what comparing, filtering and exporting keep to. */
-  liked: z.boolean().optional(),
-})
+export const resultSchema = mediaAssetSchema
+  .extend({
+    /** The editable model stays with this preview, including when it is copied without a recipe. */
+    mesh: z.string().regex(MESH_ID).optional(),
+    layers: layersSchema.optional(),
+    tracking: trackingSchema.optional(),
+    /** Attachments are part of this result, not alternative generations. */
+    extras: extrasSchema.optional(),
+    studioData: studioDataSchema.optional(),
+    /** The source of this particular control map, not of a replacement or an edited version. */
+    drawing: drawingSchema.optional(),
+    made: generationRecordSchema.optional(),
+    /** Marked as liked while picking: what comparing, filtering and exporting keep to. */
+    liked: z.boolean().optional(),
+  })
+  .refine(
+    ({ mesh, asset, kind = 'image' }) => mesh === undefined || (kind !== 'audio' && mediaKindOf(asset) === kind),
+    '三维模型需要图片或视频预览',
+  )
 export type Result = z.infer<typeof resultSchema>
 
 /**
@@ -1198,7 +1206,8 @@ export function defaultRecipe(
 }
 
 /** A derived card is independent of its source's model, private plugin options and graph connections. */
-export function studioRecipe(base: Recipe, model: string, input: Studio, prompt: string, info: Offering): Recipe {
+export function studioRecipe(base: Recipe, model: string, draft: Studio, prompt: string, info: Offering): Recipe {
+  const input = cleanStudioMedia(draft)
   const selected = info.models.find((m) => m.id === model && m.creative?.studio?.kind === input.spec.kind)
   const tool = selected?.creative?.studio
   if (!tool || !selected) throw new Error('请选择支持这项工具的本机模型')

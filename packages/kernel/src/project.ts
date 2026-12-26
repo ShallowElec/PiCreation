@@ -1,18 +1,19 @@
 /**
- * A project is a folder: `project.json` holds the name and the document, `assets/` holds every picture, video and
- * sound under the hash of its bytes, so a file used twice is stored once and a file name can never point at the wrong
+ * A project is a folder: `project.json` holds the name and the document, `assets/` holds every picture, video,
+ * sound and model under the hash of its bytes, so a file used twice is stored once and a file name can never point at the wrong
  * one. What a model made gets its AI label as it is stored, so every way a file leaves by has it. `trash/` holds the
  * files cleaned out of `assets/` as unused, in batches, for 30 days.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, renameSync } from 'node:fs'
-import { copyFile, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { referencedAssets, type AssetFile } from './assetUsage'
 import { sha256Of } from './download'
 import { fileSays, labelFile } from './label/file'
+import { readMesh } from './mesh'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE, UNUSED_BATCH } from './shared/calls/assets'
 import { ASSET_ID } from './shared/mediaId'
 import { inWords } from './shared/reason'
@@ -106,6 +107,14 @@ async function typeOf(file: string): Promise<string> {
   const ext = mediaExtension(head)
   if (!ext) throw new Error('引擎返回的文件格式无法打开')
   return ext
+}
+
+/** A file brought in by a paste or bundle must be the very model the preview names. */
+export async function projectMesh(file: string, expected?: string): Promise<{ id: string; bytes: Buffer }> {
+  const bytes = await readMesh(file)
+  const id = `${createHash('sha256').update(bytes).digest('hex')}.glb`
+  if (expected !== undefined && id !== expected) throw new KernelError('invalid', '三维模型已损坏：内容和名字对不上')
+  return { id, bytes }
 }
 
 /** The asset id a workflow's JSON `text` is kept under (`Project.putSource`): the SHA-256 of its UTF-8 bytes. */
@@ -354,6 +363,19 @@ export class Project {
     const id = `${createHash('sha256').update(bytes).digest('hex')}.${ext}`
     const path = join(this.dir, ASSETS, id)
     if (!(await exists(path))) await writeAtomic(path, bytes)
+    return id
+  }
+
+  /** Store exactly the validated bytes, not a second read of a path an engine or another project supplied. */
+  async putMesh(file: string, expected?: string): Promise<string> {
+    const { id, bytes } = await projectMesh(file, expected)
+    const path = this.assetPath(id)!
+    if (path === file) return id
+    const stored = await lstat(path).catch((error: unknown) => {
+      if (gone(error)) return null
+      throw error
+    })
+    if (!stored?.isFile() || stored.size !== bytes.length || (await sha256Of(path)) !== id.slice(0, 64)) await writeAtomic(path, bytes)
     return id
   }
 

@@ -120,6 +120,10 @@ const clean = z.getDiscriminatedOption(studioSpecSchema, 'clean').shape
 const manga = z.getDiscriminatedOption(studioSpecSchema, 'manga').shape
 const tween = z.getDiscriminatedOption(studioSpecSchema, 'tween').shape
 const keyer = z.getDiscriminatedOption(studioSpecSchema, 'keyer').shape
+const model3d = z.getDiscriminatedOption(studioSpecSchema, 'model3d').shape
+const stage = z.getDiscriminatedOption(studioSpecSchema, 'scene3d')
+const scene3d = stage.shape
+const camera = scene3d.camera.shape
 const pathStyle = vector.art.unwrap().shape.paths.element.shape
 const pathEdit = z
   .strictObject({
@@ -162,6 +166,67 @@ const conform = asked(
 const shot = reference.shots.element.shape
 const op = <T extends z.ZodType>(field: T) => asked('创作工具', field, { words: studioTitle })
 const spec = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: op(model3d.kind),
+    resolution: asked('网格分辨率', model3d.resolution.describe('TripoSR extraction grid. Start at 128.')),
+    texture: asked(
+      '贴图分辨率',
+      model3d.texture.describe('Bake a square color texture (start at 1024 px); 0 keeps vertex colors instead.'),
+    ),
+    fill: asked('主体占比', model3d.fill.describe('Subject fill ratio, usually 0.85.')),
+    background: asked(
+      '建模背景',
+      model3d.background.describe(
+        'One still, 32–8192 px per side and ≤4096² pixels. remove: use alpha or remove background; alpha: require transparency; keep: isolated subject on a neutral backdrop.',
+      ),
+      { words: { remove: '自动去背景', alpha: '使用透明通道', keep: '保留背景' } },
+    ),
+  }),
+  stage.safeExtend({
+    kind: op(scene3d.kind),
+    objects: asked(
+      '场景物体',
+      scene3d.objects.describe(
+        'One GLB result per object in media order, then one image per replacement texture in object order, then optional single-person motion video. material.texture and rig.motion are absolute zero-based media indices. ' +
+          'Right-handed XYZ, Y up, +Z toward viewer. Each imported model or assembly is centered on the floor at t=0 with longest side 2 before placement. Intrinsic XYZ degrees. Color #RRGGBB multiplies albedo; relief is derived from luminance. ' +
+          'Bind at most one upright, unrigged humanoid. joints: [] to auto-fit or 18 local points before placement: hips,chest,neck,head,leftShoulder,leftElbow,leftWrist,rightShoulder,rightElbow,rightWrist,leftHip,leftKnee,leftAnkle,leftToe,rightHip,rightKnee,rightAnkle. Anatomical left is +X. ' +
+          'Motion: 64–4096 px per side, 1–60 fps, ≤60 s. Shorter clips hold the last pose. travel follows root movement; mirror swaps sides.',
+      ),
+      { count: '个' },
+    ),
+    camera: asked(
+      '相机',
+      scene3d.camera.safeExtend({
+        position: asked('机位', camera.position.describe('Must differ from target in X or Z.')),
+        target: asked('相机目标', camera.target),
+        fov: asked('垂直视角（度）', camera.fov),
+        orbit: asked(
+          '环绕角度（度）',
+          camera.orbit.describe('Around world Y at the target. At frame f (time f/fps) rotate by orbit*f/max(1,seconds*fps-1) degrees.'),
+        ),
+      }),
+    ),
+    lights: asked(
+      '方向光',
+      scene3d.lights.describe('0–3 directional lights pointing from nonzero position to origin. Colors are sRGB #RRGGBB.'),
+      { count: '盏' },
+    ),
+    ambient: asked('环境光强度', scene3d.ambient),
+    background: asked('背景颜色', scene3d.background),
+    floor: asked('显示地面', scene3d.floor),
+    width: asked('渲染宽度', scene3d.width.describe('Even pixels.')),
+    height: asked('渲染高度', scene3d.height.describe('Even pixels.')),
+    output: asked(
+      '渲染结果',
+      scene3d.output.describe(
+        'PNG or silent WebM plus a GLB of objects, materials, rig and animation. Camera, lights and floor stay in the editable recipe.',
+      ),
+      { words: { image: '图片', video: '无声视频' } },
+    ),
+    fps: asked('每秒帧数', scene3d.fps),
+    seconds: asked('时长（秒）', scene3d.seconds),
+    frame: asked('定帧位置（从 0 开始）', scene3d.frame.describe('Still frame from 0 to seconds*fps-1.')),
+  }),
   z.strictObject({
     kind: op(annotation.kind),
     mode: asked('模式', annotation.mode, { words: modes }),
@@ -574,7 +639,9 @@ export const studioInput = z
         .describe('All inputs in order. Only voice uses no media ([]). Use project handles only, never file paths or hashes.'),
       { count: '份' },
     ),
-    spec: spec.optional().describe('Replace the operation. Geometry is normalized from the top left. Omit to keep item or reuse settings.'),
+    spec: spec
+      .optional()
+      .describe('Replace the operation. 2D coordinates start at top left; scene3d uses world units. Omit to keep item or reuse settings.'),
     name: asked('名称', z.string().trim().min(1).max(240).optional()),
   })
   .refine(
@@ -733,6 +800,8 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['m
       return { ...s, transcript: words(ctx, s.transcript) }
     case 'voice':
       return { ...s, description: words(ctx, s.description) }
+    case 'model3d':
+    case 'scene3d':
     case 'ink':
     case 'pins':
     case 'tryon':
@@ -857,9 +926,34 @@ export function studioFacts(args: Args, ctx: ToolContext): string[] {
   const kind = args.spec?.kind ?? saved?.spec.kind
   const facts = [`${item ? '修改现有' : '新建'}${kind ? studioTitle[kind] : '创作'}卡片，保留原素材；本次不运行`]
   if (kind === 'voice') facts.push('只用音色描述和台词设计声音，不使用样音')
-  else if (media) facts.push(`素材顺序：${media.map((ref) => `「${nameIn(sourceOf(ctx, ref).name)}」`).join('、')}`)
-  else if (saved) facts.push(`沿用已保存的 ${saved.media.length} 份素材`)
+  else if (media) {
+    const names = media.map((ref) => {
+      const card = sourceCard(ctx, ref)
+      const step = card && /^\$(\d+)$/.exec(card)
+      const title = step ? `第 ${step[1]} 步新建的卡片` : `「${nameIn(sourceOf(ctx, ref).name)}」`
+      return typeof ref !== 'string' && ref.result ? `${title}的第 ${ref.result} 个结果` : title
+    })
+    facts.push(`素材顺序：${names.join('、')}`)
+  } else if (saved) facts.push(`沿用已保存的 ${saved.media.length} 份素材`)
   if (!args.spec && saved) facts.push(studioSummary(saved))
+  const operation = args.spec ?? saved?.spec
+  if (operation?.kind === 'model3d') facts.push('生成可复用的 GLB 模型和 768×768 预览图')
+  if (operation?.kind === 'scene3d') {
+    facts.push('将前面的模型按顺序放入场景，渲染后另存组合 GLB，不改动原模型')
+    for (const [i, { position, rotation, scale, material: m, rig }] of operation.objects.entries()) {
+      const texture = m.texture === undefined ? '保留原色图' : `贴图取素材 ${m.texture + 1}`
+      const motion =
+        rig?.motion === undefined
+          ? ''
+          : `，动作取素材 ${rig.motion + 1}，强度 ${rig.strength}${rig.travel ? '，跟随位移' : ''}${rig.mirror ? '，镜像' : ''}`
+      const binding = rig ? `；${rig.joints.length ? '手动关节' : '自动绑定'}${motion}` : ''
+      facts.push(
+        `模型 ${i + 1}：位置 ${position.join(', ')}，旋转 ${rotation.join(', ')}°，缩放 ${scale}；${texture}，着色 ${m.color}，金属度 ${m.metalness}，粗糙度 ${m.roughness}，凹凸 ${m.relief}${binding}`,
+      )
+    }
+    for (const light of operation.lights)
+      facts.push(`方向光：从 ${light.position.join(', ')} 照向原点，${light.color}，强度 ${light.power}`)
+  }
   if (typeof args.prompt === 'object') facts.push(`取用项目原文：${nameIn(words(ctx, args.prompt))}`)
   const spec = args.spec
   if (spec?.kind === 'ocr' && spec.expected) facts.push('将识别到的文字与指定原文逐行核对')
@@ -896,25 +990,32 @@ export async function studioDraft(ctx: ToolContext, args: Args, options: EditToo
   const base = original(ctx, args)
   const saved = base?.creation?.studio
   const model = args.model ?? base!.model
-  const kind = (args.spec ?? saved!.spec).kind
-  const previousPrompt = kind === 'voice' && saved?.spec.kind !== 'voice' ? '' : (base?.prompt ?? '')
+  const operation = args.spec ?? saved!.spec
+  const previousPrompt = operation.kind === 'voice' && saved?.spec.kind !== 'voice' ? '' : (base?.prompt ?? '')
   const prompt = args.prompt === undefined ? previousPrompt : words(ctx, args.prompt)
-  const sources = (args.media ?? (kind === 'voice' ? [] : undefined))?.map((ref) => sourceOf(ctx, ref))
+  const sources = (args.media ?? (operation.kind === 'voice' ? [] : undefined))?.map((ref, i) => {
+    const file = sourceOf(ctx, ref)
+    if (operation.kind === 'scene3d' && i < operation.objects.length && (!sourceCard(ctx, ref) || !file.mesh))
+      throw new KernelError(
+        'invalid',
+        `第 ${i + 1} 个物体需要模型。请用 inspect_item 查看带 GLB 的结果，再用 {card,result} 或已保存的模型输入。`,
+      )
+    return file
+  })
   const media: Studio['media'] = sources ? [] : saved!.media
   if (sources)
     for (const file of sources) {
       ctx.signal.throwIfAborted()
-      media.push(await measured(ctx, file, options.mediaInfo, kind !== 'reference'))
+      media.push(await measured(ctx, file, options.mediaInfo, operation.kind !== 'reference'))
     }
   const warnings: string[] = []
   const spec = args.spec ? resolveSpec(ctx, args.spec, media, warnings) : saved!.spec
-  const studio: Studio = { media, spec }
   const source = await options.keptSource(model, account)
   const available = options.catalog(account)
   const { info } = studioSelection(ctx, args, available)
   let recipe: Recipe
   try {
-    recipe = studioRecipe(base ?? options.newRecipe(prompt, account), model, studio, prompt, info)
+    recipe = studioRecipe(base ?? options.newRecipe(prompt, account), model, { media, spec }, prompt, info)
   } catch (error) {
     throw new KernelError('invalid', `Cannot use these settings: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -929,6 +1030,10 @@ export async function studioDraft(ctx: ToolContext, args: Args, options: EditToo
     )
       throw new KernelError('conflict', 'A source changed. Call inspect_item or read_film again before using it.')
   }
-  for (const file of media) requireFile(ctx, file.asset)
+  const studio = recipe.creation!.studio!
+  for (const file of studio.media) {
+    requireFile(ctx, file.asset)
+    if (file.mesh) requireFile(ctx, file.mesh)
+  }
   return { recipe, studio, cards, available, warnings }
 }

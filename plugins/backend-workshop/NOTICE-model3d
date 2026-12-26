@@ -1,0 +1,55 @@
+TripoSR: Fast 3D Object Reconstruction from a Single Image
+https://github.com/VAST-AI-Research/TripoSR/tree/107cefdc244c39106fa830359024f6a2f1c78871
+https://huggingface.co/stabilityai/TripoSR/tree/5b521936b01fbe1890f6f9baed0254ab6351c04a
+
+The single-image network and field sampler in python/model3d are adapted
+from TripoSR for offline use, fixed configuration, strict weights-only
+loading and bounded sampling with CPU isosurface extraction. No upstream
+Python files or model-provided code are run. The ViT-B/16 encoder is in
+the TripoSR checkpoint; its architecture corresponds to the config at
+https://huggingface.co/facebook/dino-vitb16/tree/f205d5d8e640a89a2b8ef0369670dfc37cc07fc2
+
+Reference sources (SHA-256, before adaptation):
+7aec93e421394ad7c746b6d63a0189532b57b26af9a199fc75ac3bb7c993c94f  tsr/system.py
+fd83a71d59d04ef0a45dbadcc63f9d56d354ebc011a40f5589eb1786a1dd15f4  tsr/models/transformer/transformer_1d.py
+afe8c12c964078b2c6bb3922d2e30969aa59f7edbacb8cb73d2c3df839dc785f  tsr/models/nerf_renderer.py
+f6da23124dfabe6a1f8d0d27693d0cece6574de68be15487a77781b6a9d73195  tsr/models/tokenizers/image.py
+44811fbd53013d6f49e229ecfd0717f89dd8ebeb71608aeb1f8e5ed1d5e8e378  tsr/models/tokenizers/triplane.py
+b3d48e86be9ca3f3abc1bfd774f640fd350e4365843d804e2a3145e7692e1419  tsr/models/network_utils.py
+74ca708ce086bf68e97709ea6b3d91f14717921c04691e84043f0eb8fcc68e62  stabilityai/TripoSR/config.yaml
+b87c0270b97db085fd82cf114a761fd0f62ae7914fbd407c752a2260646b689c  facebook/dino-vitb16/config.json
+
+U²-Netp foreground segmentation by Xuebin Qin et al. (Apache-2.0)
+https://github.com/xuebinqin/U-2-Net
+ONNX conversion and preprocessing reference: rembg (MIT)
+https://github.com/danielgatis/rembg
+https://huggingface.co/BritishWerewolf/U-2-Netp/tree/7112208dbac3a3642496c8d54e2f0f9bb3dc1dc8
+
+The original transformer includes adaptations of Hugging Face Diffusers.
+Copyright 2023 The HuggingFace Team. All rights reserved.
+Modified 2024 by the Tripo AI and Stability AI Team.
+Diffusers, Transformers and U²-Netp are licensed under the Apache License,
+Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
+MIT License (TripoSR and rembg, respectively)
+
+Copyright (c) 2024 Tripo AI & Stability AI
+Copyright (c) 2020 Daniel Gatis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

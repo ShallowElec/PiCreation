@@ -18,7 +18,7 @@ import { messageOf } from './shared/reason'
 import type { Request } from './shared/api'
 import { SOURCE_BYTES } from './shared/calls/assets'
 import { readImage, type Recipe } from './shared/image'
-import { ASSET_ID } from './shared/mediaId'
+import { SOURCE_ID } from './shared/mediaId'
 
 type Source = NonNullable<Recipe['source']>
 
@@ -29,7 +29,7 @@ const FILES = 'files'
  */
 const MODELS = 'models'
 
-const entrySchema = z.object({ plugin: z.string(), model: z.string(), asset: z.string().regex(ASSET_ID) })
+const entrySchema = z.object({ plugin: z.string(), model: z.string(), asset: z.string().regex(SOURCE_ID) })
 
 /** What `text` holds as JSON; undefined for text that is not JSON, which no schema takes. */
 function parsed(text: string): unknown {
@@ -179,7 +179,8 @@ export function sourceRefusal(request: Request, doc: ProjectDocument, has: (asse
   mapRecipes(request, doc, (recipe, before) => {
     const { source } = recipe
     if (refusal !== undefined || !isObject(source)) return recipe
-    if (typeof source['asset'] === 'string' && !has(source['asset'])) refusal = '这个项目里没有参数的来源文件，请重新拖入这个工作流'
+    if (typeof source['asset'] === 'string' && (!SOURCE_ID.test(source['asset']) || !has(source['asset'])))
+      refusal = '这个项目里没有参数的来源文件，请重新拖入这个工作流'
     else if (source['model'] !== (recipe['model'] ?? before?.model)) refusal = '参数的来源文件属于另一个模型，请重新拖入这个工作流'
     return recipe
   })

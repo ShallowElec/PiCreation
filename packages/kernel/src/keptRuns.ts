@@ -62,7 +62,14 @@ function migrateRecord(record: unknown): unknown {
   return recipe === record.recipe ? record : { ...record, recipe }
 }
 
-const savedResults = z.array(resultSchema.extend({ made: z.preprocess(migrateRecord, resultSchema.shape.made).optional() }))
+// Migrate the record before checking the complete result, including restrictions on its linked files.
+const savedResults = z.array(
+  z.preprocess((result) => {
+    if (typeof result !== 'object' || !result || !('made' in result)) return result
+    const made = migrateRecord(result.made)
+    return made === result.made ? result : { ...result, made }
+  }, resultSchema),
+)
 
 const jobSchema = z.object({
   node: z.string(),
@@ -117,52 +124,64 @@ type Asked = Omit<GenerateRequest, 'dir' | 'preview'>
 const stepFromSchema = failedStepSchema.omit({ id: true }).extend({ recipe: drawnSchema.nullable() })
 export type StepFrom = z.infer<typeof stepFromSchema>
 
-const paidSchema = z.object({
-  id: z.string().min(1),
-  /**
-   * `sending`: it is leaving, and no answer came yet. `sent`: the platform has it, and a run waits for it.
-   * `unknown`: it left, and whether the platform got it is not known. `lost`: no run waits for it any more.
-   * `cancelling` and `stopped`: the person called it off, and the platform has yet to say that it is cancelled, or never
-   * did. `made`: an edit step's, whose files wait in `made` for the rest of its step. `completed`, `expired` and
-   * `failed`: over, and kept for the person to read; what an `expired` one made cannot be had any more.
-   */
-  status: z.enum(['sending', 'sent', 'unknown', 'lost', 'cancelling', 'stopped', 'made', 'completed', 'expired', 'failed']),
-  /** When it came to this, in ms since the epoch. */
-  at: z.int().nonnegative(),
-  /** Unknown for a job from an app that did not keep it, until the backend of its model is there. */
-  to: platformSchema.optional(),
-  /** What it is for, as the ledger titles it, and the card it is for. */
-  title: z.string(),
-  node: z.string().optional(),
-  origin: originSchema.optional(),
-  /**
-   * A generation's request `index`, or one of edit step `step`, which `key` tells from the step's others. `from` is what
-   * the step read and drew with, its card's recipe among it when that has one: once any of it changed, the step asks for
-   * something else.
-   */
-  of: z
-    .discriminatedUnion('kind', [
-      z.object({ kind: z.literal('generate'), job: jobSchema, index: z.int().min(0) }),
-      z.object({ kind: z.literal('step'), step: z.string(), key: z.string(), from: stepFromSchema }),
-    ])
-    .optional(),
-  /** As it was sent, less the folder it wrote into. */
-  request: z.preprocess(migrateSubmitted, z.custom<Asked>(isObject)).optional(),
-  /** About what it costs. */
-  cost: costSchema.optional(),
-  /** Its platform made it, so what it cost is in the ledger; see `Followed.owed`. */
-  charged: z.literal(true).optional(),
-  /** Its platform answered that it is over, with nothing made: `charged` for all the same, or perhaps so. */
-  empty: z.literal(true).optional(),
-  /** What finds it again at the platform (`JobContext.submitted`). */
-  state: z.json().optional(),
-  /** What it made, each file an asset of the project. */
-  made: z.custom<Made>((made) => isObject(made) && Array.isArray((made as Made).outputs)).optional(),
-  /** It is lost because its plugin stopped, so it goes on by itself once the plugin is back. */
-  gone: z.literal(true).optional(),
-  /** It was made after the person had called it off, which they have yet to be told. */
-  late: z.literal(true).optional(),
-})
+// Local 3D jobs never have a platform order, including in older versions of the journal.
+const localScene = (kind?: string) => kind === 'model3d' || kind === 'scene3d'
+
+const paidSchema = z
+  .object({
+    id: z.string().min(1),
+    /**
+     * `sending`: it is leaving, and no answer came yet. `sent`: the platform has it, and a run waits for it.
+     * `unknown`: it left, and whether the platform got it is not known. `lost`: no run waits for it any more.
+     * `cancelling` and `stopped`: the person called it off, and the platform has yet to say that it is cancelled, or never
+     * did. `made`: an edit step's, whose files wait in `made` for the rest of its step. `completed`, `expired` and
+     * `failed`: over, and kept for the person to read; what an `expired` one made cannot be had any more.
+     */
+    status: z.enum(['sending', 'sent', 'unknown', 'lost', 'cancelling', 'stopped', 'made', 'completed', 'expired', 'failed']),
+    /** When it came to this, in ms since the epoch. */
+    at: z.int().nonnegative(),
+    /** Unknown for a job from an app that did not keep it, until the backend of its model is there. */
+    to: platformSchema.optional(),
+    /** What it is for, as the ledger titles it, and the card it is for. */
+    title: z.string(),
+    node: z.string().optional(),
+    origin: originSchema.optional(),
+    /**
+     * A generation's request `index`, or one of edit step `step`, which `key` tells from the step's others. `from` is what
+     * the step read and drew with, its card's recipe among it when that has one: once any of it changed, the step asks for
+     * something else.
+     */
+    of: z
+      .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('generate'), job: jobSchema, index: z.int().min(0) }),
+        z.object({ kind: z.literal('step'), step: z.string(), key: z.string(), from: stepFromSchema }),
+      ])
+      .optional(),
+    /** As it was sent, less the folder it wrote into. */
+    request: z.preprocess(migrateSubmitted, z.custom<Asked>(isObject)).optional(),
+    /** About what it costs. */
+    cost: costSchema.optional(),
+    /** Its platform made it, so what it cost is in the ledger; see `Followed.owed`. */
+    charged: z.literal(true).optional(),
+    /** Its platform answered that it is over, with nothing made: `charged` for all the same, or perhaps so. */
+    empty: z.literal(true).optional(),
+    /** What finds it again at the platform (`JobContext.submitted`). */
+    state: z.json().optional(),
+    /** What it made, each file an asset of the project. */
+    made: z.custom<Made>((made) => isObject(made) && Array.isArray((made as Made).outputs)).optional(),
+    /** It is lost because its plugin stopped, so it goes on by itself once the plugin is back. */
+    gone: z.literal(true).optional(),
+    /** It was made after the person had called it off, which they have yet to be told. */
+    late: z.literal(true).optional(),
+  })
+  .refine(({ of, request, made }) => {
+    return (
+      request?.meshes === undefined &&
+      made?.mesh === undefined &&
+      !localScene(request?.creation?.studio?.kind) &&
+      !(of?.kind === 'generate' && localScene(of.job.recipe.creation?.studio?.spec.kind))
+    )
+  })
 /** One request that costs money, from before it leaves until its platform's final answer; see paid.ts. */
 export interface PaidRequest extends Omit<z.infer<typeof paidSchema>, 'of'> {
   of?: { kind: 'generate'; job: Job; index: number } | { kind: 'step'; step: string; key: string; from: StepFrom }
@@ -208,7 +227,9 @@ const cancellationSchema = z.object({
 })
 
 const entrySchema = z.union([
-  keptSchema.extend({ lookup: lookupSchema.optional() }),
+  keptSchema
+    .extend({ lookup: lookupSchema.optional() })
+    .refine(({ job, lookup }) => !lookup || !localScene(job.recipe.creation?.studio?.spec.kind)),
   z.object({ finished: finishedSchema }),
   z.object({ failed: failedSchema }),
   z.object({ paid: paidSchema }),

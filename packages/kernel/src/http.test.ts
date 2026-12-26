@@ -12,6 +12,7 @@ import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { triangle } from './fakeMesh'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import { basePath, platform, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
@@ -435,6 +436,30 @@ describe('the HTTP layer', () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(PNG)
     expect(res.headers.get('content-type')).toBe('image/png')
     expect(res.headers.get('cache-control')).toContain('immutable')
+  })
+
+  it('serves validated models by authenticated asset URL with byte ranges but no thumbnail or media upload', async () => {
+    const bytes = triangle()
+    const id = `${createHash('sha256').update(bytes).digest('hex')}.glb`
+    const path = kernel.assetPath(id)!
+    await writeFile(path, bytes)
+    try {
+      const url = `${base}/assets/${id}`
+      expect((await fetch(url)).status).toBe(401)
+      const file = await fetch(url, { headers: auth })
+      expect(file.headers.get('content-type')).toBe('model/gltf-binary')
+      expect(file.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes)
+      const part = await fetch(url, { headers: { ...auth, range: 'bytes=0-11' } })
+      expect([part.status, part.headers.get('content-range')]).toEqual([206, `bytes 0-11/${bytes.length}`])
+      expect(Buffer.from(await part.arrayBuffer())).toEqual(bytes.subarray(0, 12))
+      expect((await fetch(`${base}/thumbs/256/${id}`, { headers: auth })).status).toBe(404)
+      expect((await fetch(`${base}/media`, { method: 'POST', headers: auth, body: new Uint8Array(bytes) })).status).toBe(400)
+      await writeFile(path, triangle(2))
+      expect((await fetch(url, { headers: auth })).status).toBe(404)
+    } finally {
+      await rm(path, { force: true })
+    }
   })
 
   it('streams a supported media upload into the project while leaving picture-only /assets validation unchanged', async () => {
