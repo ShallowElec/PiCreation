@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.easytier",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "EasyTier 直连",
+  "description": "双方开启后优先尝试直连。打洞时，DreamLife 上海节点和 EasyTier 默认的第三方 STUN 服务能看到你的公网 IP 和端口，不转发协作数据。",
+  "author": "PiCreation",
+  "homepage": "https://easytier.dreamlife.indevs.in/",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/easytier",
+  "engines": { "@picreation/plugin-api": "^0.7.6" },
+  "host": "host/index.ts",
+  "contributes": {
+    "components": [
+      {
+        "id": "easytier-core",
+        "name": "EasyTier Core",
+        "purpose": "用于 EasyTier 协作直连。已安装兼容的 easytier-core 时无需下载。",
+        "licence": "下载的是 EasyTier 官方发布的程序，采用 LGPL 3.0 许可，源代码见 github.com/EasyTier/EasyTier。"
+      }
+    ]
+  }
+}

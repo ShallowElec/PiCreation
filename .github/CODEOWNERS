@@ -9,6 +9,7 @@
 /plugins/backend-ncnn/ @xycld
 /plugins/backend-onnx/ @xycld
 /plugins/backend-sdcpp/ @xycld
+/plugins/easytier/ @xycld
 /plugins/fake-backend/ @xycld
 /plugins/formats-basic/ @xycld
 /plugins/mirrors/ @xycld

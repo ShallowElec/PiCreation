@@ -1,8 +1,11 @@
+import type { TLSSocket } from 'node:tls'
 import type { Vault } from '../secrets'
 import type { Session } from '../session'
 import type { PeerRoom, PeerSignal, PeerUpdate } from '../shared/calls/collaboration'
 import { PeerChannel } from './channel'
 import { type CollaborationClient, verifyCode } from './client'
+import { receiveDirect, type DirectConnect } from './easyTier'
+import { EasyTierKeys } from './easyTierKeys'
 import { PeerSync, type Owner } from './sync'
 
 interface Participants {
@@ -15,6 +18,8 @@ interface Participants {
   peer?: string
   vault: Vault
   api: CollaborationClient
+  direct?: DirectConnect
+  keys?: EasyTierKeys
 }
 
 /** One approved owner/member pair. Ending the room invalidates the dispatch guard synchronously. */
@@ -27,6 +32,9 @@ export class Room {
   #sync?: PeerSync
   #queue = Promise.resolve()
   #visible?: PeerUpdate
+  #offer?: string
+  #attempt?: AbortController
+  #socket?: TLSSocket
 
   constructor(members: Participants) {
     this.#members = members
@@ -44,9 +52,9 @@ export class Room {
     if (this.#abort.signal.aborted) throw new Error('协作已暂停')
     this.#members.owner?.current()
   }
-  #approved(peer: string) {
+  #approved(peer: string, secret?: Buffer) {
     this.#live()
-    const { api, service, self, state } = this.#members
+    const { api, service, self, state, direct } = this.#members
     if (self === peer || api.session(service, state.room).peerKey !== peer) throw new Error('协作设备不匹配')
     this.#members.peer = peer
     this.#channel = new PeerChannel(api, service, state, self, peer)
@@ -54,6 +62,51 @@ export class Room {
     delete state.request
     delete state.code
     delete state.invite
+    delete this.#members.keys
+    this.#offer = undefined
+    if (direct && secret) {
+      state.easyTier = 'connecting'
+      void this.#connect(direct, secret, peer)
+    } else if (direct) state.easyTier = 'fallback'
+  }
+
+  stopDirect() {
+    if (this.state.easyTier === 'connected') this.pause('EasyTier 直连已停用')
+    else this.#fallback()
+  }
+
+  #fallback() {
+    if (this.#abort.signal.aborted || this.state.easyTier !== 'connecting') return
+    this.state.easyTier = 'fallback'
+    this.#attempt?.abort()
+  }
+
+  async #connect(dial: DirectConnect, secret: Buffer, peer: string) {
+    const attempt = (this.#attempt = new AbortController())
+    const timer = setTimeout(() => this.#fallback(), 15_000).unref()
+    let socket: TLSSocket
+    try {
+      socket = await dial(this.state.owner, secret, attempt.signal)
+    } catch {
+      this.#fallback()
+      return
+    } finally {
+      clearTimeout(timer)
+    }
+    if (attempt.signal.aborted) {
+      socket.destroy()
+      return
+    }
+    // A verified stream owns the room from here on. Never replay edits on a new transport after a disconnect.
+    this.#socket = socket
+    this.state.easyTier = 'connected'
+    this.#connected(peer, 1)
+    try {
+      await receiveDirect(socket, (frame) => this.work(() => this.sync().receive(frame)))
+      this.pause('协作连接已断开')
+    } catch {
+      this.pause('协作连接已中断')
+    }
   }
 
   async #watch() {
@@ -67,6 +120,10 @@ export class Room {
           if (!state.owner || state.phase !== 'waiting') throw new Error('邀请已失效')
           this.#members.peer = event.memberKey
           state.phase = 'checking'
+          if (this.#members.direct && event.easyTier) {
+            this.#members.keys = new EasyTierKeys(api, service, state.room, self, event.memberKey)
+            this.#offer = event.easyTier
+          }
           state.code = verifyCode(state.room, self, event.memberKey)
           state.request = event.requestId
           delete state.invite
@@ -79,7 +136,9 @@ export class Room {
             event.verifyCode !== state.code
           )
             throw new Error('协作设备不匹配')
-          this.#approved(event.ownerKey)
+          const agreed = event.easyTier ? this.#members.keys?.accept(event.easyTier) : undefined
+          if (agreed) state.permission = agreed.permission
+          this.#approved(event.ownerKey, agreed?.secret)
           promoted = true
           break
         } else {
@@ -88,7 +147,11 @@ export class Room {
           if (state.phase === 'connected') continue
           const { kind, transport, generation, value } = event
           const signal = this.#channel.receive({ kind, transport, generation, value })
-          if (signal) this.#signals.push(signal)
+          if (signal) {
+            // The owner's signed WebRTC offer wins over a member still trying the direct socket.
+            if (signal.kind === 'offer') this.#fallback()
+            this.#signals.push(signal)
+          }
         }
       }
     } while (promoted && !this.#abort.signal.aborted)
@@ -99,22 +162,29 @@ export class Room {
     this.#live()
     const { api, service, state, peer } = this.#members
     if (!state.owner || !peer || request !== state.request || state.phase !== 'checking') throw new Error('没有待批准的请求')
-    const answer = await api.approve(service, state.room, request)
+    const agreed = this.#offer ? this.#members.keys?.answer(this.#offer, state.permission) : undefined
+    const answer = await api.approve(service, state.room, request, agreed?.reply)
     if (answer.verifyCode !== state.code) throw new Error('协作设备不匹配')
-    this.#approved(peer)
+    this.#approved(peer, agreed?.secret)
   }
   channel() {
     this.#live()
-    if (!this.#channel || this.state.phase !== 'approved') throw new Error('尚未批准协作')
+    if (!this.#channel || this.state.phase !== 'approved' || this.state.easyTier === 'connecting') throw new Error('尚未批准协作')
     return this.#channel
   }
 
   ready(generation: number, transport: PeerSignal['transport'], fingerprint?: string) {
-    const { api, service, owner, vault, state, self, peer } = this.#members
+    const { peer } = this.#members
     if (!peer || !this.channel().verify(generation, transport, fingerprint)) {
       this.pause('设备核对失败')
       return false
     }
+    this.#connected(peer, generation)
+    return true
+  }
+
+  #connected(peer: string, generation: number) {
+    const { api, service, owner, vault, state, self } = this.#members
     const lease = owner
       ? {
           ...owner,
@@ -132,7 +202,6 @@ export class Room {
       this.#members.member,
     )
     state.phase = 'connected'
-    return true
   }
 
   // Serialize draft writes, approvals and incoming packets, including disk persistence, across overlapping RPCs.
@@ -157,6 +226,7 @@ export class Room {
   async poll(): Promise<PeerUpdate> {
     if (this.state.phase !== 'paused') {
       this.#live()
+      if (this.#socket?.writableNeedDrain && this.#visible) return { ...this.#visible, state: { ...this.state } }
       const changes = await this.#sync?.poll()
       this.#visible = {
         state: this.state,
@@ -167,14 +237,23 @@ export class Room {
         transfer: changes?.transfer,
         availableMedia: changes?.availableMedia,
       }
-      if (!this.#abort.signal.aborted)
-        return { ...this.#visible, state: { ...this.state }, signals: this.#signals.splice(0), outgoing: changes?.outgoing ?? [] }
+      if (!this.#abort.signal.aborted) {
+        const outgoing = changes?.outgoing ?? []
+        if (this.#socket) {
+          for (const frame of outgoing) this.#socket.write(frame + '\n')
+          return { ...this.#visible, state: { ...this.state } }
+        }
+        return { ...this.#visible, state: { ...this.state }, signals: this.#signals.splice(0), outgoing }
+      }
     }
     return { ...this.#visible, state: { ...this.state }, signals: [], outgoing: [] }
   }
   pause(reason?: string) {
     if (this.#abort.signal.aborted) return
     this.#abort.abort()
+    this.#attempt?.abort()
+    this.#socket?.destroy()
+    delete this.#members.keys
     this.state.phase = 'paused'
     delete this.state.invite
     delete this.state.code

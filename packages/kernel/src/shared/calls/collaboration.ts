@@ -11,6 +11,8 @@ export type PeerPermission = z.infer<typeof permission>
 export interface PeerSettings {
   available: boolean
   enabled: boolean
+  /** Absent unless the optional plugin provides the runtime. */
+  easyTier?: 'missing' | 'available' | 'enabled'
   creatorExpired?: boolean
   deviceKey?: string
   origin?: string
@@ -87,8 +89,9 @@ export interface PeerRoom {
   room: string
   owner: boolean
   permission: PeerPermission
-  /** Host starts WebRTC only once approved. Members wait for its offer. */
   phase: 'waiting' | 'checking' | 'approved' | 'connected' | 'paused'
+  /** The kernel owns the direct stream. Only fallback uses the page's WebRTC link. */
+  easyTier?: 'connecting' | 'connected' | 'fallback'
   invite?: string
   request?: string
   code?: string
@@ -115,6 +118,13 @@ export const collaborationCalls = {
     at: 'collaboration',
     risks: 'fields',
     undo: 'again',
+  }),
+  peerEasyTier: call('admin', z.boolean().meta(risksBy({ true: ['expose', 'send', 'code'], false: [] }))).returns<PeerSettings>({
+    title: 'EasyTier 直连',
+    at: 'collaboration',
+    risks: 'fields',
+    undo: 'again',
+    note: '双方开启并同意协作后尝试打洞，第三方发现节点和 STUN 服务能看到公网 IP 和端口，不中转协作数据',
   }),
   peerSettings: call('admin').returns<PeerSettings>({ plumbing: 'What the page draws 协作服务 from' }),
   peerInspect: call('admin', z.enum(['service', 'invite']), z.string().trim().min(1).max(16384)).returns<PeerIdentityReview>({

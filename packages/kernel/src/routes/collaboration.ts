@@ -1,13 +1,17 @@
 import { accountOf } from '../auth'
 import type { Clients } from '../clients'
 import { CollaborationClient, verifyCode } from '../collaboration/client'
+import { directConnect, easyTierStatus } from '../collaboration/easyTier'
+import { EasyTierKeys } from '../collaboration/easyTierKeys'
 import { Room } from '../collaboration/room'
 import { collaborationVault, projectKey } from '../collaboration/storage'
 import { checkService, fingerprint, inspect, inviteLink, pinned, stun, type Review } from '../collaboration/trust'
 import type { KernelParts } from '../parts'
+import { EASY_TIER_PLUGIN } from '../plugins'
 import { within } from '../processes'
 import type { Keychain, Vault } from '../secrets'
 import type { Session } from '../session'
+import type { ComponentInfo } from '../shared/api'
 import type { PeerRoom, PeerSettings, collaborationCalls } from '../shared/calls/collaboration'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
@@ -19,10 +23,11 @@ const CLOSE_MS = 5_000
 
 /** A single local controller. Only the desktop holding the device identity may start or sign for its link. */
 export function collaborationRoutes(
-  { current, dataDir, proxy, views }: Pick<KernelParts, 'current' | 'dataDir' | 'proxy' | 'views'>,
+  parts: Pick<KernelParts, 'current' | 'dataDir' | 'proxy' | 'views' | 'components' | 'plugins'>,
   clients: Clients,
   keychain?: Keychain,
 ) {
+  const { current, dataDir, proxy, views } = parts
   let opened: Promise<Vault> | undefined
   const active = new Map<string, { room: Room; owner?: Session }>()
   let review: Review | undefined
@@ -50,12 +55,11 @@ export function collaborationRoutes(
     const api = new CollaborationClient({ vault })
     const { publicKey: deviceKey } = await api.identity()
     const serviceId = vault.read().preferences?.serviceId
-    if (!serviceId) return { available: true, enabled: true, deviceKey }
+    const base = { available: true, enabled: true, deviceKey, easyTier: easyTierStatus(parts, vault) }
+    if (!serviceId) return base
     const service = api.service(serviceId)
     return {
-      available: true,
-      enabled: true,
-      deviceKey,
+      ...base,
       origin: service.origin,
       fingerprint: fingerprint(service.publicKey),
       ...(service.creatorExpired && { creatorExpired: true }),
@@ -134,6 +138,14 @@ export function collaborationRoutes(
       await vault.change((all) => ({ ...all, preferences: { ...all.preferences, enabled: on ? 'yes' : 'no' } }))
       return settings(ctx)
     },
+    async peerEasyTier(on, ctx) {
+      const vault = await enabled(ctx)
+      if (changing || active.size) throw new KernelError('conflict', '请先结束协作')
+      const status = easyTierStatus(parts, vault)
+      if (on && (!status || status === 'missing')) throw new KernelError('unavailable', '请先安装并启用 EasyTier 直连插件及组件')
+      await vault.change((all) => ({ ...all, preferences: { ...all.preferences, easyTier: on ? 'yes' : 'no' } }))
+      return settings(ctx)
+    },
     async peerInspect(kind, text, ctx) {
       await enabled(ctx)
       if (changing) throw new KernelError('conflict', '正在连接')
@@ -179,7 +191,9 @@ export function collaborationRoutes(
         const trusted = vault.read().preferences
         if (trusted?.serviceId === serviceId && (trusted.tls !== tls || trusted.origin !== origin))
           throw new KernelError('refused', '协作服务身份已更改')
-        const { request, verifyCode: code } = await api.joinInvite(value)
+        const direct = directConnect(parts, vault)
+        const keys = direct && new EasyTierKeys(api, serviceId, room, self, peer)
+        const { request, verifyCode: code } = await api.joinInvite(value, keys?.offer())
         if (code !== verifyCode(room, peer, self) || api.session(serviceId, room).peerKey !== peer)
           throw new KernelError('refused', '设备核对失败')
         const state: PeerRoom = { room, request, code, owner: false, permission: 'view', phase: 'checking', ...(await stun(value.turnUri)) }
@@ -194,6 +208,8 @@ export function collaborationRoutes(
             peer,
             api,
             vault,
+            direct,
+            keys,
             member: () => {
               if (current() !== target) throw new Error('项目已切换')
               return target
@@ -227,7 +243,8 @@ export function collaborationRoutes(
         const service = api.creator(serviceId)
         const { publicKey: self } = await api.identity()
         await api.hello(serviceId)
-        const { room } = await api.createRoom(serviceId)
+        const direct = directConnect(parts, vault)
+        const { room } = await api.createRoom(serviceId, !!direct)
         try {
           const invite = inviteLink(service, room, self, await api.invite(serviceId, room))
           const guard = () => {
@@ -242,6 +259,7 @@ export function collaborationRoutes(
               service: serviceId,
               caller: ctx.client,
               self,
+              direct,
               owner: { project, current: guard, opened: () => views.active(accountOf(ctx.principal))?.view.film ?? { cuts: {} } },
               api,
               vault,
@@ -279,6 +297,7 @@ export function collaborationRoutes(
     peerReceive(room, text, ctx) {
       const link = controller(ctx, room)
       return link.work(async () => {
+        if (link.state.easyTier === 'connected') throw new KernelError('forbidden', '协作已通过 EasyTier 直连')
         try {
           await link.sync().receive(text)
         } catch (error) {
@@ -311,6 +330,10 @@ export function collaborationRoutes(
   }
   return {
     handlers,
+    componentsChanged(list: ComponentInfo[]) {
+      if (!active.size || list.some((c) => c.owner === EASY_TIER_PLUGIN && c.id === 'easytier-core' && c.path)) return
+      for (const { room } of active.values()) room.stopDirect()
+    },
     async disconnected(client: string) {
       if (review?.client === client) review = undefined
       await leaveByClient(client)

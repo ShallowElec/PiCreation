@@ -1,6 +1,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { CollaborationClient, type HandshakeClaim, type OperationClaim } from './client'
+import { EasyTierKeys } from './easyTierKeys'
 import type { Vault } from '../secrets'
 
 const serviceId = '123e4567-e89b-12d3-a456-426614174000'
@@ -153,6 +154,7 @@ describe('CollaborationClient', () => {
     const { client, fetch } = buildClient((url, init) => {
       expect(url.pathname).toBe('/rooms')
       expect(new Headers(init?.headers).get('authorization')).toContain('pc_collab_')
+      expect(JSON.parse(String(init?.body))).not.toHaveProperty('easyTier')
       return { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) }
     })
     await client.acceptService(packageFor())
@@ -213,7 +215,7 @@ describe('CollaborationClient', () => {
   })
 
   it('keeps a member waiting token separate until approval arrives', async () => {
-    const { client } = buildClient(() => ({
+    const { client, fetch } = buildClient(() => ({
       requestId,
       waitToken: 'wait-token',
       verifyCode: 'ABC-234',
@@ -225,10 +227,53 @@ describe('CollaborationClient', () => {
     await client.acceptService(packageFor())
     clientIdentity = (await client.identity()).publicKey
     await expect(client.join(serviceId, roomId, 'invite.secret')).resolves.toMatchObject({ request: requestId, verifyCode: 'ABC-234' })
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]?.body))).not.toHaveProperty('easyTier')
     expect(client.session(serviceId, roomId)).toMatchObject({ role: 'member', token: 'wait-token', pending: true })
     await expect(client.signal(serviceId, roomId, { generation: 0, transport: 'direct', kind: 'offer', value: 'offer' })).rejects.toThrow(
       '尚未获批准',
     )
+  })
+
+  it('exchanges signed EasyTier keys only in join and approval, including a lost approval response', async () => {
+    const expiresAt = Date.UTC(2027, 0, 2)
+    const owner = buildClient((url) =>
+      url.pathname === '/rooms'
+        ? { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt }
+        : { approved: true, ownerKey, memberKey, verifyCode: 'ABC-234' },
+    )
+    const member = buildClient(() => ({ requestId, waitToken: 'wait-token', expiresAt, ownerKey, memberKey, verifyCode: 'ABC-234' }))
+    const { publicKey: ownerKey } = await owner.client.identity()
+    const { publicKey: memberKey } = await member.client.identity()
+    const service = owner.client.inspectService(packageFor())
+    await owner.client.acceptService(packageFor())
+    await owner.client.createRoom(serviceId, true)
+    const invite = { ...service, room: roomId, ownerKey, invite: 'invite.secret', expiresAt }
+    const joining = new EasyTierKeys(member.client, serviceId, roomId, memberKey, ownerKey)
+    const hosting = new EasyTierKeys(owner.client, serviceId, roomId, ownerKey, memberKey)
+    const offer = joining.offer()
+    await member.client.joinInvite(invite, offer)
+    const body = (fetch: typeof globalThis.fetch, n = 0) => JSON.parse(String(vi.mocked(fetch).mock.calls[n]![1]?.body))
+    expect(body(owner.fetch)).toEqual({ ownerKey, easyTier: true })
+    expect(body(member.fetch)).toEqual({ invite: invite.invite, memberKey, easyTier: offer })
+
+    vi.mocked(owner.fetch).mockResolvedValueOnce(eventStream({ type: 'join', requestId, memberKey, easyTier: offer, seq: 1 }))
+    const { value: join } = await owner.client.events(serviceId, roomId).next()
+    expect(join).toMatchObject({ type: 'join', easyTier: offer })
+    const { secret, reply } = hosting.answer(offer, 'edit')
+    expect(secret).toHaveLength(32)
+    vi.mocked(owner.fetch).mockRejectedValueOnce(new Error('connection reset'))
+    await expect(owner.client.approve(serviceId, roomId, requestId, reply)).rejects.toThrow('connection reset')
+    const retry = hosting.answer(offer, 'edit')
+    expect(retry.secret).toEqual(secret)
+    await owner.client.approve(serviceId, roomId, requestId, retry.reply)
+    expect(body(owner.fetch, 2)).toEqual({ requestId, easyTier: reply })
+    expect(body(owner.fetch, 3)).toEqual(body(owner.fetch, 2))
+    const approved = { type: 'approved', requestId, ownerKey, memberKey, expiresAt, memberToken: 'token', verifyCode: 'ABC-234', seq: 1 }
+    vi.mocked(member.fetch).mockResolvedValueOnce(eventStream({ ...approved, easyTier: reply }))
+    await expect(member.client.events(serviceId, roomId).next()).resolves.toMatchObject({ value: { easyTier: reply } })
+    expect(joining.accept(reply)).toEqual({ permission: 'edit', secret })
+    expect(JSON.stringify([offer, reply])).not.toContain(secret.toString('base64url'))
+    expect(member.client.session(serviceId, roomId)).not.toHaveProperty('easyTier')
   })
 
   it('refuses relay credentials until direct ICE failure was recorded', async () => {
@@ -312,5 +357,53 @@ describe('CollaborationClient', () => {
     await expect(client.events(serviceId, roomId).next()).rejects.toThrow('401')
     expect(wait).not.toHaveBeenCalled()
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('EasyTierKeys', () => {
+  async function pair() {
+    const { client: owner } = buildClient()
+    const { client: member } = buildClient()
+    const { publicKey: host } = await owner.identity()
+    const { publicKey: guest } = await member.identity()
+    const hosting = new EasyTierKeys(owner, serviceId, roomId, host, guest)
+    const joining = new EasyTierKeys(member, serviceId, roomId, guest, host)
+    return { owner, member, host, guest, hosting, joining }
+  }
+
+  it('rejects an offer bound to another service, room, or pair of devices', async () => {
+    const { owner, host, guest, joining } = await pair()
+    const offer = joining.offer()
+    for (const keys of [
+      new EasyTierKeys(owner, requestId, roomId, host, guest),
+      new EasyTierKeys(owner, serviceId, requestId, host, guest),
+      new EasyTierKeys(owner, serviceId, roomId, publicKey, guest),
+      new EasyTierKeys(owner, serviceId, roomId, host, publicKey),
+    ])
+      expect(() => keys.answer(offer, 'view')).toThrow()
+  })
+
+  it('rejects altered permission, swapped keys and reused replies even between the same devices', async () => {
+    const { owner, member, host, guest, hosting, joining } = await pair()
+    const offer = joining.offer()
+    const { reply, secret } = hosting.answer(offer, 'view')
+    const next = new EasyTierKeys(member, serviceId, roomId, guest, host)
+    const fresh = next.offer()
+    expect(() => hosting.answer(fresh, 'view')).toThrow()
+    expect(() => next.accept(reply)).toThrow()
+    expect(() => joining.accept(reply.replace('view', 'edit'))).toThrow()
+    expect(() => joining.accept(reply + '=')).toThrow()
+    expect(() => joining.accept(offer)).toThrow()
+    expect(joining.accept(reply)).toEqual({ permission: 'view', secret })
+    expect(() => joining.accept(reply)).toThrow()
+    const renewed = new EasyTierKeys(owner, serviceId, roomId, host, guest).answer(fresh, 'view')
+    expect(next.accept(renewed.reply).secret).not.toEqual(secret)
+  })
+
+  it('rejects a signing key substituted for an ephemeral exchange key', async () => {
+    const { joining, hosting } = await pair()
+    const invalid = servicePair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url')
+    const offer = joining.offer().replace(/\.[^.]+\./, `.${invalid}.`)
+    expect(() => hosting.answer(offer, 'view')).toThrow('公钥')
   })
 })

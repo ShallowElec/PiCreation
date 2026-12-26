@@ -27,6 +27,7 @@ extraResources:
     to: plugins
     filter:
       - '**/*'
+      - '!easytier/**'
       - '!**/node_modules/**'
       - '!**/*.test.ts'
       - '!**/test/**'

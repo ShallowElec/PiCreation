@@ -138,6 +138,41 @@ it('drops ICE candidates queued during verification once the channel is ready', 
   }
 })
 
+it('leaves EasyTier frames in the kernel and starts WebRTC only if the direct attempt falls back', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  vi.useFakeTimers()
+  const state: PeerRoom = { ...owner, easyTier: 'connecting' }
+  const kernel = api({ state, signals: [], outgoing: [] })
+  const update = vi.fn()
+  const close = openPeerLink(kernel, state, update, vi.fn())
+  try {
+    await vi.advanceTimersByTimeAsync(250)
+    expect(update).toHaveBeenLastCalledWith(expect.anything(), 'connecting')
+    expect(Connection.all).toHaveLength(0)
+    state.easyTier = 'fallback'
+    await vi.advanceTimersByTimeAsync(500)
+    expect(Connection.all).toHaveLength(1)
+    expect(kernel.peerRelay).not.toHaveBeenCalled()
+  } finally {
+    close()
+    vi.useRealTimers()
+  }
+})
+
+it('shows a connected EasyTier room as direct without starting an ICE exchange', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  const state: PeerRoom = { ...owner, phase: 'connected', easyTier: 'connected' }
+  const kernel = api({ state, signals: [], outgoing: [] })
+  const update = vi.fn()
+  const close = openPeerLink(kernel, state, update, vi.fn())
+  try {
+    await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.anything(), 'direct'))
+    expect(Connection.all).toHaveLength(0)
+  } finally {
+    close()
+  }
+})
+
 it('keeps an approved member waiting for the owner offer', async () => {
   vi.stubGlobal('RTCPeerConnection', Connection)
   const member = { ...owner, owner: false }

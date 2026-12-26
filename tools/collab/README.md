@@ -2,6 +2,8 @@
 
 This folder deploys the small service that introduces collaborators and relays WebRTC only after direct ICE fails. It has no project files, Core, Kernel, plugin, model, GPU, or generation queue.
 
+For optional direct connections, update this service and install **EasyTier 直连** separately from the plugin catalog on both desktops. Install the EasyTier component if needed, then turn on **EasyTier 直连** in collaboration settings on each desktop. During connection setup, DreamLife's Shanghai discovery node and EasyTier's default [third-party STUN services](https://www.easytier.cn/guide/privacy.html) can see your public IP address and port. Neither relays project traffic. If no direct connection opens within 15 seconds, WebRTC tries direct ICE and then this service's Coturn. Older services skip EasyTier.
+
 `service.mjs` owns the protocol. The service starts only on a loopback or private container network. Caddy terminates HTTPS and strips request identifiers from its logs. Coturn provides STUN and short-lived TURN REST credentials. Project data stays between the owner and invited desktop.
 
 The Compose topology keeps the signal container on an internal network. The proxy joins that network and a public network for ACME and client traffic. Coturn joins only the public network because relayed traffic must reach its peers.

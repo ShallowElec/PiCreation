@@ -232,6 +232,7 @@ function onScreen() {
 const cleanups = []
 try {
   const { executable, resources } = await step('find the packaged app', packaged)
+  if (existsSync(join(resources, 'plugins', 'easytier', 'manifest.json'))) throw new Error('EasyTier must only ship through the catalog')
   const home = await mkdtemp(join(tmpdir(), 'picreation-smoke-'))
   cleanups.push(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
 

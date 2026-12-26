@@ -1,8 +1,11 @@
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough, Readable } from 'node:stream'
+import { duplexPair, PassThrough, Readable } from 'node:stream'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { easyTierSocket } from '../../packages/kernel/src/collaboration/easyTierSocket'
+import { Components } from '../../packages/kernel/src/components'
+import { PluginManager } from '../../packages/kernel/src/pluginManager'
 import { createKernel } from '../../packages/kernel/src/kernel'
 import { createCollabService, initState, issueCreator } from './service.mjs'
 
@@ -14,7 +17,9 @@ const cert = (byte) => Array(32).fill(byte).join(':')
 const sent = []
 
 // Exercise the actual service handler and its long-lived event streams without TLS, sockets, or any external account.
+vi.mock('../../packages/kernel/src/collaboration/easyTierSocket', () => ({ easyTierSocket: vi.fn() }))
 vi.mock('../../packages/kernel/src/collaboration/transport', () => ({
+  publicAddresses: async () => [{ family: 4, address: '192.0.2.1' }],
   serviceTransport: () => {
     const connection = Symbol()
     return {
@@ -90,6 +95,8 @@ afterEach(async () => {
   await member?.close()
   service?.close()
   await rm(directory, { recursive: true, force: true })
+  vi.restoreAllMocks()
+  easyTierSocket.mockReset()
 })
 
 async function waiting(app, room, predicate) {
@@ -111,7 +118,7 @@ async function connect(permission = 'edit') {
   expect((await owner.peerPoll(room)).outgoing).toEqual([])
   await expect(member.peerApprove(room, state.request)).rejects.toThrow()
   await owner.peerApprove(room, state.request)
-  await waiting(member, room, (r) => r.state.phase === 'approved')
+  await waiting(member, room, (r) => r.state.phase === 'approved' && r.state.easyTier !== 'connecting')
   const signal = async (from, to, kind, byte) => {
     const sdp = 'v=0\r\na=fingerprint:sha-256 ' + cert(byte) + '\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
     await from.peerSignal(room, { generation: 1, transport: 'direct', kind, value: JSON.stringify({ type: kind, sdp }) })
@@ -136,6 +143,110 @@ async function script(value) {
   const result = await owner.execute({ command: 'film.save', args: { put, remove: [] } })
   expect(result.ok).toBe(true)
 }
+
+function provideEasyTier() {
+  const core = { id: 'easytier-core', owner: 'picreation.easytier', state: 'installed', path: join(directory, 'easytier-core') }
+  vi.spyOn(Components.prototype, 'list').mockReturnValue([core])
+  vi.spyOn(PluginManager.prototype, 'pluginCall').mockResolvedValue({
+    host: 'discovery.example.com',
+    port: 11010,
+    publicKey: Buffer.alloc(32, 1).toString('base64'),
+  })
+}
+
+it('requires an installed plugin and local consent on both devices before discovery', async () => {
+  await expect(owner.peerEasyTier(true)).rejects.toThrow('安装')
+  provideEasyTier()
+  await expect(member.dispatch('peerEasyTier', [true], { remote: true })).rejects.toThrow('本机')
+  await expect(owner.peerEasyTier(true)).resolves.toMatchObject({ easyTier: 'enabled' })
+  const room = await connect()
+  expect((await owner.peerPoll(room)).state.easyTier).toBe('fallback')
+  expect(easyTierSocket).not.toHaveBeenCalled()
+  await expect(owner.peerEasyTier(false)).rejects.toThrow('先结束')
+})
+
+it('keeps a signed edit on the approved direct stream and closes it with the room', async () => {
+  provideEasyTier()
+  await owner.peerEasyTier(true)
+  await member.peerEasyTier(true)
+  const [left, right] = duplexPair()
+  easyTierSocket.mockImplementation(async ({ owner }) => (owner ? left : right))
+  const { room, invite } = await owner.peerHost('edit')
+  await accept(member, 'invite', invite)
+  const { state } = await waiting(owner, room, (r) => r.state.phase === 'checking')
+  expect(easyTierSocket).not.toHaveBeenCalled()
+  dropApproval = true
+  await expect(owner.peerApprove(room, state.request)).rejects.toThrow('lost approval reply')
+  await owner.peerApprove(room, state.request)
+  await vi.waitFor(async () => {
+    const first = await owner.peerPoll(room)
+    const received = await member.peerPoll(room)
+    expect(first.state).toMatchObject({ easyTier: 'connected', phase: 'connected' })
+    expect(first.outgoing).toEqual([])
+    expect(received.state).toMatchObject({ easyTier: 'connected', phase: 'connected', permission: 'edit' })
+    expect(received.document?.items[0]?.key).toBe('story:episode-1')
+  })
+  await expect(member.peerReceive(room, 'untrusted')).rejects.toThrow('EasyTier')
+  await member.peerDraft(room, 'story:episode-1', '只在两台设备之间传递')
+  await member.peerSubmit(room, false, 0)
+  expect((await member.peerPoll(room)).outgoing).toEqual([])
+  await vi.waitFor(async () => {
+    await owner.peerPoll(room)
+    const update = await member.peerPoll(room)
+    expect(update.document.items[0].value).toBe('只在两台设备之间传递')
+    expect(update.draft).toBeUndefined()
+  })
+  expect(sent.some(({ url }) => /\/(relay|signal)$/.test(url))).toBe(false)
+  expect(JSON.stringify(sent)).not.toContain('只在两台设备之间传递')
+  await owner.peerLeave(room)
+  expect(left.destroyed).toBe(true)
+  await waiting(member, room, (r) => r.state.phase === 'paused')
+})
+
+it('falls back to authenticated direct ICE without requesting TURN when EasyTier cannot connect', async () => {
+  provideEasyTier()
+  await owner.peerEasyTier(true)
+  await member.peerEasyTier(true)
+  easyTierSocket.mockRejectedValue(new Error('unreachable'))
+  const room = await connect('view')
+  const result = await member.peerPoll(room)
+  expect(result.state).toMatchObject({ easyTier: 'fallback', phase: 'connected', permission: 'view' })
+  expect(result.document.items[0].key).toBe('story:episode-1')
+  expect(sent.some(({ url }) => url.endsWith('/relay'))).toBe(false)
+})
+
+it('cancels an outstanding punch on both desktops and accepts only the WebRTC fallback after the deadline', async () => {
+  provideEasyTier()
+  await owner.peerEasyTier(true)
+  await member.peerEasyTier(true)
+  const attempts = []
+  easyTierSocket.mockImplementation(({ signal }) => {
+    const pending = Promise.withResolvers()
+    attempts.push({ signal, ...pending })
+    return pending.promise
+  })
+  const { room, invite } = await owner.peerHost('view')
+  await accept(member, 'invite', invite)
+  const { state } = await waiting(owner, room, (r) => r.state.phase === 'checking')
+  vi.useFakeTimers()
+  try {
+    await owner.peerApprove(room, state.request)
+    await vi.waitFor(() => expect(attempts).toHaveLength(2))
+    expect((await owner.peerPoll(room)).state.easyTier).toBe('connecting')
+    await expect(owner.peerRelay(room)).rejects.toThrow()
+    await vi.advanceTimersByTimeAsync(15_000)
+    const sockets = duplexPair()
+    for (const [index, attempt] of attempts.entries()) {
+      expect(attempt.signal.aborted).toBe(true)
+      attempt.resolve(sockets[index])
+    }
+    for (const desktop of [owner, member])
+      expect((await desktop.peerPoll(room)).state).toMatchObject({ phase: 'approved', easyTier: 'fallback' })
+    expect(sockets.every((socket) => socket.destroyed)).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('keeps the identity probes separate from room creation and the guest join', async () => {
   const { invite } = await owner.peerHost('view')

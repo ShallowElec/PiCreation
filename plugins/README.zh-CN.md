@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-这里的每个文件夹是一个随应用内置的插件。新增插件就是提一个加文件夹的 PR，一个 PR 只加一个插件。manifest 能声明的内容见 [ARCHITECTURE.zh-CN.md](../ARCHITECTURE.zh-CN.md)。
+这里的每个文件夹是一个插件。除 [EasyTier 直连](easytier/) 由用户在插件目录单独安装和更新外，其余插件随应用内置。新增插件就是提一个加文件夹的 PR，一个 PR 只加一个插件。manifest 能声明的内容见 [ARCHITECTURE.zh-CN.md](../ARCHITECTURE.zh-CN.md)。
 
 ## 插件文件夹
 

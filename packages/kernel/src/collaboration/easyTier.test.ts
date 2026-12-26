@@ -1,0 +1,46 @@
+import { duplexPair } from 'node:stream'
+import { expect, it, vi } from 'vitest'
+import { receiveDirect } from './easyTier'
+
+it('preserves the order and UTF-8 content of split or coalesced frames without forwarding heartbeats', async () => {
+  const [socket, peer] = duplexPair()
+  const frames: string[] = []
+  const received = receiveDirect(socket, async (frame) => {
+    frames.push(frame)
+  })
+  const bytes = Buffer.from('海边\n\nmedia:one\n')
+  peer.write(bytes.subarray(0, 1))
+  peer.end(bytes.subarray(1))
+  await received
+  expect(frames).toEqual(['海边', 'media:one'])
+})
+
+it('rejects an oversized direct frame before receiving its delimiter', async () => {
+  const [socket, peer] = duplexPair()
+  const received = receiveDirect(socket, vi.fn())
+  peer.write('帧'.repeat(22_000))
+  await expect(received).rejects.toThrow('协作消息过大')
+  peer.destroy()
+})
+
+it('closes a silent forward even if the local end is still accepting heartbeats', async () => {
+  vi.useFakeTimers()
+  const [socket, peer] = duplexPair()
+  try {
+    const received = Promise.allSettled([receiveDirect(socket, vi.fn())])
+    let pulses = ''
+    peer.setEncoding('utf8').on('data', (text: string) => (pulses += text))
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(pulses).toBe('\n\n\n')
+    peer.write('\n')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(socket.destroyed).toBe(false)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await received
+    expect(socket.destroyed).toBe(true)
+  } finally {
+    peer.destroy()
+    socket.destroy()
+    vi.useRealTimers()
+  }
+})

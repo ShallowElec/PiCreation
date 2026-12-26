@@ -1,6 +1,8 @@
 # PiCreation 协作服务
 
-这个目录部署用于介绍协作者的轻量服务。两端先尝试 WebRTC 直连，失败后才申请中转。服务不保存项目文件，也不包含 Core、Kernel、插件、模型、GPU 或生成队列。
+这个目录部署用于介绍协作者的轻量服务。两端在 WebRTC 直连失败后才申请中转。服务不保存项目文件，也不包含 Core、Kernel、插件、模型、GPU 或生成队列。
+
+如需优先打洞，请更新本服务，在两台桌面端分别从插件目录安装「EasyTier 直连」，按需安装 EasyTier 组件，再在「协作服务」里开启「EasyTier 直连」。打洞时，DreamLife 上海发现节点和 EasyTier 默认的[第三方 STUN 服务](https://www.easytier.cn/guide/privacy.html)能看到你的公网 IP 和端口，均不中转项目数据。15 秒内未能直连时，自动尝试 WebRTC 直连，最后才用本服务的 Coturn。旧版信令服务会跳过 EasyTier。
 
 `service.mjs` 负责协作协议。服务只监听回环地址或容器私有网络。Caddy 负责 HTTPS，并从日志中移除请求标识。Coturn 提供 STUN 和短时 TURN REST 凭据。项目数据只在所有者与受邀设备之间流转。
 

@@ -105,6 +105,16 @@ describe('discoverPlugins', () => {
     },
   )
 
+  it('loads EasyTier only from an explicit install, even when developing against the catalog source folder', async () => {
+    const optional = manifest('picreation.easytier')
+    await plugin('built-in', 'easytier', optional)
+    const dir = await plugin('installed', optional.id, optional)
+    const updates = { bundled: join(root, 'built-in'), installed: [join(root, 'installed')] }
+    const found = await discoverPlugins([updates.bundled, ...updates.installed], updates)
+    expect(found.plugins.map((p) => p.dir)).toEqual([dir])
+    expect(found.superseded).toEqual([])
+  })
+
   it('refuses a page module that is missing from the plugin folder', async () => {
     await plugin('one', 'no-ui', { ...manifest('test.no-ui'), ui: 'ui/index.js' })
     expect(await problemsOf('one')).toEqual([[join('one', 'no-ui'), '缺少 manifest.json 的 ui 指定的文件：ui/index.js']])
