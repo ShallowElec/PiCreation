@@ -12,9 +12,13 @@
   --ui-ink: #f4f1e9;
   --ui-dim: #b7b5ae;
   --ui-quiet: #95958e;
-  --pia-sun: #ffdb87;
-  --pia-paper: #2b2419;
-  --pia-edge: #ffdb87a6;
+  --pia-sun: #fff0be;
+  --pia-sun-hover: #fff8df;
+  --pia-sun-pressed: #ffecb3;
+  --pia-sun-ink: #211f1a;
+  --pia-paper: #2b2b2b;
+  --pia-edge: var(--pia-sun);
+  --pia-selection: #505050;
 
   /* A video's mark: pictures carry no colour of their own in the chrome, so a second kind of work needs one hue. */
   --ui-video: oklch(0.83 0.06 280);

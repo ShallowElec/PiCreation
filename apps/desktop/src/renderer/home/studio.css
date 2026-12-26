@@ -55,9 +55,22 @@
   color: var(--ui-ink);
 }
 
-.home-rail [aria-current] {
-  background: #ffdb8714;
+.home-rail button[aria-current] {
+  background: var(--pia-paper);
   color: var(--pia-sun);
+  font-weight: 600;
+}
+
+.home-rail button[aria-current]::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  margin-block: auto;
+  width: 3px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--pia-edge);
+  pointer-events: none;
 }
 
 .home-rail .tight-icon {
@@ -264,7 +277,7 @@
 }
 
 .home-pia:focus-visible {
-  background: #fff5c224;
+  background: #ffffff24;
 }
 
 .home-studio::after {
@@ -321,8 +334,13 @@
   font-size: 13px;
 }
 
-.home-ask svg {
+.home-ask label svg {
   color: var(--pia-sun);
+}
+
+.home-ask button:disabled {
+  opacity: 1;
+  color: var(--ui-quiet);
 }
 
 .home-ask textarea {
@@ -411,14 +429,25 @@
 .home-starts .home-create {
   flex-direction: row;
   gap: 16px;
-  color: var(--pia-paper);
+  color: var(--pia-sun-ink);
   background: var(--pia-sun);
+  box-shadow: none;
   font-size: 20px;
   font-weight: 700;
 }
 
 .home-starts .home-create:enabled:hover {
-  background: #ffe5a6;
+  background: var(--pia-sun-hover);
+}
+
+.home-starts .home-create:enabled:active {
+  background: var(--pia-sun-pressed);
+}
+
+.home-starts .home-create:disabled {
+  opacity: 1;
+  background: var(--pia-paper);
+  color: var(--ui-quiet);
 }
 
 .home-starts .home-create > svg {

@@ -35,7 +35,8 @@
 .film-inspector-section > .film-inspector-name {
   margin: 10px 0 5px;
   font-size: 16px;
-  line-height: 1.55;
+  line-height: 1.6;
+  text-wrap: pretty;
   overflow-wrap: anywhere;
 }
 .film-inspector-source {
@@ -78,7 +79,6 @@
 .film-inspector-link {
   color: var(--pia-sun);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   text-underline-offset: 3px;
 }
 
@@ -93,7 +93,7 @@
   color: var(--ui-dim);
 }
 .film-inspector-field:focus-within {
-  color: var(--ui-ink);
+  color: var(--pia-sun);
 }
 /* Speed lines up with the source frames even though it has no suffix. */
 .film-inspector-section > .film-inspector-field:has(> input[type='number']) {
