@@ -32,6 +32,7 @@ import type { View } from '../canvas/view'
 import { stayed } from '../modal'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
+import companion from '../home/companion.png'
 import * as icon from '../icons'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, quietSample, useStore, type Store } from '../store'
@@ -170,7 +171,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     jump(store, { ...ENGINE_LOGS, log: openLogs })
   }, [openLogs, store])
   const closeAgent = useCallback(() => setAgentOpen(false), [setAgentOpen])
-  const agentField = useRef<HTMLInputElement>(null)
+  const agentField = useRef<HTMLTextAreaElement>(null)
   const openAgent = useStore(store, (s) => s.openAgent)
   const openLine = useCallback(() => {
     // The line is what is open then: the places fold back and the rail's panel closes.
@@ -219,8 +220,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     agent: {
-      label: `交给 Agent ${keyOf('agent')}`,
-      icon: <icon.Spark />,
+      label: `问小派 ${keyOf('agent')}`,
+      icon: <img className="agent-companion" src={companion} alt="" draggable={false} />,
       onClick: openLine,
       on: agentOpen,
     },

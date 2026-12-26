@@ -194,7 +194,12 @@ it('a page someone else signs in to shows what they typed there themselves, and 
   const load = device()
   load('/a', 'bob').set({ unsent: { setting: '灯塔' } })
   const page = load('/a', 'ann')
-  page.set({ unsent: { comment: '等潮水退去。' } })
+  page.set({
+    unsent: { comment: '等潮水退去。' },
+    agentDraft: '草稿只留给我',
+    agentDrafts: [{ name: 'Agent', text: '待确认的拟稿' }],
+    agentPrompts: [{ turn: 't1', text: '上一轮' }],
+  })
   const session = {
     document: { nodes: {}, edges: {} },
     rev: 0,
@@ -206,6 +211,7 @@ it('a page someone else signs in to shows what they typed there themselves, and 
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
   await page.reload()
   expect([page.state.unsent, load('/a', 'ann').state.unsent]).toEqual([{ setting: '灯塔' }, { comment: '等潮水退去。' }])
+  expect([page.state.agentDraft, page.state.agentDrafts, page.state.agentPrompts]).toEqual(['', [], []])
 })
 
 /** A start asked for in this window, which picture `p` waits on. */

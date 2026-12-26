@@ -189,7 +189,7 @@ it('does not present another machine’s run as a Colab run', async () => {
 })
 
 /** Picture `n1` selected: its card, and the inspector beside it. */
-function selectedCard(info = backend) {
+function selectedCard(info = backend, writing: string | null = null) {
   const node = picture('n1')
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
@@ -202,6 +202,7 @@ function selectedCard(info = backend) {
       <NodesLayer
         store={store}
         view={view}
+        writing={writing}
         doc={store.state.doc}
         run={undefined}
         state={null}
@@ -245,6 +246,18 @@ it.each([
     runs: page.said().filter((b) => b.startsWith('再生成')).length,
     onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
   }).toEqual(where)
+})
+
+it('keeps the active card draft and a single run action when zooming out to compact', async () => {
+  const { page, view } = selectedCard(backend, 'n1')
+  const field = '描述你想要的画面，回车生成'
+  const execute = vi.spyOn(api, 'execute')
+  await page.type(field, '雾中灯塔\n海面很安静')
+  await page.settle(() => view.setCamera({ x: 30, y: 20, z: 0.4 }))
+  expect(page.valueOf(field)).toBe('雾中灯塔\n海面很安静')
+  expect(page.said().filter((b) => b.startsWith('再生成'))).toHaveLength(1)
+  expect(execute).not.toHaveBeenCalled()
+  await page.type(field, '海边的灯塔')
 })
 
 /** Model `m`, which this machine's one backend offers. */

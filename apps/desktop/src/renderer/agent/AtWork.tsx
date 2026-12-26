@@ -330,7 +330,7 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
           tip={current ? false : !!result || inBar === 'tight'}
           description={current ? (gone ? doing || undefined : doingText(first)) : connected ? '已连接' : undefined}
           menuClass="flyout at-work-list"
-          align="window"
+          align={inBar && elsewhere !== undefined ? 'left' : 'window'}
           menu={list}
         >
           {current ? (

@@ -1,6 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
-import { goTo, type Target } from './pages'
+import { goTo, startFromHome, type Target } from './pages'
 import { Store, type Workspace } from './store'
 
 vi.hoisted(() => {
@@ -28,4 +28,15 @@ it.each<[string, Workspace, Target, object]>([
   const store = windowOn(from)
   goTo(store, to)
   expect(store.state).toMatchObject(there)
+})
+
+it('a viewer can inspect the cut from home but cannot open a composer or start editing shots', () => {
+  const store = new Store({ runs: [], principal: { scopes: ['view'] } } as unknown as Session, { state: 'idle' })
+  goTo(store, { home: true })
+  for (const action of ['image', 'video', 'agent', 'board', 'script'] as const) {
+    startFromHome(store, action)
+    expect(store.state).toMatchObject({ home: true, homeAction: null, openAgent: false })
+  }
+  startFromHome(store, 'edit')
+  expect(store.state).toMatchObject({ home: false, workspace: 'edit' })
 })

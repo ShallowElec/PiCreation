@@ -1,0 +1,629 @@
+/* The rail scrolls separately, stopping above the star and its unfolded row even on a phone. */
+.home-rail {
+  grid-row: 1 / -1;
+  display: flex;
+  padding-bottom: calc(var(--corner-height, 44px) + 24px);
+  border-right: 1px solid var(--ui-hair);
+  background: var(--ui-pane);
+}
+
+.home-rail nav {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  padding: 24px 10px 8px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+
+.home-brand {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  margin-bottom: 25px;
+  font: bold 12px/1.3 system-ui;
+  letter-spacing: -0.25px;
+}
+
+.home-brand::before {
+  content: '';
+  width: 46px;
+  aspect-ratio: 1;
+  background: url('./icon.webp') center / cover;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px #ffffff21;
+}
+
+.home-rail button {
+  position: relative;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  height: auto;
+  padding: 11px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 11px;
+  color: var(--ui-dim);
+}
+
+.home-rail button:hover {
+  background: #ffffff0c;
+  color: var(--ui-ink);
+}
+
+.home-rail [aria-current] {
+  background: #ffdb8714;
+  color: var(--pia-sun);
+}
+
+.home-rail .tight-icon {
+  display: contents;
+}
+
+/* The frame uses the same slot for the idle button and the task, its questions and its stop control. */
+.home-rail .at-work-slot {
+  flex: none;
+}
+
+.home-rail .at-work {
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.home-rail .at-work button {
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.home-rail .at-work button > span {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.home-rail .at-work .btn.small {
+  height: auto;
+  padding: 6px 0;
+}
+
+.home-rail .at-work .ui-chip {
+  padding-inline: 3px;
+  white-space: normal;
+}
+
+.home-rail .at-work :is(.at-work-button, .at-work-ask) svg {
+  width: 14px;
+  height: 14px;
+}
+
+.home-rail .agents-button .ui-dot {
+  position: absolute;
+  top: 8px;
+  right: 16%;
+}
+
+.home-rail button svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.home-motion {
+  margin-top: auto;
+}
+
+.home-rail .home-motion svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Server and paid-machine status must stay in view while the gallery scrolls. */
+.home-topbar:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  overflow-x: auto;
+  background: var(--ui-pane);
+}
+
+.home-topbar .server-name {
+  max-width: min(18em, 40vw);
+}
+
+.home-studio {
+  position: relative;
+  container-type: size;
+  height: clamp(36cqw, 59dvh, 56.25cqw);
+  overflow: clip;
+  background: #104662;
+}
+
+.home-scene {
+  position: absolute;
+  left: 56%;
+  top: 39%;
+  transform: translate(-56%, -39%);
+  width: max(100%, 177.7778cqh);
+  aspect-ratio: 16 / 9;
+}
+
+.home-art {
+  position: absolute;
+  inset: 0;
+  background: url('./room-1.png') center / cover;
+  pointer-events: none;
+}
+
+/* All moving details and the plush's launch point use the artwork's original coordinates. */
+.home-patch {
+  position: absolute;
+  left: calc(var(--x) / 2560 * 100%);
+  top: calc(var(--y) / 1440 * 100%);
+  width: calc(var(--w) / 2560 * 100%);
+  height: calc(var(--h) / 1440 * 100%);
+}
+
+.home-plane,
+.home-light {
+  background-image: inherit;
+  background-repeat: no-repeat;
+  background-size: calc(256000% / var(--w)) calc(144000% / var(--h));
+  background-position: calc(100% * var(--x) / (2560 - var(--w))) calc(100% * var(--y) / (1440 - var(--h)));
+  mask-composite: intersect;
+}
+
+.home-plane {
+  --x: 1223;
+  --y: 232;
+  --w: 229;
+  --h: 140;
+  transform-origin: 56.8% 29%;
+  mask-image: linear-gradient(transparent, black 9% 91%, transparent), linear-gradient(90deg, transparent, black 8% 92%, transparent);
+  animation: home-sway 7.8s ease-in-out infinite;
+}
+
+.home-light {
+  --x: 850;
+  --y: 748;
+  --w: 305;
+  --h: 120;
+  filter: brightness(1.55);
+  mask-image:
+    linear-gradient(115deg, transparent 14%, black 50%, transparent 80%), linear-gradient(transparent, black 25% 72%, transparent);
+  animation: home-glint 4.8s ease-in-out infinite;
+}
+
+.home-blink {
+  --x: 1420;
+  --y: 400;
+  --w: 190;
+  --h: 130;
+  background: url('./blink.png') center / contain no-repeat;
+  animation: home-blink 7.6s -3s infinite;
+}
+
+.home-arms {
+  --x: 1222;
+  --y: 660;
+  --w: 352;
+  --h: 237;
+}
+
+@keyframes home-sway {
+  0%,
+  100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2.7deg);
+  }
+}
+
+@keyframes home-glint {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  49% {
+    opacity: 0.72;
+  }
+  75% {
+    opacity: 0.12;
+  }
+}
+
+@keyframes home-blink {
+  0%,
+  79%,
+  81.6%,
+  100% {
+    opacity: 0;
+  }
+  79.6%,
+  80.8% {
+    opacity: 1;
+  }
+}
+
+.home-pia {
+  position: absolute;
+  inset: 18% 29% 7% 40%;
+  clip-path: polygon(44% 0, 87% 0, 100% 50%, 95% 81%, 66% 89%, 39% 84%, 35% 100%, 0 100%, 15% 71%, 17% 50%, 29% 37%, 49% 37%);
+}
+
+.home-pia:focus-visible {
+  background: #fff5c224;
+}
+
+.home-studio::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 27%;
+  pointer-events: none;
+  background: linear-gradient(transparent, #14131180 58%, var(--ui-ground));
+}
+
+.home-ask {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 23px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: min(435px, 90%);
+  min-height: 49px;
+  gap: 13px;
+  padding: 0 15px 0 18px;
+  border-radius: 25px;
+  border: 1px solid #ffffff50;
+  background: #191a18f5;
+  box-shadow: 0 6px 20px #15100e42;
+  font-size: 14px;
+  line-height: 1.5;
+  transition: width 240ms var(--sr-drift);
+}
+
+.home-ask:focus-within {
+  width: min(560px, 94%);
+  border-color: var(--pia-sun);
+}
+
+.home-ask :is(label, button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.home-ask label {
+  cursor: text;
+}
+
+.home-ask button {
+  align-self: stretch;
+  color: var(--pia-sun);
+  font-size: 13px;
+}
+
+.home-ask svg {
+  color: var(--pia-sun);
+}
+
+.home-ask textarea {
+  flex: 1;
+  field-sizing: content;
+  min-width: 0;
+  min-height: 1lh;
+  max-height: min(7lh, 50cqh, 26dvh);
+  resize: none;
+  margin-block: 11px;
+  padding: 0 0 0 13px;
+  outline: none;
+  border: 0;
+  border-left: 1px solid #ffffff30;
+  border-radius: 0;
+  background: none;
+  caret-color: var(--pia-sun);
+}
+
+.home-ask textarea::placeholder {
+  color: var(--ui-dim);
+}
+
+.home-ask:not(:focus-within) textarea:placeholder-shown {
+  max-height: 1lh;
+  overflow: hidden;
+}
+
+.home-ask:focus-within textarea {
+  min-height: 2lh;
+}
+
+.home-ask kbd {
+  box-sizing: border-box;
+  min-width: 21px;
+  padding-inline: 4px;
+  text-align: center;
+  border-radius: 5px;
+  border: 1px solid #ffffff38;
+  color: var(--ui-dim);
+  font: 12px/20px system-ui;
+}
+
+.home-ask:not(:focus-within) textarea:placeholder-shown ~ button,
+.home-ask:focus-within kbd,
+.home-ask textarea:not(:placeholder-shown) ~ kbd {
+  display: none;
+}
+
+.home-starts {
+  display: grid;
+  grid-template-columns: 1.85fr repeat(4, 1fr);
+  gap: 12px;
+  width: var(--home-width);
+  margin: 4px auto 0;
+}
+
+.home-starts button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: clamp(86px, 10dvh, 104px);
+  border-radius: 14px;
+  background: var(--ui-lift);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  font-size: 15px;
+  font-weight: 550;
+}
+
+.home-starts button:enabled:not(.home-create, [aria-disabled]):hover {
+  background: #302f2a;
+  box-shadow: inset 0 0 0 1px #ffffff38;
+}
+
+.home-starts button > svg {
+  width: 25px;
+  height: 25px;
+  fill: none;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.home-starts .home-create {
+  flex-direction: row;
+  gap: 16px;
+  color: var(--pia-paper);
+  background: var(--pia-sun);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.home-starts .home-create:enabled:hover {
+  background: #ffe5a6;
+}
+
+.home-starts .home-create > svg {
+  width: 41px;
+  height: 41px;
+  stroke-width: 1.25;
+}
+
+.home-resume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: var(--home-width);
+  margin: clamp(22px, 3.5dvh, 38px) auto 14px;
+}
+
+.home-current {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 36px;
+  white-space: nowrap;
+  font-size: 19px;
+  font-weight: 620;
+  scroll-margin-top: 16px;
+}
+
+.home-current span {
+  color: var(--ui-dim);
+  font-size: 13px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-current:enabled:hover,
+.home-current:enabled:hover span {
+  color: var(--pia-sun);
+}
+
+.home-resume .btn {
+  height: 36px;
+  font-size: 14px;
+  font-weight: 550;
+  background: #ffffff0a;
+  box-shadow: inset 0 0 0 1px #ffffff21;
+}
+
+.home-resume .btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+@media (max-width: 900px) {
+  .home-rail nav {
+    padding-inline: 6px;
+  }
+
+  .home-brand {
+    font-size: 11px;
+  }
+
+  .home-starts {
+    gap: 9px;
+  }
+
+  .home-starts button {
+    font-size: 14px;
+  }
+
+  .home-starts .home-create {
+    gap: 10px;
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 700px) {
+  .home-rail nav {
+    padding: 15px 5px;
+  }
+
+  .home-rail button {
+    font-size: 11px;
+  }
+
+  .home-rail .wide-word {
+    white-space: normal;
+  }
+
+  .home-brand {
+    font-size: 9px;
+    margin-bottom: 12px;
+  }
+
+  .home-brand::before {
+    width: 37px;
+    border-radius: 11px;
+  }
+
+  .home-studio {
+    height: clamp(266px, 39dvh, 360px);
+  }
+
+  .home-ask {
+    width: 93%;
+    min-height: 45px;
+    bottom: 16px;
+    gap: 8px;
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+
+  .home-ask textarea {
+    padding-left: 8px;
+    margin-block: 9px;
+    font-size: 14px;
+  }
+
+  .home-ask svg,
+  .home-ask kbd,
+  .home-ask:focus-within label,
+  .home-ask:has(textarea:not(:placeholder-shown)) label {
+    display: none;
+  }
+
+  .home-ask label {
+    color: var(--pia-sun);
+  }
+
+  .home-ask:focus-within textarea,
+  .home-ask textarea:not(:placeholder-shown) {
+    border: 0;
+    padding-left: 0;
+    font-size: 16px;
+  }
+
+  .home-starts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .home-starts button {
+    min-height: 53px;
+    flex-direction: row;
+    gap: 8px;
+    border-radius: 11px;
+    font-size: 13px;
+  }
+
+  .home-starts button > svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .home-starts .home-create {
+    grid-column: span 2;
+    min-height: 64px;
+  }
+
+  .home-starts .home-create > svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  .home-resume {
+    flex-wrap: wrap;
+    margin: 21px auto 13px;
+    gap: 10px;
+  }
+
+  .home-resume .btn {
+    flex-basis: 100%;
+    justify-content: center;
+  }
+
+  .home-current {
+    max-width: 100%;
+    font-size: 16px;
+  }
+
+  .home-current span {
+    font-size: 12px;
+  }
+}
+
+.projects-home.still .home-patch,
+.stage.away .home-patch,
+:root.gpu-busy .home-patch,
+:root[data-motion='off'] :is(.home-patch, .home-motion) {
+  display: none;
+}
+
+.projects-home.still .home-ask,
+:root[data-motion='off'] .home-ask {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-patch,
+  .home-rail .home-motion {
+    display: none;
+  }
+
+  .home-ask {
+    transition: none;
+  }
+}

@@ -44,6 +44,19 @@ body,
   background: var(--sr-canvas);
 }
 
+/* The user's own backdrop stays untouched. Ground draws the dots at the camera's scale. */
+.backdrop-solid ~ .stage:not(.contrast-backdrop) .canvas {
+  background: color-mix(in srgb, var(--ui-ground) 80%, transparent);
+}
+
+.backdrop-solid ~ .stage:not(.contrast-backdrop) .canvas > .ground {
+  mix-blend-mode: screen;
+}
+
+:is(.canvas, .rail) :focus-visible {
+  outline-color: var(--pia-sun);
+}
+
 /* Behind the world, one window's size: it follows the camera by drawing, not by moving. */
 .ground {
   position: absolute;
@@ -76,6 +89,54 @@ body,
 
 .node.card2d.selected {
   z-index: 1;
+}
+
+/* Only the full tier has editable controls; the smaller tiers keep their scale and spacing. */
+.node.card2d[data-tier='full'] {
+  --sr-card: var(--ui-pane);
+  --sr-chip: #2b2b28;
+  --sr-field: #383834;
+
+  & .card2d-title {
+    gap: 7px;
+    color: var(--ui-ink);
+  }
+
+  & .card2d-title > svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  & .card2d-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+  }
+
+  & .card2d-tag {
+    font-size: 11.5px;
+    border-radius: 5px;
+  }
+
+  & :is(.card2d-box, .card2d-peek) {
+    border-radius: 9px;
+  }
+
+  & .card2d-media {
+    border-radius: 8px 8px 0 0;
+  }
+
+  & .card2d-media + .card2d-body:not([data-prompt='beside'], [data-prompt='docked']) {
+    box-shadow: inset 0 1px var(--ui-hair);
+  }
+
+  & .card2d-prompt:not(.none) {
+    color: var(--ui-dim);
+  }
+
+  & .card2d-controls :is(.chip, .card2d-icon, .card2d-go, .card2d-count-step) {
+    border-radius: 6px;
+  }
 }
 
 /* Someone else has it selected: their name tag stands above the title, past what the card's own paint would keep. */
@@ -178,7 +239,7 @@ body,
 }
 
 .card2d.selected .card2d-name {
-  color: var(--sr-t1);
+  color: var(--pia-sun);
 }
 
 /* A person-chosen photo or colour can be pale behind the transparent canvas; keep names legible without moving them. */
@@ -279,7 +340,7 @@ body,
 }
 
 .card2d.selected .card2d-box {
-  outline: 2px solid var(--sr-star);
+  outline: 2px solid var(--pia-sun);
   outline-offset: 2px;
 }
 
@@ -338,7 +399,7 @@ body,
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 2px var(--sr-star);
+  box-shadow: inset 0 0 0 2px var(--pia-sun);
 }
 
 /* The pointer lights up a result only where a click shows it: on a page that may only view, a click ends the overview. */
@@ -574,103 +635,314 @@ body,
   opacity: 1;
 }
 
-/* A prompt to write in, up to four lines before it scrolls; on a picture's card, one line (below). */
 .card2d-field {
   box-sizing: border-box;
   display: block;
   width: 100%;
-  max-height: 92px;
   margin: 0;
-  padding: 6px 8px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
-  background: #ffffff06;
-  box-shadow: inset 0 0 0 1px var(--sr-field);
+  background: none;
   outline: none;
   resize: none;
   color: var(--sr-t1);
+  caret-color: var(--pia-sun);
   font: inherit;
   font-size: 14px;
   line-height: 20px;
+}
+
+.card2d-field::selection {
+  background: #68512a;
+  color: #fff8e9;
 }
 
 .card2d-field::placeholder {
   color: var(--sr-t4);
 }
 
-.card2d-field:focus {
-  box-shadow: inset 0 0 0 1px var(--sr-line-hi);
-}
-
-/*
- * The prompt of the one picture selected shows one whole line and scrolls past it, so selecting a card grows it only by
- * the control row, which placing and tidying keep free below it (CONTROL_ROW in shared/layout.ts); the inspector has
- * the whole prompt. Its padding and frame are on the wrapper (PromptField), as a textarea scrolls its own padding and
- * would show the top of the next line in it.
- */
-.node.card2d .card2d-line .prompt-field {
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: #ffffff06;
-  box-shadow: inset 0 0 0 1px var(--sr-field);
-}
-
-.node.card2d .card2d-line .prompt-field:focus-within {
-  box-shadow: inset 0 0 0 1px var(--sr-line-hi);
-}
-
-.node.card2d .card2d-line .card2d-field {
-  max-height: 20px;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-
-/*
- * Not written in, the card's prompt is one line ending in an ellipsis where it is cut, with no scroll bar: the field
- * under it keeps its place and takes the click, its own words hidden until it has the keys.
- */
-.prompt-field.one-line {
-  position: relative;
-}
-
-.prompt-field.one-line .prompt-rest {
-  position: absolute;
-  inset: 6px 8px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+/* Workflow fields also use Text, without the class a picture's own words have. */
+:is(.inspector-fields, .edit-page .side-body) :is(.prompt-field, .field, .step-words) > textarea[rows='1'],
+.menu-field > textarea.card2d-field,
+.starters textarea.start-words {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(var(--prompt-lines, 3) * 1lh + 20px);
+  max-height: clamp(196px, 40vh, 380px);
+  margin: 0;
+  padding: 10px 12px;
+  resize: vertical;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: none;
+  border-radius: 7px;
+  outline: none;
+  background: var(--ui-inset);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  color: var(--ui-ink);
+  caret-color: var(--pia-sun);
+  font: inherit;
   font-size: 14px;
-  line-height: 20px;
-  color: var(--sr-t1);
-  pointer-events: none;
+  line-height: 22px;
+
+  &::placeholder {
+    color: var(--ui-quiet);
+  }
+
+  &:focus {
+    box-shadow: inset 0 0 0 1.5px var(--pia-sun);
+  }
+
+  &:disabled {
+    resize: none;
+  }
 }
 
-.prompt-field.one-line:not(:focus-within) .card2d-field {
-  overflow: hidden;
-  color: transparent;
+:is(.inspector-fields, .edit-page .side-body) {
+  & :is(.prompt-field, .step-words) {
+    --prompt-lines: 5;
+  }
+
+  & .field:has(> textarea, > .step-words) > .label {
+    color: var(--ui-ink);
+    font-size: 13px;
+    line-height: 19px;
+    font-weight: 500;
+  }
+
+  & .prompt-restore {
+    margin: 4px 0 0 -4px;
+    gap: 5px;
+    color: var(--ui-dim);
+    font-size: 12px;
+  }
+
+  & .prompt-restore:is(:hover, :focus-visible) {
+    color: var(--ui-ink);
+  }
 }
 
-.prompt-field.one-line:focus-within .prompt-rest {
-  display: none;
+.menu-field:has(> textarea.card2d-field) {
+  min-width: min(264px, 100vw - 64px);
 }
 
-/* The way back to the words of the card's shot stands at the end of its line, clear of the prompt. */
-.prompt-field.one-line .prompt-restore {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 24px;
-  padding: 0;
+/*
+ * With an input row and two control rows, keep all three prompt lines clear of the next title. Of the 160 world px
+ * below the media (CARD_CHROME.bottom + CONTROL_ROW + CARD_GAP), the borders and peeking results take 10.
+ */
+.node .card2d-body:has(> .card2d-inputs):has(.card2d-row + .card2d-row) {
+  --card-spacing: 2px;
+  --card-run-height: 26px;
 }
 
-.node.card2d .card2d-line .prompt-field.one-line:has(.prompt-restore) {
-  padding-right: 32px;
+/* Leave the padding outside the selected picture's three whole lines: a textarea scrolls its own padding. */
+.card2d-body:has(> .card2d-line textarea.card2d-field) {
+  padding: var(--card-spacing, 5px) 9px;
+  gap: var(--card-spacing, 4px);
+
+  & .card2d-controls {
+    gap: var(--card-spacing, 4px);
+  }
+
+  & .card2d-go {
+    height: var(--card-run-height, 28px);
+  }
+
+  & .card2d-line {
+    position: relative;
+    align-items: flex-start;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  & .prompt-field.one-line {
+    position: relative;
+    padding: var(--card-spacing, 4px) 8px;
+    background: var(--ui-inset);
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px var(--ui-hair);
+
+    &:has(.prompt-restore) {
+      padding-inline-end: 34px;
+    }
+
+    &:focus-within {
+      box-shadow: inset 0 0 0 1.5px var(--pia-sun);
+    }
+  }
+
+  & .prompt-restore {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 24px;
+    padding: 0;
+  }
+
+  & .card2d-line textarea.card2d-field {
+    min-width: 0;
+    min-height: 3lh;
+    max-height: 3lh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--ui-ink);
+    font-size: 14.5px;
+    line-height: 19px;
+
+    &::placeholder {
+      color: var(--ui-quiet);
+    }
+  }
+
+  & :is(.card2d-snippet-add, .prompt-restore) {
+    color: var(--ui-dim);
+
+    &:is(:hover, :focus-visible) {
+      color: var(--ui-ink);
+      background: var(--ui-lift);
+    }
+  }
+
+  & .card2d-snippet-add {
+    margin-top: 4px;
+  }
+
+  /* A new image or video's field has no PromptField wrapper. */
+  & .card2d-line textarea.card2d-field:not(.prompt-field *) {
+    --prompt-pad: 16px;
+    padding: 8px 10px;
+    min-height: calc(4lh + var(--prompt-pad));
+    max-height: calc(5lh + var(--prompt-pad));
+    border-radius: 8px;
+    background: var(--ui-inset);
+    box-shadow: inset 0 0 0 1px var(--ui-hair);
+
+    &:focus {
+      box-shadow: inset 0 0 0 1.5px var(--pia-sun);
+    }
+  }
+
+  &[data-prompt] .card2d-line textarea.card2d-field {
+    min-height: calc(7lh + var(--prompt-pad, 0px));
+    max-height: min(calc(14lh + var(--prompt-pad, 0px)), var(--prompt-room));
+    resize: vertical;
+  }
+
+  &:is([data-prompt='beside'], [data-prompt='docked']) {
+    background: var(--ui-pane);
+    border-radius: 10px;
+    box-shadow:
+      inset 0 0 0 1px #ffffff24,
+      0 5px 14px #0005;
+  }
+
+  /* Only this row borrows the clear gutter. The picture, result strip and ports keep their world coordinates. */
+  &[data-prompt='beside'] {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--prompt-tray);
+    column-gap: 12px;
+    margin-inline: calc(-1 * var(--prompt-left)) calc(-1 * var(--prompt-right));
+
+    & > * {
+      grid-column: 1 / -1;
+    }
+
+    & > .card2d-line {
+      grid-column: 1;
+    }
+
+    & > .card2d-controls {
+      grid-column: 2;
+      padding-inline-end: 2px;
+      justify-content: center;
+      gap: 9px;
+    }
+
+    & .card2d-row {
+      flex-wrap: wrap;
+      gap: 9px 5px;
+    }
+
+    & .card2d-go {
+      flex: 1 1 100%;
+      min-width: 0;
+      height: 32px;
+    }
+
+    & .card2d-line > .card2d-snippet-add {
+      position: absolute;
+      top: 2px;
+      right: 5px;
+    }
+
+    & .card2d-line:has(> .card2d-snippet-add) {
+      & .prompt-field.one-line,
+      & > textarea.card2d-field {
+        padding-inline-end: 34px;
+      }
+
+      & .prompt-restore {
+        top: 34px;
+        right: 5px;
+      }
+    }
+  }
+
+  /* In a short window the whole editor scrolls, so a wrapped action never falls off the bottom. */
+  &[data-prompt='docked'] {
+    position: absolute;
+    z-index: 1;
+    top: 100%;
+    left: 0;
+    width: var(--prompt-width);
+    max-height: var(--prompt-height);
+    box-sizing: border-box;
+    transform-origin: top left;
+    transform: translate(var(--prompt-x), var(--prompt-y)) scale(var(--prompt-scale));
+    padding: 9px;
+    gap: 8px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+
+    & > * {
+      flex: none;
+    }
+
+    & .card2d-line textarea.card2d-field {
+      overscroll-behavior: auto;
+    }
+
+    & .card2d-row {
+      flex-wrap: wrap;
+    }
+
+    & .card2d-go {
+      max-width: 100%;
+    }
+  }
 }
 
-.prompt-field.one-line:has(.prompt-restore) .prompt-rest {
-  right: 32px;
+.card2d.selected:has(.card2d-body[data-prompt]) {
+  z-index: 3;
+}
+
+.card2d-stack:has([data-prompt='beside']) > .card2d-peek {
+  bottom: 10px;
+}
+
+.card2d.selected .card2d-box:has(> [data-prompt='beside']) {
+  outline-style: none;
+
+  & > .card2d-media {
+    outline: 2px solid;
+    outline-color: inherit;
+    outline-offset: 2px;
+  }
 }
 
 /* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
@@ -1061,7 +1333,7 @@ body,
 }
 
 .card2d-strip .current {
-  outline: 2px solid var(--sr-star);
+  outline: 2px solid var(--pia-sun);
   outline-offset: 1px;
 }
 
@@ -2545,6 +2817,17 @@ body,
   --tip-side: below;
 }
 
+:is(.rail.cluster, .zoom-cluster, .toolbar2d .bar) {
+  background: var(--ui-lift);
+  border-color: #ffffff20;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px #0006;
+
+  & .icon-button {
+    border-radius: 6px;
+  }
+}
+
 /* The tool rail, centred down the left edge; its tips go beside it, where they cover none of its other buttons. */
 .rail {
   --tip-side: right;
@@ -2557,7 +2840,6 @@ body,
   width: 44px;
   padding: 4px;
   gap: 2px;
-  border-radius: 22px;
 }
 
 .rail .icon-button {
@@ -2565,12 +2847,48 @@ body,
   height: 34px;
 }
 
+.rail .icon-button > img {
+  width: 25px;
+  height: 25px;
+  object-fit: contain;
+}
+
+.rail > .icon-button > svg {
+  width: 18px;
+  height: 18px;
+}
+
+.rail .icon-button[aria-pressed='true'] {
+  background: var(--pia-sun);
+  border-radius: 7px;
+}
+
+.rail > .icon-button[aria-pressed='true'] > svg {
+  width: 21px;
+  height: 21px;
+}
+
+.rail > .icon-button.on[aria-expanded='true'] {
+  color: var(--pia-sun);
+  background: var(--ui-inset);
+}
+
 .rail hr {
-  width: 20px;
+  width: 24px;
   height: 1px;
   margin: 3px 0;
   border: 0;
-  background: var(--sr-field);
+  background: #ffffff24;
+}
+
+@media (min-width: 900px) and (min-height: 600px) {
+  .rail.cluster {
+    gap: 6px;
+  }
+
+  .rail > hr {
+    margin-block: 1px;
+  }
 }
 
 /*
@@ -2693,6 +3011,11 @@ body,
   flex: 0 1 calc(46% - 191px);
 }
 
+/* Reserve the four-line prompt's extra 66px, leaving a shrinkable gap even in a low window. */
+.start-room:has(textarea.start-words)::before {
+  flex-basis: max(40px, 46% - 257px);
+}
+
 /* One line that the canvas is empty has nothing below it to leave room for. */
 .start-room:has(.starters-empty)::before {
   flex-basis: 46%;
@@ -2757,28 +3080,25 @@ body:has(.deliver-card, .add-panel) .starters {
   background: var(--sr-s1);
 }
 
-.start-words {
-  box-sizing: border-box;
-  flex: none;
-  width: 100%;
-  min-height: 58px;
-  max-height: 156px;
-  margin: 0 0 6px;
-  padding: 0;
-  overflow-y: auto;
-  border: 0;
-  outline: none;
-  background: none;
-  color: var(--sr-t1);
-  font-family: inherit;
-  font-size: 16px;
-  line-height: 26px;
-  resize: none;
+.start-ask:has(textarea.start-words) {
+  gap: 12px;
+  padding: 12px;
+  background: var(--ui-pane);
 }
 
-.start-words::placeholder,
+.starters textarea.start-words {
+  --prompt-lines: 4;
+  font-size: 16px;
+  line-height: 26px;
+}
+
 p.start-words {
+  flex: none;
+  min-height: 58px;
+  margin: 0 0 6px;
   color: var(--sr-t3);
+  font-size: 16px;
+  line-height: 26px;
 }
 
 /* A new picture's own controls, with room for all of them: each as wide as what it says, and 生成 at the end. */
@@ -3358,11 +3678,9 @@ p.start-words {
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--sr-field);
-  border-radius: 999px;
-  background: var(--sr-chrome);
+  border-width: 1px;
+  border-style: solid;
   backdrop-filter: none;
-  box-shadow: 0 8px 24px #000a;
 }
 
 .toolbar2d .bar-actions {
@@ -3385,6 +3703,8 @@ p.start-words {
 .toolbar2d .icon-button.named {
   width: auto;
   padding-inline: 8px;
+  font-weight: 500;
+  color: var(--ui-ink);
 }
 
 .toolbar2d .icon-button.named + .icon-button:not(.named) {
@@ -3396,7 +3716,7 @@ p.start-words {
   position: absolute;
   left: -4px;
   height: 14px;
-  border-left: 1px solid var(--sr-field);
+  border-left: 1px solid #ffffff30;
   pointer-events: none;
 }
 
@@ -3405,6 +3725,8 @@ p.start-words {
  * in from the edge when something is selected; the minimap and the zoom pill step left of it while it shows.
  */
 .inspector {
+  --sr-chip: var(--ui-lift);
+  --sr-field: #373733;
   position: absolute;
   top: 60px;
   right: 16px;
@@ -3414,11 +3736,11 @@ p.start-words {
   flex-direction: column;
   width: 320px;
   max-height: calc(100% - 76px);
-  border: 1px solid var(--sr-field);
+  border: 1px solid var(--ui-hair);
   border-radius: 14px;
-  background: var(--sr-chrome);
-  box-shadow: 0 8px 24px #000a;
-  color: var(--sr-t2);
+  background: var(--ui-pane);
+  box-shadow: 0 8px 28px #0006;
+  color: var(--ui-dim);
   font-size: 13px;
   user-select: text;
   animation: inspector-in 240ms var(--sr-drift);
@@ -3456,21 +3778,39 @@ p.start-words {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 12px 10px 16px;
+  padding: 9px 12px 9px 16px;
   color: var(--sr-t1);
+  background: var(--ui-lift);
+  border-radius: 13px 13px 0 0;
+  border-bottom: 1px solid var(--ui-hair);
 }
 
 .inspector-head > svg {
   flex: none;
-  color: var(--sr-t3);
+  color: var(--ui-dim);
+}
+
+.inspector-head .card2d-icon {
+  border-radius: 6px;
+}
+
+.inspector-head .card2d-icon:not(:hover) {
+  color: var(--ui-dim);
+  background: transparent;
+}
+
+.inspector-name .renamable {
+  gap: 6px;
 }
 
 .inspector-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  color: var(--pia-sun);
   font-size: 16px;
   font-weight: 600;
+  letter-spacing: 0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3508,20 +3848,42 @@ p.start-words {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 4px 16px 16px;
+  gap: 10px;
+  padding: 10px 16px 16px;
+}
+
+.inspector-body > .inspector-section:has(+ .inspector-section) {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ui-hair);
 }
 
 .inspector-section-name {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
   width: 100%;
   padding: 2px 0;
-  color: var(--sr-t4);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
+  color: var(--ui-dim);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: 0.01em;
+}
+
+.inspector-section-name > svg {
+  color: var(--ui-quiet);
+  width: 14px;
+  height: 14px;
+}
+
+.inspector-section-name[aria-expanded='true'] {
+  color: var(--ui-ink);
+  font-size: 15px;
+}
+
+.inspector-section:focus-within > .inspector-section-name,
+.inspector-section-name:is(:hover, :focus-visible) {
+  color: var(--pia-sun);
 }
 
 .inspector-section-name[aria-expanded='false'] > svg {
@@ -3546,12 +3908,54 @@ p.start-words {
   font-weight: 500;
 }
 
-.inspector-fields .card2d-field {
-  min-height: 60px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--sr-field);
-  color: var(--sr-t1);
+.inspector .ui-stat-label,
+.inspector-fields .field > .label {
+  color: var(--ui-dim);
+  font-size: 12px;
+}
+
+/* Pair short selectors with their labels. Text, sliders and compound editors keep the full panel width. */
+.inspector-fields > .field:has(> .label + :is(.chip-wrap, .need-ways):last-child) {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+
+  & > .chip-wrap {
+    min-width: 0;
+  }
+
+  & > .chip-wrap > .chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 32px;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+
+  & .chip-chevron {
+    margin-inline-start: auto;
+    color: var(--ui-quiet);
+  }
+
+  & .chip:not(.warn, .unavailable, :hover, [aria-expanded='true']) {
+    color: var(--ui-ink);
+    background: var(--ui-lift);
+  }
+
+  & .need-ways {
+    gap: 5px 8px;
+    align-items: center;
+  }
+
+  & .need-ways .chip {
+    padding: 7px;
+  }
+
+  & .need-ways .link {
+    font-size: 12px;
+  }
 }
 
 .inspector-fields .chip-wrap {
@@ -3592,7 +3996,7 @@ p.start-words {
 }
 
 .inspector-empty span {
-  color: var(--sr-t4);
+  color: var(--ui-quiet);
 }
 
 .inspector-foot {
@@ -3601,8 +4005,10 @@ p.start-words {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 10px 16px 12px;
-  border-top: 1px solid var(--sr-field);
+  padding: 8px 16px;
+  border-top: 1px solid var(--ui-hair);
+  background: var(--ui-lift);
+  border-radius: 0 0 13px 13px;
 }
 
 .inspector-foot .card2d-go {
@@ -3617,7 +4023,7 @@ p.start-words {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: 28px;
 }
 
 .inspector-summary:empty {
@@ -3670,10 +4076,41 @@ p.start-words {
   color: var(--sr-t1);
 }
 
+.inspector-fields:has(> .card2d-strip) {
+  margin-top: 7px;
+  gap: 8px;
+}
+
 .inspector-stats {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+
+  & .ui-stat {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 5px;
+    line-height: 18px;
+  }
+
+  & .ui-stat-label {
+    flex: none;
+  }
+
+  & .ui-stat-value {
+    font-size: 13px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--ui-ink);
+  }
+}
+
+.inspector-stats + .quiet {
+  margin: 0;
+  color: var(--ui-dim);
+  font-size: 12px;
 }
 
 /*
@@ -3696,6 +4133,188 @@ p.start-words {
 
 .inspector .card2d-strip .card2d-all {
   flex: none;
+}
+
+/* The inspector's stills only. The matching strip over the media keeps its world-space geometry. */
+.inspector-section:has(.card2d-strip [data-result]) {
+  position: relative;
+
+  & > .inspector-section-name {
+    width: calc(100% - 80px);
+    min-height: 24px;
+  }
+
+  & .card2d-strip {
+    --columns: 2;
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    gap: 9px 10px;
+  }
+
+  & .card2d-strip:has(.card2d-thumb:nth-child(3)) {
+    --columns: 3;
+  }
+
+  & .card2d-strip:has(.card2d-thumb:nth-child(4)) {
+    --columns: 4;
+  }
+
+  & .card2d-strip .card2d-all {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 24px;
+    color: var(--sr-t2);
+    font-size: 12px;
+  }
+
+  & .card2d-all:hover {
+    background: var(--sr-field);
+  }
+
+  & .card2d-thumb > button[data-result] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 2px;
+    flex: 1;
+    height: auto;
+    background: none;
+    color: var(--sr-t2);
+    font-size: 12px;
+    line-height: 17px;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+  }
+
+  & [data-result]::before {
+    grid-area: 2 / 1;
+    content: '第 ' attr(data-result) ' 张';
+  }
+
+  & .card2d-strip:has(.card2d-thumb:nth-child(4)) [data-result]::before {
+    content: attr(data-result);
+    overflow-wrap: anywhere;
+  }
+
+  & [data-result] > img {
+    grid-area: 1 / 1 / 2 / -1;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    max-height: clamp(70px, 10vh, 100px);
+    object-fit: contain;
+    background: var(--sr-canvas);
+  }
+
+  & [data-result].current:not(:focus-visible) {
+    outline: none;
+  }
+
+  & [data-result].current > img {
+    outline: 2px solid var(--pia-sun);
+    outline-offset: 1px;
+  }
+
+  & [data-result]:not(.current):hover > img {
+    outline: 1px solid var(--sr-t2);
+    outline-offset: 1px;
+  }
+
+  & [data-result]::after {
+    grid-area: 2 / 2;
+    color: var(--sr-t3);
+    font-size: 11px;
+  }
+
+  @media (hover: hover) {
+    & .card2d-strip:not(:has(.card2d-thumb:nth-child(3))) [data-result]:not(.current, .peeking)::after {
+      content: '悬停对比';
+    }
+  }
+
+  & [data-result].current::after {
+    content: '当前';
+    color: var(--pia-sun);
+    font-weight: 600;
+  }
+
+  & [data-result].peeking::after {
+    content: '预览';
+    color: var(--sr-t1);
+  }
+
+  & [data-result] > svg {
+    right: 5px;
+    bottom: 28px;
+    width: 13px;
+    height: 13px;
+    filter: drop-shadow(0 1px 2px #000);
+  }
+}
+
+/* Outside the inspector's scrolling body. Neither image introduces another hit target. */
+.pia-result-peek {
+  box-sizing: border-box;
+  position: absolute;
+  top: -1px;
+  right: calc(100% + 14px);
+  width: min(830px, 100vw - 428px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid var(--sr-line-hi);
+  border-radius: 14px;
+  background: var(--sr-chrome);
+  box-shadow: 0 10px 32px #000a;
+  pointer-events: none;
+  user-select: none;
+
+  & figure {
+    min-width: 0;
+    margin: 0;
+  }
+
+  & figcaption {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0 2px 10px;
+    color: var(--sr-t1);
+    font-weight: 600;
+  }
+
+  & figure:first-child figcaption {
+    color: var(--pia-sun);
+  }
+
+  & figcaption span {
+    color: var(--sr-t3);
+    font-size: 12px;
+    font-weight: 400;
+  }
+
+  & img {
+    display: block;
+    width: 100%;
+    max-height: min(50vh, 440px);
+    object-fit: contain;
+    border-radius: 7px;
+    background: var(--sr-canvas);
+  }
+
+  @media (width < 900px) {
+    top: auto;
+    right: 12px;
+    bottom: calc(100% + 12px);
+    width: calc(100vw - 92px);
+    padding: 9px;
+    gap: 8px;
+
+    & img {
+      max-height: max(52px, 55vh - 130px);
+    }
+  }
 }
 
 /* An older result's two actions, one height and one icon gap: 设为当前 the bright one, 用这张的参数 beside it. */
@@ -4015,7 +4634,16 @@ p.start-words {
 .inspector-recipe {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px 16px;
+  gap: 8px 16px;
+}
+
+.inspector-recipe .ui-stat-value {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.inspector-recipe + .inspector-use {
+  margin-top: 0;
 }
 
 .inspector-made {

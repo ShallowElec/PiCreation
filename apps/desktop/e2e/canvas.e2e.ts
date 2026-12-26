@@ -885,23 +885,74 @@ test('Shift+2 fits a picture with its run button in the window, and far out a fr
   }
 })
 
-test('the one picture selected shows one whole line of its prompt, whose field scrolls the rest', async () => {
+const visibleLines = (field: Locator) =>
+  field.evaluate((el) => {
+    const style = getComputedStyle(el)
+    return Math.floor((el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) + 1) / parseFloat(style.lineHeight))
+  })
+
+test('the first prompt grows and the wheel scrolls a long draft instead of zooming the canvas', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.5, 0.3], '黄昏时分海边悬崖上的白色灯塔，海浪拍打礁石，天空中有橙色和紫色的晚霞，远处有几只海鸥')
-    const field = window.locator('.node.selected .card2d-line .card2d-field')
-    const { viewport, line } = await field.evaluate((e) => ({ viewport: e.clientHeight, line: parseFloat(getComputedStyle(e).lineHeight) }))
-    expect(viewport).toBe(line)
-    // Not written in, it is one line cut with an ellipsis, with no scroll bar beside it.
-    const rest = window.locator('.node.selected .prompt-rest')
-    await expect(rest).toBeVisible()
-    expect(await field.evaluate((e) => getComputedStyle(e).overflowY)).toBe('hidden')
-    expect(
-      await rest.evaluate((e) => ({ ellipsis: getComputedStyle(e).textOverflow, cut: e.scrollWidth > e.clientWidth, h: e.clientHeight })),
-    ).toEqual({ ellipsis: 'ellipsis', cut: true, h: line })
+    const start = startOf(window).locator('textarea.start-words')
+    const lines = '远处，雾中的灯塔\n'.repeat(20)
+    await start.fill(lines)
+    expect(await visibleLines(start)).toBeGreaterThanOrEqual(5)
+    await start.fill('')
+    await start.press('Escape')
+    await draftAt(window, [0.25, 0.22])
+    const draft = window.locator('.draft-card .card2d-line textarea')
+    await draft.fill(lines)
+    await draft.press('Control+Home')
+    const camera = await stillCamera(window)
+    expect(await visibleLines(draft)).toBeGreaterThanOrEqual(7)
+    await draft.hover()
+    await window.mouse.wheel(0, 100)
+    await expect.poll(() => draft.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await stillCamera(window)).toEqual(camera)
+    await expect(draft).toHaveValue(lines)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the selected picture expands its prompt without losing a draft or putting the run action off screen', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '黄昏灯塔')
+    const card = window.locator('.node.selected')
+    const field = card.locator('.card2d-line .card2d-field')
+    const panel = inspectorOf(window).locator('.prompt-field textarea')
+    const words = '雨夜小巷\n灯光\n雨丝\n行人\n冷雾\n胶片\n留白'
+    await stillCamera(window)
+    expect(await visibleLines(field)).toBeGreaterThanOrEqual(3)
     await field.click()
-    await expect(rest).toBeHidden()
+    await field.fill(words)
+    await field.press('Control+End')
+    await field.press('Shift+Enter')
+    await window.keyboard.insertText('远景')
+    await expect(panel).toHaveValue('黄昏灯塔')
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
+    await expect(field).toBeFocused()
+    expect(await visibleLines(field)).toBeGreaterThanOrEqual(7)
+    for (const control of [field, card.locator('.card2d-run'), card.locator('.card2d-snippet-add')]) {
+      await expect
+        .poll(() =>
+          control.evaluate((el) => {
+            const r = el.getBoundingClientRect()
+            return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+          }),
+        )
+        .toBe(true)
+    }
+    await field.press('Escape')
+    await expect(panel).toHaveValue(`${words}\n远景`)
+    await panel.fill('海边的灯塔')
+    await panel.press('Escape')
+    await expect(field).toHaveValue('海边的灯塔')
   } finally {
     await app.close()
   }
@@ -1921,14 +1972,17 @@ test('far out, pictures become blocks and a frame name shrinks to the room above
     await window.getByRole('button', { name: /^编组/ }).click()
     await window.keyboard.press('Escape')
     await expect(window.locator('.node.selected')).toHaveCount(0)
+    // Fitting a draft in a short window can leave the camera below 100%.
+    await window.keyboard.press('Control+0')
+    await expect.poll(async () => (await stillCamera(window)).z).toBe(1)
     const name = window.locator('.frame-name')
     const height = async () => (await name.boundingBox())?.height ?? 0
     const close = await height()
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) / 2)
-    // Each notch zooms out by about half: three take the camera to about a tenth.
+    // Two steps leave a 320 px picture compact at 123 px; three put it well inside the block tier at 76 px.
     await window.keyboard.down('Control')
-    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 100)
+    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 40)
     await window.keyboard.up('Control')
     await expect(window.locator('.node[data-tier="block"]')).toHaveCount(2)
     await expect(window.locator('.canvas.moving')).toHaveCount(0)
@@ -1939,7 +1993,7 @@ test('far out, pictures become blocks and a frame name shrinks to the room above
     }, CARD_GAP + CARD_CHROME.top)
     expect(await height()).toBeLessThan(close)
     expect(await height()).toBeLessThanOrEqual(room + 0.5)
-    // A heart is wider than a block this far out, so a liked block is outlined instead.
+    // A liked block keeps its mark without drawing the full card's heart.
     await expect(window.locator('.node[data-tier="block"].is-liked')).toHaveCount(1)
     await expect(window.locator('.node[data-tier="block"] .card2d-liked')).toHaveCount(0)
   } finally {
@@ -2552,6 +2606,35 @@ async function makeFour(window: Page, prompt: string) {
   await expect(picture.getByRole('group', { name: '这次生成的结果' })).toHaveCount(0)
   await expect(inspectorOf(window).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(4)
 }
+
+test('hover and keyboard focus compare inspector stills without choosing; Escape leaves the selection and click changes it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    const panel = inspectorOf(window)
+    const other = panel.getByRole('button', { name: '第 2 张', exact: true })
+    const peek = panel.getByRole('group', { name: '结果对比' })
+    const current = panel.locator('.card2d-strip button.current')
+    await other.hover()
+    await expect(peek.locator('img')).toHaveCount(2)
+    await expect(peek.locator('figcaption')).toHaveText(['当前第 1 张', '预览第 2 张'])
+    await expect(current).toHaveAttribute('aria-label', '第 1 张')
+    await window.keyboard.press('Escape')
+    await expect(peek).toBeHidden()
+    await window.mouse.move(2, 2)
+    await other.focus()
+    await expect(peek).toBeVisible()
+    await expect(current).toHaveAttribute('aria-label', '第 1 张')
+    await other.blur()
+    await expect(peek).toBeHidden()
+    await other.click()
+    await expect(current).toHaveAttribute('aria-label', '第 2 张')
+    await expect(peek).toBeHidden()
+  } finally {
+    await app.close()
+  }
+})
 
 test('C with one picture of four results compares the one it shows with the next, by their numbers', async () => {
   const app = await launch()

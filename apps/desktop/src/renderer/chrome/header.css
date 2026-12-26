@@ -10,34 +10,55 @@
   gap: 12px;
   height: 48px;
   padding: 0 14px;
-  background: var(--sr-s0);
+  background: var(--ui-pane);
+  box-shadow: inset 0 -1px var(--ui-hair);
+}
+
+.frame-header :focus-visible {
+  outline-color: var(--pia-sun);
 }
 
 .header-pages {
   display: flex;
+  gap: clamp(0px, 3vw - 31px, 14px);
   padding: 2px;
-  border-radius: 9px;
-  background: var(--sr-s1);
 }
 
 .header-pages button {
+  position: relative;
   width: 60px;
-  height: 30px;
-  border-radius: 7px;
-  color: var(--sr-t3);
-  font-size: 13px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--ui-dim);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   transition:
     background var(--sr-quick),
     color var(--sr-quick);
 }
 
-.header-pages button:hover {
-  color: var(--sr-t1);
+.header-pages button:hover,
+.frame-header button.header-project:hover {
+  background: var(--ui-lift);
+  color: var(--ui-ink);
 }
 
-.header-pages [aria-current] {
-  background: var(--sr-s4);
-  color: var(--sr-t1);
+.header-pages [aria-current]:not([aria-busy]) {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--pia-sun);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.header-pages [aria-current]:not([aria-busy])::after {
+  content: '';
+  position: absolute;
+  inset: auto 8px -8px;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: currentColor;
+  pointer-events: none;
 }
 
 /* Pressed while this page is still being saved: it is lit as the one to come, and breathes once that takes a while. */
@@ -66,8 +87,17 @@
   flex: none;
 }
 
+.header-left .home-nav-btn:has(.way-out) {
+  gap: 4px;
+}
+
+.header-left .way-out {
+  color: var(--ui-dim);
+  font-size: 12px;
+}
+
 .project-sep {
-  color: var(--sr-t4);
+  color: var(--ui-quiet);
   font-size: 12px;
   user-select: none;
 }
@@ -107,10 +137,15 @@
   max-width: 100%;
 }
 
-.header-project {
-  color: var(--sr-t1);
-  font-size: 14px;
-  font-weight: 600;
+.header-left .header-project {
+  color: var(--ui-ink);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.header-left .header-project > svg {
+  color: var(--ui-dim);
 }
 
 span.header-project {
@@ -182,9 +217,9 @@ span.header-project > span {
 .header-history::before {
   content: '';
   width: 1px;
-  height: 16px;
+  height: 20px;
   margin: 0 6px;
-  background: var(--sr-s4);
+  background: var(--ui-hair);
 }
 
 .header-history .home-nav-btn {
@@ -264,8 +299,8 @@ span.header-project > span {
 }
 
 .frame-header .home-nav-btn.lit {
-  background: var(--sr-s4);
-  color: var(--sr-t1);
+  background: #ffffff12;
+  color: var(--ui-ink);
 }
 
 /* The bar is the surface: a pill in it is only what it holds, not a floating card. */
@@ -429,7 +464,8 @@ span.header-project > span {
   box-sizing: border-box;
   width: 300px;
   padding-bottom: 64px;
-  background: var(--sr-s1);
+  background: var(--ui-pane);
+  box-shadow: inset -1px 0 var(--ui-hair);
 }
 
 .library-side ~ .story-workspace {

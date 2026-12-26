@@ -93,6 +93,7 @@ function layer(
     <NodesLayer
       store={store}
       view={view}
+      writing={null}
       doc={store.state.doc}
       run={undefined}
       state={null}

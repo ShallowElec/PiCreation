@@ -1,6 +1,6 @@
 /** Going between the pages of a film, 画布, 剧本, 分镜 and 剪辑, and the project page all projects are on. */
 import { bringIntoSight, failed } from './actions'
-import { chooseShot, type Store, type Workspace } from './store'
+import { chooseShot, holds, type State, type Store, type Workspace } from './store'
 
 export interface Target {
   /** The page; left out, the canvas. */
@@ -17,6 +17,17 @@ export interface Target {
   sight?: readonly string[]
 }
 
+/** Shortcuts open editors on the loaded project. Only the editor's own submit action starts work. */
+export function startFromHome(store: Store, action: NonNullable<State['homeAction']> | 'edit' | 'agent'): void {
+  if (action !== 'edit' && !holds(store.state, 'edit')) return
+  store.set({
+    home: false,
+    workspace: action === 'image' || action === 'video' || action === 'agent' ? 'canvas' : action,
+    homeAction: action === 'agent' || action === 'edit' ? null : action,
+    openAgent: action === 'agent',
+  })
+}
+
 const isStory = (page: Workspace) => page === 'script' || page === 'board'
 
 /**
@@ -30,6 +41,7 @@ export function goTo(store: Store, { workspace = 'canvas', home = false, shot, c
   store.set({
     workspace,
     home,
+    homeAction: null,
     exportDialog: null,
     ...(!turns && { storyAt: null }),
     ...(card !== undefined && { showNode: card }),

@@ -3,6 +3,19 @@
  * under them, and the solid fill of a dot or a bar.
  */
 :root {
+  /* Workspace surfaces and selection. Status colours stay independent of the studio accent. */
+  --ui-ground: #111110;
+  --ui-pane: #1b1b19;
+  --ui-lift: #242421;
+  --ui-inset: #141413;
+  --ui-hair: #ffffff18;
+  --ui-ink: #f4f1e9;
+  --ui-dim: #b7b5ae;
+  --ui-quiet: #95958e;
+  --pia-sun: #ffdb87;
+  --pia-paper: #2b2419;
+  --pia-edge: #ffdb87a6;
+
   /* A video's mark: pictures carry no colour of their own in the chrome, so a second kind of work needs one hue. */
   --ui-video: oklch(0.83 0.06 280);
   --ui-video-soft: oklch(0.26 0.03 280);

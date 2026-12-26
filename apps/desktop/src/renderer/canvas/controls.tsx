@@ -36,6 +36,11 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
   )
 }
 
+// Native sizing also follows soft wraps as a card moves between its narrow and wide layouts.
+const sizeToWords: CSSProperties | undefined = globalThis.CSS?.supports?.('field-sizing', 'content')
+  ? { fieldSizing: 'content' }
+  : undefined
+
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
@@ -87,7 +92,7 @@ export function Text({
   useCommitOnLeave(draft, value, commit)
   useEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || sizeToWords) return
     el.style.height = '0'
     el.style.height = `${el.scrollHeight}px`
   }, [draft])
@@ -95,6 +100,7 @@ export function Text({
     <textarea
       ref={ref}
       className={className}
+      style={sizeToWords}
       rows={1}
       value={draft}
       aria-label={name}

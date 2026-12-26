@@ -2694,7 +2694,7 @@ it('a card of a shot says what the shot does, until it is written in, and again 
     return mount(soloCard(store, { id: 'n2' }))
   }
   const follows = saying('')
-  expect([follows.text().includes('船靠岸'), follows.said().includes('恢复为分镜文字')]).toEqual([true, false])
+  expect([follows.valueOf(field), follows.said().includes('恢复为分镜文字')]).toEqual(['船靠岸', false])
   await follows.type(field, '')
   await follows.fire('focusout', 'card2d-field')
   expect([follows.valueOf(field), execute.mock.calls]).toEqual(['船靠岸', []])

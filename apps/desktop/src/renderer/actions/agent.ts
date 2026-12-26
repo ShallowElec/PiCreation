@@ -3,16 +3,29 @@ import { api } from '../bridge'
 import type { Store } from '../store'
 import { allSaved, failed } from './commands'
 
-/** Sends `text` to the agent once everything typed is saved, as it reads the project as the kernel has it; resolves with whether it took it. */
-export async function askAgent(store: Store, text: string): Promise<boolean> {
+/**
+ * The agent reads the project as the kernel has it. Only words sent from the field can clear the shared draft;
+ * a proposal, retry or repair may happen to say the same thing.
+ */
+export async function askAgent(store: Store, text: string, fromField = false): Promise<boolean> {
+  if (store.state.agentSending) return false
+  // A remounted line shares the pending request, but someone else signing in does not.
+  const request = Symbol()
+  store.set({ agentSending: request })
   try {
-    if (!(await allSaved('发送'))) return false
+    if (!(await allSaved('发送')) || store.state.agentSending !== request) return false
     const before = new Set(Object.keys(store.state.doc.nodes))
     const { turn } = await api.agentPrompt(text)
-    store.set({ agentPrompts: [{ turn, text, before }, ...store.state.agentPrompts] })
+    if (store.state.agentSending !== request) return false
+    store.set({
+      agentPrompts: [{ turn, text, before }, ...store.state.agentPrompts],
+      ...(fromField && store.state.agentDraft.trim() === text && { agentDraft: '' }),
+    })
     return true
   } catch (error) {
-    failed(error)
+    if (store.state.agentSending === request) failed(error)
     return false
+  } finally {
+    if (store.state.agentSending === request) store.set({ agentSending: null })
   }
 }

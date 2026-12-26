@@ -23,6 +23,7 @@ import { useAble } from '../firstRun/able'
 import { awaitStart } from '../firstRun/start'
 import { useNarrow } from '../narrow'
 import { usePanel } from '../panels'
+import { jump } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
@@ -49,7 +50,7 @@ import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { NavHint } from './NavHint'
 import { CardTools, MoreMenu, SelectionToolbar } from './SelectionToolbar'
-import { importRow } from './addRows'
+import { importRow, videoRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useQueuedStepChecks } from './hooks/useCheck'
@@ -60,6 +61,7 @@ import { useLinking } from './hooks/useLinking'
 import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
+import { usePromptEditing } from './hooks/usePromptEditing'
 import { useReview } from './hooks/useReview'
 import { useFollow } from './hooks/useFollow'
 import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
@@ -234,6 +236,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     itemsRef,
     focus: focus?.frame ?? null,
   })
+  const writing = usePromptEditing(view, rootRef)
 
   const edit = useEditMode({
     store,
@@ -633,6 +636,27 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }
   useShowNode({ store, navigation, byId, cardById, setSelection, uncover, inspectorShown })
   useFollow({ store, navigation, rectOf, covered: elsewhere })
+  // Opening the studio can leave an unsaved draft behind. Give it back instead of replacing it.
+  const homeAction = useStore(store, (s) => s.homeAction)
+  useEffect(() => {
+    if ((homeAction !== 'image' && homeAction !== 'video') || store.state.homeAction !== homeAction) return
+    if (backend.starting && mayEdit && !draftRef.current) return
+    store.set({ homeAction: null })
+    if (!mayEdit) return
+    if (draftRef.current) {
+      toast('先完成或收起当前草稿')
+      return
+    }
+    if (elsewhere) uncover()
+    if (homeAction === 'image') return startDraft(middle())
+    const row = videoRow(store.state)
+    if (row.disabled) {
+      toast(row.disabled, 6000, { label: '引擎与平台', run: () => jump(store, { place: 'engines' }) })
+      return
+    }
+    const world = middle()
+    adding.pick({ kind: 'add', at: toScreen(view.camera, world), world, from: { from: 'canvas' } }, row)
+  })
   // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
   const { openPicture } = edit
   const editAsked = useStore(store, (s) => s.editNode)
@@ -990,6 +1014,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         </Mount>
         <Mount id="canvas.world.nodes" store={store} tray={markTray}>
           <NodesLayer
+            writing={writing}
             store={store}
             view={view}
             doc={scene.doc}
