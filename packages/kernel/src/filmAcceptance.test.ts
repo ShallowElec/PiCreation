@@ -1,7 +1,7 @@
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { CreationTask } from './creationTask'
+import { briefOf, CreationTask } from './creationTask'
 import { assessFilm } from './filmAcceptance'
 import { filmTools } from './fixtures/filmTools'
 import { emptyEpisode, filmEdit, readFilm, type Episode } from './shared/film'
@@ -44,6 +44,26 @@ async function setup() {
   save(cut)
   return { session, goal, cut, asset, save }
 }
+
+it.each([
+  ['做一个 8 镜短片，每镜 3 秒，导出 MP4。', 24],
+  ['做一个短片，每个镜头 2.5 秒，8 个镜头。', 20],
+  ['做一个 8 镜短片，每镜 3 秒，总时长 30 秒。', 30],
+  ['做一个短片，每镜 3 秒。', undefined],
+])('checks the length of the entire film for %s', async (text, seconds) => {
+  const { session } = await filmTools()
+  expect(briefOf(text, undefined, () => ({ cuts: {} }), session)?.goal.seconds).toBe(seconds)
+})
+
+it('applies a caption change to the original film without mistaking one shot for a new total', async () => {
+  const { session } = await filmTools()
+  const start = briefOf('做 8 镜 24 秒短片，中文字幕。', undefined, () => ({ cuts: {} }), session)!
+  const another = () => ({ episode: 'another', cuts: {} })
+  const checked = briefOf('只检查是否去掉字幕', start, another, session)!
+  expect(checked.goal.chineseCaptions).toBe(true)
+  const updated = briefOf('去掉字幕，第 2 镜改为 4 秒', checked, another, session)!
+  expect(updated.goal).toEqual({ episode: start.goal.episode, cut: start.goal.cut, shots: 8, seconds: 24, captions: false })
+})
 
 it('reports the current empty timeline despite a stale background check and unavailable generation', async () => {
   const { session, call, registry } = await filmTools()

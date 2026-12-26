@@ -23,7 +23,9 @@ import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
 import { Session, type SessionBackends } from './session'
 import type { Receipt } from './shared/agent'
-import { defaultRecipe, IMAGE } from './shared/image'
+import { filmEdit, readFilm } from './shared/film'
+import { defaultRecipe, IMAGE, NOTHING_OFFERED } from './shared/image'
+import { emptyCut } from './shared/timeline'
 import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
 import type { AgentMode } from './shared/agentMode'
@@ -31,6 +33,7 @@ import type { AskReply, PendingAsk } from './shared/ask'
 import { agentCalls } from './shared/calls/agent'
 import type { AgentQuestion } from './shared/question'
 import { Dispatcher } from './tools/dispatcher'
+import { registerFilmTools } from './tools/film'
 import { ToolRegistry } from './tools/registry'
 import { LOCAL_LANE } from './runs'
 import { undoTask } from './undo'
@@ -124,7 +127,7 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
 }
 
 /** A response that calls the tools named, with their arguments. */
-const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =>
+const calls = (...tools: [string, Parameters<typeof fauxToolCall>[1]][]): FauxResponseStep =>
   fauxAssistantMessage(
     tools.map(([name, args]) => fauxToolCall(name, args)),
     { stopReason: 'toolUse' },
@@ -324,6 +327,22 @@ async function setup(
     current = next
   }
   return { agent, session: opened, asks, asked, receipt, release, use, grants, registry }
+}
+
+async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
+  const service = await setup({ models, mode })
+  let ids = 0
+  registerFilmTools(service.registry, {
+    views: { active: () => undefined, of: () => undefined },
+    newId: () => `story-${++ids}`,
+    now: Date.now,
+    catalog: () => NOTHING_OFFERED,
+    newRecipe: unused,
+    keptSource: unused,
+    routes: { checkFilm: unused, cancelFilm: unused, exportFilm: unused, transcribeFilmSound: unused, filmHasSound: unused },
+    render: { missing: unused, preview: unused, export: unused },
+  })
+  return service
 }
 
 describe('agentLayout', () => {
@@ -604,6 +623,50 @@ describe('AgentService', () => {
     await receipt((await agent.prompt(`做一条动画短片。${instruction}`)).turn)
     await receipt((await agent.prompt('继续上次的创作，保留我的修改。')).turn)
     expect((await agent.state(OWNER)).creation?.compute).toBe(compute)
+  })
+
+  it('checks and restores the episode created after approval rather than the previously open cut', async () => {
+    const write = calls(['write_script', { newEpisode: '归航', operations: [{ op: 'put', text: '灯亮了。' }] }])
+    const wrongCut = '这不是目标剧集或剪辑'
+    const models = fauxAgentModels([write, fauxAssistantMessage('请确认'), write, calls(['read_film', {}]), replySeeing(wrongCut)])
+    const { agent, session, receipt, grants, use } = await filmAgent(models, 'review')
+    const { nodes } = session.bus.document
+    const { film } = readFilm(nodes)
+    const original = { ...film.episodes[0]!, cuts: [emptyCut('rough')] }
+    const args = filmEdit(film, { ...film, episodes: [original] }, nodes, 1)
+    const saved = session.execute({ command: 'film.save', args }, undefined)
+    if (!saved.ok) throw new Error(saved.message)
+    await receipt((await agent.prompt('新建 2 镜短片《归航》，只用本机。')).turn)
+    expect(session.activity!.newest(1)[0]?.brief?.goal).toMatchObject({ episode: original.id, cut: 'rough' })
+    const { id, lines } = session.questions!.pending()[0]!
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
+    expect((await receipt('turn-2')).reply).toContain(wrongCut)
+    const created = readFilm(session.bus.document.nodes).film.episodes[1]!
+    const goal = { episode: created.id, cut: created.activeCut, shots: 2 }
+    expect(session.activity!.newest(1)[0]?.brief).toMatchObject({ goal, compute: 'local' })
+    const checkpoint = session.activity!.newest(Infinity).find((e) => e.turn === 'turn-2' && e.tool === 'canvas_view')
+    expect(checkpoint?.brief?.goal).toMatchObject(goal)
+    await session.activity!.saved()
+    expect((await agent.state(OWNER)).creation?.reads).toBe(2)
+    use(await openSession(dir, grants))
+    expect((await agent.state(OWNER)).creation?.steps[0]).toMatchObject({ at: 'script', done: true })
+  })
+
+  it('ignores failed episode creation and keeps the first saved target when a continuation adds another episode', async () => {
+    const write = (newEpisode: string) => calls(['write_script', { newEpisode, operations: [{ op: 'put', text: '船靠岸。' }] }])
+    const models = fauxAgentModels([
+      calls(['write_script', { newEpisode: '未保存', operations: [{ op: 'replace', passage: '不存在', text: '船' }] }]),
+      write('归航'),
+      fauxAssistantMessage('好了'),
+      write('花絮'),
+      fauxAssistantMessage('好了'),
+    ])
+    const { agent, session, receipt } = await filmAgent(models)
+    await receipt((await agent.prompt('做短片《归航》')).turn)
+    await receipt((await agent.prompt('继续，另写一集花絮剧本。')).turn)
+    const { episodes } = readFilm(session.bus.document.nodes).film
+    expect(episodes.slice(1).map((e) => e.name)).toEqual(['归航', '花絮'])
+    expect(session.activity!.newest(1)[0]?.brief?.goal.episode).toBe(episodes[1]!.id)
   })
 
   it('distinguishes a check from delivery and refuses a model edit during the check', async () => {

@@ -12,6 +12,7 @@ interface Trace {
   width: number
   height: number
   incomplete: boolean
+  replayClock?: { stepMs: number; nativeGapsMs: number[] }
 }
 
 /** How the canvas moved on screen, independent of where the agent meant to take it. */
@@ -77,8 +78,8 @@ export function measureCamera(trace: Trace) {
 }
 
 /** Start while the canvas is still. Stop after landing, or on failure to collect the partial trace. */
-export async function watchCamera(page: Page) {
-  const capture = await page.locator('.world').evaluateHandle(async (world: HTMLElement) => {
+export async function watchCamera(page: Page, mode: 'live' | 'replay') {
+  async function record(world: HTMLElement, stepMs: number | null) {
     const start = await new Promise<number>((resolve) => requestAnimationFrame(resolve))
     const width = innerWidth
     const height = innerHeight
@@ -88,6 +89,33 @@ export async function watchCamera(page: Page) {
       return { ms, x, y, z }
     }
     const frames = [read(0)]
+    // Replay tests the curve and continuity, not the host's frame rate. Advance the renderer and observer together
+    // once per real paint, keeping the native gaps as evidence. Live uses the browser's clocks unchanged.
+    const replayClock = stepMs === null ? undefined : { stepMs, nativeGapsMs: [] as number[] }
+    let restore: (() => void) | undefined
+    if (replayClock) {
+      const request = window.requestAnimationFrame
+      const now = Object.getOwnPropertyDescriptor(performance, 'now')
+      let paint = start
+      let tick = start
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => tick })
+      window.requestAnimationFrame = (draw) =>
+        request.call(window, (stamp) => {
+          if (!restore) return draw(stamp)
+          if (stamp !== paint) {
+            replayClock.nativeGapsMs.push(stamp - paint)
+            paint = stamp
+            tick += replayClock.stepMs
+          }
+          draw(tick)
+        })
+      restore = () => {
+        window.requestAnimationFrame = request
+        if (now) Object.defineProperty(performance, 'now', now)
+        else Reflect.deleteProperty(performance, 'now')
+        restore = undefined
+      }
+    }
     let previous = start
     let incomplete = false
     let id = requestAnimationFrame(sample)
@@ -107,10 +135,12 @@ export async function watchCamera(page: Page) {
       id = requestAnimationFrame(sample)
     }
     return () => {
+      restore?.()
       cancelAnimationFrame(id)
-      return { frames, width, height, incomplete: incomplete || !world.isConnected || world.style.transform !== transform }
+      return { frames, width, height, replayClock, incomplete: incomplete || !world.isConnected || world.style.transform !== transform }
     }
-  })
+  }
+  const capture = await page.locator('.world').evaluateHandle(record, mode === 'replay' ? 16 : null)
   return async () => {
     try {
       return measureCamera(await capture.evaluate((finish) => finish()))

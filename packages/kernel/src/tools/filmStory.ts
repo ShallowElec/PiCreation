@@ -142,7 +142,10 @@ export function registerFilmStory(registry: ToolRegistry, options: FilmToolsOpti
       await saveFilm(ctx, at, film)
       const versions = next.history.slice(args.newEpisode ? 0 : at.episode.history.length).map(({ id }) => ctx.handles.of('v', id))
       const saved = versions.length ? ` Saved versions: ${versions.join(', ')}.` : ''
-      return { text: `Episode ${ctx.handles.of('e', next.id)}: ${next.story.script.length} characters.${saved}` }
+      return {
+        text: `Episode ${ctx.handles.of('e', next.id)}: ${next.story.script.length} characters.${saved}`,
+        ...(args.newEpisode && { createdEpisode: { episode: next.id, cut: next.activeCut } }),
+      }
     },
   })
   registerFilmShots(registry, options)

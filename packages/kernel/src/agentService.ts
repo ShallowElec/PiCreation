@@ -978,6 +978,8 @@ export class AgentService {
       return { content: [{ type: 'text', text: stalled }], isError: true }
     }
     const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), this.#scope(running))
+    if (task && task === running.task && name === 'write_script' && !result.isError && result.createdEpisode)
+      task.bindEpisode(running.session, result.createdEpisode)
     if (task && name === 'prepare_compute' && args && typeof args === 'object' && 'capability' in args && args.capability === 'video')
       task.computeReport = result.computeReport
     if (!result.isError && !read) checks.reset()

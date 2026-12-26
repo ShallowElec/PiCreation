@@ -107,6 +107,39 @@ describe('flight', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('never reverses or jumps across the middle of a flight on uneven paints', () => {
+    setMotion({ motion: 'normal', still: [] })
+    let draw!: FrameRequestCallback
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => ((draw = frame), 1))
+    const view = new View()
+    const target = { x: 100, y: 0, z: 2 }
+    vi.advanceTimersByTime(50)
+    const start = performance.now()
+    void view.fly(target, 360)
+    // Paints relative to takeoff in the off-screen edit: the first predates it, and a 67 ms gap spans peak speed.
+    for (const ms of [-46, 54, 104, 137, 204, 237, 287, 320, 354, 370, 387]) {
+      const before = view.camera.x
+      draw(start + ms)
+      expect(view.camera.x - before).toBeGreaterThanOrEqual(0)
+      expect(view.camera.x - before).toBeLessThanOrEqual(40)
+    }
+    expect(view.camera).toEqual(target)
+  })
+
+  it('eases at both ends and lands on time when frames arrive regularly', () => {
+    setMotion({ motion: 'normal', still: [] })
+    const view = new View()
+    view.glide({ x: 100, y: 0, z: 1 }, 320)
+    const quarter = () => {
+      vi.advanceTimersByTime(80)
+      return view.camera.x
+    }
+    expect(quarter()).toBeLessThan(25)
+    expect(quarter()).toBe(50)
+    expect(quarter()).toBeGreaterThan(75)
+    expect(quarter()).toBe(100)
+  })
+
   it.each<[string, (view: View) => void]>([
     ['lands', () => vi.advanceTimersByTime(500)],
     ['is taken over by the user moving the camera', (view) => view.setCamera({ x: 5, y: 0, z: 1 })],

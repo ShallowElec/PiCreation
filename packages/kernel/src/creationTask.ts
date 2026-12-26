@@ -50,6 +50,27 @@ const CONTINUE = /继续|接着|接上|上次|原要求|做到哪|还差|接入|
 const CHECK =
   /只(?:需|用|要)?(?:检查|核对|查看|验收|汇报|回答)|(?:检查|核对|验收|查看).{0,30}(?:能否|能不能|是否|有没有)|\b(?:check only|just check)\b/i
 
+/** A length for one shot is not the length to check against the entire cut. An explicit total takes precedence. */
+function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean): number | undefined {
+  let inferred: number | undefined
+  for (const match of text.matchAll(/(\d{1,5}(?:\.\d+)?)\s*(秒|分钟|seconds?\b|s\b)/gi)) {
+    const seconds = Number(match[1]) * (match[2] === '分钟' ? 60 : 1)
+    if (!seconds) continue
+    const before = text.slice(0, match.index)
+    if (
+      /(?:每(?:个)?镜(?:头)?|each(?: shot)?)\s*(?:时长|持续|为|约)?\s*$/i.test(before) ||
+      /^\s*(?:per shot|each)\b/i.test(text.slice(match.index + match[0].length))
+    ) {
+      if (shots) inferred = shots * seconds
+    } else if (/(?:总时长|全片|总共|共计|合计|总计|总长|total)\s*(?:为|改为|约|[:：])?\s*$/i.test(before)) {
+      return seconds
+    } else if (wholeFilm && !/(?:第\s*\d+\s*镜(?:头)?|字幕|配乐)[^，,。；;\n]*$/.test(before)) {
+      inferred ??= seconds
+    }
+  }
+  return inferred
+}
+
 /** Only the facts needed to resume, not the conversation. A page switch cannot silently retarget an existing goal. */
 export function briefOf(
   text: string,
@@ -58,7 +79,13 @@ export function briefOf(
   session: Session,
 ): CreationBrief | undefined {
   const film = FILM.test(text)
-  if (!film && (!previous || (text && !CONTINUE.test(text) && !/分镜|字幕|剧本|剪辑|镜头|第\s*\d+\s*镜|配乐|画面|算力|导出/.test(text))))
+  if (
+    !film &&
+    (!previous ||
+      (text &&
+        !CONTINUE.test(text) &&
+        !/分镜|字幕|剧本|剪辑|镜头|第\s*\d+\s*镜|每镜|配乐|音乐|画面|算力|导出|总时长|横屏|竖屏|静音|有声/.test(text)))
+  )
     return
   const title = text.match(/《([^》\n]{1,50})》/)?.[0]
   const fresh =
@@ -73,11 +100,11 @@ export function briefOf(
     goal.episode = episode.id
     goal.cut = activeCut(episode).id
   }
-  if ((film || CONTINUE.test(text)) && !(last && checking(text))) {
-    const shots = text.match(/(?<![第\d])(\d{1,4})\s*(?:个)?\s*(?:镜头|镜(?!头)|shots?\b)/i)
-    const duration = text.match(/(\d{1,5}(?:\.\d+)?)\s*(秒|分钟|seconds?\b|s\b)/i)
+  if (!(last && checking(text))) {
+    const shots = text.match(/(?<!第\s*|\d)(\d{1,4})\s*(?:个)?\s*(?:镜头|镜(?!头)|shots?\b)/i)
     if (shots && +shots[1]! > 0) goal.shots = Number(shots[1])
-    if (duration && +duration[1]! > 0) goal.seconds = Number(duration[1]) * (duration[2] === '分钟' ? 60 : 1)
+    const seconds = filmSeconds(text, goal.shots, film || CONTINUE.test(text))
+    if (seconds !== undefined) goal.seconds = seconds
     if (/\bmp4\b/i.test(text)) goal.format = 'mp4'
     else if (/\bwebm\b/i.test(text)) goal.format = 'webm'
     if (/横屏|横版|landscape/i.test(text)) goal.orientation = 'landscape'
@@ -92,7 +119,17 @@ export function briefOf(
     if (/静音|无声|不要声音|\bsilent\b/i.test(text)) goal.silent = true
     else if (/配音|有声|有声音/.test(text)) goal.silent = false
   }
-  return { title: last?.title ?? title ?? '制作成片', goal, downloadLimit: last?.downloadLimit }
+  const awaitingEpisode = last
+    ? last.awaitingEpisode
+    : !checking(text) &&
+      !CONTINUE.test(text) &&
+      (fresh || /制作|创作|新短片|生成|做.{0,16}(?:短片|影片|电影|视频)|\b(?:make|create)\b/i.test(text))
+  return {
+    title: last?.title ?? title ?? '制作成片',
+    goal,
+    downloadLimit: last?.downloadLimit,
+    ...(awaitingEpisode && { awaitingEpisode: true as const }),
+  }
 }
 
 /** A read-only request never implicitly resumes production just because a film still needs work. */
@@ -130,9 +167,20 @@ export class CreationTask {
     return task
   }
 
+  /** Only a new commission can replace its provisional selection, once, with the episode actually saved. */
+  bindEpisode(session: Session, { episode, cut }: NonNullable<ToolResult['createdEpisode']>): void {
+    if (this.checksOnly || !this.brief.awaitingEpisode) return
+    this.brief.goal = { ...this.brief.goal, episode, cut }
+    delete this.brief.awaitingEpisode
+    this.#assessment = undefined
+    if (this.checkpoint) session.activity?.amend(this.checkpoint, { brief: this.brief })
+  }
+
   /** The log has already removed private arguments and paths, including those of nested catalogue calls. */
   observe(entry: ActivityView): void {
     if (entry.turn !== this.turn || (entry.kind !== 'tool' && entry.kind !== 'run')) return
+    // Updating the checkpoint does not mean the agent looked at the canvas again.
+    if (entry.id === this.checkpoint) return
     if (entry.brief) this.checkpoint = entry.id
     if (entry.kind === 'run') {
       this.#assessment = undefined

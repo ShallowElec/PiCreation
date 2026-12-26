@@ -23,6 +23,7 @@ export type FilmGoal = z.infer<typeof filmGoal>
 export const briefSchema = z.object({
   title: z.string(),
   goal: filmGoal,
+  awaitingEpisode: z.literal(true).optional(),
   compute: compute.optional(),
   downloadLimit: z.number().nonnegative().optional(),
 })

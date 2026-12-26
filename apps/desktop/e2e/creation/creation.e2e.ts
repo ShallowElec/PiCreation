@@ -24,7 +24,7 @@ async function canvas(t: Trial) {
   await stillCamera(page)
   await expect(card).not.toBeInViewport()
   await t.capture('before')
-  const stop = await watchCamera(page)
+  const stop = await watchCamera(page, t.live ? 'live' : 'replay')
   let motion
   try {
     await t.turn('palette', `只把提示词片段「${name}」的正文改成「${text}」，不要生成图片。`, [
