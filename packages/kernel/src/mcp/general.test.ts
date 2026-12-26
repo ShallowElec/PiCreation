@@ -16,7 +16,10 @@ import { modern } from './testing'
 type Line = { id: string; args: object; as?: string }
 
 /** The test name is the request the person makes. All of the agent's calls go over HTTP. */
-async function outside(title: string, { demo, secret }: { demo?: boolean; secret?: string } = {}) {
+async function outside(
+  title: string,
+  { demo, secret, role = 'owner' }: { demo?: boolean; secret?: string; role?: keyof typeof ROLES } = {},
+) {
   vi.stubEnv('PICREATION_FAKE_BACKEND', '1')
   onTestFinished(() => void vi.unstubAllEnvs())
   const dir = await mkdtemp(join(tmpdir(), 'picreation-mcp-general-'))
@@ -55,7 +58,7 @@ async function outside(title: string, { demo, secret }: { demo?: boolean; secret
   onTestFinished(() => server.close())
   const base = `http://127.0.0.1:${server.port}`
   const { token, principal } = (await kernel.admin('tokens.create', [
-    { name: 'Studio assistant', kind: 'agent', scopes: [...ROLES.owner], ttlMs: null },
+    { name: 'Studio assistant', kind: 'agent', scopes: [...ROLES[role]], ttlMs: null },
   ])) as { token: string; principal: Principal }
 
   // Reuse the protocol envelope and event-stream reader, but let the HTTP endpoint authenticate the bearer itself.
@@ -155,6 +158,23 @@ it('Make new pictures 768 by 512 without changing my other defaults', async ({ t
   await app.act({ id, args: [size] })
   expect(await defaults()).toEqual({ ...before, ...size })
   await app.finish('Changed only the default picture size to 768 by 512.')
+})
+
+it('Choose and verify the default engine with editor access', async ({ task }) => {
+  const app = await outside(task.name, { demo: true, role: 'editor' })
+  const id = await app.find('settings', '默认引擎', 'runOn')
+  // The plugin starts after the kernel and publishes its own catalogue.
+  await vi.waitFor(
+    async () => {
+      expect(await app.read('session', [], 'backend.models')).toContainEqual(
+        expect.objectContaining({ id: 'moss-image-base', backend: 'fake' }),
+      )
+    },
+    { timeout: 5_000 },
+  )
+  await app.act({ id, args: ['moss-image-base', 'fake'] })
+  expect(await app.read('session', [], 'backend.runsOn')).toMatchObject({ 'moss-image-base': 'fake' })
+  await app.finish('Verified the local demo engine for MOSS-Image Base.')
 })
 
 it('Rename this project to Rain Lantern and check the project list', async ({ task }) => {

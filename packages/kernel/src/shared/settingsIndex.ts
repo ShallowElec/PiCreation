@@ -99,7 +99,7 @@ export const SETTING_ROWS = {
     section: 'motion',
     label: '画布背景',
     note: '选择纯色、图片或星空。图片只保存在当前设备，不随项目分享。',
-    synonyms: ['外观', '背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度', 'appearance', 'background', 'wallpaper'],
+    synonyms: ['外观', '背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度', 'appearance', 'canvas background', 'wallpaper'],
     change: { action: 'shell.saveDeviceBackground' },
   },
   motion: {
@@ -114,14 +114,14 @@ export const SETTING_ROWS = {
     section: 'new',
     label: '模型',
     note: '新图片使用的生成模型。',
-    synonyms: ['默认模型', 'default model'],
+    synonyms: ['默认模型', 'default model', 'default image model'],
     change: { action: 'saveSettings', fields: ['model'] },
   },
   runsOn: {
     section: 'new',
     label: '运行于',
     note: '默认模型在哪里运行，和画布上「运行于」的选择相同。',
-    synonyms: ['运行位置', '平台', '引擎', '默认引擎', 'runs on', 'runsOn', 'backend', 'default engine'],
+    synonyms: ['运行位置', '平台', '引擎', '默认引擎', 'runs on', 'runsOn', 'backend', 'default engine', 'default model backend'],
     change: { action: 'runOn' },
   },
   tier: {
@@ -135,7 +135,7 @@ export const SETTING_ROWS = {
     section: 'new',
     label: '图片尺寸',
     note: '宽 × 高，单位为像素。',
-    synonyms: ['默认尺寸', '分辨率', '宽', '高', '比例', 'default image size', 'resolution'],
+    synonyms: ['默认尺寸', '出图尺寸', '分辨率', '宽', '高', '比例', 'default image size', 'resolution'],
     change: { action: 'saveSettings', fields: ['width', 'height'] },
   },
   count: {
@@ -262,7 +262,7 @@ export const OTHER_SETTINGS = {
   defaultSky: {
     label: '默认星空背景',
     note: '在没有设置过画布背景的设备上，下次打开时生效。不替换本机已保存的背景。',
-    synonyms: ['外观', '画布背景', 'appearance', 'background', 'sky'],
+    synonyms: ['外观', '画布背景', 'appearance', 'canvas background', 'sky', 'starry sky', 'new device background'],
     change: preference('sky'),
   },
   budget: { label: '项目预算', synonyms: ['花费上限', 'project budget'], change: preference('budget') },

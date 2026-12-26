@@ -109,7 +109,10 @@ const query = z.strictObject({
 type Query = z.infer<typeof query>
 
 const lower = (words: string) => words.normalize('NFKC').toLowerCase()
-const location = (entry: CatalogueEntry) => `${entry.at} ${lower(PLACES[entry.at])}`
+
+// Settings links to actions such as 运行于 on the canvas. Keep their original id and destination in both places.
+const linked = new Set(Object.values(SETTING_ROWS).flatMap(({ change }) => ('fields' in change ? [] : [change.action])))
+const placesOf = ({ id, at }: CatalogueEntry): CatalogueEntry['at'][] => (at !== 'settings' && linked.has(id) ? [at, 'settings'] : [at])
 
 /** Include the verbs people look for, even where the id uses the other one. */
 const alternatives: Readonly<Record<string, string>> = {
@@ -117,6 +120,7 @@ const alternatives: Readonly<Record<string, string>> = {
   list: 'show view',
   save: 'set edit change',
   set: 'save edit change',
+  setting: 'edit change 更改 修改',
   new: 'make create add',
   create: 'new make add',
   remove: 'delete',
@@ -137,12 +141,15 @@ function searchable(entry: CatalogueEntry) {
     .split(' ')
     .map((word) => alternatives[word])
     .join(' ')
-  const place = location(entry)
+  const place = placesOf(entry)
+    .map((at) => `${at} ${lower(PLACES[at])}`)
+    .join('\n')
   const text = [words, name, aliases, place, lower(note ?? ''), ...(through?.fields ?? []).map(lower)].join('\n')
   return { entry, id: lower(id), title: lower(title), words, text, place }
 }
 
 let search: ReturnType<typeof searchable>[] | undefined
+let segmentation: Intl.Segmenter | undefined
 
 function hits({ ids, words, at }: Query): CatalogueEntry[] {
   const all = actions()
@@ -154,17 +161,26 @@ function hits({ ids, words, at }: Query): CatalogueEntry[] {
     }
     return found
   }
-  search ??= Array.from(all.values(), searchable)
+  const rows = (search ??= Array.from(all.values(), searchable))
   const place = lower(at ?? '').trim()
   const phrase = lower(words ?? '').trim()
-  const terms = phrase.split(/\s+/).filter(Boolean)
-  const matches = search.filter((row) => (!place || row.place.includes(place)) && terms.every((word) => row.text.includes(word)))
+  const matching = (terms: string[]) =>
+    rows.filter((row) => (!place || row.place.includes(place)) && terms.every((word) => row.text.includes(word)))
+  let terms = phrase.split(/\s+/).filter(Boolean)
+  let matches = matching(terms)
+  // Try the words of 滚轮平移 as in 滚轮 平移, without broadening a successful exact search or splitting an action id.
+  if (!matches.length && /\p{Script=Han}/u.test(phrase)) {
+    const chinese = (segmentation ??= new Intl.Segmenter('zh', { granularity: 'word' }))
+    terms = terms.flatMap((term) => (/^\p{Script=Han}+$/u.test(term) ? Array.from(chinese.segment(term), (word) => word.segment) : term))
+    matches = matching(terms)
+  }
   if (phrase) {
     const score = (row: (typeof matches)[number]) => {
       if (row.id === phrase || row.title === phrase) return 0
       if (row.words.includes(`\n${phrase}\n`) || row.words.endsWith(`\n${phrase}`)) return 1
       if (row.title.includes(phrase) || row.id.includes(phrase)) return 2
-      return terms.every((word) => row.words.includes(word)) ? 3 : 4
+      if (terms.every((word) => row.words.includes(word))) return 3
+      return terms.some((word) => row.title.includes(word)) ? 4 : 5
     }
     matches.sort((a, b) => score(a) - score(b))
   }
@@ -173,7 +189,7 @@ function hits({ ids, words, at }: Query): CatalogueEntry[] {
 
 function places() {
   const counts = new Map<string, number>()
-  for (const { at } of actions().values()) counts.set(at, (counts.get(at) ?? 0) + 1)
+  for (const entry of actions().values()) for (const at of placesOf(entry)) counts.set(at, (counts.get(at) ?? 0) + 1)
   return Object.entries(PLACES).map(([at, title]) => ({ at, title, count: counts.get(at) ?? 0 }))
 }
 
@@ -294,8 +310,10 @@ const outputs: Readonly<Record<string, string>> = {
   activity: 'Page of project activity, including changes and turns.',
   ownActivity: 'Page of personal activity, including settings before and after.',
   pipeline: 'What would be submitted to the engine.',
+  saveSettings:
+    'Saves new image defaults. Use find_models for model ids and runOn for the default backend. Verify with read_app id "settings", path "settings".',
   runOn:
-    'Saves the model’s default backend. Pass [model id, backend id] from find_models. For create_pictures or edit_recipes use runsOn instead.',
+    'Saves the model’s default backend. Pass [model id, backend id] from find_models. Verify with read_app id "session", path "backend.runsOn". For create_pictures or edit_recipes use runsOn instead.',
   agentModesHere: 'Project overrides for the requested agent ids. An absent id has no override here.',
   engineEdit: 'Address of the engine editor.',
   recipeText: 'Recipe text or null.',
