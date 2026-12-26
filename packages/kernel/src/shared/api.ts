@@ -698,6 +698,8 @@ export interface ComponentInfo {
 export interface EnvInfo {
   plugin: string
   id: string
+  /** The backend's id in the manifest, absent for an environment shared by the plugin. */
+  backend?: string
   name: string
   note?: string
   /** About how many bytes installing it downloads, when its plugin tells; without `python`, which it may bring too. */

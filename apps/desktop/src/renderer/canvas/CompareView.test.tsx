@@ -56,6 +56,18 @@ const storeOf = (nodes: Record<string, ReturnType<typeof picture>>, scopes: Scop
 const compare = (store: Store, items: Compared[]) =>
   mount(<CompareView store={store} items={items} from={() => null} viewport={{ w: 1600, h: 1000 }} onClose={() => undefined} />)
 
+it('lets recordings play side by side instead of offering image zoom and focus', () => {
+  const sound = (id: string) => {
+    const item = picture(id, 1)
+    const results = [{ ...item.params.results[0]!, kind: 'audio' as const, asset: `${id.repeat(64)}.wav`, duration: 3 }]
+    return { ...item, params: { ...item.params, results } }
+  }
+  const page = compare(storeOf({ a: sound('a'), b: sound('b') }), [{ node: 'a' }, { node: 'b' }])
+  expect(page.tagged('audio').map((attrs) => attrs['aria-label'])).toEqual(['a', 'b'])
+  expect(page.tagged('img')).toEqual([])
+  expect(page.said().some((name) => name.startsWith('聚焦'))).toBe(false)
+})
+
 it('puts every caption’s differences on a row of their own, the first’s empty, so the captions line up', () => {
   const store = storeOf({ a: picture('a', 1), b: picture('b', 2), c: picture('c', 3) })
   const page = compare(store, [{ node: 'a' }, { node: 'b' }, { node: 'c' }])

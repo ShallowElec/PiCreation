@@ -3,7 +3,7 @@
  * comes along on the new picture's card (StartProgress).
  */
 import { runnableModels } from '@picreation/kernel/shared/image'
-import { engineState } from '@picreation/kernel/shared/standing'
+import { engineState, envsOf } from '@picreation/kernel/shared/standing'
 import type { RefObject } from 'react'
 import { RunMenu } from '../canvas/controls'
 import { useOwnStart, uses } from '../chrome/settings/Components'
@@ -97,9 +97,8 @@ export function StartProgress({ store }: { store: Store }) {
   // came, has not, though it tells a problem meanwhile; one busy, as while it starts or identifies the model that came,
   // is still at work. Nor has one fetching a runtime it needs, though it may tell that as its problem.
   const at = backends.find((b) => b.id === asked?.backend)
-  const itsEnvs = envs.filter((e) => e.plugin === at?.plugin)
   const fetching = at && components.some((c) => c.state === 'downloading' && uses(entries, at, c))
-  const failed = at?.problem !== undefined && !fetching && engineState(at, itsEnvs) === 'failed'
+  const failed = at?.problem !== undefined && !fetching && engineState(at, envsOf(at, envs)) === 'failed'
   const step = ready
     ? { word: '就绪', tone: 'ok' as const }
     : files.length || model

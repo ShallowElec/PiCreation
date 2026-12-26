@@ -1,6 +1,6 @@
-import { trajectorySchema, type ExportMeta, type Made } from '@picreation/plugin-api'
+import { studioDataSchema, trajectorySchema, type ExportMeta, type Made, type Output, type StudioData } from '@picreation/plugin-api'
 import { sameGeneration } from './shared/delivery'
-import { studioMedia, type Layer } from './shared/studio'
+import { studioMedia, studioOutput, type Studio, type StudioMedia, type Layer } from './shared/studio'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import type { Job } from './backend'
 import { lacks, type Finished, type KeptRun, type KeptRuns, type PaidRequest } from './keptRuns'
@@ -24,6 +24,81 @@ interface GenerationResultsOptions {
   kept: Pick<KeptRuns, 'finish' | 'written'>
   paid: Pick<PaidRequests, 'find' | 'told'>
   error: (error: unknown) => void
+}
+
+/** Validate the entire result before any of its files leave the request directory. */
+function studioParts({ spec, media }: Studio, { outputs, studioData, trajectory }: Made) {
+  const [main, ...rest] = outputs
+  if (!main || main.kind !== studioOutput({ spec, media })) throw new Error('创作工具返回的成品类型不正确')
+  const checked = studioDataSchema.safeParse(studioData ?? {})
+  if (!checked.success) throw new Error('创作工具返回的文字框、选区或相机参数不正确')
+  const data = checked.data
+  const { instances, lines, passes, cameras } = data
+  const png = (file: Output) => file.kind === 'image' && file.mime === 'image/png'
+  const matches = (file: Output) =>
+    file.kind !== 'audio' && main.kind !== 'audio' && file.width === main.width && file.height === main.height
+  let layerCount = 0
+  let points: Made['trajectory']
+  let evidence: StudioData | undefined
+  switch (spec.kind) {
+    case 'ocr':
+    case 'retype':
+      if (spec.kind === 'ocr' || spec.verify) {
+        if (!lines || (spec.kind === 'retype' && (!passes || passes > spec.repairs + 1))) throw new Error('缺少文字识别或改字复检结果')
+        evidence = spec.kind === 'ocr' ? { lines } : { lines, passes }
+      }
+      if (rest.length) throw new Error('文字工具只能返回一张结果图')
+      break
+    case 'concept':
+      if (
+        !instances ||
+        instances.length > spec.limit ||
+        rest.length !== 2 * instances.length ||
+        !outputs.every((f) => png(f) && matches(f))
+      )
+        throw new Error('语义选区需要合成图、每个主体及其对应的同尺寸黑白蒙版')
+      evidence = { instances }
+      layerCount = instances.length
+      break
+    case 'spatial':
+      if (!cameras || cameras.length !== media.length || rest.length !== media.length || !rest.every(png))
+        throw new Error('多视角运镜需要为每个视角返回一张深度图和一组相机参数')
+      evidence = { cameras }
+      break
+    case 'colorize':
+      if (outputs.length !== media.length - 2 || !outputs.every(png)) throw new Error('上色结果与目标线稿数量或格式不符')
+      break
+    case 'separate':
+      if (main.kind !== 'audio' || rest.length !== 1 || rest[0]?.kind !== 'audio' || Math.abs(rest[0].duration - main.duration) > 0.001)
+        throw new Error('声音选区应返回时长一致的目标音轨与剩余音轨')
+      break
+    case 'layerd':
+    case 'layered':
+      if (!rest.length || rest.length > spec.layers || !outputs.every((f) => png(f) && matches(f)))
+        throw new Error('拆层需要合成图和同尺寸的 PNG 图层')
+      layerCount = rest.length
+      break
+    case 'track': {
+      const path = trajectorySchema.safeParse(trajectory)
+      if (!path.success || rest.length !== 1 || rest[0]?.kind !== 'video' || !matches(rest[0]))
+        throw new Error('追踪需要效果视频、蒙版视频和完整运动轨迹')
+      points = path.data
+      break
+    }
+    case 'videoEdit':
+    case 'remake':
+    case 'lip':
+    case 'retarget':
+    case 'fusion':
+    case 'annotate':
+    case 'direct':
+    case 'reference':
+    case 'move':
+    case 'portrait':
+    case 'relight':
+      if (rest.length) throw new Error('创作工具一次只能返回一个成品')
+  }
+  return { main, rest, layerCount, points, evidence }
 }
 
 /** Files outlive a run. A result leaves its recovery record only after the document containing it was saved. */
@@ -90,19 +165,10 @@ export class GenerationResults {
   async #store(asked: Job, made: Made, at: number, ms: number, sentTo: string | undefined): Promise<Result[]> {
     // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
     const job = { ...asked, recipe: renamedRecipe(asked.recipe, (kind, id) => this.#use.backends.current(kind, id)) }
-    const spec = job.recipe.creation?.studio?.spec
-    const stack = spec?.kind === 'layerd' || spec?.kind === 'layered'
-    const grouped = stack || spec?.kind === 'track'
-    const share = grouped ? made.cost : made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
+    const studio = job.recipe.creation?.studio
+    const share = studio ? made.cost : made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
     const provenance = this.#use.backends.provenance(job, sentTo)
     const modelName = provenance?.models.find((m) => m.kind === 'model')?.name
-    const meta: ExportMeta = {
-      name: readImage(this.#use.edits.bus.document.nodes[job.node])?.name ?? '',
-      ...exportedMade(job.recipe, provenance),
-      ...(made.seed === undefined ? {} : { seed: made.seed }),
-      ...(modelName ? { modelName } : {}),
-      edits: [],
-    }
     const producer = this.#producer(provenance?.backend)
     const label = (id: string) => aiLabel(producer, id)
     const record: GenerationRecord = {
@@ -121,33 +187,47 @@ export class GenerationResults {
       ...(provenance ? { provenance } : {}),
     }
     const results: Result[] = []
-    if (grouped) {
-      const [main, ...parts] = made.outputs
-      if (!main || main.kind === 'audio' || parts.some((p) => p.kind === 'audio' || p.width !== main.width || p.height !== main.height))
-        throw new Error('缺少合成结果或附属素材尺寸不一致')
-      if (stack) {
-        if (!parts.length || parts.length > spec.layers || made.outputs.some((p) => p.kind !== 'image' || p.mime !== 'image/png'))
-          throw new Error('拆层需要合成图和同尺寸的 PNG 图层')
+    if (studio) {
+      const { main, rest, layerCount, points, evidence } = studioParts(studio, made)
+      const store = (file: Output) => storeMedia(this.#use.project, file, label)
+      const result: Result = { ...(await store(main)), made: record }
+      if (evidence) result.studioData = evidence
+      if (points) result.tracking = { mask: studioMedia(await store(rest[0]!)), points }
+      else {
         const layers: Layer[] = []
-        for (const part of parts) {
-          const { asset } = await storeMedia(this.#use.project, part, label)
-          layers.push({ asset, name: '图层 ' + (layers.length + 1), x: 0, y: 0, scale: 1, opacity: 1, visible: true })
+        const extras: StudioMedia[] = []
+        for (const [i, file] of rest.entries()) {
+          const part = await store(file)
+          if (i < layerCount)
+            layers.push({
+              asset: part.asset,
+              name: (studio.spec.kind === 'concept' ? '主体 ' : '图层 ') + (i + 1),
+              x: 0,
+              y: 0,
+              scale: 1,
+              opacity: 1,
+              visible: true,
+            })
+          else extras.push(studioMedia(part))
         }
-        results.push({ ...(await storeMedia(this.#use.project, main, label)), made: record, layers })
-      } else {
-        const path = trajectorySchema.safeParse(made.trajectory)
-        const [mask] = parts
-        if (!path.success || main.kind !== 'video' || parts.length !== 1 || mask?.kind !== 'video')
-          throw new Error('追踪需要效果视频、蒙版视频和完整运动轨迹')
-        const tracking = { mask: studioMedia(await storeMedia(this.#use.project, mask, label)), points: path.data }
-        results.push({ ...(await storeMedia(this.#use.project, main, label)), made: record, tracking })
+        if (layers.length) result.layers = layers
+        if (extras.length) result.extras = extras
       }
-    } else
+      results.push(result)
+    } else {
+      const meta: ExportMeta = {
+        name: readImage(this.#use.edits.bus.document.nodes[job.node])?.name ?? '',
+        ...exportedMade(job.recipe, provenance),
+        ...(made.seed === undefined ? {} : { seed: made.seed }),
+        ...(modelName ? { modelName } : {}),
+        edits: [],
+      }
       for (const output of made.outputs) {
-        if (output.kind === 'image' && !spec) await this.#use.backends.embed(output.file, output.mime, meta)
+        if (output.kind === 'image') await this.#use.backends.embed(output.file, output.mime, meta)
         const media = await storeMedia(this.#use.project, output, label)
         results.push({ ...media, made: record })
       }
+    }
     this.#use.backends.used(job)
     return results
   }

@@ -22,6 +22,7 @@ import { Chip, KeyHints } from '../ui/labels'
 import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import { lookGestures, lookTransform, WHOLE, type Look } from './look'
+import { AudioStrip } from './studio/AudioStrip'
 import { StudioButton } from './studio/Studio'
 import { currentOf, keyOf, pickable, shownOf, stepStrip, type OnStrip, type Review, type ReviewItem, type Step, type Strip } from './review'
 
@@ -148,9 +149,13 @@ function MadeChips({ store, made }: { store: Store; made: GenerationRecord }) {
   return (
     <>
       <Chip>{modelTitle(backend, library, recipe)}</Chip>
-      <Chip>
-        {recipe.width} × {recipe.height}
-      </Chip>
+      {recipe.output === 'audio' ? (
+        <Chip>声音</Chip>
+      ) : (
+        <Chip>
+          {recipe.width} × {recipe.height}
+        </Chip>
+      )}
       {tier && <Chip>{tier}</Chip>}
       {made.seed !== undefined && <Chip>种子 {made.seed}</Chip>}
     </>
@@ -315,8 +320,8 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const shownLiked = !!(current && pictures(current.node)?.results[current.result]?.liked)
   const shownPicture = current && pictures(current.node)
   const removable = !!current && !!shownPicture && act.removable(shownPicture, current.result)
-  // A video's result is a clip, as its card's menu calls it.
-  const unit = current && shownPicture?.results[current.result]?.kind === 'video' ? '段' : '张'
+  const medium = current && shownPicture?.results[current.result]?.kind
+  const unit = medium === 'video' || medium === 'audio' ? '段' : '张'
   const picks = pickable(review, pictures)
   // The result its picture already shows is a state to read, not a button that does nothing.
   const isCurrent = !!current && pictures(current.node)?.current === current.result
@@ -349,11 +354,13 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
               }}
               className={`review-slot${review.grid && e.key === currentKey ? ' current' : ''}`}
               style={style}
-              aria-label={`${e.name} 第 ${e.item.result + 1} 张`}
+              aria-label={`${e.name} 第 ${e.item.result + 1} ${kindOf(e.r) === 'image' ? '张' : '段'}`}
               onClick={review.grid ? () => commands.show(e.item) : undefined}
-              {...(e === one && gestures)}
+              {...(e === one && e.r.kind !== 'audio' && gestures)}
             >
-              {kindOf(e.r) === 'video' && !review.grid ? (
+              {e.r.kind === 'audio' ? (
+                <AudioStrip key={e.r.asset} media={e.r} name={e.name} compact={e !== one} />
+              ) : kindOf(e.r) === 'video' && !review.grid ? (
                 <video
                   src={assetUrl(e.r.asset)}
                   aria-label={e.name}
@@ -405,10 +412,10 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           {named?.made && <MadeChips store={store} made={named.made} />}
         </span>
         <span className="review-actions">
-          <IconButton label={`上一张 ${key('reviewPrevious')}`} disabled={shown.length < 2} onClick={commands.previous}>
+          <IconButton label={`上一${unit} ${key('reviewPrevious')}`} disabled={shown.length < 2} onClick={commands.previous}>
             <ArrowBack />
           </IconButton>
-          <IconButton label={`下一张 ${key('reviewNext')}`} disabled={shown.length < 2} onClick={commands.next}>
+          <IconButton label={`下一${unit} ${key('reviewNext')}`} disabled={shown.length < 2} onClick={commands.next}>
             <ArrowForward />
           </IconButton>
           {mayEdit && (
@@ -417,7 +424,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
             </IconButton>
           )}
           <TextButton
-            label={exported > 1 ? `导出 ${exported} 张` : '导出这张'}
+            label={exported > 1 ? `导出 ${exported} ${entries.some((e) => e.r.kind === 'audio') ? '项' : '张'}` : `导出这${unit}`}
             keys={key('reviewExport')}
             disabled={!current}
             onClick={commands.export}

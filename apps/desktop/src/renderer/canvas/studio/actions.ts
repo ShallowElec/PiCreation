@@ -15,7 +15,7 @@ import {
 import { costsNothing } from '@picreation/kernel/shared/models'
 import { placeBlocker } from '@picreation/kernel/shared/standing'
 import { stepsOf } from '@picreation/kernel/shared/steps'
-import { studioMedia, studioTitle, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
+import { studioMedia, studioNeedsPrompt, studioTitle, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
 import type { StudioTool } from '@picreation/plugin-api'
 import { NODE_SIZE, allRects, newRecipe, run, wordsOf } from '../../actions'
 import { createdId, send } from '../../actions/commands'
@@ -94,13 +94,18 @@ export function planStudio(base: Recipe, draft: Draft, choice: Choice | undefine
   const { studio, prompt, transparent } = draft
   const { spec } = studio
   if (!choice) return { problem: '请选择支持此工具的本地模型' }
-  if ((spec.kind === 'move' || spec.kind === 'reference') && !prompt.trim()) return { problem: '请填写全局提示词' }
+  if (studioNeedsPrompt(spec.kind) && !prompt.trim()) return { problem: '请填写全局提示词' }
   if (spec.kind === 'direct' && (!spec.segments.length || spec.segments.some((s) => !s.prompt.trim())))
     return { problem: '请添加至少两张关键帧，并填写各段动作' }
   if (spec.kind === 'annotate' && (!spec.marks.length || spec.marks.some((mark) => !mark.text.trim())))
     return { problem: '请标记要修改的位置，并写下每处的要求' }
   if (spec.kind === 'move' && !spec.tracks.length) return { problem: '请绘制一条轨迹或复用已有轨迹' }
   if (spec.kind === 'track' && !spec.points.length) return { problem: '请在第一帧点选追踪目标' }
+  if (spec.kind === 'retype' && (!spec.edits.length || spec.edits.some((edit) => !edit.text.trim())))
+    return { problem: '请框选文字，并填写替换内容' }
+  if (spec.kind === 'concept' && !spec.query.trim()) return { problem: '请用英文短语描述要选择的主体' }
+  if (spec.kind === 'fusion' && spec.roles.some((role) => !role.trim())) return { problem: '请分别填写每张参考图的用途' }
+  if (spec.kind === 'remake' && !spec.frames.length) return { problem: '请选择关键帧并添加修改后的图片' }
   try {
     const recipe = studioRecipe(base, choice.model.id, studio, prompt, info)
     if (spec.kind === 'annotate' && recipe.creation) {
@@ -129,7 +134,7 @@ function assertAccess(start: Start) {
     throw new Error('页面、连接或编辑权限已更改，请重新打开创作工具箱')
 }
 
-type Save = { recipe: Recipe; choice: Choice; update: boolean; generate: boolean } | { mask: StudioMedia }
+type Save = { recipe: Recipe; choice: Choice; update: boolean; generate: boolean } | { media: StudioMedia; name: string }
 
 /** The existing command and queue paths own undo, revision checks, billing and cancellation. */
 export async function saveStudio(start: Start, save: Save, requestId: string): Promise<void> {
@@ -143,6 +148,8 @@ export async function saveStudio(start: Start, save: Save, requestId: string): P
   const node = state.doc.nodes[id]
   const source = readImage(node)
   if (!node || !source) throw new Error('原卡片已移除，请重新选择素材')
+  if ('media' in save && start.result && !equal(source.results[start.index], start.result))
+    throw new Error('原结果已更改，请重新打开创作工具箱')
   const canRun = (choice: Choice) => {
     const current = studioChoices(store.state.backend, store.state.envs).find((c) => c.key === choice.key)
     return current && !current.blocked && !current.choose && equal(current.tool, choice.tool) && holds(store.state, 'run')
@@ -166,17 +173,18 @@ export async function saveStudio(start: Start, save: Save, requestId: string): P
   let target = id
   if (!update || !equal(recipe, picture.recipe)) {
     const add = () => {
-      const { width, height } = 'mask' in save ? save.mask : save.recipe
+      const { width, height } = 'media' in save ? save.media : save.recipe
       const position = besides(nodeRect(node, source), { w: NODE_SIZE, h: (NODE_SIZE * height) / width }, allRects(store))
-      const name = recipe
-        ? recipe.prompt.trim()
-          ? nameFromPrompt(recipe.prompt)
-          : studioTitle[recipe.creation!.studio!.spec.kind]
-        : '追踪蒙版'
+      const name =
+        'media' in save
+          ? save.name
+          : save.recipe.prompt.trim()
+            ? nameFromPrompt(save.recipe.prompt)
+            : studioTitle[save.recipe.creation!.studio!.spec.kind]
       const params: ImageParams = {
         name,
         recipe,
-        results: 'mask' in save ? [save.mask] : [],
+        results: 'media' in save ? [save.media] : [],
         current: 0,
         steps: [],
         outputs: {},

@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-backend-cadmium",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Colors line drawings locally with Cadmium AnT v2.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

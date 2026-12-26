@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GpuDevice } from '@picreation/plugin-api'
-import { GIB, holds, roomOn } from './memory.ts'
+import { GIB, holds, kleinFree, roomOn } from './memory.ts'
 
 const card = (total: number, used?: number): GpuDevice => ({
   index: 0,
@@ -27,6 +27,13 @@ describe('the room a model gets on a card', () => {
     [QWEN, 7.4, 5],
   ])('limits a model of %i bytes with %f GB free to %s', (bytes, free, limit) => {
     expect(roomOn([card(64, 64 - free)], bytes)?.limit).toBe(limit)
+  })
+
+  it('restarts for the higher reference budget even when the change in free memory alone would not warrant it', () => {
+    const room = { ...roomOn([card(8, 2.625)], KLEIN)!, used: 3 * GIB }
+    const used = 2.5 * GIB
+    expect(holds(room, used, kleinFree(2))).toBe(true)
+    expect(holds(room, used, kleinFree(3))).toBe(false)
   })
 
   it('takes a tenth of the card as in use when its driver does not say', () => {

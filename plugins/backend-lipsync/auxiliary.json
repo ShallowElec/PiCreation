@@ -1,0 +1,20 @@
+{
+  "vae": {
+    "name": "SD VAE FT-MSE",
+    "repo": "stabilityai/sd-vae-ft-mse",
+    "revision": "31f26fdeee1355a5c34592e401dd41e45d25a493",
+    "filename": "diffusion_pytorch_model.safetensors",
+    "licence": "MIT",
+    "size": 334643276,
+    "sha256": "a1d993488569e928462932c8c38a0760b874d166399b14414135bd9c42df5815"
+  },
+  "whisper": {
+    "name": "Whisper Tiny",
+    "repo": "openai/whisper-tiny",
+    "revision": "169d4a4341b33bc18d8881c4b69c2e104e1cc0af",
+    "filename": "model.safetensors",
+    "licence": "Apache-2.0",
+    "size": 151061672,
+    "sha256": "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395"
+  }
+}

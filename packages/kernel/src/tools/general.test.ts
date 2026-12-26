@@ -86,6 +86,17 @@ it.each([
   expect(JSON.parse(result.text)).toMatchObject([{ status: 'check', result: { asks } }])
 })
 
+it('does not carry raw studio media into the library through an uploaded file’s recipe, even in a preview', async () => {
+  const { call } = await setup()
+  const asset = `${'a'.repeat(64)}.png`
+  const recipe = { creation: { studio: { media: [{ asset }] } } }
+  const entries = [{ upload: '1b59fa03-8545-4734-9352-76ca67eac95d', recipe }]
+  const reply = await call([{ id: 'addMaterials', args: [entries] }], { check: true })
+  expect(reply.isError).toBe(true)
+  expect(reply.text).toContain('edit_studio')
+  expect(reply.text).not.toContain(asset)
+})
+
 it.each(['failed', 'partial'] as const)(
   'reports a %s material import in the reply and activity without losing any item',
   async (status) => {

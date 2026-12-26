@@ -437,6 +437,21 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
 
+  plugins/backend-cadmium:
+    devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   plugins/backend-comfyui:
     devDependencies:
       '@picreation/kernel':
@@ -503,6 +518,36 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
 
+  plugins/backend-lettering:
+    devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/backend-lipsync:
+    devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   plugins/backend-moss:
     devDependencies:
       '@picreation/kernel':
@@ -551,7 +596,52 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
 
+  plugins/backend-retarget:
+    devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   plugins/backend-sdcpp:
+    devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/backend-semantic:
+    devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/backend-spatial:
     devDependencies:
       '@picreation/kernel':
         specifier: workspace:*

@@ -39,11 +39,12 @@ export type AddFrom =
   /** The 添加 of picture `node`'s empty input port `role`. */
   | { from: 'input'; node: string; role: Role }
 
-export type Category = 'image' | 'video' | 'text' | 'edit' | 'plugin'
+export type Category = MediaKind | 'text' | 'edit' | 'plugin'
 const CATEGORIES: readonly [Category | 'all', string][] = [
   ['all', '全部'],
   ['image', '图片'],
   ['video', '视频'],
+  ['audio', '音频'],
   ['text', '文本'],
   ['edit', '编辑'],
   ['plugin', '插件'],
@@ -57,7 +58,7 @@ export const SECTIONS = {
   models: '模型',
   steps: '编辑步骤',
   commands: '命令',
-  pictures: '画布上的图片',
+  pictures: '画布上的素材',
 } as const
 type Section = keyof typeof SECTIONS
 
@@ -87,7 +88,7 @@ export interface AddRow {
   section: Exclude<Section, 'recent'>
   name: string
   /** What its tile is tinted and drawn as. */
-  tile: 'image' | 'video' | 'text' | 'note' | 'frame' | 'plugin' | 'step' | 'command' | 'paste' | 'import'
+  tile: MediaKind | 'text' | 'note' | 'frame' | 'plugin' | 'step' | 'command' | 'paste' | 'import'
   /** The chip besides 全部 that lists it, if any. */
   category?: Category
   /** Its key, at the right. */
@@ -186,7 +187,7 @@ const imageRow = (about: AddRow['about']): AddRow => ({
   about,
 })
 
-/** Also what the empty canvas's 导入图片或视频 does (Canvas.tsx). */
+/** Also what the empty canvas's media import does (Canvas.tsx). */
 export const importRow: AddRow = {
   key: 'node:import',
   section: 'nodes',
@@ -194,7 +195,7 @@ export const importRow: AddRow = {
   tile: 'import',
   category: 'image',
   action: { do: 'import' },
-  about: { text: '从电脑里选图片或视频放到画布上' },
+  about: { text: '从电脑里选图片放到画布上' },
 }
 
 /** A scene starts with editable text shots, independently of any installed model. */
@@ -299,7 +300,7 @@ function nodeRows(s: AddSources): AddRow[] {
             action: { do: 'frame' },
             about: { text: '把几张图片框在一起，一起移动和整理' },
           } satisfies AddRow,
-          { ...importRow, name: '导入图片或视频…' },
+          { ...importRow, name: '导入图片、视频或音频…', about: { text: '从电脑里选图片、视频或音频（WAV、MP3）放到画布上' } },
           ...plugins.map((e): AddRow => ({
             key: `node:${typeOf(e)}`,
             section: 'nodes',
@@ -483,14 +484,15 @@ function pictureRows(s: AddSources): AddRow[] {
         if (!p) return []
         const shown = currentResult(p)
         const still = shown && stillOf(shown)
+        const kind = mediaOf(p)
         const { text } = promptOf(doc, id, p.recipe)
         return [
           {
             key: `picture:${id}`,
             section: 'pictures',
             name: p.name || '未命名',
-            tile: mediaOf(p) === 'video' ? 'video' : 'image',
-            category: mediaOf(p) === 'video' ? 'video' : 'image',
+            tile: kind,
+            category: kind,
             ...(why ? { disabled: why } : {}),
             action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
             about: { ...(text ? { text } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },

@@ -79,6 +79,15 @@ describe('a picture for a program that reads colours alone', () => {
     expect([width, height, [...data.subarray(0, 3)]]).toEqual([20, 40, near(255, 0, 0)])
   })
 
+  it('decodes opaque WebP references for builds that only read PNG and JPEG', async () => {
+    const source = await file(3, [1, 2, 3, 4, 5, 6])
+    const webp = join(dir, 'ref.webp')
+    await sharp(source).webp({ lossless: true }).toFile(webp)
+    expect(await plainPicture(webp)).toBeNull()
+    expect(await sharp((await plainPicture(webp, false))!).metadata()).toMatchObject({ format: 'png', width: 2, height: 1 })
+    expect(await plainPicture(source, false)).toBeNull()
+  })
+
   it('is the file itself where that is upright and opaque', async () => {
     expect(await plain(await file(3, [1, 2, 3, 4, 5, 6]))).toBeNull()
   })

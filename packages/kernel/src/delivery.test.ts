@@ -779,6 +779,33 @@ describe('recipe files', () => {
     expect((await kernel.pictureInfo(await kernel.importImage(file))).recipe).toBeNull()
   })
 
+  it('keeps recognized text and project-only settings out of standalone exports even after a change to a plain recipe', async () => {
+    const id = await picture('校对图', recipe('普通配方', 5))
+    const p = readImage((await kernel.session()).document.nodes[id])!
+    const studioData = { lines: [{ text: '私人识别结果', box: [0, 0, 1, 1], score: 0.95 }] }
+    const results = [{ ...p.results[0], studioData }]
+    expect(await kernel.execute({ command: 'node.setParams', args: { id, params: { results } } })).toMatchObject({ ok: true })
+    const out = await folder()
+    await expect(kernel.saveRecipes([id], out)).rejects.toThrow('复制整张卡片或导出项目')
+    expect(await kernel.recipeText([id])).toBeNull()
+    await kernel.exportPictures(options([id], { metadata: true }), out, 'job')
+    const file = await readFile(join(out, '校对图.png'))
+    expect(file.includes('私人识别结果')).toBe(false)
+    expect((await kernel.pictureInfo(await kernel.importImage(file))).recipe).toBeNull()
+  })
+
+  it('labels a detached secondary image even if only the original studio card records who made it', async () => {
+    const extra = await picture('深度', null, 32, 24)
+    const image = readImage((await kernel.session()).document.nodes[extra])!.results[0]!
+    const id = await picture('场景', recipe('山', 3))
+    const p = readImage((await kernel.session()).document.nodes[id])!
+    const results = [{ ...p.results[0], extras: [{ ...image, kind: 'image' }] }]
+    expect(await kernel.execute({ command: 'node.setParams', args: { id, params: { results } } })).toMatchObject({ ok: true })
+    const out = await folder()
+    await kernel.exportPictures(options([extra]), out, 'job')
+    expect((await fileSays(join(out, '深度.png'))).label).toBe(aiLabel(APP, image.asset.slice(0, 32)))
+  })
+
   it('never lets a separate recipe file select project media for a studio operation or a masked edit', () => {
     const asset = `${'e'.repeat(64)}.png`
     const studio = { spec: { kind: 'layerd', layers: 3 }, media: [{ kind: 'image', asset, width: 64, height: 48 }] }

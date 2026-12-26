@@ -121,6 +121,18 @@ it('review names the shown result’s model, size and seed, which tell results a
   expect(['SDXL', '512 × 384', '种子 41'].filter((said) => text.includes(said))).toEqual(['SDXL', '512 × 384', '种子 41'])
 })
 
+it('plays just the selected recording in review and never decodes recordings as grid images', () => {
+  const results = ['a', 'b'].map((id) => ({ kind: 'audio' as const, asset: `${id.repeat(64)}.wav`, width: 1024, height: 256, duration: 5 }))
+  const sounds = (): ImageParams => ({ ...picture, results })
+  const open = openReview(['p'], sounds)!
+  const page = reviewing(open, undefined, sounds)
+  expect(page.tagged('audio')).toMatchObject([{ src: expect.stringContaining(results[1]!.asset) }])
+  expect(page.said().some((label) => label.startsWith('导出这段'))).toBe(true)
+  const grid = reviewing({ ...open, grid: true }, undefined, sounds)
+  expect(grid.tagged('img')).toEqual([])
+  expect(grid.tagged('audio')).toEqual([])
+})
+
 /** Picture 灯塔 as `p`, and as `q` with only its first result. */
 const withSingle = (id: string) =>
   id === 'p' ? picture : id === 'q' ? { ...picture, results: picture.results.slice(0, 1), current: 0 } : undefined

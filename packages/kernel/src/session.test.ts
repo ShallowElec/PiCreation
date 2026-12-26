@@ -432,6 +432,26 @@ describe('Session', () => {
       expect([readImage(session.bus.document.nodes[made])?.results.length, promptOn(session, old)]).toEqual([2, '白天'])
     })
 
+    it('holds on to new text recognition when undoing the task that created a card with the same image', async () => {
+      const { session } = await open()
+      const image = { kind: 'image' as const, asset: await photo(session), width: 40, height: 30 }
+      const p = params({ creation: { studio: { spec: { kind: 'ocr' }, media: [image] } } })
+      const before = { ...image, made: { recipe: p.recipe!, inputs: [], at: 1 }, studioData: { lines: [] } }
+      const created = session.bus.execute({
+        command: 'node.create',
+        args: { type: IMAGE, position: { x: 0, y: 0 }, params: { ...p, results: [before] } },
+        ...agent,
+      })
+      if (!created.ok) throw new Error(created.message)
+      const { id } = created.result as { id: string }
+      const lines = [{ text: '海边', score: 0.92, box: [0, 0, 1, 1] }]
+      const after = { ...before, made: { ...before.made, at: 2 }, studioData: { lines } }
+      const args = { id, params: { current: 1, results: [before, after] } }
+      expect(session.bus.execute({ command: 'node.setParams', args, actor: 'system' }).ok).toBe(true)
+      expect(session.bus.undoTurn('t', me)).toMatchObject({ ok: false, code: 'conflict', held: [id] })
+      expect(readImage(session.bus.document.nodes[id])?.results[1]?.studioData?.lines).toEqual(lines)
+    })
+
     it.each<[string, boolean]>([
       ['is being made', false],
       ['was called off, which its platform never confirmed', true],

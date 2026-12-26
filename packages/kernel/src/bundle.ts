@@ -220,8 +220,15 @@ export async function bundleOf(o: {
 }): Promise<Bundle> {
   // Opening a project brings its file up to the current format and saves it, so what is saved is one.
   const file = JSON.parse(await readFile(join(o.dir, PROJECT), 'utf8')) as { name: string; document: ProjectDocument }
+  const attachments = new Set<string>()
   const nodes = Object.entries(file.document.nodes).map(([id, node]) => {
     const p = readImage(node)
+    for (const result of p?.results ?? []) {
+      for (const extra of result.extras ?? []) {
+        attachments.add(extra.asset)
+        if (extra.poster) attachments.add(extra.poster)
+      }
+    }
     return [id, p ? { ...node, params: { ...node.params, ...pathFreeChanges(p, o.fields) } } : node] as const
   })
   const project = Buffer.from(JSON.stringify({ ...file, document: { ...file.document, nodes: Object.fromEntries(nodes) } }, null, 2))
@@ -229,7 +236,8 @@ export async function bundleOf(o: {
   for (const id of [...referencedAssets([file.document])].sort()) {
     const path = o.assetPath(id)
     const bytes = path === null ? null : await sizeOf(path)
-    // A file the document names but the project has lost stays lost in the bundle: the bundle is the project as it is.
+    // An existing main file must not conceal a missing part of a multi-file result.
+    if (bytes === null && attachments.has(id)) throw refused('创作工具的附加素材丢失，请恢复素材后再导出项目')
     if (path !== null && bytes !== null) assets.push({ id, path, bytes })
   }
   const manifest: BundleManifest = {
@@ -247,8 +255,12 @@ export async function bundleOf(o: {
 
 /** Writes `bundle` as a zip, piece by piece; `write` resolves when it can take the next piece. */
 export async function writeBundle(bundle: Bundle, write: (chunk: Uint8Array) => Promise<void>): Promise<void> {
+  // Recognition results can take more space than the pictures. Never write a bundle we cannot open again.
+  atMost(PROJECT, DOCUMENT_LIMIT)(bundle.project.byteLength)
+  const manifest = Buffer.from(JSON.stringify(bundle.manifest, null, 2))
+  atMost(MANIFEST, DOCUMENT_LIMIT)(manifest.byteLength)
   const zip = new ZipWriter(write)
-  await zip.add(MANIFEST, Buffer.from(JSON.stringify(bundle.manifest, null, 2)), true)
+  await zip.add(MANIFEST, manifest, true)
   await zip.add(PROJECT, bundle.project, true)
   if (bundle.ledger) await zip.add(LEDGER, bundle.ledger, true)
   for (const { id, path } of bundle.assets) await zip.addFile(`assets/${id}`, path)

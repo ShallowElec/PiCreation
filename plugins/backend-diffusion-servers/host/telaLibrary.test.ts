@@ -138,7 +138,7 @@ it('refreshes only when the last required file arrives or one goes missing and t
   announce()
   await settle()
   expect(refresh).toHaveBeenCalledTimes(2)
-  expect(log).toHaveBeenCalledWith(expect.stringContaining('offline'), 'error')
+  expect(log).toHaveBeenCalledWith('Tela model refresh failed', 'error')
   expect(library.complete(TELA_CHECKPOINT.replace('.safetensors', ''))).toBe(false)
   expect(library.complete('ideogram_4.6_int8_convrot.safetensors')).toBe(true)
   expect(offer(library)).toMatchObject({ state: 'available', size: 605_254_808 })

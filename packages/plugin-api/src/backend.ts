@@ -12,6 +12,7 @@ import type { RecipeField } from './contributions/recipeFields'
 import type { CreativeInput, CreativeTools } from './creative'
 import type { Library } from './library'
 import type { QualityLevel } from './quality'
+import type { StudioData } from './studio'
 
 /** What a run makes. */
 export type MediaKind = 'image' | 'video' | 'audio'
@@ -380,6 +381,8 @@ export interface Made {
   outputs: Output[]
   /** Normalized center samples accompanying the effect and mask of a tracked clip. */
   trajectory?: { x: number; y: number; t: number }[]
+  /** Structured evidence for the requested local editing operation, attached to its first output. */
+  studioData?: StudioData
   /** The seed used, when the backend has one. */
   seed?: number
   /** What the run cost. Left out by `resume` when the provider does not say it: the app goes by what the job was sent at. */

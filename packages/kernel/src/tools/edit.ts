@@ -8,7 +8,7 @@ import { equal, type Change, type EdgeRecord, type NodeRecord, type Outcome, typ
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
-import { OWNER } from '../auth'
+import { OWNER, requireScope } from '../auth'
 import { chooseModel, computeRefusal, matchesCompute, selectedOffering } from '../computeTarget'
 import { nameIn } from '../plain'
 import type { PreparedDownloads } from '../routes/delivery'
@@ -80,6 +80,7 @@ import { alreadyDrawn, controlDraft, drawingStillCurrent, drawInput, renderContr
 import { handle } from './handles'
 import { exportLayers, layerCards, layerImage, layersInput } from './layers'
 import { studioDraft, studioFacts, studioInput, studioSelection, studioTargets } from './studio'
+import { extraOf, requireFile } from './studioMedia'
 import { sendView } from './pageActions'
 import { JOINED, nodeHandle, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
@@ -960,17 +961,25 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: studioInput,
     description:
-      'Prepare or edit one local studio recipe using the creative.studio.kind in find_models. Read p cards with inspect_item, or get media and exact shot or setting text via read_film full:true. Omitted fields keep the saved recipe. Inputs are frozen without lines. Call generate on the returned p handle, then wait_for_run. Never substitutes generic generation.',
+      'Use find_models and inspect_item to prepare a local edit. Reuse a recipe or replace its ordered inputs, including one via {card,input}. For shot and setting text use read_film full:true. Call generate, wait_for_run, then inspect_item for the result. To save an extra as a separate card without running, give only extract and optionally name.',
     does: ['canvas.paste', 'image.setRecipe', 'runOn'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
     targets: studioTargets,
     acts(args, ctx) {
+      const edit: Act = { does: args.item ? 'image.setRecipe' : 'canvas.paste', known: [{ facts: studioFacts(args, ctx) }] }
+      if (args.extract) return [edit]
       const available = catalog(personOf(ctx))
       const { model } = studioSelection(ctx, args, available)
-      const edit: Act = { does: args.item ? 'image.setRecipe' : 'canvas.paste', known: [{ facts: studioFacts(args, ctx) }] }
       return args.runsOn ? [edit, ...movesTo(ctx, available, [{ model, backend: args.runsOn }])] : [edit]
     },
     async run(args, ctx) {
+      if (args.extract) {
+        const { name, file } = extraOf(ctx, args.extract)
+        requireFile(ctx, file.asset)
+        stillApproved(ctx)
+        const id = derived(ctx, args.name ?? name, { result: file }, [args.extract.card])
+        return { text: `Added ${handleOf(ctx, id)} (${file.kind}). The original result is unchanged. No generation needed.` }
+      }
       const { recipe, studio, cards, available, warnings } = await studioDraft(ctx, args, options)
       stillApproved(ctx)
       const { item, name, runsOn } = args
@@ -1174,6 +1183,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   const moves = new WeakMap<ToolContext, Map<string, string>>()
 
   function movesTo(ctx: ToolContext, info: Catalog, choices: { model: string; backend: string }[]): Act[] {
+    requireScope(ctx.principal, 'run')
     const requested = new Map<string, string>()
     for (const { model, backend } of choices) {
       if (ctx.compute && !matchesCompute('backends' in info ? info.backends.find((b) => b.id === backend) : undefined, ctx.compute))

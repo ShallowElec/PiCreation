@@ -224,7 +224,11 @@ describe('the models sd-server runs', () => {
   ])('edits with FLUX.2 klein 4B %s', (_, devices, maxImages) => {
     const library = LIBRARY.map(([m]) => m)
     const model = choicesFrom(library, ALL, devices).models.find((m) => m.id === KLEIN.path)
-    expect(model).toMatchObject({ capabilities: expect.arrayContaining(['instruct-edit']), imageInputs: { maxImages } })
+    expect(model).toMatchObject({
+      capabilities: expect.arrayContaining(['instruct-edit']),
+      imageInputs: { maxImages },
+      creative: { studio: { kind: 'fusion', maxInputs: maxImages } },
+    })
     expect(model).not.toHaveProperty('unfit')
   })
 
@@ -247,6 +251,7 @@ describe('the models sd-server runs', () => {
     const found = choicesFrom([model], ALL, devices)
     expect(found.models).toEqual([expect.objectContaining({ capabilities: [], unfit })])
     expect(found.models[0]).not.toHaveProperty('lacking')
+    expect(found.models[0]?.creative?.studio).toBeUndefined()
     expect(found.runs.get(model.path)!.unfit).toBe(unfit)
   })
 
@@ -395,6 +400,7 @@ describe('the models sd-server runs', () => {
     const found = choicesFrom([model, ...PARTS], new Map(header ? [[model.path, header]] : []))
     const unfit = `stable-diffusion.cpp 不能运行 ${what}`
     expect(found.models[0]).toMatchObject({ capabilities: [], unfit })
+    expect(found.models[0]?.creative?.studio).toBeUndefined()
     expect(found.runs.get(model.path)).toMatchObject({ unfit, args: [expect.any(String), model.path] })
   })
 })

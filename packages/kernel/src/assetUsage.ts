@@ -1,8 +1,10 @@
 /**
- * Which files of a project's assets/ are in use. Any string that is an asset id, anywhere in what is looked at, counts
- * as a use: no schema is read, so the params of a plugin's node type and formats yet to come are covered too.
+ * Which files of a project's assets/ are in use. Unknown fields are searched too, so the params of a plugin's node
+ * type and formats yet to come are covered. Recognized text is evidence, not permission to include a file in an export.
  */
+import { resultSchema } from './shared/image'
 import { ASSET_ID } from './shared/mediaId'
+import { studioSchema } from './shared/studio'
 
 /** A file of a project's assets/ folder. */
 export interface AssetFile {
@@ -15,7 +17,7 @@ export interface AssetFile {
 /** A temporary file this old is left over from a write that never finished, since a write takes seconds at most. */
 const STALE_TEMP_MS = 60 * 60 * 1000
 
-/** Every asset id that appears as a string anywhere in `values`. */
+/** Every asset id in `values`, except text in validated studio settings and analysis. */
 export function referencedAssets(values: unknown[]): Set<string> {
   const found = new Set<string>()
   const stack = [...values]
@@ -24,6 +26,15 @@ export function referencedAssets(values: unknown[]): Set<string> {
     if (typeof value === 'string') {
       if (ASSET_ID.test(value)) found.add(value)
     } else if (typeof value === 'object' && value !== null) {
+      if ('studioData' in value && resultSchema.safeParse(value).success) {
+        for (const [key, v] of Object.entries(value)) if (key !== 'studioData') stack.push(v)
+        continue
+      }
+      // A studio spec refers to media by index. Its lettering can come straight from OCR.
+      if ('spec' in value && 'media' in value && studioSchema.safeParse(value).success) {
+        stack.push(value.media)
+        continue
+      }
       // One by one: a long array spread into one call could pass the engine's limit on arguments.
       for (const v of Object.values(value)) stack.push(v)
     }

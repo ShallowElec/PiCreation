@@ -4,7 +4,6 @@ import {
   fitChange,
   inputEdges,
   isSettingNode,
-  isVideo,
   modelInputs,
   ownRecipe,
   placeOf,
@@ -17,6 +16,7 @@ import {
   shownResult,
   wordedRecipe,
 } from '@picreation/kernel/shared/image'
+import { kindOf } from '@picreation/kernel/shared/media'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import {
@@ -349,7 +349,8 @@ export function useEditMode(m: EditMode) {
   const startFrom = useCallback(
     (id: string, output: 'image' | 'video', role: 'reference' | 'first'): boolean => {
       const item = byId.get(id)
-      if (!item || isVideo(item.p) || !shownResult(item.p)) return false
+      const source = item && shownResult(item.p)
+      if (!item || !source || kindOf(source) !== 'image') return false
       const { doc, backend, settings } = store.state
       const model = runnableModels(backend).find(
         (m) =>

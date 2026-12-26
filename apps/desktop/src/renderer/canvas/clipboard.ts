@@ -194,7 +194,7 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
 type Media = { asset?: unknown; poster?: unknown; drawing?: { base?: unknown } }
 /** The files a copied recipe keeps independently of its lines on the canvas. */
 type Sourced = { source?: Media; creation?: { studio?: { media?: Media[] } } }
-type CopiedResult = Media & { made?: { recipe?: Sourced | null }; layers?: Media[]; tracking?: { mask?: Media } }
+type CopiedResult = Media & { made?: { recipe?: Sourced | null }; layers?: Media[]; tracking?: { mask?: Media }; extras?: Media[] }
 /** An edit step's call as a copied card may hold it, whose settings may name files; and a result a step made with one. */
 type Called = { settings?: Record<string, unknown> }
 type Stepped = Media & { made?: { step?: Called } }
@@ -222,6 +222,7 @@ export function assetsOf(copied: Copied): string[] {
       sources(r.made?.recipe)
       if (Array.isArray(r.layers)) r.layers.forEach(add)
       if (r.tracking?.mask) add(r.tracking.mask)
+      if (Array.isArray(r.extras)) r.extras.forEach(add)
     }
     sources(recipe)
     // Edit steps keep files of their own: every result each step has, any of which can be chosen later, and those the

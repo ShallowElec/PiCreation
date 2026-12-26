@@ -62,8 +62,8 @@ const shape = Object.fromEntries(Object.entries(KINDS).map(([kind, def]) => [kin
 
 /**
  * Strict, so a kind this app does not know is refused rather than ignored. Keys and menu entries name commands,
- * settings sections fields, and starter plans a backend and an environment, of the same plugin, so one naming something
- * the plugin does not declare is refused here.
+ * settings sections fields, Python environments a backend, and starter plans a backend and an environment, all of the
+ * same plugin. A starter plan cannot install another backend's environment.
  */
 export const contributesSchema: z.ZodType<Contributes> = z.strictObject(shape).superRefine((c, ctx) => {
   const declared = new Set(c.commands?.map((command) => command.id))
@@ -73,7 +73,11 @@ export const contributesSchema: z.ZodType<Contributes> = z.strictObject(shape).s
         ctx.addIssue({ code: 'custom', path: [kind, i, 'command'], message: `${command} is not one of its commands` })
     }
   }
-  const own = { backend: new Set(c.backends?.map((b) => b.id)), env: new Set(c.pythonEnvs?.map((e) => e.id)) }
+  const own = { backend: new Set(c.backends?.map((b) => b.id)), env: new Map(c.pythonEnvs?.map((e) => [e.id, e.backend])) }
+  for (const [i, { backend }] of (c.pythonEnvs ?? []).entries()) {
+    if (backend !== undefined && !own.backend.has(backend))
+      ctx.addIssue({ code: 'custom', path: ['pythonEnvs', i, 'backend'], message: `${backend} is not one of its backends` })
+  }
   for (const [i, plan] of (c.starterPlans ?? []).entries()) {
     for (const key of ['backend', 'env'] as const) {
       if (!own[key].has(plan[key]))
@@ -83,6 +87,9 @@ export const contributesSchema: z.ZodType<Contributes> = z.strictObject(shape).s
           message: `${plan[key]} is not one of its ${key === 'env' ? 'pythonEnvs' : 'backends'}`,
         })
     }
+    const backend = own.env.get(plan.env)
+    if (backend !== undefined && backend !== plan.backend)
+      ctx.addIssue({ code: 'custom', path: ['starterPlans', i, 'env'], message: `${plan.env} belongs to ${backend}, not ${plan.backend}` })
   }
   const fields = new Set([...Object.keys(c.settings ?? {}), ...Object.keys(c.credentials ?? {})])
   for (const [i, section] of (c.settingsSections ?? []).entries()) {

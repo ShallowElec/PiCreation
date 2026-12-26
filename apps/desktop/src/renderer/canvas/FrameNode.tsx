@@ -29,7 +29,7 @@ const SHOWN = 4
 interface Tile {
   id: string
   still?: string
-  kind: 'image' | 'video' | 'text' | 'note' | 'frame' | 'plugin'
+  kind: 'image' | 'video' | 'audio' | 'text' | 'note' | 'frame' | 'plugin'
 }
 
 /** What a folded frame says of `members`, every node it holds, texts as much as pictures: how many, and the first few. */
@@ -39,7 +39,7 @@ export function foldedSummary(members: readonly NodeRecord[]): { count: string; 
     const result = p && currentResult(p)
     const still = result && stillOf(result)
     const media = result ? kindOf(result) : p?.recipe?.output
-    if (p) return { id: n.id, ...(still ? { still } : {}), kind: media === 'video' ? 'video' : 'image' }
+    if (p) return { id: n.id, ...(still ? { still } : {}), kind: media ?? 'image' }
     return { id: n.id, kind: readText(n) ? 'text' : readNote(n) ? 'note' : readFrame(n) ? 'frame' : 'plugin' }
   })
   return { count: howMany(members), tiles }

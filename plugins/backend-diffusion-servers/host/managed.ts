@@ -5,16 +5,18 @@ import type { CancelSignal, PluginContext, ProcessSpec, Supervised } from '@picr
 import { Engines, type Installation } from './engines.ts'
 import { type Choices, type LocalEngine, TELA_VERSION, VERSION } from './release.ts'
 import { names, object, Server, type Engine } from './server.ts'
+import { localFilmOnly, TelaFilm } from './telaFilm.ts'
 import { TELA_CHECKPOINT, telaModels } from './telaLibrary.ts'
 import { executable } from './unpack.ts'
 
-type Host = Pick<PluginContext, 'dataDir' | 'process' | 'gpu' | 'credentials' | 'engines' | 'components' | 'models'>
+type Host = Pick<PluginContext, 'dataDir' | 'process' | 'gpu' | 'credentials' | 'engines' | 'components' | 'models' | 'ask'>
 type ManagedEngine = LocalEngine & Engine
 interface Live {
   install: Installation
   program: Supervised
   server: Server
   models?: string
+  film?: TelaFilm
 }
 
 /** The user's server always wins. A key on its own belongs to the default address, never to a private port. */
@@ -70,11 +72,13 @@ async function launch(host: Host, id: ManagedEngine, { dir, build }: Installatio
 
 async function probe(server: Server, id: ManagedEngine, device: string) {
   const signal = AbortSignal.timeout(10_000)
+  let vram: number | undefined
   // Tela can answer /health even on a system where the CUDA driver cannot create a context.
   if (id === 'tela') {
     const health = await server.json('/health', { signal })
     if (health.ready !== true || typeof health.vram_total_mb !== 'number' || health.vram_total_mb <= 0)
       throw new Error('Tela 无法使用所选显卡，请检查 NVIDIA 驱动')
+    vram = health.vram_total_mb
   }
   const { data } = await server.json('/models', { signal })
   if (!Array.isArray(data)) throw new Error(`${server.name} 没有返回模型列表`)
@@ -91,6 +95,7 @@ async function probe(server: Server, id: ManagedEngine, device: string) {
     )
   )
     throw new Error('这个版本在当前设备上没有可用的图像或视频运行库，请改用其他版本')
+  return vram
 }
 
 /** One app-owned router. Changing the executable never changes the directory containing the user's weights. */
@@ -107,6 +112,7 @@ export class Managed {
   #serial: Promise<unknown> = Promise.resolve()
   #closed = false
   #runs = 0
+  #rendering = false
 
   constructor(id: ManagedEngine, host: Host, choices: Choices, changed: () => Promise<void>, pulling: () => boolean) {
     this.#id = id
@@ -142,6 +148,11 @@ export class Managed {
   get server(): Server | undefined {
     const live = this.#live
     return live && live.program.state() === 'ready' ? live.server : undefined
+  }
+
+  film(server: Server): TelaFilm | undefined {
+    if (this.external || server !== this.server || this.#live?.models !== this.#host.models.dir) return
+    return this.#live.film
   }
 
   get version(): string {
@@ -189,12 +200,13 @@ export class Managed {
       const { port } = await program.ready()
       if (!port) throw new Error('未取得本机端口')
       const server = new Server(id, (key) => (key === `${id}Url` ? `http://127.0.0.1:${port}` : spec.env?.['TELA_API_KEY']))
-      await probe(server, id, next.build.device)
+      const vram = await probe(server, id, next.build.device)
       if (this.#closed || program.state() !== 'ready') throw new Error('启动时引擎已停止')
       if (old && (this.#runs || this.#pulling())) throw new Error('请等生成或下载任务结束后重试')
       // The candidate has proved itself. Until here the old router, and its model list, still work.
       await old?.program.dispose()
-      this.#live = { install: next, program, server, models }
+      const film = vram !== undefined && next.version === TELA_VERSION ? new TelaFilm(this.#host, next, vram) : undefined
+      this.#live = { install: next, program, server, models, film }
       return server
     } catch (cause) {
       if (!this.#closed) await program.dispose()
@@ -205,20 +217,29 @@ export class Managed {
     }
   }
 
-  async run<T>(server: Server, label: string, signal: CancelSignal, work: () => Promise<T>): Promise<T> {
+  async run<T>(server: Server, label: string, signal: CancelSignal, work: () => Promise<T>, render = false): Promise<T> {
     const live = this.#live
+    if (render && !this.film(server)) throw new Error(localFilmOnly)
     if (!live || server !== live.server) return work()
+    if (this.#rendering || (render && this.#runs)) throw new Error('Tela 正在生成，请等任务完成再编辑视频')
+    this.#rendering = render
     this.#runs++
     try {
       const lease = live.install.build.variant === 'cpu' ? undefined : await this.#host.gpu.acquire({ label, signal })
       try {
         if (this.server !== server) throw new Error(`${server.name} 已重新启动，请重新生成`)
+        if (render) {
+          // The router and the render CLI belong to the same GPU owner; its own lease does not reclaim its weights.
+          await this.#reclaim()
+          if (!this.film(server)) throw new Error(localFilmOnly)
+        }
         return await work()
       } finally {
         lease?.release()
       }
     } finally {
       this.#runs--
+      this.#rendering = false
       if (!this.#runs && !this.#closed && (this.external || (this.#id === 'tela' && live.models !== this.#host.models.dir)))
         void this.#changed()
     }

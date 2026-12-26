@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-lettering",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "文字校对与精准改字",
+  "description": "用 PP-OCRv6 在本机处理器上识别文字、对照原稿。也可用 PixText 在 NVIDIA 显卡上改字，复检后只重试不符的文字。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-lettering",
+  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "pp-ocrv6",
+        "name": "PP-OCRv6 文字校对",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "PaddlePaddle/PP-OCRv6_small_det_onnx@28fe5895c24fd108c19eb3e8479f4ab385fbfc62+PaddlePaddle/PP-OCRv6_small_rec_onnx@b8f84f0b80c529de40b4fbb3544b84fa7233a513",
+            "name": "PP-OCRv6 Small",
+            "precision": "FP32",
+            "format": "ONNX",
+            "sha256": "35a4518fbc4ead0195327355962b914da81ddfbd4bf1acbc63e29d58a79a565e",
+            "offer": "pp-ocrv6-small",
+            "note": "本机处理器检测、识别文字，无需安装 PixText。"
+          }
+        ]
+      },
+      {
+        "id": "pixtext",
+        "name": "PixText 精准改字",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "ATH-MaaS/PixText@f0630bd03a83a0b3e9012e306359fbb09a8bc491:PixText-MeanFlow",
+            "name": "PixText MeanFlow",
+            "precision": "BF16",
+            "format": "safetensors",
+            "sha256": "d622bb403165c17853bcb9050e6df97330617df7d22516840f2be719240a08ea",
+            "offer": "pixtext-meanflow",
+            "note": "4 步改字，使用官方备用字体 Go Noto CJK。应用要求支持 BF16 的 NVIDIA 显卡和至少 6 GiB 显存。"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "pp-ocrv6",
+        "backend": "pp-ocrv6",
+        "name": "PP-OCRv6 校对环境",
+        "note": "处理器版 ONNX Runtime 和图像处理库，不需要显卡或 PyTorch。",
+        "bytes": 110000000,
+        "project": "python/",
+        "python": "3.12",
+        "torch": false
+      },
+      {
+        "id": "pixtext",
+        "backend": "pixtext",
+        "name": "PixText 改字环境",
+        "note": "NVIDIA CUDA 版 PyTorch、字体排版和文字复检。只做文字校对无需安装。",
+        "bytes": 4800000000,
+        "project": "python/pixtext-env/",
+        "python": "3.12",
+        "torch": true
+      }
+    ]
+  }
+}

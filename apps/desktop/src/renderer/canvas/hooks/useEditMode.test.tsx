@@ -773,12 +773,12 @@ function startedFrom(
   start: (modes: ReturnType<typeof useEditMode>) => void,
   backendInfo?: object,
   settingsModel = 'm',
-  shownKind?: 'video',
+  shownKind?: 'video' | 'audio',
 ) {
   const offers = { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] }
   const recipe = (prompt: string) => defaultRecipe({ model: 'm', tier: '', width: 512, height: 384, count: 1 }, offers, prompt)
   const result = (prompt: string, i: number, inputs: { role: 'reference'; node: string; asset: string }[]) => ({
-    asset: `${String(i).repeat(64)}.png`,
+    asset: `${String(i).repeat(64)}.${shownKind === 'video' ? 'mp4' : shownKind === 'audio' ? 'wav' : 'png'}`,
     ...(shownKind ? { kind: shownKind } : {}),
     width: 4,
     height: 3,
@@ -884,8 +884,8 @@ it('用作参考 does not silently switch to another compatible image model', ()
   })
 })
 
-it('用作参考 does not draft from a video because a video cannot be a reference input', () => {
-  expect(startedFrom((modes) => modes.drawFrom('p'), imageReferenceBackend, 'm', 'video')).toEqual({
+it.each(['video', 'audio'] as const)('用作参考 cannot silently send %s as an image reference', (kind) => {
+  expect(startedFrom((modes) => modes.drawFrom('p'), imageReferenceBackend, 'm', kind)).toEqual({
     prompt: undefined,
     inputs: undefined,
     model: undefined,

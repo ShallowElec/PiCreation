@@ -30,7 +30,7 @@ export const localStudio = (model: BackendModel, backend: BackendSummary | undef
 export function computeModels(info: BackendInfo, target: ComputeTarget): BackendInfo['models'] {
   return runnableModels(info, true).filter((model) => {
     const backend = info.backends.find((b) => b.id === model.backend)
-    if (model.capabilities.some((c) => c === 'studio-image' || c === 'studio-video') && !localStudio(model, backend)) return false
+    if (model.capabilities.some((c) => c.startsWith('studio-')) && !localStudio(model, backend)) return false
     return !backend?.machineOffline && matchesCompute(backend, target)
   })
 }

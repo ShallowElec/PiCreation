@@ -4,7 +4,7 @@ import type { Finished } from './keptRuns'
 import type { Session } from './session'
 import type { ActivityView } from './shared/activity'
 import type { Receipt } from './shared/agent'
-import { sameGeneration } from './shared/delivery'
+import { needsProjectMedia, sameGeneration } from './shared/delivery'
 import { currentResult, readImage, shownResult, type Result } from './shared/image'
 import { stillOf, type MediaAsset } from './shared/media'
 import type { ToolResult } from './tools/registry'
@@ -74,16 +74,18 @@ export class PictureReview {
   readonly #parts = new Set<string>()
   readonly #selected = new Map<string, { preview: string; source?: Result }>()
 
+  /** A layer, mask or secondary output must survive delivery but is not a separate generation. */
+  #part({ asset, poster }: Pick<MediaAsset, 'asset' | 'poster'>): void {
+    this.#parts.add(asset)
+    if (poster) this.#parts.add(poster)
+  }
+
   added({ node, results, shown }: Finished): void {
     for (const result of results) {
       this.#files.set(result.asset, result)
-      // Layers and tracking masks must survive delivery but are not separate generations.
-      if (result.layers) for (const layer of result.layers) this.#parts.add(layer.asset)
-      if (result.tracking) {
-        const { asset, poster } = result.tracking.mask
-        this.#parts.add(asset)
-        if (poster) this.#parts.add(poster)
-      }
+      if (result.layers) for (const layer of result.layers) this.#part(layer)
+      if (result.extras) for (const extra of result.extras) this.#part(extra)
+      if (result.tracking) this.#part(result.tracking.mask)
     }
     const source = results[0]
     if (shown && source) this.#selected.set(node, { preview: stillOf(source) ?? source.asset, source })
@@ -134,7 +136,7 @@ export class PictureReview {
       if (
         !result ||
         (stillOf(result) ?? result.asset) !== preview ||
-        ((source?.layers || source?.tracking) && (!current || !sameGeneration(current, source)))
+        (source && needsProjectMedia(source, null) && (!current || !sameGeneration(current, source)))
       )
         return failed('画布上的结果已更改，请重新检查当前版本。')
       if (!this.#shown.has(result.asset)) reviewed = false

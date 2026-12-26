@@ -203,6 +203,62 @@ describe('a project bundle', () => {
       expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(Buffer.from(png(index + 1)))
   })
 
+  it('retains masks, analysis and their order in an earlier result through cleanup and a project transfer', async () => {
+    const [image, a, b, other, unused] = await Promise.all([1, 2, 3, 4, 5].map((n) => kernel.importImage(png(n))))
+    const file = (asset: string) => ({ kind: 'image' as const, asset, width: 1, height: 1 })
+    const spec = { kind: 'concept' as const, query: 'boat', threshold: 0.4, limit: 2 }
+    const r = { ...recipe('船'), creation: { studio: { spec, media: [file(image!)] } } }
+    const box: [number, number, number, number] = [0, 0, 1, 1]
+    const studioData = {
+      instances: [
+        { box, score: 0.8 },
+        { box, score: 0.95 },
+      ],
+    }
+    const result = { ...file(image!), made: { recipe: r, inputs: [], at: 1 }, extras: [file(b!), file(a!)], studioData }
+    const id = await picture({ current: 1, results: [result, file(other!)] })
+    expect(await kernel.cleanUnused()).toMatchObject({ count: 1 })
+    const report = await kernel.importProject({ path: await exported() })
+    expect(readImage((await kernel.session()).document.nodes[id])?.results[0]).toEqual(result)
+    expect(await readFile(join(report.dir, 'assets', a!))).toEqual(Buffer.from(png(2)))
+    expect(await readFile(join(report.dir, 'assets', b!))).toEqual(Buffer.from(png(3)))
+    expect(existsSync(join(report.dir, 'assets', unused!))).toBe(false)
+  })
+
+  it('transfers recognized lines, not unrelated files they happen to name', async () => {
+    const [asset, privateFile] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
+    const image = { kind: 'image' as const, asset: asset!, width: 1, height: 1 }
+    const r: Recipe = { ...recipe(''), creation: { studio: { spec: { kind: 'ocr' }, media: [image] } } }
+    const box: [number, number, number, number] = [0, 0, 1, 1]
+    const lines = [{ box, text: privateFile!, score: 1 }]
+    const id = await picture({ recipe: r, results: [{ ...image, made: { recipe: r, inputs: [], at: 1 }, studioData: { lines } }] })
+    const report = await kernel.importProject({ path: await exported() })
+    expect(readImage((await kernel.session()).document.nodes[id])?.results[0]?.studioData?.lines).toEqual(lines)
+    expect(await readdir(join(report.dir, 'assets'))).toEqual([asset])
+  })
+
+  it('bundles the retype source but not a file named by a copied OCR line', async () => {
+    const [source, privateFile, overlay] = await Promise.all([1, 2, 3].map((n) => kernel.importImage(png(n))))
+    const media = [{ kind: 'image' as const, asset: source!, width: 1, height: 1 }]
+    const box: [number, number, number, number] = [0, 0, 1, 1]
+    const spec = { kind: 'retype' as const, edits: [{ box, text: privateFile! }], verify: true, repairs: 1 }
+    const plugins = { 'acme.board': { spec: { overlay: overlay! }, media: [] } }
+    const id = await picture({ recipe: { ...recipe(''), creation: { studio: { spec, media } }, plugins }, results: [] })
+    expect((await kernel.unusedFiles()).count).toBe(1)
+    const report = await kernel.importProject({ path: await exported() })
+    expect(readImage((await kernel.session()).document.nodes[id])?.recipe?.creation?.studio).toEqual({ spec, media })
+    expect(new Set(await readdir(join(report.dir, 'assets')))).toEqual(new Set([source, overlay]))
+  })
+
+  it('refuses to export an incomplete multi-file result when an extra was removed from disk', async () => {
+    const [main, extra] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
+    const extras = [{ kind: 'image' as const, asset: extra!, width: 1, height: 1 }]
+    await picture({ results: [{ asset: main!, width: 1, height: 1, extras }] })
+    await rm(join(await openDir(), 'assets', extra!))
+    await expect(exported()).rejects.toThrow('附加素材丢失')
+    expect(await readdir(join(dir, 'out'))).toEqual([])
+  })
+
   it('keeps a hidden story node, shot order and picture links through export and import', async () => {
     const pictureId = await picture({ results: [] })
     const draft = { ...story, shots: story.shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.map(() => pictureId) })) }

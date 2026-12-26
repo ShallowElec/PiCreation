@@ -23,6 +23,7 @@ import { choices, telaChoices, type Choices } from './release.ts'
 import { names, object, Server, type Engine, type Json } from './server.ts'
 import * as sglang from './sglang.ts'
 import * as tela from './tela.ts'
+import { localFilmOnly } from './telaFilm.ts'
 import { TelaLibrary } from './telaLibrary.ts'
 import * as video from './video.ts'
 
@@ -123,7 +124,7 @@ export class DiffusionBackend implements Backend {
     const models = Array.from(this.#models.values(), ({ model }) => model)
     return {
       ...state,
-      ready: models.length > 0,
+      ready: models.some((model) => !model.lacking?.length),
       models,
       capabilities: [...new Set(models.flatMap((model) => model.capabilities ?? []))],
       plainInputs: true,
@@ -187,14 +188,20 @@ export class DiffusionBackend implements Backend {
         models = modelsOf(this.id, data)
         if (owned && this.library instanceof TelaLibrary) {
           for (const id of models.keys()) if (!this.library.complete(id)) models.delete(id)
+          const film = this.#managed?.film(owned)
+          if (film) {
+            for (const model of film.models()) models.set(model.id, { card: { id: model.id }, model })
+            state.note = '视频重绘和关键帧改片需要另行导入获授权的 INT4 权重，普通视频模型的下载不代表许可确认'
+          } else state.note = localFilmOnly
         }
         external ||= !owned && (models.size > 0 || data.some((m) => object(m) && m['owned_by'] === 'tela'))
-        if (!models.size) {
+        if (![...models.values()].some(({ model }) => !model.lacking?.length)) {
           state.noModels = true
           state.problem = owned
-            ? '请在「获取模型」中下载 Tela 模型及配套文件'
+            ? '普通生成请在「获取模型」中下载 Tela 模型，视频重绘和关键帧改片请按各模型说明在「模型库」导入获授权的文件夹'
             : `未找到可用的图像或视频模型，请在 ${server.name} 上加载模型`
-        } else if (server.local) {
+        }
+        if (owned || (models.size && server.local)) {
           state.local = true
           state.profile = owned && this.#managed ? this.#managed.profile : server.fingerprint
         }
@@ -234,6 +241,11 @@ export class DiffusionBackend implements Backend {
     if (!this.#server || !server.sameConnection(this.#server))
       throw new Error(this.#catalog.problem ?? `正在连接 ${server.name}，请稍后重试`)
     const listed = this.#models.get(r.model)
+    if (r.creation?.studio || listed?.model.creative?.studio) {
+      const film = this.#managed?.film(server)
+      if (!film || !listed?.model.creative?.studio) throw new Error(localFilmOnly)
+      return { server, card: listed.card, request: r, film }
+    }
     if (!listed) throw new Error(`${server.name} 没有列出所选模型，请重新选择`)
     const reason = problem(this.id, listed, r)
     if (reason) throw new Error(reason)
@@ -243,8 +255,9 @@ export class DiffusionBackend implements Backend {
 
   async check(r: GenerateRequest, credentials: Credentials): Promise<CheckResult> {
     try {
-      const { card, request } = this.#prepare(r, credentials)
-      if (this.id === 'tela') await tela.checkReference(card, request)
+      const { card, request, film } = this.#prepare(r, credentials)
+      if (film) await film.check(request)
+      else if (this.id === 'tela') await tela.checkReference(card, request)
       return { ok: true }
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : '生成参数无效' }
@@ -254,9 +267,13 @@ export class DiffusionBackend implements Backend {
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
     const signal = job.signal as AbortSignal
     signal.throwIfAborted()
-    const { server, card, request } = this.#prepare(r, job.credentials)
+    const { server, card, request, film } = this.#prepare(r, job.credentials)
     // Tela treats 0 as random. Choose it here so the saved result has a reproducible seed.
     const seed = r.seed === null || (this.id === 'tela' && r.seed === 0) ? randomInt(1, 2 ** 32) : r.seed
+    if (film) {
+      const render = await film.prepare(request, job, seed)
+      return this.#managed!.run(server, r.model, signal, render, true)
+    }
     const generate = () => this.#generate(server, card, request, job, seed)
     return this.#managed ? this.#managed.run(server, r.model, signal, generate) : generate()
   }
@@ -277,6 +294,7 @@ export class DiffusionBackend implements Backend {
   }
 
   async resume(r: GenerateRequest, state: JobState, job: JobContext): Promise<Made> {
+    if (r.creation?.studio || this.#models.get(r.model)?.model.creative?.studio) throw new Error('本机视频编辑不通过服务续取，请重新生成')
     const server = this.#connection(job.credentials)
     const collect = () => video.resume(server, r, job, state)
     return this.#managed ? this.#managed.run(server, r.model, job.signal, collect) : collect()

@@ -12,6 +12,7 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import { kindOf } from '@picreation/kernel/shared/media'
 import { holdsWords, NOTE } from '@picreation/kernel/shared/text'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
@@ -211,7 +212,7 @@ export function NodesLayer({
   // keeps the decode out of the first frames of the camera's flight.
   const soloPicture = solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
   const soloResult = soloPicture && shownResult(soloPicture.p)
-  const opensNext = soloResult?.kind === 'video' ? undefined : soloResult?.asset
+  const opensNext = soloResult && kindOf(soloResult) === 'image' ? soloResult.asset : undefined
   useEffect(() => {
     if (!opensNext) return
     const image = new Image()

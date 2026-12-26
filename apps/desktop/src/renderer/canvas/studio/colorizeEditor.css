@@ -1,0 +1,103 @@
+.colorize-editor {
+  --surface-height: clamp(235px, 41dvh, 455px);
+
+  & .direction-reel button {
+    flex-basis: 104px;
+  }
+
+  & .direction-reel button[aria-pressed='true'],
+  & .btn[aria-pressed='true'] {
+    background: var(--ui-lift);
+    color: var(--pia-sun);
+  }
+
+  & .direction-board {
+    display: grid;
+    gap: 8px;
+  }
+
+  & aside label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  & .studio-surface-board:focus-visible {
+    outline: 2px solid var(--pia-edge);
+    outline-offset: 3px;
+  }
+}
+
+.colorize-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+
+  & > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: end;
+    gap: 5px;
+    text-align: center;
+  }
+
+  & img {
+    width: 100%;
+    height: clamp(85px, 14dvh, 145px);
+    object-fit: contain;
+    background: var(--ui-ground);
+    border-radius: 7px;
+  }
+
+  & .studio-pick {
+    padding-inline: 4px;
+    font-size: 13px;
+    white-space: normal;
+  }
+}
+
+.colorize-palette button {
+  width: 31px;
+  height: 29px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
+
+  &:hover,
+  &[aria-pressed='true'] {
+    outline: 2px solid var(--pia-sun);
+    outline-offset: 1px;
+  }
+}
+
+.colorize-cursor,
+.colorize-point {
+  position: absolute;
+  translate: -50% -50%;
+  border: 2px solid white;
+  box-shadow:
+    0 0 0 1px #111,
+    0 1px 4px #0008;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.colorize-cursor {
+  pointer-events: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 0;
+}
+
+.colorize-point:hover {
+  outline: 2px solid var(--sr-err);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .studio-picture button.colorize-point {
+    min-width: 21px;
+    min-height: 21px;
+  }
+}

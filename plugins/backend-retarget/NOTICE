@@ -1,0 +1,35 @@
+PiCreation backend for One-to-All Animation (Apache License 2.0)
+
+The offline inference and conditioning implementations are modified from
+One-to-All Animation by Shijun Shi, Jing Xu, Zhihang Li, Chunli Peng, Xiaoda
+Yang, Lijing Lu, Kai Hu and Jiangning Zhang (Apache-2.0):
+https://github.com/ssj9596/One-to-All-Animation/tree/b3c9d886c93c43e767b995e93968708ee2d410cb/video-generation
+Copyright 2025 The Wan Team and The HuggingFace Team. All rights reserved.
+Copyright 2024 The HuggingFace Team. All rights reserved.
+The inference-only adaptation uses PyTorch SDPA, precomputed control tokens,
+a streamed UMT5 encoder and exact-length, overlapping denoising windows.
+
+The whole-body preprocessor adapts the ONNX interface of DWPose (Apache-2.0):
+https://github.com/IDEA-Research/DWPose/tree/3dca5db79d9f9ffdd378753ddf6ec66535aace88/ControlNet-v1-1-nightly/annotator/dwpose
+Copyright (c) OpenMMLab. All rights reserved.
+No OpenPose code or weights, YOLOv10 or Wan 2.2 Animate are distributed or used.
+
+Separately downloaded models, not included in the plugin:
+MochunniaN1/One-to-All-1.3b_2 (Apache-2.0), both complete v2 shards
+https://huggingface.co/MochunniaN1/One-to-All-1.3b_2/tree/ca7559df87ca932818f704972b0b738a2e312a37
+Wan-AI/Wan2.1-T2V-1.3B-Diffusers (Apache-2.0), only its Wan VAE and
+text encoder/tokenizer based on google/umt5-xxl (Apache-2.0)
+https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers/tree/0fad780a534b6463e45facd96134c9f345acfa5b
+https://huggingface.co/google/umt5-xxl
+yzd-v/DWPose (Apache-2.0), YOLOX-L and DWPose-L 384 ONNX
+https://huggingface.co/yzd-v/DWPose/tree/1a7144101628d69ee7a3768d1ee3a094070dc388
+
+The managed Python environment is installed separately. Direct dependencies:
+Diffusers, Accelerate, Transformers, safetensors, SentencePiece, ftfy and
+OpenCV: Apache-2.0. The opencv-python packaging scripts and ONNX Runtime: MIT.
+Pillow: MIT-CMU. The package license expressions, including bundled code, are:
+NumPy 2.5.5: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0.
+PyTorch 2.14.1: Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause
+AND BSD-3-Clause AND BSL-1.0 AND MIT.
+CUDA libraries, third-party binaries in the wheels and the host's FFmpeg
+component retain their own terms and are not shipped in this plugin.

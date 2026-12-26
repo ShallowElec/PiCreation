@@ -1,7 +1,7 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
-import { freshness, IMAGE, PROMPT, readImage, runRecipe, stepChain, type Recipe } from './shared/image'
+import { freshness, IMAGE, NOTHING_OFFERED, PROMPT, readImage, runBlocker, runRecipe, stepChain, type Recipe } from './shared/image'
 import { NOTE, TEXT, TEXT_OUT, type TextMode } from './shared/text'
 
 const asset = (n: number, ext = 'png') => `${n.toString(16).padStart(64, '0')}.${ext}`
@@ -144,6 +144,40 @@ describe('designs in format 6', () => {
       style: { ...style, palette: palette.slice(0, 16) },
       regions: [{ ...box, palette: palette.slice(0, 5) }],
     })
+  })
+})
+
+it('leaves a new studio draft as an empty card in format 8, never a plain text generation on the same model', () => {
+  const image = { ...picture(1), kind: 'image' }
+  const studio = { spec: { kind: 'fusion', roles: ['主角', '场景'] }, media: [image, { ...image, asset: asset(2) }] }
+  const params = { name: '渡轮', size: 200, current: 0, results: [], recipe: { ...recipe, model: 'klein', creation: { studio } } }
+  const a = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { a }, edges: {} } }, 8)
+  expect(lost).toEqual(['1 份「多图角色设定」草稿（旧版只能保留空卡片）'])
+  const doc = file['document'] as ProjectDocument
+  expect(readImage(doc.nodes['a'])).toMatchObject({ recipe: null, results: [], name: '渡轮' })
+  expect(runBlocker(doc, 'a', NOTHING_OFFERED)).toBe('导入的图片不需要生成')
+})
+
+it('strips the new recipe and private recognition records from format 8, not the image, likes or earlier settings', () => {
+  const media = [{ ...picture(1), kind: 'image' }]
+  const studio = { spec: { kind: 'ocr', expected: '私人原文' }, media }
+  const next = { ...recipe, creation: { studio } }
+  const earlier = picture(1, { recipe, inputs: [], at: 1 })
+  const read = { ...picture(1, { recipe: next, inputs: [], at: 2 }), liked: true }
+  const studioData = { lines: [{ box: [0, 0, 1, 1], text: '识别结果', score: 0.9 }] }
+  const params = { name: '校对', size: 200, current: 1, recipe: next, results: [earlier, { ...read, studioData }] }
+  const a = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { a }, edges: {} } }, 8)
+  expect(lost).toEqual([
+    '1 张「文字校对」卡片的参数和输入素材（旧版无法重跑）',
+    '1 条「文字校对」生成记录（保留成品，无法复用参数）',
+    '1 份文字识别与校对结果',
+  ])
+  expect((file['document'] as ProjectDocument).nodes['a']!.params).toEqual({
+    ...params,
+    recipe: null,
+    results: [earlier, { ...picture(1), liked: true }],
   })
 })
 

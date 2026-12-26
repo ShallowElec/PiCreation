@@ -30,7 +30,7 @@ import type { ComputeTarget } from '../shared/creation'
 import { ROLES } from '../shared/auth'
 import { filmId } from '../shared/film'
 import type { AgentQuestion } from '../shared/question'
-import { IMAGE, OUT, placeOf, PROMPT, type ImageParams, type Recipe } from '../shared/image'
+import { IMAGE, OUT, placeOf, PROMPT, readImage, type ImageParams, type Recipe } from '../shared/image'
 import { TEXT, TEXT_OUT } from '../shared/text'
 import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
@@ -548,12 +548,17 @@ it.each([
   expect(end.said ?? '').not.toContain('已经画好帆船')
 })
 
-it.each([false, true])('counts a local split as one result and checks its attached layers (damaged: %s)', async (damaged) => {
+it.each([
+  ['layerd', false],
+  ['layerd', true],
+  ['concept', false],
+  ['concept', true],
+] as const)('counts %s as one result and checks its attached layers and masks (damaged: %s)', async (kind, damaged) => {
   const catalog = computeCatalog()
   catalog.backends.find((b) => b.id === 'desk')!.local = true
   const model = catalog.models.find((m) => m.id === 'local')!
   model.capabilities = ['studio-image']
-  model.creative = { studio: { kind: 'layerd' } }
+  model.creative = { studio: { kind } }
   const png = (background: string) => sharp({ create: { width: 64, height: 64, channels: 4, background } }).png()
   vi.spyOn(backends, 'runner').mockReturnValue({
     async generate(_, hooks) {
@@ -563,19 +568,24 @@ it.each([false, true])('counts a local split as one result and checks its attach
         await png(color).toFile(file)
         outputs.push({ kind: 'image' as const, file, mime: 'image/png', width: 64, height: 64 })
       }
-      await hooks.made(0, { outputs })
+      const box: [number, number, number, number] = [0.1, 0.1, 0.9, 0.9]
+      await hooks.made(0, { outputs, ...(kind === 'concept' && { studioData: { instances: [{ box, score: 0.9 }] } }) })
     },
   })
   const { nodes, registry, dispatcher } = await setup(['local'], { catalog })
   const media = [{ kind: 'image', asset: await session.project.putAsset(await png('white').toBuffer()), width: 64, height: 64 }]
-  const studio = { spec: { kind: 'layerd', layers: 2 }, media }
+  const spec = kind === 'concept' ? { kind, query: 'lighthouse', threshold: 0.4, limit: 2 } : { kind, layers: 2 }
+  const studio = { spec, media }
   session.execute({ command: 'image.setRecipe', args: { id: nodes[0], recipe: { creation: { studio } } } }, undefined)
   const models = fauxAgentModels([
     fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
     fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: ['r1'] }), { stopReason: 'toolUse' }),
     async () => {
-      const card = session.bus.document.nodes[nodes[0]!]!.params as ImageParams
-      if (damaged) await writeFile(session.project.assetPath(card.results[0]!.layers![1]!.asset)!, 'broken')
+      if (damaged) {
+        const result = readImage(session.bus.document.nodes[nodes[0]!])!.results[0]!
+        const part = kind === 'concept' ? result.extras![0]! : result.layers![1]!
+        await writeFile(session.project.assetPath(part.asset)!, 'broken')
+      }
       return fauxAssistantMessage('全部完成')
     },
   ])
@@ -651,6 +661,27 @@ describe('wait_for_run across tools', () => {
     const since = Date.now()
     session.runSteps(nodes[0]!)
     expect(runHandles(ctx, 'steps', nodes, since, before)).toEqual([])
+  })
+
+  it('points a wait at the exact studio result without attaching a private image or OCR text', async () => {
+    const { nodes, call } = await setup(['local'])
+    await call('generate', { items: ['p1'] })
+    await call('wait_for_run', { runs: ['r1'] })
+    const id = nodes[0]!
+    const original = readImage(session.bus.document.nodes[id])!.results[0]!
+    const media = [{ kind: 'image', asset: original.asset, width: original.width, height: original.height }]
+    const studio = { spec: { kind: 'ocr', expected: '原稿' }, media }
+    const made = { ...original.made!, note: '与原稿不符或置信度低', recipe: { ...original.made!.recipe, creation: { studio } } }
+    const studioData = { lines: [{ box: [0, 0, 1, 1], text: '仅供校对', score: 0.3 }] }
+    const results = [{ ...original, made, studioData }]
+    expect(session.execute({ command: 'node.setParams', args: { id, params: { results } } }, undefined).ok).toBe(true)
+    const reply = await call('wait_for_run', { runs: ['r1'] })
+    expect(reply.text).toContain('inspect_item')
+    expect(reply.text).toContain('result:1')
+    expect(reply.text).toContain('与原稿不符或置信度低')
+    expect(reply.text).not.toContain('仅供校对')
+    expect(JSON.stringify(reply)).not.toContain(original.asset)
+    expect(reply.images).toEqual([])
   })
 
   it.each(['reconnect', 'generate'])('recovers a paid platform result via %s without reordering it', async (via) => {

@@ -120,10 +120,14 @@ export function BudgetLeft({ store }: { store: Store }) {
   )
 }
 
-/** What pictures `ids` are counted in: 段 for videos, 张 for pictures, and 项 for some of each. */
+/** Count audio and video clips in 段, still pictures in 张, mixed runs in 项. */
 export function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
-  const videos = ids.filter((id) => readImage(doc.nodes[id])?.recipe?.output === 'video').length
-  return !videos ? '张' : videos === ids.length ? '段' : '项'
+  let clips = 0
+  for (const id of ids) {
+    const output = readImage(doc.nodes[id])?.recipe?.output
+    if (output === 'audio' || output === 'video') clips++
+  }
+  return !clips ? '张' : clips === ids.length ? '段' : '项'
 }
 
 /**

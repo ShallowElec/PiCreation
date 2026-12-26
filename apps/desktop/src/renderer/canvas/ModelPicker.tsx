@@ -32,6 +32,7 @@ import { isFile } from '@picreation/kernel/shared/readiness'
 import {
   engineState,
   disconnectedMachine,
+  envsOf,
   keyAction,
   keyed,
   keyReason,
@@ -199,7 +200,7 @@ export function engineBlocker(
   const plugin = state.plugins.plugins.find((p) => p.id === b.plugin)
   const addressed = plugin?.credentials.some((c) => c.type === 'text' && c.saved)
   // The page's Python environments are its own machine's, as 引擎与平台 reads them.
-  const now = engineState(b, machine === undefined ? state.envs.filter((e) => e.plugin === b.plugin) : [])
+  const now = engineState(b, machine === undefined ? envsOf(b, state.envs) : [])
   const settled =
     machine !== undefined ? 'stopped' : addressed || now === 'unset' ? 'disconnected' : now === 'absent' ? 'uninstalled' : 'stopped'
   const engine: NonNullable<PlaceBlocker['engine']> =

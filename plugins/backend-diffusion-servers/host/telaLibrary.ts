@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DownloadInfo, Library, LibraryItem, LibraryState, PluginContext } from '@picreation/plugin-api'
 import type { Engines } from './engines.ts'
+import { filmBundles } from './filmModels.ts'
 
 export const TELA_CHECKPOINT = 'minimax_h3_ref2va_pruned_int8_convrot.safetensors'
 export function telaModels(dir: string): string {
@@ -67,6 +68,7 @@ export class TelaLibrary implements Library {
   #owned = false
   #external = true
   #missing: readonly Part[] = recipe
+  #imports = ''
   #adding?: { cancelled: boolean }
   #problem?: string
   #disposed = false
@@ -108,9 +110,12 @@ export class TelaLibrary implements Library {
   #scan(refresh: boolean) {
     const before = this.#missing
     this.#missing = recipe.filter((file) => !this.#present(file))
-    if (before.length === this.#missing.length && before.every((file, i) => file === this.#missing[i])) return false
-    if (refresh && this.#owned && (!before.length || !this.#missing.length)) {
-      void this.refresh().catch((error: unknown) => this.#ctx.log(`Tela model refresh: ${String(error)}`, 'error'))
+    const imports = JSON.stringify(filmBundles(this.#ctx.models).map(({ root, model }) => root ?? model.lacking))
+    const changed = imports !== this.#imports
+    this.#imports = imports
+    if (!changed && before.length === this.#missing.length && before.every((file, i) => file === this.#missing[i])) return false
+    if (refresh && this.#owned && (changed || !before.length || !this.#missing.length)) {
+      void this.refresh().catch(() => this.#ctx.log('Tela model refresh failed', 'error'))
     }
     return true
   }
@@ -156,7 +161,7 @@ export class TelaLibrary implements Library {
       name,
       kind: 'model',
       note: 'INT8 · 视频',
-      tip: `含主模型、Qwen3-VL 32B 文本编码器和音视频 VAE，整套约 51.53 GB。许可：${licence}`,
+      tip: `含主模型、Qwen3-VL 32B 文本编码器和音视频 VAE，整套约 51.53 GB。许可：${licence}，不覆盖欧盟、英国、韩国及美国；视频重绘与关键帧改片另需手动导入 INT4 模型`,
       capabilities: ['text-to-video', 'image-to-video', 'references'],
       size: fetching ? total : sizeOf(this.#missing),
       state: fetching ? 'downloading' : problem ? 'failed' : 'available',

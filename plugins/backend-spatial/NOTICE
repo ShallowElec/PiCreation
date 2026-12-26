@@ -1,0 +1,12 @@
+Depth Anything 3: Recovering the Visual Space from Any Views
+Copyright (c) 2025 ByteDance Ltd. and/or its affiliates
+DINOv2: Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+https://github.com/ByteDance-Seed/Depth-Anything-3/tree/3d835ec1a5802d64a8b8b15f817a1ab54809bfe4
+
+PiCreation adapts the DINOv2, DualDPT and camera decoder inference paths for
+DA3 Small on CPU. The first view is the reference; training, pose conditioning,
+ray and Gaussian heads and remote loading are omitted. The separate camera
+renderer does not use Gaussian weights. Apache-2.0; see LICENSE.
+
+The DA3 Small weights are not included. Their model card and license:
+https://huggingface.co/depth-anything/DA3-SMALL/blob/e08cab65ca0ec38e7826075418411ab90cab4da3/README.md

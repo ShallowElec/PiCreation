@@ -9,8 +9,8 @@
  * route that unloads a model, and the next run starts it again.
  */
 import { randomInt } from 'node:crypto'
-import { copyFile, link, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { copyFile, link, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import type {
   Backend,
   BackendCatalog,
@@ -28,7 +28,7 @@ import type {
 import { SdClient, type Job } from './client.ts'
 import { cardsOf, COMPONENTS, Engines, LibrariesMissing, supervise, type Engine, type Server } from './engine.ts'
 import { CardFull, failure, unreadable, unreadableIn, unstarted } from './failure.ts'
-import { atMost, GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
+import { atMost, GIB, holds, inUse, kleinFree, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, lacks, wantsHeader, type Found, type Lora, type Model } from './models.ts'
 import { withOffers } from './offers.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Extras, type Submission } from './request.ts'
@@ -43,6 +43,32 @@ const NO_MODELS =
  * needlessly; asking too little ends the run out of memory.
  */
 const HEADROOM = { image: 3 * GIB, video: 6 * GIB }
+
+/** The kernel numbers the roles in the approved prompt. Only the corresponding files go into ref_images. */
+async function fusionIssue(r: GenerateRequest, model: Model, planning: boolean): Promise<string | undefined> {
+  const spec = r.creation?.studio
+  if (spec?.kind !== 'fusion' || !model.fusionInputs) return '多图角色设定需要本机 FLUX.2 klein 4B 模型'
+  if (r.task || r.init || r.mask || r.control || r.references?.length || r.firstFrame || r.lastFrame)
+    return '多图角色设定只接收已指定用途的参考图，请移除其他输入'
+  const { media, width, height } = r
+  if (!media?.length || media.length > model.fusionInputs) return `请选择 1–${model.fusionInputs} 张参考图`
+  if (
+    !Array.isArray(spec.roles) ||
+    spec.roles.length !== media.length ||
+    spec.roles.some((role) => typeof role !== 'string' || !role.trim() || role.length > 160 || /\p{Cc}/u.test(role))
+  )
+    return '请为每张参考图分别填写用途，每项一行，最多 160 字'
+  if (!r.prompt.trim()) return '请填写生成画面的描述'
+  if (![width, height].every((side) => side >= 64 && side <= 1024 && side % model.grid === 0))
+    return '多图角色设定的宽高应为 64–1024 像素，且为 16 的倍数'
+  if (planning) return undefined
+  for (const [i, path] of media.entries()) {
+    const info = isAbsolute(path) && /\.(?:png|jpe?g|webp)$/i.test(path) ? await stat(path).catch(() => undefined) : undefined
+    if (!info?.isFile() || !info.size) return `无法读取第 ${i + 1} 张参考图，请重新选择 PNG、JPEG 或 WebP 图片`
+    if (info.size > 64 * 2 ** 20) return `第 ${i + 1} 张参考图超过 64 MiB，请缩小后重试`
+  }
+  return undefined
+}
 
 interface Picture {
   images?: { b64_json: string }[]
@@ -192,7 +218,11 @@ class SdcppBackend implements Backend {
       ...(noModels ? { noModels: true as const } : {}),
       ...(this.#phase ? { busy: this.#phase } : {}),
       note: '使用 stable-diffusion.cpp 在本机运行 GGUF 等量化模型，支持 NVIDIA、AMD、Intel 显卡和 Apple 芯片。',
-      models: this.#started?.variant === 'cpu' ? this.#found.models.map((m) => ({ ...m, processorOnly: true })) : this.#found.models,
+      models: !this.#started
+        ? this.#found.models.map(({ creative: _, ...model }) => model)
+        : this.#started.variant === 'cpu'
+          ? this.#found.models.map((m) => ({ ...m, processorOnly: true }))
+          : this.#found.models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
       vaes: [],
       loras: [],
@@ -287,7 +317,7 @@ class SdcppBackend implements Backend {
   }
 
   /** The server of the engine in use for `model`, or for none yet: the one that runs, or a new one in its place. */
-  async #launch(model?: Model): Promise<Server> {
+  async #launch(model?: Model, minimum = 0): Promise<Server> {
     const loras = model?.loras ?? []
     const files = await this.#present(loras)
     const engine = this.#engines.engine()
@@ -297,7 +327,7 @@ class SdcppBackend implements Backend {
     const running = this.#running
     const same = running?.dir === engine.dir && running.model === asked
     const grown = same && running.runs >= RUNS_MEASURED && process.availableMemory() < GROWTH
-    if (same && !grown && (await this.#fits(running))) {
+    if (same && !grown && (await this.#fits(running, minimum))) {
       running.runs++
       return running.ready()
     }
@@ -305,7 +335,7 @@ class SdcppBackend implements Backend {
     this.#running = null
     await running?.program.dispose()
     if (running?.room) this.#context.gpu.holding(0)
-    const room = engine.variant === 'cpu' ? undefined : await this.#room(model)
+    const room = engine.variant === 'cpu' ? undefined : await this.#room(model, minimum)
     const limit = room?.limit === undefined ? [] : ['--max-vram', String(room.limit)]
     const folder = loras.length ? ['--lora-model-dir', await this.#folderOf(loras, files)] : []
     const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), [...args, ...folder, ...limit])
@@ -361,8 +391,8 @@ class SdcppBackend implements Backend {
   }
 
   /** Whether the server can take another run of its model as it is: one stopped or never run may have more or less of the card now. */
-  async #fits({ room, program }: Running): Promise<boolean> {
-    return !room || (program.state() === 'ready' && holds(room, inUse(await this.#cards())))
+  async #fits({ room, program }: Running, minimum: number): Promise<boolean> {
+    return !room || (program.state() === 'ready' && holds(room, inUse(await this.#cards()), minimum))
   }
 
   /** The machine's GPUs that the build in use runs on. */
@@ -371,13 +401,13 @@ class SdcppBackend implements Backend {
   }
 
   /** What the card has for `model` now, when it is one kept within what is free; throws when that is too little to start. */
-  async #room(model: Model | undefined): Promise<Room | undefined> {
+  async #room(model: Model | undefined, minimum: number): Promise<Room | undefined> {
     if (!model?.least) return undefined
+    const need = Math.max(minimum, model.least.free)
     const cards = await this.#cards()
     const sure = roomOn(cards, model.bytes)
-    const room = sure && sure.free < model.least.free ? roomOn(atMost(cards), model.bytes) : sure
-    if (room && room.free < model.least.free)
-      throw Object.assign(new Error(tooLittle(model.least.free, room.free)), { code: 'memory_taken' })
+    const room = sure && sure.free < need ? roomOn(atMost(cards), model.bytes) : sure
+    if (room && room.free < need) throw Object.assign(new Error(tooLittle(need, room.free)), { code: 'memory_taken' })
     return room
   }
 
@@ -429,11 +459,12 @@ class SdcppBackend implements Backend {
   }
 
   /** Why `r` cannot run on `model`, in words for the user. */
-  #unrunnable(r: GenerateRequest, model: Model | undefined): string | undefined {
+  async #unrunnable(r: GenerateRequest, model: Model | undefined, planning = false): Promise<string | undefined> {
     if (!model) return '未找到该模型的文件，请更换模型，或在「模型库」中重新导入'
     if (model.unfit) return model.unfit
     if (model.missing.length) return lacks(model.missing)
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
+    if (r.creation?.studio) return this.#started ? fusionIssue(r, model, planning) : (this.#problem ?? this.#phase ?? NO_ENGINE)
     if (r.task !== 'camera-angle' && r.width * r.height > (model.pixels ?? Infinity))
       return '尺寸过大：该模型最多画约 100 万像素，如 1024×1024'
     return undefined
@@ -448,13 +479,13 @@ class SdcppBackend implements Backend {
   }
 
   async check(r: GenerateRequest): Promise<CheckResult> {
-    const reason = this.#unrunnable(r, (await this.#known()).get(r.model))
+    const reason = await this.#unrunnable(r, (await this.#known()).get(r.model), !!r.planning)
     return reason ? { ok: false, reason } : { ok: true }
   }
 
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
     const model = (await this.#known()).get(r.model)
-    const reason = this.#unrunnable(r, model)
+    const reason = await this.#unrunnable(r, model)
     if (reason) throw new Error(reason)
     return after(this.#runs, () => {
       if (job.signal.aborted) throw job.signal.reason
@@ -467,17 +498,24 @@ class SdcppBackend implements Backend {
     const ffmpeg = model.kind === 'video' ? await this.#context.components.need('ffmpeg') : undefined
     const gpu = this.#engines.engine()?.variant !== 'cpu'
     const seed = r.seed ?? randomInt(2 ** 31)
-    const bytes = model.bytes + (model.least ? WORKING : HEADROOM[model.kind])
+    const spec = r.creation?.studio
+    const minimum = spec?.kind === 'fusion' ? kleinFree(spec.roles.length) : 0
+    const extra = minimum ? minimum - kleinFree(1) : 0
+    const bytes = model.bytes + (model.least ? WORKING : HEADROOM[model.kind]) + extra
     const lease = gpu ? await this.#context.gpu.acquire({ bytes, label: model.name, signal }) : null
     let job: Submission
     let result: unknown
     try {
       progress({ phase: '启动引擎' })
-      const sd = new SdClient(await after(this.#starts, () => this.#launch(model)))
+      const sd = new SdClient(await after(this.#starts, () => this.#launch(model, minimum)))
       const capabilities = await sd.capabilities()
+      if (spec && capabilities.features_by_mode?.img_gen?.ref_images === false)
+        throw new Error('当前引擎不支持参考图，请更新 stable-diffusion.cpp 并选择 FLUX.2 klein 4B')
+      if (signal.aborted) throw signal.reason
       const preview = !!r.preview && (capabilities.preview_modes ?? []).includes('proj')
       const format = (capabilities.output_formats_by_mode?.['vid_gen'] ?? []).includes('webm') ? 'webm' : 'avi'
-      job = submission(r, model, { seed, preview, format, ...(await this.#inputs(r)) })
+      job = submission(r, model, { seed, preview, format, ...(await this.#inputs(r, signal)) })
+      if (signal.aborted) throw signal.reason
       let shown = ''
       result = await sd.run(job.route, job.body, signal, async ({ progress: p, preview: frame }: Job) => {
         // The job keeps its latest preview, so a look between two steps sees the one already written.
@@ -500,8 +538,21 @@ class SdcppBackend implements Backend {
     return model.kind === 'video' ? this.#video(r.dir, result as Video, ffmpeg!, seed, job) : this.#picture(r.dir, result as Picture, seed)
   }
 
-  async #inputs(r: GenerateRequest): Promise<Pick<Extras, 'init' | 'mask' | 'references'>> {
-    const read = (path: string) => readFile(path).then((bytes) => bytes.toString('base64'))
+  async #inputs(r: GenerateRequest, signal: JobContext['signal']): Promise<Pick<Extras, 'init' | 'mask' | 'references'>> {
+    const read = (path: string) => readFile(path, 'base64')
+    if (r.creation?.studio) {
+      // Preserve each picture's proportions and position; sd.cpp handles its own VAE alignment.
+      const references: string[] = []
+      for (const [i, path] of r.media!.entries()) {
+        if (signal.aborted) throw signal.reason
+        references.push(
+          await read(path).catch(() => {
+            throw new Error(`无法读取第 ${i + 1} 张参考图，请重新选择图片`)
+          }),
+        )
+      }
+      return { references }
+    }
     const references = await Promise.all([...(r.media ?? []), ...(r.references ?? [])].map(read))
     if (!r.init) return { references }
     return { references, init: await read(r.init.path), ...(r.mask ? { mask: await read(r.mask) } : {}) }

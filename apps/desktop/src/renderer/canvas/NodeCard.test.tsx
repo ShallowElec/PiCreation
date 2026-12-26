@@ -108,6 +108,16 @@ const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> =
   />
 )
 
+it('plays a recording on its card without sending the file to image decoding or a picture port', () => {
+  const sound = { kind: 'audio' as const, asset: `${'b'.repeat(64)}.wav`, duration: 1.75, width: 1024, height: 256 }
+  const store = storeWith(picture({ recipe: null, results: [sound], name: '脚步' }))
+  const page = mount(card(store))
+  expect(page.tagged('audio')).toMatchObject([{ 'aria-label': '脚步', src: expect.stringContaining(sound.asset) }])
+  expect(page.tagged('img')).toEqual([])
+  expect(page.tagged('span').some((s) => 'data-port' in s)).toBe(false)
+  expect(page.said()).toContain('创作工具箱')
+})
+
 /** All a card says: its text, and what its badges and icons are read out as or explain on hover. */
 const said = (page: ReturnType<typeof mount>) =>
   [page.text(), ...page.tagged('span').flatMap((a) => [a['data-tip'] ?? '', a['aria-label'] ?? ''])].join(' ')
@@ -1157,9 +1167,11 @@ it.each<[string, Partial<Recipe>, string]>([
   ['1 picture', { count: 1 }, '再生成 1 张'],
   ['3 pictures', { count: 3 }, '再生成 3 张'],
   ['2 clips of video', { count: 2, output: 'video' }, '再生成 2 段'],
+  ['a recording', { count: 1, output: 'audio' }, '再生成 1 段'],
 ])('a card whose result matches its recipe, which makes %s a run, says it adds that many on its run button', async (_, change, label) => {
   const own = { ...recipe, ...change }
-  const clip = own.output === 'video' ? { kind: 'video' as const, asset: `${'c'.repeat(64)}.mp4`, duration: 5 } : {}
+  const clip =
+    own.output === 'image' ? {} : { kind: own.output, asset: `${'c'.repeat(64)}.${own.output === 'video' ? 'mp4' : 'wav'}`, duration: 5 }
   const page = mount(soloCard(storeWith(picture({ recipe: own, results: [{ ...result, ...clip, made: { ...made(), recipe: own } }] }))))
   await page.settle()
   expect(page.said().some((b) => b.startsWith(label))).toBe(true)

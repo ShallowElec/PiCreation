@@ -264,6 +264,22 @@ it('a canvas come back to from another page draws its cards as it left them, nea
   expect([left, tier()]).toEqual(['compact', 'compact'])
 })
 
+it('never preloads a sound card as an image when it is selected alone', async () => {
+  const decode = vi.fn(() => Promise.resolve())
+  vi.stubGlobal(
+    'Image',
+    class {
+      decode = decode
+    },
+  )
+  const recording = { asset: `${'c'.repeat(64)}.mp3`, kind: 'audio', width: 1024, height: 256, duration: 8 }
+  const { page, scene } = layer({ ...IMPORTED, params: { ...IMPORTED.params, results: [recording] } })
+  page.show(scene(1, 1, 'n1'))
+  await page.settle()
+  expect(page.tagged('audio')[0]?.src).toContain(recording.asset)
+  expect(decode).not.toHaveBeenCalled()
+})
+
 it('decodes the full file of a picture selected on its own, ahead of it opening in focus', async () => {
   const decoded: string[] = []
   vi.stubGlobal(

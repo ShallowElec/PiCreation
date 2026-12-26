@@ -41,6 +41,18 @@ it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], s
   expect({ state: placeBlocker(info, envs, 'm', 'b')?.state, away: !!unreached(info, 'b') }).toEqual({ state, away })
 })
 
+it('keeps the model picker and library on the chosen server engine’s environments', () => {
+  const id = `b@${SERVER_MACHINE}`
+  const info = offeredBy({ id, machine: SERVER_MACHINE, ready: false })
+  const envs = [
+    { ...env('ready'), backend: 'b' },
+    { ...env('installing'), backend: 'other' },
+  ]
+  expect(placeBlocker(info, envs, 'm', id)?.state).toBe('stopped')
+  expect(modelStanding(remoteModel([id]), info, envs).state).toBe('stopped')
+  expect(placeBlocker(info, [...envs, env('absent')], 'm', id)?.why).toBe('需要「引擎」')
+})
+
 /** A library that lists one build of its backend's engine, in `state`. */
 const builds = (state: 'installed' | 'available' | 'downloading') => ({ items: [{ id: 'v1', kind: 'engine' as const, name: 'v1', state }] })
 
@@ -464,6 +476,25 @@ describe('taskSetup', () => {
     ],
   ])('a tool nothing ready can do names %s', (_, items, envs, components, setup) => {
     expect(taskSetup(['segment'], engine(items), envs, components)).toMatchObject(setup)
+  })
+
+  it('counts a shared environment once and only reports a failure on the engine that needs it', () => {
+    const info = { models: [], backends: [...engine([selects()]).backends, ...engine([cuts()], { id: 'cut' }).backends] }
+    const shared = python('absent', { id: 'shared', bytes: 5 * MB })
+    const cpu = python('absent', { id: 'cpu', backend: 'onnx' })
+    const gpu = python('failed', { id: 'cuda', backend: 'cut', bytes: 3000 * MB, problem: '显存不足', detail: 'CUDA' })
+    const envs = [gpu, shared, cpu]
+    const one = taskSetup(['segment'], info, envs, [])
+    expect(one).toMatchObject({ state: 'missing', ask: 240 * MB, whole: 240 * MB, left: 240 * MB, envs: [shared, cpu] })
+    expect(one?.problem).toBeUndefined()
+    expect(one?.detail).toBeUndefined()
+    expect(taskSetup(['segment', 'remove-background'], info, envs, [])).toMatchObject({
+      state: 'failed',
+      ask: 3421 * MB,
+      envs,
+      problem: '显存不足',
+      detail: 'CUDA',
+    })
   })
 
   const ready = engine([selects({ state: 'installed' })], { ready: true })

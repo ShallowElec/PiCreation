@@ -1,0 +1,45 @@
+.studio-listen {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  color: var(--ui-dim);
+  background: var(--ui-inset);
+  & > span {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  & > audio {
+    width: 100%;
+    min-width: 0;
+    height: 36px;
+    cursor: default;
+  }
+}
+.card2d .studio-listen {
+  justify-content: space-evenly;
+  & audio {
+    flex-shrink: 0;
+  }
+}
+.card2d .studio-listen ~ .card2d-over {
+  bottom: var(--over-video);
+  max-height: calc(100% - var(--over-video) - var(--over-inset));
+}
+.card2d .card2d-media:has(> .studio-listen) .card2d-count {
+  bottom: 42px;
+}
+.card2d-strip .studio-listen > span {
+  font-size: 10px;
+  line-height: 1;
+}
+.card2d-strip .studio-listen > span > svg {
+  display: none;
+}

@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
-import { launch, newHome, node, test, TWO_RUNS } from './app'
+import { launch, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/studio', import.meta.url)) }
 const button = (root: Locator, name: string) => root.getByRole('button', { name, exact: true })
@@ -15,19 +15,40 @@ const png = (color: string) =>
 const movie = () =>
   Buffer.from(
     encodeMp4(
-      Array.from({ length: 12 }, (_, i) => new Uint8Array(96 * 64 * 4).fill(i * 18)),
+      Array.from({ length: 12 }, (_, i) => new Uint8Array(144 * 96 * 4).fill(i * 18)),
+      144,
       96,
-      64,
       12,
     ),
   )
 
-async function drop(page: Page, video = false) {
-  const file = video ? movie() : await png('#6644aa80')
+function recording() {
+  const bytes = Buffer.alloc(44 + 32000)
+  bytes.write('RIFF')
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write('WAVEfmt ', 8)
+  bytes.writeUInt32LE(16, 16)
+  bytes.writeUInt16LE(1, 20)
+  bytes.writeUInt16LE(1, 22)
+  bytes.writeUInt32LE(16000, 24)
+  bytes.writeUInt32LE(32000, 28)
+  bytes.writeUInt16LE(2, 32)
+  bytes.writeUInt16LE(16, 34)
+  bytes.write('data', 36)
+  bytes.writeUInt32LE(32000, 40)
+  return bytes
+}
+
+async function drop(page: Page, video: boolean | 'audio' = false) {
+  const file = video === 'audio' ? recording() : video ? movie() : await png('#6644aa80')
   const dataTransfer = await page.evaluateHandle(
     ({ bytes, video }) => {
       const data = new DataTransfer()
-      data.items.add(new File([new Uint8Array(bytes)], video ? '晨雾.mp4' : '海面.png', { type: video ? 'video/mp4' : 'image/png' }))
+      data.items.add(
+        new File([new Uint8Array(bytes)], video === 'audio' ? '脚步.wav' : video ? '晨雾.mp4' : '海面.png', {
+          type: video === 'audio' ? 'audio/wav' : video ? 'video/mp4' : 'image/png',
+        }),
+      )
       return data
     },
     { bytes: Array.from(file), video },
@@ -35,6 +56,7 @@ async function drop(page: Page, video = false) {
   const at = { clientX: 245, clientY: 310, dataTransfer }
   await page.locator('.canvas').dispatchEvent('dragover', at)
   await page.locator('.canvas').dispatchEvent('drop', at)
+  if (video === 'audio') return page.locator('.node:has(audio[aria-label="脚步"])')
   return video ? page.locator('.node:has(video[aria-label="晨雾"])') : node(page, '海面')
 }
 
@@ -49,7 +71,13 @@ async function open(page: Page, card: Locator, tool?: string) {
 async function add(page: Page, label: string, color: string) {
   await button(dialog(page), label).click()
   const picker = page.locator('.studio-picker')
-  await picker.locator('input[type=file]').setInputFiles({ name: '素材.png', mimeType: 'image/png', buffer: await png(color) })
+  const file =
+    color === 'clip'
+      ? { name: '动作.mp4', mimeType: 'video/mp4', buffer: movie() }
+      : color === 'wav'
+        ? { name: '录音.wav', mimeType: 'audio/wav', buffer: recording() }
+        : { name: '素材.png', mimeType: 'image/png', buffer: await png(color) }
+  await picker.locator('input[type=file]').setInputFiles(file)
   await expect(picker).toHaveCount(0)
 }
 
@@ -68,6 +96,202 @@ async function save(page: Page, run = false) {
   await button(dialog(page), run ? '保存并运行' : '另存为新卡').click()
   await expect(dialog(page)).toHaveCount(0)
 }
+
+test('offers CPU recognition separately from the CUDA rewrite environment in engine settings', async () => {
+  const app = await launch(newHome())
+  try {
+    const page = await app.firstWindow()
+    await page.locator('.canvas').waitFor()
+    await unfoldPlaces(page)
+    await page
+      .locator('.unfold')
+      .getByRole('button', { name: /^引擎与平台/ })
+      .click()
+    const card = page.locator('[data-backend="pp-ocrv6"]')
+    await button(card, '运行环境').click()
+    await expect(card.getByText('PP-OCRv6 校对环境', { exact: true })).toBeVisible()
+    await expect(card).not.toContainText('PixText 改字环境')
+  } finally {
+    await app.close()
+  }
+})
+
+test('hands a mismatched OCR box to the text editor with its expected replacement and saves the verification policy', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'ocr')
+    await field(page, '预期文字').fill('海面')
+    await save(page, true)
+    await open(page, node(page, '文字校对'))
+    await studio.locator('[data-studio-results]').click()
+    await expect(studio).toContainText('海而')
+    await button(studio, '改写第 1 行').click()
+    await expect(field(page, '新文字 1')).toHaveValue('海面')
+    await field(page, '新文字 1').fill('云海')
+    await field(page, '改后复核').selectOption('3')
+    await save(page, true)
+    await open(page, node(page, '精准改字'))
+    await studio.locator('[data-studio-results]').click()
+    await expect(studio).toContainText('云海')
+  } finally {
+    await app.close()
+  }
+})
+
+test('retains a standalone black and white mask alongside the editable semantic cutout', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'concept')
+    await field(page, '英文选区词').fill('船')
+    await expect(button(studio, '另存为新卡')).toBeDisabled()
+    await field(page, '英文选区词').fill('white boat')
+    await save(page, true)
+    await open(page, node(page, '语义选区'))
+    await studio.locator('[data-studio-results]').click()
+    await studio.locator('[data-studio-output="1"]').click()
+    await expect(studio).toContainText('93%')
+    await studio.locator('[data-studio-save="1"]').click()
+    await expect(node(page, '主体蒙版 1')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('places edited reference frames on the conformed timeline and refuses an empty pin set', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page, true), 'remake')
+    await field(page, '全局提示词').fill('晴天')
+    await field(page, '适配非标准片段').check()
+    await add(page, '添加修改图', '#bb9966')
+    await expect(button(studio, '另存为新卡')).toBeEnabled()
+    await button(studio, '删除关键帧 1').click()
+    await expect(button(studio, '另存为新卡')).toBeDisabled()
+    await add(page, '添加修改图', '#bb66aa')
+    await save(page, true)
+    await expect(page.locator('.node:has(video[aria-label="晴天"])')).toBeVisible(TWO_RUNS)
+  } finally {
+    await app.close()
+  }
+})
+
+test('keeps both stems playable and can turn the residual into another sound card', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page, 'audio'), 'separate')
+    await field(page, '全局提示词').fill('footsteps')
+    await button(studio, '在此添加标记').click()
+    await expect(field(page, '标记 1终点（秒）')).toBeVisible()
+    await save(page, true)
+    await open(page, page.locator('.node:has(audio[aria-label="footsteps"])'))
+    await studio.locator('[data-studio-results]').click()
+    const stems = studio.locator('[data-studio-output] audio')
+    await expect(stems).toHaveCount(2)
+    for (const player of [stems.first(), stems.last()]) {
+      const duration = await player.evaluate(async (el: HTMLAudioElement) => {
+        await el.play()
+        return el.duration
+      })
+      expect(duration).toBeCloseTo(1)
+    }
+    await expect(stems.first()).toHaveJSProperty('paused', true)
+    await studio.locator('[data-studio-save="1"]').click()
+    await expect(page.locator('.node audio[aria-label="剩余声音"]')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('keeps a colour correction on its own drawing and lets a later drawing out of the batch', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'colorize')
+    await add(page, '添加对应线稿', '#444444')
+    await add(page, '添加目标线稿', '#333333')
+    await field(page, '第 1 张线稿修正区').click()
+    await expect(studio.getByRole('button', { name: /移除修正点 1/ })).toBeVisible()
+    await add(page, '添加目标线稿', '#222222')
+    await save(page, true)
+    await open(page, node(page, '线稿上色'))
+    await studio.locator('[data-studio-results]').click()
+    await button(studio, '预览上色帧 2').click()
+    await studio.locator('[data-studio-save="1"]').click()
+    await expect(node(page, '上色帧 2')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('moves reference roles with their images and retains the ordered set on the new storyboard card', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'fusion')
+    await add(page, '添加参考图', '#bb9966')
+    await field(page, '参考图 2 的用途').fill('水手服')
+    await button(studio, '前移参考图 2').click()
+    await expect(field(page, '参考图 1 的用途')).toHaveValue('水手服')
+    await field(page, '全局提示词').fill('甲板上的人')
+    await save(page, true)
+    await open(page, node(page, '甲板上的人'))
+    await button(studio, '编辑当前配方').click()
+    await expect(field(page, '参考图 1 的用途')).toHaveValue('水手服')
+  } finally {
+    await app.close()
+  }
+})
+
+test('requires a motion donor before running a full-body transfer', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const card = await drop(page)
+    const studio = await open(page, card, 'retarget')
+    await expect(button(studio, '另存为新卡')).toBeDisabled()
+    await add(page, '选择动作视频', 'clip')
+    await save(page, true)
+    await expect(page.locator('.node:has(video[aria-label="全身动作迁移"])')).toBeVisible(TWO_RUNS)
+  } finally {
+    await app.close()
+  }
+})
+
+test('requires a different view before offering a camera move from the chosen starting photo', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'spatial')
+    await expect(button(studio, '另存为新卡')).toBeDisabled()
+    await add(page, '添加视角', '#337766')
+    await button(studio, '设为起始视角').click()
+    await studio.getByRole('radio', { name: '环绕', exact: true }).click()
+    await expect(field(page, '运镜进度')).toBeVisible()
+    await save(page)
+  } finally {
+    await app.close()
+  }
+})
+
+test('aligns an imported voice to an earlier video frame and retains the face box', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page, true), 'lip')
+    await expect(button(studio, '另存为新卡')).toBeDisabled()
+    await add(page, '选择配音', 'wav')
+    await button(studio, '提前 1 帧').click()
+    await expect(button(studio, '归零')).toBeEnabled()
+    await save(page, true)
+    await expect(page.locator('.node:has(video[aria-label="配音对口型"])')).toBeVisible(TWO_RUNS)
+  } finally {
+    await app.close()
+  }
+})
 
 test('edits a stack, reorders its layers and keeps the result editable after reopening the project', async () => {
   const home = newHome()
@@ -238,6 +462,14 @@ test('tracks an imported video through a correction frame and exposes its separa
     await open(page, page.locator('.node:has(video[aria-label="视频追踪"])'))
     await button(studio, '查看追踪蒙版').click()
     await expect(studio.locator('video')).toBeVisible()
+    await studio.locator('[data-studio-handoff=videoEdit]').click()
+    await field(page, '全局提示词').fill('把白帆改成橙色')
+    await expect(button(studio, '另存为新卡')).toBeDisabled()
+    await field(page, '适配非标准片段').check()
+    await field(page, '反选蒙版').check()
+    await expect(button(studio, '更换蒙版')).toBeVisible()
+    await save(page, true)
+    await expect(page.locator('.node:has(video[aria-label="把白帆改成橙色"])')).toBeVisible(TWO_RUNS)
   } finally {
     await app.close()
   }

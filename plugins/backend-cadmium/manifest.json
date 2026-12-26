@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-cadmium",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "Cadmium 线稿上色",
+  "description": "在本机处理器上按彩色参考图给线稿逐张平涂。可以自动补齐断线、点选区域改色，并把修改传给下一张。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-cadmium",
+  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "cadmium",
+        "name": "Cadmium 线稿上色",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "latentspacelabs/cadmium-oss@models-v2/ant_v2_fp32.onnx",
+            "name": "Cadmium AnT v2",
+            "precision": "FP32",
+            "format": "ONNX",
+            "sha256": "6c8d95cbfa62408f3cbfbbc29204fac7df5a587466dbb751e7e1b0bb530ff12b",
+            "offer": "cadmium",
+            "note": "线稿上色主模型，支持透明底或白底线稿。"
+          },
+          {
+            "revision": "latentspacelabs/cadmium-oss@models-v2/gap_closer_fp32.onnx",
+            "name": "Cadmium GapCloser",
+            "precision": "FP32",
+            "format": "ONNX",
+            "sha256": "3a9a792f72fd3451c36145a0657328e333d6e5e982f0760b5e5a6e7e9934d327",
+            "offer": "cadmium-gap",
+            "note": "可选，仅在上色前自动补齐断线时使用。"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "cadmium",
+        "name": "Cadmium 运行环境",
+        "note": "处理器版 ONNX Runtime、OpenCV、VTracer 和图像处理库",
+        "bytes": 114000000,
+        "project": "python/",
+        "python": "3.12",
+        "torch": false
+      }
+    ]
+  }
+}

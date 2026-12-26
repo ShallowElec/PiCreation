@@ -94,7 +94,7 @@ function usePasteBlocker(): string | undefined {
 /** Asks for files on this computer and hands over those picked, as a drop of them would; nothing when none is. */
 function pickFiles(imagesOnly: boolean, take: (files: File[]) => void) {
   const input = document.createElement('input')
-  Object.assign(input, { type: 'file', multiple: true, accept: imagesOnly ? 'image/*' : 'image/*,video/*' })
+  Object.assign(input, { type: 'file', multiple: true, accept: imagesOnly ? 'image/*' : 'image/*,video/*,.wav,.mp3' })
   input.addEventListener('change', () => take([...(input.files ?? [])]))
   input.click()
 }

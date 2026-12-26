@@ -43,15 +43,20 @@ export function audioProblem(id: AudioId, r: GenerateRequest): string | undefine
   }
 }
 
-function failure(code: string, message: string): RunError {
+export function failure(code: string, message: string): RunError {
   return Object.assign(new Error(message), { code })
 }
 
 /** Even an error line can quote several lines of a private script. Recognize causes, never forward the text. */
-async function run(e: AudioRun, args: string[], ffmpeg = false) {
+export async function run(
+  e: AudioRun<AudioId | 'sam-audio'>,
+  args: string[],
+  ffmpeg: boolean | { command: string; problem: string } = false,
+) {
   const name = ffmpeg ? 'FFmpeg' : 'audio.cpp'
-  const command = ffmpeg ? await e.ctx.components.need('ffmpeg') : e.command
+  const command = typeof ffmpeg === 'object' ? ffmpeg.command : ffmpeg ? await e.ctx.components.need('ffmpeg') : e.command
   const { signal } = e.job
+  if (signal.aborted) throw signal.reason
   let problem: RunError | undefined
   const { code } = await e.ctx.process
     .run({
@@ -70,7 +75,14 @@ async function run(e: AudioRun, args: string[], ffmpeg = false) {
         )
           problem = failure('out_of_memory', `${name} 内存或显存不足，请关闭其他程序或缩短片段后重试`)
         else if (/no space left|disk (?:is )?full/i.test(line)) problem = failure('disk_full', '磁盘空间不足，请腾出空间后重试')
-        else if (/espeak-ng/i.test(line))
+        else if (e.id === 'sam-audio') {
+          if (/FFmpeg (6\+|library|decoder)|libav(format|codec|util)|libswscale/i.test(line))
+            problem = failure(
+              'missing_runtime',
+              '逐帧声音引导需要 FFmpeg 6+ 动态库（libavformat、libavcodec、libavutil、libswscale），请安装后重启，或改用首帧蒙版',
+            )
+          else if (/token count|exceeds model context/i.test(line)) problem = failure('invalid_input', '请缩短声音描述或录音后再试')
+        } else if (/espeak-ng/i.test(line))
           problem = failure('missing_runtime', '此 Kokoro 音色需要 eSpeak NG 和配套词典，请安装后重试或改用 Qwen3 配音')
         else if (/mecab|unidic/i.test(line))
           problem = failure('missing_runtime', 'Kokoro 日语音色需要 MeCab 和 UniDic，请安装或改用 Qwen3 配音')
@@ -86,6 +98,7 @@ async function run(e: AudioRun, args: string[], ffmpeg = false) {
   if (signal.aborted) throw signal.reason
   if (code === 0) return
   if (problem) throw problem
+  if (typeof ffmpeg === 'object') throw failure('invalid_input', ffmpeg.problem)
   if (ffmpeg) throw failure('invalid_input', `FFmpeg 读不出${e.id === 'controlfoley' ? '视频画面' : '音轨'}，请检查素材是否能正常播放`)
   const exit = code === null ? '被系统终止' : `退出（代码 ${code}）`
   throw failure('engine_error', `audio.cpp ${exit}，请检查模型、可用内存和显卡驱动`)

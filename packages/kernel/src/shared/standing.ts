@@ -28,6 +28,16 @@ import type { Lack } from './steps'
 export const pageElsewhere = (engine: string, at: '服务器上' | '远程机器上' | '另一台电脑上'): string =>
   `${engine} 在${at}运行，这台设备打不开它的页面`
 
+type Engine = Pick<BackendSummary, 'plugin' | 'id' | 'machine'>
+type Envs = readonly Pick<EnvInfo, 'plugin' | 'backend' | 'state'>[]
+
+/** A machine's backend is listed as `<id>@<machine>`. An unscoped environment serves every backend of its plugin. */
+export const runsOn = (plugin: string, backend: string | undefined, b: Engine) =>
+  plugin === b.plugin && (backend === undefined || b.id === (b.machine === undefined ? backend : `${backend}@${b.machine}`))
+
+export const envsOf = <T extends Pick<EnvInfo, 'plugin' | 'backend'>>(b: Engine, envs: readonly T[]): T[] =>
+  envs.filter((e) => runsOn(e.plugin, e.backend, b))
+
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
 export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
 
@@ -35,7 +45,7 @@ export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' 
 export const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.library?.items.filter((i) => i.kind === 'engine') ?? []
 
 /**
- * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
+ * An engine build downloading or one of the engine's Python environments being built is an install whatever else holds,
  * since its card then shows the progress. One that has not reported yet, or says what it is busy with, as while it
  * starts its engine, is starting. A backend that offers builds and has none on disk, or could not list any, or lacks
  * an environment, is not installed, which is no failure. A service the user runs can have a library of its own
@@ -152,12 +162,7 @@ export const disconnectedMachine = (b: Pick<BackendSummary, 'name' | 'problem'>)
  * an SSH machine's engine has no card, only the dot of its chip on its machine's card. One that runs it holds it back
  * while its owner has not approved it (`approvalBlocker`).
  */
-export function placeBlocker(
-  info: BackendInfo,
-  envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[],
-  model: string,
-  backend: string,
-): Blocker | null {
+export function placeBlocker(info: BackendInfo, envs: Envs, model: string, backend: string): Blocker | null {
   const b = info.backends.find((x) => x.id === backend)
   if (!b) return { state: 'elsewhere', why: `找不到「${backend}」：在「运行于」中换一个` }
   const { plugin } = b
@@ -169,7 +174,7 @@ export function placeBlocker(
   if (unfit !== undefined) return { state: 'unsupported', why: unfit }
   if (!b.ready) {
     const here = ownMachine(b)
-    const state = engineState(b, here ? envs.filter((e) => e.plugin === plugin) : [])
+    const state = engineState(b, here ? envsOf(b, envs) : [])
     if (here && !installed(state)) {
       return { state: 'uninstalled', why: state === 'installing' ? `「${b.name}」正在安装` : `需要「${b.name}」`, plugin }
     }
@@ -188,7 +193,7 @@ export function placeBlocker(
 export const unfitWhy = (unfit: string, elsewhere: boolean): string => (elsewhere ? `${unfit}：在「运行于」中换一个` : unfit)
 
 /** Why `model` cannot run where it runs or, not settled yet, on any backend that offers it; null when one can. */
-export function placesBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[], model: string): Blocker | null {
+export function placesBlocker(info: BackendInfo, envs: Envs, model: string): Blocker | null {
   const at = placeOf(info, model)
   const places = at === undefined ? placesOf(info, model) : [at]
   const blockers = places.map((p) => placeBlocker(info, envs, model, p))
@@ -244,7 +249,7 @@ type Stated = Blocker & { state: Exclude<Blocker['state'], 'elsewhere'> }
  * platform refused first, else the first; null while one can, or where none blocks with a state of the app's set, as
  * where no model makes videos at all.
  */
-export function videoBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[]): Stated | null {
+export function videoBlocker(info: BackendInfo, envs: Envs): Stated | null {
   if (runnableModels(info).some((m) => canMake(info, m.id, 'video'))) return null
   const makers = new Set(info.models.filter((m) => canMake(info, m.id, 'video')).map((m) => m.id))
   const blockers = [...makers].map((id) => placesBlocker(info, envs, id)).filter((b): b is Stated => b !== null && b.state !== 'elsewhere')
@@ -270,8 +275,6 @@ export interface ModelStanding {
   at?: BackendSummary
 }
 
-type Envs = readonly Pick<EnvInfo, 'plugin' | 'state'>[]
-
 /** The kinds a backend lists among what it runs (`LibraryModel.runsOn`); a text encoder, say, it takes in unlisted. */
 const RUN_KINDS = new Set<ModelKind>(['model', 'video', 'lora', 'vae', 'control'])
 
@@ -281,8 +284,6 @@ const RUN_KINDS = new Set<ModelKind>(['model', 'video', 'lora', 'vae', 'control'
  */
 const ON_DISK = new Set<ModelState>(['ready', 'partial', 'update'])
 
-const envsOf = (b: Pick<BackendSummary, 'plugin'>, envs: Envs) => envs.filter((e) => e.plugin === b.plugin)
-
 /**
  * Whether `b` runs the files it lists: a platform does, and an engine of the page's own machine (`ownMachine`) once it
  * is on disk. One on a remote machine is there because its machine set the engine up, so it is installed whether it
@@ -291,10 +292,11 @@ const envsOf = (b: Pick<BackendSummary, 'plugin'>, envs: Envs) => envs.filter((e
 const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || !ownMachine(b) || installed(engineState(b, envsOf(b, envs)))
 
 /**
- * Whether `b` recommends a build of its engine for its machine. One whose plugin builds a Python environment is left
- * out: that is PyTorch, gigabytes made for an NVIDIA GPU, and its plugin may recommend its release whatever the machine.
+ * Whether `b` recommends a build of its engine for its machine. An engine that builds a Python environment is left
+ * out: it may bring gigabytes of PyTorch for an NVIDIA GPU yet recommend its release whatever the machine.
  */
-export const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+export const recommends = (b: BackendSummary, envs: Envs) =>
+  engineBuilds(b).some((i) => i.recommended) && !envs.some((e) => runsOn(e.plugin, e.backend, b))
 
 /** The way to start making pictures recommended on a machine: an engine, its build and the model it starts with. */
 export interface LocalStart {
@@ -474,7 +476,7 @@ export function taskSetup(
   const models = engines
     .filter(({ model }, i) => !downloaded(model) && engines.findIndex((e) => e.model === model) === i)
     .map(({ backend, model }) => ({ backend: backend.id, item: model }))
-  const lacking = envs.filter((e) => e.state !== 'ready' && engines.some(({ backend }) => backend.plugin === e.plugin))
+  const lacking = envs.filter((e) => e.state !== 'ready' && engines.some(({ backend }) => runsOn(e.plugin, e.backend, backend)))
   // What building an environment brings first, where the machine has none that does.
   const tools = components.filter((c) =>
     c.id === 'uv' ? lacking.length > 0 && !c.path : c.id === 'python' && lacking.some((e) => e.python && !isPython(c, e.python)),

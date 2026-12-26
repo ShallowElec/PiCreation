@@ -176,8 +176,7 @@ export function SearchPanel({
               const still = result && stillOf(result)
               const text = p ? null : readWords(doc.nodes[hit.node])
               // Without a picture to show, the mark of what it is, as the add panel's tiles draw it.
-              const media = p && (result ? kindOf(result) : p.recipe?.output) === 'video' ? 'video' : 'image'
-              const kind = p ? media : readNote(doc.nodes[hit.node]) ? 'note' : 'text'
+              const kind = p ? (result ? kindOf(result) : (p.recipe?.output ?? 'image')) : readNote(doc.nodes[hit.node]) ? 'note' : 'text'
               const Mark = TILES[kind]
               return (
                 <button
@@ -192,7 +191,7 @@ export function SearchPanel({
                   {still ? (
                     <img className="hit-thumb" src={thumbUrl(still, 64)} alt="" draggable={false} />
                   ) : (
-                    <span className={`hit-thumb tile-${kind}`}>
+                    <span className={`hit-thumb tile-${kind}`} {...(kind === 'audio' && { role: 'img', 'aria-label': '音频' })}>
                       <span className="add-tile">
                         <Mark />
                       </span>

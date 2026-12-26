@@ -24,13 +24,21 @@ type PictureState = NonNullable<PicturePick['state']>
 /** Identical pixels can have different editable sources. A repeat of the same design still reuses its result. */
 export function sameGeneration(a: Result, b: Result): boolean {
   if (a.asset !== b.asset || !equal(a.layers, b.layers) || !equal(a.tracking, b.tracking)) return false
+  if (!equal(a.extras, b.extras) || !equal(a.studioData, b.studioData)) return false
   const first = a.made?.recipe
   const second = b.made?.recipe
   return !(first?.creation?.studio || second?.creation?.studio) || equal(first, second)
 }
 
 export function needsProjectMedia(result: Result | undefined, recipe: Recipe | null): boolean {
-  return !!(result?.layers || result?.tracking || recipe?.creation?.studio)
+  return !!(
+    result?.layers ||
+    result?.tracking ||
+    result?.extras ||
+    result?.studioData ||
+    result?.made?.recipe.creation?.studio ||
+    recipe?.creation?.studio
+  )
 }
 
 /** The file to deliver, the result it began as and the edits that led from one to the other. */

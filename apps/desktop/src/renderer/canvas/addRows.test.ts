@@ -119,7 +119,7 @@ it('from anywhere on the canvas lists the nodes, the models that run, the steps,
     '新建提示词片段',
     '新建便签',
     '新建画框',
-    '导入图片或视频…',
+    '导入图片、视频或音频…',
     '便签',
     '写剧本',
     'Sketch',
@@ -291,6 +291,16 @@ it('an edit step no backend here can run can still be added, saying why it canno
     ['去背景', undefined],
     ['插帧', expect.stringMatching(/^没有能.*的模型/)],
   ])
+})
+
+it('a recording is searchable as audio, not eligible as an image reference', () => {
+  const card = picture('sound', '脚步', '')
+  const recorded = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio', width: 1024, height: 256, duration: 2.5 }
+  const sound = { ...card, params: { ...card.params, recipe: null, results: [recorded] } }
+  const updated = { ...doc, nodes: { ...doc.nodes, sound } }
+  const listed = rows({ from: 'input', node: 'lighthouse', role: 'reference' }, { doc: updated })
+  expect(shownRows(listed, 'audio', '', []).map((s) => s.row)).toMatchObject([{ name: '脚步', disabled: '只有图片能作为参考' }])
+  expect(names(shownRows(listed, 'image', '', []).map((s) => s.row))).not.toContain('脚步')
 })
 
 it('an empty port lists the pictures that cannot feed it last, saying why', () => {

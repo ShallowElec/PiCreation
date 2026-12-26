@@ -1228,5 +1228,5 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pi
   if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run)
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
-  return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`
+  return `再生成 ${recipe.count} ${recipe.output === 'image' ? '张' : '段'}`
 }

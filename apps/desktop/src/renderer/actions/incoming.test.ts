@@ -156,6 +156,25 @@ it('imports a local clip with its measured frame rate, without sending it throug
     args: { nodes: [{ params: { name: '灯塔', recipe: null, results: [video] } }] },
   })
 })
+it.each([
+  ['wav', 'audio/wav'],
+  ['mp3', ''],
+])('imports .%s into a sound card, never into an image port', async (ext, type) => {
+  const { store, execute, stored } = importing()
+  const audio = { kind: 'audio' as const, asset: `${'d'.repeat(64)}.${ext}`, width: 1024, height: 256, duration: 2.75 }
+  const upload = vi.spyOn(api, 'importMedia').mockResolvedValue(audio.asset)
+  vi.spyOn(api, 'studioMediaInfo').mockResolvedValue(audio)
+  const sources = [{ file: new File(['sound'], `脚步.${ext}`, { type }) }]
+  expect(await importPictures(store, sources, { into: 'p', role: 'reference' })).toEqual([])
+  expect(upload).not.toHaveBeenCalled()
+  await importPictures(store, sources, at)
+  expect(stored).not.toHaveBeenCalled()
+  expect(execute.mock.calls[0]?.[0]).toMatchObject({
+    command: 'canvas.paste',
+    args: { nodes: [{ params: { name: '脚步', recipe: null, results: [audio] } }], edges: [] },
+  })
+})
+
 /** Has the canvas of `store` show the pictures `ids`, as made of files. */
 function stands(store: Store, ids: string[]) {
   const { doc } = store.state

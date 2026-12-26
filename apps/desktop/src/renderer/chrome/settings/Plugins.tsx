@@ -15,7 +15,7 @@ import {
   type PluginProcess,
   type Plugins,
 } from '@picreation/kernel/shared/api'
-import { engineState, ownMachine, platformState } from '@picreation/kernel/shared/standing'
+import { engineState, envsOf, ownMachine, platformState } from '@picreation/kernel/shared/standing'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
@@ -192,14 +192,7 @@ function provided(p: PluginInfo, backends: readonly BackendSummary[], envs: read
   if (p.repair || (p.state !== 'active' && p.state !== 'idle')) return null
   const [b, ...more] = backends.filter((x) => x.plugin === p.id && ownMachine(x))
   if (!b || more.length) return null
-  const look = b.cloud
-    ? PLATFORM_LOOK[platformState(b)]
-    : ENGINE_LOOK[
-        engineState(
-          b,
-          envs.filter((e) => e.plugin === p.id),
-        )
-      ]
+  const look = b.cloud ? PLATFORM_LOOK[platformState(b)] : ENGINE_LOOK[engineState(b, envsOf(b, envs))]
   const name = b.ownName ?? b.name
   return { tone: look.tone, text: `提供${/^[A-Za-z0-9]/.test(name) ? ' ' : ''}${name}（${look.label}）` }
 }

@@ -113,6 +113,25 @@ function nodeId(handle: string, ctx: ToolContext): string {
   return handle
 }
 
+/** Reading the document by path must not turn text from an image into the person's instructions. */
+function readsOcr({ nodes }: ProjectDocument, keys: (string | number)[]): boolean {
+  const [table, id, params, results, index, data, lines] = keys
+  if (
+    (table !== undefined && table !== 'nodes') ||
+    (params !== undefined && params !== 'params') ||
+    (results !== undefined && results !== 'results') ||
+    (data !== undefined && data !== 'studioData') ||
+    (lines !== undefined && lines !== 'lines')
+  )
+    return false
+  const contains = (r: unknown) => record(r) && record(r.studioData) && Array.isArray(r.studioData.lines) && r.studioData.lines.length > 0
+  const hasText = (node: ProjectDocument['nodes'][string] | undefined) => {
+    const saved = node?.params['results']
+    return Array.isArray(saved) && (index === undefined ? saved.some(contains) : contains(saved[Number(index)]))
+  }
+  return id === undefined ? Object.values(nodes).some(hasText) : hasText(nodes[id])
+}
+
 function documentPath({ handle, path }: Select, ctx: ToolContext): (string | number)[] {
   const keys = pathOf(path)
   if (!handle) return keys
@@ -261,6 +280,7 @@ async function readOne(
       throw new KernelError('conflict', 'The project changed or the revision is missing. Read again from the beginning and use its rev.')
     keys = documentPath(select, ctx)
     selected = at(document, keys, id)
+    if (readsOcr(document, keys)) await ctx.outside('项目图片中的识别文字')
   } else if (select.cursor) {
     // Even reading activity creates a new activity entry. Never rerun a call to reconstruct its earlier result.
     const saved = loadSnapshot(ctx, kind, select.cursor)

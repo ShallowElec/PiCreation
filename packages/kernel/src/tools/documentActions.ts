@@ -108,7 +108,7 @@ export function commandArgs(entry: CatalogueEntry, args: unknown, ctx: ToolConte
 }
 
 /** Generic document edits cannot supply the media snapshots that only the handle-based studio tools resolve. */
-function suppliesStudioFiles(args: unknown): boolean {
+export function suppliesStudioFiles(args: unknown): boolean {
   if (!isPlainObject(args)) return false
   const studio = (recipe: unknown) => isPlainObject(recipe) && isPlainObject(recipe.creation) && recipe.creation.studio !== undefined
   if (studio(args.recipe)) return true
@@ -119,7 +119,12 @@ function suppliesStudioFiles(args: unknown): boolean {
       (Array.isArray(params.results) &&
         params.results.some(
           (r: unknown) =>
-            isPlainObject(r) && (r.layers !== undefined || r.tracking !== undefined || (isPlainObject(r.made) && studio(r.made.recipe))),
+            isPlainObject(r) &&
+            (r.layers !== undefined ||
+              r.tracking !== undefined ||
+              r.extras !== undefined ||
+              r.studioData !== undefined ||
+              (isPlainObject(r.made) && studio(r.made.recipe))),
         )))
   )
     return true

@@ -11,6 +11,7 @@ import { assetUri } from '../mcp/resources'
 import type { RunPlace, RunQueue } from '../runs'
 import { SETTLED, type OpenRequest, type RunKind } from '../shared/api'
 import type { Session } from '../session'
+import { withoutSecrets } from '../said'
 import { readFilm } from '../shared/film'
 import { filmUnderWay } from '../shared/filmExport'
 import { money, readImage, stepChain, type ImageParams } from '../shared/image'
@@ -55,9 +56,11 @@ const going = (place: RunPlace) => (place.state === 'queued' && !place.paused) |
 /** What `kind` of run of `p` made at or after `since`: its new results, or those of its edit steps, each run's cost with its first. */
 function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
   if (kind === 'generate')
-    return p.results.flatMap((r) => {
+    return p.results.flatMap((r, index) => {
       if (r.made?.at === undefined || r.made.at < since) return []
-      const still = stillOf(r)
+      // OCR can return the source itself. Only an explicit inspection should send its pixels or text to an agent.
+      const studio = r.made.recipe.creation?.studio
+      const still = studio ? undefined : stillOf(r)
       return [
         {
           asset: r.asset,
@@ -65,11 +68,18 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
           width: r.width,
           height: r.height,
           seed: r.made.seed,
-          ...(r.layers
-            ? { studio: `${plural(r.layers.length, 'layer')}; inspect_item, edit_layers or export_layers` }
-            : r.tracking
-              ? { studio: 'mask and trajectory; inspect_item to reuse with edit_studio or motion' }
-              : {}),
+          ...(studio && {
+            studio: [
+              `inspect_item with result:${index + 1}`,
+              ...(r.layers ? [`${plural(r.layers.length, 'layer')}; edit_layers or export_layers`] : []),
+              ...(r.tracking ? ['mask and trajectory; reuse with edit_studio or motion'] : []),
+              ...(r.extras ? [plural(r.extras.length, 'extra')] : []),
+              ...(r.studioData?.cameras ? [plural(r.studioData.cameras.length, 'camera')] : []),
+              ...(r.studioData?.lines ? [plural(r.studioData.lines.length, 'OCR line')] : []),
+              ...(r.studioData?.passes ? [`verification attempts: ${r.studioData.passes}`] : []),
+              ...(r.made.note ? [`note: ${JSON.stringify(excerpt(withoutSecrets(r.made.note), 500))}`] : []),
+            ].join(' · '),
+          }),
           ...(r.made.cost ? { cost: r.made.cost } : {}),
         },
       ]
@@ -340,7 +350,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     title: '等待结果',
     description:
       `Waits up to ${MAX_WAIT_S} s for pictures, downloads, installs, exports and checks (r…) and film jobs (j…), and reports each. ` +
-      `New pictures come as small images (the first ${MAX_IMAGES}). Full files, including exported films, have picreation://asset links.`,
+      `Use inspect_item for studio results. Other new pictures come as small images (the first ${MAX_IMAGES}) and full files have picreation://asset links.`,
     effect: 'read',
     maxImages: MAX_IMAGES,
     input: z.object({
@@ -426,9 +436,8 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         for (const m of made) {
           lines.push(
             [
-              `  ${assetUri(m.asset)}`,
+              `  ${m.studio ?? assetUri(m.asset)}`,
               `${m.width}×${m.height}`,
-              ...(m.studio ? [m.studio] : []),
               ...(m.seed === undefined ? [] : [`seed ${m.seed}`]),
               ...(m.cost ? [`cost ${money(m.cost)}`] : []),
             ].join(' · '),

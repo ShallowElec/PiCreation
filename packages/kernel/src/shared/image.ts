@@ -17,6 +17,7 @@ import type {
   ModelSetting,
   SelectionWay,
 } from '@picreation/plugin-api'
+import { studioDataSchema } from '@picreation/plugin-api'
 import type { FieldTitles } from '@picreation/plugin-api/issues'
 import { QUALITY_LEVEL_IDS, qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
@@ -24,7 +25,17 @@ import type { BackendInfo, BackendSummary, Offers } from './api'
 import { creativePlan, drawingAdapter, type CreativeSource } from './creativePlan'
 import { drawingSchema } from './drawing'
 import { creationSchema } from './regions'
-import { layersSchema, trackingSchema, studioSize, studioSchema, studioOutput, studioProblem, type Studio } from './studio'
+import {
+  extrasSchema,
+  layersSchema,
+  trackingSchema,
+  studioSize,
+  studioSchema,
+  studioOutput,
+  studioProblem,
+  studioNeedsPrompt,
+  type Studio,
+} from './studio'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { kindOf, mediaAssetSchema, mediaKinds } from './media'
@@ -387,6 +398,9 @@ export type GenerationRecord = z.infer<typeof generationRecordSchema>
 export const resultSchema = mediaAssetSchema.extend({
   layers: layersSchema.optional(),
   tracking: trackingSchema.optional(),
+  /** Attachments are part of this result, not alternative generations. */
+  extras: extrasSchema.optional(),
+  studioData: studioDataSchema.optional(),
   /** The source of this particular control map, not of a replacement or an edited version. */
   drawing: drawingSchema.optional(),
   made: generationRecordSchema.optional(),
@@ -734,7 +748,7 @@ export function ownCast(
  * prompt takes none, and so needs none to run.
  */
 export const wordsTaken = (doc: ProjectDocument, node: string, recipe: Recipe, info: Offering): boolean =>
-  (recipe.creation?.studio ? ['reference', 'move'].includes(recipe.creation.studio.spec.kind) : takes(info, recipe).prompt) ||
+  (recipe.creation?.studio ? studioNeedsPrompt(recipe.creation.studio.spec.kind) : takes(info, recipe).prompt) ||
   promptSource(doc, node) !== null
 
 /**
@@ -1129,7 +1143,7 @@ export function connectBlocker(
   const refused = catalog && modelBlocker(catalog, model, [role])
   if (refused) return refused
   const feeds = source && shownResult(source)
-  if (feeds && kindOf(feeds) !== 'image') return `只有图片能作为${roleName[role]}`
+  if (feeds ? kindOf(feeds) !== 'image' : source?.recipe?.output === 'audio') return `只有图片能作为${roleName[role]}`
   const existing = inputEdges(doc, to).filter(({ edge }) => edge.id !== replacing)
   if (existing.some(({ edge }) => edge.from.node === from)) return '已经连过了'
   if (catalog?.models.find((m) => m.id === model)?.imageInputs) {
@@ -1193,13 +1207,12 @@ export function studioRecipe(base: Recipe, model: string, input: Studio, prompt:
   if (problem) throw new Error(problem)
   const studio = studioSchema.parse(input)
   const { spec } = studio
-  if ((spec.kind === 'move' || spec.kind === 'reference') && !prompt.trim()) throw new Error('请填写全局提示词')
+  if (studioNeedsPrompt(spec.kind) && !prompt.trim()) throw new Error('请填写全局提示词')
   const size = studioSize(studio)
   const same = base.creation?.studio?.spec.kind === spec.kind && base.model === model
   const tier = selected.tiers.includes(base.tier) ? base.tier : (selected.tiers[0] ?? '')
   const fresh = same ? base : defaultRecipe({ model, tier, ...size, count: 1 }, info)
-  const steps =
-    spec.kind === 'move' ? spec.steps : same ? base.steps : spec.kind === 'layered' ? 50 : spec.kind === 'relight' ? 25 : fresh.steps
+  const steps = 'steps' in spec ? spec.steps : same ? base.steps : spec.kind === 'layered' ? 50 : spec.kind === 'relight' ? 25 : fresh.steps
   const recipe = { ...fresh, ...size, output, model, tier, prompt, steps, creation: { ...fresh.creation, studio } }
   const plan = creativePlan(info, recipe, [], selected.backend)
   if (plan.problem) throw new Error(plan.problem)

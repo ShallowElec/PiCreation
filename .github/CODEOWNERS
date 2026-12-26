@@ -2,14 +2,20 @@
 # (.github/scripts/plugins/check.mjs); the maintainer owns the built-in plugins.
 /plugins/agent-providers/ @xycld
 /plugins/backend-a1111/ @xycld
+/plugins/backend-cadmium/ @xycld
 /plugins/backend-comfyui/ @xycld
 /plugins/backend-diffusers/ @xycld
 /plugins/backend-diffusion-servers/ @xycld
 /plugins/backend-layerd/ @xycld
+/plugins/backend-lettering/ @xycld
+/plugins/backend-lipsync/ @xycld
 /plugins/backend-moss/ @xycld
 /plugins/backend-ncnn/ @xycld
 /plugins/backend-onnx/ @xycld
+/plugins/backend-retarget/ @xycld
 /plugins/backend-sdcpp/ @xycld
+/plugins/backend-semantic/ @xycld
+/plugins/backend-spatial/ @xycld
 /plugins/easytier/ @xycld
 /plugins/fake-backend/ @xycld
 /plugins/formats-basic/ @xycld

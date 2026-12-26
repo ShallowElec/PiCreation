@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -190,7 +190,7 @@ async function open(library: ModelEntry[] = [], devices: GpuDevice[] = []): Prom
       supervise: (spec: ProcessSpec) => {
         // The CUDA libraries a build loads are not on this machine, and the fake server needs none. The one that stalls
         // is not waited for as long as a real one.
-        const stalls = readFileSync(join(work, 'fake.json'), 'utf8').includes('stalls') && spec.command.includes('-vulkan')
+        const stalls = spec.command.includes('-vulkan') && readFileSync(join(work, 'fake.json'), 'utf8').includes('stalls')
         const ready = stalls && spec.ready ? { ready: { ...spec.ready, timeoutMs: 1_000 } } : {}
         const program = processes.supervise({ ...spec, components: [], ...ready })
         programs.set(program, spec.command)
@@ -330,6 +330,132 @@ it('leaves one sd-server running, of the build chosen last, when the build is ch
   expect([...programs.values()]).toEqual([join(root, 'engine', `${TAG}-cpu`, 'sd-server')])
   expect(backend.catalog()).toMatchObject({ engine: { version: TAG } })
 })
+
+const fusion = (media: string[], roles: string[]) =>
+  request({
+    model: KLEIN.path,
+    creation: { studio: { kind: 'fusion', roles } },
+    media,
+    prompt: [...roles.map((role, i) => `Image ${i + 1}: ${role}`), 'Glazed teapot on a pine table'].join('\n'),
+    width: 256,
+    height: 160,
+  })
+
+describe('ordered klein references', () => {
+  it('sends the approved prompt once and each reference in its original slot, keeping engine and file provenance', async () => {
+    const { backend, work, told } = await setUp('vulkan', [...KLEIN_PARTS, SDXL, ...qwen()], {}, [card(0.5)])
+    const names = ['shape', 'glaze', 'light', 'setting']
+    const files = names.map((name) => join(root, `${name}.png`))
+    await Promise.all(files.map((path, i) => writeFile(path, names[i]!)))
+    const r = fusion(files, names)
+    expect(await backend.check!(r, {})).toEqual({ ok: true })
+    const catalog = backend.catalog()
+    expect(catalog).toMatchObject({ local: true, engine: { name: 'stable-diffusion.cpp', version: TAG }, plainInputs: true })
+    expect(catalog.models.filter((m) => m.creative?.studio)).toMatchObject([
+      { id: KLEIN.path, file: KLEIN.path, creative: { studio: { kind: 'fusion', maxInputs: 4 } } },
+    ])
+    expect(told.filter((c) => !c.local).flatMap((c) => c.models.filter((m) => m.creative?.studio))).toEqual([])
+    expect(await backend.generate(r, job())).toMatchObject({ seed: 5, outputs: [{ kind: 'image', width: 256, height: 160 }] })
+    const sent = (await lines(join(work, 'requests.jsonl'))) as { url: string; body: unknown }[]
+    expect(sent.find(({ url }) => url.endsWith('img_gen'))?.body).toMatchObject({
+      prompt: r.prompt,
+      ref_images: names.map((name) => Buffer.from(name).toString('base64')),
+      sample_params: { sample_method: 'euler', sample_steps: 4, guidance: { txt_cfg: 1 } },
+    })
+  })
+
+  it('permits future files only while planning, and rejects a bad slot or conflicting input before leasing the GPU', async () => {
+    const { backend, work, gpu } = await setUp('vulkan', [...KLEIN_PARTS, SDXL], {}, [{ ...card(), totalBytes: 6 * GIB }])
+    const files = [join(root, 'shape.png'), join(root, 'glaze.png')]
+    const r = fusion(files, ['shape', 'glaze'])
+    await writeFile(files[0]!, 'shape')
+    expect(await backend.check!({ ...r, planning: true }, {})).toEqual({ ok: true })
+    expect(await backend.check!(r, {})).toEqual({ ok: false, reason: expect.stringContaining('第 2 张') })
+    await expect(backend.generate({ ...r, planning: true }, job())).rejects.toThrow('第 2 张')
+    await writeFile(files[1]!, 'glaze')
+    const invalid: GenerateRequest[] = [
+      fusion([], []),
+      fusion(files, ['shape']),
+      fusion(files, ['shape', ' ']),
+      fusion(files, ['shape', 'a'.repeat(161)]),
+      fusion([...files, files[0]!], ['shape', 'glaze', 'light']),
+      { ...r, model: SDXL.path },
+      { ...r, creation: { studio: { kind: 'layerd', layers: 2 } } },
+      { ...r, task: 'instruct-edit' },
+      { ...r, references: files },
+      { ...r, prompt: ' ' },
+      { ...r, width: 1025 },
+      { ...r, width: 1040 },
+      { ...r, height: 48 },
+      { ...r, height: 157 },
+    ]
+    for (const bad of invalid) {
+      const check = await backend.check!({ ...bad, planning: true }, {})
+      expect(check.ok).toBe(false)
+      await expect(backend.generate(bad, job())).rejects.toThrow(check.reason)
+    }
+    expect(await lines(join(work, 'requests.jsonl'))).toEqual([])
+    expect(gpu.reported()).toBeUndefined()
+  })
+
+  it('does not reuse a warm single-reference server with too little free memory for four references', async () => {
+    const gpu = card(2.5)
+    const { backend, work } = await setUp('vulkan', KLEIN_PARTS, {}, [gpu])
+    const file = join(root, 'photo.png')
+    await writeFile(file, 'source')
+    const one = fusion([file], ['shape'])
+    await backend.generate(one, job())
+    const four = fusion([file, file, file, file], ['shape', 'glaze', 'light', 'setting'])
+    await expect(backend.generate(four, job())).rejects.toMatchObject({
+      code: 'memory_taken',
+      message: '显存不足：需要 5.8 GB，可用 5.5 GB',
+    })
+    const sent = (await lines(join(work, 'requests.jsonl'))) as { url: string }[]
+    expect(sent.filter(({ url }) => url.endsWith('img_gen'))).toHaveLength(1)
+  })
+
+  it('does not offer fusion on an imported diffusion model missing its encoder and VAE', async () => {
+    const { backend } = await setUp('vulkan', [KLEIN], {}, [card()])
+    const r = fusion(['future'], ['shape'])
+    expect(await backend.check!({ ...r, planning: true }, {})).toMatchObject({ ok: false, reason: expect.stringContaining('Qwen3 4B') })
+    expect(backend.catalog().models[0]?.creative?.studio).toBeUndefined()
+  })
+})
+
+// Opt in with a local sd-server binary and the three offered files plus shape.png and glaze.png. Never downloads.
+const installed = process.env['PICREATION_SDCPP_SERVER']
+const bundle = process.env['PICREATION_KLEIN_BUNDLE']
+it.skipIf(!installed || !bundle)(
+  'makes a PNG from two ordered references with the installed sd-server and klein 4B',
+  { timeout: 600_000 },
+  async ({ signal }) => {
+    root = await mkdtemp(join(tmpdir(), 'sdcpp-fusion-'))
+    const dir = join(root, 'engine', 'installed-cpu')
+    await mkdir(dir, { recursive: true })
+    await symlink(resolve(installed!), join(dir, process.platform === 'win32' ? 'sd-server.exe' : 'sd-server'))
+    await writeFile(join(root, 'engine', 'engine.json'), JSON.stringify({ active: 'installed-cpu' }))
+    const files = ['flux-2-klein-4b-Q4_0.gguf', 'Qwen3-4B-Q4_K_M.gguf', 'full_encoder_small_decoder.safetensors']
+    const library = await Promise.all(
+      files.map(async (name, i) => {
+        const path = resolve(bundle!, name)
+        const { size, mtimeMs } = await stat(path)
+        const { kind, format } = KLEIN_PARTS[i]!
+        return entry(path, { kind, format, size, modified: mtimeMs })
+      }),
+    )
+    const { backend } = await open(library, [card()])
+    const r = fusion(
+      ['shape.png', 'glaze.png'].map((name) => resolve(bundle!, name)),
+      ['shape', 'glaze'],
+    )
+    r.model = library[0]!.path
+    expect(await backend.check!(r, {})).toEqual({ ok: true })
+    const made = await backend.generate(r, job({ signal }))
+    const png = await readFile(made.outputs[0]!.file)
+    expect(png.toString('hex', 0, 8)).toBe('89504e470d0a1a0a')
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([r.width, r.height])
+  },
+)
 
 describe('runs', () => {
   it.each<[string, ModelEntry[], string[], GpuDevice[]?]>([

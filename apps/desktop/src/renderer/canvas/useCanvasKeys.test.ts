@@ -215,8 +215,14 @@ it('V puts away the active tool on the picture page', () => {
  * What `key` does on the picture's page, with the focus on `target`, a button there `pressed` with the pointer or come to
  * by the keys, and a tool in hand that works at once, or not.
  */
-function keyed(key: string, target: 'button' | 'slider' | 'field' | 'picture', { instant = true, pressed = true } = {}) {
-  const kinds = { button: ['BUTTON', 'button'], slider: ['INPUT', '[type="range"]'], field: ['INPUT', ''], picture: ['DIV', ''] }
+function keyed(key: string, target: 'button' | 'slider' | 'field' | 'picture' | 'audio', { instant = true, pressed = true } = {}) {
+  const kinds = {
+    button: ['BUTTON', 'button'],
+    slider: ['INPUT', '[type="range"]'],
+    field: ['INPUT', ''],
+    picture: ['DIV', ''],
+    audio: ['AUDIO', ''],
+  }
   const [tagName, is] = kinds[target] as [string, string]
   class Focused {
     tagName = tagName
@@ -263,6 +269,7 @@ it.each([
   ['button', false],
   ['field', false],
   ['picture', true],
+  ['audio', false],
 ] as const)('Space on a %s is taken for a pan: %s', (target, pans) => {
   expect(keyed('Space', target, { pressed: false }).kept).toBe(pans)
 })
@@ -270,6 +277,7 @@ it.each([
 it.each([
   ['picture', true],
   ['slider', false],
+  ['audio', false],
 ] as const)('an arrow on the %s looks at the next step: %s', (target, chose) => {
   expect(keyed('ArrowRight', target).chose).toBe(chose)
 })

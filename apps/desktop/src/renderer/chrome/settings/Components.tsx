@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { localStart, type LocalStart } from '@picreation/kernel/shared/standing'
+import { envsOf, localStart, runsOn, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { placeAt, type Where } from '../../places/places'
 import { Said } from '../../said'
@@ -72,8 +72,7 @@ export function useOwnStart(store: Store): LocalStart | undefined {
  */
 export function uses(entries: readonly Contribution[], b: Engine, c: ComponentInfo): boolean {
   if (c.owner === b.plugin) return true
-  const id = b.machine === undefined ? b.id : b.id.slice(0, -`@${b.machine}`.length)
-  const declared = entries.find((e): e is Contribution<'backends'> => e.kind === 'backends' && e.plugin === b.plugin && e.id === id)
+  const declared = entries.find((e): e is Contribution<'backends'> => e.kind === 'backends' && runsOn(e.plugin, e.id, b))
   return declared?.data.components?.includes(c.id) ?? false
 }
 
@@ -198,7 +197,10 @@ const Recheck = () => (
 export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
   const entries = useStore(store, (s) => s.contributions.entries)
   const components = useStore(store, (s) => s.components)
-  const envs = useStore(store, (s) => s.envs).filter((e) => e.plugin === b.plugin)
+  const envs = envsOf(
+    b,
+    useStore(store, (s) => s.envs),
+  )
   const engines = useOwnEngines(store)
   const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.ownName ?? o.name)
   return (
@@ -224,7 +226,7 @@ export function OtherRuntimes({ store }: { store: Store }) {
   const entries = useStore(store, (s) => s.contributions.entries)
   const engines = useOwnEngines(store)
   const components = useStore(store, (s) => s.components).filter((c) => !engines.some((b) => uses(entries, b, c)))
-  const envs = useStore(store, (s) => s.envs).filter((e) => !engines.some((b) => b.plugin === e.plugin))
+  const envs = useStore(store, (s) => s.envs).filter((e) => !engines.some((b) => runsOn(e.plugin, e.backend, b)))
   const plugins = useStore(store, (s) => s.plugins.plugins)
   if (!components.length && !envs.length) return null
   return (

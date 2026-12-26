@@ -102,7 +102,10 @@ const dataUrl = (url: string): string | undefined => (url.startsWith('data:') ? 
 
 /** Whether `file` is JSON, such as a workflow: by its type, or by its name where the system gives it none. */
 const isJson = (file: File): boolean => file.type === 'application/json' || file.name.toLowerCase().endsWith('.json')
-const isVideo = (file: File) => file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name)
+const timed = (file: File) => {
+  if (file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name)) return 'video'
+  if (/\.(wav|mp3)$/i.test(file.name) || /^audio\/(?:mpeg|x-wav|wav)$/i.test(file.type)) return 'audio'
+}
 
 /** Why `source` is not for the canvas, as far as its type and size say, which needs no card to tell; null when it may be. */
 function unfit(source: Source, landing: Landing): string | null {
@@ -110,14 +113,15 @@ function unfit(source: Source, landing: Landing): string | null {
   const { file } = source
   // Said before the file is read, since the kernel refuses it anyway.
   if (isJson(file)) return file.size > SOURCE_BYTES ? SOURCE_TOO_LARGE : null
-  if (isVideo(file)) return 'into' in landing ? '视频不能接到图片端口，请将它放到空白画布上' : null
+  const kind = timed(file)
+  if (kind) return 'into' in landing ? `${kind === 'video' ? '视频' : '音频'}不能接到图片端口，请将它放到空白画布上` : null
   return file.type.startsWith('image/') ? null : `「${file.name}」不是图片，没有导入`
 }
 
 /** What the kernel keeps of something brought in: a stored picture with what its file says, or a workflow, not made yet. */
 interface Brought {
   asset?: string
-  video?: StudioMedia
+  media?: StudioMedia
   name: string
   info: PictureInfo
 }
@@ -353,7 +357,7 @@ export async function importPictures(
   if (!places.length) return []
   const files = fit.map((source, i) => {
     const file = 'file' in source ? source.file : undefined
-    const src = 'url' in source ? dataUrl(source.url) : file && !isJson(file) && !isVideo(file) ? URL.createObjectURL(file) : undefined
+    const src = 'url' in source ? dataUrl(source.url) : file && !isJson(file) && !timed(file) ? URL.createObjectURL(file) : undefined
     return { source, card: { key: randomId(), name: nameOf(source), rect: { ...places[i]!, ...size }, src, begun } }
   })
   store.set({ arriving: [...store.state.arriving, ...files.map((f) => f.card)] })
@@ -440,12 +444,12 @@ export async function importPictures(
           if (found) read.push({ file, ...found })
           // Asked again, it is still none.
           else change(store, keysOf([file]), { notMade: { message: '不是 ComfyUI 工作流' } })
-        } else if ('file' in source && isVideo(source.file)) {
+        } else if ('file' in source && timed(source.file)) {
           const asset = await api.importMedia(source.file)
           if (!waiting(file) || !sameProject()) continue
-          const video = await api.studioMediaInfo(asset)
-          if (video.kind !== 'video') throw new Error('文件中没有可读取的视频')
-          read.push({ file, asset, name: card.name, info: { width: video.width, height: video.height, recipe: null }, video })
+          const media = await api.studioMediaInfo(asset)
+          if (media.kind !== timed(source.file)) throw new Error('音视频内容与文件格式不符，请检查文件')
+          read.push({ file, asset, name: card.name, info: { width: media.width, height: media.height, recipe: null }, media })
         } else {
           const asset = await bring(source)
           read.push({ file, asset, name: card.name, info: await api.pictureInfo(asset) })
@@ -471,7 +475,7 @@ export async function importPictures(
       const params: ImageParams = {
         name: info.name ?? (recipe && asset !== undefined ? nameFromPrompt(recipe.prompt) : name),
         recipe,
-        results: b.video ? [b.video] : asset === undefined ? [] : [{ asset, width, height, ...made }],
+        results: b.media ? [b.media] : asset === undefined ? [] : [{ asset, width, height, ...made }],
         current: 0,
         size: NODE_SIZE,
         steps: [],

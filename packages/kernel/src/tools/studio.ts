@@ -1,21 +1,34 @@
 /** Resolve the agent's handles to a frozen studio recipe. Only the ordinary generate tool may run it. */
 import { equal } from '@picreation/core'
-import { studioSpecSchema, type StudioSpec } from '@picreation/plugin-api'
+import { studioSpecSchema, studioToolSchema, type StudioSpec } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { computeRefusal, localStudio, selectedOffering } from '../computeTarget'
 import { nameIn } from '../plain'
 import { filmId, readFilm } from '../shared/film'
 import { inputEdges, ownRecipe, placeOf, readImage, studioRecipe, type Offering, type Recipe } from '../shared/image'
+import { letteringOf } from '../shared/regions'
 import { KernelError } from '../shared/rpc'
 import { shotAt } from '../shared/shotPlaces'
-import { moveSize, projectTrack, studioSummary, studioTitle, type Studio } from '../shared/studio'
+import { moveSize, projectTrack, studioNeedsPrompt, studioSummary, studioTitle, type Studio } from '../shared/studio'
+import { TEXT, textParamsSchema } from '../shared/text'
 import { asked } from './asked'
 import { hasPlaces } from './creation'
 import type { EditToolsOptions } from './edit'
 import { handle } from './handles'
 import type { ToolContext } from './registry'
-import { inspected, measured, mediaField, requireFile, sourceCard, sourceOf, trackedPath } from './studioMedia'
+import {
+  extraField,
+  extraOf,
+  inspected,
+  measured,
+  mediaField,
+  requireFile,
+  resultFields,
+  sourceCard,
+  sourceOf,
+  trackedPath,
+} from './studioMedia'
 
 const fieldNames = {
   source: '原文',
@@ -29,7 +42,15 @@ const fieldNames = {
   notes: '说明',
   variant: '变体',
 }
-const modes = { guide: '引导', strict: '保留区域外的原像素', light: '光源', background: '背景图' }
+const modes = {
+  guide: '引导',
+  strict: '保留区域外的原像素',
+  light: '光源',
+  background: '背景图',
+  paint: '蒙版重绘',
+  repair: '局部修复',
+  dub: '重建声音',
+}
 const textSource = z
   .union([
     z.strictObject({
@@ -43,9 +64,27 @@ const textSource = z
       version: asked('设定版本', handle('v').optional()),
       field: asked('原文', z.enum(['name', 'notes', 'variant']), { words: fieldNames }),
     }),
+    z.strictObject({ text: asked('提示词片段', handle('x')) }),
   ])
-  .describe('Copy a field verbatim from read_film (full:true); a setting defaults to its current version.')
-type TextSource = z.infer<typeof textSource>
+  .describe('Copy a text card or an exact field from read_film full:true. A setting defaults to its current version.')
+const roleSource = z
+  .strictObject({ ...resultFields, role: asked('复用第几份素材的用途', z.int().positive()) })
+  .describe('Reuse a fusion or reference role by media position (from 1). Omit result for live settings.')
+type TextSource = z.infer<typeof textSource | typeof roleSource>
+
+const layoutSource = z
+  .strictObject({
+    layout: asked('布局卡片', handle('p')),
+    result: resultFields.result,
+    only: asked('仅取文字框', z.array(z.int().positive()).min(1).max(12).optional()),
+  })
+  .describe('Visible MOSS text boxes, top to bottom then left to right. Omit result for the live layout. only picks box numbers from 1.')
+const detectedBox = z
+  .union([
+    z.strictObject({ ...resultFields, line: asked('识别行', z.int().positive()) }),
+    z.strictObject({ ...resultFields, instance: asked('选区序号', z.int().positive()) }),
+  ])
+  .describe('Take a normalized box from the selected result (default current): line or instance, from 1.')
 
 const annotation = z.getDiscriminatedOption(studioSpecSchema, 'annotate').shape
 const director = z.getDiscriminatedOption(studioSpecSchema, 'direct').shape
@@ -56,6 +95,22 @@ const track = z.getDiscriminatedOption(studioSpecSchema, 'track').shape
 const relight = z.getDiscriminatedOption(studioSpecSchema, 'relight').shape
 const portrait = z.getDiscriminatedOption(studioSpecSchema, 'portrait').shape
 const move = z.getDiscriminatedOption(studioSpecSchema, 'move').shape
+const ocr = z.getDiscriminatedOption(studioSpecSchema, 'ocr').shape
+const retype = z.getDiscriminatedOption(studioSpecSchema, 'retype').shape
+const concept = z.getDiscriminatedOption(studioSpecSchema, 'concept').shape
+const videoEdit = z.getDiscriminatedOption(studioSpecSchema, 'videoEdit').shape
+const remake = z.getDiscriminatedOption(studioSpecSchema, 'remake').shape
+const separate = z.getDiscriminatedOption(studioSpecSchema, 'separate').shape
+const colorize = z.getDiscriminatedOption(studioSpecSchema, 'colorize').shape
+const fusion = z.getDiscriminatedOption(studioSpecSchema, 'fusion').shape
+const retarget = z.getDiscriminatedOption(studioSpecSchema, 'retarget').shape
+const spatial = z.getDiscriminatedOption(studioSpecSchema, 'spatial').shape
+const lip = z.getDiscriminatedOption(studioSpecSchema, 'lip').shape
+const lettering = retype.edits.element.shape
+const conform = asked(
+  '允许适配视频规格',
+  videoEdit.conform.describe('Only with consent: adapt to 24 fps and 32-pixel grid; pad the tail to 17*k+5 frames, then trim back.'),
+)
 const shot = reference.shots.element.shape
 const op = <T extends z.ZodType>(field: T) => asked('创作工具', field, { words: studioTitle })
 const spec = z.discriminatedUnion('kind', [
@@ -90,7 +145,7 @@ const spec = z.discriminatedUnion('kind', [
     subjects: asked(
       '素材用途',
       z
-        .array(reference.subjects.element.extend({ role: z.union([reference.subjects.element.shape.role, textSource]) }))
+        .array(reference.subjects.element.extend({ role: z.union([reference.subjects.element.shape.role, textSource, roleSource]) }))
         .min(1)
         .max(15)
         .describe('One per input, zero-based index: up to 9 images then 3 videos then 3 audios. Check video/audio support first.'),
@@ -112,6 +167,140 @@ const spec = z.discriminatedUnion('kind', [
       { count: '个镜头' },
     ),
     seconds: asked('片长（秒）', reference.seconds),
+  }),
+  z.strictObject({
+    kind: op(ocr.kind),
+    expected: asked(
+      '校对原文',
+      z
+        .union([ocr.expected.unwrap(), textSource, layoutSource])
+        .optional()
+        .describe('One image. Compare against these lines in reading order. Omit to read without comparison.')
+        .meta({ writeOnly: true }),
+    ),
+  }),
+  z.strictObject({
+    kind: op(retype.kind),
+    edits: asked(
+      '改字位置',
+      z
+        .union([
+          z
+            .array(
+              z.strictObject({
+                box: z.union([lettering.box, detectedBox]),
+                text: z.union([lettering.text, textSource]).meta({ writeOnly: true }),
+              }),
+            )
+            .min(1)
+            .max(12),
+          layoutSource,
+        ])
+        .describe('One image. Replace 1–12 single lines at [left,top,right,bottom], or use visible MOSS text and boxes in one batch.'),
+      { count: '处' },
+    ),
+    verify: asked('识别并核对成图', retype.verify),
+    repairs: asked(
+      '最多再修几次',
+      retype.repairs.describe('Extra attempts only on OCR mismatch. Set 0 without verification. Inspect final lines and warnings.'),
+    ),
+  }),
+  z.strictObject({
+    kind: op(concept.kind),
+    query: asked(
+      '选区内容',
+      concept.query.describe(
+        'Translate the target to a short English noun phrase, e.g. "red umbrella". One image in, matched layers and aligned mask extras out.',
+      ),
+    ),
+    threshold: asked('最低置信度', concept.threshold),
+    limit: asked('最多选取对象数', concept.limit),
+  }),
+  z.strictObject({
+    kind: op(videoEdit.kind),
+    mode: asked(
+      '模式',
+      videoEdit.mode.describe('Video then matching still or video mask. For dub use the video alone; supply a prompt in every mode.'),
+      { words: modes },
+    ),
+    invert: asked('反转蒙版', videoEdit.invert),
+    grow: asked('扩张像素', videoEdit.grow),
+    feather: asked('羽化像素', videoEdit.feather),
+    strength: asked('重绘强度', videoEdit.strength),
+    lock: asked('保留对白时间（秒）', videoEdit.lock.describe('Dub only: [start,end] in seconds for the original dialogue.')),
+    conform,
+  }),
+  z.strictObject({
+    kind: op(remake.kind),
+    frames: asked(
+      '关键帧',
+      remake.frames.describe('Video then one edited image per frame, matching source size. Increasing zero-based indices at 24 fps.'),
+    ),
+    conform,
+  }),
+  z.strictObject({
+    kind: op(separate.kind),
+    visual: asked(
+      '画面引导',
+      separate.visual.describe(
+        'Audio or video first. For visual guidance, video then a matching mask. Prompt describes the wanted sound; extra 1 is the residual.',
+      ),
+      { words: { none: '无', image: '静态蒙版', video: '逐帧蒙版' } },
+    ),
+    anchors: asked(
+      '时间标记',
+      separate.anchors.describe('Time spans in seconds. Mark desired sounds positive and unwanted sounds negative; [] for prompt only.'),
+      { count: '段' },
+    ),
+  }),
+  z.strictObject({
+    kind: op(colorize.kind),
+    closeGaps: asked('闭合线稿缺口', colorize.closeGaps),
+    propagate: asked(
+      '逐张传色',
+      colorize.propagate.describe(
+        'Colored reference, matching line drawing, then 1–12 line drawings to color. Propagate corrections to later frames.',
+      ),
+    ),
+    corrections: asked(
+      '颜色修正',
+      colorize.corrections.describe('index counts target drawings from 0, x,y select a region. [] for no corrections.'),
+      { count: '处' },
+    ),
+  }),
+  z.strictObject({
+    kind: op(fusion.kind),
+    roles: asked(
+      '参考图用途',
+      z
+        .array(z.union([fusion.roles.element, textSource, roleSource]))
+        .min(1)
+        .max(4)
+        .describe('One role per image in order, e.g. face, wardrobe, background. Guides likeness, not an identity guarantee.'),
+      { count: '张' },
+    ),
+  }),
+  z.strictObject({
+    kind: op(retarget.kind),
+    steps: asked('采样步数', retarget.steps.describe('Character image then full-body movement video.')),
+  }),
+  z.strictObject({
+    kind: op(spatial.kind),
+    path: asked(
+      '运镜',
+      spatial.path.describe('2–12 different views of the same scene. Returns a video, camera matrices and one depth map per input.'),
+      { words: { push: '推进', orbit: '环绕', slide: '平移' } },
+    ),
+    amount: asked('运镜幅度', spatial.amount),
+    seconds: asked('片长（秒）', spatial.seconds),
+  }),
+  z.strictObject({
+    kind: op(lip.kind),
+    face: asked(
+      '人脸框',
+      z.union([lip.face, detectedBox]).describe('Video, then dubbing audio. Select the face in the video with [left,top,right,bottom].'),
+    ),
+    offset: asked('配音偏移（秒）', lip.offset.describe('Positive delays the new audio.')),
   }),
   z.strictObject({ kind: op(layerD.kind), layers: asked('最多拆分层数', layerD.layers) }),
   z.strictObject({
@@ -190,6 +379,10 @@ const spec = z.discriminatedUnion('kind', [
 
 export const studioInput = z
   .strictObject({
+    extract: asked(
+      '另存附加结果',
+      extraField.optional().describe('Create a standalone card from a 1-based extra. Only name may accompany extract.'),
+    ),
     item: asked(
       '修改卡片',
       handle('p').optional().describe('Edit this existing studio card. Omit to create a new card without touching the sources.'),
@@ -214,7 +407,12 @@ export const studioInput = z
     ),
     prompt: asked(
       '提示词',
-      z.union([z.string(), textSource]).optional().describe('Required for move and reference. For direct, put the directions in segments.'),
+      z
+        .union([z.string(), textSource])
+        .optional()
+        .describe(
+          `Required for ${studioToolSchema.shape.kind.options.filter(studioNeedsPrompt).join(', ')}. For direct, put directions in segments.`,
+        ),
     ),
     media: asked(
       '冻结素材',
@@ -229,12 +427,41 @@ export const studioInput = z
     spec: spec.optional().describe('Replace the operation. Geometry is normalized from the top left. Omit to keep item or reuse settings.'),
     name: asked('名称', z.string().trim().min(1).max(240).optional()),
   })
-  .refine((a) => a.item || a.reuse || (a.model && a.spec && a.media), 'For a new card give model, spec and media, or reuse a studio card.')
+  .refine(
+    (a) =>
+      a.extract ? Object.keys(a).every((key) => key === 'extract' || key === 'name') : a.item || a.reuse || (a.model && a.spec && a.media),
+    'For a new card give model, spec and media, reuse a studio card, or give extract alone with an optional name.',
+  )
 type Args = z.infer<typeof studioInput>
+
+function recipeAt(ctx: ToolContext, id: string, result?: number) {
+  const p = inspected(ctx, id)
+  return result === undefined ? p.recipe : p.results[result - 1]?.made?.recipe
+}
 
 function words(ctx: ToolContext, source: string | TextSource): string {
   if (typeof source === 'string') return source
   const { nodes } = ctx.session.bus.document
+  if ('text' in source) {
+    const node = nodes[source.text]
+    if (node?.type === TEXT && equal(node, ctx.handles.seen(source.text))) {
+      const parsed = textParamsSchema.safeParse(node.params)
+      if (parsed.success) return parsed.data.text
+    }
+    throw new KernelError('conflict', 'Read this text card with inspect_item before copying its words.')
+  }
+  if ('role' in source) {
+    const spec = recipeAt(ctx, source.card, source.result)?.creation?.studio?.spec
+    const index = source.role - 1
+    const role =
+      spec?.kind === 'fusion'
+        ? spec.roles[index]
+        : spec?.kind === 'reference'
+          ? spec.subjects.find((s) => s.index === index)?.role
+          : undefined
+    if (!role) throw new KernelError('invalid', 'No such role. Check the media order with inspect_item.')
+    return role
+  }
   if ('shot' in source) {
     const place = shotAt(nodes, source.shot)
     if (place) {
@@ -250,8 +477,49 @@ function words(ctx: ToolContext, source: string | TextSource): string {
   throw new KernelError('conflict', 'The shot, setting or version is no longer available as read. Call read_film with full:true again.')
 }
 
+function layoutOf(ctx: ToolContext, { layout, result, only }: z.infer<typeof layoutSource>) {
+  const recipe = recipeAt(ctx, layout, result)
+  const entries = recipe ? letteringOf(recipe) : []
+  if (!entries.length) throw new KernelError('invalid', 'No visible text boxes. Check the live or saved layout with inspect_item.')
+  if (!only) return entries
+  if (new Set(only).size !== only.length || only.some((n) => n > entries.length))
+    throw new KernelError('invalid', `Choose distinct text box numbers from 1 to ${entries.length}.`)
+  return only.map((n) => entries[n - 1]!)
+}
+
+function boxOf(ctx: ToolContext, box: z.infer<typeof detectedBox | typeof lettering.box>) {
+  if (Array.isArray(box)) return box
+  const p = inspected(ctx, box.card)
+  const data = p.results[box.result === undefined ? p.current : box.result - 1]?.studioData
+  const found = 'line' in box ? data?.lines?.[box.line - 1] : data?.instances?.[box.instance - 1]
+  if (!found) throw new KernelError('invalid', 'No such detected box. Check the selected result with inspect_item.')
+  return found.box
+}
+
 function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['media'], warnings?: string[]): StudioSpec {
   switch (s.kind) {
+    case 'ocr': {
+      const { expected } = s
+      if (expected === undefined) return { kind: s.kind }
+      const text =
+        typeof expected === 'object' && 'layout' in expected
+          ? layoutOf(ctx, expected)
+              .map((e) => e.text)
+              .join('\n')
+          : words(ctx, expected)
+      return { kind: s.kind, expected: text }
+    }
+    case 'retype':
+      return {
+        ...s,
+        edits: Array.isArray(s.edits)
+          ? s.edits.map(({ box, text }) => ({ box: boxOf(ctx, box), text: words(ctx, text) }))
+          : layoutOf(ctx, s.edits),
+      }
+    case 'fusion':
+      return { ...s, roles: s.roles.map((role) => words(ctx, role)) }
+    case 'lip':
+      return { ...s, face: boxOf(ctx, s.face) }
     case 'direct':
       return { ...s, segments: s.segments.map((p) => ({ ...p, prompt: words(ctx, p.prompt) })) }
     case 'reference':
@@ -277,6 +545,13 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['m
       })
       return { ...s, tracks }
     }
+    case 'concept':
+    case 'videoEdit':
+    case 'remake':
+    case 'separate':
+    case 'colorize':
+    case 'retarget':
+    case 'spatial':
     case 'annotate':
     case 'layerd':
     case 'layered':
@@ -287,7 +562,8 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['m
   }
 }
 
-function studioCards({ item, reuse, media, spec }: Args, ctx: ToolContext): string[] {
+function studioCards({ item, reuse, media, spec, extract }: Args, ctx: ToolContext): string[] {
+  if (extract) return [extract.card]
   const paths = spec?.kind === 'move' ? spec.tracks.flatMap((t) => (typeof t.points === 'string' ? [t.points] : [])) : []
   return [
     ...new Set([item, reuse, ...(media ?? []).map((ref) => sourceCard(ctx, ref)), ...paths].filter((id): id is string => id !== undefined)),
@@ -300,7 +576,9 @@ export function studioTargets(args: Args, ctx: ToolContext) {
   const { nodes } = ctx.session.bus.document
   const add = (word: string | TextSource | undefined) => {
     if (!word || typeof word === 'string') return
-    if ('setting' in word) ids.add(filmId('entity', word.setting))
+    if ('text' in word) ids.add(word.text)
+    else if ('role' in word) ids.add(word.card)
+    else if ('setting' in word) ids.add(filmId('entity', word.setting))
     else {
       const place = shotAt(nodes, word.shot)
       if (place) ids.add(filmId('story', place.episode.id))
@@ -309,6 +587,20 @@ export function studioTargets(args: Args, ctx: ToolContext) {
   add(args.prompt)
   const spec = args.spec
   if (spec?.kind === 'direct') for (const segment of spec.segments) add(segment.prompt)
+  if (spec?.kind === 'fusion') spec.roles.forEach(add)
+  if (spec?.kind === 'ocr' && typeof spec.expected === 'object') {
+    if ('layout' in spec.expected) ids.add(spec.expected.layout)
+    else add(spec.expected)
+  }
+  if (spec?.kind === 'retype') {
+    if (!Array.isArray(spec.edits)) ids.add(spec.edits.layout)
+    else
+      for (const { box, text } of spec.edits) {
+        if (!Array.isArray(box)) ids.add(box.card)
+        add(text)
+      }
+  }
+  if (spec?.kind === 'lip' && !Array.isArray(spec.face)) ids.add(spec.face.card)
   if (spec?.kind === 'reference') {
     for (const subject of spec.subjects) add(subject.role)
     for (const shot of spec.shots) {
@@ -358,6 +650,7 @@ export function studioSelection(ctx: ToolContext, args: Args, available: Offerin
 }
 
 export function studioFacts(args: Args, ctx: ToolContext): string[] {
+  if (args.extract) return [`将「${nameIn(extraOf(ctx, args.extract).name)}」另存为新卡片，保留原结果；本次不运行`]
   const { item, media, reuse, result } = args
   const previous = readImage(ctx.session.bus.document.nodes[reuse ?? item ?? ''])
   const saved = (result ? previous?.results[result - 1]?.made?.recipe : previous?.recipe)?.creation?.studio
@@ -368,6 +661,14 @@ export function studioFacts(args: Args, ctx: ToolContext): string[] {
   if (!args.spec && saved) facts.push(studioSummary(saved))
   if (typeof args.prompt === 'object') facts.push(`取用项目原文：${nameIn(words(ctx, args.prompt))}`)
   const spec = args.spec
+  if (spec?.kind === 'ocr' && spec.expected) facts.push('将识别到的文字与指定原文逐行核对')
+  if (spec?.kind === 'retype') {
+    const count = Array.isArray(spec.edits) ? spec.edits.length : layoutOf(ctx, spec.edits).length
+    facts.push(`替换 ${count} 处文字，${spec.verify ? `识别成图后最多再修 ${spec.repairs} 次` : '不自动复检'}`)
+  }
+  if (spec?.kind === 'fusion') spec.roles.forEach((role, i) => facts.push(`图 ${i + 1}：${nameIn(words(ctx, role))}`))
+  if ((spec?.kind === 'videoEdit' || spec?.kind === 'remake') && spec.conform)
+    facts.push('允许按需转换为每秒 24 帧、宽高适配 32 像素网格，补齐尾帧后裁回原时长')
   if (spec?.kind === 'move')
     for (const t of spec.tracks) if (typeof t.points === 'string') facts.push(`「${nameIn(t.name)}」使用视频追踪结果`)
   if (spec?.kind === 'annotate')
@@ -400,7 +701,7 @@ export async function studioDraft(ctx: ToolContext, args: Args, options: EditToo
   if (sources)
     for (const file of sources) {
       ctx.signal.throwIfAborted()
-      media.push(await measured(ctx, file, options.mediaInfo, kind === 'track' || kind === 'portrait'))
+      media.push(await measured(ctx, file, options.mediaInfo, kind !== 'reference'))
     }
   const warnings: string[] = []
   const spec = args.spec ? resolveSpec(ctx, args.spec, media, warnings) : saved!.spec

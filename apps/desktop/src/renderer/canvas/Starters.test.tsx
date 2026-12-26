@@ -104,20 +104,20 @@ it('nothing shows until it is known whether something can make a picture, so no 
 
 const EDITOR: Scope[] = ['view', 'edit', 'run']
 it.each<[string, boolean, Scope[], string[]]>([
-  ['where something can make a picture', true, [...EDITOR, 'own'], ['写剧本', '做分镜', '导入图片或视频']],
-  ['where nothing can, with the sample', false, [...EDITOR, 'own'], ['写剧本', '导入图片或视频', '打开示例']],
+  ['where something can make a picture', true, [...EDITOR, 'own'], ['写剧本', '做分镜', '导入图片、视频或音频']],
+  ['where nothing can, with the sample', false, [...EDITOR, 'own'], ['写剧本', '导入图片、视频或音频', '打开示例']],
   // The sample opens as a project of one's own, which the kernel would refuse them.
-  ['to an editor of someone else’s projects where nothing can', false, EDITOR, ['写剧本', '导入图片或视频', '做分镜']],
+  ['to an editor of someone else’s projects where nothing can', false, EDITOR, ['写剧本', '导入图片、视频或音频', '做分镜']],
 ])('offers the other beginnings of a project %s', async (_, able, scopes, offered) => {
   const { page } = await start(able, { scopes })
-  expect(page.said().filter((name) => ['写剧本', '做分镜', '导入图片或视频', '打开示例'].includes(name))).toEqual(offered)
+  expect(page.said().filter((name) => ['写剧本', '做分镜', '导入图片、视频或音频', '打开示例'].includes(name))).toEqual(offered)
 })
 
 it('each of the other beginnings asks the canvas for its own', async () => {
   const { page } = await start(true)
   const calls = () => [canvas.script, canvas.board, canvas.add].map((asked) => asked.mock.calls.length)
   const seen = []
-  for (const name of ['写剧本', '做分镜', '导入图片或视频']) {
+  for (const name of ['写剧本', '做分镜', '导入图片、视频或音频']) {
     await page.click(name)
     seen.push(calls())
   }

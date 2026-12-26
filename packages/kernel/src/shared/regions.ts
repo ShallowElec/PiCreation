@@ -57,6 +57,14 @@ export function regionProblem(regions: readonly Region[]): string | null {
 }
 
 export const regionsOf = (recipe: Recipe): Region[] => recipe.creation?.regions ?? []
+/** The same reading order for OCR comparisons and per-box repairs, without revealing hidden drafts. */
+export function letteringOf(recipe: Recipe): { box: Region['bbox']; text: string }[] {
+  return regionsOf(recipe)
+    .flatMap(({ label, hidden, bbox, text }) =>
+      label === 'text' && !hidden && text?.trim() && bbox[2] > bbox[0] && bbox[3] > bbox[1] ? [{ box: bbox, text: text.trim() }] : [],
+    )
+    .sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0])
+}
 export const styleOf = (recipe: Recipe): LayoutStyle => recipe.creation?.style ?? {}
 
 /** An empty object explicitly clears the group on a saved card, just like the other recipe sets. */

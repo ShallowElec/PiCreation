@@ -109,6 +109,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         } else if (!k.closeLine()) k.deselect()
         return
       }
+      if (!settings && (e.target as HTMLElement | null)?.tagName === 'AUDIO') return
       const submit = app && k.editing && binding.command === 'run'
       if (isTyping(e.target) && !settings && !submit) return
       if (isSlider(e.target) && /^(Arrow|Page|Home|End)/.test(e.key)) return
