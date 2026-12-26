@@ -25,7 +25,7 @@ import { cardOf, commandFor, commandOf, partsOf, stepsIn, withParts } from '../a
 import { explain, isOutdated } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
-import { drafterOf, holds, noteSending, personOf, projectKey, wroteLast, type State, type Store } from '../store'
+import { drafterOf, holds, personOf, projectKey, wroteLast, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { changed, dropFiles, letGo, lostSoFar, register } from '../unsaved'
 import { keepCaret } from './caret'
@@ -630,7 +630,7 @@ class Writer {
     const flight = (edit.flight ??= { id: randomId(), baseRev: rev })
     if (!again) for (const write of edit.writes.values()) write.sent = write.next
     const request = { ...commandOf(edit.goes!), id: flight.id, baseRev: flight.baseRev, documentId }
-    const answer = await noteSending(
+    const answer = await this.store.noteSending(
       api.execute({ ...request, ...(edit.visit && { visit: edit.visit }) }).catch((error: unknown) => {
         // Refused before any command ran, as a recipe is whose file the project does not have.
         if (error instanceof KernelError && error.code === 'invalid')

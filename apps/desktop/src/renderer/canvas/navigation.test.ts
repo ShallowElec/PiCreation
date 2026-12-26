@@ -260,7 +260,7 @@ describe('a fit while the page’s own move of picture p from A to B is on its w
         broadcast: { rev: 1, actor: 'user', command: 'node.move', changes: [{ table: 'nodes', id: 'p', after: at(B) }] },
         history: {},
       })
-    void move([{ id: 'p', position: { x: B.x, y: B.y } }])
+    void move(store, [{ id: 'p', position: { x: B.x, y: B.y } }])
     return { view, nav, moved }
   }
 

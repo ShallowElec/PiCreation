@@ -77,7 +77,7 @@ export async function replacePicture(store: Store, id: string): Promise<void> {
     const asset = await bring({ file })
     const { width, height } = await api.pictureInfo(asset)
     // Another project may have been opened while the file was read: the kernel refuses a command for this one then.
-    await send('image.replace', { id, asset, width, height }, undefined, undefined, documentId)
+    await send('image.replace', { id, asset, width, height }, { store, documentId })
   } catch (error) {
     failed(error)
   }
@@ -302,10 +302,12 @@ export async function importPictures(
     let unheard = false
     change(store, keysOf(stored), { asked: true, notMade: undefined })
     const args = { nodes: brought.map((b) => b.node), edges: [] }
-    const outcome = await send('canvas.paste', args, undefined, undefined, undefined, id, (why) =>
+    const outcome = await send('canvas.paste', args, {
+      store,
+      id,
       // In the same words then, those closed since too, so that nothing comes in twice.
-      refuse(stored, why, () => (unheard ? paste(brought, id, true) : anew())),
-    )
+      refused: (why) => refuse(stored, why, () => (unheard ? paste(brought, id, true) : anew())),
+    })
     unheard = !outcome.ok && (outcome.rev < 0 || outcome.code === 'unsaved')
     if (!outcome.ok) return []
     const { ids } = outcome.result as { ids: string[] }
@@ -316,7 +318,7 @@ export async function importPictures(
       if (isOld && !ids.some((made) => store.state.doc.nodes[made])) return refuse(stored, { message: '图片已被删除，请重试' }, anew)
       leave(store, keysOf(stored))
       const unwanted = ids.filter((_, i) => closed[i])
-      if (unwanted.length) void remove(unwanted)
+      if (unwanted.length) void remove(store, unwanted)
     })
     // A pasted card may not have reached the renderer by the time the command returns. Never feed a different project
     // or replace a line someone else connected while a file was being read.

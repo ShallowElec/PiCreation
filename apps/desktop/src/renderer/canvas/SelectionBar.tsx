@@ -49,7 +49,7 @@ export function SelectionBar({
   /** In the selection toolbar: `more` ends it, and the inspector holds the run button. */
   toolbar?: { more: ReactNode }
 }) {
-  const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
+  const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(store, moves)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // The actions read the page's token and the folder saved to last when listed; these draw them again as either changes.
   useStore(store, (s) => holds(s, 'own'))

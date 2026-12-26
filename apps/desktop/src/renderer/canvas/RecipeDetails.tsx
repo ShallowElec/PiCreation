@@ -370,7 +370,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
               )}
               {one.older && <OlderVersion name={one.name} update={() => updateOnCard(store, id, one.entityId)} />}
             </span>
-            <CancelButton small label={`去掉「${one.name}」`} onClick={() => void act.takeSettingOff(id, one.entityId)} />
+            <CancelButton small label={`去掉「${one.name}」`} onClick={() => void act.takeSettingOff(store, id, one.entityId)} />
           </div>
         )
       })}
@@ -383,7 +383,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
         </p>
       )}
       {apart && (
-        <button type="button" className="link" onClick={() => void act.followSettings(id)}>
+        <button type="button" className="link" onClick={() => void act.followSettings(store, id)}>
           恢复镜头的参考
         </button>
       )}

@@ -15,7 +15,7 @@ import { loadPage } from '../reload'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { keep as keepToast, toast } from '../toast'
-import { saveAll, saveToOpen } from '../unsaved'
+import { saveToOpen } from '../unsaved'
 import { wordsOf } from '../../shared/failure'
 import { allSaved, failed, Stays } from './commands'
 import { chooseFile, download } from './files'
@@ -59,10 +59,13 @@ export function beforeOpening(finish: () => Promise<void>): () => void {
   return () => void unfinished.delete(finish)
 }
 
-/** Goes to the page of the project a server answered, if it did, with what was typed until then saved. */
-async function go(answer: Navigation | null): Promise<void> {
-  if (!answer) return
-  await saveAll()
+/** On a server this page can still save while the other project opens. Locally the project event owns the reload. */
+async function go<T extends Navigation | ImportReport | null>(call: Promise<T>, prepare?: (answer: T) => void): Promise<void> {
+  reloadAfter(call, prepare)
+  const answer = await call
+  if (!answer?.navigate) return
+  if (!(await saveToOpen())) throw new Stays()
+  prepare?.(answer)
   loadPage(answer.navigate)
 }
 
@@ -87,13 +90,7 @@ async function openAny(dirs: readonly string[]): Promise<Navigation | null> {
  */
 async function opened(importing: () => Promise<ImportReport>): Promise<void> {
   await readyToOpen()
-  const imported = importing().then((report) => {
-    keep(report)
-    return report
-  })
-  reloadAfter(imported)
-  const { navigate } = await imported
-  await go(navigate === undefined ? null : { navigate })
+  await go(importing(), keep)
 }
 
 /** Imports a project file, one dropped on the page or one on the kernel's machine. */
@@ -160,7 +157,7 @@ export function hearExports(): void {
 export const projects = {
   async open(dir: string): Promise<void> {
     await readyToOpen()
-    await go(await api.openProject(dir))
+    await go(api.openProject(dir))
   },
 
   /**
@@ -179,14 +176,13 @@ export const projects = {
       if (now && !listed.some((p) => p.dir === gone)) followed(now)
       return answer
     })()
-    reloadAfter(locating)
-    await go(await locating)
+    await go(locating)
   },
 
   /** Opens a new project. */
   async create(): Promise<void> {
     await readyToOpen()
-    await go(await api.newProject())
+    await go(api.newProject())
   },
 
   async rename(store: Store, p: Listed, name: string): Promise<void> {
@@ -222,12 +218,7 @@ export const projects = {
     if (!project.forget && underExport().some(({ dir }) => dir === project.dir)) throw new Error(EXPORTING_NOW)
     // Deleted, it takes what is not saved along.
     await (project.forget ? readyToOpen() : finishNow())
-    const leaving = openAny(others).then((answer) => {
-      removeNext(project)
-      return answer
-    })
-    reloadAfter(leaving)
-    await go(await leaving)
+    await go(openAny(others), () => removeNext(project))
   },
 
   /**

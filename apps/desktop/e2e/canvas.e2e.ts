@@ -2128,6 +2128,8 @@ test('several selected pictures can be grouped, and moving the group moves the p
     await expect(window.locator('.selection-bar')).toContainText('已选 2 张')
     await window.getByRole('button', { name: /^编组/ }).click()
     await expect(window.locator('.frame')).toHaveCount(1)
+    // The camera pans the new frame below the header. Drag from its settled corner, not the header above it.
+    await stillCamera(window)
     const before = await node(window, '甲').boundingBox()
     const frame = await window.locator('.frame').boundingBox()
     await window.mouse.move((frame?.x ?? 0) + 12, (frame?.y ?? 0) + 12)

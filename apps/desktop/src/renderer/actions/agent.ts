@@ -10,20 +10,21 @@ import { allSaved, failed } from './commands'
 export async function askAgent(store: Store, text: string, fromField = false): Promise<boolean> {
   if (store.state.agentSending) return false
   // A remounted line shares the pending request, but someone else signing in does not.
+  const { current } = store.operation()
   const request = Symbol()
   store.set({ agentSending: request })
   try {
-    if (!(await allSaved('发送')) || store.state.agentSending !== request) return false
+    if (!(await allSaved('发送')) || !current() || store.state.agentSending !== request) return false
     const before = new Set(Object.keys(store.state.doc.nodes))
     const { turn } = await api.agentPrompt(text)
-    if (store.state.agentSending !== request) return false
+    if (!current() || store.state.agentSending !== request) return false
     store.set({
       agentPrompts: [{ turn, text, before }, ...store.state.agentPrompts],
       ...(fromField && store.state.agentDraft.trim() === text && { agentDraft: '' }),
     })
     return true
   } catch (error) {
-    if (store.state.agentSending === request) failed(error)
+    if (current() && store.state.agentSending === request) failed(error)
     return false
   } finally {
     if (store.state.agentSending === request) store.set({ agentSending: null })

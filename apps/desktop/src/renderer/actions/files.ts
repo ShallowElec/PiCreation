@@ -158,7 +158,7 @@ export async function pasteRecipes(store: Store, text: string, at: { x: number; 
   }
   const fields = stepFieldsOf(store.state.contributions.entries)
   const nodes = plan.nodes.map((n) => ({ ...n, params: { ...n.params, ...choicesNamed(n.params, store.state.backend, fields) } }))
-  const outcome = await send('canvas.paste', { ...plan, nodes })
+  const outcome = await send('canvas.paste', { ...plan, nodes }, { store })
   if (!outcome.ok) return []
   const models = new Set(store.state.backend.models.map((m) => m.id))
   const missing = plan.nodes.filter((n) => n.params.recipe && !models.has(n.params.recipe.model)).length

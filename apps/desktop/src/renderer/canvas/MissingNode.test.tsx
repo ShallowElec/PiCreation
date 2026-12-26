@@ -42,6 +42,7 @@ const storeWith = (plugins: PluginInfo[] = [], pluginsNoticed?: boolean) => {
     document: { nodes: {}, edges: {} },
     rev: 0,
     runs: [],
+    principal: { scopes: ['view', 'edit', 'admin'] },
     plugins: { plugins, problems: [] },
     ...(pluginsNoticed !== undefined && { preferences: { pluginsNoticed } }),
   }

@@ -73,7 +73,7 @@ const storeOf = (nodes: Record<string, NodeRecord>, edges: ProjectDocument['edge
 }
 
 /**
- * Mounts a canvas drafting into `store`, with the pictures' runs `runs` and the pictures `byId` it shows, handing each
+ * Mounts a canvas drafting into `store`, with the pictures `byId` it shows, handing each
  * render's draft state and selection to `see`, and its flashes to `pulse`. The draft's words are written in its field,
  * 提示词. The picture `store` says is edited shows over it.
  */
@@ -81,7 +81,6 @@ const mountDrafting = (
   store: Store,
   see: (seen: Seen) => void,
   pulse: (id: string) => void = () => undefined,
-  runs: ReadonlyMap<string, RunState> = new Map(),
   firstPicture = false,
   byId: ReadonlyMap<string, Picture> = new Map(),
   /** While it says so, the canvas throws as it is drawn. */
@@ -91,7 +90,6 @@ const mountDrafting = (
     const [selection, setSelection] = useState(NOTHING)
     const drafting = useDraft({
       store,
-      runs,
       byId,
       selection,
       setSelection,
@@ -344,7 +342,7 @@ it.each([
     store.set({ backend: wordsAndNone(), models: { models: [] } as never, plugins: { plugins: [] } as never })
     let seen = {} as Seen
     const shown = new Map(drafting ? [] : [['a', {} as Picture]])
-    const page = mountDrafting(store, (s) => (seen = s), undefined, undefined, false, shown)
+    const page = mountDrafting(store, (s) => (seen = s), undefined, false, shown)
     const others = [{ model: 'm', tier: '' }]
     if (drafting) {
       await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
@@ -371,7 +369,7 @@ it('a picture on the canvas refused for a model picked in 对比 that needs word
   store.set({ backend: wordsAndNone(), models: { models: [] } as never, plugins: { plugins: [] } as never })
   store.set({ inspectorFolded: true, foldedSections: ['提示词', '对比与网格'] })
   let seen = {} as Seen
-  const page = mountDrafting(store, (s) => (seen = s), undefined, undefined, false, new Map([['a', {} as Picture]]))
+  const page = mountDrafting(store, (s) => (seen = s), undefined, false, new Map([['a', {} as Picture]]))
   await page.settle(() => seen.drafting.setPicks({ a: [{ model: 'm', tier: '' }] }))
   await react(async () => seen.drafting.runPicture('a'))
   const { inspectorFolded, foldedSections, refusedPick } = store.state
@@ -1164,7 +1162,7 @@ it('a person’s first picture is selected with the inspector left folded', asyn
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   const store = storeOf({})
   let seen = {} as Seen
-  const page = mountDrafting(store, (s) => (seen = s), undefined, undefined, true)
+  const page = mountDrafting(store, (s) => (seen = s), undefined, true)
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '甲')))
   await react(() => seen.drafting.finishDraft(true))
   expect({ selected: [...seen.selection], folded: store.state.inspectorFolded }).toEqual({ selected: ['a'], folded: true })
@@ -1617,8 +1615,8 @@ it.each([
   const held = new Map<string, RunState>([['a', { node: 'a', state: 'queued', kind: 'generate', paused: true }]])
   let seen = {} as Seen
   const store = storeOf({ a: node })
-  store.set({ server: {} as never, principal: { id: 'me', account: 'me' } as State['principal'] })
-  const page = mountDrafting(store, (s) => (seen = s), undefined, held)
+  store.set({ server: {} as never, principal: { id: 'me', account: 'me' } as State['principal'], runs: held })
+  const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.runPicture('a'))
   expect({ continued: going.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ continued: [[['a']]], said })
 })
@@ -1633,7 +1631,7 @@ it('keeps the words being typed for a new picture as a picture not run where the
   let seen = {} as Seen
   let broken = false
   const see = (s: Seen) => (seen = s)
-  const page = mountDrafting(store, see, undefined, undefined, false, undefined, () => broken)
+  const page = mountDrafting(store, see, undefined, false, undefined, () => broken)
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }))
   await page.type('提示词', '雾中灯塔')
   broken = true

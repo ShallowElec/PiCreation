@@ -27,7 +27,7 @@ interface Props {
 
 export function PluginMount({ store, plugin, component, props, fallback = null, failed }: Props) {
   const info = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
-  const api = useMemo(() => uiApi(plugin), [plugin])
+  const api = useMemo(() => uiApi(store, plugin), [store, plugin])
   const entry = info?.ui?.entry
   if (!info || !loadPluginModule(plugin, entry)) return fallback
   return (
@@ -41,13 +41,13 @@ export function PluginMount({ store, plugin, component, props, fallback = null, 
 }
 
 /** The kernel as plugin `plugin`'s components reach it. */
-function uiApi(plugin: string): PluginUiApi {
+function uiApi(store: Store, plugin: string): PluginUiApi {
   return {
     call: (method, ...args) => kernel.pluginCall(plugin, method, args),
     on: (topic, listener) => onPluginEvent(plugin, topic, listener),
     execute: async (command, args?: Json) => {
       // `send` has told the person what went wrong; the plugin hears it as the call failing.
-      const outcome = await send(command, args, plugin)
+      const outcome = await send(command, args, { store, plugin })
       if (!outcome.ok) throw new Error(outcome.message)
       return outcome.result
     },

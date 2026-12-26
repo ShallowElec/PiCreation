@@ -89,6 +89,52 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
   }
 })
 
+test('undoing the first shot leaves the board empty until redo', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await startOf(page).getByRole('button', { name: '做分镜', exact: true }).click()
+    const board = page.getByRole('main', { name: '分镜' })
+    const shots = board.getByLabel('分镜列表').getByRole('article')
+    await expect(shots).toHaveCount(1)
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect(board.getByText('还没有镜头', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '重做', exact: true }).click()
+    await expect(shots).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a new episode starts empty and cannot confirm the previous episode’s pending replacement', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await startOf(page).getByRole('button', { name: '做分镜', exact: true }).click()
+    const board = page.getByRole('main', { name: '分镜' })
+    const shot = board.getByLabel('分镜列表').getByLabel('画面')
+    await shot.fill('海面')
+    await saved(page, 'action', '海面')
+    await board.getByRole('button', { name: '导入分镜', exact: true }).click()
+    await board.getByRole('textbox', { name: '粘贴分镜表' }).fill('镜号\t画面\n1\t灯塔')
+    await board.getByRole('button', { name: '确认导入' }).click()
+    const confirm = page.getByRole('button', { name: '确认替换' })
+    await expect(confirm).toBeVisible()
+    await page.locator('button.header-project').click()
+    await page.getByRole('button', { name: '新建剧集', exact: true }).click()
+    await page.getByRole('button', { name: '创建', exact: true }).click()
+    await expect(page.locator('.header-episode')).toHaveText('第 2 集')
+    await expect(board.getByText('还没有镜头', { exact: true })).toBeVisible()
+    await expect(confirm).toHaveCount(0)
+    await page.locator('.header-episode').click()
+    await page.getByRole('menuitemradio', { name: '第 1 集', exact: true }).click()
+    await expect(shot).toHaveValue('海面')
+    await expect(confirm).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the 画面 of a shot in the list shows all its words, up to eight lines', async () => {
   const app = await launch()
   try {

@@ -1,0 +1,143 @@
+import type { ProjectDocument } from '@picreation/core'
+import { thumbUrl } from '@picreation/kernel/shared/api'
+import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
+import { readImage, shownResult, type CastMember } from '@picreation/kernel/shared/image'
+import { kindOf, stillOf } from '@picreation/kernel/shared/media'
+import { shotShows } from '@picreation/kernel/shared/shots'
+import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
+import type { FilmSource } from '@picreation/kernel/shared/timeline'
+import { useState } from 'react'
+import { shotSettings } from '../film/shotSettings'
+import type { StoryShot } from './draft'
+
+const THUMB_WIDTH: ThumbWidth = 512
+
+interface ShotMedia {
+  kind: 'linked' | 'linked-pending' | 'ref' | 'none'
+  url: string | null
+  nodeId?: string
+  name?: string
+}
+
+export interface ShotRefStatus {
+  validCount: number
+  staleIds: string[]
+  /** The settings whose pictures go along. */
+  withNames: string[]
+  /** Those of its settings that have no picture. */
+  missing: Entity[]
+  /** Those it has an older version of. */
+  older: Entity[]
+  /** The model of its card takes no reference. */
+  unsupported: boolean
+  needsAttention: boolean
+  label: string
+}
+
+/**
+ * Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. `cast`
+ * is what its card is made with (`castOf`), where it has one; a shot without one will be made with all it is bound to.
+ */
+export function shotRefStatus(
+  shot: StoryShot,
+  validIds: ReadonlySet<string>,
+  film?: OpenFilm,
+  cast?: readonly CastMember[],
+): ShotRefStatus {
+  const staleIds = shot.imageIds.filter((id) => !validIds.has(id))
+  const validCount = shot.imageIds.length - staleIds.length
+  const settings = film ? shotSettings(film, shot) : []
+  const visualSettings = settings.filter((setting) => setting.entity.kind !== 'voice')
+  const names = cast
+    ? cast.filter((one) => one.sent.length)
+    : visualSettings.flatMap(({ entity, missingPicture }) => (missingPicture || entity.kind === 'world' ? [] : [entity]))
+  const withNames = names.map(({ name }) => name)
+  const unsupported = !!cast?.some((one) => one.lacks === 'unsupported')
+  const missing = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity)
+  const older = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity)
+  const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
+  const labels = [
+    ...(staleIds.length > 0 ? ['参考图已失效'] : []),
+    ...(missing.length > 0 ? [`${missing.map(({ name }) => name).join('、')}缺图`] : []),
+    ...(older.length > 0 ? [`${older.map(({ name }) => name).join('、')}旧版`] : []),
+    ...(visualSettings.length === 0 && validCount === 0 && !staleIds.length && wantsRef ? ['缺参考图'] : []),
+  ]
+  return {
+    validCount,
+    staleIds,
+    withNames,
+    missing,
+    older,
+    unsupported,
+    needsAttention: labels.length > 0,
+    label: labels.join('，'),
+  }
+}
+
+/** What stands for `source` when small; null for a video without a poster. */
+export function stillUrl({ kind, asset, poster }: FilmSource): string | null {
+  const still = kind === 'image' ? asset : poster
+  return still === undefined ? null : thumbUrl(still, THUMB_WIDTH)
+}
+
+/**
+ * Resolves the real thumbnail and canvas link state for a shot without making up media it does not have.
+ * Priority: what the shot shows > valid reference picture preview > ungenerated linked card > empty.
+ */
+export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNodeId: string | undefined): ShotMedia {
+  const shows = shotShows(doc, shot.id)
+  const url = shows && stillUrl(shows.source)
+  if (url) return { kind: 'linked', url, nodeId: shows.card, name: shows.source.name }
+  for (const id of shot.imageIds) {
+    const picture = readImage(doc.nodes[id])
+    const shown = picture && shownResult(picture)
+    const still = shown && kindOf(shown) === 'image' ? stillOf(shown) : null
+    if (picture && still) {
+      return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId ?? id, name: picture.name }
+    }
+  }
+  const linkedPicture = linkedNodeId ? readImage(doc.nodes[linkedNodeId]) : null
+  if (linkedNodeId && linkedPicture) {
+    return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: linkedPicture.name }
+  }
+  return { kind: 'none', url: null }
+}
+
+/**
+ * Finds the exact character range of `shot.source` inside `script`.
+ * Prefers `shot.anchor` only when that exact slice still matches `shot.source`; otherwise searches for the whole
+ * `shot.source` text (closest to the original anchor). Returns null whenever the source was edited or removed.
+ */
+export function findSourceRange(script: string, shot: Pick<StoryShot, 'source' | 'anchor'>): { start: number; end: number } | null {
+  const source = shot.source
+  if (!source) return null
+  if (shot.anchor && shot.anchor.start >= 0 && shot.anchor.end > shot.anchor.start && shot.anchor.end <= script.length) {
+    if (script.slice(shot.anchor.start, shot.anchor.end) === source) return shot.anchor
+  }
+  let best = -1
+  let bestDist = Infinity
+  const prefer = shot.anchor?.start ?? 0
+  let from = 0
+  while (from <= script.length) {
+    const idx = script.indexOf(source, from)
+    if (idx === -1) break
+    const dist = Math.abs(idx - prefer)
+    if (dist < bestDist) {
+      best = idx
+      bestDist = dist
+    }
+    from = idx + 1
+  }
+  return best >= 0 ? { start: best, end: best + source.length } : null
+}
+
+/** Whether a shot's source quote was modified or deleted from the current script (including empty script). */
+export const isSourceChanged = (script: string, shot: Pick<StoryShot, 'source' | 'anchor'>): boolean =>
+  Boolean(shot.source) && findSourceRange(script, shot) === null
+
+/** Keyed thumbnail image that falls back cleanly to a quiet empty label when a thumbnail fails to load. */
+export function ShotThumbImage({ src, alt, fallback }: { src: string; alt: string; fallback: string }) {
+  const [broken, setBroken] = useState(false)
+  if (broken) return <span className="story-thumb-empty">{fallback}</span>
+  return <img className="story-thumb-img" src={src} alt={alt} draggable={false} onError={() => setBroken(true)} />
+}

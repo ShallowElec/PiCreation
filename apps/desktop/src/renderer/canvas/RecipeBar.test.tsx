@@ -1198,7 +1198,6 @@ function Drafts({ store, see }: { store: Store; see(now: DraftState): void }) {
   const [selection, setSelection] = useState(NOTHING)
   const drafting = useDraft({
     store,
-    runs: new Map(),
     byId: new Map(),
     selection,
     setSelection,

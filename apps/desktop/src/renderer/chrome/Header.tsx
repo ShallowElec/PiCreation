@@ -380,7 +380,7 @@ function FailedSave({ store, editor }: { store: Store; editor: FilmEditor }) {
   const retry = async () => {
     setTrying(true)
     // Changing nothing, the kernel still writes a file it could not write before.
-    await send('film.save', { put: [], remove: [] }, undefined, store.state.rev, store.state.documentId)
+    await send('film.save', { put: [], remove: [] }, store.operation())
     setTrying(false)
   }
   return (

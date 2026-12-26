@@ -296,8 +296,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const enter = (action?: Parameters<typeof startFromHome>[1]) => {
     const canvas = action ? action === 'image' || action === 'video' || action === 'agent' : store.state.workspace === 'canvas'
     if (canvas && !view.still) handoff(scroll.current)
-    if (action) startFromHome(store, action)
-    else store.set({ home: false })
+    startFromHome(store, action)
     const next = { capture: true, once: true }
     const end = (e: MouseEvent) => {
       e.preventDefault()

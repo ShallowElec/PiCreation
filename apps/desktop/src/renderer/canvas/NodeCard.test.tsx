@@ -2932,6 +2932,24 @@ it('a new picture being made keeps its words, out of reach, and says so once tha
   }
 })
 
+it('the run key leaves a draft while it is being made and returns to it after a refusal', async () => {
+  const store = storeWith()
+  const runKey = createRef<() => void>()
+  const create = vi.fn()
+  const retry = vi.fn()
+  const page = mount(drafted(store, { runKey, create }))
+  await page.settle()
+  runKey.current?.()
+  await page.settle(() => page.show(drafted(store, { making: true })))
+  runKey.current?.()
+  expect(create).toHaveBeenCalledOnce()
+
+  const notMade = { message: '操作未完成，请重试' }
+  await page.settle(() => page.show(drafted(store, { runKey, create: retry, notMade })))
+  runKey.current?.()
+  expect(retry).toHaveBeenCalledOnce()
+})
+
 it('a new picture being made leaves the start asked for to the one written beside it', async () => {
   const store = storeWith(picture({ recipe }))
   store.set({ awaitingStart: { ask: 1, call: 'taken' } })

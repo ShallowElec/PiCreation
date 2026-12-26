@@ -1,5 +1,4 @@
 import type { ProjectDocument } from '@picreation/core'
-import type { RunState } from '@picreation/kernel/shared/api'
 import {
   connectBlocker,
   fitChange,
@@ -197,7 +196,6 @@ function wantsWords(store: Store, id: string, recipe: Recipe, others: readonly a
 
 interface Drafting {
   store: Store
-  runs: ReadonlyMap<string, RunState>
   byId: ReadonlyMap<string, Picture>
   selection: ReadonlySet<string>
   setSelection(ids: ReadonlySet<string>): void
@@ -318,7 +316,7 @@ export interface DraftState {
 }
 
 /** The new picture being written, and pictures made from one recipe with several models until they are compared. */
-export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse, firstPicture }: Drafting): DraftState {
+export function useDraft({ store, byId, selection, setSelection, elsewhere, compare, pulse, firstPicture }: Drafting): DraftState {
   const [draft, setDraftState] = useState(() => unmade(store.state))
   const draftRef = useRef(draft)
   /**
@@ -497,7 +495,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     })
   }
   const runPicture = (id: string) => {
-    const run = runs.get(id)
+    const run = store.state.runs.get(id)
     // One held after a restart goes on, as its card's 继续 does; of someone else's, the kernel says whose it is.
     if (run && isPaused(run)) return void act.continueRuns(store, [id])
     const state = run?.state
@@ -773,8 +771,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
   // opened, edited or compared or a new one started, and on every run's progress, which is when a panel open over the
   // canvas is seen; any of these while they wait drops them for good, as does selecting something else.
+  const runs = useStore(store, (s) => awaiting && s.runs)
   useEffect(() => {
-    if (!awaiting) return
+    if (!awaiting || !runs) return
     const now = settle(awaiting, {
       selection,
       runs,

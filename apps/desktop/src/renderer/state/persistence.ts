@@ -1,0 +1,259 @@
+import { OWNER } from '@picreation/kernel/shared/calls/worker'
+import { openedSchema } from '@picreation/kernel/shared/film'
+import { recipeSchema } from '@picreation/kernel/shared/image'
+import { pathsOf, renamedRecipe } from '@picreation/kernel/shared/models'
+import { readWords } from '@picreation/kernel/shared/text'
+import type { Added } from '../actions/added'
+import type { Draft } from '../actions/image'
+import type { State, Store } from '../store'
+import type { AwaitedStart, Panels, StartDraft } from './workspace'
+
+type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
+
+/**
+ * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
+ * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
+ */
+function keep<P extends 'foldedSections' | 'opened' | 'panels'>(
+  store: Store,
+  storage: DeviceStorage,
+  key: string,
+  part: P,
+  read: (kept: unknown) => State[P] | undefined,
+): void {
+  // Damaged, it only costs the user some clicks: the part starts as it does on a new device.
+  let kept: State[P] | undefined
+  try {
+    kept = read(JSON.parse(storage.getItem(key) ?? 'null'))
+  } catch (error) {
+    console.error(`[store] ${key} kept on this device is damaged:`, error)
+  }
+  if (kept) store.set({ [part]: kept })
+  let last = store.state[part]
+  store.subscribe(() => {
+    if (store.state[part] === last) return
+    last = store.state[part]
+    storage.setItem(key, JSON.stringify(last))
+  })
+}
+
+/** Keeps the inspector's sections folded on this device, for every project. */
+export const keepFolds = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, 'picreation.foldedSections', 'foldedSections', (kept) =>
+    Array.isArray(kept) && kept.every((name) => typeof name === 'string') ? kept : undefined,
+  )
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+/** Keeps which panels are open beside each page on this device, for every project. */
+export const keepPanels = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, 'picreation.panels', 'panels', (kept) =>
+    isRecord(kept) && Object.values(kept).every((page) => isRecord(page) && Object.values(page).every((open) => typeof open === 'boolean'))
+      ? (kept as Panels)
+      : undefined,
+  )
+
+/** Under which name a device keeps `what` of the open project: by its folder, or by its name at a page not told that. */
+export const projectKey = (what: string, { project: { dir, owner, name } }: Pick<State, 'project'>): string =>
+  `picreation.${what}:${dir || JSON.stringify([owner, name])}`
+
+/** Keeps the episode and cuts open on this device for each project. */
+export const keepOpened = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, projectKey('opened', store.state), 'opened', (kept) => openedSchema.safeParse(kept).data)
+
+/** Keeps the shot selected for this visit to each project, as the page loads anew with every project it opens. */
+export function keepShot(store: Store, storage: DeviceStorage): void {
+  const key = projectKey('shot', store.state)
+  // Empty once the person let go of it, which is not the same as never having chosen one.
+  const kept = storage.getItem(key)
+  if (kept !== null) store.set({ focusShot: kept || null })
+  let last = store.state.focusShot
+  store.subscribe(() => {
+    const { focusShot } = store.state
+    if (focusShot === last) return
+    last = focusShot
+    storage.setItem(key, focusShot ?? '')
+  })
+}
+
+/** Where a window keeps how the person started the project in `dir` (`keepStart`). */
+const startKey = (dir: string) => `picreation.start.${dir}`
+
+type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+/** Whose what a window keeps is: on a server someone else may sign in here next. */
+export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
+
+/** Whose entries of 活动 and drafts of edit steps (`Step.draft`) are the person's: their account's, the owner's where there are none. */
+export const drafterOf = ({ principal }: Pick<State, 'principal'>): string => principal.account ?? OWNER.id
+
+/**
+ * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
+ * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
+ * (`State.awaitingStart`), the new pictures that are not made yet (`State.drafts`), and the words on new texts that the
+ * kernel does not have yet (`State.added`). The page loads anew with each project it opens, and all of it is there again
+ * when the person comes back to this one, as from the sample. A project without words is cleared away then, and a new one
+ * may get its folder. Someone else who signs in here has their own, and the one before has theirs again once they are
+ * back.
+ */
+export function keepStart(store: Store, storage: VisitStorage): void {
+  const key = startKey(store.state.project.dir)
+  /** By the person. */
+  const read = () =>
+    JSON.parse(storage.getItem(key) ?? '{}') as Record<
+      string,
+      StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[]; added?: readonly Added[] }
+    >
+  const take = () => {
+    const kept = read()[personOf(store.state)]
+    if (!kept) return
+    const { recipe, picked, offer, awaited } = kept
+    // One an older version of the app wrote may not fit this one.
+    const own = recipeSchema.safeParse(recipe)
+    const drafts = (kept.drafts ?? []).flatMap((left) => {
+      const { success, data } = recipeSchema.safeParse(left.recipe)
+      return success ? [{ ...left, recipe: data }] : []
+    })
+    store.set({
+      start: { ...(own.success && { recipe: own.data, picked }), offer },
+      drafts,
+      added: (kept.added ?? []).filter(({ node }) => readWords(node)),
+    })
+    // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
+    // picture, or the next one written would wait on it instead.
+    if (awaited && (awaited.picture || drafts.length)) {
+      const { call, runsWith } = awaited
+      // The app names a model by its file's hash once it has read the file, which may have been meanwhile.
+      const named = (id: string) => store.state.models.models.find((m) => pathsOf(m).some((path) => id === `path:${path}`))?.id
+      const recipe = runsWith?.recipe && { ...runsWith.recipe, ...renamedRecipe(runsWith.recipe, (_, id) => named(id)) }
+      const renamed = recipe && { runsWith: { ...runsWith, recipe } }
+      store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
+    }
+  }
+  take()
+  let last = store.state
+  store.subscribe(() => {
+    const [before, now] = [last, store.state]
+    last = now
+    if (personOf(now) !== personOf(before)) return take()
+    const { start, awaitingStart, drafts, added } = now
+    if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts && added === before.added) return
+    const words = added.flatMap(({ notMade: _, begun: __, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
+    const kept = read()
+    const own = {
+      ...(startWritten(now) && start),
+      ...(drafts.length && { drafts }),
+      ...(words.length && { added: words }),
+      ...(awaitingStart && { awaited: awaitingStart }),
+    }
+    if (Object.keys(own).length) kept[personOf(now)] = own
+    else delete kept[personOf(now)]
+    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
+    else storage.removeItem(key)
+  })
+}
+
+/** Under which name a device keeps what is typed beside films' pages, and for how long after the last word. */
+const UNSENT = 'picreation.unsent'
+const UNSENT_MS = 30 * 24 * 3_600_000
+
+/** It by the person, as another may sign in here next, then by the project. */
+type KeptUnsent = Record<string, Record<string, { at: number; unsent: State['unsent'] }>>
+
+/** What `storage` keeps of it; damaged, it is as good as none, or this device would never keep any again. */
+function readUnsent(storage: DeviceStorage): KeptUnsent {
+  let kept: unknown
+  try {
+    kept = JSON.parse(storage.getItem(UNSENT) ?? '{}')
+  } catch (error) {
+    console.error(`[store] ${UNSENT} is damaged:`, error)
+  }
+  return typeof kept === 'object' && kept !== null && !Array.isArray(kept) ? (kept as KeptUnsent) : {}
+}
+
+function editUnsent(storage: DeviceStorage, edit: (kept: KeptUnsent) => void): void {
+  // With no room left, it costs only what is typed now if the window closes before that is sent.
+  try {
+    const kept = readUnsent(storage)
+    edit(kept)
+    storage.setItem(UNSENT, JSON.stringify(kept))
+  } catch (error) {
+    console.error(`[store] ${UNSENT} could not be kept on this device:`, error)
+  }
+}
+
+/**
+ * Takes what `storage` kept of what the person typed beside the open project's pages, then keeps it there as it changes,
+ * until their device or account is gone for good: a disabled account may be let in again, and an answer without a reason
+ * may be a proxy's. What was last typed over 30 days ago goes, of every project.
+ */
+export function keepUnsent(store: Store, storage: DeviceStorage): void {
+  const project = projectKey('unsent', store.state)
+  let person = personOf(store.state)
+  let last = store.state.unsent
+  const take = () =>
+    editUnsent(storage, (kept) => {
+      for (const projects of Object.values(kept))
+        for (const [key, { at }] of Object.entries(projects)) if (Date.now() - at > UNSENT_MS) delete projects[key]
+      last = kept[person]?.[project]?.unsent ?? last
+    })
+  take()
+  store.set({ unsent: last })
+  store.subscribe(() => {
+    const { unsent, signedOut } = store.state
+    if (signedOut === 'removed' || signedOut === 'alone' || signedOut === 'deleted')
+      return editUnsent(storage, (kept) => void delete kept[person])
+    if (personOf(store.state) !== person) {
+      person = personOf(store.state)
+      last = unsent
+      take()
+      return store.set({ unsent: last })
+    }
+    if (unsent === last) return
+    // Only what changed here, as another window may have the project open too.
+    const changed = Object.keys({ ...last, ...unsent }).filter((name) => unsent[name] !== last[name])
+    last = unsent
+    editUnsent(storage, (kept) => {
+      const projects = (kept[person] ??= {})
+      const words = { ...projects[project]?.unsent }
+      for (const name of changed)
+        if (name in unsent) words[name] = unsent[name]
+        else delete words[name]
+      if (Object.keys(words).length) projects[project] = { at: Date.now(), unsent: words }
+      else delete projects[project]
+    })
+  })
+}
+
+/**
+ * Drops what is kept here of the person's project in `dir`, deleted since: how it was started, and what was typed beside
+ * its pages. A new one may get its folder. What it returns puts it back, for 撤销.
+ */
+export function dropStart(state: State, dir: string): () => void {
+  const key = startKey(dir)
+  const start = sessionStorage.getItem(key)
+  sessionStorage.removeItem(key)
+  const [person, project] = [personOf(state), projectKey('unsent', { project: { name: '', dir } })]
+  let words: KeptUnsent[string][string] | undefined
+  editUnsent(localStorage, (kept) => {
+    words = kept[person]?.[project]
+    delete kept[person]?.[project]
+  })
+  return () => {
+    if (start !== null) sessionStorage.setItem(key, start)
+    if (words) editUnsent(localStorage, (kept) => void ((kept[person] ??= {})[project] = words!))
+  }
+}
+
+/** Whether something is written for the project that only this page knows of: words on its empty canvas, or a new picture. */
+export const startWritten = (state: Pick<State, 'start' | 'drafts'>): boolean =>
+  !!state.start.recipe?.prompt.trim() || state.drafts.length > 0
+
+export function bindStorage(store: Store, device: DeviceStorage, visit: VisitStorage): void {
+  keepFolds(store, device)
+  keepPanels(store, device)
+  keepOpened(store, device)
+  keepStart(store, visit)
+  keepShot(store, visit)
+  keepUnsent(store, device)
+}

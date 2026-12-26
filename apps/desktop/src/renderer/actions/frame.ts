@@ -16,11 +16,13 @@ function nextName(store: Store): string {
   return `画框 ${n}`
 }
 
-const create = async (frame: ReturnType<typeof frameAround>) => frame && createdId(await send('node.create', { type: FRAME, ...frame }))
+const create = async (store: Store, frame: ReturnType<typeof frameAround>) =>
+  frame && createdId(await send('node.create', { type: FRAME, ...frame }, { store }))
 
 /** Puts the cards of nodes `ids` in a new frame around them. */
 export const group = (store: Store, ids: Iterable<string>): Promise<string | null> =>
   create(
+    store,
     frameAroundCards(
       [...ids].flatMap((id) => store.state.doc.nodes[id] ?? []),
       nextName(store),
@@ -28,6 +30,6 @@ export const group = (store: Store, ids: Iterable<string>): Promise<string | nul
   )
 
 /** Puts a new frame, with nothing in it, around world box `box`. */
-export const frameOver = (store: Store, box: Box): Promise<string | null> => create(frameAround([box], nextName(store)))
+export const frameOver = (store: Store, box: Box): Promise<string | null> => create(store, frameAround([box], nextName(store)))
 
 export const setFrame = (store: Store, id: string, params: Partial<FrameParams>) => changeCards(store, [{ id, params }])

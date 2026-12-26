@@ -131,7 +131,7 @@ const keysOf = (store: Store, focus: FocusView, mayEdit = true, { openInput = ()
   keyHandlers({
     store,
     scene: {},
-    focus: focusKeysOf(focus, mayEdit, openInput as () => void),
+    focus: focusKeysOf(store, focus, mayEdit, openInput as () => void),
     ...more,
   } as unknown as Parameters<typeof keyHandlers>[0])
 

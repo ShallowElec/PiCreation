@@ -2197,6 +2197,15 @@ it('lets a run held after a restart go on, or leave the queue', async () => {
   expect(go).toHaveBeenCalledWith(['p'], { shown: { p: steps } })
 })
 
+it('updates a running step’s progress without laying out the canvas again', async () => {
+  const { page, store, laidOut } = await open({ checks: [check()], run: onStep })
+  const before = laidOut()
+  const next: RunState = { ...onStep, progress: 0.73, preview: 3, step: { id: 's', index: 0, count: 1 } }
+  await page.settle(() => store.set({ runs: new Map([['p', next]]) }))
+  expect(page.text()).toContain('进度73%')
+  expect(laidOut()).toBe(before)
+})
+
 it('shows a running step’s percent and remaining time, with one stop action', async () => {
   const run: RunState = {
     node: 'p',

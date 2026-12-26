@@ -22,15 +22,16 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useAble } from '../firstRun/able'
 import { awaitStart } from '../firstRun/start'
 import { useNarrow } from '../narrow'
+import { goTo } from '../pages'
 import { usePanel } from '../panels'
 import { jump } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
+import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
 import { otherResult, type Compared } from './CompareView'
 import { cardsAround } from './focus'
 import { FocusScene, focusKeysOf, useFocusView } from './FocusScene'
-import { asDrawn, bounds, CARD_CHROME, clearOfPanel, freeOf, intersects, TOOLBAR_EDGE } from './geometry'
+import { bounds } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { Ground } from './Ground'
 import { chooseModel, recipeStop, type CardActions } from './CardControls'
@@ -41,11 +42,8 @@ import { FrameBar } from './FrameNode'
 import { Inspector, openSweep, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
 import { dropZones, NodesLayer } from './layers/NodesLayer'
-import { frameNameScale } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
-import { blockState } from './minimapModel'
 import { Mount } from './Mount'
-import { cardBox, drawnBox } from './NodeCard'
 import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { NavHint } from './NavHint'
@@ -55,6 +53,8 @@ import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useQueuedStepChecks } from './hooks/useCheck'
 import { useCameraBinding } from './hooks/useCameraBinding'
+import { useCanvasLayout } from './hooks/useCanvasLayout'
+import { useCanvasWires } from './hooks/useCanvasWires'
 import { DRAFT, useDraft, withDraft } from './hooks/useDraft'
 import { useEditing, useEditMode } from './hooks/useEditMode'
 import { useLinking } from './hooks/useLinking'
@@ -65,39 +65,19 @@ import { usePromptEditing } from './hooks/usePromptEditing'
 import { useReview } from './hooks/useReview'
 import { useFollow } from './hooks/useFollow'
 import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
-import { comparableOf, NOTHING, useScene } from './hooks/useScene'
+import { comparableOf, NOTHING, useScene, useSceneActivity } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import { useKeepGrowingInView, type Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
-import { inputPort, invalidWires, lines, portName, Wires } from './wires'
+import { inputPort, portName, Wires } from './wires'
 
-/** No wire flows. */
-const NO_FLOW: ReadonlySet<string> = new Set()
-/** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
-const CARD_REACH = 2 * CARD_CHROME.top
-/**
- * World px under its media that a card reaches, at most: its prompt and two rows of controls, as its results and a
- * failure's reason are drawn over its media. Only which cards are measured depends on it, so it errs long.
- */
-const SELECTED_REACH = 200
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
 const halfStep = (z: number) => 2 ** (Math.round(Math.log2(z) * 2) / 2)
 
-/**
- * The part of canvas `root`, as `view` shows it, that stays in reach: right of the tool rail, under the top bar, in the
- * window and clear of the inspector.
- */
-function roomOf(root: HTMLElement | null, view: View): Rect {
-  const panel = root?.querySelector<HTMLElement>(':scope > .inspector')
-  const rests = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
-  return clearOfPanel(view.viewport, TOOLBAR_EDGE, rests ?? null)
-}
-
 export function Canvas({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
   const doc = useStore(store, (s) => s.doc)
-  const runs = useStore(store, (s) => s.runs)
   const backend = useStore(store, (s) => s.backend)
   const openNode = useView(view, (v) => v.open?.node ?? null)
   useQueuedStepChecks(store)
@@ -125,7 +105,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const comparingRef = useRef<unknown>(comparing)
   const added = useStore(store, (s) => s.added)
   const scene = useScene(doc, page, selection, view, steps, added)
-  const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
+  const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, selected, solo, soloFrame } = scene
+  const { running, mapPictures } = useSceneActivity(store, scene)
   const itemsRef = useRef(byId)
   itemsRef.current = byId
   const able = useAble(store)
@@ -177,7 +158,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     askPrompt,
   } = useDraft({
     store,
-    runs,
     byId,
     selection,
     setSelection: setSelectionState,
@@ -285,7 +265,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   focusFrame.current = focus?.frame
   const { openInput: goToInput } = edit
   const openInput = useCallback((node: string) => goToInput(node, focusFrame.current?.to(view.viewport) ?? view.camera), [goToInput, view])
-  const focusKeys = looking && !review ? focusKeysOf(focus, mayEdit, openInput) : null
+  const focusKeys = looking && !review ? focusKeysOf(store, focus, mayEdit, openInput) : null
   const focusKeysRef = useRef(focusKeys)
   focusKeysRef.current = focusKeys
   const focusStep = useCallback((by: -1 | 1) => focusKeysRef.current?.step(by), [])
@@ -325,23 +305,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const panTool = useStore(store, (s) => s.tool === 'pan')
 
   useLayoutEffect(() => navigation.setScope(projectDir), [navigation, projectDir])
-  useLayoutEffect(() => {
-    // A selected card is fitted as it is drawn close up: with its title, its prompt and a picture's control row, which
-    // being selected shows, as measured while it is drawn in full; else with the row's usual height.
-    const fitted = (id: string, rect: Rect): Rect => {
-      const el = tiers.of(id) === 'full' ? worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) : null
-      return asDrawn(cardBox(rect, 'full'), el ? drawnBox(el, rect, 'full').h : null, byId.has(id))
-    }
-    navigation.places = {
-      all: () => [...byId.values(), ...cardById.values()].map((i) => i.rect),
-      selected: () =>
-        [...selected].flatMap((id) => {
-          const card = byId.get(id) ?? cardById.get(id)
-          return card ? fitted(id, card.rect) : (frameById.get(id)?.box ?? [])
-        }),
-      groups: () => frames.map((f) => f.box),
-    }
-  }, [navigation, byId, cardById, frameById, frames, selected, tiers])
+  const layout = useCanvasLayout({ scene, placed, view, navigation, rootRef, worldRef })
   useViewChannel({
     store,
     view,
@@ -416,10 +380,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           const box = bounds(visible.flatMap((i) => rectOf(i) ?? []))
           if (!box) return
           const inspector = target.kind !== 'select' || (visible.length === 1 && byId.has(id) && inspectorShown)
+          const { here } = store.operation()
           navigation.goTo(box, {
             inspector,
             ...(visible.length === 1 && { pulse: id }),
             arrived: () => {
+              if (!here()) return
               setSelection(new Set(visible))
               if (target.kind === 'inspector') store.set({ inspectorFolded: false })
               if (target.kind === 'sweep') openSweep(store, id)
@@ -428,25 +394,23 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         }
       }
     },
-    free: () => freeArea(),
+    free: layout.freeArea,
   })
   const pulsed = useView(view, (v) => v.pulsed)
   const hits = useSearchHits(store)
   const found = useMemo(() => hits && new Set(hits.map((h) => h.node)), [hits])
-  const mapPictures = useMemo(
-    () => scene.map.pictures.map((p) => ({ ...p, state: blockState(runs.get(p.id), selected.has(p.id)) })),
-    [scene.map.pictures, runs, selected],
-  )
 
   /** Makes a sweep grid beside picture `id`, then glides to it with its frame selected, whose bar runs it again. */
-  const sweep = (id: string, cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]) =>
+  const sweep = (id: string, cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]) => {
+    const { here } = store.operation()
     void act
       .createSweep(store, id, cells, title, (r) => !recipeStop(store.state, r), prices)
       .then((made) => {
-        if (!made) return
+        if (!made || !here()) return
         setSelection(new Set([made.frame]))
         navigation.goTo(made.box)
       })
+  }
 
   /** Compares the result picture `node` shows with the one beside it (`otherResult`); false when it has only one. */
   const compareResults = (node: string): boolean => {
@@ -468,7 +432,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }
 
   /** Puts the selected cards, texts as much as pictures, in a new frame around all they draw (`frameAround`), and selects it. */
-  const groupSelected = () => void act.group(store, selected).then((frame) => frame && setSelection(new Set([frame])))
+  const groupSelected = () => {
+    const { here } = store.operation()
+    void act.group(store, selected).then((frame) => {
+      if (frame && here()) setSelection(new Set([frame]))
+    })
+  }
 
   /** Tidies the selection: the one frame selected, or the pictures and frames selected, or else everything. */
   const tidySelected = () => void act.tidy(store, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
@@ -570,7 +539,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (!item) return
     const { x, y, w, h } = item.rect
     const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
-    const by = from ? measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
+    const by = from ? layout.measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
     adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }, by)
   }
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu, which is at `menu`, alike. */
@@ -704,112 +673,29 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     putDown: () => !!focusKeysRef.current?.putDown(),
   })
 
-  // A wire being drawn moves outside React; the ground draws it again with every move.
-  useEffect(() => gestureState.subscribe(() => gestureRef.current?.kind === 'link' && wires.changed()), [gestureState, gestureRef, wires])
-
-  // The box a card on media `rect` draws at its tier, and that box as drawn now, measured on the page.
-  const cardAt = (id: string, rect: Rect | null) => rect && cardBox(rect, tiers.of(id) ?? 'full')
-  const drawnAt = (id: string, rect: Rect | null) => {
-    const el = worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) ?? null
-    return rect && drawnBox(el, rect, tiers.of(id) ?? 'full')
-  }
-  // How high each card draws, measured once until the canvas draws again: it does not change as the camera moves, and
-  // the wires and the toolbar look on every frame of a pan, where a measure would lay the page out.
-  const heights = new Map<string, number | null>()
-  /** Card `id` on media `rect` as `asDrawn` has it, measured on the page when `measure` is set and not measured yet. */
-  const drawnAs = (id: string, rect: Rect | null, measure: boolean): Rect | null => {
-    const box = cardAt(id, rect)
-    if (!box) return null
-    let h = heights.get(id)
-    if (measure && h === undefined) {
-      h = drawnAt(id, rect)?.h ?? null
-      heights.set(id, h)
-    }
-    return asDrawn(box, h ?? null, byId.has(id) && (tiers.of(id) ?? 'full') === 'full')
-  }
-  // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
-  const edges = lines(doc, hidden, restOf, draft ? [draft, ...making] : making)
-  const invalid = useMemo(() => invalidWires(pickDoc, backend), [pickDoc, backend])
-  // What runs flows along the wires into it, standing still while the GPU here is busy or motion is off.
-  const running = useMemo(() => new Set([...runs.values()].flatMap((r) => (r.state === 'running' ? [r.node] : []))), [runs])
-  const flowing = quiet || motionOff() ? NO_FLOW : running
-  // The wires are hidden in depth, editing one picture, comparing and reviewing.
-  const wiresShown = !openNode && !editing && !comparing && !review
-  // A line drawn onto the new picture's card snaps to its port as onto any picture's: the card is where `landing` and
-  // the draft's own lines have it.
-  const wireRectOf = (id: string) => (id === DRAFT ? ghost : rectOf(id))
-  const grids = useMemo(
-    () => new Map(frames.filter((f) => !f.f.collapsed).map((f) => [f.node.id, membersOfFrame(f.node.id).filter((id) => byId.has(id))])),
-    [frames, membersOfFrame, byId],
-  )
-  // A frame's name keeps one size on screen over its top edge as far as the room there allows (`--name-scale`); its size
-  // is measured once until the canvas draws again, as a card's height is. `scale` sizes it as some other zoom would.
-  const nameSizes = new Map<string, { w: number; h: number } | null>()
-  const nameOf = (id: string, scale?: number): Rect | null => {
-    const world = worldRef.current
-    const box = rectOf(id)
-    if (!world || !box) return null
-    if (!nameSizes.has(id)) {
-      const el = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(id)}"] > .frame-name`)
-      nameSizes.set(id, el ? { w: el.offsetWidth, h: el.offsetHeight } : null)
-    }
-    const size = nameSizes.get(id)
-    const k = scale ?? (Number(world.style.getPropertyValue('--name-scale')) || frameNameScale(view.camera.z))
-    return size ? { x: box.x, y: box.y - size.h * k, w: size.w * k, h: size.h * k } : null
-  }
-  /**
-   * What a wire is routed round for card `id` on media `rect`: the most it draws at any tier, with a picture's control
-   * row, so a wire keeps its route as the zoom changes the tier, and with `measure`, as for a selected card, all it draws
-   * in full. A frame's name counts at its size at 100%.
-   */
-  const routedAs = (id: string, rect: Rect | null, measure: boolean): Rect | null => {
-    if (!rect) return null
-    const full = asDrawn(cardBox(rect, 'full'), null, byId.has(id))
-    const top = cardBox(rect, 'compact').y
-    const drawn = measure && (tiers.of(id) ?? 'full') === 'full' ? drawnAs(id, rect, true) : null
-    const bottom = Math.max(full.y + full.h, drawn ? drawn.y + drawn.h : -Infinity)
-    return { ...full, y: top, h: bottom - top }
-  }
-  useLayoutEffect(() => {
-    wires.set({
-      invalid,
-      lines: wiresShown ? edges : [],
-      rectOf: wireRectOf,
-      boxOf: (id) => routedAs(id, wireRectOf(id), true),
-      // A card draws its title and prompt round its media, a picture its control row too, and a selected one more, which
-      // is measured; only cards whose media is near enough for that to reach `area` are looked at. A frame's name is
-      // kept off as a card is: a wire through it cut the name in two.
-      cardsIn: (area) =>
-        index
-          .query({ x: area.x, y: area.y - SELECTED_REACH, w: area.w, h: area.h + SELECTED_REACH + CARD_REACH })
-          .flatMap((id) => (hidden.has(id) ? [] : (routedAs(id, rectOf(id), selected.has(id)) ?? [])))
-          .concat(frames.flatMap((f) => nameOf(f.node.id, 1) ?? []).filter((r) => intersects(r, area))),
-      framesIn: (area) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
-      // The page's own controls and panels over the window, which the wires keep from under, the inspector and the
-      // minimap too: measured once the canvas has drawn, since they stand still on screen while the camera moves.
-      chrome: measured([
-        ...document.querySelectorAll('.frame-header, .rail, .corner .star, .cluster, .inspector, .inspector-tab, .minimap-map'),
-      ]),
-      grids,
-      selected,
-      wire: edgeSelected,
-      // A wire let go on empty canvas stays drawn, to the panel opened where it was let go, until the panel adds what it
-      // feeds or closes. A control that asked for the panel drew none.
-      drawing: () =>
-        gestureRef.current?.kind === 'link'
-          ? gestureRef.current
-          : opened?.kind === 'add' && opened.from.from === 'output' && !opened.by
-            ? { from: opened.from.node, at: toWorld(view.camera, opened.at), target: null, zone: 'reference' }
-            : null,
-      tierOf: tiers.of,
-      flowing,
-      springs: !motionOff(),
-    })
+  const wiresShown = !elsewhere
+  useCanvasWires({
+    wires,
+    view,
+    scene,
+    placed,
+    obstacles: layout.obstacles,
+    gestures: gestureState,
+    opened,
+    wire: edgeSelected,
+    shown: wiresShown,
+    pickDoc,
+    backend,
+    draft,
+    making,
+    ghost,
+    running,
+    quiet,
   })
   const link = gesture?.kind === 'link' ? gesture : null
   // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review and a new
   // picture's card have their own.
-  const selectionShown = !openNode && !editing && !comparing && !review && !draft
+  const selectionShown = wiresShown && !draft
   // Everything selected that is drawn, frames too: what the toolbar's 删除 and the rest take, as the keys do.
   const chosen = [...selected].filter((id) => !hidden.has(id))
   const pictures = chosen.filter((id) => byId.has(id))
@@ -818,68 +704,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const chosenLabel = `已选 ${howMany(chosen.flatMap((id) => doc.nodes[id] ?? []))}`
   const frame = soloFrame ? frameById.get(soloFrame) : undefined
   const members = frame ? membersOfFrame(frame.node.id).filter((m) => byId.has(m)) : []
-  const cardOf = (id: string) => cardAt(id, restOf(id))
-  // The toolbar goes below a card whose top has no room, so it measures the card's control row, which a selected one shows.
-  const drawnOf = (id: string) => drawnAt(id, restOf(id))
-  /** Where `elements` are drawn on the canvas's screen, those drawn at all. */
-  const measured = (elements: Element[]): Rect[] => {
-    const root = rootRef.current
-    if (!root) return []
-    const at = root.getBoundingClientRect()
-    return elements
-      .map((el) => el.getBoundingClientRect())
-      .filter((r) => r.width > 0 && r.height > 0)
-      .map((r) => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }))
-  }
-  // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
-  // and the Agent's line while it shows (an empty dock has no size).
-  const floating = (): Rect[] =>
-    measured([
-      ...(rootRef.current?.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster') ?? []),
-      ...document.querySelectorAll('.agent-dock'),
-    ])
-  const inWorld = (r: Rect): Rect => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z })
-  const onScreen = (r: Rect | null): Rect | null => r && { ...toScreen(view.camera, r), w: r.w * view.camera.z, h: r.h * view.camera.z }
-  // The names of the frames not selected, which stand over the frames' top edges at one size at any zoom, so are measured.
-  const frameNames = (): Rect[] =>
-    measured(
-      [...(worldRef.current?.querySelectorAll('.frame-name') ?? [])].filter(
-        (el) => !selected.has(el.closest('[data-frame]')?.getAttribute('data-frame') ?? ''),
-      ),
-    ).map(inWorld)
-  // A selected parameter grid's column heads sit above its own frame, so unlike its name they must also keep its toolbar clear.
-  const gridHeads = (): Rect[] => measured([...(worldRef.current?.querySelectorAll('.grid-head') ?? [])]).map(inWorld)
-  // The cards the toolbar could cover near world box `near`, as drawn, whose media the index has, which what they draw
-  // round it reaches past; the frames' names; and the chrome in the corner, which it keeps off as off a card.
-  const othersNear = (near: Rect) =>
-    index
-      .query({
-        x: near.x - CARD_CHROME.right,
-        y: near.y - SELECTED_REACH,
-        w: near.w + CARD_CHROME.left + CARD_CHROME.right,
-        h: near.h + SELECTED_REACH + CARD_REACH,
-      })
-      .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
-      .concat(frameNames(), gridHeads(), floating().map(inWorld))
-  /** The cards drawn in the window other than `id`, and the selection's toolbar, on screen: what the add panel keeps off. */
-  const othersInView = (id: string): Rect[] => {
-    const seen = inWorld({ x: 0, y: 0, ...view.viewport })
-    return index
-      .query({ x: seen.x, y: seen.y - SELECTED_REACH, w: seen.w, h: seen.h + SELECTED_REACH + CARD_REACH })
-      .flatMap((other) => (other === id || hidden.has(other) ? [] : (onScreen(drawnAs(other, restOf(other), true)) ?? [])))
-      .concat(measured([...(rootRef.current?.querySelectorAll('.toolbar2d') ?? [])]))
-  }
-  /**
-   * The card a wire was drawn from, as the add panel keeps off it: its control row, which shows again as the pointer
-   * comes back to it, and its ports, which hang out of either side.
-   */
-  const wiredFrom = (id: string): Rect | null => {
-    const r = drawnAs(id, restOf(id), true)
-    return r && { x: r.x - CARD_CHROME.left, y: r.y, w: r.w + CARD_CHROME.left + CARD_CHROME.right, h: r.h }
-  }
-  const toolbarRoom = (): Rect => roomOf(rootRef.current, view)
-  // The window less all that floats over it, where an agent's pictures go (viewReport).
-  const freeArea = (): Rect => freeOf(toolbarRoom(), floating())
+  const { cardOf, drawnOf, drawnAt, onScreen, othersNear, othersInView, toolbarRoom, wiredFrom } = layout
   const inspected: Inspected | null = !selectionShown
     ? null
     : solo
@@ -901,12 +726,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       view.insets.inspector = false
     }
   }, [view, inspectorOpen])
-  useKeepGrowingInView(
-    view,
-    growing,
-    (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)),
-    () => roomOf(rootRef.current, view),
-  )
+  useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
   const toolbar =
     gesture || !selectionShown ? null : one ? (
@@ -953,14 +773,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const popName = asked?.role === PROMPT ? '提示词片段' : popInput?.name
   const popRect = popped && (popped.node === DRAFT ? ghost : byId.get(popped.node)?.rect)
   const openItem = openNode ? byId.get(openNode) : undefined
-  // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
-  // dropped, gliding back after an undo) is in reach by where it is drawn.
-  const inReach = new Set(
-    [...index.query(scene.near), ...placed.away()].filter((id) => {
-      const rect = rectOf(id)
-      return rect !== null && intersects(rect, scene.near)
-    }),
-  )
 
   return (
     <div
@@ -1029,7 +841,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             solo={solo}
             open={openItem}
             moving={gesture?.kind === 'move' ? gesture.ids : []}
-            near={inReach}
+            near={layout.inReach}
             zoom={zoom}
             settledZoom={settledZoom}
             actions={cardActions}
@@ -1227,8 +1039,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             startDraft(middle(), [], act.newRecipe(store, prompt))
             awaitStart(store, ask)
           },
-          script: () => store.set({ workspace: 'script', storyAt: center() }),
-          board: () => store.set({ workspace: 'board', firstShot: true }),
+          script: () => goTo(store, { workspace: 'script', storyAt: center() }),
+          board: () => goTo(store, { workspace: 'board', firstShot: true }),
           // In the middle of the window, as the add panel A opens does.
           add: () => {
             const { w, h } = view.viewport

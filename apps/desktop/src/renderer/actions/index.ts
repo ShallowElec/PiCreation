@@ -114,7 +114,7 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { allRects, cardKey, named, withAdded, type Added } from './added'
+export { allRects, cardKey, named, type Added } from './added'
 export { createNote, createText, dropAdded, setText, textFor, writeAdded } from './text'
 export { saveView } from './views'
 export {

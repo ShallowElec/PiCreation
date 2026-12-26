@@ -192,7 +192,7 @@ function PictureBack({ store, line }: { store: Store; line: Line }) {
     return before && !before.back ? before.at : undefined
   })
   if (at === undefined) return null
-  return <UndoButton onClick={() => void act.setCurrent(line.id, at)}>换回原图</UndoButton>
+  return <UndoButton onClick={() => void act.setCurrent(store, line.id, at)}>换回原图</UndoButton>
 }
 
 /** The one way on from the failed run of `line`: its first fix, or where what keeps the card from running is mended. */

@@ -58,6 +58,15 @@ it('使用 in 设定与素材 has the canvas show the card it adds, once the pag
   expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'added' })
 })
 
+it('a card added from a previous visit does not pull a reopened board back to the canvas', async () => {
+  const { store, page } = await used()
+  await page.settle(() => {
+    store.set({ workspace: 'script' })
+    store.set({ workspace: 'board', rev: 1 })
+  })
+  expect(store.state).toMatchObject({ workspace: 'board', showNode: null, focusShot: 's3' })
+})
+
 it('使用 in 设定与素材 puts the card clear of a picture still being made', async () => {
   const offers = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
   const recipe = defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 1 }, offers, '灯塔')

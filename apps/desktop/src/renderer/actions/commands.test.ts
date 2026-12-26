@@ -20,20 +20,22 @@ import { dismiss, toast } from '../toast'
 import { register } from '../unsaved'
 import type { Added } from './added'
 import {
+  bindPage,
   connect,
   disconnect,
   failed,
   keepLiked,
-  logFrom,
   paste,
   redo,
   removeCards,
   removeResult,
+  send,
   setRecipe,
   setRecipes,
   setSteps,
   tidy,
   undo,
+  undoStep,
   undoTask,
   UNDO_MS,
 } from './commands'
@@ -46,7 +48,7 @@ beforeEach(() => {
   vi.restoreAllMocks()
   vi.mocked(toast).mockClear()
   vi.mocked(dismiss).mockClear()
-  logFrom(new Store({ runs: [], principal: { scopes: [] } } as unknown as Session, { state: 'idle' }))
+  bindPage(new Store({ runs: [], principal: { scopes: [] } } as unknown as Session, { state: 'idle' }))
 })
 
 // The store reads the page's window and location at import, which unit tests do not have.
@@ -80,6 +82,25 @@ const changed = (rev: number, prompt: string) => ({
 
 /** Who may edit, as a session says it. */
 const principal = { id: 'user', scopes: ['edit'] }
+
+it('keeps a move and its revision on the page that sent it, even after another page is bound', async () => {
+  const first = cardsPage()
+  const next = cardsPage()
+  const answer = Promise.withResolvers<Outcome>()
+  vi.spyOn(api, 'execute').mockReturnValueOnce(answer.promise)
+  bindPage(next)
+  const moved = send('node.move', { moves: [{ id: 'p', position: { x: 120, y: 60 } }] }, { store: first })
+  const settled = first.settled()
+  expect(settled).not.toBeNull()
+  expect(next.settled()).toBeNull()
+  answer.resolve({ ok: true, result: null, rev: 1 })
+  await moved
+  expect(next.settled()).toBeNull()
+  expect(first.settled()).not.toBeNull()
+  landed(first, 1, { undo: '移动' })
+  await settled
+  expect(first.settled()).toBeNull()
+})
 
 it('shows a prompt as it is set, before and after the kernel answers, until others change it', async () => {
   let answer: (outcome: Outcome) => void = () => {}
@@ -186,6 +207,28 @@ it('sends steps again, without a word, once the page has caught up with its own 
   expect(toast).not.toHaveBeenCalled()
 })
 
+it('does not retry a stale disconnect against a document reopened at the same revision', async () => {
+  const store = cardsPage()
+  store.set({ documentId: 'one' })
+  const answer = Promise.withResolvers<Outcome>()
+  const execute = vi.spyOn(api, 'execute').mockReturnValueOnce(answer.promise).mockResolvedValue({ ok: true, result: null, rev: 2 })
+  const sent = disconnect(store, 'edge')
+  store.set({ documentId: 'two' })
+  store.set({ documentId: 'one', rev: 1 })
+  answer.resolve({ ok: false, code: 'stale', message: '', rev: 1 })
+  await sent
+  expect(execute).toHaveBeenCalledExactlyOnceWith({ command: 'edge.disconnect', args: { id: 'edge' }, documentId: 'one', baseRev: 0 })
+})
+
+it('releases a pending undo when another document takes over its revision numbers', async () => {
+  const store = cardsPage()
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 1 })
+  const pending = undoStep(store, 1)
+  store.set({ documentId: 'other', rev: 1, history: { undo: '删除', undoRev: 1 } })
+  await pending
+  expect(undo).not.toHaveBeenCalled()
+})
+
 it('connects a picture into a taken port that takes one line in place of the line there', async () => {
   const at = (id: string) => ({ ...picture('a cat'), id })
   const old = { id: 'e', from: { node: 'a', port: 'image' }, to: { node: 'c', port: 'init' } }
@@ -250,10 +293,6 @@ it('adds a text asked for over a picture clear of it, so its port does not land 
 })
 
 it('a tidy brings the whole board it tidied into sight once the page shows it moved, the cards it left alone too', async () => {
-  // A page of its own: the page counts the revisions its commands sent as its own until it has seen them, and other
-  // tests' commands would count on a page they share.
-  vi.resetModules()
-  const [{ Store }, { api }, { tidy }] = await Promise.all([import('../store'), import('../bridge'), import('./commands')])
   const at = (id: string, x: number): NodeRecord => ({ ...picture('a cat'), id, position: { x, y: 0 } })
   const session = { document: { nodes: { a: at('a', 0), b: at('b', 40), c: at('c', 9000) }, edges: {} }, rev: 0, runs: [] }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -272,15 +311,6 @@ it('a tidy brings the whole board it tidied into sight once the page shows it mo
 })
 
 it('a tidy a frame is too small for says so and offers to grow the frame, which tidies and grows it in one command', async () => {
-  // A page of its own, as for the tidy above.
-  vi.resetModules()
-  const [{ Store }, { api }, { tidy }, { toast }] = await Promise.all([
-    import('../store'),
-    import('../bridge'),
-    import('./commands'),
-    import('../toast'),
-  ])
-  vi.mocked(toast).mockClear()
   const at = (id: string, x: number): NodeRecord => ({ ...picture('a cat'), id, position: { x, y: x } })
   const frame: NodeRecord = { id: 'f', type: 'frame', position: { x: 0, y: 0 }, params: { name: '组', w: 360, h: 300, collapsed: false } }
   const session = { document: { nodes: { a: at('a', 0), b: at('b', 40), c: at('c', 80), f: frame }, edges: {} }, rev: 0, runs: [] }
@@ -668,7 +698,7 @@ it('a call refused as the projects folder is gone says so once however often it 
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   vi.mocked(toast).mockReturnValueOnce(7)
   const store = new Store({ runs: [], principal: { scopes: ['own'] } } as unknown as Session, { state: 'idle' })
-  logFrom(store)
+  bindPage(store)
   const gone = new KernelError('folder-gone', '找不到项目文件夹「作品」')
   failed(gone)
   failed(gone)
@@ -683,7 +713,7 @@ it('a call refused as the projects folder is gone says so once however often it 
 })
 
 /** A page whose token holds `scopes`, as `logPage` asks whether it may write the log. */
-const pageWith = (scopes: Scope[]) => logFrom(new Store({ runs: [], principal: { scopes } } as unknown as Session, { state: 'idle' }))
+const pageWith = (scopes: Scope[]) => bindPage(new Store({ runs: [], principal: { scopes } } as unknown as Session, { state: 'idle' }))
 
 it('a failed call whose error is in English puts its own words in 日志 under the page’s lines, from its toast, as a warning', () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)

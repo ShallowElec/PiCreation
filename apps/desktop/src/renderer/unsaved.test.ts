@@ -1,10 +1,11 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { act, createElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { LeaveQuestion } from './chrome/LeaveQuestion'
 import { mount } from './fakeDom'
 import { saveBeforeLeaving, saveToLeave } from './leave'
-import { noteSending, Store } from './store'
-import { changed, register, saveAll, useFailedSave } from './unsaved'
+import { Store } from './store'
+import { changed, register, saveAll, saveToOpen, useFailedSave } from './unsaved'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 const unloads = vi.hoisted(() => {
@@ -55,7 +56,7 @@ it('says what could not be saved, and saves the rest', async () => {
 })
 
 it('waits for the commands on their way, though nothing else is left', async () => {
-  void noteSending(new Promise<void>((resolve) => setTimeout(resolve, 1500)))
+  void store.noteSending(new Promise<void>((resolve) => setTimeout(resolve, 1500)))
   let isDone = false
   void saveToLeave(store).then(() => (isDone = true))
   await vi.advanceTimersByTimeAsync(1400)
@@ -71,6 +72,17 @@ it('saves what a field gives only as it is left, and puts the person back in it'
   vi.stubGlobal('document', { activeElement })
   expect(await leave(10)).toEqual([])
   expect([did, held.words]).toEqual([['灯塔', 'back'], ''])
+})
+
+it('asks about a new edit made while saving the previous one before a project switch', async () => {
+  const question = mount(createElement(LeaveQuestion))
+  holding('剧本：正在保存', 100)
+  const leaving = saveToOpen()
+  holding('文字：未保存')
+  await act(() => vi.advanceTimersByTimeAsync(100))
+  expect(question.text()).toBe('有修改没有保存文字：未保存放弃并打开取消')
+  await question.click('取消')
+  expect(await leaving).toBe(false)
 })
 
 it('counts what goes with the window alone only as the window goes', async () => {

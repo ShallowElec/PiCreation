@@ -180,7 +180,7 @@ function SavedViews({
                 <icon.IconButton small label="重命名" onClick={() => setRenaming(v.id)}>
                   <icon.Pencil />
                 </icon.IconButton>
-                <icon.IconButton small label="删除视图" onClick={() => void act.remove([v.id])}>
+                <icon.IconButton small label="删除视图" onClick={() => void act.remove(store, [v.id])}>
                   <icon.Trash />
                 </icon.IconButton>
               </>

@@ -63,6 +63,18 @@ it('a late reply after a handover neither enters the new history nor releases th
   expect(prompt.mock.calls).toEqual([['灯塔'], ['海岸']])
 })
 
+it('does not attach an old turn to a reopened document in the same window', async () => {
+  const pending = Promise.withResolvers<{ turn: string }>()
+  vi.spyOn(api, 'agentPrompt').mockReturnValueOnce(pending.promise)
+  const { store, shown } = line()
+  await shown.type(FIELD, '灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() => store.set({ documentId: 'reopened' }))
+  await shown.settle(() => pending.resolve({ turn: 'old' }))
+  expect(store.state.agentPrompts).toEqual([])
+  expect(shown.valueOf(FIELD)).toBe('灯塔')
+})
+
 it('sending a reviewed proposal leaves even an identical studio draft alone', async () => {
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
   const { store, shown } = line()

@@ -546,6 +546,36 @@ it('asks before another project opens while words are not saved, and keeps them 
   expect([opens.mock.calls, page.said()]).toEqual([[['/projects/other']], []])
 })
 
+it.each([
+  { choice: '取消', result: expect.any(Stays), visits: [] },
+  { choice: '放弃并打开', result: undefined, visits: [['/p/other/']] },
+])('asks about words typed while a server opens a project and respects $choice', async ({ choice, result, visits }) => {
+  const { edit, disconnect, read } = open()
+  const page = mount(<LeaveQuestion />)
+  const assign = vi.fn()
+  const locationBefore = location
+  vi.stubGlobal('location', { ...location, assign })
+  const reply = Promise.withResolvers<{ navigate: string }>()
+  vi.spyOn(api, 'openProject').mockReturnValueOnce(reply.promise)
+  try {
+    const opened = projects.open('/projects/other').catch((error: unknown) => error)
+    await page.settle()
+    disconnect()
+    await edit(written('潮水退去了。'))
+    reply.resolve({ navigate: '/p/other/' })
+    await page.settle()
+    expect(page.text()).toContain('「第 1 集」的剧本：未连接')
+    expect(assign).not.toHaveBeenCalled()
+    await page.click(choice)
+    expect(await opened).toEqual(result)
+    expect(assign.mock.calls).toEqual(visits)
+    expect(storyIn(read().film).script).toBe('潮水退去了。')
+  } finally {
+    heard.get('pagehide')?.({})
+    vi.stubGlobal('location', locationBefore)
+  }
+})
+
 it('saves what was typed right before another project opens, and asks nothing', async () => {
   const { edit, stored, saves } = open()
   const opens = vi.spyOn(api, 'openProject').mockResolvedValue(null)

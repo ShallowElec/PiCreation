@@ -12,7 +12,7 @@ import { recipeStop } from '../canvas/CardControls'
 import { useDrawn, variantOf, type SaidCost, type SaidCosts } from '../canvas/prices'
 import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
 import { mount } from '../fakeDom'
-import { noteSending, Store } from '../store'
+import { Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { storyOf } from '../storyboard/fakeStory'
 import { dropFiles, endsInEdit, register } from '../unsaved'
@@ -229,7 +229,7 @@ it.each(presses)(
     vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'v', ids: ['v'] }, rev: 1 })
     const redraw = drawing(store, saying({ cost: usd(0.3) }, 1))
     const saving = Promise.withResolvers<void>()
-    void noteSending(saving.promise)
+    void store.noteSending(saving.promise)
     const pressed = press(store)
     redraw(saying({ cost: usd(0.9) }, 4))
     saving.resolve()
@@ -504,7 +504,6 @@ it('a sweep of a picture a text describes keeps the text on the cells whose desc
       },
       edges: { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } } },
     },
-    // At the revision the tests before left the kernel at, so the sweep, which waits to be caught up, does not wait.
     rev: 1,
     runs: [],
     backend,

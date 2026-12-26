@@ -484,7 +484,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         }
         if (made) {
           const visit = page.due ? step : undefined
-          const { rev: at, why } = await act.putStep(page.node, { after: page.step, step: made }, { rev, documentId }, visit)
+          const { rev: at, why } = await act.putStep(store, page.node, { after: page.step, step: made }, { rev, documentId }, visit)
           if (at >= 0) await store.received(documentId, at)
           if (!press.holds()) return
           if (why) return act.tell(why)
