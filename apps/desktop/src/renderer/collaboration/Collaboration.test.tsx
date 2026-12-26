@@ -8,7 +8,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { covered } from '../modal'
 import { Store } from '../store'
-import { CollaborationButton, CollaborationProvider } from './Collaboration'
+import { CollaborationButton, CollaborationProvider, CollaborationSettings } from './Collaboration'
 import type { openPeerLink } from './link'
 
 const clipboard = vi.hoisted(() => ({ writeText: vi.fn(() => Promise.resolve()) }))
@@ -38,6 +38,8 @@ function page(scopes = ['view', 'edit', 'own']) {
       document: { nodes: {}, edges: {} },
       project: { name: '海边灯塔', dir: '/projects/lighthouse' },
       preferences: {},
+      plugins: { plugins: [], problems: [], allowsUnlisted: false },
+      components: [],
       principal: { scopes },
       contributions: { entries: [] },
     } as unknown as Session,
@@ -75,6 +77,102 @@ it('hides collaboration until the local owner enables an available service', asy
   )
   await shown.settle()
   expect(shown.said()).not.toContain('协作')
+})
+
+it('offers EasyTier only after its plugin and runtime arrive and saves the local choice in either direction', async () => {
+  const store = page()
+  const settings = { available: true, enabled: true }
+  vi.mocked(api.peerSettings).mockResolvedValue(settings)
+  const save = vi
+    .spyOn(api, 'peerEasyTier')
+    .mockResolvedValueOnce({ ...settings, easyTier: 'enabled' })
+    .mockResolvedValueOnce({ ...settings, easyTier: 'available' })
+  const shown = mount(
+    <CollaborationProvider store={store}>
+      <CollaborationSettings store={store} />
+    </CollaborationProvider>,
+  )
+  const toggle = () => shown.tagged('button').find((b) => b['aria-label'] === 'EasyTier 直连')
+  await shown.settle()
+  expect(toggle()).toHaveProperty('disabled')
+  await shown.click('在插件目录安装「EasyTier 直连」')
+  expect(store.state.place).toMatchObject({ place: 'plugins', section: 'catalog' })
+  const plugin = {
+    id: 'picreation.easytier',
+    name: 'EasyTier 直连',
+    version: '1.0.0',
+    dir: 'easytier',
+    builtIn: false,
+    enabled: true,
+    state: 'active' as const,
+    settings: [],
+    credentials: [],
+    processes: [],
+  }
+  for (const [state, hint] of [
+    ['off', '在「已安装」启用「EasyTier 直连」'],
+    ['failed', '「EasyTier 直连」启动失败，查看详情'],
+  ] as const) {
+    await shown.settle(() => store.set({ plugins: { ...store.state.plugins, plugins: [{ ...plugin, state, enabled: state !== 'off' }] } }))
+    expect(shown.said()).toContain(hint)
+    await shown.click(hint)
+    expect(store.state.place).toMatchObject({ place: 'plugins', section: 'plugins', plugin: plugin.id })
+  }
+  vi.mocked(api.peerSettings).mockResolvedValue({ ...settings, easyTier: 'missing' })
+  await shown.settle(() => store.set({ plugins: { ...store.state.plugins, plugins: [plugin] } }))
+  expect(toggle()).toHaveProperty('disabled')
+  await shown.click('在「引擎与平台」下载 EasyTier Core 组件')
+  expect(store.state.place).toMatchObject({ place: 'engines', setting: 'easytier-core' })
+  vi.mocked(api.peerSettings).mockResolvedValue({ ...settings, easyTier: 'available' })
+  await shown.settle(() =>
+    store.set({ components: [{ id: 'easytier-core', owner: plugin.id, name: 'EasyTier', purpose: '直连', state: 'installed' }] }),
+  )
+  expect(shown.text()).toContain('DreamLife 上海')
+  expect(shown.text()).toContain('第三方 STUN')
+  expect(shown.text()).toMatch(/公网 IP\s*和端口/)
+  expect(toggle()?.['aria-checked']).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+  await shown.click('EasyTier 直连')
+  expect(toggle()?.['aria-checked']).toBe(true)
+  await shown.click('EasyTier 直连')
+  expect(toggle()?.['aria-checked']).toBe(false)
+  expect(save.mock.calls).toEqual([[true], [false]])
+})
+
+it('locks the choice in a room and distinguishes EasyTier from a fallback relay', async () => {
+  const store = page()
+  vi.mocked(api.peerSettings).mockResolvedValue({
+    available: true,
+    enabled: true,
+    origin: 'https://collab.example.com',
+    easyTier: 'enabled',
+  })
+  const shown = mount(
+    <CollaborationProvider store={store}>
+      <CollaborationButton />
+      <CollaborationSettings store={store} />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  expect(shown.tagged('button').find((b) => b['aria-label'] === 'EasyTier 直连')).toHaveProperty('disabled')
+  const [, , receive] = link.mock.calls[0] as unknown as Parameters<typeof openPeerLink>
+  const approved: PeerUpdate = { state: { ...room, phase: 'approved', easyTier: 'connecting' }, signals: [], outgoing: [] }
+  await shown.settle(() => receive(approved, 'connecting'))
+  expect(shown.text()).toContain('EasyTier 打洞中')
+  const connected = { ...room, phase: 'connected' as const }
+  await shown.settle(() => receive({ ...approved, state: { ...connected, easyTier: 'connected' } }, 'direct'))
+  expect(shown.text()).toContain('仅查看 · EasyTier 直连')
+  await shown.settle(() => receive({ ...approved, state: { ...connected, easyTier: 'fallback' } }, 'relay'))
+  expect(shown.text()).toContain('已切回原线路 · 中转')
+  expect(shown.text()).not.toContain('仅查看 · EasyTier')
+  vi.mocked(api.peerHost).mockResolvedValueOnce({ ...room, room: '2c52d611-5399-4bb2-befa-78b17d409002' })
+  await shown.click('添加邀请')
+  await shown.click('结束')
+  expect(shown.text()).toContain('成员 1')
+  await shown.click('收起')
+  expect(shown.tagged('button').find((b) => b['aria-label'] === 'EasyTier 直连')).toHaveProperty('disabled')
 })
 
 it('still accepts an invitation when this device can no longer create rooms', async () => {

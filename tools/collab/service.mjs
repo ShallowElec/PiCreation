@@ -63,6 +63,13 @@ function text(value, limit, label) {
   return value
 }
 
+// Only the two devices verify the signed key exchange. It is never part of the invitation or service state on disk.
+function easyTierMessage(value) {
+  if (value === undefined) return
+  if (typeof value !== 'string' || !value || Buffer.byteLength(value) > 4096) throw fail(400, 'invalid EasyTier message')
+  return value
+}
+
 async function readable(file) {
   const info = await stat(file)
   if (!info.isFile()) throw new Error(`${file} is not a file`)
@@ -323,6 +330,7 @@ export function createCollabService({ config, secrets: initialSecrets, loadSecre
           id: roomId,
           creatorId: owner.id,
           ownerKey,
+          easyTier: given.easyTier === true,
           expiresAt: clock() + SESSION_MS,
           sessions: new Map(),
           invitations: new Map(),
@@ -368,17 +376,19 @@ export function createCollabService({ config, secrets: initialSecrets, loadSecre
         if (current.requests.size || [...current.sessions.values()].some((item) => item.role === 'member'))
           throw fail(409, 'room already has a member')
         const key = publicKey(given.memberKey)
+        const offer = easyTierMessage(given.easyTier)
         const waitToken = secret()
         const pending = {
           id: random(),
           key,
+          easyTier: current.easyTier && offer !== undefined,
           waitToken: digest(waitToken),
           verifyCode: shortCode(current.id, current.ownerKey, key),
           expiresAt: invitation.expiresAt,
         }
         current.requests.set(pending.id, pending)
         current.invitations.delete(invitation.id)
-        publish(current, 'owner', { type: 'join', requestId: pending.id, memberKey: key })
+        publish(current, 'owner', { type: 'join', requestId: pending.id, memberKey: key, ...(pending.easyTier && { easyTier: offer }) })
         return reply(response, 202, {
           requestId: pending.id,
           waitToken,
@@ -391,13 +401,14 @@ export function createCollabService({ config, secrets: initialSecrets, loadSecre
       if (request.method === 'POST' && operation === 'approve') {
         const caller = session(request, current)
         if (caller.role !== 'owner') throw fail(403, 'only the owner can approve')
-        const { requestId } = await body(request)
+        const { requestId, easyTier } = await body(request)
         const id = text(requestId, 64, 'request id')
         // A repeat from this room's owner returns the receipt, never another token or approval event.
         const receipt = current.sessions.get('member')?.approval
         if (receipt?.id === id) return reply(response, 200, receipt.result)
         const pending = current.requests.get(id)
         if (!pending || expired(pending)) throw fail(404, 'join request not found')
+        const answer = easyTierMessage(easyTier)
         const memberToken = secret()
         const result = { approved: true, ownerKey: current.ownerKey, memberKey: pending.key, verifyCode: pending.verifyCode }
         current.sessions.set('member', {
@@ -418,6 +429,7 @@ export function createCollabService({ config, secrets: initialSecrets, loadSecre
           ownerKey: current.ownerKey,
           memberKey: pending.key,
           verifyCode: pending.verifyCode,
+          ...(pending.easyTier && answer && { easyTier: answer }),
           expiresAt: current.expiresAt,
         })
         return reply(response, 200, result)

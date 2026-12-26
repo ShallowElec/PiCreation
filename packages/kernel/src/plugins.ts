@@ -5,6 +5,8 @@ import { newer } from './runtimes'
 import { saying, worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
+export const EASY_TIER_PLUGIN = 'picreation.easytier'
+
 export interface FoundPlugin {
   manifest: Manifest
   dir: string
@@ -73,6 +75,8 @@ export async function discoverPlugins(
         problems.push({ dir, reason, ...(detail && { detail }) })
         continue
       }
+      // Source builds scan the entire catalog. An optional plugin must not supersede the user's installed copy.
+      if (parent === updates?.bundled && manifest.id === EASY_TIER_PLUGIN) continue
       const earlier = plugins.find((p) => p.manifest.id === manifest.id)
       const update = earlier !== undefined && bundled.has(earlier) && !!updates?.installed.includes(parent)
       if (update && !newer(manifest.version, earlier.manifest.version)) {

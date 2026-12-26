@@ -925,6 +925,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway ? options.keychain : undefined)
+  const stopWatchingComponents = common.on('components', collaboration.componentsChanged)
   const colab = colabRoutes(parts, !gateway)
   const setAgentMode = modeSetter({
     standings,
@@ -1090,6 +1091,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       stopRevocations()
       stopQuestions?.()
       serverAdmin?.stop()
+      stopWatchingComponents()
       await part('the collaboration', collaboration.close())
       await part('remote access', remote.close())
       await part('the share links', lanShare.close())

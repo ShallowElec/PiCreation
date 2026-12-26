@@ -47,6 +47,7 @@ await cp(plugins, join(app, 'plugins'), {
   recursive: true,
   filter: (path) => {
     const parts = relative(plugins, path).split(sep)
+    if (parts[0] === 'easytier') return false
     const file = parts.at(-1) ?? ''
     return !parts.includes('node_modules') && !parts.includes('test') && !/\.test\.ts$|^tsconfig\.json$|^package\.json$/.test(file)
   },

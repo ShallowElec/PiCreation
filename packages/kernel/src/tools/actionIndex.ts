@@ -321,6 +321,7 @@ const outputs: Readonly<Record<string, string>> = {
   'remote.set': 'Remote access state.',
   'lanShare.set': 'LAN sharing state.',
   peerEnable: 'Collaboration settings.',
+  peerEasyTier: 'Collaboration settings.',
   peerHost: 'Collaboration room.',
   peerAccept: 'Collaboration room or null. Use the review id after the person compares the identity in 协作.',
 }

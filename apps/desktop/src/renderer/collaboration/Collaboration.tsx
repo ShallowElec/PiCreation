@@ -13,9 +13,11 @@ import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import * as icon from '../icons'
 import { holdModal } from '../modal'
+import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
-import { holds, useStore, type Store } from '../store'
+import { holds, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
+import { Switch } from '../ui/inputs'
 import { Card, Status } from '../ui/labels'
 import { openPeerLink } from './link'
 import { PeerCut } from './PeerCut'
@@ -24,6 +26,9 @@ import { PeerAssets, PeerLayout, PeerMedia } from './PeerMedia'
 type Connection = 'connecting' | 'direct' | 'relay' | 'paused'
 type ReviewKind = 'service' | 'invite'
 type SharedView = 'canvas' | 'script' | 'board' | 'edit'
+const easyTierPlugin = 'picreation.easytier'
+const easyTierCore = 'easytier-core'
+const easyTierState = (s: State) => s.plugins.plugins.find((p) => p.id === easyTierPlugin)?.state
 const genericError = '协作出错，请重试'
 const errorMessage = (reason: unknown) => wordsOf(reason, genericError)
 const copyText = (text: string, label: string) =>
@@ -70,7 +75,7 @@ interface Collaboration {
   review: Review | null
   busy: boolean
   settings: PeerSettings | null
-  enable(enabled: boolean): Promise<void>
+  saveSettings(change: Promise<PeerSettings>): Promise<void>
   members: HostedMember[]
   addMember(permission: PeerPermission): Promise<void>
   endMember(room: string): Promise<void>
@@ -102,7 +107,7 @@ const CollaborationContext = createContext<Collaboration>({
   review: null,
   busy: false,
   settings: null,
-  enable: async () => undefined,
+  saveSettings: async () => undefined,
   members: [],
   addMember: async () => undefined,
   endMember: async () => undefined,
@@ -253,6 +258,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     await Promise.all(ids.map((id) => endMember(id)))
   }
 
+  const plugin = useStore(store, easyTierState)
+  const core = useStore(store, (s) => plugin && s.components.find((c) => c.id === easyTierCore)?.state)
   useEffect(() => {
     let live = true
     void api.peerSettings().then(
@@ -262,7 +269,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     return () => {
       live = false
     }
-  }, [])
+  }, [plugin, core])
 
   useEffect(() => {
     const links = memberLinks.current
@@ -494,12 +501,15 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       setError(errorMessage(reason))
     }
   }
-  const enable = async (next: boolean) => {
+  const saveSettings = async (change: Promise<PeerSettings>) => {
     setError(null)
+    setBusy(true)
     try {
-      setSettings(await api.peerEnable(next))
+      setSettings(await change)
     } catch (reason) {
       setError(errorMessage(reason))
+    } finally {
+      setBusy(false)
     }
   }
   const value: Collaboration = {
@@ -528,7 +538,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     review,
     busy,
     settings,
-    enable,
+    saveSettings,
     members,
     addMember,
     endMember,
@@ -568,10 +578,13 @@ export function CollaborationButton({ home = false }: { home?: boolean }) {
 
 export function CollaborationSettings({ store }: { store: Store }) {
   const own = useStore(store, (s) => holds(s, 'own'))
+  const plugin = useStore(store, easyTierState)
   const collaboration = useCollaboration()
   const [value, setValue] = useState('')
   if (!own || !collaboration.settings?.available) return null
   const { settings, review } = collaboration
+  const easyTier = plugin && plugin !== 'active' && plugin !== 'idle' ? undefined : settings.easyTier
+  const ready = easyTier === 'available' || easyTier === 'enabled'
   return (
     <section className="settings-group" aria-label="协作服务" data-setting="collaboration">
       <header>
@@ -579,7 +592,12 @@ export function CollaborationSettings({ store }: { store: Store }) {
       </header>
       <label className="collaboration-setting">
         <span>启用协作</span>
-        <input type="checkbox" checked={settings.enabled} onChange={(e) => void collaboration.enable(e.currentTarget.checked)} />
+        <input
+          type="checkbox"
+          checked={settings.enabled}
+          disabled={collaboration.busy}
+          onChange={(e) => void collaboration.saveSettings(api.peerEnable(e.currentTarget.checked))}
+        />
       </label>
       {settings.enabled && (
         <>
@@ -593,6 +611,42 @@ export function CollaborationSettings({ store }: { store: Store }) {
               </button>
             </div>
           )}
+          <div className="collaboration-route">
+            <div className="collaboration-setting">
+              <span>EasyTier 直连</span>
+              <Switch
+                label="EasyTier 直连"
+                checked={easyTier === 'enabled'}
+                disabled={!ready || collaboration.busy || !!collaboration.room}
+                onChange={(on) => void collaboration.saveSettings(api.peerEasyTier(on))}
+              />
+            </div>
+            <p className="collaboration-note">
+              {ready ? (
+                <>
+                  双方开启且发起人同意后，才尝试直连。打洞时，DreamLife 上海节点和 EasyTier 默认的第三方 STUN 服务能看到你的公网 IP
+                  和端口，不转发协作数据。失败后切回原线路，仅由原协作服务中转。
+                  {collaboration.room && '结束协作后可更改。'}
+                </>
+              ) : easyTier === 'missing' ? (
+                <button type="button" className="link" onClick={() => jump(store, { ...placeAt('engine'), setting: easyTierCore })}>
+                  在「引擎与平台」下载 EasyTier Core 组件
+                </button>
+              ) : plugin ? (
+                <button type="button" className="link" onClick={() => jump(store, placeAt('plugins', easyTierPlugin))}>
+                  {plugin === 'off'
+                    ? '在「已安装」启用「EasyTier 直连」'
+                    : plugin === 'failed'
+                      ? '「EasyTier 直连」启动失败，查看详情'
+                      : '查看「EasyTier 直连」插件状态'}
+                </button>
+              ) : (
+                <button type="button" className="link" onClick={() => jump(store, placeAt('catalog'))}>
+                  在插件目录安装「EasyTier 直连」
+                </button>
+              )}
+            </p>
+          </div>
           <label className="collaboration-import">
             <span>导入服务</span>
             <textarea aria-label="服务配置" value={value} onChange={(e) => setValue(e.currentTarget.value)} placeholder="粘贴服务配置" />
@@ -895,24 +949,21 @@ function ReviewSteps({ review, onCheck, onAccept }: { review: Review; onCheck():
   )
 }
 
+function routeLabel({ easyTier }: PeerRoom, connection: Connection | null) {
+  if (connection === 'paused') return '已暂停'
+  if (easyTier === 'fallback') return `已切回原线路 · ${connection === 'relay' ? '中转' : connection === 'direct' ? '直连' : '连接中'}`
+  if (connection === 'relay') return '中转'
+  if (connection === 'direct') return easyTier === 'connected' ? 'EasyTier 直连' : '直连'
+  return easyTier === 'connecting' ? 'EasyTier 打洞中' : undefined
+}
+
 function RoomStatus({ room, connection, onRestart }: { room: PeerRoom; connection: Connection | null; onRestart?(): Promise<void> }) {
   const paused = connection === 'paused' || room.phase === 'paused'
+  const pending = room.phase === 'checking' ? (room.owner ? '待确认' : '等待同意') : room.phase === 'waiting' ? '等待加入' : '连接中'
   return (
     <div className="collaboration-status">
       <Status tone={paused ? 'warn' : connection === 'relay' ? 'info' : 'ok'}>
-        {paused
-          ? '协作已暂停'
-          : connection === 'relay'
-            ? '中转'
-            : connection === 'direct'
-              ? '直连'
-              : room.phase === 'checking'
-                ? room.owner
-                  ? '待确认'
-                  : '等待同意'
-                : room.phase === 'waiting'
-                  ? '等待加入'
-                  : '连接中'}
+        {paused ? '协作已暂停' : (routeLabel(room, connection) ?? pending)}
       </Status>
       {!room.owner && room.phase === 'connected' && (
         <span className="collaboration-note">{room.permission === 'edit' ? '可编辑' : '仅查看'}</span>
@@ -988,8 +1039,7 @@ function OwnerRooms({
         {rooms.map(({ room, connection }) => (
           <div className="collaboration-member" key={room.room}>
             <span>
-              {room.permission === 'edit' ? '可编辑' : '仅查看'} ·{' '}
-              {connection === 'relay' ? '中转' : connection === 'direct' ? '直连' : connection === 'paused' ? '已暂停' : '等待'}
+              {room.permission === 'edit' ? '可编辑' : '仅查看'} · {routeLabel(room, connection) ?? '等待'}
             </span>
             {room.code && <code>{room.code}</code>}
             {room.invite && (

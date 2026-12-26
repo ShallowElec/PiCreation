@@ -57,6 +57,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/server"
           tar -xzf dist/server/*.tar.gz -C "$RUNNER_TEMP/server" --strip-components=1
+          test ! -e "$RUNNER_TEMP/server/app/plugins/easytier/manifest.json"
           "$RUNNER_TEMP/server/bin/picreation-server" serve --root "$RUNNER_TEMP/root" &
           server=$!
           for _ in $(seq 60); do curl -sf http://127.0.0.1:47610/hello && break; sleep 1; done

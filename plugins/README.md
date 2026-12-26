@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Each folder here is one plugin, built in with the app. A new plugin is a pull request that adds a folder; one plugin per pull request. What a manifest can declare is in [ARCHITECTURE.md](../ARCHITECTURE.md#plugins).
+Each folder here is one plugin. The app bundles them except for [EasyTier](easytier/), which users install and update separately from the catalog. A new plugin is a pull request that adds a folder; one plugin per pull request. What a manifest can declare is in [ARCHITECTURE.md](../ARCHITECTURE.md#plugins).
 
 ## A plugin's folder
 

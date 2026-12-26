@@ -166,6 +166,69 @@ describe('the independent collaboration service', () => {
     expect(memberRelay.status).toBe(200)
   })
 
+  it.each([
+    { optIn: true, offer: 'member-key', answer: 'owner-key' },
+    { optIn: undefined, offer: 'member-key', answer: 'owner-key' },
+    { optIn: true, offer: undefined, answer: 'owner-key' },
+    { optIn: true, offer: 'member-key', answer: undefined },
+  ])('only forwards negotiated EasyTier keys (owner $optIn, offer $offer, answer $answer)', async ({ optIn, offer, answer }) => {
+    await opened()
+    const ownerKey = pem()
+    const creator = await issueCreator({ state: directory, ownerKey })
+    const { value: room } = await call('/rooms', {
+      method: 'POST',
+      headers: auth(creator.credential),
+      ...json({ ownerKey, easyTier: optIn }),
+    })
+    const path = `/rooms/${room.roomId}`
+    const headers = auth(room.ownerToken)
+    const { value: invite } = await call(`${path}/invite`, { method: 'POST', headers })
+    expect(invite).not.toHaveProperty('easyTier')
+    const { value: pending } = await call(`${path}/join`, {
+      method: 'POST',
+      ...json({ invite: invite.invite, memberKey: pem(), easyTier: offer }),
+    })
+    const events = (token) => fetch(`http://127.0.0.1:${server.address.port}${path}/events`, { headers: auth(token) })
+    const owner = await events(room.ownerToken)
+    const approve = (easyTier) => call(`${path}/approve`, { method: 'POST', headers, ...json({ requestId: pending.requestId, easyTier }) })
+    const receipt = await approve(answer)
+    expect(receipt.status).toBe(200)
+    expect(await approve('replacement')).toEqual(receipt)
+    const member = await events(pending.waitToken)
+    expect((await call(path, { method: 'DELETE', headers })).status).toBe(200)
+    const join = await owner.text()
+    const approved = await member.text()
+    expect(join).toContain('event: join')
+    expect(approved).toContain('event: approved')
+    if (optIn && offer) expect(join).toContain(`"easyTier":"${offer}"`)
+    else expect(join).not.toContain('"easyTier"')
+    if (optIn && offer && answer) expect(approved).toContain(`"easyTier":"${answer}"`)
+    else expect(approved).not.toContain('"easyTier"')
+    expect(approved).not.toContain('replacement')
+  })
+
+  it('rejects oversized EasyTier messages before consuming the invitation or approval', async () => {
+    await opened()
+    const ownerKey = pem()
+    const creator = await issueCreator({ state: directory, ownerKey })
+    const { value: room } = await call('/rooms', {
+      method: 'POST',
+      headers: auth(creator.credential),
+      ...json({ ownerKey, easyTier: true }),
+    })
+    const path = `/rooms/${room.roomId}`
+    const headers = auth(room.ownerToken)
+    const { value: invite } = await call(`${path}/invite`, { method: 'POST', headers })
+    const memberKey = pem()
+    const join = (easyTier) => call(`${path}/join`, { method: 'POST', ...json({ invite: invite.invite, memberKey, easyTier }) })
+    const oversized = '测'.repeat(1366)
+    expect((await join(oversized)).status).toBe(400)
+    const { value: pending } = await join('offer')
+    const approve = (easyTier) => call(`${path}/approve`, { method: 'POST', headers, ...json({ requestId: pending.requestId, easyTier }) })
+    expect((await approve(oversized)).status).toBe(400)
+    expect((await approve('answer')).status).toBe(200)
+  })
+
   it('rejects reused invitations, revoked creators and oversized signals without persisting signal contents', async () => {
     await opened()
     const ownerKey = pem()

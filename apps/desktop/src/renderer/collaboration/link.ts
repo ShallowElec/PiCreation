@@ -19,7 +19,7 @@ function signalFrom(signal: PeerSignal) {
   return { ...signal, value }
 }
 
-/** Keeps one renderer-side WebRTC link in step with the kernel's authorised collaboration state. */
+/** The kernel carries EasyTier frames itself; the page owns WebRTC only when that path is not in use. */
 export function openPeerLink(
   api: Api,
   initialRoom: PeerRoom,
@@ -115,6 +115,10 @@ export function openPeerLink(
     if (room.phase === 'paused') {
       transport.close()
       pause()
+      return
+    }
+    if (room.easyTier === 'connecting' || room.easyTier === 'connected') {
+      update(room.easyTier === 'connected' ? 'direct' : 'connecting')
       return
     }
     if (next.outgoing.length) outgoing.push(...next.outgoing)

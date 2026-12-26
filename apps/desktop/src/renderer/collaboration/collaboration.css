@@ -254,6 +254,7 @@
   background: transparent;
 }
 
+.collaboration-status,
 .collaboration-draft {
   flex-wrap: wrap;
 }
@@ -391,4 +392,15 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.collaboration-route {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+  line-height: 1.6;
+}
+
+.collaboration-route .ui-switch:disabled {
+  opacity: 0.5;
 }

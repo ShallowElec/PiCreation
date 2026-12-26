@@ -177,8 +177,19 @@ const signalEventSchema = z
     seq: z.number().int().positive(),
   })
   .strict()
+const easyTierMessage = z
+  .string()
+  .min(1)
+  .refine((text) => Buffer.byteLength(text) <= 4096, 'EasyTier 握手过大')
+  .optional()
 const joinEventSchema = z
-  .object({ type: z.literal('join'), requestId: z.string().uuid(), memberKey: z.string().min(1), seq: z.number().int().positive() })
+  .object({
+    type: z.literal('join'),
+    requestId: z.string().uuid(),
+    memberKey: z.string().min(1),
+    easyTier: easyTierMessage,
+    seq: z.number().int().positive(),
+  })
   .strict()
 const approvedEventSchema = z
   .object({
@@ -187,6 +198,7 @@ const approvedEventSchema = z
     memberToken: z.string().min(1),
     ownerKey: z.string().min(1),
     memberKey: z.string().min(1),
+    easyTier: easyTierMessage,
     verifyCode: z.string().regex(/^[A-Z0-9]{3}-[A-Z0-9]{3}$/),
     expiresAt: z.number().int().positive(),
     seq: z.number().int().positive(),
@@ -378,20 +390,26 @@ export class CollaborationClient {
     })
   }
 
-  #privateKey() {
+  #privateKey(sender?: string) {
     const identity = this.#saved().identity
     if (!identity) throw new Error('协作设备尚未初始化')
+    if (sender !== undefined && sender !== identity.publicKey) throw new Error('协作设备不匹配')
     return identity.privateKey
   }
 
   signHandshake(claim: HandshakeClaim): Signed<HandshakeClaim> {
     this.#validHandshake(claim)
-    return { payload: claim, signature: base64(sign(null, Buffer.from(canonical(claim)), this.#privateKey())) }
+    return { payload: claim, signature: base64(sign(null, Buffer.from(canonical(claim)), this.#privateKey(claim.sender))) }
   }
 
   verifyHandshake(signed: Signed<HandshakeClaim>, peerKey: string): void {
     this.#validHandshake(signed.payload)
-    if (!verify(null, Buffer.from(canonical(signed.payload)), createPublicKey(peerKey), fromBase64(signed.signature)))
+    const key = createPublicKey(peerKey)
+    if (
+      signed.payload.sender !== peerKey ||
+      key.asymmetricKeyType !== 'ed25519' ||
+      !verify(null, Buffer.from(canonical(signed.payload)), key, fromBase64(signed.signature))
+    )
       throw new Error('协作设备验证失败')
   }
 
@@ -489,13 +507,13 @@ export class CollaborationClient {
     return { serviceId: parsed.serviceId, publicKey: parsed.publicKey, nonce }
   }
 
-  async createRoom(serviceId: string): Promise<{ room: string; expiresAt: number }> {
+  async createRoom(serviceId: string, easyTier?: boolean): Promise<{ room: string; expiresAt: number }> {
     const service = this.creator(serviceId)
     const device = await this.identity()
     const answer = await this.#request(service, '/rooms', {
       method: 'POST',
       bearer: service.credential,
-      body: { ownerKey: device.publicKey },
+      body: { ownerKey: device.publicKey, ...(easyTier && { easyTier: true }) },
     })
     const parsed = z
       .object({
@@ -527,12 +545,17 @@ export class CollaborationClient {
       .parse(answer)
   }
 
-  async join(serviceId: string, room: string, invite: string): Promise<{ request: string; verifyCode: string; expiresAt: number }> {
+  async join(
+    serviceId: string,
+    room: string,
+    invite: string,
+    easyTier?: string,
+  ): Promise<{ request: string; verifyCode: string; expiresAt: number }> {
     const service = this.service(serviceId)
     const device = await this.identity()
     const answer = await this.#request(service, `/rooms/${this.#id(room)}/join`, {
       method: 'POST',
-      body: { invite, memberKey: device.publicKey },
+      body: { invite, memberKey: device.publicKey, easyTier: easyTierMessage.parse(easyTier) },
     })
     const parsed = z
       .object({
@@ -558,18 +581,18 @@ export class CollaborationClient {
     return { request: parsed.requestId, verifyCode: parsed.verifyCode, expiresAt: parsed.expiresAt }
   }
 
-  async joinInvite(invite: TrustedInvite): Promise<{ request: string; verifyCode: string; expiresAt: number }> {
+  async joinInvite(invite: TrustedInvite, easyTier?: string): Promise<{ request: string; verifyCode: string; expiresAt: number }> {
     const accepted = await this.acceptMemberInvite(invite)
-    return this.join(accepted.serviceId, accepted.room, accepted.invite)
+    return this.join(accepted.serviceId, accepted.room, accepted.invite, easyTier)
   }
 
-  async approve(serviceId: string, room: string, request: string): Promise<{ verifyCode: string }> {
+  async approve(serviceId: string, room: string, request: string, easyTier?: string): Promise<{ verifyCode: string }> {
     const service = this.service(serviceId)
     const session = this.#owner(serviceId, room)
     const answer = await this.#request(service, `/rooms/${this.#id(room)}/approve`, {
       method: 'POST',
       bearer: session.token,
-      body: { requestId: this.#id(request) },
+      body: { requestId: this.#id(request), easyTier: easyTierMessage.parse(easyTier) },
     })
     const parsed = z
       .object({
