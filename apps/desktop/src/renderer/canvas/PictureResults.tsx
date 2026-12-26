@@ -110,10 +110,16 @@ export function PictureResults({ store, page, mayEdit }: { store: Store; page: E
     0,
     results.findIndex((r) => r.on),
   )
+  const current = results[chosen]
   const scrolls = results.length > ABREAST
   const pair = results.length === 2
   return (
-    <section className={`edit-results${scrolls ? ' scrolls' : ''}${pair ? ' pair' : ''}`} aria-label="结果">
+    <section
+      className={`edit-results${scrolls ? ' scrolls' : ''}${pair ? ' pair' : ''}`}
+      data-original={!link || undefined}
+      data-peeking={page.look.peek && (!current?.on || page.look.peek.asset !== current.r.asset)}
+      aria-label="结果"
+    >
       <h3 className="label">
         结果
         {scrolls && <CountBadge count={results.length} />}

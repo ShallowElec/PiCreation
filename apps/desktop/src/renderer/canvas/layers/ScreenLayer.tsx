@@ -113,7 +113,7 @@ export function ScreenLayer({
       </Mount>
       <Mount id="canvas.screen.bottom" store={store} tray={markTray}>
         {page && !reviewing.review && (
-          <div className={`edit-page${folded ? ' folded' : ''}`} key={page.node}>
+          <div className={`edit-page${folded ? ' folded' : ''}`} data-depth={focused || undefined} key={page.node}>
             <Part id="page picture" leave={{ to, go: exitEdit }}>
               <MaskLook view={view} />
               <div className="edit-stage">
@@ -121,7 +121,7 @@ export function ScreenLayer({
                   {mayEdit && <MarkStrip store={store} page={page} />}
                 </EditHead>
                 {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
-                <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} update={page.do.update} />
+                <StateRow store={store} id={page.node} page={page} />
                 {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
                 {page.held !== null && <HeldName view={view} at={() => onScreen(page.node)} name={page.held} />}
               </div>

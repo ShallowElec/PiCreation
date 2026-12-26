@@ -286,10 +286,13 @@ it('a double-click on an input in the 3D view goes to it', async () => {
   expect(page.openInput.mock.calls).toEqual([['ref']])
 })
 
-it('an older result chosen on a page that may only look offers no 设为当前', async () => {
+it('a viewer can tell which result is being previewed but cannot make it current', async () => {
   const page = scene(docOf(2, 1), null, { principal: { scopes: ['view'] } } as unknown as Partial<Session>)
   await page.fire('click', '第 1 张')
   expect({ chosen: chosenOn(page), offered: page.text().includes('设为当前') }).toEqual({ chosen: '第 1 张', offered: false })
+  expect(page.text()).toMatch(/预览\s*第 1 张/)
+  await page.fire('click', '当前：灯塔')
+  expect(page.text()).not.toContain('预览')
 })
 
 it('the count of the older results not drawn shows at its own size on screen, however far back in 3D its card stands', () => {

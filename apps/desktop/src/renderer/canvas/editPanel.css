@@ -1,13 +1,119 @@
-/* What stands in the side panel of a picture's page (EditPanel.tsx, BasePicture.tsx), apart from the panel itself. */
+/* The panel of a picture's page (EditPanel.tsx, BasePicture.tsx). */
+.edit-page > .side-panel {
+  background: var(--edit-surface);
+  box-shadow: inset 1px 0 var(--ui-hair);
+  color: var(--ui-ink);
+
+  & > header {
+    height: 50px;
+    box-shadow: inset 0 -1px var(--ui-hair);
+
+    & > h2 {
+      font-size: 15px;
+    }
+
+    & > svg {
+      width: 17px;
+      height: 17px;
+      margin-right: 7px;
+    }
+
+    & .icon-button {
+      border-radius: 6px;
+      color: var(--ui-dim);
+    }
+
+    & .icon-button:enabled:hover {
+      background: var(--pia-paper);
+      color: var(--ui-ink);
+    }
+  }
+
+  & > .side-body {
+    padding-top: 14px;
+  }
+
+  & > footer {
+    background: #1d1d1d;
+    border-color: var(--ui-hair);
+    padding-block: 12px 14px;
+
+    & > button.edit-action {
+      min-width: 92px;
+      height: 36px;
+    }
+  }
+}
+
+.edit-context {
+  max-width: 50%;
+  margin-inline: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 
 .edit-fields {
+  --sr-star: var(--pia-sun);
+  --sr-star-ink: var(--pia-sun-ink);
+
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
+  gap: 17px;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: none;
+
+  & .field {
+    gap: 7px;
+  }
+
+  & .field > .label {
+    color: var(--ui-dim);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  & :is(.slider .num, input.number, .step-model .chip) {
+    background: var(--ui-lift);
+    color: var(--ui-ink);
+    box-shadow: var(--edit-line);
+  }
+
+  & .slider .num {
+    padding: 4px 7px;
+    text-align: center;
+  }
+
+  & .step-model .chip.warn {
+    color: var(--sr-warn);
+  }
+
+  & .step-model .chip:enabled:is(:hover, [aria-expanded='true']),
+  & input.num:enabled:hover {
+    background: var(--pia-paper);
+  }
+
+  & input:is(.num, .number):focus {
+    box-shadow: inset 0 0 0 1.5px var(--pia-sun);
+  }
+}
+
+.edit-page .edit-fields .step-words > textarea[rows='1'] {
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px #ffffff29;
+
+  &::placeholder {
+    color: #a2a2a2;
+  }
+
+  &:enabled:hover:not(:focus) {
+    box-shadow: inset 0 0 0 1px #ffffff45;
+  }
 }
 
 /* The bright button, and the quiet ones beside it. */
@@ -49,14 +155,46 @@
   font-weight: 400;
 }
 
-.edit-action.quiet:is(button):hover,
-.edit-action.quiet[aria-pressed='true'] {
-  background: var(--sr-s4);
+.edit-page .edit-action:not(.quiet) {
+  background: var(--pia-sun);
+  color: var(--pia-sun-ink);
+
+  &:enabled:not([aria-disabled]):hover {
+    box-shadow:
+      inset 0 0 0 1px #fff9,
+      0 2px 6px #0003;
+  }
 }
 
-.edit-action[aria-disabled] {
-  opacity: 0.45;
+.edit-page .edit-action.quiet {
+  background: var(--pia-paper);
+  color: var(--ui-ink);
+
+  &:enabled:hover,
+  &[aria-pressed='true'] {
+    background: var(--sr-s5);
+  }
+}
+
+.edit-page .edit-action:is(:disabled, [aria-disabled='true']) {
+  background: #303030;
+  color: #a4a4a4;
+  box-shadow: var(--edit-line);
+  opacity: 1;
   cursor: default;
+}
+
+.edit-page
+  :is(
+    .edit-action,
+    .side-unfold,
+    .side-panel > header button,
+    .edit-reason button,
+    .mark-status button,
+    .edit-fields summary
+  ):focus-visible {
+  outline: 2px solid var(--pia-sun);
+  outline-offset: 2px;
 }
 
 .edit-action svg,
@@ -82,10 +220,18 @@
 
 .edit-page > .side-panel > footer > .run-estimate {
   flex: 0 1 auto;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.edit-page > .side-panel > footer .ui-stat-label {
+  font-size: 12px;
+  color: var(--ui-dim);
 }
 
 .edit-page > .side-panel > footer .ui-stat-value {
+  color: var(--ui-ink);
+  font-weight: 550;
   white-space: nowrap;
 }
 
@@ -94,11 +240,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 1px 10px;
   margin: 0;
-  color: var(--sr-t2);
-  font-size: 12px;
-  line-height: 18px;
+  color: #dad9d4;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .edit-reason.bad > span:first-child {
@@ -109,10 +256,19 @@
   flex-wrap: wrap;
 }
 
-:is(.edit-reason, .mark-status) .link {
-  color: var(--sr-t1);
+:is(.edit-reason, .mark-status) .link:not([aria-disabled], :disabled) {
+  color: var(--pia-sun);
+  font-weight: 500;
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: 4px;
+
+  &:hover {
+    text-decoration-thickness: 2px;
+  }
+}
+
+.edit-reason > button.link {
+  min-height: 24px;
 }
 
 /* How far the run is, along the foot's upper edge. */
@@ -126,7 +282,7 @@
 .edit-progress > i {
   display: block;
   height: 100%;
-  background: var(--sr-star);
+  background: var(--pia-sun);
   transition: width 240ms linear;
 }
 
@@ -138,7 +294,7 @@
 
 .step-model {
   display: flex;
-  gap: 8px;
+  gap: 12px;
 }
 
 .step-model > .field {
@@ -159,15 +315,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 34px;
+  min-height: 36px;
+  font-size: 13px;
 }
 
 /* Where there is nothing to choose, no box as if there were, on the same line. */
 .step-told {
   overflow: hidden;
-  color: var(--sr-t1);
+  color: var(--ui-ink);
   font-size: 13px;
-  line-height: 34px;
+  line-height: 36px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -201,6 +358,35 @@
 .side-body .choice button[aria-checked='true'] {
   background: var(--sr-s4);
   color: var(--sr-t1);
+}
+
+.edit-fields .choice:not(.ratios .choice) {
+  padding: 3px;
+  gap: 2px;
+  background: var(--ui-inset);
+  box-shadow: var(--edit-line);
+
+  & button {
+    border-radius: 6px;
+    background: none;
+    color: var(--ui-dim);
+    font-size: 13px;
+  }
+
+  & button:enabled:not([aria-checked='true']):hover {
+    background: var(--ui-lift);
+    color: var(--ui-ink);
+  }
+
+  & button[aria-checked='true'] {
+    background: var(--pia-paper);
+    box-shadow: var(--edit-line);
+    font-weight: 600;
+
+    &:enabled {
+      color: var(--pia-sun);
+    }
+  }
 }
 
 /* Tiles as the ratios over them are. */
@@ -281,6 +467,62 @@
 
 .step-more[open] > :not(summary) {
   margin-top: 16px;
+}
+
+.edit-fields .step-more {
+  border-top: 1px solid var(--ui-hair);
+  padding-top: 6px;
+
+  & > summary {
+    justify-content: space-between;
+    min-height: 32px;
+    font-weight: 500;
+    color: var(--ui-dim);
+  }
+
+  & > summary:hover,
+  &[open] > summary {
+    color: var(--ui-ink);
+  }
+
+  & > :not(summary) {
+    margin-top: 10px;
+  }
+}
+
+@media (height <= 740px) {
+  .edit-page > .side-panel {
+    & > header {
+      height: 44px;
+    }
+
+    & > .side-body {
+      padding-top: 10px;
+      gap: 12px;
+    }
+
+    & > footer {
+      padding-block: 9px 11px;
+    }
+  }
+
+  .edit-fields {
+    gap: 12px;
+
+    & .field {
+      gap: 5px;
+    }
+  }
+
+  .edit-page .edit-fields .step-words {
+    --prompt-lines: 3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edit-page :is(.edit-progress > i, .edit-fields .chip, .edit-fields .choice button) {
+    transition: none;
+  }
 }
 
 /* Results: two share the width, more stand four abreast; from five on they scroll, with a piece of the next in sight. */

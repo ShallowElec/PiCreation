@@ -9,7 +9,6 @@ import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { inputSlot, modelInputs, readImage, roleName, shownResult } from '@picreation/kernel/shared/image'
 import { stillOf, type MediaAsset } from '@picreation/kernel/shared/media'
-import { roleHue } from '@picreation/kernel/shared/roles'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
@@ -249,7 +248,7 @@ export const FocusScene = memo(function FocusScene({
     return file && <img src={thumb(file, at.w)} alt="" draggable={false} />
   }
 
-  const face = (card: FocusCard, at: Placed): { label: string; body: ReactNode; tab?: ReactNode; hue?: number } => {
+  const face = (card: FocusCard, at: Placed): { label: string; body: ReactNode; tab?: ReactNode } => {
     switch (card.kind) {
       case 'input': {
         const source = readImage(doc.nodes[card.from])
@@ -271,7 +270,6 @@ export const FocusScene = memo(function FocusScene({
               {strength !== undefined && <span className="focus-value">{strength.toFixed(2)}</span>}
             </>
           ),
-          hue: roleHue[card.role],
         }
       }
       case 'text': {
@@ -280,7 +278,6 @@ export const FocusScene = memo(function FocusScene({
           label: `提示词片段：${text?.name ?? '未命名'}`,
           body: <p className="focus-words">{text?.text}</p>,
           tab: '提示词片段',
-          hue: roleHue.prompt,
         }
       }
       case 'result': {
@@ -315,9 +312,8 @@ export const FocusScene = memo(function FocusScene({
     <div
       ref={scene}
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
-      // Its tabs keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their 12 px
-      // text to 6. Its buttons, controls, keep the size they have on a card at 100 % (--control).
-      style={{ '--away': `${3 * rect.w}px`, '--ui': Math.max(1, 1 / zoom), '--control': 1 / zoom } as CSSProperties}
+      // Only the pictures scale with the camera; the controls and captions read in screen pixels.
+      style={{ '--away': `${3 * rect.w}px`, '--control': 1 / zoom } as CSSProperties}
       aria-hidden={!open}
     >
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
@@ -331,7 +327,7 @@ export const FocusScene = memo(function FocusScene({
             <path
               key={card.edge}
               d={`M${from.x} ${from.y}C${from.x + dx} ${from.y} ${to.x - dx} ${to.y} ${to.x} ${to.y}`}
-              style={{ '--hue': roleHue[card.kind === 'text' ? 'prompt' : card.role], strokeWidth: (2.5 * rect.w) / 420 } as CSSProperties}
+              className={chosen === card ? 'chosen' : undefined}
             />
           )
         })}
@@ -378,7 +374,7 @@ export const FocusScene = memo(function FocusScene({
       {all.map(({ card, at, style }) => {
         if (!at) return null
         const picked = chosen === card
-        const { label, body, tab, hue } = face(card, at)
+        const { label, body, tab } = face(card, at)
         // The chosen card stands forward; an older result comes out of the stack to its place in front of the picture.
         const out = picked && card.kind === 'result' && layout.lifted
         const lift = picked && !out ? (LIFT * rect.w) / 420 : 0
@@ -388,10 +384,7 @@ export const FocusScene = memo(function FocusScene({
             role="button"
             tabIndex={-1}
             className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
-            style={placeStyle(out ? { ...out, w: at.w, h: at.h } : at, lift, {
-              ...(hue !== undefined && { '--hue': hue }),
-              ...style,
-            } as CSSProperties)}
+            style={placeStyle(out ? { ...out, w: at.w, h: at.h } : at, lift, style)}
             aria-label={label}
             aria-pressed={picked}
             onClick={() => choose(card)}
@@ -402,6 +395,10 @@ export const FocusScene = memo(function FocusScene({
             {/* An older result's corner is on the chosen one only, so the stacked ones never overlap. */}
             {picked && card.kind === 'result' && (
               <span className="focus-corner">
+                <span className="focus-tab">
+                  <b>预览</b>
+                  {label}
+                </span>
                 {card.step === null && <DiffChips store={store} doc={doc} then={card.result} now={p.results[p.current]} />}
                 {mayEdit && (
                   <button
@@ -415,7 +412,6 @@ export const FocusScene = memo(function FocusScene({
                     设为当前
                   </button>
                 )}
-                <span className="focus-tab">{label}</span>
               </span>
             )}
           </div>
