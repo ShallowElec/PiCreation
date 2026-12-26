@@ -359,9 +359,10 @@ export class ColabCli {
   }
 
   /** A reservation keeps the exact, recoverable session until release, including when no picture has used it yet. */
-  async reserve(id: string, gpu: ColabGpu, account: string, signal: AbortSignal, check?: () => void): Promise<void> {
+  async reserve(id: string, gpu: ColabGpu, account: string, signal: AbortSignal, check?: () => void): Promise<number> {
     const reservation = { cancel: new AbortController() }
-    await this.#allocate(id, { gpu, account, check, reservation }, AbortSignal.any([signal, reservation.cancel.signal]))
+    const { since } = await this.#allocate(id, { gpu, account, check, reservation }, AbortSignal.any([signal, reservation.cancel.signal]))
+    return since
   }
 
   async #allocate(
@@ -424,11 +425,16 @@ export class ColabCli {
     }
 
     // Not with the signal: cut off halfway, it can leave a GPU whose name it never stored, which `stop` cannot find.
-    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', gpu], undefined, ALLOCATE_TIMEOUT_MS).then(() =>
-      this.#update(record, 'allocated'),
+    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', gpu], undefined, ALLOCATE_TIMEOUT_MS).then(
+      async () => {
+        // Billing has already started while we persist the record and verify the session.
+        const since = this.#now().getTime()
+        await this.#update(record, 'allocated')
+        return since
+      },
     )
     try {
-      await orAborted(allocated, signal)
+      const since = await orAborted(allocated, signal)
       if (reservation) {
         await this.#sameAccount(record, signal)
         const session = (await this.#named(address, record, signal)).find((entry) => entry.name === record.session)
@@ -436,7 +442,7 @@ export class ColabCli {
         if (!session || session.busy || session.gpu !== gpu) throw changedSession()
         reservation.ready = { record, session }
       }
-      return { record, allocated }
+      return { record, allocated, since }
     } catch (error) {
       if (error instanceof ColabCommandError && error.stage === 'create' && error.failure === 'busy') {
         // A failed list is not an empty list. Finish deleting this attempt's state before allowing reuse of the id.
@@ -572,7 +578,10 @@ export class ColabCli {
    * then left as it is.
    */
   async #release(id: string, record: ColabRecord | undefined, allocated?: Promise<unknown>): Promise<ColabRelease> {
-    this.#hold({ id, ...this.#held.get(id)?.gpu, releasing: true })
+    const held = this.#held.get(id)
+    // The request can arrive after its consumer has gone. Keep the shell's mandatory cancellation guard until then.
+    const waiting = record?.phase === 'allocating' && held?.accountBound
+    this.#hold({ id, ...held?.gpu, releasing: true, ...(waiting ? { waiting: true } : held?.reservation && { reserved: true }) })
     const [asked] = await Promise.allSettled([allocated])
     // Not looked for on Colab: a GPU the person's own notebook has there would pass for one left by this job.
     const refused = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && REFUSED.has(asked.reason.failure)

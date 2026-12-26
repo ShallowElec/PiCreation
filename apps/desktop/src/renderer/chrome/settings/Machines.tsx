@@ -226,10 +226,13 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const own = useStore(store, (s) => holds(s, 'own'))
-  const { machines, error, again } = useMachines(store, server === undefined)
+  const enabled = useStore(store, (s) => s.preferences.remoteMachines)
+  const { machines: saved, error, again } = useMachines(store, enabled && server === undefined)
+  const machines = enabled ? saved : null
   // A countdown to the next try, or a session whose time and cost go on.
   const now = useNow(machines?.machines.some((m) => m.state.state === 'lost' || (m.billed && m.session)) ?? false)
-  const list = machines?.machines ?? []
+  const count = machines?.machines.length ?? 0
+  const awaitingList = enabled && machines === null
   if (server)
     return (
       <section className="engines-part" aria-label="服务器">
@@ -243,10 +246,10 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
     <section className="engines-part" aria-label="远程机器" data-setting={REMOTE_MACHINES}>
       <h3 className="machines-title">
         远程机器
-        {list.length > 0 && <CountBadge count={list.length} />}
+        {count > 0 && <CountBadge count={count} />}
       </h3>
       {/* A list the kernel told since the ask failed is newer than the failure. */}
-      {machines === null && error ? (
+      {awaitingList && error ? (
         <>
           <p className="engine-problem bad machines-error">
             无法读取远程机器：{error.message}
@@ -256,22 +259,23 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
           </p>
           <Said text={error.detail} />
         </>
-      ) : machines === null ? (
+      ) : awaitingList ? (
         <p className="quiet">正在读取远程机器…</p>
-      ) : (
-        <div className="engine-grid">
-          {list.map((m) => (
-            <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
-          ))}
-          {mayAdmin && own && <ColabCard store={store} />}
+      ) : null}
+      <div className="engine-grid">
+        {machines?.machines.map((m) => (
+          <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
+        ))}
+        {mayAdmin && own && <ColabCard store={store} />}
+        {machines && (
           <button className="machine-add" onClick={onAdd}>
             <Plus />
             <span>添加机器</span>
-            {list.length === 0 && <small>用你自己的或租用的 Linux 机器的显卡生成，通过 SSH 连接。</small>}
+            {count === 0 && <small>用你自己的或租用的 Linux 机器的显卡生成，通过 SSH 连接。</small>}
             <Chip icon={<Terminal />}>ssh</Chip>
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </section>
   )
 }

@@ -303,6 +303,71 @@ it('reuses a reserved VM and gives it back ten idle minutes after the task', asy
   expect(cli.commands.running).toHaveLength(0)
 })
 
+it('keeps late arrivals under the quit guard until cancellation actually returns the GPU', async () => {
+  await kernel.colabConfigure('GPU')
+  const requested = Promise.withResolvers<void>()
+  const arriving = Promise.withResolvers<void>()
+  cli.commands.on.new = async (go) => {
+    requested.resolve()
+    await arriving.promise
+    return go()
+  }
+  const { held } = await kernel.colabReserve({ gpu: 'T4' })
+  await requested.promise
+  const id = held[0]!.id
+  const cancel = kernel.colabRelease(id)
+  const releasing = await colabOnce((s) => !s.waiting && !!s.held[0]?.releasing)
+  const leaving = kernel.colabRelease(id)
+  arriving.resolve()
+  await Promise.all([cancel, leaving])
+  expect(releasing.held).toMatchObject([{ id, releasing: true, waiting: true }])
+  expect(cli.commands.actions.filter((action) => action === 'stop')).toHaveLength(1)
+  expect(cli.commands.running).toEqual([])
+})
+
+it('counts the time spent verifying a reserved VM against both release deadlines', async () => {
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const checking = Promise.withResolvers<void>()
+  const verified = Promise.withResolvers<void>()
+  cli.commands.on.status = async (go) => {
+    checking.resolve()
+    await verified.promise
+    return go()
+  }
+  const since = Date.now()
+  await kernel.colabReserve({ gpu: 'T4' })
+  await checking.promise
+  await vi.advanceTimersByTimeAsync(45_000)
+  verified.resolve()
+  const { vm } = await colabOnce((s) => !!s.vm && !s.busy)
+  expect(vm).toMatchObject({ idleAt: since + 600_000, expiresAt: since + 3_600_000 })
+  await vi.advanceTimersByTimeAsync(555_000)
+  await colabOnce((s) => !s.held.length)
+  expect(cli.commands.running).toEqual([])
+})
+
+it('blocks new allocations through overlapping window moves without cancelling a previously accepted plan', async () => {
+  await kernel.colabConfigure('GPU')
+  const one = '00000000-0000-4000-8000-000000000001'
+  const two = '00000000-0000-4000-8000-000000000002'
+  const plan = { gpu: 'T4' as const, startAt: Date.now() + 60_000 }
+  const { id } = await kernel.colabPreview(node, asset, plan)
+  await kernel.admin('colabMove', [one, true])
+  await kernel.admin('colabMove', [two, true])
+  await kernel.admin('colabMove', [one, false])
+  await expect(kernel.colabGenerate(id)).rejects.toMatchObject({ code: 'conflict' })
+  await expect(kernel.colabReserve(plan)).rejects.toMatchObject({ code: 'conflict' })
+  await kernel.admin('colabMove', [two, false])
+  await expect(kernel.colabGenerate(id)).rejects.toMatchObject({ code: 'conflict' })
+  const reserved = await kernel.colabReserve(plan)
+  await kernel.admin('colabMove', [one, true])
+  expect((await kernel.colabStatus(false)).waiting?.id).toBe(reserved.waiting!.id)
+  await kernel.colabRelease(reserved.waiting!.id)
+  await kernel.admin('colabMove', [one, false])
+  expect(cli.commands.actions).not.toContain('new')
+})
+
 it('releases a reserved VM at the hard limit even during an active picture', async () => {
   await kernel.colabConfigure('GPU')
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })

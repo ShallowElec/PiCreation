@@ -48,6 +48,7 @@ export class ColabRuntime {
     const waiting = this.#waiting?.id ?? this.#reservation?.id ?? (active?.preparing ? active.id : undefined)
     if (waiting && !held.some((gpu) => gpu.id === waiting)) held.push({ id: waiting, waiting: true })
     return held.map((gpu) => {
+      if (this.#releasing?.id === gpu.id) return { ...gpu, releasing: true, reserved: true }
       if (gpu.releasing) return gpu
       if (vm?.owned && vm.id === gpu.id) return { ...gpu, reserved: true, ...(active && { running: true }) }
       return waiting === gpu.id ? { ...gpu, waiting: true } : gpu
@@ -82,25 +83,25 @@ export class ColabRuntime {
     const done = authorized
       .then(async (account) => {
         signal.throwIfAborted()
-        await acquireGpu(
+        const since = await acquireGpu(
           id,
           'reserve',
           plan,
           signal,
           (state) => this.show(state),
-          async (check) => {
+          (check) => {
             const allowed = () => {
               check()
               this.#check()
             }
             allowed()
-            await this.#cli.reserve(id, plan.gpu, account, signal, allowed)
+            return this.#cli.reserve(id, plan.gpu, account, signal, allowed)
           },
         )
         if (signal.aborted) return
         const { gpu } = plan
-        this.#binding = { account, vm: { id, gpu, name: 'PiCreation', owned: true, expiresAt: Date.now() + MAX_MS } }
-        this.using(false)
+        this.#binding = { account, vm: { id, gpu, name: 'PiCreation', owned: true, expiresAt: since + MAX_MS } }
+        this.using(false, since)
       })
       .catch((error: unknown) => {
         if (!signal.aborted) this.failure = worded(error).message
@@ -115,11 +116,11 @@ export class ColabRuntime {
   }
 
   /** A task suspends the idle clock, never the hard limit. */
-  using(running: boolean) {
+  using(running: boolean, since = Date.now()) {
     const binding = this.#binding
     if (!binding?.vm.owned || this.#releasing) return
     const { vm } = binding
-    const idleAt = running ? undefined : Math.min(Date.now() + IDLE_MS, vm.expiresAt!)
+    const idleAt = running ? undefined : Math.min(since + IDLE_MS, vm.expiresAt!)
     binding.vm = { ...vm, idleAt }
     clearTimeout(this.#timer)
     this.#timer = setTimeout(() => void this.stop(), (idleAt ?? vm.expiresAt!) - Date.now()).unref()

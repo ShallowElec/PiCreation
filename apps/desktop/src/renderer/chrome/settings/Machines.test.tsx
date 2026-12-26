@@ -55,11 +55,18 @@ const MACHINE: MachineInfo = {
   disk: { free: 318e9, size: 500e9 },
 }
 
+const COLAB: ColabStatus = { available: true, added: true, name: 'Google Colab', cli: 'ready', pending: [], held: [], busy: false }
+
 /**
  * The 引擎与平台 place with remote machines turned on as `remoteMachines` says, and a backend of `MACHINE`'s; `scroll` is
  * the place's scroll, as places/Stage.tsx gives it.
  */
-function place(remoteMachines = true, scroll?: PlaceScroll, scopes = ['view', 'edit', 'run', 'own', 'admin']) {
+function place({
+  remoteMachines = true,
+  scroll,
+  scopes = ['view', 'edit', 'run', 'own', 'admin'],
+  colab = { ...COLAB, added: false, cli: 'unknown' },
+}: { remoteMachines?: boolean; scroll?: PlaceScroll; scopes?: string[]; colab?: ColabStatus } = {}) {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -78,15 +85,7 @@ function place(remoteMachines = true, scroll?: PlaceScroll, scopes = ['view', 'e
     principal: { scopes },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  vi.spyOn(api, 'colabStatus').mockResolvedValue({
-    available: true,
-    added: false,
-    name: 'Google Colab',
-    cli: 'unknown',
-    pending: [],
-    held: [],
-    busy: false,
-  })
+  vi.spyOn(api, 'colabStatus').mockResolvedValue(colab)
   const engines = <Engines store={store} />
   return { store, shown: mount(scroll ? <PlaceScrollContext value={scroll}>{engines}</PlaceScrollContext> : engines) }
 }
@@ -105,19 +104,17 @@ it('asks for the machines once and shows each with its engines, and a machine’
 
 it('shows no machine while remote machines are off', async () => {
   const list = vi.spyOn(api, 'machinesList').mockClear()
-  const { shown } = place(false)
+  const { shown } = place({ remoteMachines: false })
   await shown.settle()
   expect(list).not.toHaveBeenCalled()
   expect(shown.said()).not.toContain('添加机器')
 })
 
-const COLAB: ColabStatus = { available: true, added: true, name: 'Google Colab', cli: 'ready', pending: [], held: [], busy: false }
 const ACCOUNT: ColabAccount = { email: 'owner@example.test', sessions: [] }
 
 async function colabPage(status: Partial<ColabStatus>) {
   vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
-  const { shown } = place()
-  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...COLAB, ...status })
+  const { shown } = place({ colab: { ...COLAB, ...status } })
   await shown.settle()
   return shown
 }
@@ -141,7 +138,7 @@ it('lets only the local owner add an existing CLI account after a read-only refr
   expect(configured).toHaveBeenCalledExactlyOnceWith('Google Colab')
   expect(shown.said()).toContain('预约 GPU')
 
-  const member = place(true, undefined, ['view', 'edit', 'run', 'admin'])
+  const member = place({ scopes: ['view', 'edit', 'run', 'admin'] })
   await member.shown.settle()
   expect(member.shown.text()).not.toContain('Google Colab')
 })
@@ -270,17 +267,21 @@ it('warns before releasing a reserved GPU that is running a task', async () => {
   expect(release).toHaveBeenCalledExactlyOnceWith(vm.id)
 })
 
-it('keeps recovery on the billing link’s page even if the owner hid remote machines', async () => {
-  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
-  const { store, shown } = place(false)
-  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...COLAB, available: false, pending: [{ id: 'stale', error: '未确认释放' }] })
-  const release = vi
-    .spyOn(api, 'colabRelease')
-    .mockClear()
-    .mockResolvedValue({ ...COLAB, available: false })
+it.each([
+  ['remote machines are off', false],
+  ['the machine list fails', true],
+] as const)('keeps Colab recovery on the billing link’s page when %s', async (_, remoteMachines) => {
+  const list = vi.spyOn(api, 'machinesList').mockClear().mockRejectedValue(new Error('远程机器没有打开'))
+  const released = { ...COLAB, available: remoteMachines }
+  const release = vi.spyOn(api, 'colabRelease').mockClear().mockResolvedValue(released)
+  const { store, shown } = place({ remoteMachines, colab: { ...released, pending: [{ id: 'stale', error: '未确认释放' }] } })
   await shown.settle(() => store.set({ place: { ...placeAt('engine'), setting: REMOTE_MACHINES } }))
+  expect(list).toHaveBeenCalledTimes(remoteMachines ? 1 : 0)
+  expect(shown.text().includes('无法读取远程机器')).toBe(remoteMachines)
+  expect(shown.said().includes('重试')).toBe(remoteMachines)
+  expect(shown.said().includes('登录 Google')).toBe(remoteMachines)
+  expect(shown.text()).not.toContain('添加机器')
   expect(shown.said()).toContain('已终止')
-  expect(shown.said()).not.toContain('登录 Google')
   await shown.click('释放')
   expect(release).toHaveBeenCalledExactlyOnceWith('stale')
   expect(shown.text()).not.toContain('未确认释放')
@@ -296,18 +297,8 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
     held: [],
     busy: false,
   })
-  const { shown } = place()
-  const status = vi.spyOn(api, 'colabStatus').mockResolvedValue({
-    available: true,
-    added: true,
-    name: 'Google Colab',
-    cli: 'unknown',
-    pending: [{ id: 'job-1' }],
-    held: [],
-    busy: false,
-  })
-  await shown.settle()
-  expect(status).toHaveBeenCalled()
+  const shown = await colabPage({ cli: 'unknown', pending: [{ id: 'job-1' }] })
+  expect(api.colabStatus).toHaveBeenCalled()
   expect(shown.text()).toContain('GPU 未释放')
   expect(shown.said()).not.toContain('已终止')
   await shown.click('释放')
@@ -326,10 +317,7 @@ it.each<[string, string, Partial<ColabStatus>]>([
     { unread: { message: '无法读取任务记录', detail: 'spawn colab EACCES' }, blocked: true },
   ],
 ])('says why %s, with what the system said behind 详情', async (_, why, more) => {
-  const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
-  const { shown } = place()
-  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, ...more })
-  await shown.settle()
+  const shown = await colabPage({ cli: 'unknown', ...more })
   expect(shown.text()).toContain(why)
   expect(shown.text()).not.toContain('EACCES')
   await shown.click('详情')
@@ -339,10 +327,8 @@ it.each<[string, string, Partial<ColabStatus>]>([
 it('leaves a Colab GPU nobody can tell of for the person to end there, and takes their word for it', async () => {
   const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
   const error = '无法确认是否已释放，请在 Colab 的「管理会话」中查看'
-  const { shown } = place()
-  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, pending: [{ id: 'job-1', error }] })
   const ended = vi.spyOn(api, 'colabEnded').mockResolvedValue(colab)
-  await shown.settle()
+  const shown = await colabPage({ ...colab, pending: [{ id: 'job-1', error }] })
   expect(shown.text()).toContain(error)
   expect(shown.links()).toContainEqual({ name: '打开 Colab', href: 'https://colab.research.google.com/' })
 
@@ -356,17 +342,7 @@ it.each([
   ['is being given back', { releasing: true as const }, '释放中'],
   ['may still come', { releasing: true as const, confirming: true as const }, '正在确认释放'],
 ])('says on the Colab card that a GPU %s, not that it generates', async (_, gpu, label) => {
-  const { shown } = place()
-  vi.spyOn(api, 'colabStatus').mockResolvedValue({
-    available: true,
-    added: true,
-    name: 'Google Colab',
-    cli: 'unknown',
-    pending: [],
-    held: [{ id: 'job-1', ...gpu }],
-    busy: true,
-  })
-  await shown.settle()
+  const shown = await colabPage({ cli: 'unknown', held: [{ id: 'job-1', ...gpu }], busy: true })
   expect(shown.text()).toContain(label)
   expect(shown.text()).not.toContain('生成中')
 })
@@ -547,6 +523,7 @@ it('the owner’s server card counts the waiting downloads and dropped workflows
   })
   await shown.settle()
   expect([shown.text().includes('请求3'), shown.text().includes('下载请求')]).toEqual([true, false])
+  expect(shown.text()).not.toContain('Google Colab')
 })
 
 it.each<[string, number, string | undefined]>([
@@ -563,7 +540,7 @@ it('adding a machine opens at its top, and cancelling it comes back to 远程机
   vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
   // The place scrolled down to the tile that adds one, and where it is moved to.
   const moved: number[] = []
-  const { shown } = place(true, { top: () => 640, to: (top) => void moved.push(top) })
+  const { shown } = place({ scroll: { top: () => 640, to: (top) => void moved.push(top) } })
   await shown.settle()
   await shown.click('添加机器ssh')
   await shown.click('取消')

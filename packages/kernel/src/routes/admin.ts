@@ -21,6 +21,7 @@ export function adminRoutes(
   saved: () => Promise<void>,
   work: () => Promise<Work>,
   setAgentMode: SetMode,
+  colabMove: (id: string, moving: boolean) => void,
   mcpLaunch?: () => McpLaunch,
 ): Handlers<typeof ADMIN_CALLS> {
   return {
@@ -44,6 +45,7 @@ export function adminRoutes(
     'lanShare.get': () => lanShareState(lanShare.get()),
     'lanShare.set': async (change) => lanShareState(await lanShare.set(change)),
     work,
+    colabMove,
     async 'projects.downgrade'({ to, force = false }) {
       // What the open project would lose is read from its file, so a save still on its way must land first.
       await saved()

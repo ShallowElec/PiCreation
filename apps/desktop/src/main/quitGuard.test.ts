@@ -348,6 +348,14 @@ it.each<[string, string, ColabHeld, typeof mayQuit]>([
 
 it.each<[string, typeof mayQuit, ColabHeld, string, string]>([
   ['quitting with a plan', mayQuit, { id: 'plan', waiting: true }, 'Google Colab 的 GPU 申请尚未完成', '取消申请并退出'],
+  [
+    'quitting during cancellation',
+    mayQuit,
+    { id: 'plan', waiting: true, releasing: true },
+    'Google Colab 的 GPU 申请尚未完成',
+    '取消申请并退出',
+  ],
+  ['moving during release', mayMove, { id: 'vm', reserved: true, releasing: true }, 'Google Colab 的 GPU 仍在占用', '释放并继续'],
   ['moving with a plan', mayMove, { id: 'plan', waiting: true }, 'Google Colab 的 GPU 申请尚未完成', '取消申请并继续'],
   ['quitting with an idle GPU', mayQuit, { id: 'vm', reserved: true }, 'Google Colab 的 GPU 仍在占用', '释放并退出'],
   ['moving while generating', mayMove, { id: 'vm', reserved: true, running: true }, '释放后，正在生成的任务会中断', '释放并继续'],

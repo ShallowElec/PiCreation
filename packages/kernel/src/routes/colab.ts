@@ -62,6 +62,7 @@ export function colabRoutes(
   let account: ColabAccount | undefined
   let loginNeeded = false
   let changing = false
+  const moves = new Set<string>()
   const closing = new AbortController()
   const runtime = new ColabRuntime(cli, changed, configured, cancelTask)
   const busy = () => active !== undefined || runtime.busy
@@ -82,9 +83,13 @@ export function colabRoutes(
     closing.signal.throwIfAborted()
     if (!machinePreferences().remoteMachines || !prefs.value.colab) throw new KernelError('unavailable', '请先添加 Google Colab')
   }
+  function canStart() {
+    configured()
+    if (moves.size) throw new KernelError('conflict', '正在切换服务器，无法申请 Colab GPU')
+  }
   function enabled(ctx: CallContext) {
     requireLocal(ctx)
-    configured()
+    canStart()
     if (changing || busy()) throw new KernelError('conflict', '请等待 Colab 任务结束')
     if (ctx.agent && runtime.binding && !runtime.binding.vm.owned) throw new KernelError('forbidden', '外部虚拟机仅限本机所有者使用')
   }
@@ -212,7 +217,7 @@ export function colabRoutes(
     },
     colabReserve(plan, ctx) {
       return manage(ctx, async () => {
-        configured()
+        canStart()
         checkStart(plan)
         if (runtime.binding) throw new KernelError('conflict', '请先释放或解绑当前虚拟机')
         await runtime.reserve(plan, async (signal) => {
@@ -411,6 +416,13 @@ export function colabRoutes(
   }
   return {
     handlers,
+    move(id: string, moving: boolean) {
+      // Two server connections can overlap. Finishing the older one must not reopen the gate.
+      if (moving) {
+        moves.add(id)
+        previews.clear()
+      } else moves.delete(id)
+    },
     preferencesChanged() {
       if (!machinePreferences().remoteMachines) void stop()
     },

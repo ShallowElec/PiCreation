@@ -997,6 +997,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
       setAgentMode,
+      colab.move,
       options.mcpLaunch,
     ),
   )
