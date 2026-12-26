@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import type * as FsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,10 +70,16 @@ afterEach(async () => {
 function start(): Promise<Kernel>
 function start(as: { worker: true }): Promise<WorkerKernel>
 async function start(as: { worker: true } | { projectsDir: string } = { projectsDir: join(dir, 'projects') }) {
+  // Only the worker draws a picture. Starting every bundled plugin can outlast the disk test itself.
+  const builtInPlugins = 'worker' in as ? join(dir, 'plugins') : undefined
+  if (builtInPlugins) {
+    await mkdir(builtInPlugins)
+    await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(builtInPlugins, 'fake-backend'))
+  }
   kernel = await createKernel({
     dataDir: join(dir, 'data'),
     ...as,
-    builtInPlugins: fileURLToPath(new URL('../../../plugins', import.meta.url)),
+    builtInPlugins,
     version: '1.2.3',
     fakeBackend: true,
   })
@@ -170,6 +176,7 @@ it('tells a full disk once for all that could not be saved, and saves the projec
 })
 
 it('writes down as a worker stops how long a job held the GPU that ended while the disk was full', async () => {
+  const usage = join(dir, 'data', 'usage.jsonl')
   const kernel = await start({ worker: true })
   const model = await vi.waitFor(async () => {
     const { backend } = (await kernel.dispatch('workerState', [], {})) as WorkerState
@@ -180,10 +187,14 @@ it('writes down as a worker stops how long a job held the GPU that ended while t
   const { job } = (await kernel.dispatch('jobsSubmit', ['fake', { ...REQUEST, model }, 'k'], {})) as { job: string }
   await vi.waitFor(() => expect(kernel.jobs.list({ client: 'owner', admin: true }).queue?.[0]?.state).toBe('running'))
   disk.refuses = 'ENOSPC'
-  await vi.waitFor(() => expect(kernel.jobs.busy()).toBe(false), 10_000)
+  // The usage write runs separately from the job's journal. Keep the disk full until its partial line is gone.
+  await vi.waitFor(async () => {
+    expect(kernel.jobs.busy()).toBe(false)
+    expect(await readFile(usage, 'utf8')).toBe('')
+  }, 10_000)
   disk.refuses = ''
   await kernel.close()
-  expect(JSON.parse(await readFile(join(dir, 'data', 'usage.jsonl'), 'utf8'))).toMatchObject({ job, status: 'done' })
+  expect(JSON.parse(await readFile(usage, 'utf8'))).toMatchObject({ job, status: 'done', gpuSeconds: expect.any(Number) })
 })
 
 it('stops hashing models at a save that fails, and goes on at the next look through the folders', async () => {
