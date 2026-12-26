@@ -18,8 +18,10 @@ import type { GpuArbiter, Lease } from './gpu/arbiter'
 import type { Gpu } from './gpu/probe'
 import type { StepRuns } from './editSteps'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
+import { ModelLicences, type ModelCall } from './modelLicences'
 import type { Net } from './net/service'
 import type { Topics } from './plugin-host/protocol'
+import { oneLine, permission, validTerms } from './plugin-host/terms'
 import type { InvokeOptions } from './pluginHost'
 import { processSpecSchema, runSpecSchema, type ProcessSupervisor } from './processes'
 import { unready, type PythonEnvs } from './pythonEnvs'
@@ -51,6 +53,8 @@ export interface PluginCaller {
   payer?: Payer
   /** How its questions are asked while answering that call, for one a run in the queue makes. */
   aside?: Aside
+  /** The target of the current model request, as invoked by the kernel rather than named by a plugin. */
+  model?: ModelCall
   /**
    * The person (`accountOf`) that call is for: its questions go to them, and what the plugin spends on its own is
    * weighed on their budget. A server's kernel refuses both for a call that names nobody.
@@ -154,16 +158,7 @@ export type PluginApiOptions = Omit<PluginApiServices, keyof ProjectPluginApi> &
 
 /** What a plugin's `register` says of a model file or folder, which it names by its full path. */
 const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') })
-/** A backend's report, whose shape is the plugin's word, as it was before the facade checked anything. */
-/** Text a plugin shows the person, one line of at most `max` characters, so it cannot break or reorder the card's lines. */
-const oneLine = (max: number) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .max(max)
-    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u)
-
+/** The backend checks the rest of the report; licence terms must be safe before any page displays them. */
 const report = <T>() => z.custom<T>((value) => typeof value === 'object' && value !== null && !Array.isArray(value))
 
 const seed = z
@@ -281,6 +276,18 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
     if (!info) throw new PluginApiError('not-found', `插件没有声明运行环境 ${env}`)
     return info
   }
+  const licences = new Map<string, ModelLicences>()
+  const install = async (id: string, env: string, signal?: AbortSignal) => {
+    const envs = localCompute(s.envs)
+    await ownEnv(envs, id, env)
+    signal?.throwIfAborted()
+    await envs.install(id, env, signal).catch(async (error: unknown) => {
+      if (error instanceof KernelError) throw unreadyError(await ownEnv(envs, id, env))
+      throw error
+    })
+    if (signal?.aborted) throw new PluginApiError('refused', '已取消安装运行环境')
+    if (envs.python(id, env) === null) throw unreadyError(await ownEnv(envs, id, env))
+  }
   /** The Python each environment gave its plugin when last looked at or asked for, by `<plugin>/<id>`. */
   const served = new Map<string, string | null>()
   const supervised = (plugin: string, handle: string) => {
@@ -375,15 +382,62 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
         }
       },
     },
+    'models.confirm': {
+      args: z.tuple([permission]),
+      run: async ({ id, model, account, aside, signal }, [offer]) => {
+        if (!model || !signal || model.item !== offer.id) throw new PluginApiError('refused', '没有对应的模型请求')
+        declared(id, model.backend)
+        if (offer.setup) {
+          if (!model.download || !model.admin) throw new PluginApiError('refused', '只有管理员可以安装模型运行环境')
+          const info = await ownEnv(localCompute(s.envs), id, offer.setup.python)
+          if (info.backend && info.backend !== model.backend) throw new PluginApiError('refused', '这个运行环境不属于所选引擎')
+        }
+        const api = s.projectApi
+        const unavailable = model.download ? '请由管理员在应用内确认模型许可' : '请用当前账号在应用内确认模型许可'
+        if (!api) throw new PluginApiError('refused', unavailable)
+        const session = licences.get(id) ?? new ModelLicences()
+        licences.set(id, session)
+        const answer = await session.confirm(model, offer, s.name(id), account, signal, (request, until) => {
+          const ask = () => api.ask(request, until)
+          return aside ? aside(ask) : ask()
+        })
+        if (answer !== 'accept' || signal.aborted) {
+          const why =
+            answer === 'decline'
+              ? '未同意模型许可'
+              : answer === 'unavailable'
+                ? unavailable
+                : answer === 'timeout'
+                  ? '确认模型许可已超时'
+                  : '已取消确认模型许可'
+          throw new PluginApiError('refused', `${why}，未${model.download ? '安装' : '运行'}「${offer.name}」`)
+        }
+        if (offer.setup) model.python = offer.setup.python
+        return true
+      },
+    },
+    'models.setup': {
+      args: z.tuple([z.string()]),
+      run: async ({ id, model, signal }, [env]) => {
+        if (!signal || !model?.admin || !model.download || model.python !== env)
+          throw new PluginApiError('refused', '请由管理员先确认模型及运行环境的安装')
+        delete model.python
+        return install(id, env, signal)
+      },
+    },
     'backends.catalog': {
-      args: z.tuple([z.string(), report<BackendCatalog>(), z.boolean().optional()]),
+      args: z.tuple([
+        z.string(),
+        report<BackendCatalog>().refine((c) => Array.isArray(c.models) && c.models.every(validTerms)),
+        z.boolean().optional(),
+      ]),
       run: ({ id }, [backend, catalog, edits]) => {
         declared(id, backend)
         s.backends.catalog(backend, catalog, edits === true)
       },
     },
     'backends.library': {
-      args: z.tuple([z.string(), report<LibraryState>()]),
+      args: z.tuple([z.string(), report<LibraryState>().refine((s) => Array.isArray(s.items) && s.items.every(validTerms))]),
       run: ({ id }, [backend, state]) => {
         declared(id, backend)
         s.backends.library(backend, state)
@@ -582,20 +636,7 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
         return envs.derive(id, env, extra)
       },
     },
-    'python.install': {
-      args: z.tuple([z.string()]),
-      run: async ({ id }, [env]) => {
-        const envs = localCompute(s.envs)
-        await ownEnv(envs, id, env)
-        // A failed build says why in the environment's state too, which the plugin hears in the words the page shows,
-        // with where to fix it.
-        await envs.install(id, env).catch(async (error: unknown) => {
-          if (error instanceof KernelError) throw unreadyError(await ownEnv(envs, id, env))
-          throw error
-        })
-        if (envs.python(id, env) === null) throw unreadyError(await ownEnv(envs, id, env))
-      },
-    },
+    'python.install': { args: z.tuple([z.string()]), run: ({ id }, [env]) => install(id, env) },
     'python.ready': {
       args: z.tuple([z.string()]),
       run: async ({ id }, [env]) => {
@@ -677,6 +718,8 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
   return {
     call: (caller, method, args) => api.call(caller, method, args),
     exited: (plugin) => {
+      licences.get(plugin)?.close()
+      licences.delete(plugin)
       for (const abort of transfers.get(plugin)?.values() ?? []) abort.abort()
       for (const abort of asking.get(plugin) ?? []) abort.abort()
       // A process gone mid-spend says no more what it cost, so its estimate counts; one still asked about spends nothing.

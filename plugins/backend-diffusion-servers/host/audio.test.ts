@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { engineService, modelOffers } from '@picreation/kernel/testing'
 import type { DownloadRequest, EnginePlan, ModelEntry, ModelOffer, PluginContext } from '@picreation/plugin-api'
 import { requestFor, runOn } from '@picreation/provider-kit/testing'
@@ -9,6 +9,22 @@ import { AudioBackend } from './audio.ts'
 import { verifiedSamFile } from './audioSam.ts'
 import { AUDIO_VERSION, audioChoices } from './release.ts'
 import { executable } from './unpack.ts'
+
+function gguf(path: string, size: number, sha256?: string): ModelEntry {
+  return {
+    id: sha256 ? `sha256:${sha256}` : `path:${path}`,
+    path,
+    size,
+    ...(sha256 && { sha256 }),
+    kind: 'other',
+    format: 'gguf',
+    copies: [],
+    downloaded: false,
+    modified: 0,
+    source: {},
+    card: { name: basename(path) },
+  }
+}
 
 const build = audioChoices().builds[0]
 async function desktop() {
@@ -23,6 +39,7 @@ async function desktop() {
     list: () => [],
     onProgress: () => () => {},
     cancel: vi.fn(),
+    finished: async () => {},
     enqueue: async (r: DownloadRequest) => String(queued.push(r)),
   }
   const models = {
@@ -52,20 +69,20 @@ async function desktop() {
     await rm(dataDir, { recursive: true, force: true })
   })
   await b.start()
-  const install = async (version = AUDIO_VERSION) => {
+  const install = async (version = AUDIO_VERSION, active = true) => {
     const folder = join(dir, `${version}-${build!.variant}`)
     await mkdir(folder, { recursive: true })
     await writeFile(executable(folder, 'audio-cpp'), 'cli')
-    await writeFile(join(dir, 'active'), `engine:${build!.variant}`)
+    await writeFile(join(dir, 'active'), active ? `engine:${build!.variant}` : '')
     await b.library.refresh()
   }
   const change = () => changes.forEach((f) => f())
-  return { b, install, entries, change, queued, acquire, run, library }
+  return { b, install, entries, change, queued, downloads, acquire, run, library }
 }
 
 it.skipIf(!build)('installs no weights with the engine and uses a renamed matching GGUF until its library entry goes away', async () => {
   const { b, entries, queued, change, install, library } = await desktop()
-  expect(b.library.state().items.some((i) => i.kind === 'model')).toBe(false)
+  expect(b.library.state().items.some((i) => i.id === 'kokoro')).toBe(false)
   await install()
   expect(b.catalog()).toMatchObject({ noModels: true, ready: false })
   expect(queued).toHaveLength(0)
@@ -77,7 +94,7 @@ it.skipIf(!build)('installs no weights with the engine and uses a renamed matchi
   const { file, sha256, size } = queued[0]!
   expect(queued[0]).toMatchObject({ into: 'models', size: 189550976, model: { kind: 'other' } })
   const path = join(library, file)
-  const entry = { path, size, format: 'gguf', copies: [], sha256: 'f'.repeat(64) } as unknown as ModelEntry
+  const entry = gguf(path, size!, 'f'.repeat(64))
   entries.push(entry)
   change()
   expect(b.catalog().ready).toBe(false)
@@ -96,9 +113,135 @@ it.skipIf(!build)('installs no weights with the engine and uses a renamed matchi
   expect(await b.check(request)).toMatchObject({ ok: false, reason: expect.stringContaining('获取模型') })
 })
 
+const align = 'qwen3-forced-aligner'
+const voice = 'qwen3-voice-design'
+
+it.skipIf(!build)('offers the licensed Qwen tools before setup and only cancels their shared build with its last user', async () => {
+  const { b, downloads, queued } = await desktop()
+  const models = b.library.state().items.filter((i) => i.kind === 'model')
+  expect(models.map((i) => i.id)).toEqual([align, voice])
+  for (const item of models) {
+    expect(item.licence).toMatchObject({
+      commercial: true,
+      terms: expect.stringContaining('Apache-2.0'),
+      url: expect.stringContaining('https://huggingface.co/Qwen/'),
+    })
+    expect(b.catalog().models.find((m) => m.id === item.id)).toMatchObject({
+      licence: item.licence,
+      fileName: expect.stringMatching(/\.gguf$/),
+      lacking: expect.arrayContaining([`audio.cpp ${AUDIO_VERSION}`]),
+    })
+  }
+  const queuedEngine = Promise.withResolvers<string>()
+  const enqueue = downloads.enqueue
+  downloads.enqueue = async (request) => {
+    const id = await enqueue(request)
+    if (request.into === 'data') queuedEngine.resolve(id)
+    return id
+  }
+  b.library.download(align)
+  b.library.download(voice)
+  const engineId = await queuedEngine.promise
+  expect(queued.filter((q) => q.into === 'data')).toHaveLength(1)
+  for (const item of models) {
+    const weight = queued.find((q) => q.model?.architecture === item.id)!
+    expect(weight.urls[0]).toMatch(/^https:\/\/huggingface\.co\/audio-cpp\/audio\.cpp-gguf\/resolve\/[0-9a-f]{40}\/.+q8_0\.gguf$/)
+    expect(weight.sha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(item.size).toBe(weight.size! + build!.files[0]!.size)
+  }
+  b.library.cancel(align)
+  const nativeState = () => b.library.state().items.find((i) => i.id === `engine:${build!.variant}`)?.state
+  expect(nativeState()).toBe('downloading')
+  const done = Promise.withResolvers<void>()
+  const off = b.library.onChange(() => {
+    if (nativeState() === 'available') done.resolve()
+  })
+  b.library.cancel(voice)
+  await done.promise
+  off()
+  expect(downloads.cancel).toHaveBeenCalledWith(engineId)
+})
+
+it.skipIf(!build)('activates an installed native runtime for a verified import without re-downloading either', async () => {
+  const { b, install, entries, change, queued, library } = await desktop()
+  await install(AUDIO_VERSION, false)
+  const path = join(library, 'renamed.gguf')
+  entries.push({
+    path,
+    format: 'gguf',
+    size: 2817000064,
+    copies: [],
+    kind: 'other',
+    id: 'voice',
+    card: { name: 'Voice' },
+    source: {},
+    downloaded: false,
+    modified: 0,
+    sha256: 'b86e03d1d2077bbaed157ab7a7fc646c3e309e69afa52c5e1c86b622b4715057',
+  })
+  change()
+  const item = () => b.library.state().items.find((i) => i.id === voice)
+  expect(item()?.state).toBe('available')
+  const ready = Promise.withResolvers<void>()
+  const off = b.onCatalog(() => {
+    if (b.catalog().ready) ready.resolve()
+  })
+  b.library.download(voice)
+  await ready.promise
+  off()
+  expect(item()?.state).toBe('installed')
+  expect(queued).toEqual([])
+})
+
+it.skipIf(!build)('requires verified Qwen weights, one exact recording for alignment and no conditioning for voice design', async () => {
+  const { b, install, entries, change, queued, library, run } = await desktop()
+  await install()
+  for (const id of [align, voice]) b.library.download(id)
+  for (const { file, size } of queued) entries.push({ ...gguf(join(library, file), size!), downloaded: true })
+  change()
+  expect(b.catalog().ready).toBe(false)
+  for (const [i, entry] of entries.entries()) entry.sha256 = queued[i]!.sha256
+  change()
+  const request = await requestFor({
+    kind: 'audio',
+    model: voice,
+    planning: true,
+    media: [],
+    prompt: '对白',
+    creation: { studio: { kind: 'voice', description: '温暖舒缓', language: 'zh' } },
+  })
+  onTestFinished(() => rm(request.dir, { recursive: true, force: true }))
+  expect(await b.check(request)).toEqual({ ok: true })
+  for (const extra of [
+    { media: ['reference'] },
+    { duration: 3 },
+    { prompt: '' },
+    { seed: -1 },
+    { params: { voice: 'vivian' } },
+    { model: align },
+  ])
+    expect((await b.check({ ...request, ...extra })).ok).toBe(false)
+  const plan = {
+    ...request,
+    model: align,
+    prompt: '',
+    media: ['planned'],
+    duration: 300,
+    creation: { studio: { kind: 'align', language: 'yue', transcript: '對白' } as const },
+  }
+  expect(await b.check(plan)).toEqual({ ok: true })
+  for (const extra of [
+    { media: [] },
+    { media: ['a', 'b'] },
+    { duration: 300.01 },
+    { media: ['https://example.org/private.wav'], planning: undefined },
+  ])
+    expect((await b.check({ ...plan, ...extra })).ok).toBe(false)
+  expect(await b.check({ ...request, planning: undefined })).toMatchObject({ ok: false, reason: expect.stringContaining('校验') })
+  expect(run).not.toHaveBeenCalled()
+})
+
 const small = {
-  format: 'gguf',
-  downloaded: false,
   size: 2379290272,
   sha256: '82e7aaf7b8c458f67183a4924950dbb10ad1979a9c057f1a906c79752a4ba243',
 }
@@ -115,7 +258,7 @@ it.skipIf(!build)('only offers SAM Audio after checking an explicit import, and 
   const path = join(library, '..', 'renamed.gguf')
   await writeFile(path, '')
   await truncate(path, small.size)
-  const entry = { ...small, path, copies: [], modified: (await stat(path)).mtimeMs, sha256: undefined } as unknown as ModelEntry
+  const entry = { ...gguf(path, small.size), modified: (await stat(path)).mtimeMs }
   entries.push(entry)
   change()
   expect(b.catalog().ready).toBe(false)
@@ -131,6 +274,7 @@ it.skipIf(!build)('only offers SAM Audio after checking an explicit import, and 
   expect(choice()).toMatchObject({
     file: entry.path,
     sha256: small.sha256,
+    licence: { terms: expect.stringContaining('SAM License'), url: 'https://github.com/facebookresearch/sam-audio/blob/main/LICENSE' },
     tiers: [],
     takes: ['prompt', 'seed'],
     capabilities: ['studio-audio'],
@@ -181,10 +325,15 @@ it.skipIf(!build)('selects only an external SAM copy, never a download or a link
   const alias = `${library}-alias`
   await symlink(library, alias, 'junction')
   const copies = [inside, join(alias, 'other.gguf')]
-  const entry = { ...small, path: join(library, 'main.gguf'), downloaded: true, modified: 1, copies } as ModelEntry
-  entries.push(entry)
-  change()
   const choice = () => b.catalog().models.find((m) => m.id === model)
+  for (const path of copies) {
+    entries.push({ ...gguf(path, small.size, small.sha256), modified: (await stat(path)).mtimeMs })
+    change()
+    expect(choice()).toMatchObject({ lacking: ['SAM Audio GGUF'] })
+    entries.pop()
+  }
+  entries.push({ ...gguf(join(library, 'main.gguf'), small.size, small.sha256), downloaded: true, modified: 1, copies })
+  change()
   expect(choice()).toMatchObject({ lacking: ['SAM Audio GGUF'] })
   copies.push(outside)
   change()
@@ -202,7 +351,7 @@ it('checks the selected SAM copy against its own bytes and rejects a same-size r
   await mkdir(dir)
   await writeFile(copy, 'abc')
   const weight = { size: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
-  const entry = { ...weight, format: 'gguf', path: join(dir, 'main.gguf'), downloaded: true, modified: 1, copies: [copy] } as ModelEntry
+  const entry = { ...gguf(join(dir, 'main.gguf'), weight.size, weight.sha256), downloaded: true, modified: 1, copies: [copy] }
   const library = { dir, list: () => [entry] }
   await expect(verifiedSamFile(library, copy, weight)).resolves.toBe(await realpath(copy))
   await expect(verifiedSamFile(library, entry.path, weight)).rejects.toMatchObject({ code: 'model' })
@@ -216,7 +365,7 @@ it('checks the selected SAM copy against its own bytes and rejects a same-size r
 
 it.skipIf(!build)('does not send SAM options to a retained older engine', async () => {
   const { b, entries, install, library } = await desktop()
-  entries.push({ ...small, path: join(library, 'local.gguf') } as ModelEntry)
+  entries.push(gguf(join(library, 'local.gguf'), small.size, small.sha256))
   await install('v0.9.8')
   expect(b.catalog()).toMatchObject({ ready: false, engine: { version: 'v0.9.8' }, problem: expect.stringContaining(AUDIO_VERSION) })
 })
@@ -228,7 +377,7 @@ it.skipIf(build?.variant !== 'cpu')(
     await install()
     b.library.download('kokoro')
     const { size, sha256 } = queued[0]!
-    entries.push({ size, sha256, path: 'speech.gguf', format: 'gguf', copies: [] } as unknown as ModelEntry)
+    entries.push(gguf('speech.gguf', size!, sha256))
     change()
     const started = Promise.withResolvers<void>()
     const done = Promise.withResolvers<{ code: number; tail: never[] }>()
@@ -243,7 +392,8 @@ it.skipIf(build?.variant !== 'cpu')(
     await expect(running).rejects.toThrow()
     expect(acquire).not.toHaveBeenCalled()
     await b.library.remove('engine:cpu')
-    expect(b.catalog()).toMatchObject({ ready: false, models: [] })
-    expect(b.library.state().items.some((m) => m.kind === 'model')).toBe(false)
+    expect(b.catalog().ready).toBe(false)
+    expect(b.catalog().models.some((m) => !m.lacking?.length)).toBe(false)
+    expect(b.library.state().items.some((m) => m.id === 'kokoro')).toBe(false)
   },
 )

@@ -7,8 +7,8 @@ import { layerSchema, type Layer } from '../shared/studio'
 import { asked } from './asked'
 import type { EditToolsOptions } from './edit'
 import { handle } from './handles'
-import { sendView } from './pageActions'
 import type { ToolContext, ToolDef } from './registry'
+import { offerDownload } from './studioDownload'
 import { inspected, layerNumber, mediaField, sourceCard, sourceOf } from './studioMedia'
 
 const field = layerSchema.shape
@@ -117,7 +117,7 @@ const exportInput = z.strictObject({
   layer: asked('单独导出第几层', layerNumber.optional().describe('PNG only. Omit for the whole stack.')),
 })
 
-export function exportLayers({ views, prepared }: EditToolsOptions): ToolDef<z.infer<typeof exportInput>> {
+export function exportLayers(options: EditToolsOptions): ToolDef<z.infer<typeof exportInput>> {
   return {
     name: 'export_layers',
     title: '准备图层下载',
@@ -137,21 +137,10 @@ export function exportLayers({ views, prepared }: EditToolsOptions): ToolDef<z.i
       const file = await prepareLayers(ctx.session, edit, format)
       ctx.signal.throwIfAborted()
       inspected(ctx, item)
-      const url = prepared.add(file)
       const type = format === 'webp' ? 'animated parallax WebP' : format.toUpperCase()
-      if (ctx.actor.startsWith('external:'))
-        return {
-          text: `Prepared ${type} for 10 minutes. Give this relative link to the person to open on the signed-in project (not with an agent token): ${url}`,
-        }
-      const id = url.split('/').at(-2)!
-      sendView(
-        ctx,
-        views,
-        format === 'webp' ? '下载视差动图 WebP，自动缩小以适合播放，仅包含可见图层' : `下载${layer ? `第 ${layer} 层` : '图层'}（${type}）`,
-        { kind: 'layerDownload', id },
-        true,
-      )
-      return { text: 'Sent a download button to the person’s page. It expires after 10 minutes. The file has not been saved yet.' }
+      const title =
+        format === 'webp' ? '下载视差动图 WebP，自动缩小以适合播放，仅包含可见图层' : `下载${layer ? `第 ${layer} 层` : '图层'}（${type}）`
+      return offerDownload(ctx, options, file, type, title)
     },
   }
 }

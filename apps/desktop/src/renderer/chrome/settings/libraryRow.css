@@ -1,3 +1,39 @@
+.model-licence {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  color: var(--ui-dim);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+
+  & strong {
+    font-weight: 500;
+    color: var(--sr-warn);
+  }
+
+  & summary {
+    cursor: pointer;
+  }
+
+  & details[open] {
+    flex-basis: 100%;
+  }
+
+  & p {
+    max-width: 66ch;
+    margin: 4px 0;
+    white-space: pre-wrap;
+  }
+}
+
+.library-text .library-blocked {
+  color: var(--sr-warn);
+  overflow-wrap: anywhere;
+}
+
 .engine-issues > .library-item {
   padding: 4px 0;
 }

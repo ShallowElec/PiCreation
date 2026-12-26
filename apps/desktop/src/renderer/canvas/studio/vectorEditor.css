@@ -1,0 +1,122 @@
+.vector-editor {
+  & .vector-toolbar > .choice {
+    margin-inline-end: auto;
+  }
+
+  & .choice [aria-checked='true'],
+  & .btn[aria-pressed='true'] {
+    background: var(--ui-lift);
+    color: var(--pia-sun);
+    box-shadow: inset 0 -2px var(--pia-sun);
+  }
+
+  & aside {
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+  }
+
+  & fieldset {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+    min-width: 0;
+    margin: 0;
+    padding: 10px 0;
+    border: 0;
+    border-block: 1px solid var(--ui-hair);
+  }
+
+  & fieldset:disabled,
+  & select:disabled {
+    opacity: 0.6;
+  }
+
+  & select {
+    flex: 1;
+    text-overflow: ellipsis;
+  }
+
+  & .vector-paint {
+    justify-content: space-between;
+  }
+
+  & .vector-paint:has([aria-pressed='true']) .ui-mono {
+    text-decoration: line-through;
+    color: var(--ui-dim);
+  }
+}
+
+.vector-board {
+  cursor: default;
+
+  &:focus-visible {
+    outline: 2px solid var(--pia-edge);
+    outline-offset: 3px;
+  }
+
+  & > svg,
+  & .vector-handles {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  & [data-vector-path] {
+    cursor: pointer;
+  }
+
+  & .vector-guides {
+    stroke: var(--pia-sun);
+    stroke-width: 1.5;
+    filter: drop-shadow(0 0 1px #161615);
+  }
+
+  & .vector-handles {
+    pointer-events: none;
+    overflow: clip;
+    overflow-clip-margin: 14px;
+  }
+}
+
+.vector-point {
+  position: absolute;
+  translate: -50% -50%;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  pointer-events: auto;
+
+  &::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid #202023;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 0 0 0 1px #fff9;
+  }
+
+  &[data-kind='control']::before {
+    border-radius: 50%;
+  }
+
+  &:hover::before,
+  &.active::before {
+    background: var(--pia-sun);
+    box-shadow: 0 0 0 2px var(--pia-sun);
+  }
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+@media (pointer: coarse) {
+  .vector-point {
+    width: 28px;
+    height: 28px;
+  }
+}

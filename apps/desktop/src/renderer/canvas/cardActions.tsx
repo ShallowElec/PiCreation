@@ -325,12 +325,11 @@ export function cardActions(
       },
     one &&
       mayEdit &&
-      first !== undefined &&
-      (shown || one.p.recipe?.creation?.studio) && {
+      first !== undefined && {
         id: 'studio',
         label: '创作工具箱',
         group: 'make',
-        about: '用本地模型处理素材或修改创作配方',
+        about: '设计声音、处理素材或修改创作配方',
         icon: <icon.Spark />,
         run: () => store.set({ studio: { id: first } }),
       },

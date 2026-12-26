@@ -1825,6 +1825,23 @@ describe('Backends', () => {
       return { backends, check, save }
     }
 
+    it('repairs a local studio installation by the offered bundle id even after its main file is identified', () => {
+      const { backends } = three()
+      const model = {
+        id: 'line-weights',
+        name: 'Ink',
+        tiers: [],
+        capabilities: ['studio-image'],
+        file: '/models/sdxl.safetensors',
+        creative: { studio: { kind: 'ink' as const } },
+      }
+      backends.library('diffusers', { items: [{ id: model.id, kind: 'model', name: model.name, state: 'available' }] })
+      backends.catalog('diffusers', { ...empty, ready: true, local: true, models: [model], loras: [] })
+      expect(backends.info(OWNER).models.find((m) => m.backend === 'diffusers')).toMatchObject({ id: SDXL, offer: 'line-weights' })
+      backends.library('diffusers', { items: [] })
+      expect(backends.info(OWNER).models.find((m) => m.backend === 'diffusers')?.offer).toBeUndefined()
+    })
+
     it('is one model, which every backend that has it runs', () => {
       const info = three().backends.info(OWNER)
       expect([...new Set(info.models.map((m) => m.id))]).toEqual([SDXL])

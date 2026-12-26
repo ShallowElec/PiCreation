@@ -250,6 +250,38 @@ describe('a project bundle', () => {
     expect(new Set(await readdir(join(report.dir, 'assets')))).toEqual(new Set([source, overlay]))
   })
 
+  it('carries a grouped manga result in order, not any other files its text names, and shares only the pages as media', async () => {
+    const [first, second, third, person, hidden] = await Promise.all([1, 2, 3, 4, 5].map((n) => kernel.importImage(png(n))))
+    const image = (asset: string) => ({ kind: 'image' as const, asset, width: 1, height: 1 })
+    const media = [first!, second!, third!, person!].map(image)
+    const spec = { kind: 'manga' as const, names: [hidden!], ocr: true }
+    const r = { ...recipe(''), creation: { studio: { spec, media } } }
+    const box: [number, number, number, number] = [0, 0, 1, 1]
+    const page = { panels: [box], dialogue: [{ box, text: hidden!, speaker: hidden!, panel: 0 }], characters: [{ box, name: hidden! }] }
+    const studioData = { pages: [page, page, page] }
+    const result = { ...image(first!), made: { recipe: r, inputs: [], at: 1 }, extras: [image(third!), image(second!)], studioData }
+    const id = await picture({ results: [result], name: '连环画' })
+    const report = await kernel.importProject({ path: await exported() })
+    expect(readImage((await kernel.session()).document.nodes[id])?.results).toEqual([result])
+    expect((await readdir(join(report.dir, 'assets'))).sort()).toEqual([first, second, third, person].sort())
+    const { key } = (await kernel.listProjects()).find((p) => p.dir === report.dir)!
+    expect(await kernel.projectMedia(key)).toEqual([
+      { ...image(first!), name: '连环画' },
+      { ...image(third!), name: '连环画 · 结果 1 · 附件 1' },
+      { ...image(second!), name: '连环画 · 结果 1 · 附件 2' },
+    ])
+  })
+
+  it('refuses an import whose manifest omits a grouped output even if every listed file is present', async () => {
+    const image = (n: number) => ({ kind: 'image', asset: `${sha(png(n))}.png`, width: 1, height: 1 })
+    const params = { name: '线稿', size: 200, recipe: null, current: 0, results: [{ ...image(1), extras: [image(2)] }] }
+    const a = { type: IMAGE, id: 'a', position: { x: 0, y: 0 }, params }
+    const path = await bundleOf(entries({ project: { document: { nodes: { a }, edges: {} } } }))
+    const before = await openDir()
+    await expect(kernel.importProject({ path })).rejects.toThrow('清单缺少创作工具的成品或附加素材')
+    expect(await openDir()).toBe(before)
+  })
+
   it('refuses to export an incomplete multi-file result when an extra was removed from disk', async () => {
     const [main, extra] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
     const extras = [{ kind: 'image' as const, asset: extra!, width: 1, height: 1 }]

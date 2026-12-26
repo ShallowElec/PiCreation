@@ -12,11 +12,16 @@ import type {
   RunError,
 } from '@picreation/plugin-api'
 import { worded } from '../shared/reason.ts'
+import { validTerms } from './terms.ts'
 
 /** What the offers read and act on: the plugin's own services. */
 export interface OffersHost extends Pick<PluginContext, 'dataDir' | 'log'> {
   downloads: Pick<PluginContext['downloads'], 'enqueue' | 'list' | 'onProgress' | 'cancel'>
   models: Pick<ModelLibrary, 'dir' | 'list' | 'onChange'>
+  python?: Pick<PluginContext['python'], 'ready' | 'onChange' | 'install'>
+  check?(offer: ModelOffer): void
+  /** Library.download returns void; keep the invoking call alive through setup even behind a wrapper library. */
+  starting?(queued: Promise<void>): void
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -24,13 +29,48 @@ const active = (d: DownloadInfo) => d.state === 'queued' || d.state === 'running
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 const sizeOf = (files: OfferedFile[]) => sum(files.map((f) => f.size))
 
-export function modelOffers({ models, downloads, dataDir, log }: OffersHost, list: () => ModelOffer[]): Library {
+interface Environment {
+  ready: boolean
+  revision: number
+  checked?: Promise<void>
+}
+
+export function modelOffers(
+  { models, downloads, dataDir, log, python, check, starting: track }: OffersHost,
+  list: () => ModelOffer[],
+): Library {
   const listeners = new Set<() => void>()
   const changed = () => listeners.forEach((listener) => listener())
   downloads.onProgress(changed)
   models.onChange(changed)
   /** Why an offer's download could not be queued, by the offer's id. */
   const refused = new Map<string, Pick<LibraryItem, 'problem' | 'detail'>>()
+  const starting = new Map<string, AbortController>()
+  const environments = new Map<string, Environment>()
+  const environment = (id: string) => {
+    const known = environments.get(id)
+    if (known) return known
+    if (!python) throw new Error('没有可用的 Python 运行环境')
+    const state: Environment = { ready: false, revision: 0 }
+    environments.set(id, state)
+    const refresh = () => {
+      const revision = ++state.revision
+      state.checked = python
+        .ready(id)
+        .then(
+          () => true,
+          () => false,
+        )
+        .then((ready) => {
+          if (state.revision !== revision || state.ready === ready) return
+          state.ready = ready
+          changed()
+        })
+    }
+    python.onChange(id, refresh)
+    refresh()
+    return state
+  }
 
   /** What was wrong with the offers, each said to the log once: they are read at every change. */
   const said = new Set<string>()
@@ -40,7 +80,8 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
   }
 
   const pathOf = (f: OfferedFile) => join(f.into === 'models' ? models.dir : dataDir, ...f.file.split('/'))
-  const there = (f: OfferedFile) => {
+  const there = (f: OfferedFile, offer: ModelOffer) => {
+    if (offer.setup && f.has) return f.has()
     const path = pathOf(f)
     return f.has?.() || models.list().some((m) => m.sha256 === f.sha256 || m.path === path || m.copies.includes(path))
   }
@@ -65,8 +106,10 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
         progress: { fraction: Math.min(1, sum([...fetched.values()]) / size) },
       }
     }
-    const missing = offer.files.filter((f) => !there(f))
-    if (!missing.length) return { state: 'installed', size: sizeOf(offer.files.filter((f) => f.into === 'models')) }
+    const missing = offer.files.filter((f) => !there(f, offer))
+    const ready = !offer.setup || environment(offer.setup.python).ready
+    if (offer.setup && starting.has(offer.id)) return { state: 'downloading', size: sizeOf(missing) }
+    if (ready && !missing.length) return { state: 'installed', size: sizeOf(offer.files.filter((f) => f.into === 'models')) }
     const { problem, detail } = refused.get(offer.id) ?? parts.find((d) => d.state === 'failed') ?? {}
     return { size: sizeOf(missing), ...(problem ? { state: 'failed', problem, ...(detail ? { detail } : {}) } : { state: 'available' }) }
   }
@@ -74,6 +117,7 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
   /** `offer` as the library shows it; undefined for one that could not be shown or fetched. */
   const itemOf = (offer: ModelOffer): LibraryItem | undefined => {
     const { files, ...item } = offer
+    if (!validTerms(item)) throw new Error('invalid model licence or setup')
     if (Array.isArray(files) && files.length > 0 && files.every((f) => f.size > 0 && Number.isFinite(f.size)))
       return { ...item, kind: 'model', ...standing(offer) }
     wrong(`${offer.id} names no files, or one without its size`)
@@ -106,7 +150,20 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
   }
   const find = (id: string) => offered().find(({ offer }) => offer.id === id)?.offer
 
-  const enqueue = async (offer: ModelOffer) => {
+  const enqueue = async (offer: ModelOffer, signal: AbortSignal) => {
+    if (offer.setup) {
+      const env = environment(offer.setup.python)
+      if (!env.ready) {
+        await python!.install(offer.setup.python)
+        if (signal.aborted) return
+        env.revision++
+        env.ready = true
+        const current = find(offer.id)
+        if (!current) throw new Error('模型已不再提供')
+        check?.(current)
+        offer = current
+      }
+    }
     const now = downloads.list()
     const live = new Set(now.filter(active).map((d) => d.group))
     // Done as a part of a download still under way, a file goes when that one is cancelled, unless this one asks too.
@@ -114,9 +171,11 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
     // Reusing the paused request matters: a second group would keep its files alive even after the person cancels.
     const paused = queued(offer, now).own.find((d) => d.state === 'paused')
     const group = { id: paused?.group ?? `${offer.id}:${randomUUID()}`, name: offer.name }
-    for (const file of offer.files.filter((f) => !there(f) || held.has(pathOf(f)))) {
+    for (const file of offer.files.filter((f) => !there(f, offer) || held.has(pathOf(f)))) {
+      if (signal.aborted) return
       const { has: _, ...request } = file
-      await downloads.enqueue({ ...request, group })
+      const id = await downloads.enqueue({ ...request, group })
+      if (signal.aborted) downloads.cancel(id)
     }
   }
 
@@ -128,19 +187,30 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
     },
     download: (id) => {
       const offer = find(id)
-      if (!offer) return
+      if (!offer || starting.has(id)) return
+      check?.(offer)
       refused.delete(id)
-      void enqueue(offer)
+      const abort = new AbortController()
+      starting.set(id, abort)
+      if (offer.setup) changed()
+      const queued = enqueue(offer, abort.signal)
         .catch((error: unknown) => {
+          if (abort.signal.aborted) return
           log(`download of ${id} failed: ${messageOf(error)}`, 'error')
           const { message, detail } = worded(error)
           // What the system said, which the kernel sends beside its sentence.
           const { said = detail } = error as Partial<RunError>
           refused.set(id, { problem: message, ...(said ? { detail: said } : {}) })
         })
-        .finally(changed)
+        .finally(() => {
+          if (starting.get(id) === abort) starting.delete(id)
+          changed()
+        })
+      if (offer.setup) track?.(queued)
     },
     cancel: (id) => {
+      starting.get(id)?.abort()
+      if (starting.delete(id)) changed()
       const offer = find(id)
       if (!offer) return
       const { own } = queued(offer)
@@ -149,6 +219,10 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
       if (part) downloads.cancel(part.id)
     },
     remove: () => Promise.reject(new Error('在「模型库」中删除模型')),
-    refresh: () => Promise.resolve(),
+    refresh: async () => {
+      const pending = offered().flatMap(({ offer }) => (offer.setup ? [environment(offer.setup.python).checked!] : []))
+      if (pending.length) await Promise.all(pending)
+      changed()
+    },
   }
 }

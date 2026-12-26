@@ -14,6 +14,7 @@ import { defaultRecipe, NOTHING_OFFERED, readImage } from './shared/image'
 
 /** The file that is on another disk than the project, and what stops its copy from there once a part of it is written. */
 const far = vi.hoisted(() => ({ file: '', stop: undefined as AbortController | undefined }))
+const beforeWrite = vi.hoisted(() => ({ once: undefined as (() => Promise<void>) | undefined }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   return {
@@ -23,6 +24,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       await fs.rename(from, to)
     }) as typeof fs.rename,
     writeFile: (async (to, data, options) => {
+      const once = beforeWrite.once
+      if (once) {
+        beforeWrite.once = undefined
+        await once()
+      }
       if (far.stop) await fs.writeFile(to, 'a part')
       far.stop?.abort()
       await fs.writeFile(to, data, options)
@@ -36,6 +42,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   Object.assign(far, { file: '', stop: undefined })
+  beforeWrite.once = undefined
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -302,6 +309,18 @@ describe('Project', () => {
     })
   })
 
+  it('keeps an original that takes the same backup name while a downgrade is starting', async () => {
+    const current = JSON.stringify({ version: FORMAT, name: '新稿', document: { nodes: {}, edges: {} } })
+    const other = JSON.stringify({ version: FORMAT, name: '初稿', document: { nodes: {}, edges: {} } })
+    await writeFile(join(dir, 'project.json'), current)
+    const first = join(dir, `project.v${FORMAT}.json`)
+    beforeWrite.once = () => writeFile(first, other, { flag: 'wx' })
+    await Project.downgrade(dir, 9)
+    expect(await readFile(first, 'utf8')).toBe(other)
+    const second = (await readdir(dir)).find((name) => name.startsWith(`project.v${FORMAT}.`) && join(dir, name) !== first)
+    expect(await readFile(join(dir, second!), 'utf8')).toBe(current)
+  })
+
   it('preserves both originals when a project moves between the same formats twice', async () => {
     const file = join(dir, 'project.json')
     const before = JSON.stringify({ version: 6, name: '初稿', document: { nodes: {}, edges: {} } })
@@ -386,8 +405,10 @@ describe('Project', () => {
     const second = { ...image, layers, made: { recipe: next, inputs: [], at: 2 }, extras, studioData }
     const updated = { ...params, current: 1, results: [first, second] }
     await project.save({ nodes: { n: { ...node, params: updated } }, edges: {} })
+    const current = await readFile(file, 'utf8')
+    expect(await Project.downgrade(dir, 9)).toEqual([])
     const saved = await readFile(file, 'utf8')
-    expect(JSON.parse(saved)).toMatchObject({ version: 9 })
+    expect(JSON.parse(saved)).toEqual({ ...JSON.parse(current), version: 9 })
     const loss = await Project.downgradeLoss(dir, 8)
     expect(loss).toEqual([
       '1 条「语义选区」生成记录（保留成品，无法复用参数）',
@@ -403,6 +424,46 @@ describe('Project', () => {
     expect(await Project.downgrade(dir, 8)).toEqual([])
     expect(await readFile(join(dir, 'project.v8.json'), 'utf8')).toBe(old)
     expect(await readFile(join(dir, 'project.v9.json'), 'utf8')).toBe(saved)
+    expect(await readFile(join(dir, `project.v${FORMAT}.json`), 'utf8')).toBe(current)
+  })
+
+  it('round-trips a format 9 project exactly and preserves both backups after a new operation on the same card', async () => {
+    const file = join(dir, 'project.json')
+    const image = { kind: 'image' as const, asset: `${'1'.repeat(64)}.png`, width: 512, height: 512 }
+    const media = [{ ...image, asset: `${'2'.repeat(64)}.png` }]
+    const base = defaultRecipe({ model: 'm', tier: 'high', width: 512, height: 512, count: 1 }, NOTHING_OFFERED)
+    const recipe = { ...base, creation: { studio: { spec: { kind: 'ocr', expected: '林' }, media } } }
+    const lines = [{ box: [0, 0, 1, 1], text: '林', score: 1 }]
+    const prior = { ...image, made: { recipe, inputs: [], at: 1 }, studioData: { lines } }
+    const params = { name: '校对', size: 200, current: 0, recipe, results: [prior] }
+    const old = { version: 9, app: '1.0.0', name: '海边', document: { nodes: { n: { ...node, params } }, edges: {} } }
+    await writeFile(file, JSON.stringify(old))
+    await Project.open(dir, 'p', old.app)
+    const upgraded = await readFile(file, 'utf8')
+    expect(JSON.parse(upgraded)).toEqual({ ...old, version: 10 })
+    expect(await Project.downgrade(dir, 9)).toEqual([])
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(old)
+    const project = await Project.open(dir, 'p', old.app)
+    const manga = { ...base, creation: { studio: { spec: { kind: 'manga', names: [], ocr: true }, media: [...media, image] } } }
+    const pages = [
+      { panels: [], characters: [], dialogue: [{ box: [0, 0, 1, 1], text: '私密对白' }] },
+      { panels: [], characters: [], dialogue: [] },
+    ]
+    const extra = { ...image, asset: `${'3'.repeat(64)}.png` }
+    const next = { ...image, made: { recipe: manga, inputs: [], at: 2 }, studioData: { pages }, extras: [extra] }
+    const changed = { ...params, results: [prior, next] }
+    await project.save({ nodes: { n: { ...node, params: changed } }, edges: {} })
+    const saved = await readFile(file, 'utf8')
+    const lost = ['1 条「漫画拆解」生成记录（保留成品，无法复用参数）', '1 份漫画分格与对白']
+    expect(await Project.downgradeLoss(dir, 9)).toEqual(lost)
+    expect(await readFile(file, 'utf8')).toBe(saved)
+    expect(await Project.downgrade(dir, 9)).toEqual(lost)
+    const down = JSON.parse(await readFile(file, 'utf8')) as { document: ProjectDocument }
+    expect(down.document.nodes['n']?.params).toEqual({ ...params, results: [prior, { ...image, extras: [extra] }] })
+    expect(await readFile(join(dir, 'project.v9.json'), 'utf8')).toBe(JSON.stringify(old))
+    expect(await readFile(join(dir, 'project.v10.json'), 'utf8')).toBe(upgraded)
+    const second = (await readdir(dir)).find((name) => name.startsWith('project.v10.') && name !== 'project.v10.json')
+    expect(await readFile(join(dir, second!), 'utf8')).toBe(saved)
   })
 
   it('keeps a backup of the newer file when downgrading', async () => {

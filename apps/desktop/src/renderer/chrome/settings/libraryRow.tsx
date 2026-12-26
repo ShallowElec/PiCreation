@@ -1,8 +1,11 @@
 /** The row an engine build, model file or node pack a backend offers appears as, alike in 引擎与平台 and in Models. */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import type { EnvInfo } from '@picreation/kernel/shared/api'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
+import { safeLink } from '../../ask/asks'
 import { IconMenu } from '../../canvas/controls'
 import { Said } from '../../said'
 import type { Store } from '../../store'
@@ -30,6 +33,31 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
   installed: 'ok',
   update: 'accent',
   failed: 'danger',
+}
+
+/** The publisher's terms remain available after installation. Only the host asks for and records permission. */
+export function ModelLicence({ licence }: { licence: NonNullable<LibraryItem['licence']> }) {
+  const { name, commercial, terms, url } = licence
+  const source = url && safeLink(url)
+  return (
+    <div className="model-licence">
+      <span>
+        许可：{name}
+        {!commercial && <strong>{terms ? '（商用受限）' : '（非商用）'}</strong>}
+      </span>
+      {source && (
+        <a className="link quiet-link" href={source} target="_blank" rel="noreferrer">
+          来源与许可
+        </a>
+      )}
+      {terms && (
+        <details>
+          <summary>使用条件</summary>
+          <p>{terms}</p>
+        </details>
+      )}
+    </div>
+  )
 }
 
 /** A failed update leaves the previous version installed. Only a build that failed to start needs activation rather than a download. */
@@ -63,10 +91,17 @@ export function LibraryRow({
   alternative,
   member,
   removes = false,
+  environment,
+  unavailable,
+  tool,
 }: {
   item: LibraryItem
   backend: string
   store?: Store
+  environment?: EnvInfo | undefined
+  unavailable?: string | undefined
+  /** In the toolbox, the same action installs locally; the model name still opens the full library. */
+  tool?: { name: string; open?(): void }
   /** The collapsed engine card shows only what failed and how to recover it. */
   summary?: boolean
   downloadTo?: (close: () => void) => ReactNode
@@ -80,6 +115,18 @@ export function LibraryRow({
   removes?: boolean
 }) {
   const lib = act.library
+  const [pending, setPending] = useState(false)
+  const [notice, setNotice] = useState<{ message: string; refused: boolean }>()
+  // A toast outside a native dialog is inert. Keep refusals next to the action, not in the transfer's failure state.
+  const send = (method: 'download' | 'cancel') => {
+    if (item.kind !== 'model') return void lib[method](item.id, backend)
+    setPending(true)
+    setNotice(undefined)
+    void lib[method](item.id, backend, (error) => {
+      setNotice({ message: act.wordsOf(error).message, refused: error instanceof KernelError && error.code === 'refused' })
+    }).finally(() => setPending(false))
+  }
+  const installing = environment?.state === 'installing'
   const progress = item.progress
   const pack = item.kind === 'node'
   const states = pack ? PACK_STATE : LIBRARY_STATE
@@ -92,26 +139,38 @@ export function LibraryRow({
   const explain = !comparison?.inPanel && !member?.asked && !downloading
   const problem = explain && !alternative && item.problem !== state ? item.problem : undefined
   const detail = explain && item.detail !== item.problem ? item.detail : undefined
-  const size = !alternative && !summary ? item.size : undefined
-  const fraction = progress?.fraction ?? 0
+  const size = !alternative && !summary && item.size ? item.size : undefined
+  const needsEnv = environment && environment.state !== 'ready'
+  const fraction = (installing ? environment.progress?.fraction : progress?.fraction) ?? 0
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = (downloading && !item.paused && progress?.bytesPerSecond) || undefined
   const eta = downloading && !item.paused ? progress?.etaSeconds : undefined
   const resume = downloading && item.paused && !pack
-  const action = resume ? '继续' : retry ? '重试' : item.state === 'available' && pack ? '安装' : NEXT[item.state]
+  const first = tool ? '一键安装' : pack || item.setup ? '安装' : NEXT.available
+  const action = resume ? '继续' : retry ? '重试' : item.state === 'available' ? first : NEXT[item.state]
+  const label = tool && action ? `${action}${tool.name}` : undefined
   const download =
     !member &&
     !comparison?.inPanel &&
     action &&
+    !unavailable &&
     (item.state === 'available' && downloadTo ? (
       <IconMenu label="下载">{downloadTo}</IconMenu>
     ) : short !== undefined && item.state !== 'update' && retry !== 'use' ? (
-      <Unavailable look="link" reason="room" why={`还差 ${bytes(short)}`}>
+      <Unavailable look="link" reason="room" why={`还差 ${bytes(short)}`} {...(label && { label })}>
         {action}
       </Unavailable>
     ) : (
-      <button className="link" onClick={() => void lib[retry ?? 'download'](item.id, backend)}>
-        {action}
+      <button
+        type="button"
+        className={tool ? 'btn' : 'link'}
+        disabled={pending}
+        aria-label={label}
+        data-studio-backend={tool && backend}
+        data-studio-install={tool && item.id}
+        onClick={() => (retry === 'use' ? void lib.use(item.id, backend) : send('download'))}
+      >
+        {pending ? '正在准备…' : action}
       </button>
     ))
   return (
@@ -123,7 +182,14 @@ export function LibraryRow({
       <div className="library-text">
         {alternative ?? (
           <span className="library-name">
-            {item.name}
+            {tool && <strong>{tool.name}</strong>}
+            {tool?.open ? (
+              <button type="button" className="link" onClick={tool.open}>
+                {item.name}
+              </button>
+            ) : (
+              item.name
+            )}
             {item.active && !retry && <Status tone="ok">使用中</Status>}
             {recommended && !item.active && !comparison?.inPanel && !summary && <Chip>推荐</Chip>}
           </span>
@@ -132,7 +198,7 @@ export function LibraryRow({
           <Meter
             value={fraction}
             progress
-            label={item.paused ? '已暂停' : states.downloading}
+            label={item.paused ? '已暂停' : installing ? (environment.progress?.phase ?? '安装运行环境') : states.downloading}
             valueText={`${Math.round(fraction * 100)}%`}
           />
         ) : (
@@ -149,6 +215,12 @@ export function LibraryRow({
             )}
           </span>
         )}
+        {unavailable && <small className="library-blocked">{unavailable}</small>}
+        {notice && (
+          <small role={notice.refused ? 'status' : 'alert'} className={notice.refused ? undefined : 'bad'}>
+            {notice.message}
+          </small>
+        )}
         {problem && <small className="bad">{store ? <SettingsText store={store} text={problem} /> : problem}</small>}
         {detail && <Said text={detail} />}
         {!summary && !alternative && item.note && item.note !== problem && (
@@ -156,11 +228,17 @@ export function LibraryRow({
             {item.note}
           </small>
         )}
-        {(size !== undefined || speed !== undefined || eta !== undefined) && (
+        {!summary && item.licence && <ModelLicence licence={item.licence} />}
+        {(size !== undefined || needsEnv || speed !== undefined || eta !== undefined) && (
           <span className="library-facts">
             {size !== undefined && (
               <Stat label="大小" mono>
                 {bytes(size)}
+              </Stat>
+            )}
+            {needsEnv && (
+              <Stat label="运行环境" mono>
+                {environment.bytes ? `约 ${bytes(environment.bytes)}` : installing ? '安装中' : '一并安装'}
               </Stat>
             )}
             {speed !== undefined && (
@@ -184,6 +262,7 @@ export function LibraryRow({
         )}
         {member ? (
           !comparison?.inPanel &&
+          !unavailable &&
           item.state in NEXT &&
           member.asked !== 'waiting' && (
             <button
@@ -198,7 +277,7 @@ export function LibraryRow({
           <>
             {download}
             {!comparison?.inPanel && downloading && !pack && (
-              <button className="link" onClick={() => void lib.cancel(item.id, backend)}>
+              <button type="button" className="link" aria-label={tool && `取消安装${tool.name}`} onClick={() => send('cancel')}>
                 取消
               </button>
             )}

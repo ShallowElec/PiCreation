@@ -109,6 +109,8 @@ export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
  */
 export interface BackendModel extends ModelChoice {
   backend: string
+  /** A local studio model's install entry, which retains its original id when the model is identified by file hash. */
+  offer?: string
   capabilities: Capability[]
   /** A verified worker file's extension when its public name is exactly the stem. */
   fileSuffix?: string

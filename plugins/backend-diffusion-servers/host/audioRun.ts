@@ -1,8 +1,9 @@
 import { randomInt } from 'node:crypto'
 import { mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { GenerateRequest, Made, RunError } from '@picreation/plugin-api'
-import type { AudioId, AudioRun } from './audioTypes.ts'
+import type { CancelSignal, GenerateRequest, Made, RunError } from '@picreation/plugin-api'
+import type { AudioCheck, AudioId, AudioRun, StudioAudio } from './audioTypes.ts'
+import { AUDIO_VERSION } from './release.ts'
 import { wavDuration } from './wav.ts'
 
 const tasks = {
@@ -47,9 +48,76 @@ export function failure(code: string, message: string): RunError {
   return Object.assign(new Error(message), { code })
 }
 
+const routes = {
+  'sam-audio': { task: 's2s', family: 'sam_audio', name: '声音选区' },
+  align: { task: 'align', family: 'qwen3_forced_aligner', name: '台词对齐' },
+  voice: { task: 'vdes', family: 'qwen3_tts', name: '声音设计' },
+}
+
+export function studioCommand(e: AudioCheck) {
+  const { task, family } = routes[e.id]
+  return ['--task', task, '--family', family, '--mode', 'offline', '--model', e.model, '--backend', e.device]
+}
+
+export const upgrade = (id: StudioAudio) => `${routes[id].name}需要 audio.cpp ${AUDIO_VERSION}，请在「引擎与平台」更新并选用该版本`
+
+/** Only small, local status documents are read. Neither subprocess output nor parser diagnostics can escape. */
+export async function probe<T>(e: AudioCheck, command: string, args: string[], reason: string, signal?: CancelSignal): Promise<T> {
+  if (signal?.aborted) throw signal.reason
+  const audio = command === e.command
+  const lines: string[] = []
+  const { code } = await e.ctx.process
+    .run({
+      name: audio ? 'audio.cpp' : 'ffprobe',
+      command,
+      args,
+      ...(audio && { cwd: dirname(e.command) }),
+      ...(signal && { signal }),
+      timeoutMs: 20_000,
+      log: { skip: true },
+      onLine(stream, line) {
+        if (stream === 'stdout') lines.push(line)
+      },
+    })
+    .catch(() => ({ code: null }))
+  if (signal?.aborted) throw signal.reason
+  if (code === 0) {
+    try {
+      return JSON.parse(lines.join('\n')) as T
+    } catch {
+      // An old executable may have ignored --json.
+    }
+  }
+  throw failure(audio ? 'missing_runtime' : 'invalid_input', reason)
+}
+
+export async function studioDevice(e: AudioCheck, signal?: CancelSignal) {
+  const { task, family } = routes[e.id]
+  const loaders = await probe<{ loaders?: Record<string, { tasks?: Record<string, string[]> }> }>(
+    e,
+    e.command,
+    ['--list-loaders', '--json'],
+    upgrade(e.id),
+    signal,
+  )
+  const modes = loaders?.loaders?.[family]?.tasks?.[task]
+  if (!Array.isArray(modes) || !modes.includes('offline')) throw failure('missing_runtime', upgrade(e.id))
+  const missing = `audio.cpp 无法使用 ${e.device} 设备，请检查驱动或在「引擎与平台」重新选择可用的版本`
+  const result = await probe<{ devices?: { backend: string; index: number; memory?: { total_bytes: number; free_bytes: number } }[] }>(
+    e,
+    e.command,
+    ['--list-devices', '--json'],
+    missing,
+    signal,
+  )
+  const device = Array.isArray(result?.devices) && result.devices.find((d) => d?.backend === e.device && d.index === 0)
+  if (!device) throw failure('missing_runtime', missing)
+  return device
+}
+
 /** Even an error line can quote several lines of a private script. Recognize causes, never forward the text. */
 export async function run(
-  e: AudioRun<AudioId | 'sam-audio'>,
+  e: AudioRun<AudioId | StudioAudio>,
   args: string[],
   ffmpeg: boolean | { command: string; problem: string } = false,
 ) {
@@ -82,6 +150,9 @@ export async function run(
               '逐帧声音引导需要 FFmpeg 6+ 动态库（libavformat、libavcodec、libavutil、libswscale），请安装后重启，或改用首帧蒙版',
             )
           else if (/token count|exceeds model context/i.test(line)) problem = failure('invalid_input', '请缩短声音描述或录音后再试')
+        } else if (e.id === 'align' || e.id === 'voice') {
+          if (/token count|exceeds.*(?:context|tokens)|(?:sequence|input|prompt).*(?:too long|length limit)/i.test(line))
+            problem = failure('invalid_input', '内容超过模型容量，请按句拆分台词和相应的录音后重试')
         } else if (/espeak-ng/i.test(line))
           problem = failure('missing_runtime', '此 Kokoro 音色需要 eSpeak NG 和配套词典，请安装后重试或改用 Qwen3 配音')
         else if (/mecab|unidic/i.test(line))

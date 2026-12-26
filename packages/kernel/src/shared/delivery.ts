@@ -5,7 +5,7 @@
 import { equal, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { currentResult, readImage, shownResult, stepChain, type ImageParams, type Recipe, type Result } from './image'
-import type { MediaAsset } from './media'
+import { kindOf, type MediaAsset } from './media'
 import { resultsOf, type Step, type StepResult } from './steps'
 
 /**
@@ -27,7 +27,17 @@ export function sameGeneration(a: Result, b: Result): boolean {
   if (!equal(a.extras, b.extras) || !equal(a.studioData, b.studioData)) return false
   const first = a.made?.recipe
   const second = b.made?.recipe
-  return !(first?.creation?.studio || second?.creation?.studio) || equal(first, second)
+  if (!first?.creation?.studio && !second?.creation?.studio) return true
+  // Matching bytes are not enough to recover timed captions or a track against its original playback settings.
+  return (
+    kindOf(a) === kindOf(b) &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.duration === b.duration &&
+    a.fps === b.fps &&
+    a.poster === b.poster &&
+    equal(first, second)
+  )
 }
 
 export function needsProjectMedia(result: Result | undefined, recipe: Recipe | null): boolean {

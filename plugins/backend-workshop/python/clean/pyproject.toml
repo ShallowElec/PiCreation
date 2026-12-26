@@ -1,0 +1,49 @@
+[project]
+name = "picreation-propainter"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "einops>=0.8",
+  "numpy>=2.3",
+  "pillow>=12",
+  "psutil>=7",
+  "scipy>=1.16",
+  "torch==2.14.1; sys_platform == 'darwin'",
+  "torchvision; sys_platform == 'darwin'",
+]
+
+[project.optional-dependencies]
+cpu = ["torch==2.14.1", "torchvision"]
+cu126 = ["torch==2.14.1", "torchvision"]
+cu130 = ["torch==2.14.1", "torchvision"]
+
+[tool.uv]
+package = false
+conflicts = [[{ extra = "cpu" }, { extra = "cu126" }, { extra = "cu130" }]]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cu130", extra = "cu130" },
+]
+torchvision = [
+  { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cu130", extra = "cu130" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true

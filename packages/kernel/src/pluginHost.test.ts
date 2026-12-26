@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
 import { callUnderWay, CallRecord } from './activity'
+import { Ask, shownTo } from './ask'
+import { Clients } from './clients'
 import { workUnderWay } from './downloadWork'
 import type { LedgerEntry } from './ledger'
 import type { ModelLibrary } from './modelLibrary'
@@ -16,9 +18,11 @@ import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiOptions, type ProjectPluginApi } from './pluginApi'
 import { ENGINE_GRACE_MS, ENGINE_LIMIT_MS, PluginError, PluginHost, type HostEvents } from './pluginHost'
 import { StartError } from './processes'
+import { machineBackendsRoutes } from './routes/backends'
 import { STRUCK_REASON } from './shared/api'
 import type { Aside } from './runs'
 import type { AskAnswer } from './shared/ask'
+import type { Principal } from './shared/auth'
 import { DEFAULT_NET } from './shared/prefs'
 import { NOTHING, SpendGate, type Spending } from './spend'
 
@@ -913,6 +917,251 @@ export function activate(context) {
     }
     expect(await host.invoke('command:dub', 'run', [{}], { aside })).toBe(true)
     expect(stood).toEqual([{ action: 'accept', values: {} }])
+  })
+
+  describe('model licences', () => {
+    const person: Principal = {
+      id: 'p',
+      kind: 'person',
+      name: 'P',
+      scopes: ['admin', 'run'],
+      createdAt: 0,
+      expiresAt: null,
+      account: 'ann',
+    }
+    const member: Principal = { ...person, id: 'b', account: 'bob', scopes: ['run'] }
+
+    async function shelf(online = true, install: (signal: AbortSignal) => Promise<void> = async () => {}) {
+      const source = `export function activate(ctx) {
+  const licence = () => ({ name: 'NC', commercial: false, terms: ctx.settings.get('terms') ?? '仅限研究', url: 'https://example.org/terms' })
+  const model = () => ({ id: 'm', name: 'Test model', licence: licence() })
+  const offers = ctx.models.offers(() => [{
+    ...model(), setup: { python: 'env' },
+    files: [{ name: 'm', file: 'm.onnx', into: 'models', size: 10, sha256: '1'.repeat(64), urls: ['https://example.org/m'] }],
+  }])
+  ctx.backends.register({
+    id: 'shelf',
+    catalog: () => ({ ready: true, models: [model(), { id: 'imported', name: 'Imported', licence: { ...licence(), commercial: true } }] }),
+    onCatalog: (fn) => ctx.settings.onChange(fn),
+    library: offers,
+    check: () => ({ ok: true }),
+    generate: () => 'ran',
+  })
+}`
+      const clients = new Clients(
+        () => {},
+        () => {},
+      )
+      clients.connect('agent', { ...person, kind: 'agent' })
+      if (online) {
+        clients.connect('page', person)
+        clients.connect('other', member)
+      }
+      const asks = new Ask({ present: clients.present.bind(clients), emit: () => {} })
+      const actions: string[] = []
+      let ready = false
+      const services = {
+        projectApi: { ask: asks.ask.bind(asks) },
+        declares: () => true,
+        name: () => 'Plugin C',
+        backends: { library: () => {}, catalog: () => {} },
+        library: { dir },
+        queue: {
+          add: () => {
+            actions.push('transfer')
+            return 'download'
+          },
+        },
+        envs: {
+          settled: async () => {},
+          info: () => ({ id: 'env', name: 'Runtime', backend: 'shelf', state: ready ? 'ready' : 'absent' }),
+          python: () => (ready ? '/python' : null),
+          install: async (_plugin: string, _id: string, signal: AbortSignal) => {
+            actions.push('install')
+            await install(signal)
+            ready = !signal.aborted
+          },
+        },
+        components: { unregister: () => {} },
+      }
+      const api = pluginApi(services as unknown as PluginApiOptions)
+      const on = events({
+        api: (id, method, args, _, during) => api.call({ id, actor: 'plugin:test.c', ...during }, method, args),
+        exited: (id) => api.exited(id),
+      })
+      const open = async () => {
+        const host = await start(source, on, { backends: [{ id: 'shelf', name: 'Shelf' }] })
+        await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+        return host
+      }
+      const host = await open()
+      const route = machineBackendsRoutes({
+        backends: { libraryCall: (method: string, args: string[]) => host.invoke('library:shelf', method, args) },
+      } as unknown as Parameters<typeof machineBackendsRoutes>[0])
+      const call = (method: 'download' | 'cancel', principal = person) => route.libraryCall(method, ['m'], 'shelf', { principal })
+      const run = (model = 'm', account = 'ann', signal?: AbortSignal) =>
+        host.invoke('backend:shelf', 'generate', [{ model }, {}], { account, ...(signal ? { signal } : {}) })
+      const question = async () => {
+        await expect.poll(() => asks.pending()).toHaveLength(1)
+        return asks.pending()[0]!
+      }
+      const accept = async () => asks.answer((await question()).id, { action: 'accept', values: {} }, 'page', person)
+      return { host, open, actions, asks, call, run, question, accept }
+    }
+
+    it('shows licence terms to the administrator before setup and transfers, not to an agent or another account', async () => {
+      const { call, question, asks, actions } = await shelf()
+      const denied = expect(call('download')).rejects.toThrow('未同意')
+      const ask = await question()
+      expect(ask).toMatchObject({ origin: { kind: 'plugin', label: 'Plugin C' }, account: 'ann', scope: 'admin', danger: true })
+      expect(ask.title).toContain('Test model')
+      expect(ask.message).toContain('商用有限制')
+      expect(ask.details).toContainEqual(expect.objectContaining({ text: '仅限研究' }))
+      expect(ask.details).toContainEqual(expect.objectContaining({ url: 'https://example.org/terms' }))
+      for (const other of [
+        { ...person, account: 'bob' },
+        { ...person, kind: 'agent' as const },
+      ]) {
+        expect(shownTo([ask], other, 'page')).toEqual([])
+        expect(() => asks.answer(ask.id, { action: 'accept', values: {} }, 'page', other)).toThrow()
+      }
+      asks.answer(ask.id, { action: 'decline' }, 'page', person)
+      await denied
+      expect(actions).toEqual([])
+    })
+
+    it('asks once for simultaneous installs, sets up before transferring, and reuses only this account’s exact terms for generation', async () => {
+      const { host, call, run, actions, asks, question, accept } = await shelf()
+      const both = Promise.all([call('download'), call('download')])
+      await question()
+      expect(actions).toEqual([])
+      await accept()
+      await both
+      expect(actions).toEqual(['install', 'transfer'])
+      expect(await run()).toBe('ran')
+      expect(await run()).toBe('ran')
+      const other = expect(run('m', 'bob')).rejects.toThrow('未同意')
+      const prompt = await question()
+      expect(prompt.account).toBe('bob')
+      expect(shownTo([prompt], person, 'page')).toEqual([])
+      asks.answer(prompt.id, { action: 'decline' }, 'other', member)
+      await other
+      host.settings({ terms: '仅限课堂教学' })
+      const changed = expect(run()).rejects.toThrow('未同意')
+      const updated = await question()
+      expect(updated.details).toContainEqual(expect.objectContaining({ text: '仅限课堂教学' }))
+      asks.answer(updated.id, { action: 'decline' }, 'page', person)
+      await changed
+    })
+
+    it('lets a member accept the terms for running a model but not for installing it', async () => {
+      const { run, question, asks, call, actions } = await shelf()
+      const running = run('m', 'bob')
+      const prompt = await question()
+      expect(shownTo([prompt], { ...member, kind: 'agent' }, 'other')).toEqual([])
+      expect(shownTo([prompt], { ...member, scopes: ['view'] }, 'other')).toEqual([])
+      asks.answer(prompt.id, { action: 'accept', values: {} }, 'other', member)
+      expect(await running).toBe('ran')
+      await expect(call('download', member)).rejects.toMatchObject({ code: 'forbidden' })
+      expect(actions).toEqual([])
+    })
+
+    it('checks imported weights without asking, but asks on use even for commercial licences with restrictions', async () => {
+      const { host, run, accept, question, actions } = await shelf()
+      expect(await host.invoke('backend:shelf', 'check', [{ model: 'imported' }, {}])).toEqual({ ok: true })
+      const stop = new AbortController()
+      const aborted = expect(run('imported', 'ann', stop.signal)).rejects.toThrow('stopped')
+      const first = run('imported')
+      expect((await question()).title).toContain('Imported')
+      stop.abort(new Error('stopped'))
+      await aborted
+      await accept()
+      expect(await first).toBe('ran')
+      expect(await run('imported')).toBe('ran')
+      expect(actions).toEqual([])
+    })
+
+    it('does not let an imported-use approval install anything, or let an unanswered download survive cancellation', async () => {
+      const { call, run, asks, question, accept, actions } = await shelf()
+      const generated = run()
+      await accept()
+      await generated
+      const cancelled = expect(call('download')).rejects.toThrow('取消')
+      const stale = await question()
+      await call('cancel')
+      await cancelled
+      expect(asks.pending()).toEqual([])
+      expect(() => asks.answer(stale.id, { action: 'accept', values: {} }, 'page', person)).toThrow()
+      expect(actions).toEqual([])
+      const retry = call('download')
+      await accept()
+      await retry
+      expect(actions).toEqual(['install', 'transfer'])
+    })
+
+    it('stops Python setup when the item is cancelled and does not fetch the files afterwards', async () => {
+      const { call, actions, accept } = await shelf(
+        true,
+        (signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })),
+      )
+      const cancelled = expect(call('download')).rejects.toThrow('取消')
+      await accept()
+      await expect.poll(() => actions).toEqual(['install'])
+      await call('cancel')
+      await cancelled
+      expect(actions).toEqual(['install'])
+    })
+
+    it('fails closed without a person, and cannot start Python setup through a model-only request', async () => {
+      const { host, call, actions, run } = await shelf(false)
+      await expect(call('download', { ...person, scopes: ['own'] })).rejects.toMatchObject({ code: 'forbidden' })
+      await expect(host.invoke('library:shelf', 'download', ['m'])).rejects.toThrow('只有管理员')
+      await expect(call('download')).rejects.toThrow('管理员')
+      await expect(run()).rejects.toThrow('请用当前账号在应用内确认模型许可')
+      expect(actions).toEqual([])
+    })
+
+    it('requires confirmation again when the same plugin is reloaded', async () => {
+      const { host, open, run, accept, asks, question } = await shelf()
+      const first = run('imported')
+      await accept()
+      await first
+      await host.stop()
+      const next = await open()
+      const denied = expect(next.invoke('backend:shelf', 'generate', [{ model: 'imported' }, {}], { account: 'ann' })).rejects.toThrow(
+        '未同意',
+      )
+      asks.answer((await question()).id, { action: 'decline' }, 'page', person)
+      await denied
+    })
+
+    it('keeps an agent download waiting for a human and withdraws the request when the plugin stops', async () => {
+      const { host, call, question, asks, actions } = await shelf()
+      const jobs: Promise<unknown>[] = []
+      const work = {
+        agent: 'agent',
+        signal: new AbortController().signal,
+        file: () => {},
+        follow: (done: Promise<unknown>) => jobs.push(done),
+      }
+      await workUnderWay.run(work, () => call('download'))
+      const stopped = Promise.allSettled(jobs)
+      await question()
+      await host.stop()
+      expect(await stopped).toMatchObject([{ status: 'rejected' }])
+      expect(asks.pending()).toEqual([])
+      expect(actions).toEqual([])
+    })
+
+    it('refuses before any transfer if the terms change while the decision is open', async () => {
+      const { host, call, question, accept, actions } = await shelf()
+      const failed = expect(call('download')).rejects.toThrow('许可已变更')
+      await question()
+      host.settings({ terms: '仅限校内使用' })
+      await accept()
+      await failed
+      expect(actions).toEqual([])
+    })
   })
 
   describe('edit steps', () => {

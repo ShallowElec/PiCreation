@@ -136,13 +136,14 @@ export interface OfferedFile extends Pick<DownloadRequest, 'urls' | 'file' | 'in
   sha256: string
   /**
    * Whether the plugin has what this file is for already, such as in a text encoder the user imported. The file itself
-   * counts as there once the library lists its path or its SHA-256.
+   * counts as there once the library lists its path or its SHA-256. For a model with `setup`, a supplied `has`
+   * decides on its own, so a stale entry cannot stand in for a required file.
    */
   has?(): boolean
 }
 
 /** A model a plugin offers to download, with the files it needs beside its own, such as its VAE. */
-export interface ModelOffer extends Pick<LibraryItem, 'id' | 'name' | 'note' | 'tip' | 'licence' | 'recommended'> {
+export interface ModelOffer extends Pick<LibraryItem, 'id' | 'name' | 'note' | 'tip' | 'licence' | 'setup' | 'recommended'> {
   files: OfferedFile[]
 }
 

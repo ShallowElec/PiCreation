@@ -23,7 +23,6 @@ interface Props {
   edit: RecipeEdit
   planned: ReturnType<typeof planForCard>
   asset?: string | undefined
-  hasResult?: boolean
   words: string
   from: string | undefined
   mode: TextMode | undefined
@@ -44,9 +43,9 @@ export function planForCard(backend: Offering, recipe: Recipe, inputs: (LinkedIn
 }
 
 /** Each editor is independent. The same catalog and plan drive a draft and a saved card. */
-export function ModelTools({ target, planned, asset, hasResult, ...props }: Props) {
+export function ModelTools({ target, planned, asset, ...props }: Props) {
   const { recipe, edit, store } = props
-  const studio = typeof target === 'string' && (hasResult || recipe.creation?.studio) && <StudioButton store={store} id={target} />
+  const studio = typeof target === 'string' && <StudioButton store={store} id={target} />
   if (recipe.creation?.studio) return studio || null
   const { plan, sources, frame, control } = planned
   const { tools, adapter, problem, inactive } = plan

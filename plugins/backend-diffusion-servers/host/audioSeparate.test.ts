@@ -6,8 +6,8 @@ import { localProcesses } from '@picreation/kernel/testing'
 import type { ModelEntry, PluginContext, RunSpec } from '@picreation/plugin-api'
 import { requestFor } from '@picreation/provider-kit/testing'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { run } from './audioRun.ts'
-import { samChoices, samDevice, samProblem, type SamRun } from './audioSam.ts'
+import { run, studioDevice } from './audioRun.ts'
+import { samChoices, samProblem, type SamRun } from './audioSam.ts'
 import { finishPair, inspectRecording, prepareRecording, separateAudio } from './audioSeparate.ts'
 import { AUDIO_VERSION } from './release.ts'
 import { executable } from './unpack.ts'
@@ -97,8 +97,8 @@ it('reports the missing video runtime without leaking prompts or paths, and neve
 
 it.skipIf(!cli)('probes offline SAM separation and the selected device on the actual portable CLI without weights', async ({ signal }) => {
   const { e } = await execution(signal)
-  expect(await samDevice(e, signal)).toMatchObject({ backend: 'cpu', index: 0 })
-  await expect(samDevice({ ...e, device: 'missing' }, signal)).rejects.toMatchObject({ code: 'missing_runtime' })
+  expect(await studioDevice(e, signal)).toMatchObject({ backend: 'cpu', index: 0 })
+  await expect(studioDevice({ ...e, device: 'missing' }, signal)).rejects.toMatchObject({ code: 'missing_runtime' })
 })
 
 async function videoFixture(signal: AbortSignal, visual: 'image' | 'video') {

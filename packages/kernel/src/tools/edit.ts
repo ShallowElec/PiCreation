@@ -13,7 +13,7 @@ import { chooseModel, computeRefusal, matchesCompute, selectedOffering } from '.
 import { nameIn } from '../plain'
 import type { PreparedDownloads } from '../routes/delivery'
 import type { BackendInfo, Contribution } from '../shared/api'
-import { studioSummary, studioTitle, type StudioMedia } from '../shared/studio'
+import { studioNativeSize, studioSummary, studioTitle, type StudioMedia } from '../shared/studio'
 import { FRAME, readFrame } from '../shared/frame'
 import {
   cardRects,
@@ -75,11 +75,12 @@ import { othersPictures } from '../othersPictures'
 import type { Views } from '../views'
 import { billing, locationTitle, takesFrom, type Act } from './acts'
 import { asked, type Words } from './asked'
-import { creationFields, creationNote, splitCreation, withCreation } from './creation'
+import { creationFields, creationNote, motionCard, splitCreation, withCreation } from './creation'
 import { alreadyDrawn, controlDraft, drawingStillCurrent, drawInput, renderControl } from './drawControl'
 import { handle } from './handles'
 import { exportLayers, layerCards, layerImage, layersInput } from './layers'
 import { studioDraft, studioFacts, studioInput, studioSelection, studioTargets } from './studio'
+import { exportStudio } from './studioDownload'
 import { extraOf, requireFile } from './studioMedia'
 import { sendView } from './pageActions'
 import { JOINED, nodeHandle, shotNames } from './read'
@@ -726,12 +727,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
-    targets: ({ beside, pictures }) => [
-      ...(beside ?? []),
-      ...pictures.flatMap(({ motion }) => (typeof motion?.points === 'string' ? [motion.points] : [])),
-    ],
+    targets: ({ beside, pictures }) => [...(beside ?? []), ...pictures.flatMap((picture) => motionCard(picture) ?? [])],
     acts: ({ pictures: wanted }, ctx) => {
-      const acts: Act[] = [{ does: 'canvas.paste' }]
+      const acts: Act[] = [{ does: 'canvas.paste', readsResults: wanted.some(motionCard) }]
       if (!wanted.some((p) => p.runsOn)) return acts
       const available = catalog(personOf(ctx))
       const choices = wanted.flatMap((p) =>
@@ -871,7 +869,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         ...new Set([
           ...edges.map((e) => e.from),
           ...wanted.flatMap((p) => p.variantOf ?? []),
-          ...wanted.flatMap(({ motion }) => (typeof motion?.points === 'string' ? [motion.points] : [])),
+          ...wanted.flatMap((picture) => motionCard(picture) ?? []),
         ]),
       ]
       // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card.
@@ -961,7 +959,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: studioInput,
     description:
-      'Use find_models and inspect_item to prepare a local edit. Reuse a recipe or replace its ordered inputs, including one via {card,input}. For shot and setting text use read_film full:true. Call generate, wait_for_run, then inspect_item for the result. To save an extra as a separate card without running, give only extract and optionally name.',
+      'Use find_models and inspect_item to prepare a local edit. Reuse a recipe or replace ordered inputs via {card,input}, {card,extra} or {card,mask:true}. Voice design takes no media. For shot and setting text use read_film full:true. Call generate, wait_for_run, then inspect_item. To save an extra as a card without running, give only extract and optionally name. Use export_studio for structured results. Only the person may confirm a model licence.',
     does: ['canvas.paste', 'image.setRecipe', 'runOn'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
     targets: studioTargets,
@@ -989,9 +987,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const id = item ?? derived(ctx, name ?? studioTitle[studio.spec.kind], { recipe }, cards)
       const handle = handleOf(ctx, id)
       const placed = move ? await runOn(new Map([[recipe.model, move]]), ctx) : ''
+      const { width, height, duration, fps } = studioNativeSize(studio)
+      const timing = `${duration === undefined ? '' : `, ${duration}s`}${fps === undefined ? '' : `, ${fps} fps`}`
       return {
         text: [
-          `${item ? 'Updated' : 'Added'} ${handle}: ${studioSummary(studio)} (${recipe.model}, ${recipe.width}×${recipe.height}). Saved ${studio.media.length} frozen inputs. Not run yet.`,
+          `${item ? 'Updated' : 'Added'} ${handle}: ${studioSummary(studio)} (${recipe.model}, ${width}×${height}${timing}). Saved ${studio.media.length} frozen inputs. Not run yet.`,
           ...warnings,
           `Call generate with items: ["${handle}"].${placed}`,
         ].join(' '),
@@ -1030,9 +1030,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['image.setRecipe', 'image.setRecipes', 'image.setCast', 'image.takeSettingOff', 'runOn'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
-    targets: ({ items, motion }) => (typeof motion?.points === 'string' ? [...items, motion.points] : items),
-    acts: ({ runsOn, model, items, output, width, height }, ctx) => {
-      const edit: Act = { does: 'image.setRecipes' }
+    targets(args) {
+      const card = motionCard(args)
+      return card ? [...args.items, card] : args.items
+    },
+    acts: (args, ctx) => {
+      const { runsOn, model, items, output, width, height } = args
+      const edit: Act = { does: 'image.setRecipes', readsResults: !!motionCard(args) }
       if (!runsOn) return [edit]
       const available = catalog(personOf(ctx))
       if (model !== undefined) return [edit, ...movesTo(ctx, available, [{ model, backend: runsOn }])]
@@ -1637,6 +1641,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     editStudio,
     editLayers,
     exportLayers(options),
+    exportStudio(options),
     drawControl,
     connect,
     editTexts,

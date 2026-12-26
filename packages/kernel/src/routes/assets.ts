@@ -126,7 +126,11 @@ export function assetsRoutes({
       for (const node of Object.values(doc.nodes)) {
         const p = readImage(node)
         if (!p) continue
-        for (const r of p.results) add(mediaOf(p.name, r))
+        for (const [i, result] of p.results.entries()) {
+          add(mediaOf(p.name, result))
+          if (!result.extras) continue
+          for (const [n, file] of result.extras.entries()) add(mediaOf(`${p.name} · 结果 ${i + 1} · 附件 ${n + 1}`, file))
+        }
       }
       return [...items.values()]
     },

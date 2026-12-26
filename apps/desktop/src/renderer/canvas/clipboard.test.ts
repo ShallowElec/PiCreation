@@ -244,6 +244,37 @@ describe('copied cards on the system clipboard', () => {
     expect(transfer(copy(added, ['p', 't'], () => undefined)!).text).toBe('旧的描述，雾中灯塔\n\n雾中灯塔')
   })
 
+  it('keeps historical timed words and ordered video outputs on the card without copying their text as assets or prompts', () => {
+    const p = described().nodes['p']!
+    const media = { asset: file('1', 'mp4'), kind: 'video' as const, width: 64, height: 64, fps: 23.976, duration: 2 }
+    const spec = { kind: 'align' as const, transcript: file('a'), language: 'zh' as const }
+    const base = copiedRecipe(['p'])!
+    const recipe = { ...base, output: 'audio' as const, prompt: '', creation: { studio: { spec, media: [media] } } }
+    const words = [{ text: file('b'), start: 0, end: 1 }]
+    const first = {
+      asset: file('2', 'wav'),
+      kind: 'audio' as const,
+      width: 64,
+      height: 64,
+      duration: 2,
+      studioData: { words },
+      made: { recipe, inputs: [], at: 1 },
+    }
+    const extras = [
+      { ...media, asset: file('4', 'webm'), poster: file('5') },
+      { ...media, asset: file('3', 'webm') },
+    ]
+    const results = [first, { ...media, extras }]
+    const card = { ...p, params: { ...p.params, current: 1, results } }
+    const copyOf = copy({ nodes: { p: card }, edges: {} }, ['p'], () => undefined)!
+    const { text, html } = transfer(copyOf)
+    expect(text).toBe('旧的描述')
+    const pasted = incoming([], (type) => (type === 'text/html' ? html : text))
+    if (pasted?.kind !== 'copied') throw new Error('not a card')
+    expect(pasted.copied.nodes[0]?.params['results']).toEqual(results)
+    expect(assetsOf(pasted.copied).sort()).toEqual([media.asset, first.asset, file('3', 'webm'), file('4', 'webm'), file('5')])
+  })
+
   it.each([
     ['as copied', (html: string) => html],
     ['wrapped in a document of the system’s', (html: string) => `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`],

@@ -1,15 +1,23 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Sender, type Transaction } from '@picreation/core'
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
-import { withoutSetting } from './shared/shotPlaces'
+import { shotPlaces, withoutSetting } from './shared/shotPlaces'
 import { z } from 'zod'
 import { OWNER } from './shared/calls/worker'
-import { filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
+import { filmPlace, filmTypeNames, readFilm, replaceEpisode, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
+import { CAST_ROW, NODE_SIZE, placeAround } from './shared/layout'
+import { panelPixels } from './shared/mangaShots'
+import { PICTURE_ID } from './shared/mediaId'
+import { filmChange } from './shared/reviews'
+import { storySchema } from './shared/story'
+import { studioProblem } from './shared/studio'
 import { FILM_TYPES } from './shared/nodeTypes'
 import {
+  cardRects,
   IMAGE,
   imageParamsSchema,
+  NOTHING_OFFERED,
   keptRecipe,
   recipeSchema,
   OUT,
@@ -513,6 +521,98 @@ const paste = defineCommand({
   },
 })
 
+/** Only a stored manga result can supply the layout. No arbitrary nodes, recipe data or replacements in this import. */
+export const importManga = (hasAsset?: (asset: string) => boolean) =>
+  defineCommand({
+    id: 'shot.importManga',
+    title: '漫画追加到分镜',
+    effect: 'edit',
+    about: { at: 'film', risks: [], note: '按阅读顺序追加镜头、对白和漫画原图裁片，不替换已有分镜' },
+    args: z.strictObject({
+      episode: z.string().min(1),
+      source: z.string().min(1),
+      result: z.int().nonnegative(),
+      preview: z.string().regex(PICTURE_ID),
+      frames: z
+        .array(
+          z.strictObject({
+            page: z.int().min(0).max(11),
+            shot: storySchema.shape.shots.element.extend({ id: z.string().min(1).max(256), imageIds: z.array(z.string()).length(0) }),
+            asset: z.string().regex(PICTURE_ID),
+            width: z.int().positive(),
+            height: z.int().positive(),
+          }),
+        )
+        .min(1)
+        .max(12 * 129),
+    }),
+    run(tx, { episode, source, result, preview, frames }, sender) {
+      const doc = tx.document
+      const card = tx.node(source)
+      const made = readImage(card)?.results[result]
+      const studio = made?.made?.recipe.creation?.studio
+      const pages = made?.studioData?.pages
+      if (
+        !pages ||
+        made?.asset !== preview ||
+        studio?.spec.kind !== 'manga' ||
+        pages.length !== studio.media.length - studio.spec.names.length ||
+        studioProblem(studio, { kind: 'manga' }, 'image')
+      )
+        throw new CommandError('漫画结果已更改，请重新打开工具箱')
+      const { film } = readFilm(doc.nodes)
+      const current = film.episodes.find((item) => item.id === episode)
+      if (!current) throw new CommandError('找不到这一集')
+      const occupied = new Set(shotPlaces(doc.nodes).keys())
+      for (const { params } of Object.values(doc.nodes)) if (typeof params.shotId === 'string') occupied.add(params.shotId)
+      for (const { shot } of frames) {
+        if (occupied.has(shot.id)) throw new CommandError('镜头 ID 重复')
+        occupied.add(shot.id)
+      }
+      const annotated = new Set([preview, ...(made.extras ?? []).map(({ asset }) => asset)])
+      const assets = new Set([preview])
+      let at = 0
+      for (const [page, { panels, dialogue }] of pages.entries()) {
+        const original = studio.media[page]!
+        assets.add(original.asset)
+        const take = ({ width, height }: { width: number; height: number }) => {
+          const frame = frames[at++]
+          const whole = width === original.width && height === original.height
+          if (
+            !frame ||
+            frame.page !== page ||
+            width !== frame.width ||
+            height !== frame.height ||
+            (whole
+              ? frame.asset !== original.asset
+              : !frame.asset.endsWith('.png') || annotated.has(frame.asset) || frame.asset === original.asset)
+          )
+            throw new CommandError('原图和分格不符，请重新打开工具箱')
+          assets.add(frame.asset)
+        }
+        for (const box of panels) take(panelPixels(box, original))
+        // A review may move dialogue to or from a panel, leaving one extra whole page for unassigned lines.
+        if (!panels.length || (dialogue.length && frames[at]?.page === page)) take(original)
+      }
+      if (at !== frames.length || !hasAsset || ![...assets].every(hasAsset)) throw new CommandError('缺少漫画原图或裁片，请检查项目素材')
+      const story = { ...current.story, shots: [...current.story.shots, ...frames.map(({ shot }) => shot)] }
+      storeFilm(tx, filmChange(doc, film, replaceEpisode(film, { ...current, story }), NOTHING_OFFERED, Date.now()))
+      const places = shotPlaces(tx.document.nodes)
+      const sizes = frames.map(({ shot, width, height }) => ({
+        w: NODE_SIZE,
+        h: (NODE_SIZE * height) / width + places.get(shot.id)!.settings.length * CAST_ROW,
+      }))
+      const positions = placeAround(sizes, card.position, cardRects(doc))
+      const nodes = frames.map(({ shot, asset, width, height }, i) => ({
+        key: shot.id,
+        type: IMAGE,
+        position: positions[i]!,
+        params: { name: shot.action, shotId: shot.id, size: NODE_SIZE, recipe: null, current: 0, results: [{ asset, width, height }] },
+      }))
+      return paste.run(tx, { nodes, edges: [] }, sender)
+    },
+  })
+
 /**
  * A storyboard edit, including its unrun cards, is one transaction. An explicit removal list lets the gate weigh other
  * people's pictures even when a join moves their cards onto a shot that a later operation deletes. No other card may go.
@@ -652,7 +752,7 @@ const saveFilm = defineCommand({
 })
 
 /** The app's commands, which name changes of steps in the undo history by what `kindOf` says of their kinds. */
-export const appCommands = (kindOf: StepKindOf) => [
+export const appCommands = (kindOf: StepKindOf, hasAsset?: (asset: string) => boolean) => [
   saveFilm,
   setRecipe,
   setRecipes,
@@ -666,6 +766,7 @@ export const appCommands = (kindOf: StepKindOf) => [
   replacePicture,
   removeResults,
   paste,
+  importManga(hasAsset),
   editShots,
   connectText,
   connectLayout,

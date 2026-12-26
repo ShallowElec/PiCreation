@@ -536,18 +536,19 @@ export function setRecipes(store: Store, changes: { id: string; recipe: Recipe }
  * files over first. Returns the new pictures' ids.
  */
 export async function paste(store: Store, copied: Copied, at: { x: number; y: number }, view?: Rect): Promise<string[]> {
+  const { current, documentId } = store.operation()
   const missing = await api.adoptAssets(assetsOf(copied)).catch((error: unknown) => {
-    failed(error)
+    if (current()) failed(error)
     return null
   })
-  if (missing === null) return []
+  if (missing === null || !current()) return []
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`原项目缺少 ${pictures} 份素材，引用它们的预览或创作工具可能无法使用`)
   const { doc, backend, contributions } = store.state
   const there = settledIn(placed(withoutSources(copied, missing), at, allRects(store), view), doc)
   const nodes = namedHere(there, backend, stepFieldsOf(contributions.entries))
-  const outcome = await send('canvas.paste', { nodes, edges: copied.edges }, { store })
-  return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
+  const outcome = await send('canvas.paste', { nodes, edges: copied.edges }, { store, documentId })
+  return outcome.ok && current() ? ((outcome.result as { ids: string[] }).ids ?? []) : []
 }
 
 export const setCurrent = (store: Store, id: string, index: number) => send('image.setCurrent', { id, index }, { store })

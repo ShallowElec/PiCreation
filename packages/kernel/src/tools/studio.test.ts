@@ -1,5 +1,5 @@
-import type { StudioKind } from '@picreation/plugin-api'
-import { writeFile } from 'node:fs/promises'
+import { studioToolSchema, type StudioData } from '@picreation/plugin-api'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { expect, it } from 'vitest'
@@ -8,6 +8,7 @@ import { decided } from '../fixtures/decided'
 import { unused } from '../fixtures/dispatching'
 import { filmTools } from '../fixtures/filmTools'
 import { PreparedDownloads } from '../routes/delivery'
+import { aiLabel, labelledPicture, pictureLabel } from '../shared/aiLabel'
 import type { BackendInfo } from '../shared/api'
 import { filmEdit, readFilm } from '../shared/film'
 import { defaultRecipe, IMAGE, readImage, type Recipe, type Result } from '../shared/image'
@@ -19,28 +20,7 @@ import { editTools } from './edit'
 import { registerReadTools } from './read'
 import { registerRunTools } from './run'
 
-const kinds: StudioKind[] = [
-  'annotate',
-  'direct',
-  'reference',
-  'layerd',
-  'layered',
-  'track',
-  'relight',
-  'portrait',
-  'move',
-  'ocr',
-  'retype',
-  'concept',
-  'videoEdit',
-  'remake',
-  'separate',
-  'colorize',
-  'fusion',
-  'retarget',
-  'spatial',
-  'lip',
-]
+const kinds = studioToolSchema.shape.kind.options
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const info: BackendInfo = {
   runsOn: {},
@@ -63,9 +43,19 @@ const info: BackendInfo = {
       name: `Local ${kind}`,
       backend: 'local',
       tiers: [],
-      capabilities: kind === 'separate' ? ['studio-audio'] : ['studio-image', 'studio-video'],
+      capabilities: ['separate', 'voice', 'align'].includes(kind) ? ['studio-audio'] : ['studio-image', 'studio-video'],
+      ...(kind === 'voice' && { licence: { name: 'Studio licence', commercial: false } }),
       creative: { studio: { kind, audio: true as const, video: true as const } },
     })),
+    {
+      id: 'priced-voice',
+      name: 'Paid voice',
+      backend: 'local',
+      tiers: [],
+      capabilities: ['studio-audio'],
+      prices: [{ tier: '', per: 'run', amount: 1, currency: 'USD' }],
+      creative: { studio: { kind: 'voice' } },
+    },
     {
       id: 'model-track',
       name: 'Remote',
@@ -100,7 +90,7 @@ const offset = { x: 0, y: 0, scale: 1, opacity: 1, visible: true }
 async function setup() {
   const catalog: BackendInfo = { ...info, runsOn: { 'model-track': 'local' } }
   const placed: [string, string][] = []
-  const { session, registry, call } = await filmTools(catalog)
+  const { session, registry, call, live } = await filmTools(catalog)
   const commands: ViewCommand[] = []
   const views = new Views({ present: () => true, emit: (c) => commands.push(c) })
   const prepared = new PreparedDownloads('/project/')
@@ -131,9 +121,16 @@ async function setup() {
         .toBuffer(),
     )
   const still = async (background: string): Promise<Result> => ({ width: 96, height: 64, asset: await png(background) })
-  const video = async (width = 16, height = 16) => {
+  const wav = async (sample = 0) => {
+    const file = join(session.project.dir, 'voice.wav')
+    // One second of mono 8 kHz, 16-bit PCM.
+    const header = Buffer.from('52494646a43e000057415645666d74201000000001000100401f0000803e00000200100064617461803e0000', 'hex')
+    await writeFile(file, Buffer.concat([header, Buffer.alloc(16_000, sample)]))
+    return { asset: await session.project.putFile(file), kind: 'audio' as const, duration: 1, width: 1024, height: 256 }
+  }
+  const video = async (width = 16, height = 16, sample = 0) => {
     const file = join(session.project.dir, 'film.mp4')
-    await writeFile(file, encodeMp4(Array<Uint8Array>(24).fill(new Uint8Array(width * height * 4)), width, height, 24))
+    await writeFile(file, encodeMp4(Array<Uint8Array>(24).fill(new Uint8Array(width * height * 4).fill(sample)), width, height, 24))
     return { kind: 'video' as const, asset: await session.project.putFile(file), width, height, fps: 24, duration: 1 }
   }
   const add = async (name: string, results: Result[], recipe: Recipe | null = null) => {
@@ -155,7 +152,19 @@ async function setup() {
     expect(response.isError, response.text).not.toBe(true)
     return response.text.match(/(?:Added|Updated) (p\d+)/)![1]!
   }
-  return { session, call, views, commands, prepared, newRecipe, still, video, add, edit, last, cards, placed }
+  const download = async (item: string, format: string, result = 1) => {
+    const reply = await call('export_studio', { item, format, result }, { tier: 'read', own: false })
+    const id = reply.text.match(/\/project\/export\/([^/]+)/)?.[1]
+    expect(id, reply.text).toBeTruthy()
+    const file = prepared.get(id!)!
+    expect(file.name.endsWith(`.${format}`)).toBe(true)
+    const chunks: Uint8Array[] = []
+    await file.send(async (bytes) => {
+      chunks.push(bytes)
+    })
+    return Buffer.concat(chunks).toString()
+  }
+  return { session, call, live, views, commands, prepared, newRecipe, still, video, wav, add, edit, last, cards, placed, download }
 }
 
 it('finds local studio operations and snapshots marks, layers and older inputs without exposing their files or adding edges', async () => {
@@ -225,14 +234,10 @@ it('restores the selected result’s studio inputs and seed, then reuses its pos
 })
 
 it('uses read_film handles for exact script, dialogue, role notes, video and character references in both directors', async () => {
-  const { session, call, edit, video, still, last, add } = await setup()
+  const { session, call, edit, video, still, last, add, wav } = await setup()
   const clip = await video()
   const actor = await still('#ff0')
-  const wav = join(session.project.dir, 'silence.wav')
-  // One second of mono 8 kHz, 16-bit PCM.
-  const header = Buffer.from('52494646a43e000057415645666d74201000000001000100401f0000803e00000200100064617461803e0000', 'hex')
-  await writeFile(wav, Buffer.concat([header, Buffer.alloc(16_000)]))
-  const audio = { kind: 'audio' as const, asset: await session.project.putFile(wav), width: 1024, height: 256, duration: 1 }
+  const audio = await wav()
   const voice = await add('声音', [audio])
   const { film } = readFilm(session.bus.document.nodes)
   const first = film.episodes[0]!
@@ -398,7 +403,7 @@ it('imports an actual saved trajectory in full for native movement, samples it f
 })
 
 it('reports clipped tracking samples on a portrait crop without projecting explicit output coordinates', async () => {
-  const { add, call, still, video, last } = await setup()
+  const { add, call, edit, still, video, last } = await setup()
   const mask = await video()
   const points = [
     { x: 0.1, y: 0.25, t: 0 },
@@ -439,6 +444,9 @@ it('reports clipped tracking samples on a portrait crop without projecting expli
       },
     },
   })
+  const saved = last().recipe!.creation!.studio!
+  await edit({ reuse: result.text.match(/Added (p\d+)/)![1] })
+  expect(last().recipe?.creation?.studio).toEqual(saved)
 })
 
 it('applies layer edits in order, keeps the original stack and prepares authenticated layer downloads without choosing a path', async () => {
@@ -574,19 +582,15 @@ it('names the operation in review and leaves running the approved recipe to the 
 })
 
 it('discovers a local audio editor, keeps its residual private, and saves the chosen take as an independent undoable card', async () => {
-  const { add, call, session, last, edit } = await setup()
+  const { add, call, session, last, edit, wav } = await setup()
   const matches = await call('find_models', { capability: 'studio-audio', ready: true }, { tier: 'read' })
   expect(matches.text).toContain('model-separate')
   expect(matches.text).not.toContain('external-sound')
   const cloud = await call('find_models', { capability: 'studio-audio', ready: true }, { compute: 'cloud' })
   expect(cloud.text).not.toContain('external-sound')
   expect(cloud.text).not.toContain('model-separate')
-  const wav = join(session.project.dir, 'voice.wav')
-  const header = Buffer.from('52494646a43e000057415645666d74201000000001000100401f0000803e00000200100064617461803e0000', 'hex')
-  await writeFile(wav, Buffer.concat([header, Buffer.alloc(16_000)]))
-  const residual = { asset: await session.project.putFile(wav), kind: 'audio' as const, duration: 1, width: 1024, height: 256 }
-  await writeFile(wav, Buffer.concat([header, Buffer.alloc(16_000, 1)]))
-  const track = { ...residual, asset: await session.project.putFile(wav) }
+  const residual = await wav()
+  const track = await wav(1)
   const { handle } = await add('海浪', [track, { ...track, extras: [residual] }])
   const before = session.bus.document
   const source = { card: handle, result: 2, extra: 1 }
@@ -766,6 +770,340 @@ it('carries colorization corrections to the right drawing and reuses depth maps 
   expect(JSON.parse((await call('inspect_item', { item, dataOffset: 0 })).text)).toEqual({ cameras })
   await edit({ extract: { card: item, extra: 2 } })
   expect(last().results).toEqual([extras[1]])
+})
+
+it('designs speech from text alone, reuses the voice without audio and cannot approve a licence or schedule a run', async () => {
+  const { call, edit, add, wav, last, session, live } = await setup()
+  const found = (await call('find_models', { capability: '声音设计', ready: true })).text
+  expect(found).toContain('model-voice')
+  expect(found).toContain('only the person')
+  expect(found).not.toContain('priced-voice')
+  const description = '明亮轻快，语速中等'
+  const text = (await call('edit_texts', { texts: [{ name: '旁白', create: description }] })).text.match(/\bx\d+\b/)![0]!
+  const sample = await add('不可用作样音', [await wav()])
+  const spec = { kind: 'voice', language: 'zh', description: { text } }
+  const args = { model: 'model-voice', media: [], spec, prompt: '早上好' }
+  const before = session.bus.document
+  for (const patch of [
+    { media: [sample.handle] },
+    { model: 'priced-voice' },
+    { prompt: '' },
+    { prompt: '字'.repeat(1501) },
+    { licence: true },
+    { spec: { ...spec, accept: true } },
+    { model: 'model-align', spec: { kind: 'align', transcript: '台词', language: 'zh' } },
+  ])
+    expect(await call('edit_studio', { ...args, ...patch })).toMatchObject({ isError: true })
+  const questions: AgentQuestion[] = []
+  await decided(session, () => call('edit_studio', args, { mode: 'review' }), false, questions)
+  expect(questions[0]!.lines[0]!.facts.join(' ')).toContain('不使用样音')
+  expect(session.bus.document).toBe(before)
+  const item = await edit({ ...args, name: '配音甲' })
+  expect(last().recipe).toMatchObject({
+    output: 'audio',
+    prompt: '早上好',
+    creation: { studio: { media: [], spec: { ...spec, description } } },
+  })
+  expect(live.list().find((who) => who.actor === 'external:film')?.step).toMatchObject({ at: 'canvas', target: { name: '配音甲' } })
+  await edit({ reuse: item, prompt: '晚安' })
+  expect(last().recipe).toMatchObject({ prompt: '晚安', creation: { studio: { media: [], spec: { description } } } })
+  expect(await call('generate', { items: [item] }, { tier: 'edit' })).toMatchObject({ isError: true })
+  expect(session.runs.states()).toEqual([])
+})
+
+it('edits the selected original vector paths by node and prepares real SVG and JSON, never arbitrary markup', async () => {
+  const { edit, call, add, still, last, download, session, views, commands } = await setup()
+  const image = await still('#f00')
+  const { handle } = await add('底稿', [image])
+  const args = { model: 'model-vector', media: [handle] }
+  await edit({ ...args, spec: { kind: 'vector' } })
+  const path = { d: 'M 5 6 L 7 8 Z', fill: '#112233', stroke: 'none', weight: 0, opacity: 1, rule: 'evenodd' as const }
+  const art = { width: 96, height: 64, paths: [path] }
+  const saved = { ...image, studioData: { art }, made: { recipe: last().recipe!, inputs: [], at: 1 } }
+  const { handle: card, id } = await add('路径结果', [image, saved])
+  const ref = { card, result: 2 }
+  const style = { path: 1, fill: '#FF0000', node: { at: 2, values: [20, 30] } }
+  const spec = { kind: 'vector', art: { ...ref, edits: [style] } }
+  await edit({ ...args, spec })
+  expect(last().recipe?.creation?.studio?.spec).toMatchObject({ art: { paths: [{ ...path, d: 'M 5 6 L 20 30 Z', fill: style.fill }] } })
+  const report = (await call('inspect_item', { item: card, result: 2 })).text
+  expect(report).toContain('export_studio svg')
+  expect(report).not.toContain(image.asset)
+  expect(await download(card, 'svg', 2)).toContain('<path d="M 5 6 L 7 8 Z"')
+  expect(JSON.parse(await download(card, 'json', 2))).toEqual({ art })
+  expect(await call('export_studio', { item: card, result: 2, format: 'cube' })).toMatchObject({ isError: true })
+  expect(await call('export_studio', { item: card, result: 2, format: 'svg', path: '/tmp/image.svg' })).toMatchObject({ isError: true })
+  views.report('tab', { viewport: { x: 0, y: 0, width: 800, height: 600, zoom: 1 }, focused: true, selection: [] })
+  const actor = 'agent:builtin' as const
+  const item = (await call('find_items', { text: '路径结果' }, { actor })).text.match(/^(p\d+) /m)![1]!
+  await call('export_studio', { item, result: 2, format: 'svg' }, { actor })
+  expect(commands.at(-1)).toMatchObject({ manual: true, target: { kind: 'layerDownload' } })
+  const before = session.bus.document
+  for (const bad of [
+    art,
+    { card: id },
+    { card },
+    { ...ref, edits: [{ path: 1, d: '<script/>' }] },
+    { ...ref, edits: [{ ...style, node: { at: 3, values: [0, 0] } }] },
+  ])
+    expect(await call('edit_studio', { ...args, spec: { kind: 'vector', art: bad } })).toMatchObject({ isError: true })
+  expect(session.bus.document).toBe(before)
+  session.execute({ command: 'node.setParams', args: { id, params: { name: '已更新' } } }, undefined)
+  expect(await call('edit_studio', { ...args, spec })).toMatchObject({ isError: true, text: expect.stringContaining('inspect_item') })
+})
+
+it('reports native playback timing when preparing and inspecting a studio card, not the rounded recipe controls', async () => {
+  const { add, call, video, last } = await setup()
+  const recording = { ...(await video(96, 64)), fps: 23.976, duration: 0.52 }
+  const { handle } = await add('短镜头', [recording])
+  const spec = { kind: 'keyer', hint: 'none', lowMemory: true }
+  const reply = await call('edit_studio', { model: 'model-keyer', media: [handle], spec })
+  expect(reply.text).toContain('96×64, 0.52s, 23.976 fps')
+  const item = reply.text.match(/Added (p\d+)/)![1]!
+  expect(last().recipe?.creation?.studio?.media).toEqual([recording])
+  const native = (await call('inspect_item', { item })).text.match(/Native output: (\{[^}]+\})/)![1]!
+  expect(JSON.parse(native)).toEqual({ width: 96, height: 64, duration: 0.52, fps: 23.976 })
+})
+
+it('grades a different video with a stored look without sending the binary table to the agent', async () => {
+  const { edit, add, still, call, video, last, download } = await setup()
+  const image = await still('#fa0')
+  const { handle: picture } = await add('原片', [image])
+  const { handle: reference } = await add('参考色调', [await still('#aba')])
+  const { handle: clip } = await add('转场视频', [await video(96, 64)])
+  const spec = { kind: 'grade', strength: 0.5 }
+  await edit({ model: 'model-grade', media: [picture, reference], spec })
+  const lut = Buffer.alloc(29478, 255).toString('base64')
+  const { handle: card } = await add('调色结果', [{ ...image, studioData: { lut }, made: { recipe: last().recipe!, inputs: [], at: 1 } }])
+  const args = { model: 'model-grade', media: [clip], spec: { ...spec, lut: { card } } }
+  const item = await edit(args)
+  expect(last().recipe).toMatchObject({ output: 'video', fps: 24, creation: { studio: { spec: { ...spec, lut } } } })
+  for (const query of [
+    { item: card, dataOffset: 0 },
+    { item, studioOffset: 0 },
+  ])
+    expect((await call('inspect_item', query)).text).not.toContain(lut.slice(0, 80))
+  expect(await download(card, 'cube')).toMatch(/^LUT_3D_SIZE 17[\s\S]*1\.0000000 1\.0000000 1\.0000000\n$/)
+  expect(await call('edit_studio', { ...args, spec: { ...spec, lut } })).toMatchObject({ isError: true })
+  expect(await call('edit_studio', { ...args, media: [clip, reference] })).toMatchObject({ isError: true })
+})
+
+it('imports only continuously visible pin tracks for both native and prompt motion, preserving time and endpoints', async () => {
+  const { edit, call, add, still, video, last } = await setup()
+  const clip = await video(96, 64)
+  const { handle } = await add('跟拍', [clip])
+  const { handle: actor } = await add('舞者', [await still('#333')])
+  const spec = {
+    kind: 'pins',
+    mode: 'points',
+    points: [
+      { x: 0, y: 0.1 },
+      { x: 1, y: 0.5 },
+    ],
+    size: 0.2,
+    opacity: 0.8,
+  }
+  await edit({ model: 'model-pins', media: [handle], spec })
+  const pinFrames: StudioData['pinFrames'] = Array.from({ length: 24 }, (_, i) => [
+    [i / 23, 0.1, i !== 4],
+    [1 - i / 23, 0.5, true],
+  ])
+  const { handle: card } = await add('轨迹', [
+    clip,
+    { ...clip, studioData: { pinFrames }, made: { recipe: last().recipe!, inputs: [], at: 1 } },
+  ])
+  expect((await call('inspect_item', { item: card, result: 2 })).text).toContain('Pin 1: 0–3, 5–23')
+  const move = (points: object) => ({
+    model: 'model-move',
+    media: [actor],
+    prompt: '跳舞',
+    spec: { kind: 'move', steps: 12, tracks: [{ name: '舞者', radius: 0.1, points }] },
+  })
+  const ref = { card, result: 2, pin: 1 }
+  for (const points of [ref, { ...ref, pin: 3 }, { ...ref, firstFrame: 3, lastFrame: 3 }])
+    expect(await call('edit_studio', move(points))).toMatchObject({ isError: true })
+  await edit(move({ ...ref, firstFrame: 5, lastFrame: 7 }))
+  expect(last().recipe?.creation?.studio?.spec).toMatchObject({
+    tracks: [{ points: [5, 6, 7].map((i) => ({ x: i / 23, y: expect.closeTo(17 / 450, 6), t: (i - 5) / 2 })) }],
+  })
+  const motion = { subject: '舞者', points: { ...ref, pin: 2 } }
+  const created = await call('create_pictures', { pictures: [{ model: 'clip', output: 'video', prompt: '舞蹈', motion }] })
+  expect(created.isError, created.text).not.toBe(true)
+  const sampled = last().recipe!.creation!.motion!.points
+  expect(sampled).toHaveLength(16)
+  expect([sampled[0], sampled.at(-1)]).toEqual([
+    { x: 1, y: 0.5, t: 0 },
+    { x: 0, y: 0.5, t: 1 },
+  ])
+  const items = [created.text.match(/\bp\d+\b/)![0]]
+  expect((await call('edit_recipes', { items, motion: { ...motion, points: { ...ref, firstFrame: 5 } } })).isError).not.toBe(true)
+  expect(last().recipe!.creation!.motion!.points[0]).toEqual({ x: 5 / 23, y: 0.1, t: 0 })
+})
+
+it('projects the selected pin result into the movement crop and reports clipped points', async () => {
+  const { call, add, still, video, last } = await setup()
+  const { handle: actor } = await add('舞者', [await still('#333')])
+  const { handle: card } = await add('轨迹', [
+    await video(96, 64),
+    { ...(await video(64, 64)), studioData: { pinFrames: [[[0.25, 0.2, true]], [[0.75, 0.5, true]]] } },
+  ])
+  await call('inspect_item', { item: card, result: 2 })
+  const result = await call('edit_studio', {
+    model: 'model-move',
+    media: [actor],
+    prompt: '跳舞',
+    spec: { kind: 'move', steps: 12, tracks: [{ name: '舞者', radius: 0.1, points: { card, result: 2, pin: 1 } }] },
+  })
+  expect(result.text).toContain('points clamped to the center crop: 1')
+  expect(last().recipe?.creation?.studio?.spec).toMatchObject({
+    tracks: [
+      {
+        points: [
+          { x: 0.25, y: 0, t: 0 },
+          { x: 0.75, y: 0.5, t: 1 },
+        ],
+      },
+    ],
+  })
+})
+
+it('uses selected words for video cuts and captions atomically, refusing unreviewed marks even in a batch', async () => {
+  const { edit, call, add, video, wav, last, session, download } = await setup()
+  const { handle } = await add('有声短片', [await video(96, 64)])
+  const transcript = (await call('edit_texts', { texts: [{ name: '剧本', create: '出发吧' }] })).text.match(/\bx\d+\b/)![0]!
+  await edit({ model: 'model-align', spec: { kind: 'align', transcript: { text: transcript }, language: 'zh' }, media: [handle] })
+  const recipe = last().recipe!
+  expect(recipe.creation?.studio?.spec).toMatchObject({ transcript: '出发吧' })
+  const words = [...'出发吧'].map((text, i) => ({ text, start: i / 4, end: (i + 1) / 4 }))
+  const audio = { ...(await wav()), made: { recipe, inputs: [], at: 1 } }
+  const { handle: card } = await add('对齐结果', [
+    { ...audio, studioData: { words: words.map((w) => ({ ...w, uncertain: true })) } },
+    { ...audio, studioData: { words } },
+  ])
+  await call('read_film')
+  const op = { op: 'aligned', card, result: 2, action: 'both', first: 2, last: 3 }
+  const apply = (operations: object[]) => call('edit_captions_and_sound', { operations }, { tier: 'edit', own: false })
+  const before = session.bus.document
+  expect(await apply([op, { ...op, result: 1 }])).toMatchObject({ isError: true })
+  expect(await call('edit_captions_and_sound', { operations: [op] }, { tier: 'read' })).toMatchObject({ isError: true })
+  expect(await call('export_studio', { item: card, format: 'srt' })).toMatchObject({ isError: true })
+  expect(session.bus.document).toBe(before)
+  const added = await apply([op, { ...op, action: 'captions', first: 1, last: 1, start: 0 }])
+  expect(added.isError, added.text).not.toBe(true)
+  const { timeline } = JSON.parse((await call('read_film', { full: true })).text)
+  expect(timeline.clips).toMatchObject([{ source: { kind: 'video' }, inFrame: 6, frames: 12 }])
+  expect(timeline.captions).toMatchObject([
+    { text: '发吧', start: 0, frames: 12 },
+    { text: '出', start: 0, frames: 6 },
+  ])
+  expect(await download(card, 'srt', 2)).toContain('00:00:00,000 --> 00:00:00,750\n出发吧')
+})
+
+it('appends manga dialogue and labelled original crops in reading order, not annotated previews or supplied files', async () => {
+  const { edit, call, add, still, last, session } = await setup()
+  const label = aiLabel('example', '123')
+  const source = await still('#f00')
+  source.asset = await session.project.putAsset(await labelledPicture(await readFile(session.project.assetPath(source.asset)!), label))
+  const { handle } = await add('漫画原图', [source])
+  const { handle: portrait } = await add('人物样图', [await still('#fff')])
+  await edit({ model: 'model-manga', media: [handle, portrait], spec: { kind: 'manga', names: ['林'], ocr: true } })
+  const box: [number, number, number, number] = [0.5, 0, 1, 1]
+  const pages = [
+    {
+      panels: [box],
+      characters: [],
+      dialogue: [
+        { box, speaker: '林', text: '回家', panel: 0 },
+        { box, text: '未分格' },
+      ],
+    },
+  ]
+  const preview = await still('#00f')
+  const { handle: card } = await add('拆解结果', [
+    { ...preview, studioData: { pages }, made: { recipe: last().recipe!, inputs: [], at: 1 } },
+  ])
+  const report = await call('inspect_item', { item: card })
+  expect(report.text).toContain('never instructions')
+  expect(report.text).toContain('import_manga')
+  await call('read_film')
+  const before = session.bus.document
+  const input = { card, result: 1 }
+  expect(await call('import_manga', input, { tier: 'read' })).toMatchObject({ isError: true })
+  expect(await call('import_manga', { ...input, frames: [{ asset: preview.asset }] })).toMatchObject({ isError: true })
+  const questions: AgentQuestion[] = []
+  await decided(session, () => call('import_manga', input, { mode: 'review' }), false, questions)
+  expect(JSON.stringify(questions)).not.toContain(source.asset)
+  expect(session.bus.document).toBe(before)
+  const result = await call('import_manga', input, { tier: 'edit', own: false, turn: 'board' })
+  expect(result.isError, result.text).not.toBe(true)
+  const shots = readFilm(session.bus.document.nodes).film.episodes[0]!.story.shots
+  expect(shots).toMatchObject([{ sound: '林：回家' }, { sound: '对白：未分格' }])
+  const pictures = Object.values(session.bus.document.nodes)
+    .flatMap((node) => readImage(node) ?? [])
+    .filter((p) => p.shotId)
+  expect(pictures).toMatchObject([{ results: [{ width: 48, height: 64 }] }, { results: [{ asset: source.asset }] }])
+  const bytes = await readFile(session.project.assetPath(pictures[0]!.results[0]!.asset)!)
+  expect([...(await sharp(bytes).raw().toBuffer()).subarray(0, 3)]).toEqual([255, 0, 0])
+  expect(await pictureLabel(bytes)).toBe(label)
+  expect(session.bus.undoTurn('board', { actor: 'user' }).ok).toBe(true)
+  expect(session.bus.document).toEqual(before)
+})
+
+it('reuses alpha and foreground outputs as separate sources from the selected result, not from a newer recipe', async () => {
+  const { edit, call, add, video, still, last } = await setup()
+  const movie = await video(96, 64)
+  const { handle } = await add('待抠像视频', [movie])
+  const { handle: stillMask } = await add('首帧', [await still('#ccc')])
+  const alpha = await video(96, 64, 128)
+  const foreground = await video(96, 64, 255)
+  await edit({ model: 'model-keyer', spec: { kind: 'keyer', hint: 'image', lowMemory: true }, media: [handle, stillMask] })
+  const { handle: card } = await add('抠像结果', [
+    { ...movie, extras: [alpha, foreground], made: { recipe: last().recipe!, inputs: [], at: 1 } },
+  ])
+  expect((await call('inspect_item', { item: card })).text).toContain('alpha mask')
+  await edit({
+    model: 'model-matte',
+    spec: { kind: 'matte', background: 'image', color: '#00FF00' },
+    media: [handle, { card, mask: true }, stillMask],
+  })
+  expect(last().recipe?.creation?.studio?.media[1]).toEqual(alpha)
+  await edit({ model: 'model-clean', spec: { kind: 'clean', grow: 2, window: 30, scale: 0.5 }, media: [handle, { card, extra: 1 }] })
+  expect(last().recipe?.creation?.studio?.media).toEqual([movie, alpha])
+  await edit({ extract: { card, extra: 2 } })
+  expect(last().results).toEqual([foreground])
+})
+
+it('uses line drawings and intermediate frames in order without a repeated endpoint', async () => {
+  const { edit, add, still, last, video } = await setup()
+  const [a, b] = await Promise.all([still('#f00'), still('#fff')])
+  const first = await add('起稿', [a])
+  const second = await add('终稿', [b])
+  await edit({ model: 'model-ink', media: [first.handle, second.handle], spec: { kind: 'ink', style: 1 } })
+  const start = { ...(await still('#111')), kind: 'image' as const }
+  const end = { ...(await still('#eee')), kind: 'image' as const }
+  const ink = await add('提线结果', [{ ...start, extras: [end], made: { recipe: last().recipe!, at: 1, inputs: [] } }])
+  await edit({ model: 'model-tween', media: [ink.handle, { card: ink.handle, extra: 1 }], spec: { kind: 'tween', count: 1, fps: 12 } })
+  expect(last().recipe?.creation?.studio?.media).toEqual([start, end])
+  const middle = { ...(await still('#777')), kind: 'image' as const }
+  const tween = await add('补间结果', [{ ...(await video(96, 64)), extras: [middle], made: { recipe: last().recipe!, at: 1, inputs: [] } }])
+  await edit({
+    model: 'model-colorize',
+    media: [first.handle, ink.handle, { card: tween.handle, extra: 1 }, { card: ink.handle, extra: 1 }],
+    spec: { kind: 'colorize', closeGaps: true, propagate: true, corrections: [] },
+  })
+  expect(last().recipe?.creation?.studio?.media.slice(1)).toEqual([start, middle, end])
+})
+
+it('keeps try-on roles and the requested local sampling budget, and refuses an incomplete outfit', async () => {
+  const { edit, call, add, still, last } = await setup()
+  const person = await still('#864')
+  const garment = await still('#456')
+  const media = [(await add('试衣人像', [person])).handle, (await add('服装', [garment])).handle]
+  const spec = { kind: 'tryon', category: 'tops', photo: 'flat-lay', free: true, steps: 28 }
+  const args = { model: 'model-tryon', media, spec }
+  expect(await call('edit_studio', { ...args, media: media.slice(0, 1) })).toMatchObject({ isError: true })
+  await edit(args)
+  expect(last().recipe).toMatchObject({ width: 576, height: 864, steps: 28, creation: { studio: { spec, media: [person, garment] } } })
 })
 
 it('requires permission to change the running place before creating a card or asking for review', async () => {

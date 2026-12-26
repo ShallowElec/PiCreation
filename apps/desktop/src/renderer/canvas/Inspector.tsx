@@ -39,7 +39,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { isPictureAsset } from '@picreation/kernel/shared/mediaId'
 import { stepsOf } from '@picreation/kernel/shared/steps'
-import { studioSummary } from '@picreation/kernel/shared/studio'
+import { studioNativeSize, studioSummary } from '@picreation/kernel/shared/studio'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
@@ -687,15 +687,16 @@ export function RecipeSections({
   const cast = useCast(store, id)
   const sent = runRecipe(doc, id, recipe)
   const studio = recipe.creation?.studio
-  if (studio)
+  if (studio) {
+    const size = studioNativeSize(studio)
     return (
       <Section store={store} name="创作配方" locked={locked}>
         <strong>{studioSummary(studio)}</strong>
         {field('模型', modelTitle(backend, library, recipe))}
         {recipe.output === 'audio'
-          ? field('时长', `${+(studio.media[0]?.duration ?? recipe.duration).toFixed(2)} 秒`)
-          : field('尺寸', recipe.width + ' × ' + recipe.height)}
-        {recipe.prompt && <FullWords label="全局提示词" text={recipe.prompt} />}
+          ? field('时长', size.duration ? `${+size.duration.toFixed(2)} 秒` : '由台词决定')
+          : field('尺寸', size.width + ' × ' + size.height)}
+        {recipe.prompt && <FullWords label={studio.spec.kind === 'voice' ? '配音台词' : '全局提示词'} text={recipe.prompt} />}
         {model && model.tiers.length > 1 && field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
         {taken.seed &&
           field(
@@ -708,6 +709,7 @@ export function RecipeSections({
         {!locked && <StudioButton store={store} id={id} />}
       </Section>
     )
+  }
   const own = (
     <>
       <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />

@@ -7,9 +7,8 @@ import { creativeInputs, placeOf, type Offering, type Recipe } from '../shared/i
 import { creationPatch, motionSchema, regionSchema, styleSchema } from '../shared/regions'
 import { KernelError } from '../shared/rpc'
 import { asked } from './asked'
-import { handle } from './handles'
 import type { ToolContext } from './registry'
-import { trackedPoints } from './studioMedia'
+import { trackedPath, trackField } from './studioMedia'
 
 const design = z.strictObject({
   regions: asked(
@@ -59,17 +58,22 @@ const design = z.strictObject({
     z
       .strictObject({
         subject: asked('运动主体', motionSchema.shape.subject),
-        points: asked('运动路径', z.union([motionSchema.shape.points, handle('p')]), { count: '个时间点' }),
+        points: asked('运动路径', z.union([motionSchema.shape.points, trackField]), { count: '个时间点' }),
       })
       .nullable()
       .optional()
       .describe(
-        'Video prompt guidance, not exact tracking. Give a subject and 2–16 normalized x,y,t points with t increasing from 0 to 1, or set points to a tracking card handle (samples at most 16). For native trajectories use edit_studio with move. null clears.',
+        'Video prompt guidance, not exact tracking. Give a subject and 2–16 normalized x,y,t points with t increasing from 0 to 1, a tracking card handle or {card,pin,result?,firstFrame?,lastFrame?} from pins (samples at most 16). For native trajectories use edit_studio with move. null clears.',
       ),
   ),
 })
 export const creationFields = design.shape
 type Changes = z.infer<typeof design>
+
+export function motionCard({ motion }: Pick<Changes, 'motion'>): string | undefined {
+  if (!motion || Array.isArray(motion.points)) return
+  return typeof motion.points === 'string' ? motion.points : motion.points.card
+}
 
 /** Keep tool-only clear markers and all creative fields out of the top level of Recipe. */
 export function splitCreation<T extends Changes>({ regions, style, transparent, snapback, motion, ...fields }: T) {
@@ -78,8 +82,8 @@ export function splitCreation<T extends Changes>({ regions, style, transparent, 
 
 export function withCreation(recipe: Recipe, changes: Changes, ctx: ToolContext): Recipe {
   const { motion } = changes
-  if (motion && typeof motion.points === 'string')
-    changes = { ...changes, motion: { subject: motion.subject, points: trackedPoints(ctx, motion.points, 16) } }
+  if (motion && !Array.isArray(motion.points))
+    changes = { ...changes, motion: { subject: motion.subject, points: trackedPath(ctx, motion.points, 16).points } }
   const entries = Object.entries(changes).filter(([, value]) => value !== undefined)
   if (!entries.length) return recipe
   const patch = Object.fromEntries(entries.map(([key, value]) => [key, value ?? undefined]))

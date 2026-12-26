@@ -1,0 +1,179 @@
+.studio-manga {
+  --surface-height: clamp(265px, 45dvh, 540px);
+
+  & [data-kind='panels'] {
+    --box: #77d59c;
+  }
+  & [data-kind='characters'] {
+    --box: #84bbff;
+  }
+  & [data-kind='dialogue'] {
+    --box: #ffb779;
+  }
+
+  & .manga-original {
+    cursor: default;
+  }
+  & fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    &:disabled {
+      opacity: 0.65;
+    }
+  }
+
+  & button.manga-box {
+    outline: 1.5px solid var(--box);
+    box-shadow: 0 0 0 2px #141518bb;
+
+    &[data-kind='characters'] {
+      outline-style: dashed;
+    }
+    &[data-kind='dialogue'] {
+      border-radius: 6px;
+    }
+    &[data-linked='true'] {
+      outline-width: 3px;
+    }
+
+    &:is(:hover, :focus-visible, [aria-pressed='true']) {
+      outline: 2px solid var(--pia-sun);
+      box-shadow: 0 0 0 3px #141518cc;
+
+      &::before {
+        content: attr(data-code);
+        position: absolute;
+        inset: -2px auto auto -2px;
+        padding: 1px 4px;
+        border-radius: 2px;
+        color: var(--sr-ink);
+        background: var(--pia-sun);
+        font-size: 11px;
+        line-height: 15px;
+        pointer-events: none;
+      }
+    }
+  }
+
+  & .manga-pages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+
+    & button {
+      display: grid;
+      gap: 2px;
+      padding: 4px 4px 1px;
+      border-radius: 6px;
+      color: var(--ui-dim);
+      background: var(--ui-inset);
+      font-size: 12px;
+    }
+
+    & img {
+      width: 40px;
+      height: 48px;
+      object-fit: contain;
+    }
+    & button:hover {
+      background: var(--ui-lift);
+    }
+    & button[aria-pressed='true'] {
+      color: var(--pia-sun);
+      background: var(--ui-lift);
+      box-shadow: inset 0 0 0 1px var(--pia-sun);
+    }
+  }
+
+  & aside > :is(div, fieldset) > section,
+  & aside label:not(.studio-picture-row) {
+    display: grid;
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  & aside > div + section,
+  & aside > section + fieldset {
+    padding-top: 10px;
+    border-top: 1px solid var(--ui-hair);
+  }
+
+  & textarea {
+    resize: vertical;
+    line-height: 1.5;
+    max-height: 24dvh;
+  }
+
+  & .manga-kinds .btn {
+    flex: auto;
+    gap: 5px;
+    padding-inline: 5px;
+
+    &::before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      box-sizing: border-box;
+      border: 1px solid var(--box);
+    }
+
+    &[aria-pressed='true'] {
+      color: var(--ui-ink);
+      background: var(--ui-lift);
+    }
+    &[aria-pressed='true']::before {
+      background: var(--box);
+    }
+  }
+
+  & .manga-associations {
+    display: grid;
+    max-height: 20dvh;
+    overflow-y: auto;
+    padding: 4px;
+    scrollbar-width: thin;
+
+    & button {
+      text-align: left;
+      line-height: 1.5;
+      padding: 5px;
+      color: var(--ui-ink);
+      overflow-wrap: anywhere;
+      border-radius: 5px;
+      font-size: 13px;
+      &:hover {
+        background: var(--ui-lift);
+      }
+    }
+  }
+
+  & .manga-sample {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 9px;
+    & img {
+      width: 64px;
+      height: 70px;
+      grid-row: 1 / 3;
+      border-radius: 6px;
+      background: var(--ui-ground);
+      object-fit: contain;
+    }
+  }
+}
+
+@media (width >= 740px) and (height >= 740px) {
+  .studio-manga > div:first-child {
+    position: sticky;
+    top: 0;
+  }
+}
+
+@media (width < 740px) {
+  .studio-manga {
+    --surface-height: clamp(210px, 35dvh, 380px);
+  }
+}

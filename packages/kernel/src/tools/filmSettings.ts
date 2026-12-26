@@ -17,8 +17,7 @@ import {
 } from '../shared/settingPictures'
 import { withNamedShots } from '../shared/shotNames'
 import { asked } from './asked'
-import { filmAt, filmFields, filmSource, saveFilm, sawFilmCard, type FilmAt, type FilmToolsOptions } from './filmContext'
-import { sourceField } from './filmSound'
+import { filmAt, filmFields, filmSource, saveFilm, sawFilmCard, sourceField, type FilmAt, type FilmToolsOptions } from './filmContext'
 import { handle } from './handles'
 import type { ToolContext, ToolRegistry } from './registry'
 

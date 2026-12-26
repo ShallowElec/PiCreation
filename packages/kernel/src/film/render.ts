@@ -31,6 +31,7 @@ import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../s
 import { NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { lengthText } from '../shared/shotLength'
+import { srtBlock } from '../shared/srt'
 import { captionFont, lettersLacking, type CaptionFont } from './captionFont'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
@@ -355,23 +356,7 @@ export async function preflightCut(
 export const srtOf = (cut: PlayedCut): string => srtFor(captionLines(cut), cut.fps)
 
 function srtFor(lines: readonly Pick<PlayedCaption, 'start' | 'frames' | 'text'>[], fps: number): string {
-  return lines
-    .map(
-      (caption, index) =>
-        `${index + 1}\n${srtTime(seconds(caption.start, fps))} --> ${srtTime(seconds(caption.start + caption.frames, fps))}\n${caption.text
-          .replace(/\r/g, '')
-          .replace(/\n{3,}/g, '\n\n')
-          .trim()}\n`,
-    )
-    .join('\n')
-}
-
-function srtTime(value: number): string {
-  const ms = Math.max(0, Math.round(value * 1_000))
-  const hours = Math.floor(ms / 3_600_000)
-  const minutes = Math.floor(ms / 60_000) % 60
-  const seconds = Math.floor(ms / 1_000) % 60
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(ms % 1_000).padStart(3, '0')}`
+  return lines.map(({ start, frames, text }, i) => srtBlock(i, seconds(start, fps), seconds(start + frames, fps), text)).join('\n')
 }
 
 /**

@@ -238,7 +238,7 @@ function Card({
       const choice = target?.closest('[data-choice]')?.getAttribute('data-choice')
       const result = keyAnswer(ask, e, {
         elsewhere: !card.current?.contains(target) && (isTyping(target) || (inline && e.key === 'Enter' && isPressable(target))),
-        link: target?.matches('a[href], button.ask-copy') ?? false,
+        link: !!target && !!card.current?.contains(target) && target.matches('a[href], button.ask-copy'),
         choice: choice === 'accept' || choice === 'decline' ? choice : null,
         radio: target?.getAttribute('role') === 'radio',
       })

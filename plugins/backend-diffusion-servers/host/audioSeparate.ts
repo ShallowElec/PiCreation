@@ -2,11 +2,14 @@ import { randomInt } from 'node:crypto'
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import type { CancelSignal, Made } from '@picreation/plugin-api'
-import { failure, run } from './audioRun.ts'
-import { checkSamRuntime, probe, type SamCheck, type SamRun, tooLong } from './audioSam.ts'
+import { failure, probe, run, studioCommand } from './audioRun.ts'
+import { checkSamRuntime, type SamRun, tooLong } from './audioSam.ts'
+import type { AudioCheck, AudioRun, StudioAudio } from './audioTypes.ts'
 import { wavDuration } from './wav.ts'
 
 const rate = 48000
+const recordingLimit = (e: AudioCheck) =>
+  e.id === 'align' ? { seconds: 300, problem: '台词对齐每次最多处理 5 分钟，请按台词分段裁剪素材' } : { seconds: 60, problem: tooLong }
 const ff = ['-v', 'error', '-nostdin', '-xerror']
 const needAudio = '请选择带有可读取音轨的录音或视频'
 const needVideo = '画面引导需要可读取的原视频和同尺寸的黑白蒙版'
@@ -43,7 +46,7 @@ interface Stream {
   side_data_list?: { rotation?: number }[]
 }
 
-async function tracks(e: SamCheck, ffprobe: string, path: string, reason: string, signal?: CancelSignal) {
+async function tracks(e: AudioCheck, ffprobe: string, path: string, reason: string, signal?: CancelSignal) {
   if (!(await stat(path).catch(() => undefined))?.isFile()) throw failure('invalid_input', '找不到素材文件，请重新导入')
   const entries =
     'stream=codec_type,start_time,duration,width,height,avg_frame_rate,nb_frames:stream_disposition=attached_pic:stream_side_data=rotation:format=duration'
@@ -70,9 +73,10 @@ async function tracks(e: SamCheck, ffprobe: string, path: string, reason: string
   }
 }
 
-export async function inspectRecording(e: SamCheck, signal?: CancelSignal) {
+export async function inspectRecording(e: AudioCheck, signal?: CancelSignal) {
+  const limit = recordingLimit(e)
   const command = await e.ctx.components.need('ffmpeg').catch(() => {
-    throw failure('missing_runtime', '声音选区需要 FFmpeg 和 ffprobe，请在「运行组件」中安装或修复 FFmpeg')
+    throw failure('missing_runtime', '读取音轨需要 FFmpeg 和 ffprobe，请在「运行组件」中安装或修复 FFmpeg')
   })
   const ffprobe = join(dirname(command), `ffprobe${extname(command)}`)
   const [source, mask] = e.request.media!
@@ -81,13 +85,13 @@ export async function inspectRecording(e: SamCheck, signal?: CancelSignal) {
   if (video) {
     if (!(video.fps > 0 && video.fps <= 60) || !Number.isFinite(video.start))
       throw failure('invalid_input', '请选择帧率明确且不超过 60 帧/秒的视频')
-    if (duration > 60) throw failure('invalid_input', tooLong)
+    if (duration > limit.seconds) throw failure('invalid_input', limit.problem)
     if (!(duration > 0) || Math.abs(duration - e.request.duration!) > 0.5 / video.fps + 0.001) throw failure('invalid_input', timing)
     const from = Number(audio.start_time ?? video.start) - video.start
     if (from >= duration || from + Number(audio.duration) <= 0) throw failure('invalid_input', '音轨与视频画面没有重叠，请检查素材时间轴')
   } else if (mask || /\.(?:mp4|webm)$/i.test(source!)) throw failure('invalid_input', needVideo)
   // MP3 frame tables may include encoder delay. The decoded sample count below is authoritative.
-  else if (duration > 60.1) throw failure('invalid_input', tooLong)
+  else if (duration > limit.seconds + 0.1) throw failure('invalid_input', limit.problem)
   if (mask && video) {
     const ref = await tracks(e, ffprobe, mask, needVideo, signal)
     const v = ref.video
@@ -107,24 +111,31 @@ export async function inspectRecording(e: SamCheck, signal?: CancelSignal) {
 type Recording = Awaited<ReturnType<typeof inspectRecording>>
 
 /** Preserve late audio (and trim preroll) before WAV discards timestamps. Each visual starts at its first frame. */
-export async function prepareRecording(e: SamRun, work: string, { command, source, mask, video }: Recording) {
-  const spec = e.request.creation!.studio!
-  if (spec.kind !== 'separate') throw failure('invalid_input', needAudio)
+export async function extractRecording(e: AudioRun<StudioAudio>, work: string, { command, source, video }: Recording) {
+  const limit = recordingLimit(e)
   e.job.progress({ phase: '对齐原始音轨' })
   const audio = join(work, 'input.wav')
   const samples = Math.round(e.request.duration! * rate)
   const filters = video
     ? `asetpts=PTS-(${video.start})/TB,aresample=${rate}:async=1:first_pts=0,apad=whole_len=${samples},atrim=end_sample=${samples}`
-    : `aresample=${rate},atrim=end_sample=${60 * rate + 1}`
+    : `aresample=${rate},atrim=end_sample=${limit.seconds * rate + 1}`
   await run(
     e,
     [...ff, '-copyts', ...input(source), '-map', '0:a:0', '-af', filters, '-ac', '1', '-ar', String(rate), '-c:a', 'pcm_s16le', audio],
     { command, problem: needAudio },
   )
   const duration = await wavDuration(audio)
-  if (duration > 60) throw failure('invalid_input', tooLong)
-  if (Math.abs(duration - e.request.duration!) > 0.001 || spec.anchors.some(({ end }) => end > duration + 1 / rate))
-    throw failure('invalid_input', timing)
+  if (duration > limit.seconds) throw failure('invalid_input', limit.problem)
+  if (Math.abs(duration - e.request.duration!) > 0.001) throw failure('invalid_input', timing)
+  return { audio, duration, rate }
+}
+
+export async function prepareRecording(e: SamRun, work: string, recording: Recording) {
+  const spec = e.request.creation!.studio!
+  if (spec.kind !== 'separate') throw failure('invalid_input', needAudio)
+  const { command, source, mask } = recording
+  const { audio, duration } = await extractRecording(e, work, recording)
+  if (spec.anchors.some(({ end }) => end > duration + 1 / rate)) throw failure('invalid_input', timing)
   const args = ['--audio', audio]
   if (spec.anchors.length) {
     const spans = spec.anchors.map(({ positive, start, end }) => [positive ? '+' : '-', start, end])
@@ -202,18 +213,9 @@ export async function separateAudio(e: SamRun): Promise<Made> {
     const text = request.prompt.trim()
     job.progress({ phase: '分离目标声与剩余声' })
     await run(e, [
-      '--task',
-      's2s',
-      '--family',
-      'sam_audio',
-      '--mode',
-      'offline',
-      '--model',
-      model,
+      ...studioCommand({ ...e, model }),
       '--model-spec-override',
       'embedded',
-      '--backend',
-      e.device,
       '--text',
       text.startsWith('--') ? ` ${text}` : text,
       '--seed',

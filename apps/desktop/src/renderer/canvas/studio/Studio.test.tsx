@@ -4,9 +4,11 @@ import { defaultRecipe, IMAGE, readImage, studioRecipe, type ImageParams, type R
 import { studioDefault, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
 import type { StudioKind } from '@picreation/plugin-api'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as files from '../../actions/files'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { openProject } from '../../fakeProject'
+import { Starters } from '../Starters'
 import { StudioButton, StudioShell } from './Studio'
 
 vi.hoisted(() => {
@@ -57,16 +59,16 @@ const tools = (kinds: StudioKind[], capability: 'studio-image' | 'studio-video' 
     backend: 'here',
     name: kind,
     tiers: [],
-    creative: { studio: { kind, ...(kind === 'separate' && { audio: true as const, video: true as const }) } },
-    capabilities: [capability],
+    creative: { studio: { kind, ...((kind === 'separate' || kind === 'align') && { audio: true as const, video: true as const }) } },
+    capabilities: kind === 'grade' ? ['studio-image', 'studio-video'] : [capability],
   }))
 const catalog: BackendInfo = {
   ...backend,
   models: [
     ...backend.models,
-    ...tools(['ocr', 'retype', 'concept', 'colorize', 'fusion'], 'studio-image'),
-    ...tools(['videoEdit', 'remake', 'retarget', 'spatial', 'lip'], 'studio-video'),
-    ...tools(['separate'], 'studio-audio'),
+    ...tools(['ocr', 'retype', 'concept', 'colorize', 'fusion', 'ink', 'vector', 'grade', 'tryon', 'manga'], 'studio-image'),
+    ...tools(['videoEdit', 'remake', 'retarget', 'spatial', 'lip', 'pins', 'matte', 'clean', 'tween', 'keyer'], 'studio-video'),
+    ...tools(['separate', 'align', 'voice'], 'studio-audio'),
   ],
 }
 const audio: StudioMedia = { kind: 'audio', asset: `${'a'.repeat(64)}.wav`, width: 1024, height: 256, duration: 2.25 }
@@ -174,9 +176,28 @@ it('never enables running from a stale successful preflight after the new plan f
 })
 
 it.each([
-  [first, ['layered', 'ocr', 'retype', 'concept', 'colorize', 'fusion', 'retarget', 'spatial']],
-  [video, ['track', 'videoEdit', 'remake', 'lip', 'separate']],
-  [audio, ['separate']],
+  [
+    first,
+    [
+      'layered',
+      'ocr',
+      'retype',
+      'concept',
+      'colorize',
+      'fusion',
+      'retarget',
+      'spatial',
+      'ink',
+      'vector',
+      'grade',
+      'tryon',
+      'manga',
+      'tween',
+      'voice',
+    ],
+  ],
+  [video, ['track', 'videoEdit', 'remake', 'lip', 'separate', 'pins', 'grade', 'matte', 'clean', 'keyer', 'align', 'voice']],
+  [audio, ['separate', 'align', 'voice']],
 ] as const)('filters by the actual first medium rather than the output type: %o', async (media, kinds) => {
   const { page } = await toolbox({ ...imported, results: [media] }, undefined, catalog)
   const offered = page.tagged('button').flatMap((b) => b['data-studio-tool'] ?? [])
@@ -246,6 +267,9 @@ it('gets missing sound metadata before editing and preserves the recording and t
 it.each([
   ['视频局部重绘', { kind: 'videoEdit', mode: 'paint' }],
   ['声音选区', { kind: 'separate', visual: 'video' }],
+  ['人像精抠', { kind: 'matte' }],
+  ['视频消除', { kind: 'clean' }],
+  ['绿幕抠像', { kind: 'keyer', hint: 'video' }],
 ] as const)('hands the original clip and exact tracked mask of an older result to %s', async (title, spec) => {
   const recipe = studioRecipe(
     base,
@@ -272,7 +296,7 @@ it.each([
   const { page, added } = await toolbox({ ...imported, results: [tracked, first], current: 1 }, 0, catalog)
   await page.click('查看追踪蒙版')
   await page.click(`用原片和蒙版 · ${title}`)
-  await page.type('全局提示词', 'footsteps')
+  if (spec.kind === 'videoEdit' || spec.kind === 'separate') await page.type('全局提示词', 'footsteps')
   await page.click('另存为新卡')
   expect(added()?.recipe?.creation?.studio).toMatchObject({ media: [video, mask], spec })
 })
@@ -365,4 +389,247 @@ it('numbers the first colored frame as the main result and refuses to save a rem
   await page.click('上色帧 2另存为新卡')
   expect(saves).not.toHaveBeenCalled()
   expect(page.text()).toContain('原结果已更改')
+})
+
+it('starts voice design on an empty canvas without creating a source card, even if cancelled', async () => {
+  const { store, nodes } = openProject(builtinCommands, undefined, {
+    settings,
+    backend: catalog,
+    envs: [],
+    plugins: { plugins: [] },
+    principal: { scopes: ['view', 'edit', 'run'] },
+    contributions: { entries: [] },
+    models: { models: [], found: [], folders: [] },
+    preferences: { keys: {} },
+  })
+  const page = mount(
+    <>
+      <Starters
+        store={store}
+        able
+        fresh
+        runKey={{ current: null }}
+        make={vi.fn()}
+        wait={vi.fn()}
+        script={vi.fn()}
+        board={vi.fn()}
+        add={vi.fn()}
+        paste={vi.fn()}
+      />
+      <StudioShell store={store} />
+    </>,
+  )
+  await page.click('声音设计')
+  await page.type('配音台词', '下次再见')
+  await page.click('关闭创作工具箱')
+  await page.click('放弃修改')
+  expect(nodes()).toEqual({})
+  await page.click('声音设计')
+  expect(page.valueOf('配音台词')).toBe('')
+  await page.type('配音台词', '出发吧')
+  await page.type('声音描述', '温和，语速舒缓')
+  await page.click('另存为新卡')
+  expect(Object.values(nodes()).map(readImage)).toMatchObject([
+    {
+      recipe: {
+        output: 'audio',
+        prompt: '出发吧',
+        creation: { studio: { media: [], spec: { kind: 'voice', description: '温和，语速舒缓' } } },
+      },
+    },
+  ])
+})
+
+it.each([{ results: [] }, { results: [{ ...video, duration: undefined }] }])(
+  'never probes or passes an unrelated card to voice design: %o',
+  async ({ results }) => {
+    const probe = vi.spyOn(api, 'studioMediaInfo')
+    const { page, added } = await toolbox({ ...imported, recipe: base, results }, undefined, catalog)
+    await page.click('声音设计')
+    expect(page.tagged('textarea').map((a) => a['aria-label'])).not.toContain('全局提示词')
+    await page.type('配音台词', 'Hello')
+    await page.type('声音描述', '清晰的低声旁白')
+    await page.fire('change', '配音语言', {}, { value: 'en' })
+    await page.click('另存为新卡')
+    expect(probe).not.toHaveBeenCalled()
+    expect(added()?.recipe?.creation?.studio).toEqual({ media: [], spec: { kind: 'voice', language: 'en', description: '清晰的低声旁白' } })
+  },
+)
+
+it('keeps the edited tool through installation and submits the installed model, not its catalog id', async () => {
+  const { page, store, added } = await toolbox(imported, undefined, catalog)
+  await page.type('搜索创作工具', 'ink')
+  expect(page.said()).not.toContain('线稿补间')
+  await page.click('智能提线')
+  await page.click('细节')
+  const models = catalog.models.map((m) => (m.id === 'ink' ? { ...m, offer: 'ink', id: 'installed-ink' } : m))
+  await page.settle(() => store.set({ backend: { ...catalog, models } }))
+  await page.click('另存为新卡')
+  expect(added()?.recipe).toMatchObject({
+    model: 'installed-ink',
+    creation: { studio: { media: [first], spec: { kind: 'ink', style: 1 } } },
+  })
+})
+
+it('auditions a different voice take and passes that exact recording, language and script to alignment', async () => {
+  const recording = (text: string, asset: string): Result => ({
+    ...audio,
+    asset,
+    made: {
+      recipe: studioRecipe(base, 'voice', { media: [], spec: { kind: 'voice', description: '温柔', language: 'ja' } }, text, catalog),
+      inputs: [],
+    },
+  })
+  const results = [recording('おはよう', audio.asset), recording('こんにちは', `${'b'.repeat(64)}.wav`)]
+  const { page, added } = await toolbox({ ...imported, results, current: 1 }, undefined, catalog)
+  await page.click('试听声音方案')
+  await page.click('选择声音方案 1')
+  expect(page.tagged('audio').map((p) => p.src)).toEqual([expect.stringContaining(audio.asset)])
+  await page.click('用配音对齐台词')
+  expect(page.valueOf('对齐台词')).toBe('おはよう')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toEqual({ media: [audio], spec: { kind: 'align', transcript: 'おはよう', language: 'ja' } })
+})
+
+it.each([
+  ['首尾线稿补间', 'tween', [image('c'), image('e')]],
+  ['按首张原画为其余线稿上色', 'colorize', [first, image('c'), image('d'), image('e')]],
+] as const)('reuses the ordered ink results for %s', async (action, kind, media) => {
+  const result = {
+    ...image('c'),
+    made: made({ spec: { kind: 'ink', style: 1 }, media: [first, second, image('f')] }),
+    extras: [image('d'), image('e')],
+  }
+  const { page, added } = await toolbox({ ...imported, results: [result] }, undefined, catalog)
+  await page.click('提线结果 · 3 张')
+  await page.click(action)
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind }, media })
+})
+
+const sequence = {
+  ...video,
+  made: made({ spec: { kind: 'tween', count: 2, fps: 12 }, media: [first, image('f')] }),
+  extras: [image('c'), image('d')],
+}
+
+it('hands colorization only the intermediate drawings, with the matching first line and its color sample', async () => {
+  const { page, added } = await toolbox({ ...imported, results: [sequence] }, undefined, catalog)
+  await page.click('线稿补间 · 2 帧')
+  await page.click('选择首帧彩稿并上色')
+  await page.click('选择素材：灯塔')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind: 'colorize' }, media: [second, first, ...sequence.extras] })
+})
+
+it('makes just the selected in-between available as a stroke-free editable control map', async () => {
+  const { page, added } = await toolbox({ ...imported, results: [sequence] }, undefined, catalog)
+  await page.click('线稿补间 · 2 帧')
+  expect(page.said()).not.toContain('存为可编辑线稿')
+  await page.click('预览补间帧 2')
+  await page.click('存为可编辑线稿')
+  const frame = image('d')
+  expect(added()?.results).toEqual([{ ...frame, drawing: { kind: 'lineart', base: frame.asset, strokes: [] } }])
+})
+
+it('passes the source and alpha from an older cutout, never its foreground or preview', async () => {
+  const result = {
+    ...video,
+    asset: `${'e'.repeat(64)}.webm`,
+    made: made({ spec: { kind: 'keyer', hint: 'none', lowMemory: true }, media: [video] }),
+    extras: [mask, { ...video, asset: `${'f'.repeat(64)}.mp4` }],
+  }
+  const { page, added } = await toolbox({ ...imported, results: [result, second], current: 1 }, 0, catalog)
+  await page.click('抠像、蒙版与前景')
+  await page.click('预览前景原色')
+  expect(page.tagged('video')[0]?.src).toContain(result.extras[1]!.asset)
+  await page.click('用原片和蒙版 · 视频消除')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind: 'clean' }, media: [video, mask] })
+})
+
+async function exported(page: ReturnType<typeof mount>, extension: string) {
+  const download = vi.spyOn(files, 'download').mockImplementation(() => undefined)
+  const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export')
+  await page.click(`导出 ${extension.toUpperCase()}`)
+  expect(download).toHaveBeenLastCalledWith('blob:export', expect.stringMatching(`\\.${extension}$`))
+  const blob = url.mock.calls.at(-1)?.[0]
+  if (!(blob instanceof Blob)) throw new Error('No exported file')
+  return blob.text()
+}
+
+it('exports a historical SVG and edits its paths on the original input instead of retracing the composite', async () => {
+  const path = { d: 'M 5 10 L 20 10 L 15 25 Z', fill: '#123456', stroke: 'none', weight: 0, opacity: 1, rule: 'evenodd' as const }
+  const art = { width: first.width, height: first.height, paths: [path] }
+  const result = { ...second, made: made(studioDefault('vector', first)), studioData: { art } }
+  const { page, added } = await toolbox({ ...imported, results: [result, image('f')], current: 1 }, 0, catalog)
+  await page.click('矢量路径 · 1 条')
+  expect(await exported(page, 'svg')).toContain(`d="${path.d}"`)
+  await page.click('编辑矢量路径')
+  await page.type('填充颜色', '#ff4400')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toEqual({
+    media: [first],
+    spec: { kind: 'vector', art: { ...art, paths: [{ ...path, fill: '#FF4400' }] } },
+  })
+})
+
+it('pairs the selected annotated page with its dialogue while exporting the whole reading order', async () => {
+  const pages = ['先从这里出发', '上船吧'].map((text) => ({
+    panels: [box],
+    characters: [],
+    dialogue: [{ box, text, speaker: '守塔人', panel: 0 }],
+  }))
+  const result = {
+    ...image('d'),
+    extras: [image('e')],
+    studioData: { pages },
+    made: made({ spec: { kind: 'manga', names: [], ocr: true }, media: [first, second] }),
+  }
+  const { page } = await toolbox({ ...imported, results: [result] }, undefined, catalog)
+  await page.click('漫画标注 · 2 页')
+  await page.click('预览标注页 2')
+  expect(page.text()).toContain('守塔人：上船吧')
+  expect(page.text()).not.toContain('先从这里出发')
+  expect(JSON.parse(await exported(page, 'json'))).toEqual({ pages })
+  await page.click('编辑漫画拆解')
+  expect(page.said()).toContain('追加到分镜')
+  await page.click('第 2 页')
+  await page.type('说话人', '船长')
+  expect(JSON.parse(await exported(page, 'json'))).toMatchObject({ pages: [pages[0], { dialogue: [{ speaker: '船长', text: '上船吧' }] }] })
+})
+
+it('reuses the original strength and exported LUT without submitting the reference image again', async () => {
+  const lut = 'A'.repeat(39304)
+  const result = { ...image('d'), studioData: { lut }, made: made({ spec: { kind: 'grade', strength: 0.8 }, media: [first, second] }) }
+  const { page, added } = await toolbox({ ...imported, results: [result] }, undefined, catalog)
+  await page.click('查看调色表')
+  expect(await exported(page, 'cube')).toContain('LUT_3D_SIZE 17')
+  await page.click('复用调色表')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toEqual({ media: [first], spec: { kind: 'grade', strength: 0.8, lut } })
+})
+
+it('protects unsaved timing edits, including after redo, and exports the correction without mutating the take', async () => {
+  const words = [{ text: '初狄', start: 0.25, end: 1.5, uncertain: true }]
+  const result = {
+    ...audio,
+    studioData: { words },
+    made: made({ media: [video], spec: { kind: 'align', language: 'zh', transcript: '初秋' } }),
+  }
+  const { page, saves } = await toolbox({ ...imported, results: [result] }, undefined, catalog)
+  await page.click('台词时码 · 1 个字词')
+  expect(page.tagged('button')[page.said().indexOf('导出 SRT')]).toHaveProperty('disabled')
+  await page.click('校对台词')
+  await page.type('词语', '初秋')
+  await page.click('撤销修改')
+  expect(page.valueOf('词语')).toBe('初狄')
+  await page.click('重做修改')
+  await page.click('确认时间')
+  await page.click('另存为新卡')
+  expect(saves).not.toHaveBeenCalled()
+  await page.click('返回工具列表')
+  await page.click('继续编辑')
+  expect(await exported(page, 'srt')).toContain('初秋')
+  expect(words[0]).toMatchObject({ text: '初狄', uncertain: true })
 })

@@ -38,6 +38,76 @@ const motion = [
 const mark = { shape: 'brush' as const, color: '#fa0304', text: '移除', diameter: 0.2, points: [{ x: 0.4, y: 0.6 }] }
 
 describe('a local studio run', () => {
+  it('voices only the script and explicit design, never a picture that happened to be selected', () => {
+    const spec = { kind: 'voice' as const, description: '温暖、慢速的旁白', language: 'zh' as const }
+    const r = asked(spec, [], '第一场，雨夜。')
+    expect(r).toMatchObject({ kind: 'audio', prompt: '第一场，雨夜。', media: [], creation: { studio: spec } })
+    expect(r.duration).toBeUndefined()
+    expect(() => asked(spec, [first], '第一场')).toThrow()
+    expect(() => asked(spec, [], '台'.repeat(1501))).toThrow('1500')
+  })
+
+  it('honours a five-minute alignment without sending the recipe duration or rewriting the transcript', () => {
+    const spec = { kind: 'align' as const, language: 'zh' as const, transcript: '片头。\n新的故事。' }
+    expect(asked(spec, [{ ...video, duration: 300 }])).toMatchObject({ kind: 'audio', duration: 300, creation: { studio: spec } })
+    expect(() => asked(spec, [{ ...audio, duration: 300.001 }])).toThrow('5 分钟')
+  })
+
+  it('preserves native geometry independently of slider limits when extracting lines or matching a reference', () => {
+    const wide = { ...first, width: 7680, height: 1280 }
+    expect(asked({ kind: 'ink', style: 1 }, [wide, second])).toMatchObject({
+      width: 7680,
+      height: 1280,
+      media: ['/media/' + wide.asset, '/media/' + second.asset],
+    })
+    const clip = { ...video, duration: 0.52, fps: 23.976 }
+    expect(asked({ kind: 'grade', strength: 0.5 }, [clip, first])).toMatchObject({ kind: 'video', duration: 0.52, fps: 23.976 })
+    expect(asked({ kind: 'grade', strength: 0.25, lut: 'A'.repeat(39304) }, [first])).toMatchObject({
+      kind: 'image',
+      media: ['/media/' + first.asset],
+    })
+    expect(asked({ kind: 'tween', count: 2, fps: 16 }, [first, second])).toMatchObject({ kind: 'video', fps: 16, duration: 0.25 })
+    expect(asked({ kind: 'tryon', steps: 20, free: true, category: 'tops', photo: 'flat-lay' }, [first, second])).toMatchObject({
+      width: 576,
+      height: 864,
+      steps: 20,
+    })
+  })
+
+  it('binds four corners in clockwise order and rejects a crossed or collapsed surface', () => {
+    const points = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ]
+    const spec = { kind: 'pins' as const, points, mode: 'surface' as const, size: 0.3, opacity: 0.9 }
+    expect(asked(spec, [video, first]).creation?.studio).toEqual(spec)
+    expect(() => asked({ ...spec, points: points.toReversed() }, [video, first])).toThrow('顺时针')
+    expect(() => asked({ ...spec, points: points.with(1, points[3]!) }, [video, first])).toThrow('不同')
+    expect(() => asked({ ...spec, points: points.toSpliced(1, 2, points[2]!, points[1]!) }, [video, first])).toThrow('不交叉')
+  })
+
+  it('accepts the first mask frame for matting but requires every frame for removal or a full green screen hint', () => {
+    const hint = { ...video, asset: '6'.repeat(64) + '.webm', duration: 0.5 }
+    const clean = { kind: 'clean' as const, grow: 5, scale: 0.4, window: 25 }
+    const matte = { kind: 'matte' as const, background: 'image' as const, color: '#ffffff' }
+    const keyer = { kind: 'keyer' as const, hint: 'video' as const, lowMemory: true }
+    expect(asked(matte, [video, hint, first]).media).toEqual([video, hint, first].map((m) => '/media/' + m.asset))
+    expect(() => asked(clean, [video, hint])).toThrow('逐帧对齐')
+    expect(() => asked(clean, [{ ...video, duration: 0.04 }, first])).toThrow('至少两帧')
+    expect(() => asked(clean, [video, { ...hint, duration: video.duration!, fps: 24.005 }])).toThrow('逐帧对齐')
+    expect(() => asked(keyer, [video, hint])).toThrow('逐帧对齐')
+    expect(asked({ ...keyer, hint: 'none' }, [video]).media).toEqual(['/media/' + video.asset])
+  })
+
+  it('keeps page order separate from the character bank and refuses missing or ambiguous roles', () => {
+    const spec = { kind: 'manga' as const, names: ['林', '月'], ocr: true }
+    expect(asked(spec, [third, first, second]).media).toEqual([third, first, second].map((m) => '/media/' + m.asset))
+    expect(() => asked(spec, [first, second])).toThrow('1–12')
+    expect(() => asked({ ...spec, names: ['林', ' 林 '] }, [first, second, third])).toThrow('不同的名字')
+    expect(() => asked(spec, [first, second, { ...third, width: 9 }])).toThrow('10 像素')
+  })
   it('reuses visible lettering boxes in reading order, without treating captions or hidden drafts as text', () => {
     const captions = letteringOf({
       ...source,

@@ -12,6 +12,7 @@ import {
   withoutCaption,
   withSoundProperties,
 } from '../shared/clipProperties'
+import { applyDialogue } from '../shared/dialogueCut'
 import { editCut, lockText } from '../shared/editCut'
 import { followCut } from '../shared/followCut'
 import { KernelError } from '../shared/rpc'
@@ -32,13 +33,12 @@ import {
   type Track,
 } from '../shared/timeline'
 import { asked } from './asked'
-import { filmCaller } from './filmContext'
+import { filmCaller, sourceField } from './filmContext'
 import type { TimelineEdit } from './filmCut'
 import { renderCaller } from './filmRender'
 import { handle } from './handles'
 import type { ToolContext } from './registry'
-
-export const sourceField = asked('素材', z.union([handle('a'), handle('p'), handle('m')]))
+import { requireFile, resultFields, studioResult } from './studioMedia'
 export const itemField = asked('片段', handle('i'))
 const start = asked('开始帧', clipSchema.shape.inFrame)
 const frames = asked('时长（帧）', clipSchema.shape.frames)
@@ -54,6 +54,7 @@ const levels = {
 const words = {
   caption: '添加字幕',
   script: '按剧本生成字幕',
+  aligned: '使用已对齐台词',
   style: '字幕样式',
   write: '校对字幕',
   split: '拆分字幕',
@@ -107,6 +108,19 @@ export const soundOperation = z.discriminatedUnion('op', [
     text: asked('字幕文件内容', z.string().min(1).describe('UTF-8 SRT or WebVTT contents, not a path.')),
     item: asked('按声音源时间导入', handle('i').optional().describe('Sound handle for source-relative cues; otherwise cut time.')),
     mode: asked('导入方式', z.enum(['append', 'replace']).optional(), { words: { append: '追加', replace: '替换' } }),
+  }),
+  z.strictObject({
+    op: op('aligned'),
+    ...resultFields,
+    action: asked('插入内容', z.enum(['captions', 'cut', 'both']), { words: { captions: '字幕', cut: '按词剪辑', both: '片段和字幕' } }),
+    first: asked('首词序号', z.int().positive().describe('First word number from 1 in inspect_item. Uncertain words need review.')),
+    last: asked('末词序号', z.int().positive().describe('Last word number, inclusive.')),
+    start: asked(
+      '插入位置（帧）',
+      clipSchema.shape.inFrame
+        .optional()
+        .describe('First caption or audio at this frame. Defaults to original time for captions, 0 for audio. Video appends; omit start.'),
+    ),
   }),
   z.strictObject({ op: op('transcribe'), item: itemField, language: asked('语言', z.enum(['auto', 'zh', 'en']).optional()) }),
   z.strictObject({
@@ -267,6 +281,17 @@ export function applySound(work: TimelineEdit, edit: SoundOperation): Cut | Prom
   switch (edit.op) {
     case 'script':
       return fromScript(work, edit.clips)
+    case 'aligned': {
+      const { file } = studioResult(work.ctx, edit)
+      const studio = file.made?.recipe.creation?.studio
+      if (studio?.spec.kind !== 'align' || !file.studioData?.words)
+        throw new KernelError('invalid', '请选择台词对齐结果，用 inspect_item 核对词序。')
+      if (edit.action !== 'captions') {
+        const original = studio.media[0]!
+        requireFile(work.ctx, original.kind === 'video' ? original.asset : file.asset)
+      }
+      return applyDialogue(cut, file, edit.action, edit.first - 1, edit.last - 1, edit.start)
+    }
     case 'style': {
       unlocked(cut, 'captions')
       const { op: _op, ...style } = edit

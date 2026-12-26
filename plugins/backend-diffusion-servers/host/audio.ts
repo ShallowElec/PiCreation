@@ -7,27 +7,29 @@ import type {
   GenerateRequest,
   JobContext,
   Library,
+  LibraryItem,
   Made,
   ModelChoice,
   ModelOffer,
   PluginContext,
 } from '@picreation/plugin-api'
 import { captionProblem, captionVideo } from './audioCaptions.ts'
-import { audioProblem, generateAudio } from './audioRun.ts'
+import { audioProblem, generateAudio, upgrade } from './audioRun.ts'
 import { checkSamRuntime, samChoices, samModel, samProblem, samSetup, samUpgrade } from './audioSam.ts'
 import { inspectRecording, separateAudio } from './audioSeparate.ts'
+import { checkSpeech, generateSpeech, speechModels, speechProblem } from './audioSpeech.ts'
 import type { AudioId } from './audioTypes.ts'
 import { Engines } from './engines.ts'
 import { AUDIO_VERSION, audioChoices } from './release.ts'
 import { executable } from './unpack.ts'
 
 const missing = '请先在「引擎与平台」安装或选择 audio.cpp'
-const noModels = `请在「获取模型」下载配音、拟音、字幕或声音处理模型。${samSetup}`
+const noModels = `请在「获取模型」下载配音、拟音、字幕、台词对齐、声音设计或声音处理模型。${samSetup}`
 const page = 'https://huggingface.co/audio-cpp/audio.cpp-gguf'
 const revision = 'b0cc520b36ebcf0434a97184224a670677379895'
 const apache = { name: 'Apache-2.0', commercial: true }
 
-// All six are self-contained GGUFs. A matching file can be used directly from the shared library, even if renamed.
+// These are self-contained GGUFs. A matching file can be used directly from the shared library, even if renamed.
 const models = [
   {
     id: 'kokoro',
@@ -89,10 +91,13 @@ const models = [
     size: 12556682144,
     sha256: '45fdcf4f50a338f87c12943a45d05c35985e436e65653f87fb5d39d6b0ff0c72',
   },
+  ...speechModels,
 ] as const
 
-const offers = models.map(({ id, name, task, note, tip, path, size, sha256 }) => {
-  const licence = id === 'controlfoley' ? { name: 'CC-BY-NC-4.0', commercial: false } : apache
+const speech = (id: string) => speechModels.some((m) => m.id === id)
+const offers = models.map((spec) => {
+  const { id, name, task, note, tip, path, size, sha256 } = spec
+  const licence = 'licence' in spec ? spec.licence : id === 'controlfoley' ? { name: 'CC-BY-NC-4.0', commercial: false } : apache
   const file = path.slice(path.lastIndexOf('/') + 1)
   return {
     id,
@@ -114,6 +119,30 @@ const offers = models.map(({ id, name, task, note, tip, path, size, sha256 }) =>
     ],
   } satisfies ModelOffer & { capabilities: string[] }
 })
+
+// Prefer an upgrade in place, then an installed build, then the platform's recommendation.
+const buildFor = (items: LibraryItem[]) =>
+  items.find((item) => item.active) ??
+  items.find((item) => item.state === 'installed' && !item.problem) ??
+  items.find((item) => item.recommended)
+
+function withEngine(item: LibraryItem, build: LibraryItem, requested: boolean) {
+  const installed = item.state === 'installed'
+  const model = installed ? 0 : (item.size ?? 0)
+  const engine = build.state === 'installed' ? 0 : (build.size ?? 0)
+  item.size = model + engine
+  if (item.state === 'failed') return
+  if (build.problem) {
+    item.problem = `audio.cpp：${build.problem}`
+    if (item.state !== 'downloading') item.state = 'failed'
+  } else if (installed) item.state = 'available'
+  if (item.state === 'downloading' || (requested && build.state === 'downloading')) {
+    const bytes = model * (item.progress?.fraction ?? 0) + engine * (build.progress?.fraction ?? 0)
+    item.state = 'downloading'
+    item.progress = { fraction: item.size ? bytes / item.size : 0 }
+    if (build.paused) item.paused = true
+  }
+}
 
 export class AudioBackend implements Backend {
   readonly id = 'audio-cpp'
@@ -144,19 +173,31 @@ export class AudioBackend implements Backend {
       for (const listener of this.#listeners) listener()
     }
     // The offers listener reads the catalog too, so publish newly indexed files to it before notifying the library.
-    this.#off = [engines.onChange(changed), ctx.models.onChange(changed)]
+    // A model can start a shared engine transfer, but must not cancel a build the user started independently.
+    const automatic = new Map<string, Set<string>>()
+    this.#off = [
+      engines.onChange(() => {
+        if (automatic.size) {
+          for (const item of engines.state().items) if (item.state !== 'downloading') automatic.delete(item.id)
+        }
+        changed()
+      }),
+      ctx.models.onChange(changed),
+    ]
     const weights = ctx.models.offers(() => offers)
     const source = (id: string) => (id.startsWith('engine:') ? engines : weights)
     this.library = {
       state: () => {
         const state = engines.state()
-        if (!engines.current()) return state
-        const items = weights.state().items
+        const current = engines.current()
+        const build = current?.version === AUDIO_VERSION ? undefined : buildFor(state.items)
+        const items = weights.state().items.filter((item) => current || speech(item.id))
         for (const item of items) {
-          if (item.state === 'installed' && !this.#catalog.models.some((m) => m.id === item.id)) {
+          if (item.state === 'installed' && !this.#catalog.models.some((m) => m.id === item.id && m.file)) {
             item.state = 'failed'
-            item.problem = '同名文件与模型不匹配，请在「模型库」中移走后重新下载'
+            item.problem = '同名文件与模型不匹配或尚未通过 SHA-256 校验，请等待扫描完成；如仍不匹配，请在「模型库」移走后重新下载'
           }
+          if (build && speech(item.id)) withEngine(item, build, !!automatic.get(build.id)?.has(item.id))
         }
         return { ...state, items: [...state.items, ...items] }
       },
@@ -165,11 +206,35 @@ export class AudioBackend implements Backend {
         return () => off.forEach((stop) => stop())
       },
       download: (id) => {
-        if (!id.startsWith('engine:') && !engines.current()) throw new Error(missing)
+        if (id.startsWith('engine:')) {
+          automatic.delete(id)
+          return engines.download(id)
+        }
+        const current = engines.current()
+        if (speech(id) && current?.version !== AUDIO_VERSION) {
+          const state = engines.state()
+          const build = buildFor(state.items)
+          if (!build) throw new Error(state.unsupported ?? missing)
+          // Let the host verify the approval for the combined offer before starting either transfer.
+          const downloading = weights.download(id)
+          if (build.state === 'installed') void engines.use(build.id).catch(changed)
+          else {
+            if (build.state !== 'downloading') automatic.set(build.id, new Set())
+            automatic.get(build.id)?.add(id)
+            engines.download(build.id)
+          }
+          return downloading
+        }
+        if (!current) throw new Error(missing)
         if (samModel(id)) throw new Error(samSetup)
-        source(id).download(id)
+        return weights.download(id)
       },
-      cancel: (id) => source(id).cancel(id),
+      cancel: (id) => {
+        source(id).cancel(id)
+        for (const [build, users] of automatic) {
+          if (users.delete(id) && !users.size) engines.cancel(build)
+        }
+      },
       remove: async (id) => {
         if (this.#running || this.#removing) throw new Error('audio.cpp 正在运行或移除文件，请稍后重试')
         this.#removing = true
@@ -206,28 +271,49 @@ export class AudioBackend implements Backend {
   #describe(): BackendCatalog {
     const active = this.#engines.current()
     const choices: ModelChoice[] = []
-    if (active) {
-      const entries = this.#ctx.models.list()
-      for (const [i, spec] of models.entries()) {
-        const target = join(this.#ctx.models.dir, offers[i]!.files[0]!.file)
-        const entry = entries.find(
-          (m) => m.format === 'gguf' && m.size === spec.size && (m.sha256 ? m.sha256 === spec.sha256 : m.path === target),
-        )
-        if (!entry) continue
+    const entries = this.#ctx.models.list()
+    for (const [i, spec] of models.entries()) {
+      if (!active && !('kind' in spec)) continue
+      const file = offers[i]!.files[0]!
+      const entry = entries.find(
+        (m) =>
+          m.format === 'gguf' &&
+          m.size === spec.size &&
+          (m.sha256 ? m.sha256 === spec.sha256 : !('kind' in spec) && m.path === join(this.#ctx.models.dir, file.file)),
+      )
+      const common = {
+        id: spec.id,
+        name: spec.name,
+        capabilities: [spec.task],
+        ...(active?.build.variant === 'cpu' ? { processorOnly: true as const } : {}),
+      }
+      if ('kind' in spec) {
+        const { kind } = spec
+        const lacking = []
+        if (active?.version !== AUDIO_VERSION) lacking.push(`audio.cpp ${AUDIO_VERSION}`)
+        if (!entry) lacking.push(spec.name)
         choices.push({
-          id: spec.id,
-          name: spec.name,
+          ...common,
+          note: lacking.length ? `请在创作工具箱安装或启用${lacking.join(' 和 ')}` : spec.note,
+          licence: spec.licence,
+          ...(lacking.length && { lacking }),
+          ...(entry ? { file: entry.path, sha256: spec.sha256 } : { fileName: file.name }),
+          creative: { studio: kind === 'align' ? { kind, audio: true, video: true, maxInputs: 1 } : { kind } },
+          tiers: [],
+          takes: kind === 'voice' ? ['prompt', 'seed'] : [],
+        })
+      } else if (entry) {
+        choices.push({
+          ...common,
           note: spec.note,
           file: entry.path,
           ...(entry.sha256 ? { sha256: entry.sha256 } : {}),
-          capabilities: [spec.task],
           tiers: ['standard'],
           takes: [],
-          ...(active.build.variant === 'cpu' ? { processorOnly: true } : {}),
         })
       }
-      choices.push(...samChoices(entries, this.#ctx.models.dir, active.build.device, active.version))
     }
+    if (active) choices.push(...samChoices(entries, this.#ctx.models.dir, active.build.device, active.version))
     const ready = choices.some((m) => !m.lacking?.length)
     return {
       local: true,
@@ -259,6 +345,12 @@ export class AudioBackend implements Backend {
       return problem ?? { id: 'sam-audio' as const, model, ...engine }
     }
     const spec = models.find((m) => m.id === r.model)
+    if (spec && 'kind' in spec) {
+      if (active.version !== AUDIO_VERSION) return upgrade(spec.kind)
+      if (!model) return `请在创作工具箱安装 ${spec.name} 并等待 SHA-256 校验完成`
+      if (attachments) return `请移除「${spec.note}」不支持的额外输入和附加模型`
+      return speechProblem(spec.kind, r, planning) ?? { id: spec.kind, model, ...engine }
+    }
     if (!model || !spec) return noModels
     if (r.task !== spec.task || r.creation?.studio || attachments) return `请使用「${spec.note}」并移除其他图像输入和附加模型`
     const id: AudioId | 'cohere-transcribe' = spec.id
@@ -270,13 +362,16 @@ export class AudioBackend implements Backend {
   async check(r: GenerateRequest): Promise<CheckResult> {
     const prepared = this.#prepare(r, !!r.planning)
     if (typeof prepared === 'string') return { ok: false, reason: prepared }
-    if (prepared.id === 'sam-audio' && !r.planning) {
+    const { id } = prepared
+    if (!r.planning && (id === 'sam-audio' || id === 'align' || id === 'voice')) {
       try {
         const run = { ...prepared, ctx: this.#ctx, request: r }
-        await checkSamRuntime(run)
-        await inspectRecording(run)
+        if (id === 'sam-audio') {
+          await checkSamRuntime({ ...run, id })
+          await inspectRecording({ ...run, id })
+        } else await checkSpeech({ ...run, id })
       } catch (error) {
-        return { ok: false, reason: error instanceof Error ? error.message : '无法检查声音选区，请检查运行环境和输入素材' }
+        return { ok: false, reason: error instanceof Error ? error.message : '请检查音频运行环境和输入素材' }
       }
     }
     return { ok: true }
@@ -295,6 +390,7 @@ export class AudioBackend implements Backend {
         if (job.signal.aborted) throw job.signal.reason
         const run = { ...prepared, ctx, request, job }
         if (id === 'sam-audio') return await separateAudio({ ...run, id })
+        if (id === 'align' || id === 'voice') return await generateSpeech({ ...run, id })
         return await (id === 'cohere-transcribe' ? captionVideo({ ...run, id }) : generateAudio({ ...run, id }))
       } finally {
         lease?.release()

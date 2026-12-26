@@ -1,0 +1,31 @@
+CorridorKey 2.0 — Copyright (c) Corridor Digital LLC. All rights reserved.
+Designed and trained by Zachary Harris in collaboration with Niko and Corridor Digital.
+https://github.com/nikopueringer/CorridorKey2.0
+https://huggingface.co/nikopueringer/CorridorKey2.0
+Corridor Key Licence 2.0: CC BY-NC-SA 4.0 with overriding additional terms.
+https://github.com/nikopueringer/CorridorKey2.0/blob/485f5e9ab759ead6138cc990776184b59d6ea971/LICENSE
+
+This independent adapter contains no CorridorKey source or weights. It runs the original,
+locally installed release and supplies a WebM writer. It is not the official plugin.
+Commercial software or inference service integration requires a separate written agreement
+with Corridor Digital LLC: contact@corridordigital.com. Do not repackage or resell the tool,
+charge for access or offer paid inference. Organisations with gross revenue above USD 20M
+in their last fiscal year (including related entities as defined by the licence) need a seat
+per user before downloading and using the tool: https://corridorkey.com.
+
+Independently licensed dependencies obtained from their original publishers:
+
+C-RADIOv4-SO400M — https://huggingface.co/nvidia/C-RADIOv4-SO400M
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
+https://developer.download.nvidia.com/licenses/nvidia-open-model-license-agreement-june-2024.pdf
+
+MoGe-2 ViT-B, Microsoft Corporation (MIT), including DINOv2, Meta Platforms, Inc. (Apache-2.0).
+https://github.com/microsoft/MoGe
+https://huggingface.co/Ruicheng/moge-2-vitb-normal
+utils3d, Ruicheng Wang (MIT). https://github.com/EasternJournalist/utils3d
+
+RVM small (Recurrent Video MAE), Google DeepMind. Copyright 2026 Google LLC.
+https://github.com/google-deepmind/representations4d
+Unmodified checkpoint pretrain_rvm_small16_256_204031069.npz, CC BY 4.0:
+https://creativecommons.org/licenses/by/4.0/
+The reference software is licensed under Apache-2.0. No warranty is provided.

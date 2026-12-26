@@ -52,6 +52,7 @@ import {
   modelStanding,
   placeBlocker,
   recommends,
+  runsOn,
   unreached,
   type ModelStanding,
   type Standing,
@@ -76,7 +77,7 @@ import { holds, useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
-import { LibraryRow } from './libraryRow'
+import { LibraryRow, ModelLicence } from './libraryRow'
 import { ASKED, useAsked } from './SiteFinder'
 import { engineInstall } from './Engine'
 import { machineCard } from './MachineBilling'
@@ -1238,7 +1239,8 @@ const runsThere = (b: BackendInfo['backends'][number]) => {
   return builds.some((i) => i.recommended || i.state === 'installed' || i.state === 'update')
 }
 
-const withoutFile = (m: BackendModel) => m.file === undefined && m.fileName === undefined
+// A downloadable choice can be listed before its file exists. It is not an engine-held workflow to remove.
+const withoutFile = (m: BackendModel) => m.file === undefined && m.fileName === undefined && m.offer === undefined
 
 /** Index the catalog once for a list, rather than looking through every model for every offer. */
 function heldIndex(models: BackendInfo['models']) {
@@ -1924,26 +1926,59 @@ export function Held({ store }: { store: Store }) {
   })
 }
 
+/** The toolbox and 获取模型 use the same file, disk and runtime checks, even before an engine is installed. */
+export function useLocalOffer(store: Store, enabled: boolean) {
+  const manages = useStore(store, (s) => holds(s, 'admin'))
+  const online = useStore(store, (s) => s.online)
+  const envs = useStore(store, (s) => s.envs)
+  const models = useStore(store, (s) => s.backend.models)
+  const disk = useDisk(enabled && manages && online)
+  const byOffer = useMemo(() => {
+    const index = new Map<string, BackendModel>()
+    for (const m of models) {
+      if (m.unfit || m.licence) index.set(itemOffered(m.backend, m.offer ?? m.id), m)
+    }
+    return index
+  }, [models])
+  return (b: BackendSummary, item: LibraryItem, need = remainingDownload(item)) => {
+    const model = byOffer.get(itemOffered(b.id, item.id))
+    const python = item.setup?.python
+    const localEnv = python && !b.machine && manages
+    const environment = localEnv ? envs.find((e) => e.id === python && runsOn(e.plugin, e.backend, b)) : undefined
+    const unavailable =
+      b.library?.unsupported ??
+      model?.unfit ??
+      (!b.ready && !runsThere(b) ? (b.library?.problem ?? '没有适合本机的引擎版本') : undefined) ??
+      (!online ? '连接已断开，请重新连接后安装' : localEnv && !environment ? '找不到运行环境，请在「引擎与平台」检查插件' : undefined)
+    return {
+      item: !item.licence && model?.licence ? { ...item, licence: model.licence } : item,
+      backend: b.id,
+      environment,
+      unavailable,
+      short: disk && need !== undefined && need > disk.free ? need - disk.free : undefined,
+    }
+  }
+}
+
 /** Another edition of a model is the very same download as in 获取模型, with the same disk and permission checks. */
 function useOfferRow(store: Store, backends: BackendInfo['backends'], enabled: boolean) {
-  const manages = useContext(Manages)
+  const manages = useStore(store, (s) => holds(s, 'admin'))
+  const requests = useStore(store, (s) => holds(s, 'own') && !!s.serverState?.view)
+  const local = useLocalOffer(store, enabled)
   const asks = useContext(Asks)
   const asked = useAsked(store)
   // The person's own request of an item of the server's engine `b`, which the worker knows by its own id for `b`.
   const askedOf = (b: (typeof backends)[number], item: string) =>
     b.machine === SERVER_MACHINE ? asked(itemOffered(b.id.slice(0, -`@${SERVER_MACHINE}`.length), item)) : undefined
-  const disk = useDisk(enabled && manages)
   // With remote machines off, nothing offers one.
   const on = useStore(store, (s) => enabled && s.preferences.remoteMachines)
   const { machines } = useMachines(store, on)
   const remote = on ? (machines?.machines ?? []) : []
   return (b: BackendSummary, item: LibraryItem, option?: EngineOption) => {
-    const need = option ? option.remainingBytes : remainingDownload(item)
     return {
-      item,
-      backend: b.id,
+      ...local(b, item, option?.remainingBytes),
       member: manages ? undefined : { asks, asked: askedOf(b, item.id) },
-      short: disk && need !== undefined && need > disk.free ? need - disk.free : undefined,
+      ...(!manages && !requests && { unavailable: '请联系所有者安装模型' }),
       ...(!option &&
         remote.some((m) => takes(m, b.id)) && {
           downloadTo: (close: () => void) => <OfferedTo item={item} backend={b.id} backends={backends} machines={remote} close={close} />,
@@ -2378,6 +2413,7 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
         ))}
       </ul>
       <Chips model={model} names={{ families }} />
+      {choices.map((m) => m.licence && <ModelLicence key={m.backend} licence={m.licence} />)}
       {model.entry && <ModelSiteInfo model={model.entry} update={updates?.[model.id]} />}
       <span className="models-about-actions">
         <NewPicture store={store} model={model} standing={standing} />

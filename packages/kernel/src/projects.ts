@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
-import { needsFormat9, type RawProject } from './formats'
+import { newerStudio, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
@@ -26,6 +26,7 @@ import {
   writeAtomic,
 } from './project'
 import { SETTLED, type MovedProject, type ProjectModels, type ProjectSummary } from './shared/api'
+import type { Result } from './shared/image'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { EXPORTING_NOW } from './shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
@@ -858,29 +859,36 @@ export class Projects {
    * when it is taken down: its next save, an edit or a run that finishes, would write the newer format again.
    */
   async downgrade(to: number, force: boolean, dataDir: string): Promise<{ dir: string; name: string; lost: string[] }[]> {
-    // Only project.json goes down. An older app would silently omit the design when resuming a job from the journal.
+    // Only project.json goes down. An older app would omit a design or quarantine the entire run, partial results included.
     const incompatible = (job: Job | undefined, request?: PaidRequest['request']) =>
       (to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)) ||
-      (to < 8 && (job?.recipe.creation?.studio !== undefined || request?.creation?.studio !== undefined)) ||
-      (to < 9 && (needsFormat9(job?.recipe.creation?.studio?.spec.kind) || needsFormat9(request?.creation?.studio?.kind)))
+      newerStudio(to, job?.recipe.creation?.studio?.spec.kind) ||
+      newerStudio(to, request?.creation?.studio?.kind)
+    const newerResult = (r: Result) =>
+      (to < 7 && (r.drawing !== undefined || r.made?.recipe.creation !== undefined)) ||
+      (to < 8 && (r.layers !== undefined || r.tracking !== undefined)) ||
+      (to < 9 && r.extras !== undefined) ||
+      newerStudio(to, r.made?.recipe.creation?.studio?.spec.kind, r.studioData)
     const checkRuns = async ({ dir, name }: Pick<ProjectSummary, 'dir' | 'name'>) => {
       const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, dir), (cause) => {
         throw new KernelError('refused', `「${name}」的任务记录无法读取：请先打开项目核对队列，再回退版本`, { cause })
       })
       const finished = kept.finished()
       if (finished.length) {
+        if (finished.some(({ results }) => results.some(newerResult)))
+          throw new KernelError('refused', `「${name}」有旧版无法读取的结果：请先打开项目恢复生成结果并保存，再回退版本`)
         const { document } = parseProjectFile(JSON.parse(await readProjectFile(dir)) as RawProject)
         if (finished.some((made) => lacks(document, made)))
           throw new KernelError('refused', `「${name}」有生成结果还没有保存：请先打开项目恢复并保存结果，再回退版本`)
       }
       if (
-        kept.list().some(({ job }) => incompatible(job)) ||
+        kept.list().some(({ job, results }) => incompatible(job) || results.some(newerResult)) ||
         kept.paid().some(({ status, of, request }) => {
           if (status !== 'sending' && status !== 'sent' && SETTLED.has(status)) return false
           return incompatible(of?.kind === 'generate' ? of.job : undefined, request)
         })
       )
-        throw new KernelError('refused', `「${name}」有旧版无法继续的生成任务：请先打开项目，在队列中完成或取消任务并保存结果，再回退版本`)
+        throw new KernelError('refused', `「${name}」有旧版无法继续的生成任务：请先打开项目，完成或取消待处理的任务并保存结果，再回退版本`)
     }
     const above = (await this.list(OWNER)).filter((s) => !s.missing && s.problem === undefined && s.format > to)
     await Promise.all(above.map(checkRuns))
@@ -890,8 +898,10 @@ export class Projects {
     const closing = plan.find((p) => resolve(p.dir) === open)
     if (closing) {
       await this.#o.close()
-      // Closing waits for runs and their last writes, which may have changed the journal since the check.
+      // Closing flushes both files. A run queued or finished since the preview must not be lost without warning.
       await checkRuns(closing)
+      if (!isDeepStrictEqual(closing.lost, await Project.downgradeLoss(closing.dir, to)))
+        throw new KernelError('conflict', '项目内容已更改，请重新确认回退会丢失的内容')
     }
     for (const { dir } of plan) await Project.downgrade(dir, to)
     return plan

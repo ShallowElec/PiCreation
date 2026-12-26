@@ -16,7 +16,11 @@ export function studioMedia(m: MediaAsset): StudioMedia {
   return { kind: kindOf(m), asset, width, height, ...(poster && { poster }), ...(duration && { duration }), ...(fps && { fps }) }
 }
 export const studioSchema = z
-  .strictObject({ spec: studioSpecSchema, media: z.array(source).min(1).max(15) })
+  .strictObject({ spec: studioSpecSchema, media: z.array(source).max(15) })
+  .refine(
+    ({ spec, media }) => (spec.kind === 'voice' ? media.length === 0 : media.length > 0),
+    '声音设计只需台词和描述，其余工具请先选择素材',
+  )
   .refine(
     ({ spec, media }) =>
       spec.kind !== 'reference' ||
@@ -61,24 +65,63 @@ export const studioTitle: Record<StudioKind, string> = {
   retarget: '全身动作迁移',
   spatial: '多视角运镜',
   lip: '配音对口型',
+  ink: '智能提线',
+  pins: '多点追踪',
+  vector: '矢量化',
+  align: '台词对齐',
+  voice: '声音设计',
+  grade: '参考调色',
+  tryon: '虚拟试衣',
+  matte: '人像精抠',
+  clean: '视频消除',
+  manga: '漫画拆解',
+  tween: '线稿补间',
+  keyer: '绿幕抠像',
 }
 
 export const studioNeedsPrompt = (kind: StudioKind): boolean =>
-  ['reference', 'move', 'videoEdit', 'remake', 'separate', 'fusion'].includes(kind)
+  ['reference', 'move', 'videoEdit', 'remake', 'separate', 'fusion', 'voice'].includes(kind)
 
 /** A clip in the chooser can be either the visual subject or the recording a sound is taken from. */
-export function studioAccepts(tool: StudioTool, media: StudioMedia): boolean {
+export function studioAccepts(tool: StudioTool, media?: StudioMedia): boolean {
   const { kind } = tool
+  if (kind === 'voice') return true
+  if (!media) return false
   if (kind === 'reference') return media.kind === 'image' || !!tool[media.kind]
-  if (kind === 'separate') return media.kind !== 'image' && !!tool[media.kind]
-  if (kind === 'track' || kind === 'videoEdit' || kind === 'remake' || kind === 'lip') return media.kind === 'video'
+  if (kind === 'separate' || kind === 'align') return media.kind !== 'image' && !!tool[media.kind]
+  if (kind === 'grade') return media.kind !== 'audio'
+  if (['track', 'videoEdit', 'remake', 'lip', 'pins', 'matte', 'clean', 'keyer'].includes(kind)) return media.kind === 'video'
   return media.kind === 'image'
 }
 
 /** Inputs can be incomplete while editing; the stored recipe is validated separately on apply. */
-export function studioDefault(kind: StudioKind, first: StudioMedia): Studio {
+export function studioDefault(kind: StudioKind, first?: StudioMedia): Studio {
+  if (kind === 'voice') return { media: [], spec: { kind, description: '', language: 'zh' } }
+  if (!first) throw new Error('请先选择创作素材')
   const media = [first]
   switch (kind) {
+    case 'ink':
+      return { media, spec: { kind, style: 0 } }
+    case 'pins':
+      return { media, spec: { kind, points: [], mode: 'points', size: 0.25, opacity: 1 } }
+    case 'vector':
+      return { media, spec: { kind } }
+    case 'align':
+      return { media, spec: { kind, transcript: '', language: 'zh' } }
+    case 'grade':
+      return { media, spec: { kind, strength: 1 } }
+    case 'tryon':
+      return { media, spec: { kind, category: 'tops', photo: 'flat-lay', steps: 30, free: true } }
+    case 'matte':
+      return { media, spec: { kind, background: 'transparent', color: '#ffffff' } }
+    case 'clean':
+      return { media, spec: { kind, grow: 4, window: 30, scale: 0.5 } }
+    case 'manga':
+      return { media, spec: { kind, names: [], ocr: true } }
+    case 'tween':
+      return { media, spec: { kind, count: 5, fps: 12 } }
+    case 'keyer':
+      return { media, spec: { kind, hint: 'none', lowMemory: true } }
     case 'ocr':
       return { media, spec: { kind } }
     case 'retype':
@@ -135,14 +178,27 @@ export function studioDefault(kind: StudioKind, first: StudioMedia): Studio {
 
 export function studioOutput({ spec, media }: Studio): 'image' | 'video' | 'audio' {
   switch (spec.kind) {
+    case 'grade':
+      return media[0]?.kind === 'video' ? 'video' : 'image'
+    case 'voice':
+    case 'align':
     case 'separate':
       return 'audio'
+    case 'ink':
+    case 'vector':
+    case 'manga':
+    case 'tryon':
     case 'ocr':
     case 'retype':
     case 'concept':
     case 'colorize':
     case 'fusion':
       return 'image'
+    case 'pins':
+    case 'matte':
+    case 'clean':
+    case 'keyer':
+    case 'tween':
     case 'videoEdit':
     case 'remake':
     case 'retarget':
@@ -173,8 +229,8 @@ export function projectTrack(points: TimedPoint[], aspect: number | undefined, o
   const scaleY = Math.max(1, output / aspect)
   let clipped = 0
   const projected = points.map((p) => {
-    const x = 0.5 + (p.x - 0.5) * scaleX
-    const y = 0.5 + (p.y - 0.5) * scaleY
+    const x = scaleX === 1 ? p.x : 0.5 + (p.x - 0.5) * scaleX
+    const y = scaleY === 1 ? p.y : 0.5 + (p.y - 0.5) * scaleY
     if (x < 0 || x > 1 || y < 0 || y > 1) clipped++
     return { x: unit(x), y: unit(y), t: p.t }
   })
@@ -195,7 +251,9 @@ export function studioSize({ spec, media }: Studio): { width: number; height: nu
   const width = first?.width ?? 832,
     height = first?.height ?? 480
   const seconds = (m?: StudioMedia) => Math.max(1, Math.min(60, m?.duration ?? 1))
-  if (spec.kind === 'separate') return { width: 1024, height: 256, duration: seconds(media[0]) }
+  if (spec.kind === 'tryon') return { width: 576, height: 864 }
+  if (spec.kind === 'voice') return { width: 1024, height: 256 }
+  if (spec.kind === 'separate' || spec.kind === 'align') return { width: 1024, height: 256, duration: seconds(media[0]) }
   if (spec.kind === 'retarget')
     return {
       width: width >= height ? 832 : 480,
@@ -211,10 +269,27 @@ export function studioSize({ spec, media }: Studio): { width: number; height: nu
   if (clip) return { ...size, fps: 24, duration: spec.kind === 'direct' ? Math.max(1, directorFrames(spec) / 24) : spec.seconds }
   if (spec.kind === 'spatial') return { ...size, fps: 24, duration: spec.seconds }
   if (spec.kind === 'videoEdit' || spec.kind === 'remake') return { ...size, fps: 24, duration: seconds(first) }
-  const video = spec.kind === 'track' || spec.kind === 'lip' ? first : spec.kind === 'portrait' ? media[1] : undefined
+  if (spec.kind === 'tween') return { ...size, fps: spec.fps, duration: Math.max(1, (spec.count + 2) / spec.fps) }
+  const video = spec.kind === 'portrait' ? media[1] : first?.kind === 'video' ? first : undefined
   return video
     ? { ...size, duration: Math.max(1, Math.min(60, video.duration ?? 1)), fps: Math.max(1, Math.min(60, Math.round(video.fps ?? 24))) }
     : size
+}
+
+/** Recipe controls round frame rates, clamp duration to 1–60 s and limit canvas dimensions. A recording must not be retimed to those controls. */
+export function studioNativeSize(studio: Studio): ReturnType<typeof studioSize> {
+  const { spec, media } = studio
+  const source = media[0]
+  const { kind } = spec
+  if (source && (kind === 'ink' || kind === 'manga' || kind === 'vector')) return { width: source.width, height: source.height }
+  if (source && (kind === 'grade' || kind === 'pins' || kind === 'keyer' || kind === 'matte' || kind === 'clean' || kind === 'lip')) {
+    return { width: source.width, height: source.height, ...(source.kind === 'video' && { duration: source.duration!, fps: source.fps! }) }
+  }
+  const size = studioSize(studio)
+  if (source && (kind === 'align' || kind === 'separate' || kind === 'videoEdit' || kind === 'remake')) size.duration = source.duration!
+  if (spec.kind === 'tween') size.duration = (spec.count + 2) / spec.fps
+  if (spec.kind === 'direct') size.duration = directorFrames(spec) / 24
+  return size
 }
 
 function videoIssue(m: StudioMedia) {
@@ -223,15 +298,21 @@ function videoIssue(m: StudioMedia) {
   return null
 }
 
-function sameFrame(a: StudioMedia, b: StudioMedia) {
+function sameFrame(a: StudioMedia, b: Pick<StudioMedia, 'width' | 'height'>) {
   return a.width === b.width && a.height === b.height
 }
 
-function maskIssue(clip: StudioMedia, mask: StudioMedia) {
+export function maskIssue(clip: StudioMedia, mask: StudioMedia, exact = false) {
   if (!sameFrame(clip, mask)) return '蒙版宽高应与视频一致'
   if (mask.kind === 'image') return null
   if (mask.kind !== 'video' || !mask.fps || !mask.duration || !clip.fps || !clip.duration) return '请选择静态图片或逐帧蒙版视频'
-  if (Math.abs(clip.fps - mask.fps) > 0.01 || Math.abs(clip.duration - mask.duration) > 0.5 / clip.fps) return '蒙版视频应与原片逐帧对齐'
+  const tolerance = exact ? Math.max(0.001, clip.fps * 0.0001) : 0.01
+  if (
+    Math.abs(clip.fps - mask.fps) > tolerance ||
+    Math.abs(clip.duration - mask.duration) > 0.5 / clip.fps ||
+    (exact && Math.round(clip.duration * clip.fps) !== Math.round(mask.duration * mask.fps))
+  )
+    return '蒙版视频应与原片逐帧对齐'
   return null
 }
 
@@ -270,15 +351,31 @@ function editIssue({ spec, media }: Studio) {
   return maskIssue(first, media[1]!)
 }
 
+function pinIssue(spec: Extract<StudioSpec, { kind: 'pins' }>, media: StudioMedia[]) {
+  const { points, mode } = spec
+  if (new Set(points.map(({ x, y }) => `${x}:${y}`)).size !== points.length) return '请在第一帧选择不同的追踪点'
+  if (mode === 'points') return media.length === 1 ? null : '仅追踪点时请移除贴图'
+  if (media.length !== 2 || media[1]!.kind !== 'image') return '请选择一张贴图'
+  if (mode === 'stamp') return points.length === 1 ? null : '贴纸需要一个追踪点'
+  if (points.length !== 4) return '请从左上角开始，顺时针选择平面的四个角'
+  for (const [i, a] of points.entries()) {
+    const b = points[(i + 1) % 4]!,
+      c = points[(i + 2) % 4]!
+    if ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) <= 0) return '请顺时针选择不交叉、不凹陷的四边形'
+  }
+  return null
+}
+
 /** Runs, approvals and the inspector use the same validation. A saved operation never falls through to text-only generation. */
 export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' | 'video' | 'audio'): string | null {
   const { spec, media } = studio
   if (spec.kind !== tool.kind) return `当前模型不支持「${studioTitle[spec.kind]}」，请重新选择本机模型`
-  if (!media.length) return '请选择素材'
+  if (!media.length && spec.kind !== 'voice') return '请选择素材'
   if (tool.maxInputs && media.length > tool.maxInputs) return `最多使用 ${tool.maxInputs} 份素材`
   const checked = studioSchema.safeParse(studio)
   if (!checked.success) return `请检查${studioTitle[spec.kind]}的素材、数量或参数范围`
   if (studioOutput(studio) !== output) return '输出类型与创作工具不符，请重新保存创作设置'
+  if (spec.kind === 'voice') return null
   const first = media[0]!
   if (!studioAccepts(tool, first)) return spec.kind === 'track' ? '请添加要追踪的视频' : `「${studioTitle[spec.kind]}」不支持这种原始素材`
   for (const [i, m] of media.entries()) {
@@ -288,7 +385,56 @@ export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' 
     if (m.kind === 'video' && spec.kind === 'reference' && !tool.video) return '本机模型缺少视频参考组件，请先安装或移除视频'
   }
   const images = media.filter((m) => m.kind === 'image').length
+  if (['ink', 'pins', 'vector', 'grade', 'tryon', 'matte', 'clean', 'manga', 'tween', 'keyer'].includes(spec.kind)) {
+    for (const m of media) {
+      if (m.kind === 'video') {
+        const problem = videoIssue(m)
+        if (problem) return problem
+        if (m.fps! < 1 || Math.min(m.width, m.height) < 64 || Math.max(m.width, m.height) > 4096)
+          return '请使用每秒 1–60 帧、宽高各 64–4096 像素的视频'
+      } else if (m.kind === 'image' && (Math.max(m.width, m.height) > 8192 || m.width * m.height > 4096 ** 2))
+        return '图片长边不能超过 8192 像素，总像素不能超过 4096 × 4096'
+    }
+  }
   switch (spec.kind) {
+    case 'ink':
+      return images === media.length && images <= 12 ? null : '请添加 1–12 张插画'
+    case 'vector':
+      if (spec.art && !sameFrame(first, spec.art)) return '矢量画板大小与原图不一致，请重新矢量化'
+      return media.length === 1 ? null : '矢量化一次只处理一张图'
+    case 'pins':
+      return pinIssue(spec, media)
+    case 'align':
+      if (media.length !== 1 || first.duration! > 300) return '请选择一段不超过 5 分钟的录音或视频'
+      return null
+    case 'grade':
+      if (spec.lut) return media.length === 1 ? null : '使用已存调色表时请移除参考图'
+      return media.length === 2 && media[1]!.kind === 'image' ? null : '请添加一张色调参考图或选择已存调色表'
+    case 'tryon':
+      return media.length === 2 && images === 2 ? null : '请分别选择一张人物照和一张服装照'
+    case 'manga': {
+      const count = media.length - spec.names.length
+      if (count < 1 || count > 12 || images !== media.length) return '请先添加 1–12 页漫画，再为每个角色选择一张样图'
+      if (media.some((m) => Math.min(m.width, m.height) < 10)) return '漫画页和人物样照的宽高不能少于 10 像素'
+      if (new Set(spec.names.map((name) => name.trim())).size !== spec.names.length) return '不同角色请使用不同的名字'
+      return null
+    }
+    case 'tween':
+      if (media.length !== 2 || images !== 2 || !sameFrame(first, media[1]!)) return '请添加两张同尺寸的起止线稿'
+      if (Math.min(first.width, first.height) < 64 || Math.max(first.width, first.height) > 4096) return '线稿宽高需在 64–4096 像素之间'
+      return null
+    case 'matte':
+      if (media.length !== (spec.background === 'image' ? 3 : 2) || (media[2] && media[2].kind !== 'image'))
+        return '需要原片和首帧蒙版，图片背景模式还需一张背景图'
+      if (media[1]!.kind === 'audio' || !sameFrame(first, media[1]!)) return '首帧蒙版需要与视频同尺寸'
+      return null
+    case 'clean':
+      if (Math.round(first.duration! * first.fps!) < 2) return '视频消除需要至少两帧画面'
+      return media.length === 2 ? maskIssue(first, media[1]!, true) : '请添加一份静态或逐帧消除蒙版'
+    case 'keyer':
+      if (spec.hint === 'none') return media.length === 1 ? null : '无提示模式不需要蒙版'
+      if (media.length !== 2 || media[1]!.kind !== spec.hint) return '请选择与提示模式相符的蒙版'
+      return maskIssue(first, media[1]!)
     case 'videoEdit':
     case 'remake':
       return editIssue(studio)
@@ -456,6 +602,30 @@ export function studioInstructions({ spec, media }: Studio, prompt: string): { s
 export function studioSummary({ spec, media }: Studio): string {
   const title = studioTitle[spec.kind]
   switch (spec.kind) {
+    case 'ink':
+      return `${title} · ${spec.style ? '细节' : '轮廓'} · ${media.length} 张`
+    case 'vector':
+      return `${title} · ${spec.art ? `${spec.art.paths.length} 条路径` : '提取路径'}`
+    case 'pins':
+      return `${title} · ${spec.points.length} 个点 · ${{ points: '轨迹', stamp: '贴纸', surface: '透视贴图' }[spec.mode]}`
+    case 'align':
+      return `${title} · ${spec.language} · ${spec.transcript.length} 字符`
+    case 'voice':
+      return `${title} · ${spec.language} · ${spec.description.length} 字符描述`
+    case 'grade':
+      return `${title} · ${spec.lut ? '复用调色表' : '参考图'} · ${+(spec.strength * 100).toFixed(1)}%`
+    case 'tryon':
+      return `${title} · ${{ tops: '上装', bottoms: '下装', 'one-pieces': '连体装' }[spec.category]} · ${spec.steps} 步`
+    case 'matte':
+      return `${title} · ${{ transparent: '透明', color: '纯色', image: '图片' }[spec.background]}背景`
+    case 'clean':
+      return `${title} · 窗口 ${spec.window} 帧 · ${Math.round(spec.scale * 100)}%`
+    case 'keyer':
+      return `${title} · ${{ none: '无提示', image: '首帧蒙版', video: '逐帧蒙版' }[spec.hint]}${spec.lowMemory ? ' · 低显存' : ''}`
+    case 'manga':
+      return `${title} · ${media.length - spec.names.length} 页 · ${spec.names.length} 个角色`
+    case 'tween':
+      return `${title} · ${spec.count} 张中间帧 · ${spec.fps} 帧/秒`
     case 'ocr':
       return `${title} · ${spec.expected ? '比对原文' : '识别文字'}`
     case 'retype':

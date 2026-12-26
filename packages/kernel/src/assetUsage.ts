@@ -1,8 +1,8 @@
 /**
  * Which files of a project's assets/ are in use. Unknown fields are searched too, so the params of a plugin's node
- * type and formats yet to come are covered. Recognized text is evidence, not permission to include a file in an export.
+ * type and formats yet to come are covered. Studio text is not permission to include a file in an export.
  */
-import { resultSchema } from './shared/image'
+import { studioDataSchema } from '@picreation/plugin-api'
 import { ASSET_ID } from './shared/mediaId'
 import { studioSchema } from './shared/studio'
 
@@ -26,7 +26,7 @@ export function referencedAssets(values: unknown[]): Set<string> {
     if (typeof value === 'string') {
       if (ASSET_ID.test(value)) found.add(value)
     } else if (typeof value === 'object' && value !== null) {
-      if ('studioData' in value && resultSchema.safeParse(value).success) {
+      if ('studioData' in value && studioDataSchema.safeParse(value.studioData).success) {
         for (const [key, v] of Object.entries(value)) if (key !== 'studioData') stack.push(v)
         continue
       }
@@ -34,6 +34,15 @@ export function referencedAssets(values: unknown[]): Set<string> {
       if ('spec' in value && 'media' in value && studioSchema.safeParse(value).success) {
         stack.push(value.media)
         continue
+      }
+      if ('creation' in value && value.creation && typeof value.creation === 'object' && 'studio' in value.creation) {
+        const studio = studioSchema.safeParse(value.creation.studio)
+        if (studio.success) {
+          stack.push(studio.data.media)
+          for (const [key, v] of Object.entries(value.creation)) if (key !== 'studio') stack.push(v)
+          for (const [key, v] of Object.entries(value)) if (key !== 'creation' && key !== 'prompt' && key !== 'negative') stack.push(v)
+          continue
+        }
       }
       // One by one: a long array spread into one call could pass the engine's limit on arguments.
       for (const v of Object.values(value)) stack.push(v)

@@ -51,6 +51,7 @@ import { netClient } from './net.ts'
 import { modelOffers, type OffersHost } from './offers.ts'
 import { processClient } from './process.ts'
 import { pythonClient } from './python.ts'
+import { checkOffer, termsFor, type Permission } from './terms.ts'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, StepRunScope, Topics } from './protocol.ts'
 
 /** A plugin whose activation never settles is reported as failed rather than left starting. */
@@ -80,6 +81,12 @@ const requests = new Map<number, { resolve(value: unknown): void; reject(error: 
 const answering = new AsyncLocalStorage<number>()
 /** Deferred callbacks of a stopped tool must not submit a new download as an unrelated plugin request. */
 const downloadSignal = new AsyncLocalStorage<AbortSignal>()
+/** Carries the confirmed item through a backend that delegates to context.models.offers. */
+interface DownloadApproval {
+  terms: Permission | undefined
+  queued?: Promise<void>
+}
+const approved = new AsyncLocalStorage<DownloadApproval>()
 let nextRequest = 1
 let settings: Record<string, unknown> = {}
 const settingsListeners = new Set<() => void>()
@@ -321,6 +328,13 @@ function downloadsFor(plugin: string): DownloadQueue {
 
 const need = async (id: ComponentId) => (await request('components.need', id)) as string
 
+async function confirmModel(backend: Backend, terms: Permission, download: boolean, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if ((await request('models.confirm', terms)) !== true) throw new Error('尚未确认模型许可')
+  signal.throwIfAborted()
+  if (JSON.stringify(termsFor(backend, terms.id, download)) !== JSON.stringify(terms)) throw new Error('模型许可已变更，请重新确认')
+}
+
 /** See PluginServices.components.env. */
 const componentsEnv = async (ids: ComponentId[]) => libraryEnv(await Promise.all(ids.map(need)), process.env)
 
@@ -361,11 +375,15 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
       sending: async (cost?: Cost) => void (await asked('sending', cost)),
       ended: () => progress('ended', null),
     }
-    if (method === 'generate') return backend.generate(request, job)
     if (method === 'resume') {
       if (backend.resume) return backend.resume(request, state, job)
       // A replacement plugin may no longer know how to collect a paid job. Reissuing it could charge twice.
       if (backend.catalog().cloud) throw new Error('当前插件无法恢复已提交的任务。请先到平台查看原任务，避免重复计费。')
+    }
+    if (method === 'generate' || method === 'resume') {
+      // Without a question, register the backend's listeners before a queued abort or models update can arrive.
+      const terms = termsFor(backend, request.model, false)
+      if (terms) await confirmModel(backend, terms, false, signal)
       return backend.generate(request, job)
     }
     throw unsupported(target, method)
@@ -373,14 +391,29 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
 }
 
 /** Target `library:<id>`: the backend's Library methods, which answer nothing. */
-function libraryTarget(target: string, library: Library): TargetHandler {
+function libraryTarget(target: string, backend: Backend, library: Library): TargetHandler {
   return async (method, args, { progress, signal }) => {
-    if (method === 'downloadAndWait' && typeof args[0] === 'string') {
+    if (method === 'download' || method === 'downloadAndWait') {
       const id = args[0]
+      if (typeof id !== 'string') throw new Error('请选择要下载的项目')
       const item = () => library.state().items.find((i) => i.id === id)
-      const result = Promise.withResolvers<void>()
       const before = item()
       const own = before?.state !== 'downloading'
+      const startHere = own || before?.paused
+      if (!startHere && method === 'download') return null
+      const terms = startHere ? termsFor(backend, id, true) : undefined
+      if (terms) await confirmModel(backend, terms, true, signal)
+      const start = (): unknown => {
+        const approval: DownloadApproval = { terms }
+        const started: unknown = approved.run(approval, () => library.download(id))
+        return approval.queued ?? started
+      }
+      if (method === 'download') {
+        await start()
+        if (signal.aborted) throw Object.assign(new Error('已取消安装'), { code: 'refused' })
+        return null
+      }
+      const result = Promise.withResolvers<void>()
       const observe = () => {
         const current = item()
         if (!current) return result.resolve()
@@ -401,7 +434,7 @@ function libraryTarget(target: string, library: Library): TargetHandler {
       const off = library.onChange(observe)
       signal.addEventListener('abort', cancel, { once: true })
       try {
-        if (own || before?.paused) library.download(id)
+        if (startHere) void Promise.resolve(start()).catch(result.reject)
         observe()
         await result.promise
         return null
@@ -542,7 +575,17 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     },
     gpu: gpu.service,
     python: python.service,
-    models: modelsFor({ dataDir: plugin.dataDir, downloads, log }),
+    models: modelsFor({
+      dataDir: plugin.dataDir,
+      downloads,
+      log,
+      check: (offer) => checkOffer(offer, approved.getStore()?.terms),
+      starting: (queued) => {
+        const approval = approved.getStore()
+        if (approval) approval.queued = queued
+      },
+      python: { ...python.service, install: async (id) => void (await request('models.setup', id)) },
+    }),
     downloads,
     engines: engineService({ dataDir: plugin.dataDir, downloads, log, process: processes.service }, (text) =>
       masked(text, Object.values(credentials)),
@@ -627,7 +670,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         report()
         const library = backend.library
         if (library) {
-          targets.set(`library:${backend.id}`, libraryTarget(`library:${backend.id}`, library))
+          targets.set(`library:${backend.id}`, libraryTarget(`library:${backend.id}`, backend, library))
           let timer: NodeJS.Timeout | undefined
           const reportLibrary = () => {
             timer = undefined
@@ -693,7 +736,7 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
     const progress = (kind: ProgressKind, value: unknown) => send({ type: 'progress', call, kind, value })
     const asked = (kind: ProgressKind, value: unknown) => replied((request) => ({ type: 'progress', call, kind, value, request }))
     const run = () => handler(method, args, { signal: abort.signal, progress, asked })
-    const watched = target.startsWith('agentTool:') || method === 'downloadAndWait'
+    const watched = target.startsWith('agentTool:') || method === 'downloadAndWait' || method === 'download'
     const value = await answering.run(call, () => (watched ? downloadSignal.run(abort.signal, run) : run()))
     send({ type: 'result', call, ok: true, value })
   } catch (error) {

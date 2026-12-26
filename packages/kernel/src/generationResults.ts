@@ -33,14 +33,92 @@ function studioParts({ spec, media }: Studio, { outputs, studioData, trajectory 
   const checked = studioDataSchema.safeParse(studioData ?? {})
   if (!checked.success) throw new Error('创作工具返回的文字框、选区或相机参数不正确')
   const data = checked.data
-  const { instances, lines, passes, cameras } = data
+  const { instances, lines, passes, cameras, art, lut, pinFrames, pages, words } = data
   const png = (file: Output) => file.kind === 'image' && file.mime === 'image/png'
   const matches = (file: Output) =>
     file.kind !== 'audio' && main.kind !== 'audio' && file.width === main.width && file.height === main.height
+  const original = media[0]
+  const aligned = (file: Output) =>
+    file.kind === 'video' &&
+    original?.kind === 'video' &&
+    file.width === original.width &&
+    file.height === original.height &&
+    !!original.fps &&
+    Math.abs(file.fps - original.fps) < 0.01 &&
+    Math.abs(file.duration - original.duration!) <= 0.5 / original.fps + 0.001
+  const sourceImage = (file: Output, i = 0) =>
+    png(file) && file.kind === 'image' && file.width === media[i]?.width && file.height === media[i]?.height
   let layerCount = 0
   let points: Made['trajectory']
   let evidence: StudioData | undefined
   switch (spec.kind) {
+    case 'ink':
+      if (outputs.length !== media.length || !outputs.every(sourceImage)) throw new Error('提线结果的数量和尺寸应与原图一致')
+      break
+    case 'pins':
+      if (
+        rest.length ||
+        main.kind !== 'video' ||
+        !aligned(main) ||
+        !pinFrames ||
+        pinFrames.length !== Math.round(main.duration * main.fps) ||
+        pinFrames[0]?.length !== spec.points.length
+      )
+        throw new Error('追踪点与视频帧未对齐')
+      evidence = { pinFrames }
+      break
+    case 'vector':
+      if (rest.length || !sourceImage(main) || !art || art.width !== original?.width || art.height !== original.height)
+        throw new Error('矢量路径和预览必须与原图同尺寸')
+      evidence = { art }
+      break
+    case 'align':
+      if (
+        rest.length ||
+        main.kind !== 'audio' ||
+        !words ||
+        words.at(-1)!.end > main.duration + 0.001 ||
+        Math.abs(main.duration - original!.duration!) > 0.1
+      )
+        throw new Error('识别的字词时间范围与录音不符')
+      evidence = { words }
+      break
+    case 'voice':
+      if (rest.length || main.kind !== 'audio' || !(main.duration > 0)) throw new Error('声音设计需要返回一段有效的录音')
+      break
+    case 'grade':
+      if (rest.length || !lut || !(original?.kind === 'video' ? aligned(main) : sourceImage(main)))
+        throw new Error('调色需要原尺寸成品和有效的调色表')
+      evidence = { lut }
+      break
+    case 'tryon':
+      if (rest.length || main.kind !== 'image' || !png(main) || main.width !== 576 || main.height !== 864)
+        throw new Error('试衣成品需要一张 576 × 864 的图片')
+      break
+    case 'matte':
+    case 'keyer':
+      if (rest.length !== 2 || !outputs.every(aligned)) throw new Error('抠像需要与原片同步的成片、透明度和前景视频')
+      break
+    case 'clean':
+      if (rest.length || !aligned(main)) throw new Error('视频消除不得改变原片尺寸和时长')
+      break
+    case 'manga':
+      if (!pages || pages.length !== media.length - spec.names.length || outputs.length !== pages.length || !outputs.every(sourceImage))
+        throw new Error('分镜与漫画原页数量或尺寸不符')
+      evidence = { pages }
+      break
+    case 'tween':
+      if (
+        main.kind !== 'video' ||
+        main.width !== original?.width ||
+        main.height !== original.height ||
+        main.fps !== spec.fps ||
+        Math.round(main.fps * main.duration) !== spec.count + 2 ||
+        rest.length !== spec.count ||
+        !rest.every((f) => sourceImage(f))
+      )
+        throw new Error('补间结果缺少中间帧，或预览片段与线稿不符')
+      break
     case 'ocr':
     case 'retype':
       if (spec.kind === 'ocr' || spec.verify) {
