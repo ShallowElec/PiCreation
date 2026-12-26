@@ -45,7 +45,7 @@ function differing(a: NodeRecord, b: NodeRecord): string[] {
 }
 
 /** `node` with `fields` as `from` has them. */
-function withFields(node: NodeRecord, from: NodeRecord, fields: readonly string[]): NodeRecord {
+export function withFields(node: NodeRecord, from: NodeRecord, fields: readonly string[]): NodeRecord {
   const next = { ...node, params: { ...node.params } }
   for (const field of fields) {
     if (isPlacing(field)) {
@@ -125,7 +125,9 @@ export function overwrites(
   const titles = met.flatMap(({ told }) => told.map(({ field }) => titleOf(field)))
   const said = met.map(({ id, told, who }) => {
     const is = told.map(({ name, value }) =>
-      value.length <= MOST ? `${name} is now ${value}` : `${name} is too long to give here: read it with inspect_item`,
+      value.length <= MOST
+        ? `${name} is now ${value}`
+        : `${name} is too long to give here: read it with inspect_item (textOffset:0, then nextOffset and rev) or read_app document in full`,
     )
     return `${who} changed ${told.map(({ name }) => name).join(', ')} of ${named(id)} since you last read it. ${is.join('; ')}.`
   })

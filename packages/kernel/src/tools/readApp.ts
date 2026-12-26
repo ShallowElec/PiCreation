@@ -227,26 +227,12 @@ function page(id: string, value: unknown, { offset = 0, limit }: Select): { valu
   return { value: part, ...(end < list.length && { next: end }) }
 }
 
-// A caller may interleave several reads. Only a continuous prefix of the same selection at the same revision counts.
-const prefixes = new WeakMap<ToolContext['handles'], { rev: number; until: Map<string, number> }>()
-
-function complete(ctx: ToolContext, rev: number, keys: (string | number)[], select: Select, next: number | undefined): boolean {
-  const start = select.chunk ?? 0
-  if (!start && next === undefined) return true
-  let progress = prefixes.get(ctx.handles)
-  if (!progress || progress.rev !== rev) {
-    progress = { rev, until: new Map() }
-    prefixes.set(ctx.handles, progress)
-  }
-  const key = JSON.stringify([keys, select.offset ?? 0, select.limit])
-  const end = progress.until.get(key) ?? 0
-  if (start > end) return false
-  if (next !== undefined) {
-    if (next > end) progress.until.set(key, next)
-    return false
-  }
-  progress.until.delete(key)
-  return true
+/** Reading just the words of a card does not acknowledge a concurrent change of its name or settings. */
+function wordsField(keys: (string | number)[]): string | undefined {
+  if (keys[0] !== 'nodes' || keys[2] !== 'params') return
+  if (keys.length === 4 && keys[3] === 'text') return 'text'
+  if (keys.length === 5 && keys[3] === 'recipe' && keys[4] === 'prompt') return 'recipe.prompt'
+  return
 }
 
 /** Only whole records that actually fit in the answer count as seen for the next edit. */
@@ -328,10 +314,25 @@ async function readOne(
       text = JSON.stringify({ ...header, ...chunk })
     }
   }
-  if (id === 'document' && keys.length <= 2 && !(keys.length === 2 && (select.offset || result.next !== undefined))) {
-    commit.push(() => {
-      if (complete(ctx, rev, keys, select, nextChunk)) saw(ctx, document, rev, keys, result.value)
-    })
+  if (id === 'document') {
+    const field = wordsField(keys)
+    const offset = select.offset ?? 0
+    const records = keys.length < 2 || (keys.length === 2 && !offset && result.next === undefined)
+    if (records || (field && typeof selected === 'string' && (result.value === selected || withoutSecrets(selected) === selected))) {
+      commit.push(() => {
+        if (!ctx.handles.readThrough(rev, [keys, offset, select.limit], select.chunk ?? 0, nextChunk)) return
+        if (!field) return saw(ctx, document, rev, keys, result.value)
+        // A field may span several pages, each of which may itself arrive in JSON chunks.
+        if (!ctx.handles.readThrough(rev, [keys], offset, result.next)) return
+        // A raw id can be the first mention of this card. Never seed its params from an unread record.
+        const node = document.nodes[String(keys[1])]!
+        const previous = ctx.handles.seen(node.id)
+        const params = { ...previous?.params }
+        if (field === 'text') params.text = selected
+        else params.recipe = { ...(record(params.recipe) && params.recipe), prompt: selected }
+        ctx.handles.told(node.id, { ...(previous ?? node), params })
+      })
+    }
   }
   return text
 }

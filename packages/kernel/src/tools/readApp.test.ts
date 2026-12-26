@@ -9,8 +9,10 @@ import { agent, modern } from '../mcp/testing'
 import { ownFolder, shownResult } from '../ownFolder'
 import { askerOf } from '../questions'
 import { ROLES, type Scope } from '../shared/auth'
+import { defaultRecipe, NOTHING_OFFERED } from '../shared/image'
 import { MAX_TEXT } from './dispatcher'
 import { registerGeneral, type Invoke } from './general'
+import { registerReadTools } from './read'
 import { publicResult } from './readApp'
 import { isReadPlumbing } from './readPlumbing'
 
@@ -185,6 +187,91 @@ it('does not count an isolated last chunk as having seen the whole new record', 
   await call('read_app', { reads: [{ id: 'document', args: { handle: 'p1', rev, chunk } }] })
   expect((await write()).isError).toBe(true)
   expect(session.bus.document.nodes[a]).toBe(document.nodes[a])
+})
+
+it.each(['note', 'image'])('remembers the first read of a %s by raw id before a search shows only its beginning', async (type) => {
+  const { call, registry, session } = await project()
+  registerReadTools(registry, {
+    views: { of: unused, active: unused },
+    backends: unused,
+    budget: unused,
+    spend: { spent: unused },
+    thumbnailAt: unused,
+  })
+  const image = type === 'image'
+  const recipe = defaultRecipe({ model: 'art', width: 512, height: 512, tier: 'high', count: 1 }, NOTHING_OFFERED)
+  const params = (text: string) => (image ? { recipe: { ...recipe, prompt: text }, current: 0, results: [], size: 240 } : { text })
+  const created = session.execute(
+    {
+      command: 'node.create',
+      args: { type, position: { x: 0, y: 0 }, params: { name: '港口旁白', ...params('旧稿') } },
+    },
+    undefined,
+  )
+  if (!created.ok) throw new Error(created.message)
+  const { id } = created.result as { id: string }
+  const read = () =>
+    call('read_app', { reads: [{ id: 'document', args: { path: `nodes.${id}.params.${image ? 'recipe.prompt' : 'text'}` } }] })
+  expect(JSON.parse((await read()).text).reads[0].value).toBe('旧稿')
+  const text = '海边'.repeat(2000) + '听见码头的钟声'
+  const name = '港口旁白'.repeat(18) + '定稿'
+  session.execute({ command: 'node.setParams', args: { id, params: { ...params(text), name } } }, undefined)
+  const summary = await call('find_items', { text: '港口旁白' })
+  expect(summary.text).toContain('港口旁白')
+  expect(summary.text).not.toContain('听见码头的钟声')
+  expect(summary.text).not.toContain('定稿')
+  const rename = { id: 'node.setParams', args: { id, params: { name: '旧名称' } } }
+  expect((await call('do_actions', { lines: [rename] }, { principal: agent([...ROLES.owner]) })).isError).toBe(true)
+  expect(session.bus.document.nodes[id]?.params.name).toBe(name)
+  const save = () =>
+    call('do_actions', { lines: [{ id: 'node.setParams', args: { id, params: params('改稿') } }] }, { principal: agent([...ROLES.owner]) })
+  expect((await save()).isError).toBe(true)
+  expect(JSON.parse((await read()).text).reads[0].value).toBe(text)
+  expect(await save()).not.toHaveProperty('isError')
+})
+
+it('does not count a first text-only read as seeing the name on the same note', async () => {
+  const { a, call, type } = await project()
+  type('船进港')
+  const reads = [{ id: 'document', args: { handle: a, path: 'params.text' } }]
+  expect(JSON.parse((await call('read_app', { reads })).text).reads[0].value).toBe('船进港')
+  const rename = { id: 'node.setParams', args: { id: a, params: { name: '改名' } } }
+  expect((await call('do_actions', { lines: [rename] }, { principal: agent([...ROLES.owner]) })).isError).toBe(true)
+})
+
+it('acknowledges a fully reread text but not a rename that came with it', async () => {
+  const { a, call, session, write } = await project()
+  await call('read_app', { reads: [{ id: 'document', args: { handle: 'p1' } }] })
+  const text = '海浪'.repeat(20000)
+  session.execute({ command: 'node.setParams', args: { id: a, params: { text, name: '人工命名' } } }, undefined)
+  const read = (chunk: number) =>
+    call('read_app', {
+      reads: [{ id: 'document', args: { handle: 'p1', path: 'params.text', chunk, rev: session.bus.rev } }],
+    })
+  const first = JSON.parse((await read(0)).text).reads[0]
+  expect((await write()).isError).toBe(true)
+  const last = JSON.parse((await read(first.nextChunk)).text).reads[0]
+  expect(JSON.parse(first.chunk + last.chunk)).toBe(text)
+  expect(await write()).not.toHaveProperty('isError')
+  const rename = { id: 'node.setParams', args: { id: a, params: { name: '旧名称' } } }
+  const stale = await call('do_actions', { lines: [rename] }, { principal: agent([...ROLES.owner]) })
+  expect(stale.isError).toBe(true)
+  expect(session.bus.document.nodes[a]?.params).toMatchObject({ name: '人工命名', text: 'from the agent' })
+})
+
+it('accepts all the pages of a new draft but not a selection with a hole', async () => {
+  const { call, type, write } = await project()
+  await call('read_app', { reads: [{ id: 'document', args: { handle: 'p1' } }] })
+  type('海边'.repeat(2000))
+  const args = { handle: 'p1', path: 'params.text' }
+  const page = async (offset: number, rev?: number) =>
+    JSON.parse((await call('read_app', { reads: [{ id: 'document', args, offset, rev, limit: 2000 }] })).text).reads[0]
+  const first = await page(0)
+  await page(first.next + 1, first.rev)
+  expect((await write()).isError).toBe(true)
+  const last = await page(first.next, first.rev)
+  expect(first.value + last.value).toBe('海边'.repeat(2000))
+  expect(await write()).not.toHaveProperty('isError')
 })
 
 it('reads the next activity entry from the original snapshot, not the fresh entry added by reading it', async () => {
