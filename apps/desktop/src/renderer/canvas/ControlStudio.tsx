@@ -36,10 +36,11 @@ const tools = [
   { kind: 'depth', name: '深度图', Icon: Cube },
 ] as const
 const depthTask = ['depth']
+const defaultLineThreshold = 170
 const stop = (event: SyntheticEvent) => event.stopPropagation()
 
 type Stroke = { points: Point[]; diameter: number; erase: boolean }
-type Sketch = { strokes: Stroke[]; lines?: Source }
+type Sketch = { strokes: Stroke[]; lines?: Source; saved?: 'scribble' | 'lineart' }
 type Gesture = { id: number; rect: DOMRect } & ({ stroke: Stroke } | { start: Point; people: Point[][]; index: number; joint: number })
 
 function at(event: PointerEvent<HTMLCanvasElement>, rect: DOMRect): Point {
@@ -105,13 +106,17 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
     source && recipe.control.kind === 'depth' && !readsDepth(recipe) ? 'depth' : undefined,
   )
   const [edgeThreshold, setEdgeThreshold] = useState(120)
-  const [lineThreshold, setLineThreshold] = useState(170)
-  const [whiteInk, setWhiteInk] = useState(false)
+  const [lineThreshold, setLineThreshold] = useState(defaultLineThreshold)
+  const [whiteInk, setWhiteInk] = useState(!!source && recipe.control.kind === 'scribble')
   const [retry, setRetry] = useState(0)
   const [people, setPeople] = useState(() => [standing(width, height)])
   const [person, setPerson] = useState(0)
   const [joint, setJoint] = useState(-1)
-  const [history, setHistory] = useState<Sketch[]>([{ strokes: [] }])
+  const [history, setHistory] = useState<Sketch[]>(() => [
+    picture && (recipe.control.kind === 'scribble' || recipe.control.kind === 'lineart')
+      ? { strokes: [], lines: picture, saved: recipe.control.kind }
+      : { strokes: [] },
+  ])
   const [diameter, setDiameter] = useState(Math.max(2, Math.round(Math.min(width, height) / 90)))
   const [erase, setErase] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -127,6 +132,7 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
   const drawing = kind === 'scribble' || kind === 'lineart'
   const tracing = kind === 'pose' || drawing
   const imported = !!picture && drawing && sketch.lines === picture
+  const saved = imported && sketch.saved
   const mode = kind === 'canny' ? kind : kind === 'depth' ? (depth ?? 'trace') : imported ? kind : 'trace'
   const mayEdit = useStore(store, (s) => s.online && holds(s, 'edit') && start.visit.here())
   const changed =
@@ -149,14 +155,14 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
   useLayoutEffect(() => {
     stale.current = !!blocked
   }, [blocked])
-  const threshold = mode === 'canny' ? edgeThreshold : imported ? lineThreshold : 0
+  const threshold = mode === 'canny' ? edgeThreshold : saved ? defaultLineThreshold : imported ? lineThreshold : 0
   const { trace, pixels, problem, waiting } = useControlSource(
     store,
     changed ? undefined : picture,
-    mode,
+    saved && saved === kind ? 'restore' : mode,
     start.recipe,
     threshold,
-    imported && whiteInk,
+    saved ? saved === 'scribble' : imported && whiteInk,
     retry,
   )
   const ready = kind === 'pose' || !!pixels || (drawing && sketch.strokes.length > 0)
@@ -215,7 +221,8 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
     if (!ctx) return setUnpaintable(true)
     ctx.fillStyle = kind === 'lineart' ? '#fff' : '#000'
     ctx.fillRect(0, 0, width, height)
-    if (pixels) ctx.putImageData(pixels, Math.floor((width - pixels.width) / 2), Math.floor((height - pixels.height) / 2))
+    if (pixels instanceof HTMLImageElement) ctx.drawImage(pixels, 0, 0)
+    else if (pixels) ctx.putImageData(pixels, Math.floor((width - pixels.width) / 2), Math.floor((height - pixels.height) / 2))
     if (kind === 'pose') people.forEach((points) => drawPose(ctx, points))
     if (drawing) sketch.strokes.forEach((stroke) => paint(ctx, stroke, kind === 'lineart'))
   }, [drawing, kind, moving, width, height, people, pixels, sketch])
@@ -620,14 +627,14 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
                 className="btn small"
                 aria-pressed={imported}
                 onClick={() => {
-                  if (!imported) change({ ...sketch, lines: picture })
+                  if (!imported) change({ strokes: sketch.strokes, lines: picture })
                 }}
               >
                 导入线稿
               </button>
             </div>
           )}
-          {imported && (
+          {imported && !saved && (
             <>
               <label>
                 <input type="checkbox" checked={whiteInk} onChange={(e) => setWhiteInk(e.target.checked)} />

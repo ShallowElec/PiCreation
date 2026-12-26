@@ -8,10 +8,10 @@ import { holds, type Store } from '../store'
 import type { Conversion } from './controlMap'
 
 export type Picture = File | { asset: string; name: string }
-type Mode = Conversion['kind'] | 'trace' | 'extract'
+type Mode = Conversion['kind'] | 'trace' | 'extract' | 'restore'
 interface Prepared {
   trace?: string
-  pixels?: ImageData
+  pixels?: ImageData | HTMLImageElement
   problem?: Worded
   waiting?: string
 }
@@ -82,6 +82,11 @@ export function useControlSource(
       await image.decode()
       if (!live()) return
       if (mode === 'trace') return finish({ trace: image.src })
+      // A saved sketch already has the right ink and paper. Thresholding it again would lose antialiased edges.
+      if (mode === 'restore') {
+        const same = image.naturalWidth === width && image.naturalHeight === height
+        return finish({ pixels: same ? image : fitted(image, width, height) })
+      }
       const pixels = fitted(image, width, height)
       const options: Conversion = { kind: mode === 'extract' ? 'depth' : mode, threshold, whiteInk }
       worker = new Worker(new URL('./controlMap.worker.ts', import.meta.url), { type: 'module' })

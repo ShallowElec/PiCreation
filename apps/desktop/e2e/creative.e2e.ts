@@ -159,6 +159,48 @@ test('a drawn control map follows its draft into generation, replaces as one edi
   }
 })
 
+for (const [tool, ink] of [
+  ['涂鸦', 255],
+  ['线稿', 0],
+] as const) {
+  test(`reopening ${tool} lets the artist erase and extend the original strokes`, async () => {
+    const app = await launch(newHome(), env)
+    try {
+      const page = await app.firstWindow()
+      await draftAt(page, [0.4, 0.3])
+      const card = page.locator('.draft-card')
+      await pick(page, card, '透明素材')
+      const panel = studio(page)
+      const board = sketch(page)
+      const open = button(card, '构图')
+      const apply = button(panel, '应用控制图')
+      await open.click()
+      await button(panel, tool).click()
+      await stroke(page, board)
+      await apply.click()
+      await expect(panel).toHaveCount(0)
+
+      await open.click()
+      await expect(apply).toBeEnabled()
+      await button(panel, '橡皮').click()
+      await board.click()
+      await button(panel, '画笔').click()
+      const box = (await board.boundingBox())!
+      await page.mouse.click(box.x + box.width * 0.1, box.y + box.height * 0.1)
+      await apply.click()
+      await expect(panel).toHaveCount(0)
+
+      await open.click()
+      await expect(apply).toBeEnabled()
+      expect((await pixel(board, 0.3))[0]).toBe(ink)
+      expect((await pixel(board, 0.5))[0]).toBe(255 - ink)
+      expect((await pixel(board, 0.1))[0]).toBe(ink)
+    } finally {
+      await app.close()
+    }
+  })
+}
+
 test('local contours and depth use the selected picture, not the tracing overlay', async () => {
   const app = await launch(newHome(), env)
   try {
