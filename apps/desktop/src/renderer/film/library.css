@@ -55,9 +55,12 @@
   background: transparent;
   cursor: pointer;
 }
-.film-library button:hover:not(.card2d-run),
-.film-library button[aria-pressed='true'] {
+.film-library button:hover:not(.card2d-run, [aria-pressed='true']) {
   background: var(--sr-s3, #302925);
+}
+.film-library button[aria-pressed='true'] {
+  background: var(--pia-paper);
+  color: var(--pia-sun);
 }
 .film-library-head nav button {
   position: relative;
@@ -69,7 +72,6 @@
 }
 .film-library-head nav button[aria-pressed='true'] {
   background: transparent;
-  color: var(--ui-ink);
   font-weight: 600;
 }
 .film-library-head nav [aria-pressed='true']::after {
@@ -87,7 +89,7 @@
   font-size: 17px;
   line-height: 1.2;
 }
-.film-library-head button:hover:not(.card2d-run) {
+.film-library-head button:hover:not(.card2d-run, [aria-pressed='true']) {
   background: var(--ui-lift);
   color: var(--ui-ink);
 }
@@ -281,7 +283,19 @@
   color: var(--ui-dim);
 }
 .film-library-material.located {
-  box-shadow: inset 2px 0 0 var(--sr-star, #e6bd67);
+  position: relative;
+  background: var(--pia-paper);
+}
+.film-library-material.located::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  margin-block: auto;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--pia-sun);
+  pointer-events: none;
 }
 .film-library-thumb,
 .film-library-audio {

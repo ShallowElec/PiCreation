@@ -13,6 +13,10 @@
   outline: 2px solid var(--pia-sun);
   outline-offset: 2px;
 }
+.film-workspace :is(input, textarea)::selection {
+  color: var(--ui-ink);
+  background: var(--pia-selection);
+}
 .film-workspace button:disabled {
   opacity: 0.47;
   cursor: default;
@@ -150,15 +154,23 @@
   min-width: 76px;
   height: 31px;
   padding: 0 15px;
-  color: var(--sr-star-ink);
-  background: var(--sr-star);
+  color: var(--pia-sun-ink);
+  background: var(--pia-sun);
   border-radius: 7px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.film-export-button:hover:not(:disabled) {
-  filter: brightness(1.08);
+.film-export-button:enabled:hover {
+  background: var(--pia-sun-hover);
+}
+.film-export-button:enabled:active {
+  background: var(--pia-sun-pressed);
+}
+.film-workspace .film-export-button:disabled {
+  background: var(--pia-paper);
+  color: var(--ui-quiet);
+  opacity: 1;
 }
 .film-export-button svg {
   width: 15px;
@@ -214,7 +226,7 @@
 }
 .film-size:hover,
 .film-size:focus-visible {
-  background: color-mix(in oklab, var(--sr-star), transparent 52%);
+  background: linear-gradient(var(--pia-edge), var(--pia-edge)) center / 100% 2px no-repeat var(--sr-s1);
 }
 .film-lower {
   flex: none;

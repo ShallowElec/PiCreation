@@ -2772,7 +2772,7 @@ input.number {
 
 .place[data-place='models'] .place-head .ui-tabs > button[aria-selected='true'] {
   color: var(--ui-ink);
-  background: var(--ui-lift);
+  background: var(--pia-paper);
   font-weight: 600;
 }
 
@@ -2812,9 +2812,7 @@ input.number {
   font-size: 14px;
 }
 
-.models > .models-bar .choice button[aria-checked='true'] {
-  background: var(--ui-lift);
-  color: var(--pia-sun);
+.models-bar .choice button[aria-checked='true'] {
   font-weight: 600;
 }
 
@@ -2922,7 +2920,7 @@ input.number {
 
 .model-facets .model-facet button[aria-pressed='true'] {
   color: var(--pia-sun);
-  background: var(--ui-lift);
+  background: var(--pia-paper);
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
@@ -3006,12 +3004,16 @@ input.number {
   transition: background var(--sr-quick);
 }
 
-.model-cell:is(:hover, :focus-within, .selected) .model-card {
+.model-cell:is(:hover, :focus-within) .model-card {
   background: var(--ui-lift);
 }
 
 .model-cell.selected {
   box-shadow: 0 0 0 2px var(--pia-sun);
+
+  & .model-card {
+    background: var(--pia-paper);
+  }
 }
 
 .model-cover {
@@ -3074,7 +3076,7 @@ input.number {
   top: 4px;
   width: 5px;
   height: 10px;
-  border: solid var(--sr-star-ink);
+  border: solid var(--pia-sun-ink);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -3209,11 +3211,6 @@ input.number {
 
 .model-line:is(:hover, :focus-within) {
   background: var(--ui-pane);
-}
-
-.model-line.selected {
-  background: var(--ui-lift);
-  box-shadow: inset 3px 0 var(--pia-sun);
 }
 
 .model-line .model-pick {
@@ -3884,7 +3881,7 @@ input.number {
 }
 
 .place-nav-group button[aria-current='true'] {
-  background: oklch(0.975 0.014 85 / 0.085);
+  background: var(--pia-paper);
 }
 
 .place[data-place='settings'] .place-nav-group h3 {
@@ -3908,11 +3905,33 @@ input.number {
   background: var(--ui-pane);
 }
 
-.place[data-place='settings'] .place-nav button:is([aria-current='true'], [aria-pressed='true']) {
-  color: var(--pia-sun);
-  background: var(--ui-lift);
-  box-shadow: inset 3px 0 currentColor;
-  font-weight: 600;
+/* Keep the mark out of the row's layout, including the fixed-height grid in the model list. */
+.place[data-place='settings'] .place-nav button:is([aria-current='true'], [aria-pressed='true']),
+.plugin-nav button[aria-pressed='true'],
+.model-line.selected,
+.place[data-place='settings'] .pref[data-found],
+.engine-grid > [data-found] > .engine-card,
+.engine-log[data-found] {
+  position: relative;
+  background: var(--pia-paper);
+
+  &:is(button) {
+    color: var(--pia-sun);
+    font-weight: 600;
+  }
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 0;
+    translate: 0 -50%;
+    width: 3px;
+    height: 16px;
+    border-radius: 3px;
+    background: var(--pia-sun);
+    pointer-events: none;
+  }
 }
 
 /* Search results replace the section list and scroll independently of the field above. */
@@ -4009,13 +4028,14 @@ input.number {
 
 .settings-modified .ui-count.ui-accent {
   background: var(--pia-sun);
+  color: var(--pia-sun-ink);
 }
 
 /* A setting a search chose stays lit until another section or search is chosen. */
 .pref[data-found],
 .library-item[data-found] {
   border-radius: 12px;
-  background: oklch(0.86 0.12 85 / 0.09);
+  background: var(--pia-paper);
 }
 
 .pref-name {
@@ -4110,13 +4130,14 @@ input.number {
 .key-recorder {
   padding: 3px 12px;
   border-radius: 7px;
-  background: oklch(0.86 0.12 85 / 0.16);
-  color: var(--sr-t1);
+  background: var(--pia-paper);
+  color: var(--pia-sun);
   font-size: 13px;
 }
 
 .key-recorder.bad {
   background: oklch(0.65 0.2 25 / 0.2);
+  color: var(--sr-t1);
 }
 
 .settings-head h2 {
@@ -4206,8 +4227,8 @@ input.number {
 .place:is([data-place='models'], [data-place='settings']) .settings-group > p {
   margin-left: 0;
   color: var(--ui-dim);
-  font-size: 13.5px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .place:is([data-place='models'], [data-place='settings']) :is(.library-item + .library-item, .pref + .pref) {
@@ -4223,9 +4244,11 @@ input.number {
   column-gap: 22px;
 }
 
-.place[data-place='models'] .settings-group :is(.library-text, .pref-label) small:not(.bad) {
+.place[data-place='models'] .settings-group :is(.library-text, .pref-label) small:not(.bad),
+.place[data-place='settings'] .pref-label > small {
   color: var(--ui-dim);
-  font-size: 13.5px;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .place[data-place='models'] .settings-group .pref-name {
@@ -4285,7 +4308,6 @@ input.number {
 
 .place[data-place='settings'] .settings-group > p {
   margin: 4px 0 0;
-  line-height: 1.55;
 }
 
 /* A setting: its name and what it does on the left, its control at the right edge, every row on the same grid. */
@@ -4368,18 +4390,12 @@ input.number {
 }
 
 .place[data-place='settings'] :is(.pref, .library-item) {
-  padding: 16px var(--pref-inset);
+  padding: 14px var(--pref-inset);
   gap: 12px 24px;
 }
 
 .place[data-place='settings'] .pref[data-found] {
   border-radius: 7px;
-  background: color-mix(in srgb, var(--pia-sun) 9%, transparent);
-  box-shadow: inset 3px 0 var(--pia-sun);
-}
-
-.place[data-place='settings'] .pref-label {
-  gap: 5px;
 }
 
 .place[data-place='settings'] .pref:not(.mirror, .canvas-background) > .pref-label {
@@ -4388,18 +4404,14 @@ input.number {
 
 .place[data-place='settings'] :is(.pref-label > .pref-name, .library-name) {
   color: var(--ui-ink);
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 22px;
   font-weight: 600;
 }
 
-.place[data-place='settings'] .pref-label > small {
-  color: var(--ui-dim);
-  font-size: 13.5px;
-}
-
-.place[data-place='settings'] .pref-name .ui-chip {
+.place[data-place='settings'] .pref-name .ui-chip.ui-accent {
   border-radius: 4px;
-  background: color-mix(in srgb, var(--pia-sun) 10%, transparent);
+  background: var(--pia-paper);
   color: var(--pia-sun);
   font-weight: 400;
 }
@@ -4574,12 +4586,13 @@ input.number {
 
 .place .choice button {
   padding: 7px 14px;
-  background: oklch(0.975 0.014 85 / 0.06);
+  background: var(--ui-lift);
   font-size: 13.5px;
 }
 
 .place .choice button[aria-checked='true'] {
-  background: var(--sr-t1);
+  background: var(--pia-paper);
+  color: var(--pia-sun);
 }
 
 /* A keyboard focus ring remains distinct from the chosen value. */
@@ -4606,16 +4619,15 @@ input.number {
   outline-offset: 0;
 }
 
-.place:is([data-place='settings'], [data-place='servers']) .choice > button:hover,
-.place[data-place='servers'] .choice > button[aria-checked='true'] {
+.place:is([data-place='settings'], [data-place='servers']) .choice > button:hover {
   background: var(--ui-lift);
   color: var(--ui-ink);
 }
 
-.place[data-place='settings'] .choice > button[aria-checked='true'] {
+.place:is([data-place='settings'], [data-place='servers']) .choice > button[aria-checked='true'] {
   color: var(--pia-sun);
-  background: color-mix(in srgb, currentColor 12%, var(--ui-lift));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+  background: var(--pia-paper);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
   font-weight: 600;
 }
 
@@ -4702,7 +4714,7 @@ input.number {
   transition: background var(--sr-quick);
 }
 
-.library-item:hover {
+.library-item:where(:not([data-found])):hover {
   background: oklch(0.975 0.014 85 / 0.025);
 }
 
@@ -5319,7 +5331,8 @@ input.number {
 }
 
 .place[data-place='engines'] :is(.engine-about, .engine-problem) {
-  font-size: 13.5px;
+  font-size: 14px;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
 
@@ -5440,14 +5453,6 @@ span.engine-action {
    would otherwise move every card after it as it opens and closes. */
 .engine-grid > :has(.engine-details:not(.platform-fields)) {
   grid-column: 1 / -1;
-}
-
-/* What the way here led to, such as the engine a workflow needs, is lit while the place is open for it, as a setting a
-   search chose is. */
-.engine-grid > [data-found] > .engine-card,
-.engine-log[data-found] {
-  background: oklch(0.86 0.12 85 / 0.09);
-  box-shadow: inset 3px 0 var(--pia-sun);
 }
 
 .engine-log[data-found] {
@@ -5955,7 +5960,7 @@ span.engine-action {
 }
 
 .add-step.open {
-  background: oklch(0.975 0.014 85 / 0.06);
+  background: var(--pia-paper);
 }
 
 .add-step-title {
@@ -5979,8 +5984,8 @@ span.engine-action {
 }
 
 .add-step.open .add-step-n {
-  background: var(--sr-star);
-  color: var(--sr-star-ink);
+  background: var(--pia-sun);
+  color: var(--pia-sun-ink);
 }
 
 .add-field-label {
@@ -6145,7 +6150,7 @@ span.engine-action {
 
 .add-disk:not(:disabled):hover,
 .add-disk.chosen {
-  background: oklch(0.975 0.014 85 / 0.08);
+  background: var(--pia-paper);
 }
 
 .add-row {
@@ -6361,10 +6366,6 @@ span.engine-action {
 .place[data-place='servers'] .choice > button {
   min-height: 34px;
   padding-inline: 16px;
-}
-
-.place[data-place='servers'] .choice > button[aria-checked='true'] {
-  font-weight: 600;
 }
 
 .servers-add .choice:first-child {

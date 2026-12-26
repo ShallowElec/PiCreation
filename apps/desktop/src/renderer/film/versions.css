@@ -51,8 +51,8 @@
 .film-versions-section input:focus,
 .film-versions-section select:focus,
 .film-versions-section textarea:focus {
-  outline: 1px solid var(--sr-star, #e6bd67);
-  border-color: var(--sr-star, #e6bd67);
+  outline: 1px solid var(--pia-sun);
+  border-color: var(--pia-sun);
 }
 .film-versions-section input:disabled,
 .film-versions-section select:disabled,

@@ -45,7 +45,7 @@
 }
 
 .header-pages [aria-current]:not([aria-busy]) {
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: var(--pia-paper);
   color: var(--pia-sun);
   font-size: 15px;
   font-weight: 650;
