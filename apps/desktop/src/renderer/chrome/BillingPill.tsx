@@ -2,21 +2,22 @@
  * While a remote machine paid for by the time is billing (`billingNow`), a pill beside ✦ for it, so what it costs is
  * never out of sight: a dot that pulses while the machine is connected, its name under how its connection stands, the
  * countdown to the next try of a lost one, this session's cost, and the idle countdown, 生成中 while a job holds it,
- * with 保持开机 +15 分钟 beside it. Google Colab has one too, first in line, while a task holds its GPU, or an ended task's
- * was not seen to be given back or cannot be told of. Two pills at most, then how many more. A pill takes the page to its
+ * with 保持开机 +15 分钟 beside it. Google Colab has one too, first in line, while waiting for or holding a GPU, or when
+ * its release cannot be confirmed. Two pills at most, then how many more. A pill takes the page to its
  * machine's card in 引擎与平台. In a browser, leaving the page while a machine would go on billing with nothing to shut it
  * down asks first; the desktop app asks natively as it quits (main/quitGuard.ts).
  */
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ColabHeld, ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { billingNow, staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { Clock, IconButton, Power } from '../icons'
+import { Clock, Close, IconButton, Power } from '../icons'
 import { jump, placeAt } from '../places/places'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
+import { toast } from '../toast'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
 import { register } from '../unsaved'
 import { idleLook, idleWords, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
@@ -110,28 +111,71 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
   )
 }
 
-/**
- * Google Colab's pill: for the GPU a task holds, `gpu`, or else for those not seen to be given back, which it gives back,
- * or for there being no telling, where its card names the way out.
- */
+/** A wait and its allocation share a single held id. A wait has no billed time. */
 function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: ColabHeld; now: number; store: Store }) {
-  const unreleased = colab.unread === undefined ? 'GPU 未释放' : '无法读取任务记录'
-  const label = !gpu ? unreleased : gpu.confirming ? '正在确认释放' : gpu.releasing ? '释放中' : '占用中'
+  const [cancelling, setCancelling] = useState(false)
+  const wait = gpu?.waiting && !gpu.releasing ? colab.waiting : undefined
+  const vm = gpu?.reserved && !gpu.releasing ? colab.vm : undefined
+  // The narrow header may hide the label. Announce the transition, not every visit to a page holding the same GPU.
+  const requested = useRef<typeof wait>(undefined)
+  useEffect(() => {
+    if (requested.current && gpu && !gpu.waiting && !gpu.releasing) toast(`Colab 已分配 ${requested.current.gpu}`)
+    requested.current = wait
+  }, [gpu, wait])
+  const deadline = vm?.idleAt !== undefined && !gpu?.running ? Math.min(vm.idleAt, vm.expiresAt ?? Infinity) : vm?.expiresAt
+  const state = () => {
+    if (!gpu) return colab.unread === undefined ? 'GPU 未释放' : '无法读取任务记录'
+    if (gpu.confirming) return '正在确认释放'
+    if (gpu.releasing) return '释放中'
+    if (wait) return cancelling ? '正在取消' : `${wait.nextAt === undefined ? '正在申请' : '等待'} ${wait.gpu}`
+    if (vm) return `${gpu.running ? '生成中' : '已绑定'} ${vm.gpu}`
+    return gpu.waiting ? '申请中' : '占用中'
+  }
+  const label = state()
   return (
     <div className="billing-pill" role="group" aria-label={`${colab.name} ${label}`}>
       <button
         className="billing-pill-main"
-        data-tip="在「引擎与平台」查看"
+        data-tip={`${colab.name}：${label}。在「引擎与平台」查看`}
         onClick={() => jump(store, { ...placeAt('engine'), setting: REMOTE_MACHINES })}
       >
-        <StatusDot tone={gpu ? 'ok' : 'warn'} />
-        <Stat label={label}>{colab.name}</Stat>
-        {gpu?.since !== undefined && (
-          <Stat label="已运行" mono>
-            {timeLeft((now - gpu.since) / 1000)}
+        <StatusDot tone={!gpu ? 'warn' : gpu.waiting ? 'info' : 'ok'} />
+        <span role="status">
+          <Stat label={label}>{colab.name}</Stat>
+        </span>
+        {wait?.nextAt !== undefined && (
+          <Stat label={wait.attempt ? '下次尝试' : '开始申请'} mono>
+            {wait.nextAt > now ? timeLeft((wait.nextAt - now) / 1000) : '即将开始'}
           </Stat>
         )}
+        {deadline !== undefined ? (
+          <Stat label="自动释放" mono>
+            {deadline > now ? timeLeft((deadline - now) / 1000) : '已到期'}
+          </Stat>
+        ) : (
+          gpu?.since !== undefined &&
+          !gpu.waiting && (
+            <Stat label="已运行" mono>
+              {timeLeft((now - gpu.since) / 1000)}
+            </Stat>
+          )
+        )}
       </button>
+      {wait && (
+        <IconButton
+          label="取消等待"
+          disabled={cancelling}
+          onClick={() => {
+            setCancelling(true)
+            void api
+              .colabRelease(wait.id)
+              .catch(act.failed)
+              .finally(() => setCancelling(false))
+          }}
+        >
+          <Close />
+        </IconButton>
+      )}
       {!gpu && colab.pending.length > 0 && (
         <IconButton label="释放" name="释放" onClick={() => colab.pending.forEach(({ id }) => void api.colabRelease(id).catch(act.failed))}>
           <Power />

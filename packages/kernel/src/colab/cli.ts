@@ -4,9 +4,17 @@ import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'no
 import { dirname, join } from 'node:path'
 import type { RunProgress } from '../backend'
 import { pluginEnvironment } from '../processes'
-import type { ColabHeld, ColabPending } from '../shared/calls/colab'
+import {
+  COLAB_GPUS,
+  type ColabAccount,
+  type ColabGpu,
+  type ColabHeld,
+  type ColabPending,
+  type ColabSession,
+  type ColabVm,
+} from '../shared/calls/colab'
 import { inWords, worded } from '../shared/reason'
-import { colabSd15Recipe, colabSd15Task } from './recipe'
+import { COLAB_GPU_MISMATCH, colabSd15Recipe, colabSd15Task } from './recipe'
 
 const VERSION = '0.8.1'
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -28,7 +36,7 @@ export interface ColabRecord {
   version: 1
   id: string
   session: string
-  /** Tells the Google account the job runs under from another (`#account`), without its address. */
+  /** Tells the Google account the job runs under from another without its address. */
   account: string
   phase: ColabPhase
   createdAt: string
@@ -65,8 +73,19 @@ export interface ColabTask {
   seed: number
 }
 
-/** What a failed command's output says. One that is `busy` is `full` where there is no other session to close. */
-export type ColabFailure = 'login' | 'offline' | 'busy' | 'full' | 'quota' | 'terms' | 'failed'
+interface Acquisition {
+  gpu: ColabGpu
+  account?: string
+  check?: () => void
+}
+
+interface Execution extends Acquisition {
+  vm?: ColabVm
+  allocated?: () => void
+}
+
+/** What a failed command's output says. Only a refusal with a confirmed empty list is `full`. */
+export type ColabFailure = 'login' | 'offline' | 'busy' | 'full' | 'quota' | 'terms' | 'hardware' | 'failed'
 export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download'
 
 /** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
@@ -83,11 +102,12 @@ export class ColabCommandError extends Error {
       download: '下载生成结果失败',
     }[stage]
     const message = {
-      login: '请在终端运行 colab sessions 登录',
+      login: '请在「引擎与平台」登录 Google，或在终端运行 colab sessions',
       offline: '无法连接 Google Colab，请检查网络',
       busy: '请先关闭 Colab 中的其他会话',
       full: 'Colab 暂时没有可用的 GPU，请稍后重试',
       quota: 'Google Colab 当前额度不足',
+      hardware: COLAB_GPU_MISMATCH,
       // The CLI cannot tell the two apart, and names both.
       terms: '请先在浏览器中打开 Colab 并接受条款；如已接受，请稍后重试',
       failed,
@@ -107,7 +127,6 @@ export class ColabCommandError extends Error {
 const WORDS: [ColabFailure, RegExp][] = [
   ['offline', /HTTPSConnectionPool\(|'Connection aborted\.'|^\[colab\] whoami: tokeninfo request failed: /m],
   ['login', /To authorize colab-cli, visit this URL|^ColabRequestError: [\s\S]*:\s+(?:Unauthorized|Forbidden)\b|\('invalid_grant: /m],
-  ['busy', /^\[colab\] Allocation refused \(precondition failed\)/m],
   ['quota', /^\[colab\] Backend rejected accelerator /m],
   ['terms', /^\[colab\] Backend returned HTTP \d+ while allocating .*\bTerms of Service\b/m],
 ]
@@ -116,6 +135,9 @@ const WORDS: [ColabFailure, RegExp][] = [
  * gateway error it stands for can hide the answer that gave one.
  */
 const REFUSED = new Set<ColabFailure>(['login', 'busy', 'full', 'quota'])
+const CAPACITY_REFUSAL =
+  '[colab] Allocation refused (precondition failed). This can mean too many active sessions, or a temporary usage or capacity ' +
+  'limit for the requested runtime. Run `colab stop` to free up a session, wait and retry, or try a different accelerator.'
 const failedAs = (failure: ColabFailure, error: unknown) => error instanceof ColabCommandError && error.failure === failure
 /** What to say of a GPU that may still be there: what kept that from being told, if the person can change it, and where to look. */
 const unclear = (error?: unknown) => {
@@ -136,8 +158,16 @@ export interface ColabCliOptions {
   changed?: () => void
 }
 
+interface Reservation {
+  cancel: AbortController
+  ready?: { record: ColabRecord; session: ColabSession }
+}
+
 interface Held {
   gpu: ColabHeld
+  reservation?: Reservation
+  /** A planned task or reservation can outlive the account the person confirmed. */
+  accountBound: boolean
   /** What came of giving it back, once that is known. */
   released: PromiseWithResolvers<ColabRelease>
   /** Resolved then, or already once it takes minutes to know (`confirming`). */
@@ -145,11 +175,22 @@ interface Held {
 }
 
 /** What `work` comes to, or why `signal` aborted once it does; `work` goes on all the same. */
-const orAborted = <T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> =>
-  new Promise((resolve, reject) => {
-    signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
-    work.then(resolve, reject)
+function orAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
   })
+}
+
+const accountHash = (id: string, email: string) => createHash('sha256').update(`${id} ${email}`).digest('hex')
+const sessionLine =
+  /^\[([^\]]+)\] (\S+) \| Hardware: (\w+) \| Shape: (?:Standard|High-RAM) \| Variant: (GPU|TPU|DEFAULT)(?: \| Status: (IDLE|BUSY(?: \(.+\))?))?$/
+const notice = /^\[colab\] (?:A new version of Colab CLI is available: .+|Pruned \d+ stale local session\(s\)\.)$/
+const keyringWarning = /^Warning: Keyring .+ is locked; waiting on unlock prompt for \d+s .+$/
+const changedSession = () => new Error('Colab 虚拟机已更改或不可用，请刷新后重新选择')
 const validId = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id)
 /** What the name of job `id`'s session starts with; the rest is random. */
 const sessionPrefix = (id: string) => `picreation-${id.slice(0, 32)}-`
@@ -210,6 +251,42 @@ export class ColabCli {
     return { available: true, version, authorization: 'unknown' }
   }
 
+  async #ready(signal?: AbortSignal): Promise<void> {
+    const availability = await this.add(signal)
+    if (!availability.available) throw new Error(availability.reason ?? 'Google Colab CLI 不可用')
+  }
+
+  /** Only the owner sees the address. The CLI's other token details never leave this adapter. */
+  async account(signal?: AbortSignal): Promise<string> {
+    const { stdout } = await this.#call(undefined, ['whoami'], signal)
+    const addresses = [...stdout.matchAll(/^Email:[ \t]+([\w.+%-]+@[\w.-]+\.[\w-]+)$/gm)]
+    if (addresses.length !== 1) throw new ColabCommandError('failed', 'check')
+    return addresses[0]![1]!
+  }
+
+  async #expectedAccount(expected?: string, signal?: AbortSignal): Promise<string> {
+    const address = await this.account(signal)
+    if (expected !== undefined && expected !== address) throw new Error('请登录开始任务时使用的 Google 账号')
+    return address
+  }
+
+  /** `status` lists only the local CLI's named sessions. `usage` is optional on some accounts. */
+  async inspect(signal?: AbortSignal): Promise<ColabAccount> {
+    await this.#ready(signal)
+    const email = await this.account(signal)
+    const sessions = await this.#named(email, undefined, signal)
+    const usage = await this.#call(undefined, ['usage'], signal).catch(() => {
+      signal?.throwIfAborted()
+      return undefined
+    })
+    await this.#expectedAccount(email, signal)
+    const units = /^Current balance: (-?\d+\.\d+) compute units\r?\nUsage rate: (\d+\.\d+)\/hr$/m.exec(usage?.stdout ?? '')
+    const balance = Number(units?.[1])
+    const rate = Number(units?.[2])
+    if (!Number.isFinite(balance) || !Number.isFinite(rate)) return { email, sessions, warning: '暂时无法获取 Colab 额度和用量' }
+    return { email, sessions, balance, rate }
+  }
+
   /** Reads PiCreation's record only. It deliberately does not contact Colab or trigger OAuth. */
   async status(id: string): Promise<ColabRecord | null> {
     this.#assertId(id)
@@ -267,44 +344,57 @@ export class ColabCli {
    */
   async release(id: string): Promise<ColabRelease> {
     this.#assertId(id)
-    const record = await this.status(id).catch(() => undefined)
+    const record = this.#held.has(id) ? null : await this.status(id).catch(() => undefined)
     // Looked up after the read, so that of two calls at once the second joins the first.
     const held = this.#held.get(id)
-    if (held) return held.released.promise
+    if (held) {
+      if (held.reservation && !held.gpu.releasing) {
+        if (held.reservation.ready) return this.#release(id, held.reservation.ready.record)
+        held.reservation.cancel.abort()
+      }
+      return held.released.promise
+    }
     // A record is there from before `new` until the GPU was given back, so a job without one holds none.
     return record === null ? { phase: 'released' } : this.#release(id, record)
   }
 
-  /**
-   * Runs one confirmed T4 image task and answers its picture. The input and recipe live in a private per-task directory.
-   * However the task ends, its exact session is then released in the background, as `stop` can take minutes; the record
-   * and CLI config are retained whenever that release cannot be confirmed.
-   */
-  async execute(
+  /** A reservation keeps the exact, recoverable session until release, including when no picture has used it yet. */
+  async reserve(id: string, gpu: ColabGpu, account: string, signal: AbortSignal, check?: () => void): Promise<void> {
+    const reservation = { cancel: new AbortController() }
+    await this.#allocate(id, { gpu, account, check, reservation }, AbortSignal.any([signal, reservation.cancel.signal]))
+  }
+
+  async #allocate(
     id: string,
-    input: Uint8Array,
-    task: ColabTask,
+    {
+      gpu,
+      account,
+      check,
+      reservation,
+      write,
+      progress,
+    }: Acquisition & {
+      reservation?: Reservation
+      write?: () => Promise<void>
+      progress?: (value: RunProgress) => void
+    },
     signal?: AbortSignal,
-    progress?: (value: RunProgress) => void,
-  ): Promise<Uint8Array> {
+  ) {
     this.#assertId(id)
-    if (!isRecipePng(input, colabSd15Recipe.inputLimit)) throw new Error('底图必须是小于 10 MiB 的 512×512 PNG')
-    const checkedTask = colabSd15Task(task)
-    if (await this.status(id)) throw new Error('这个任务已有 Google Colab 记录')
-    const job = this.#jobDir(id)
-    const localScript = join(job, colabSd15Recipe.script)
-    const localInput = join(job, 'input.png')
-    const localTask = join(job, 'task.json')
-    const localRequirements = join(job, colabSd15Recipe.requirements)
-    const localOutput = join(job, 'result.png')
-    // Before the checks, as the window can go to a server during them, where nobody would see the GPU that comes. And
-    // before the record, which alone would tell of a GPU an earlier process left.
-    this.#hold({ id, since: this.#now().getTime() })
+    if (!COLAB_GPUS.includes(gpu)) throw new Error('不支持这个 Colab GPU')
+    if (this.#held.has(id)) throw new Error('这个任务正在使用 Google Colab')
+    // Hold before even reading the record, so release can cancel an allocation from its first turn.
+    this.#hold({ id, since: this.#now().getTime() }, reservation, account !== undefined)
     let record: ColabRecord
+    let address: string
+    let fresh = false
     try {
-      const availability = await this.add(signal)
-      if (!availability.available) throw new Error(availability.reason ?? 'Google Colab CLI 不可用')
-      const account = await this.#account(id, signal)
+      if (await this.status(id)) throw new Error('这个任务已有 Google Colab 记录')
+      fresh = true
+      this.#released.delete(id)
+      this.#unclear.delete(id)
+      await this.#ready(signal)
+      address = await this.#expectedAccount(account, signal)
       const now = this.#now().toISOString()
       record = {
         version: 1,
@@ -312,83 +402,156 @@ export class ColabCli {
         session: `${sessionPrefix(id)}${this.#id()
           .replaceAll(/[^A-Za-z0-9]/g, '')
           .slice(0, 12)}`,
-        account,
+        account: accountHash(id, address),
         phase: 'allocating',
         createdAt: now,
         updatedAt: now,
       }
       const saved = await this.#files(id, async () => {
-        await this.#prepare()
-        await this.#private(localScript, Buffer.from(checkedTask.script))
-        await this.#private(localInput, input)
-        await this.#private(localTask, Buffer.from(checkedTask.task))
-        await this.#private(localRequirements, Buffer.from(checkedTask.requirements))
+        await this.#prepare(this.#jobDir(id))
+        await write?.()
         await this.#save(record)
       })
       if (!saved) throw new Error('无法保存任务文件，请检查磁盘空间')
       signal?.throwIfAborted()
+      progress?.({ phase: `申请 ${gpu}`, fraction: 0.1 })
+      check?.()
+      signal?.throwIfAborted()
     } catch (error) {
-      await this.#forget(id)
+      if (fresh) await this.#forget(id)
       this.#letGo(id, { phase: 'released' })
       throw error
     }
 
     // Not with the signal: cut off halfway, it can leave a GPU whose name it never stored, which `stop` cannot find.
-    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], undefined, ALLOCATE_TIMEOUT_MS).then(
-      () => this.#update(record, 'allocated'),
-      async (error: unknown) => {
-        // The CLI says in the same words that Colab is short of GPUs. Only its list can name other sessions to close.
-        const others = failedAs('busy', error) ? await this.#sessions(id).catch(() => []) : null
-        throw others?.length === 0 ? new ColabCommandError('full', 'create') : error
-      },
+    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', gpu], undefined, ALLOCATE_TIMEOUT_MS).then(() =>
+      this.#update(record, 'allocated'),
     )
     try {
-      progress?.({ phase: '申请 T4', fraction: 0.1 })
       await orAborted(allocated, signal)
-      await this.#update(record, 'uploading')
-      progress?.({ phase: '上传底图与参数', fraction: 0.2 })
-      await this.#call(
-        record,
-        ['upload', '--session', record.session, localInput, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.input}`],
-        signal,
-      )
-      await this.#call(
-        record,
-        ['upload', '--session', record.session, localTask, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.task}`],
-        signal,
-      )
-      await this.#call(
-        record,
-        ['upload', '--session', record.session, localScript, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.script}`],
-        signal,
-      )
-      await this.#call(
-        record,
-        ['upload', '--session', record.session, localRequirements, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.requirements}`],
-        signal,
-      )
-      await this.#update(record, 'running')
-      progress?.({ phase: '生成图片', fraction: 0.4 })
-      await this.#call(record, ['exec', '--session', record.session, '--file', localScript, '--timeout', '0'], signal, RUN_TIMEOUT_MS)
-      await this.#update(record, 'downloading')
-      progress?.({ phase: '下载图片', fraction: 0.8 })
-      await this.#call(
-        record,
-        ['download', '--session', record.session, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.output}`, localOutput],
-        signal,
-      )
-      const output = await stat(localOutput)
-      if (output.size > colabSd15Recipe.outputLimit) throw new Error('Google Colab 返回的图片无效')
-      const image = new Uint8Array(await readFile(localOutput))
-      if (!isRecipePng(image, colabSd15Recipe.outputLimit)) throw new Error('Google Colab 返回的图片无效')
-      return image
-    } finally {
-      void this.#release(id, record, allocated)
+      if (reservation) {
+        await this.#sameAccount(record, signal)
+        const session = (await this.#named(address, record, signal)).find((entry) => entry.name === record.session)
+        signal?.throwIfAborted()
+        if (!session || session.busy || session.gpu !== gpu) throw changedSession()
+        reservation.ready = { record, session }
+      }
+      return { record, allocated }
+    } catch (error) {
+      if (error instanceof ColabCommandError && error.stage === 'create' && error.failure === 'busy') {
+        // A failed list is not an empty list. Finish deleting this attempt's state before allowing reuse of the id.
+        let empty: boolean
+        let removed: boolean
+        try {
+          await this.#sameAccount(record, signal)
+          empty = (await this.#listing({ id }, 'sessions', signal)).length === 0
+        } finally {
+          removed = await this.#forget(id)
+          this.#letGo(id, { phase: 'released' })
+        }
+        signal?.throwIfAborted()
+        if (!removed) throw new Error('无法清理 Colab 任务文件，请检查应用数据文件夹的权限', { cause: error })
+        if (empty) throw new ColabCommandError('full', 'create')
+      } else void this.#release(id, record, allocated)
+      throw error
     }
   }
 
-  #hold(gpu: ColabHeld): void {
-    const held = this.#held.get(gpu.id) ?? { released: Promise.withResolvers<ColabRelease>(), settled: Promise.withResolvers<void>() }
+  /** One confirmed picture. Only a new, one-shot GPU is given back as the task ends. */
+  async execute(
+    id: string,
+    input: Uint8Array,
+    task: ColabTask,
+    signal?: AbortSignal,
+    progress?: (value: RunProgress) => void,
+    options: Execution = { gpu: 'T4' },
+  ): Promise<Uint8Array> {
+    this.#assertId(id)
+    if (!isRecipePng(input, colabSd15Recipe.inputLimit)) throw new Error('底图必须是小于 10 MiB 的 512×512 PNG')
+    const { gpu, vm } = options
+    const lease = vm?.owned ? this.#held.get(vm.id)?.reservation?.ready : undefined
+    if (vm && (gpu !== vm.gpu || (vm.owned && !lease))) throw changedSession()
+    const workspace = vm ? randomUUID() : undefined
+    const checked = colabSd15Task(task, gpu, workspace)
+    const { recipe } = checked
+    const job = this.#jobDir(workspace ?? id)
+    const local = (name: string) => join(job, name)
+    const remote = (name: string) => `${recipe.remoteDir}/${name}`
+    const write = async () => {
+      await this.#private(local(recipe.script), Buffer.from(checked.script))
+      await this.#private(local(recipe.input), input)
+      await this.#private(local(recipe.task), Buffer.from(checked.task))
+      await this.#private(local(recipe.requirements), Buffer.from(checked.requirements))
+      if (checked.prepare) await this.#private(local('prepare.py'), Buffer.from(checked.prepare))
+      if (checked.cleanup) await this.#private(local('cleanup.py'), Buffer.from(checked.cleanup))
+    }
+
+    const fresh = vm ? undefined : await this.#allocate(id, { ...options, write, progress }, signal)
+    const record = fresh?.record ?? lease?.record
+    const target = lease?.session ?? vm
+    // Each CLI invocation resolves its name anew. Never send another file or run cleanup on a replacement VM.
+    const send = async (action: 'upload' | 'exec' | 'download', args: string[], stop = signal, timeoutMs?: number) => {
+      if (target) {
+        const email = await this.#expectedAccount(options.account, stop)
+        const current = (await this.#named(email, record, stop)).find((session) => session.id === target.id)
+        if (!current || current.name !== target.name || current.gpu !== gpu || (lease && this.#held.get(lease.record.id)?.gpu.releasing))
+          throw changedSession()
+        if (current.busy) throw new Error('Colab 虚拟机正在运行其他任务')
+      }
+      if (action === 'upload') options.check?.()
+      await this.#call(record, [action, '--session', record?.session ?? target!.name, ...args], stop, timeoutMs)
+    }
+    const script = (name: string) => ['--file', local(name), '--timeout', '0']
+    let prepared = false
+    try {
+      if (fresh) {
+        options.allocated?.()
+        if (options.account !== undefined) await this.#sameAccount(fresh.record, signal)
+        await this.#update(fresh.record, 'uploading')
+      } else {
+        await this.#ready(signal)
+        const saved = await this.#files(id, async () => {
+          await this.#prepare(job)
+          await write()
+        })
+        if (!saved) throw new Error('无法保存任务文件，请检查磁盘空间')
+        options.check?.()
+        await send('exec', script('prepare.py'))
+        prepared = true
+      }
+      progress?.({ phase: '上传底图与参数', fraction: 0.2 })
+      for (const name of [recipe.input, recipe.task, recipe.script, recipe.requirements]) await send('upload', [local(name), remote(name)])
+      if (fresh) await this.#update(fresh.record, 'running')
+      progress?.({ phase: '生成图片', fraction: 0.4 })
+      await send('exec', script(recipe.script), signal, RUN_TIMEOUT_MS)
+      if (fresh) await this.#update(fresh.record, 'downloading')
+      progress?.({ phase: '下载图片', fraction: 0.8 })
+      const output = local(recipe.output)
+      await send('download', [remote(recipe.output), output])
+      if ((await stat(output)).size > recipe.outputLimit) throw new Error('Google Colab 返回的图片无效')
+      const image = await readFile(output)
+      if (!isRecipePng(image, recipe.outputLimit)) throw new Error('Google Colab 返回的图片无效')
+      return new Uint8Array(image.buffer, image.byteOffset, image.byteLength)
+    } finally {
+      if (fresh) void this.#release(id, fresh.record, fresh.allocated)
+      else {
+        // Even after cancellation the task's private files should go, but never delay a managed release indefinitely.
+        if (prepared)
+          await send('exec', script('cleanup.py'), AbortSignal.timeout(10_000)).catch(() =>
+            this.#log('Google Colab: could not remove the remote task folder'),
+          )
+        await this.#files(id, () => rm(job, { recursive: true, force: true }))
+      }
+    }
+  }
+
+  #hold(gpu: ColabHeld, reservation?: Reservation, accountBound = false): void {
+    const held = this.#held.get(gpu.id) ?? {
+      released: Promise.withResolvers<ColabRelease>(),
+      settled: Promise.withResolvers<void>(),
+      reservation,
+      accountBound,
+    }
     this.#held.set(gpu.id, { ...held, gpu })
     if (gpu.confirming) held.settled.resolve()
     this.#changed()
@@ -465,10 +628,10 @@ export class ColabCli {
    */
   async #stop(id: string, record: ColabRecord | undefined, later: boolean): Promise<'stopped' | 'seen' | 'none'> {
     const own = (name: string) => name.startsWith(sessionPrefix(id))
-    // Another account finds no session, and has the CLI forget the name of this one. Right after the job, which asked who
-    // is signed in as it began, `stop` goes first: a kernel that is closing waits only so long.
-    if (record && later) await this.#sameAccount(record)
-    const names = record ? [record.session] : (await this.#sessions(id)).map(({ name }) => name).filter(own)
+    // A stop under another account can prune the private name. Only an immediate, unplanned task stops first, as a
+    // closing kernel waits only so long.
+    if (record && (later || this.#held.get(id)?.accountBound)) await this.#sameAccount(record)
+    const names = record ? [record.session] : (await this.#listing({ id }, 'sessions')).map(({ name }) => name).filter(own)
     if (names.length === 1) {
       const stopped = await this.#call({ id }, ['stop', '--session', names[0]!]).then(
         () => true,
@@ -481,26 +644,17 @@ export class ColabCli {
     if (!later) await this.#sameAccount(record)
     // However `stop` failed, the GPU may be gone: given back by one that lost its answer, or ended by Colab or the person.
     // One listed without a name can be the job's, as a `new` that was cut off leaves it.
-    return (await this.#sessions(id)).some(({ name, gpu }) => own(name) || (name === '?' && gpu)) ? 'seen' : 'none'
+    return (await this.#listing({ id }, 'sessions')).some(({ name, gpu }) => own(name) || (name === '?' && gpu)) ? 'seen' : 'none'
   }
 
-  async #sameAccount({ id, account }: ColabRecord): Promise<void> {
-    if ((await this.#account(id)) !== account) throw new Error('请登录开始任务时使用的 Google 账号')
-  }
-
-  /** The Google account signed in, as the record of job `id` keeps it: a hash of its address, which names nobody, and the id. */
-  async #account(id: string, signal?: AbortSignal): Promise<string> {
-    const { stdout } = await this.#call({ id }, ['whoami'], signal)
-    // A sign-in that does not tell its address has a note there instead, the same for every account.
-    const address = /^Email:\s+(\S+@\S+)$/m.exec(stdout)?.[1]
-    if (!address) throw new ColabCommandError('failed', 'check')
-    return createHash('sha256').update(`${id} ${address}`).digest('hex')
+  async #sameAccount({ id, account }: ColabRecord, signal?: AbortSignal): Promise<void> {
+    if (accountHash(id, await this.account(signal)) !== account) throw new Error('请登录开始任务时使用的 Google 账号')
   }
 
   /** Job `id` holds no GPU: its files go, and it counts as released even while they cannot. */
-  async #forget(id: string): Promise<void> {
+  async #forget(id: string): Promise<boolean> {
     this.#released.add(id)
-    await this.#files(id, () => this.#remove(id))
+    return this.#files(id, () => this.#remove(id))
   }
 
   /**
@@ -517,21 +671,53 @@ export class ColabCli {
     }
   }
 
-  /**
-   * The sessions the server runs, as the CLI lists them for job `id`: its store of its own names that job's alone, and
-   * the person's others are `?`. A notice of a newer CLI may stand before the list, and a warning, as of a locked keyring,
-   * on stderr. Throws without a clear answer, as when the CLI finds nobody signed in, prints that, and lists none.
-   */
-  async #sessions(id: string): Promise<{ name: string; gpu: boolean }[]> {
-    const { stdout, stderr } = await this.#call({ id }, ['sessions'])
-    const lines = stdout.split(/\r?\n/)
-    const sessions = lines.flatMap((line) => {
-      const [, name, variant] = /^\[([^\]]+)\] \S+ \| .*Variant: (\w+)/.exec(line) ?? []
-      return name === undefined ? [] : [{ name, gpu: variant === 'GPU' }]
-    })
-    const listed = sessions.length > 0 || lines.includes('[colab] No active sessions found on server.')
-    const doubt = stderr.split(/\r?\n/).some((line) => line.trim() && !line.startsWith('Warning: '))
-    if (!listed || doubt) throw new ColabCommandError('failed', 'check')
+  /** `sessions` also lists unnamed assignments. Neither partial output nor failed authentication can prove absence. */
+  async #listing(job: Pick<ColabRecord, 'id'> | undefined, action: 'status' | 'sessions', signal?: AbortSignal) {
+    const { stdout, stderr } = await this.#call(job, [action], signal)
+    const failed = () => new ColabCommandError('failed', 'check')
+    if (
+      Buffer.byteLength(stdout) >= OUTPUT_LIMIT ||
+      Buffer.byteLength(stderr) >= OUTPUT_LIMIT ||
+      stderr.split(/\r?\n/).some((line) => line.trim() && !keyringWarning.test(line))
+    )
+      throw failed()
+    const status = action === 'status'
+    const none = status ? '[colab] No active sessions.' : '[colab] No active sessions found on server.'
+    const sessions = []
+    let empty = false
+    for (const line of stdout.split(/\r?\n/)) {
+      if (!line.trim() || notice.test(line)) continue
+      if (status && sessions.length && line.startsWith('  Last Execution: ')) continue
+      if (empty) throw failed()
+      if (line === none && !sessions.length) {
+        empty = true
+        continue
+      }
+      const [, name, endpoint, hardware, variant, state] = sessionLine.exec(line) ?? []
+      if (!name || !endpoint || !hardware || status !== (state !== undefined)) throw failed()
+      sessions.push({ name, endpoint, hardware, gpu: variant === 'GPU', busy: state !== 'IDLE' })
+    }
+    if (!empty && !sessions.length) throw failed()
+    return sessions
+  }
+
+  async #named(email: string, job: ColabRecord | undefined, signal?: AbortSignal): Promise<ColabSession[]> {
+    const rows = await this.#listing(job, 'status', signal)
+    const names = new Set<string>()
+    const endpoints = new Set<string>()
+    const sessions: ColabSession[] = []
+    for (const { name, endpoint, gpu, hardware, busy } of rows) {
+      if (names.has(name) || endpoints.has(endpoint)) throw changedSession()
+      names.add(name)
+      endpoints.add(endpoint)
+      if (!gpu || !/^[\p{L}\p{N}_][\p{L}\p{N}_. -]{0,127}$/u.test(name)) continue
+      const accelerator = COLAB_GPUS.find((value) => value === hardware)
+      if (!accelerator) continue
+      const id = createHash('sha256')
+        .update(JSON.stringify([email, name, endpoint, accelerator]))
+        .digest('hex')
+      sessions.push({ id, name, gpu: accelerator, busy })
+    }
     return sessions
   }
 
@@ -554,12 +740,12 @@ export class ColabCli {
   }
 
   async #call(
-    job: Pick<ColabRecord, 'id'>,
+    job: Pick<ColabRecord, 'id'> | undefined,
     command: readonly string[],
     signal?: AbortSignal,
     timeoutMs = 90_000,
   ): Promise<ColabCommandResult> {
-    const options = ['--config', this.#configPath(job.id)]
+    const options = job ? ['--config', this.#configPath(job.id)] : []
     const identifies = command[0] === 'whoami'
     // Only the CLI's log says that it asks for a sign-in as it could not reach Google to renew the one there is. The log
     // includes auth traces even on success. Keep it to this command, whose output is none of the task's diagnostics.
@@ -567,7 +753,7 @@ export class ColabCli {
     try {
       return await this.#run(command, timeoutMs, signal, options)
     } catch (error) {
-      const why = !identifies && failedAs('login', error) && (await this.#account(job.id, signal).catch((reason: unknown) => reason))
+      const why = !identifies && failedAs('login', error) && (await this.account(signal).catch((reason: unknown) => reason))
       throw failedAs('offline', why) ? why : error
     }
   }
@@ -582,15 +768,18 @@ export class ColabCli {
     signal?.throwIfAborted()
     const result = await this.#runner.run(this.#command, [...options, ...command], { signal, timeoutMs }).catch((error: unknown) => {
       const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
-      throw new Error(missing ? '未找到 Google Colab CLI' : '无法检查 Google Colab CLI', { cause: error })
+      throw new Error(
+        missing ? '未找到 Google Colab CLI' : '无法检查 Google Colab CLI',
+        command[0] === 'version' ? { cause: error } : undefined,
+      )
     })
     signal?.throwIfAborted()
     if (result.code === 0) return result
     this.#log(`Google Colab: colab ${command[0]} exited with code ${result.code}`)
-    throw this.#failure(command, result.stderr || result.stdout)
+    throw this.#failure(command, result)
   }
 
-  #failure(command: readonly string[], output: string): ColabCommandError {
+  #failure(command: readonly string[], { code, stdout, stderr }: ColabCommandResult): ColabCommandError {
     const [action] = command
     const stage: ColabFailureStage =
       action === 'new'
@@ -603,13 +792,28 @@ export class ColabCli {
               ? 'download'
               : 'check'
     // What `exec` writes is mostly the notebook's, which can fail to reach other places in the same words.
-    const known = action === 'exec' ? undefined : WORDS.find(([, words]) => words.test(output))
+    if (action === 'exec')
+      return new ColabCommandError(
+        stdout.includes(COLAB_GPU_MISMATCH) || stderr.includes(COLAB_GPU_MISMATCH) ? 'hardware' : 'failed',
+        stage,
+      )
+    if (code !== 1) return new ColabCommandError('failed', stage)
+    if (action === 'new') {
+      const messages = stderr.split(/\r?\n/).filter((line) => line && !keyringWarning.test(line))
+      const creating = `[colab] Creating session '${command[2]}'...`
+      if (
+        messages.length === 1 &&
+        messages[0] === CAPACITY_REFUSAL &&
+        stdout.split(/\r?\n/).every((line) => !line || line === creating || notice.test(line))
+      )
+        return new ColabCommandError('busy', stage)
+    }
+    const known = WORDS.find(([, words]) => words.test(stderr || stdout))
     return new ColabCommandError(known?.[0] ?? 'failed', stage)
   }
 
-  async #prepare(): Promise<void> {
-    await mkdir(join(this.#dir, 'records'), { recursive: true, mode: 0o700 })
-    await mkdir(join(this.#dir, 'jobs'), { recursive: true, mode: 0o700 })
+  async #prepare(job: string): Promise<void> {
+    await mkdir(job, { recursive: true, mode: 0o700 })
     await chmod(this.#dir, 0o700)
   }
 
@@ -646,7 +850,6 @@ export class ColabCli {
   }
 
   async #private(path: string, bytes: Uint8Array): Promise<void> {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
     await writeFile(path, bytes, { mode: 0o600 })
     await chmod(path, 0o600)
   }

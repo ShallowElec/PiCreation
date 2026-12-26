@@ -9,7 +9,17 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import type { GpuState, ServerInfo } from '@picreation/kernel/shared/api'
-import { COLAB_URL, type ColabPending, type ColabStatus } from '@picreation/kernel/shared/calls/colab'
+import {
+  COLAB_GPUS,
+  COLAB_MIN_RETRY_SECONDS,
+  COLAB_URL,
+  type ColabGpu,
+  type ColabPending,
+  type ColabPlan,
+  type ColabStatus,
+  type ColabVm,
+  type ColabWait,
+} from '@picreation/kernel/shared/calls/colab'
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
@@ -33,7 +43,7 @@ import {
   Unlink,
 } from '../../icons'
 import { isEnter } from '../../keys'
-import { OWN_MACHINE } from '../../labels'
+import { dateTime, OWN_MACHINE } from '../../labels'
 import { Said } from '../../said'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -176,7 +186,8 @@ export function useMachines(store: Store, wanted = true) {
  * last stays until it answers again, so a GPU that is held never drops out of sight.
  */
 export function useColab(store: Store, probe = false) {
-  const wanted = useStore(store, (s) => s.online && s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
+  const owner = useStore(store, (s) => s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
+  const wanted = useStore(store, (s) => s.online) && owner
   const [colab, setColab] = useState<ColabStatus | null>(null)
   const [error, setError] = useState<Worded | null>(null)
   const [asked, setAsked] = useState(0)
@@ -193,7 +204,7 @@ export function useColab(store: Store, probe = false) {
       late = true
     }
   }, [asked, probe, wanted])
-  return { colab, setColab, error, again: () => setAsked((n) => n + 1) }
+  return { colab: owner ? colab : null, setColab, error, again: () => setAsked((n) => n + 1) }
 }
 
 /** The remote machines' part of 引擎与平台, which 添加机器 opened by a link goes back to (`Where.setting`). */
@@ -213,7 +224,6 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   // The owner alone decides the downloads members ask for and the workflows they drop, so theirs alone is the card that
   // counts them.
   const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
-  const remoteMachines = useStore(store, (s) => s.preferences.remoteMachines)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const own = useStore(store, (s) => holds(s, 'own'))
   const { machines, error, again } = useMachines(store, server === undefined)
@@ -253,7 +263,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
           {list.map((m) => (
             <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
           ))}
-          {remoteMachines && mayAdmin && own && <ColabCard store={store} />}
+          {mayAdmin && own && <ColabCard store={store} />}
           <button className="machine-add" onClick={onAdd}>
             <Plus />
             <span>添加机器</span>
@@ -266,33 +276,155 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   )
 }
 
+export function colabRetries({ retrySeconds }: ColabPlan) {
+  const interval = retrySeconds === undefined ? '5 秒后重试，间隔逐步延长至 5 分钟' : `每 ${retrySeconds} 秒重试一次`
+  return `申请被拒且没有活动会话时，${interval}。最多等待 24 小时，退出后不会自动恢复。`
+}
+
+/** datetime-local has no zone. Round-trip the choice so a missing hour at a clock change cannot silently move a booking. */
+const localMinute = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+
+/** An empty scheduled date is not permission to start now. The same choice survives going back from a picture's preview. */
+export function useColabPlan(show: boolean, disabled: boolean) {
+  const [gpu, setGpu] = useState<ColabGpu>('T4')
+  const [when, setWhen] = useState<string | null>(null)
+  // A number input can report an unfinished number as empty, which would silently select automatic retries.
+  const [retry, setRetry] = useState('')
+  if (!show) return { fields: null, plan: null }
+  const startAt = when === null ? undefined : Date.parse(when)
+  const now = Date.now()
+  const latest = now + 24 * 60 * 60_000
+  const valid = startAt === undefined || (startAt > now && startAt <= latest && localMinute(startAt) === when)
+  const retrySeconds = retry === '' ? undefined : Number(retry)
+  const validRetry =
+    retrySeconds === undefined || (/^\d+$/.test(retry) && Number.isSafeInteger(retrySeconds) && retrySeconds >= COLAB_MIN_RETRY_SECONDS)
+  const plan: ColabPlan | null = valid && validRetry ? { gpu } : null
+  if (plan && startAt !== undefined) plan.startAt = startAt
+  if (plan && retrySeconds !== undefined) plan.retrySeconds = retrySeconds
+  const fields = (
+    <>
+      <div className="colab-plan">
+        <select aria-label="Colab 显卡" disabled={disabled} value={gpu} onChange={(e) => setGpu(e.target.value as ColabGpu)}>
+          {COLAB_GPUS.map((card) => (
+            <option key={card} value={card}>
+              {card}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Colab 申请方式"
+          disabled={disabled}
+          value={when === null ? 'now' : 'later'}
+          onChange={(e) => setWhen(e.target.value === 'now' ? null : '')}
+        >
+          <option value="now">立即申请</option>
+          <option value="later">定时申请</option>
+        </select>
+        {when !== null && (
+          <input
+            type="datetime-local"
+            aria-label="Colab 开始时间"
+            min={localMinute(now + 60_000)}
+            max={localMinute(latest)}
+            aria-invalid={!!when && !valid}
+            disabled={disabled}
+            value={when}
+            onChange={(e) => setWhen(e.target.value)}
+          />
+        )}
+      </div>
+      {when !== null && <p className={when && !valid ? 'engine-problem bad' : 'quiet'}>请选择未来 24 小时内的本地时间。</p>}
+      <label className="machine-label colab-retry">
+        重试间隔（秒）
+        <input
+          aria-label="Colab 重试间隔（秒）"
+          inputMode="numeric"
+          placeholder={`留空自动，最低 ${COLAB_MIN_RETRY_SECONDS} 秒`}
+          aria-invalid={!validRetry}
+          disabled={disabled}
+          value={retry}
+          onChange={(e) => setRetry(e.target.value)}
+        />
+      </label>
+      {!validRetry && (
+        <p className="engine-problem bad" role="alert">
+          请输入不小于 {COLAB_MIN_RETRY_SECONDS} 的整数，或留空自动重试。
+        </p>
+      )}
+    </>
+  )
+  return { fields, plan }
+}
+
+export function ColabWaiting({ wait }: { wait: ColabWait }) {
+  return (
+    <p className="engine-problem" role="status">
+      {wait.kind === 'reserve' ? '预约' : '生成图片'}：{wait.gpu}。
+      {wait.nextAt === undefined
+        ? `正在第 ${wait.attempt} 次申请`
+        : wait.attempt === 0
+          ? `${dateTime(wait.nextAt)} 开始申请`
+          : `已尝试 ${wait.attempt} 次，${dateTime(wait.nextAt)} 再试`}
+      。最晚等到 {dateTime(wait.until)}。
+    </p>
+  )
+}
+
+export function ColabTarget({ vm }: { vm: ColabVm }) {
+  return (
+    <div className="machine-part">
+      <Stat label="已绑定的虚拟机">
+        {vm.name}（{vm.gpu}）
+      </Stat>
+      <p className="quiet">
+        {vm.owned ? (
+          <>
+            {vm.idleAt !== undefined && vm.idleAt !== vm.expiresAt && `若持续空闲，${dateTime(vm.idleAt)} 释放。`}
+            {vm.expiresAt !== undefined && `最晚 ${dateTime(vm.expiresAt)} 释放，届时会中断生成。`}
+          </>
+        ) : (
+          '任务结束或解绑都不会关机，请在 Colab 中自行停止。'
+        )}
+      </p>
+    </div>
+  )
+}
+
 /** The personal Colab CLI is local-only: it is deliberately absent from shared servers and members' settings. */
 function ColabCard({ store }: { store: Store }) {
-  const { colab: status, setColab: setStatus, error: unread, again } = useColab(store, true)
-  const [name, setName] = useState('Google Colab')
-  const [busy, setBusy] = useState(false)
+  const { colab: status, setColab, error: unread, again } = useColab(store, true)
+  const [working, setWorking] = useState('')
   const [failed, setError] = useState<Worded | null>(null)
-  const error = failed ?? unread
-  const refresh = () => {
+  const [reserving, setReserving] = useState(false)
+  const [release, setRelease] = useState<string | null>(null)
+  const busy = !!working
+  const { fields, plan } = useColabPlan(reserving, busy)
+  const change = (label: string, reply: Promise<ColabStatus>) => {
+    setWorking(label)
     setError(null)
-    again()
-  }
-  const change = (next: string | null) => {
-    setBusy(true)
-    setError(null)
-    void api
-      .colabConfigure(next)
+    void reply
       .then(
         (updated) => {
-          setStatus(updated)
-          setName(updated.name)
+          setColab(updated)
+          setReserving(false)
+          setRelease(null)
         },
         (reason: unknown) => setError(act.wordsOf(reason)),
       )
-      .finally(() => setBusy(false))
+      .finally(() => setWorking(''))
   }
+  // A link from the billing pill still needs to reach release and recovery when remote machines are hidden.
+  if (status && !status.available && !status.vm && !status.held.length && !status.pending.length && !status.unread) return null
   const cli = status?.cli
-  const ready = cli === 'ready' || cli === 'unknown'
+  const missing = cli === 'missing' || cli === 'unsupported'
+  const account = status?.account
+  const vm = status?.vm
+  const wait = status?.waiting
+  const releasing = status?.held.some((gpu) => gpu.releasing)
+  const acquiring = wait?.nextAt === undefined ? '申请中' : '等待申请'
+  const active = status?.held.some((gpu) => gpu.confirming) ? '正在确认释放' : releasing ? '释放中' : wait ? acquiring : '生成中'
+  const idle = status?.available && !status.busy && !missing
+  const choose = idle && status.added && !status.blocked && !vm && account
   return (
     <Card className="machine-card">
       <header className="engine-card-head">
@@ -302,19 +434,15 @@ function ColabCard({ store }: { store: Store }) {
             {status?.name ?? 'Google Colab'}
           </span>
         </span>
-        <Status tone={status?.added ? 'ok' : 'neutral'}>{status?.added ? '已添加' : '未添加'}</Status>
-      </header>
-      <span className="engine-chips">
-        <Chip tone="info">T4</Chip>
-        <Chip>按任务</Chip>
-        {status?.busy && (
-          <Chip tone="info">
-            {status.held.some((gpu) => gpu.confirming) ? '正在确认释放' : status.held.some((gpu) => gpu.releasing) ? '释放中' : '生成中'}
-          </Chip>
+        {status?.busy ? (
+          <Status tone="info">{active}</Status>
+        ) : (
+          <Status tone={status?.added ? 'ok' : 'neutral'}>{vm ? '已绑定' : status?.added ? '已添加' : '未添加'}</Status>
         )}
-        {status?.pending.length ? <Chip tone="warn">GPU 未释放</Chip> : null}
-      </span>
-      {cli === 'missing' || cli === 'unsupported' ? (
+      </header>
+      {working && <span role="status">{working}</span>}
+      {!status && !unread && <p className="quiet">正在检查 Colab…</p>}
+      {missing && (
         <>
           <p className="engine-problem bad">
             {status?.message ?? '请先安装 Google Colab CLI'}
@@ -323,46 +451,149 @@ function ColabCard({ store }: { store: Store }) {
           </p>
           <Said text={status?.detail} />
         </>
-      ) : null}
-      {!status?.added && cli !== 'missing' && cli !== 'unsupported' && (
-        <p className="quiet">
-          在终端运行 <code>colab sessions</code>，按官方提示登录。
-        </p>
       )}
-      <Problem why={error} />
+      <Problem why={failed ?? unread ?? status?.failure} />
       <Problem why={status?.unread} />
+      {status?.pending.length ? <Chip tone="warn">GPU 未释放</Chip> : null}
       {status?.pending.map((gpu) => (
-        <ColabLeft key={gpu.id} gpu={gpu} onStatus={setStatus} />
+        <ColabLeft key={gpu.id} gpu={gpu} onStatus={setColab} />
       ))}
-      {!status?.added ? (
+      {account && (
+        <div className="machine-part">
+          <span className="machine-host">{account.email}</span>
+          <div className="engine-stats">
+            {account.balance !== undefined && <Stat label="剩余">{account.balance} 计算单元</Stat>}
+            {account.rate !== undefined && <Stat label="当前用量">{account.rate} 单元/时</Stat>}
+          </div>
+          {account.warning && <p className="engine-problem">{account.warning}</p>}
+        </div>
+      )}
+      {wait && !releasing && (
         <div className="machine-remove">
-          <input
-            className="machine-name-field"
-            aria-label="Colab 名称"
-            value={name}
-            maxLength={80}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <button className="link" disabled={!ready || busy || !name.trim()} onClick={() => change(name.trim())}>
-            添加 Colab
+          <ColabWaiting wait={wait} />
+          <button className="link" disabled={busy} onClick={() => change('正在取消…', api.colabRelease(wait.id))}>
+            取消等待
           </button>
-          <button className="link" disabled={busy} onClick={refresh}>
-            检查
-          </button>
+        </div>
+      )}
+      {vm && !releasing && (
+        <>
+          <ColabTarget vm={vm} />
+          {vm.owned && release === vm.id ? (
+            <Ask
+              text={`释放「${vm.name}」会关闭虚拟机并中断正在生成的任务。`}
+              action="确认释放"
+              onYes={() => {
+                setRelease(null)
+                change('正在释放…', api.colabRelease(vm.id))
+              }}
+              onNo={() => setRelease(null)}
+            />
+          ) : (
+            <div className="machine-remove">
+              {vm.owned ? (
+                <button className="link" disabled={busy} onClick={() => setRelease(vm.id)}>
+                  释放
+                </button>
+              ) : (
+                <>
+                  <button className="link" disabled={busy || status?.busy} onClick={() => change('正在解绑…', api.colabBind(null))}>
+                    解绑
+                  </button>
+                  <a className="link" href={COLAB_URL} target="_blank" rel="noreferrer">
+                    打开 Colab
+                  </a>
+                </>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      {choose && reserving ? (
+        <div className="machine-part">
+          {fields}
+          {plan && <p className="quiet">{colabRetries(plan)}</p>}
+          <p className="quiet">分配后自动绑定并消耗计算单元。空闲 10 分钟或累计 60 分钟自动释放，即使正在生成也会中断。</p>
+          <div className="machine-remove">
+            <button className="link" disabled={busy} onClick={() => setReserving(false)}>
+              返回
+            </button>
+            <button className="pill primary" disabled={busy || !plan} onClick={() => plan && change('正在预约…', api.colabReserve(plan))}>
+              确认预约
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="machine-remove">
-          <button
-            className="link"
-            disabled={busy || !!status.unread || status.held.length + status.pending.length > 0}
-            onClick={() => change(null)}
-          >
-            移除
-          </button>
-          <button className="link" disabled={busy} onClick={refresh}>
-            检查
-          </button>
-        </div>
+        <>
+          {choose && (
+            <div className="machine-part">
+              {choose.sessions.length === 0 && <p className="quiet">暂无可绑定的虚拟机。生成图片时也可按次申请 GPU。</p>}
+              {choose.sessions.map((session) => (
+                <div className="machine-remove" key={session.id}>
+                  <span className="machine-host">{session.name}</span>
+                  <Chip>{session.gpu}</Chip>
+                  <button
+                    className="link"
+                    aria-label={`绑定 ${session.name}`}
+                    disabled={busy || session.busy}
+                    onClick={() => change('正在绑定…', api.colabBind(session.id))}
+                  >
+                    {session.busy ? '忙碌中' : '绑定'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="engine-actions">
+            {idle && !account && !vm && (
+              <button className="pill primary" disabled={busy} onClick={() => change('等待 Google 授权…', api.colabLogin())}>
+                登录 Google
+              </button>
+            )}
+            {idle && account && !status.added && (
+              <button className="pill primary" disabled={busy} onClick={() => change('正在添加…', api.colabConfigure('Google Colab'))}>
+                添加 Colab
+              </button>
+            )}
+            {choose && (
+              <button className="pill" disabled={busy} onClick={() => setReserving(true)}>
+                预约 GPU
+              </button>
+            )}
+            {idle && (
+              <button className="link" disabled={busy} onClick={() => change('正在刷新…', api.colabRefresh())}>
+                刷新账号
+              </button>
+            )}
+            {(missing || unread) && (
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() => {
+                  setError(null)
+                  again()
+                }}
+              >
+                检查
+              </button>
+            )}
+            {status?.added && !vm && !status.busy && (
+              <button
+                className="link quiet-link"
+                disabled={busy || !!status.unread || status.held.length + status.pending.length > 0}
+                onClick={() => change('正在移除…', api.colabConfigure(null))}
+              >
+                移除
+              </button>
+            )}
+          </div>
+          {idle && !account && !vm && (
+            <details className="quiet">
+              <summary>已有 Colab CLI 账号？</summary>
+              在终端运行 <code>colab sessions</code> 登录后，点「刷新账号」。
+            </details>
+          )}
+        </>
       )}
     </Card>
   )

@@ -1,13 +1,14 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
+import type { ColabAccount, ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo, MachineState, MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { placeAt } from '../../places/places'
 import { PlaceScrollContext, type PlaceScroll } from '../../places/stepIn'
 import { Store } from '../../store'
 import { Engines } from './Engine'
-import { machineLook, NextTry, Problem } from './Machines'
+import { machineLook, NextTry, Problem, REMOTE_MACHINES } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns unless
@@ -110,27 +111,179 @@ it('shows no machine while remote machines are off', async () => {
   expect(shown.said()).not.toContain('添加机器')
 })
 
-it('adds personal Google Colab only for the local owner and asks the CLI before saving it', async () => {
-  const configured = vi.spyOn(api, 'colabConfigure').mockResolvedValue({
-    available: true,
-    added: true,
-    name: '我的 Colab',
-    cli: 'unknown',
-    pending: [],
-    held: [],
-    busy: false,
-  })
+const COLAB: ColabStatus = { available: true, added: true, name: 'Google Colab', cli: 'ready', pending: [], held: [], busy: false }
+const ACCOUNT: ColabAccount = { email: 'owner@example.test', sessions: [] }
+
+async function colabPage(status: Partial<ColabStatus>) {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
   const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...COLAB, ...status })
   await shown.settle()
+  return shown
+}
+
+it('lets only the local owner add an existing CLI account after a read-only refresh', async () => {
+  const configured = vi
+    .spyOn(api, 'colabConfigure')
+    .mockClear()
+    .mockResolvedValue({ ...COLAB, account: ACCOUNT })
+  vi.spyOn(api, 'colabRefresh').mockResolvedValue({ ...COLAB, account: ACCOUNT, added: false })
+  const shown = await colabPage({ added: false, cli: 'unknown' })
   expect(shown.text()).toContain('Google Colab')
   expect(shown.text()).toContain('colab sessions')
-  await shown.type('Colab 名称', '我的 Colab')
+  expect(shown.said()).not.toContain('添加 Colab')
+  await shown.click('刷新账号')
+  expect(shown.text()).toContain(ACCOUNT.email)
+  expect(configured).not.toHaveBeenCalled()
+  expect(shown.said()).not.toContain('预约 GPU')
+  expect(shown.tagged('input').map((input) => input['aria-label'])).not.toContain('Colab 名称')
   await shown.click('添加 Colab')
-  expect(configured).toHaveBeenCalledWith('我的 Colab')
+  expect(configured).toHaveBeenCalledExactlyOnceWith('Google Colab')
+  expect(shown.said()).toContain('预约 GPU')
 
   const member = place(true, undefined, ['view', 'edit', 'run', 'admin'])
   await member.shown.settle()
   expect(member.shown.text()).not.toContain('Google Colab')
+})
+
+it('starts Google sign-in only on request and lets the owner reserve immediately after OAuth', async () => {
+  const login = vi.spyOn(api, 'colabLogin').mockResolvedValue({ ...COLAB, account: ACCOUNT })
+  const configured = vi.spyOn(api, 'colabConfigure').mockClear()
+  const refresh = vi
+    .spyOn(api, 'colabRefresh')
+    .mockClear()
+    .mockResolvedValue({ ...COLAB, account: { ...ACCOUNT, balance: 0, rate: 1.25 } })
+  const shown = await colabPage({ added: false, cli: 'login' })
+  expect(login).not.toHaveBeenCalled()
+  await shown.click('登录 Google')
+  expect(login).toHaveBeenCalledExactlyOnceWith()
+  expect(shown.text()).toContain(ACCOUNT.email)
+  expect(shown.said()).toContain('预约 GPU')
+  expect(shown.said()).not.toContain('添加 Colab')
+  expect(configured).not.toHaveBeenCalled()
+  expect(refresh).not.toHaveBeenCalled()
+  await shown.click('刷新账号')
+  expect(refresh).toHaveBeenCalledExactlyOnceWith()
+  expect(shown.text()).toContain('剩余0 计算单元')
+  expect(shown.text()).toContain('当前用量1.25 单元/时')
+})
+
+it('binds only the chosen idle session and detaches it without stopping the owner’s VM', async () => {
+  const vm = { id: 'picked', name: '灯塔', gpu: 'L4', owned: false } as const
+  const account = {
+    ...ACCOUNT,
+    sessions: [
+      { id: 'busy', name: '剪辑', gpu: vm.gpu, busy: true },
+      { id: vm.id, name: vm.name, gpu: vm.gpu, busy: false },
+    ],
+    warning: '暂时无法读取用量',
+  }
+  const bind = vi
+    .spyOn(api, 'colabBind')
+    .mockResolvedValueOnce({ ...COLAB, account, vm })
+    .mockResolvedValue({ ...COLAB, account })
+  const stop = vi.spyOn(api, 'colabRelease').mockClear().mockResolvedValue(COLAB)
+  const shown = await colabPage({ account })
+  expect(shown.text()).toContain(account.warning)
+  await shown.click('绑定 剪辑')
+  expect(bind).not.toHaveBeenCalled()
+  await shown.click('绑定 灯塔')
+  expect(bind).toHaveBeenCalledExactlyOnceWith(vm.id)
+  expect(shown.text()).toContain('灯塔（L4）')
+  expect(shown.text()).toContain('解绑都不会关机')
+  expect(shown.said()).not.toContain('释放')
+  await shown.click('解绑')
+  expect(bind).toHaveBeenLastCalledWith(null)
+  expect(stop).not.toHaveBeenCalled()
+  expect(shown.said()).toContain('绑定 灯塔')
+})
+
+it('requires consent to spend, then lets the owner cancel a reservation between attempts', async () => {
+  const wait = { id: 'lease', gpu: 'G4', kind: 'reserve', attempt: 2, nextAt: NOW + 60_000, until: NOW + 600_000 } as const
+  const reserve = vi.spyOn(api, 'colabReserve').mockResolvedValue({
+    ...COLAB,
+    account: ACCOUNT,
+    busy: true,
+    waiting: wait,
+    held: [{ id: wait.id, waiting: true }],
+  })
+  const cancel = vi
+    .spyOn(api, 'colabRelease')
+    .mockClear()
+    .mockResolvedValue({ ...COLAB, account: ACCOUNT })
+  const shown = await colabPage({ account: ACCOUNT })
+  await shown.click('预约 GPU')
+  await shown.fire('change', 'Colab 显卡', {}, { value: wait.gpu })
+  await shown.type('Colab 重试间隔（秒）', '15')
+  expect(shown.text()).toContain('每 15 秒重试一次')
+  await shown.type('Colab 重试间隔（秒）', '')
+  expect(shown.text()).toContain('5 秒后重试，间隔逐步延长至 5 分钟')
+  expect(shown.text()).toContain('最多等待 24 小时')
+  expect(reserve).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('消耗计算单元')
+  expect(shown.text()).toContain('空闲 10 分钟')
+  expect(shown.text()).toContain('60 分钟')
+  await shown.click('确认预约')
+  expect(reserve).toHaveBeenCalledExactlyOnceWith({ gpu: 'G4' })
+  expect(shown.text()).toContain('已尝试 2 次')
+  expect(shown.text()).not.toContain('生成中')
+  await shown.click('取消等待')
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(wait.id)
+  expect(shown.said()).toContain('预约 GPU')
+})
+
+it('reserves a scheduled GPU only when the fixed retry interval reaches five seconds', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2028-01-12T23:00'))
+    const reserve = vi.spyOn(api, 'colabReserve').mockClear().mockResolvedValue(COLAB)
+    const shown = await colabPage({ account: ACCOUNT })
+    await shown.click('预约 GPU')
+    await shown.fire('change', 'Colab 申请方式', {}, { value: 'later' })
+    await shown.type('Colab 开始时间', '2028-01-13T01:20')
+    await shown.type('Colab 重试间隔（秒）', '4')
+    await shown.click('确认预约')
+    expect(reserve).not.toHaveBeenCalled()
+    expect(shown.text()).toContain('不小于 5 的整数')
+    await shown.type('Colab 重试间隔（秒）', '5')
+    expect(shown.text()).toContain('每 5 秒重试一次')
+    expect(shown.text()).not.toContain('间隔逐步延长')
+    expect(shown.text()).toContain('最多等待 24 小时')
+    await shown.click('确认预约')
+    expect(reserve).toHaveBeenCalledExactlyOnceWith({ gpu: 'T4', startAt: new Date('2028-01-13T01:20').getTime(), retrySeconds: 5 })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('warns before releasing a reserved GPU that is running a task', async () => {
+  const vm = { id: 'lease', name: '灯塔', gpu: 'H100', owned: true, expiresAt: NOW + 60_000 } as const
+  const release = vi.spyOn(api, 'colabRelease').mockClear().mockResolvedValue(COLAB)
+  const shown = await colabPage({ busy: true, vm, held: [{ id: vm.id, reserved: true, running: true }] })
+  expect(shown.text()).toContain('灯塔（H100）')
+  await shown.click('释放')
+  expect(shown.text()).toContain('中断正在生成的任务')
+  await shown.click('取消')
+  expect(release).not.toHaveBeenCalled()
+  await shown.click('释放')
+  await shown.click('确认释放')
+  expect(release).toHaveBeenCalledExactlyOnceWith(vm.id)
+})
+
+it('keeps recovery on the billing link’s page even if the owner hid remote machines', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
+  const { store, shown } = place(false)
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...COLAB, available: false, pending: [{ id: 'stale', error: '未确认释放' }] })
+  const release = vi
+    .spyOn(api, 'colabRelease')
+    .mockClear()
+    .mockResolvedValue({ ...COLAB, available: false })
+  await shown.settle(() => store.set({ place: { ...placeAt('engine'), setting: REMOTE_MACHINES } }))
+  expect(shown.said()).toContain('已终止')
+  expect(shown.said()).not.toContain('登录 Google')
+  await shown.click('释放')
+  expect(release).toHaveBeenCalledExactlyOnceWith('stale')
+  expect(shown.text()).not.toContain('未确认释放')
 })
 
 it('keeps removal unavailable until each pending Colab GPU is released', async () => {

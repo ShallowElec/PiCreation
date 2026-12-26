@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type * as Colab from '../colab/cli'
 import { ColabCli, ColabCommandError, type ColabCliOptions } from '../colab/cli'
+import { colabLogin } from '../colab/login'
 import { Commands, failed, SAID } from '../colab/testing'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
@@ -20,6 +21,7 @@ import { colabRoutes } from './colab'
 
 // The kernel's tasks run on the stand-in of the CLI, whatever is installed.
 const cli = vi.hoisted(() => ({}) as { commands: Commands })
+vi.mock('../colab/login', () => ({ colabLogin: vi.fn() }))
 vi.mock('../colab/cli', async (importOriginal) => {
   const actual = await importOriginal<typeof Colab>()
   return {
@@ -144,6 +146,272 @@ async function uploading() {
   await begun
   return id
 }
+
+it('sends a login question only to its initiating page and never puts its answer in Colab status', async () => {
+  const principal = {
+    id: 'owner',
+    name: 'Owner',
+    kind: 'owner',
+    scopes: ['view', 'edit', 'own', 'admin'],
+    createdAt: 1,
+    expiresAt: null,
+  } as const
+  const page = { client: 'local', principal: { ...principal, scopes: [...principal.scopes] } }
+  const disconnect = kernel.connect(page.client, page.principal)
+  const url = 'https://accounts.google.com/o/oauth2/auth'
+  vi.mocked(colabLogin).mockImplementationOnce(async (challenge, signal) => {
+    const answer = await challenge(url, signal)
+    if (answer !== 'test-answer') throw new Error('wrong answer')
+  })
+  const question = Promise.withResolvers<string>()
+  const off = kernel.on('asks', (list) => {
+    const ask = list[0]
+    if (ask?.origin.kind === 'login') question.resolve(ask.id)
+  })
+  const login = kernel.dispatch('colabLogin', [], page)
+  try {
+    const id = await question.promise
+    const reply = [id, { action: 'accept', values: { code: 'test-answer' } }]
+    await expect(kernel.dispatch('answerAsk', reply, { ...page, client: 'another' })).rejects.toMatchObject({ code: 'refused' })
+    await kernel.dispatch('answerAsk', reply, page)
+    const status = await login
+    expect(status).toMatchObject({ added: true, cli: 'ready', account: { email: cli.commands.account } })
+    expect(JSON.stringify(status)).not.toContain('test-answer')
+    expect(cli.commands.actions).not.toContain('new')
+  } finally {
+    off()
+    disconnect()
+  }
+})
+
+it.each([
+  ['colabLogin', []],
+  ['colabRefresh', []],
+  ['colabBind', ['vm']],
+  ['colabReserve', [{ gpu: 'A100' }]],
+] as const)('leaves %s to a person at the local desktop', async (name, args) => {
+  await expect(kernel.dispatch(name, args, { remote: true })).rejects.toMatchObject({ code: 'forbidden' })
+  const agent = { actor: 'external:tools', grant: vi.fn(), spend: vi.fn() } as const
+  await expect(kernel.dispatch(name, args, { agent })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(cli.commands.calls).toEqual([])
+})
+
+it('unbinds rather than stopping a named session and never sends an old preview to another VM', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  cli.commands.running.push({ endpoint: 'gpu-t4-s-1', name: 'studio', account: cli.commands.account, variant: 'GPU', gpu: 'T4' })
+  const listed = await kernel.colabRefresh()
+  const id = listed.account!.sessions[0]!.id
+  const bound = await kernel.colabBind(id)
+  expect(bound).toMatchObject({ vm: { name: 'studio', owned: false }, held: [], busy: false })
+  const preview = await kernel.colabPreview(node, asset)
+  expect(preview.vm?.id).toBe(id)
+  await expect(kernel.colabRelease(id)).rejects.toThrow('解绑')
+  await kernel.colabBind(null)
+  await expect(kernel.colabGenerate(preview.id)).rejects.toMatchObject({ code: 'conflict' })
+  expect(cli.commands.actions.filter((a) => ['new', 'stop', 'upload'].includes(a))).toEqual([])
+  expect(cli.commands.running).toHaveLength(1)
+})
+
+it('cancels an appointment before it can allocate or send the confirmed picture', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const startAt = Date.now() + 60_000
+  const { id } = await kernel.colabPreview(node, asset, { gpu: 'L4', startAt })
+  await kernel.colabGenerate(id)
+  const status = await colabOnce((s) => s.waiting?.nextAt === startAt)
+  expect(status.held).toEqual([{ id, waiting: true }])
+  expect(status.waiting).toMatchObject({ kind: 'task', gpu: 'L4', attempt: 0 })
+  await kernel.colabRelease(id)
+  await vi.advanceTimersByTimeAsync(60_001)
+  expect(cli.commands.actions).not.toContain('new')
+  expect((await kernel.colabStatus(false)).held).toEqual([])
+})
+
+it('lets the desktop cancel a reservation even while the CLI is still identifying the account', async () => {
+  await kernel.colabConfigure('GPU')
+  const checking = Promise.withResolvers<void>()
+  cli.commands.on.whoami = () => {
+    checking.resolve()
+    return new Promise(() => undefined)
+  }
+  const reservation = kernel.colabReserve({ gpu: 'L4' }).catch((error: unknown) => error)
+  await checking.promise
+  const { held } = await kernel.colabStatus(false)
+  expect(held).toMatchObject([{ waiting: true }])
+  const stopped = await kernel.colabRelease(held[0]!.id)
+  expect(stopped.held).toEqual([])
+  expect(await reservation).toBeInstanceOf(Error)
+  expect(cli.commands.actions).not.toContain('new')
+})
+
+it('never sends an edited prompt to a scheduled VM under an earlier confirmation', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const startAt = Date.now() + 60_000
+  const { id } = await kernel.colabPreview(node, asset, { gpu: 'A100', startAt })
+  const done = ended()
+  await kernel.colabGenerate(id)
+  await colabOnce((s) => s.waiting?.nextAt === startAt)
+  const recipe = readImage((await kernel.session()).document.nodes[node])?.recipe
+  const outcome = await kernel.execute({
+    command: 'node.setParams',
+    args: { id: node, params: { recipe: { ...recipe, prompt: '日出' } } },
+  })
+  expect(outcome.ok).toBe(true)
+  await vi.advanceTimersByTimeAsync(60_000)
+  await done
+  expect(cli.commands.actions).not.toContain('new')
+  expect(cli.commands.actions).not.toContain('upload')
+})
+
+it('rechecks the account before a scheduled reservation and never allocates on the replacement account', async () => {
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const startAt = Date.now() + 60_000
+  const scheduled = await kernel.colabReserve({ gpu: 'T4', startAt })
+  expect(scheduled.waiting).toMatchObject({ kind: 'reserve', nextAt: startAt })
+  await expect(kernel.colabReserve({ gpu: 'T4' })).rejects.toMatchObject({ code: 'conflict' })
+  cli.commands.account = 'other@example.com'
+  await vi.advanceTimersByTimeAsync(60_001)
+  const status = await colabOnce((s) => !s.busy)
+  expect(status.failure).toContain('账号')
+  expect(cli.commands.actions).not.toContain('new')
+})
+
+it('reuses a reserved VM and gives it back ten idle minutes after the task', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  await kernel.colabReserve({ gpu: 'T4' })
+  const bound = await colabOnce((s) => !!s.vm && !s.busy)
+  expect(bound.held).toMatchObject([{ reserved: true, id: bound.vm?.id }])
+  await vi.advanceTimersByTimeAsync(9 * 60_000)
+  const { id } = await kernel.colabPreview(node, asset)
+  const done = ended()
+  await kernel.colabGenerate(id)
+  await done
+  const { document } = await kernel.session()
+  expect(readImage(document.nodes[node])?.results).toHaveLength(1)
+  expect(cli.commands.actions.filter((a) => a === 'new')).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+  expect(cli.commands.running).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1)
+  await colabOnce((s) => !s.held.length)
+  expect(cli.commands.running).toHaveLength(0)
+})
+
+it('releases a reserved VM at the hard limit even during an active picture', async () => {
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  await kernel.colabReserve({ gpu: 'T4' })
+  await colabOnce((s) => !!s.vm && !s.busy)
+  const started = Promise.withResolvers<AbortSignal>()
+  execute.mockImplementation((_id, _input, _task, signal) => {
+    started.resolve(signal!)
+    return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
+  })
+  const { id } = await kernel.colabPreview(node, asset)
+  await kernel.colabGenerate(id)
+  const signal = await started.promise
+  await vi.advanceTimersByTimeAsync(60 * 60_000 - 1)
+  expect(signal.aborted).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  await colabOnce((s) => !s.busy && !s.held.length)
+  expect(signal.aborted).toBe(true)
+  expect(cli.commands.running).toHaveLength(0)
+})
+
+it('runs the confirmed picture once on the requested GPU after a capacity refusal', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  cli.commands.on.new = () => failed(SAID.tooMany)
+  const { id } = await kernel.colabPreview(node, asset, { gpu: 'L4' })
+  const done = ended()
+  await kernel.colabGenerate(id)
+  const { waiting } = await colabOnce((s) => s.waiting?.attempt === 1 && s.waiting.nextAt !== undefined)
+  expect(waiting).toMatchObject({ nextAt: Date.now() + 5_000, until: Date.now() + 86_400_000 })
+  delete cli.commands.on.new
+  await vi.advanceTimersByTimeAsync(5_000)
+  await done
+  await colabOnce((s) => !s.busy)
+  const image = readImage((await kernel.session()).document.nodes[node])
+  expect(image?.results[0]?.made?.provenance?.engine?.name).toBe('Google Colab · L4')
+  expect(cli.commands.calls.filter((c) => c.includes('new')).map((c) => c[c.indexOf('--gpu') + 1])).toEqual(['L4', 'L4'])
+  expect(cli.commands.actions.filter((a) => a === 'exec')).toHaveLength(1)
+  expect(cli.commands.running).toHaveLength(0)
+})
+
+it.each([
+  ['task', 13],
+  ['reserve', 5],
+] as const)('retries a scheduled %s at the chosen fixed interval until cancelled', async (kind, retrySeconds) => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  cli.commands.on.new = () => failed(SAID.tooMany)
+  const plan = { gpu: 'L4', startAt: Date.now() + 30_000, retrySeconds } as const
+  if (kind === 'task') {
+    const preview = await kernel.colabPreview(node, asset, plan)
+    await kernel.colabGenerate(preview.id)
+  } else await kernel.colabReserve(plan)
+  const { waiting } = await colabOnce((s) => s.waiting?.nextAt === plan.startAt)
+  const requests = () => cli.commands.actions.filter((a) => a === 'new')
+  const delay = retrySeconds * 1_000
+  await vi.advanceTimersByTimeAsync(30_000)
+  for (const attempt of [1, 2, 3]) {
+    const state = await colabOnce((s) => s.waiting?.attempt === attempt && s.waiting.nextAt !== undefined)
+    expect(state.waiting?.nextAt).toBe(Date.now() + delay)
+    await vi.advanceTimersByTimeAsync(delay - 1)
+    expect(requests()).toHaveLength(attempt)
+    if (attempt < 3) await vi.advanceTimersByTimeAsync(1)
+  }
+  await kernel.colabRelease(waiting!.id)
+  await vi.advanceTimersByTimeAsync(delay)
+  expect(requests()).toHaveLength(3)
+  expect((await kernel.colabStatus(false)).held).toEqual([])
+})
+
+it.each([0, 4, 5.5])('refuses an invalid fixed interval of %s seconds before asking for a GPU', async (retrySeconds) => {
+  await kernel.colabConfigure('GPU')
+  const plan = { gpu: 'T4' as const, retrySeconds }
+  await expect(kernel.colabPreview(node, asset, plan)).rejects.toMatchObject({ code: 'invalid' })
+  await expect(kernel.colabReserve(plan)).rejects.toMatchObject({ code: 'invalid' })
+  expect(cli.commands.actions).not.toContain('new')
+})
+
+it('cancels an appointment when remote machines are turned off, even if enabled again before its start', async () => {
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  await kernel.colabReserve({ gpu: 'A100', startAt: Date.now() + 60_000 })
+  await kernel.savePreferences({ remoteMachines: false })
+  await kernel.savePreferences({ remoteMachines: true })
+  await vi.advanceTimersByTimeAsync(60_001)
+  expect(cli.commands.actions).not.toContain('new')
+  expect((await kernel.colabStatus(false)).held).toEqual([])
+})
+
+it.each([-1_000, 86_401_000])('refuses a schedule outside the next day (%i ms)', async (offset) => {
+  await kernel.colabConfigure('GPU')
+  const plan = { gpu: 'H100' as const, startAt: Date.now() + offset }
+  await expect(kernel.colabPreview(node, asset, plan)).rejects.toMatchObject({ code: 'invalid' })
+  await expect(kernel.colabReserve(plan)).rejects.toMatchObject({ code: 'invalid' })
+  expect(cli.commands.actions).not.toContain('new')
+})
+
+it('never resumes a scheduled reservation after restarting the kernel', async () => {
+  await kernel.colabConfigure('GPU')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  await kernel.colabReserve({ gpu: 'L4', startAt: Date.now() + 60_000 })
+  await kernel.close()
+  kernel = await createKernel({ dataDir: join(folder, 'data'), projectsDir: join(folder, 'projects'), version: '1.0', fakeBackend: true })
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(await kernel.colabStatus(false)).toMatchObject({ added: true, busy: false, pending: [], held: [] })
+  expect(cli.commands.actions).not.toContain('new')
+})
 
 it('sends only the confirmed text, seed and normalized base image, and writes the result to the original card once', async () => {
   await kernel.colabConfigure('个人 GPU')

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ColabCli, processCommand } from './cli'
-import { colabSd15Recipe } from './recipe'
+import { COLAB_GPU_MISMATCH, colabSd15Recipe } from './recipe'
 import { Commands, failed, ok, png, SAID } from './testing'
 
 // Lets a test fill the disk, which fails every write, or have it go read-only, which fails removing too.
@@ -293,8 +293,8 @@ it('records the account a task runs under without its address', async () => {
 })
 
 it.each([
-  ['nobody is signed in', SAID.signIn, '请在终端运行 colab sessions 登录'],
-  ['the sign-in was taken back', SAID.revoked, '请在终端运行 colab sessions 登录'],
+  ['nobody is signed in', SAID.signIn, '在「引擎与平台」登录 Google'],
+  ['the sign-in was taken back', SAID.revoked, '在「引擎与平台」登录 Google'],
   ['Google does not answer who is', SAID.unknown, '无法连接 Google Colab，请检查网络'],
 ])('asks for no GPU while %s', async (_, stderr, message) => {
   const commands = new Commands()
@@ -345,8 +345,8 @@ it('gives back the GPU of a `new` that failed after it got one', async () => {
 })
 
 it.each([
-  ['nobody is signed in', SAID.signIn, '请在终端运行 colab sessions 登录'],
-  ['Colab refuses the sign-in', SAID.unauthorized, '请在终端运行 colab sessions 登录'],
+  ['nobody is signed in', SAID.signIn, '在「引擎与平台」登录 Google'],
+  ['Colab refuses the sign-in', SAID.unauthorized, '在「引擎与平台」登录 Google'],
   ['the account has too many sessions', SAID.tooMany, '请先关闭 Colab 中的其他会话'],
   ['the account has no quota for a T4', SAID.noQuota, 'Google Colab 当前额度不足'],
 ])('takes no GPU of the person’s own for one left by a task that got none, as %s', async (_, stderr, message) => {
@@ -361,19 +361,47 @@ it.each([
   await expect(colab.pending()).resolves.toEqual([])
 })
 
-it.each<[string, (commands: Commands) => void]>([
-  ['lists no other session', () => undefined],
-  ['cannot say whether there are others', (commands) => (commands.on.sessions = () => failed(SAID.unavailable))],
-])('puts a refusal down to Colab having no GPU while the CLI %s', async (_, sessions) => {
+it.each(['reserve', 'task'])('cleans up a confirmed refusal before the next %s attempt, whose GPU may need recovery', async (kind) => {
   const commands = new Commands()
   commands.on.new = () => failed(SAID.tooMany)
-  sessions(commands)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  const allocated = vi.fn()
+  const attempt = () =>
+    kind === 'reserve'
+      ? colab.reserve('node_40', 'H100', commands.account, new AbortController().signal)
+      : colab.execute('node_40', png(), { prompt: '海', seed: 0 }, undefined, undefined, { gpu: 'H100', allocated })
+
+  await expect(attempt()).rejects.toMatchObject({ failure: 'full', stage: 'create', message: 'Colab 暂时没有可用的 GPU，请稍后重试' })
+  expect([...colab.held(), ...(await colab.pending())]).toEqual([])
+  await expect(colab.status('node_40')).resolves.toBeNull()
+  expect(allocated).not.toHaveBeenCalled()
+
+  delete commands.on.new
+  commands.on.stop = () => failed(SAID.unavailable)
+  await attempt()
+  if (kind === 'reserve') await colab.release('node_40')
+  expect(allocated).toHaveBeenCalledTimes(kind === 'task' ? 1 : 0)
+  await colab.settled()
+  expect(commands.running).toMatchObject([{ gpu: 'H100' }])
+  await expect(left(colab)).resolves.toEqual(['node_40'])
+})
+
+it.each([
+  ['failed', failed(SAID.unavailable)],
+  ['empty output', ok()],
+  ['cut short', ok('[name] gpu-t4-s-2 | Hardware: T4\n[colab] No active sessions found on server.\n')],
+  ['contradictory', ok(`${listed('mine').stdout}[colab] No active sessions found on server.\n`)],
+  ['unauthenticated', { ...ok('[colab] No active sessions found on server.\n'), stderr: 'No valid default credentials found.\n' }],
+] as const)('does not report a retryable capacity failure with a %s session list', async (_, result) => {
+  const commands = new Commands()
+  commands.on.new = () => failed(SAID.tooMany)
+  commands.on.sessions = () => result
   const colab = new ColabCli({ dataDir: dir, runner: commands })
 
-  await expect(colab.execute('node_40', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Colab 暂时没有可用的 GPU，请稍后重试')
-  await colab.settled()
+  await expect(colab.execute('node_40', png(), { prompt: '海', seed: 0 })).rejects.toMatchObject({ stage: 'check', failure: 'failed' })
 
   expect([...colab.held(), ...(await colab.pending())]).toEqual([])
+  expect(commands.actions).not.toContain('stop')
 })
 
 it.each([
@@ -423,10 +451,11 @@ it.each(['whoami', 'new', 'upload', 'exec', 'download', 'stop'] as const)(
   },
 )
 
+const SIGN_IN = `请在「引擎与平台」登录 Google，或在终端运行 colab sessions。${UNCLEAR}`
 it.each([
-  ['the CLI asks for a sign-in', SAID.signIn, `请在终端运行 colab sessions 登录。${UNCLEAR}`],
-  ['Colab refuses the sign-in', SAID.unauthorized, `请在终端运行 colab sessions 登录。${UNCLEAR}`],
-  ['Colab does not serve the account', SAID.forbidden, `请在终端运行 colab sessions 登录。${UNCLEAR}`],
+  ['the CLI asks for a sign-in', SAID.signIn, SIGN_IN],
+  ['Colab refuses the sign-in', SAID.unauthorized, SIGN_IN],
+  ['Colab does not serve the account', SAID.forbidden, SIGN_IN],
   ['there is no connection', SAID.offline, `无法连接 Google Colab，请检查网络。${UNCLEAR}`],
   ['the connection breaks', SAID.reset, `无法连接 Google Colab，请检查网络。${UNCLEAR}`],
   ['Colab is down', SAID.unavailable, UNCLEAR],
@@ -448,6 +477,19 @@ it('tells a download the notebook could not make from a lost connection to Colab
 
   await expect(colab.execute('node_26', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Google Colab 运行失败')
 
+  await colab.settled()
+})
+
+it('reports a device mismatch without passing along the notebook output', async () => {
+  const commands = new Commands()
+  commands.on.exec = () => ({ code: 1, stdout: `RuntimeError: ${COLAB_GPU_MISMATCH}: T4\nprivate`, stderr: SAID.locked })
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.execute('wrong_gpu', png(), { prompt: '海', seed: 0 })).rejects.toMatchObject({
+    stage: 'run',
+    failure: 'hardware',
+    message: COLAB_GPU_MISMATCH,
+  })
   await colab.settled()
 })
 
@@ -620,6 +662,249 @@ it('ends a cancelled job at once, and gives back the GPU that `new` still takes 
   await expect(colab.pending()).resolves.toEqual([])
 })
 
+describe('a reusable GPU', () => {
+  const picture = { prompt: '海', seed: 0 }
+  const external = () => ({ ...notebook('GPU'), name: 'my-gpu', gpu: 'L4' as const, busy: false })
+  const binding = async (colab: ColabCli) => {
+    const { email, sessions } = await colab.inspect()
+    const vm = { ...sessions[0]!, owned: false }
+    return { account: email, vm, gpu: vm.gpu }
+  }
+
+  it('lists only named GPUs in the default store, without the endpoint, last command or other accounts', async () => {
+    const commands = new Commands()
+    commands.besides.stdout = SAID.newer
+    commands.besides.stderr = SAID.locked
+    commands.running.push(
+      external(),
+      { ...external(), name: 'render', endpoint: 'gpu-a100-s-2', gpu: 'A100', busy: true },
+      { ...external(), endpoint: 'different-user', account: 'elsewhere@example.com' },
+      { ...notebook('DEFAULT'), name: 'cpu', endpoint: 'cpu-s-1' },
+      { ...notebook('GPU'), endpoint: 'unknown' },
+    )
+    commands.on.status = async (go) =>
+      ok(`${(await go()).stdout.replace('Standard', 'High-RAM')}  Last Execution: /private/path at 12:00\n`)
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const account = await colab.inspect()
+
+    expect(account).toEqual({
+      email: commands.account,
+      sessions: [
+        { id: expect.any(String), name: 'my-gpu', gpu: 'L4', busy: false },
+        { id: expect.any(String), name: 'render', gpu: 'A100', busy: true },
+      ],
+      balance: 102.5,
+      rate: 1.25,
+    })
+    expect(inspect(account)).not.toMatch(/gpu-a100-s-2|m-s-abc|private|other\.py/)
+    expect(commands.calls.flat()).not.toContain('--config')
+    await expect(colab.inspect()).resolves.toEqual(account)
+    commands.running[0]!.endpoint = 'new-endpoint'
+    expect((await colab.inspect()).sessions[0]!.id).not.toBe(account.sessions[0]!.id)
+  })
+
+  it('keeps usable inventory if usage fails but never turns cancellation into a warning', async () => {
+    const commands = new Commands()
+    const logged: string[] = []
+    const colab = new ColabCli({ dataDir: dir, runner: commands, log: (message) => logged.push(message) })
+    commands.on.usage = () => failed('Authorization: Bearer private')
+    const account = await colab.inspect()
+    expect(account).toEqual({ email: commands.account, sessions: [], warning: expect.any(String) })
+    expect(inspect([logged, account.warning])).not.toMatch(/private|someone/)
+    const cancel = new AbortController()
+    commands.on.usage = (go) => {
+      cancel.abort(new Error('cancelled'))
+      return go()
+    }
+    await expect(colab.inspect(cancel.signal)).rejects.toThrow('cancelled')
+  })
+
+  it('runs in distinct folders on the chosen external session and never owns, allocates or stops it', async () => {
+    const commands = new Commands()
+    commands.running.push(external())
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const options = await binding(colab)
+    const folders = new Set<string>()
+    for (const id of ['task_1', 'task_2']) {
+      const start = commands.calls.length
+      await expect(colab.execute(id, png(), picture, undefined, undefined, options)).resolves.toEqual(png())
+      const transfers = commands.calls.slice(start).filter(([action]) => ['upload', 'exec', 'download'].includes(action!))
+      expect(transfers.map((args) => args.slice(1, 3))).toEqual(Array(8).fill(['--session', 'my-gpu']))
+      const uploaded = transfers.filter(([action]) => action === 'upload')
+      const folder = uploaded[0]!.at(-1)!.split('/').slice(0, -1).join('/')
+      expect(folder).toMatch(/^\/content\/picreation-[a-f0-9-]{36}$/)
+      for (const args of uploaded) expect(args.at(-1)).toMatch(new RegExp(`^${folder}/`))
+      expect(transfers).toContainEqual(['download', '--session', 'my-gpu', `${folder}/result.png`, expect.any(String)])
+      folders.add(folder)
+      await expect(readFile(uploaded[0]!.at(-2)!)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+    expect(folders.size).toBe(2)
+    expect(commands.actions).not.toContain('new')
+    expect(commands.actions).not.toContain('stop')
+    expect(commands.calls.flat()).not.toContain('--config')
+    expect([...colab.held(), ...(await colab.pending())]).toEqual([])
+  })
+
+  it.each(['account', 'endpoint', 'busy', 'duplicate', 'missing'])('refuses the external VM after a change: %s', async (change) => {
+    const commands = new Commands()
+    const vm = external()
+    commands.running.push(vm)
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const options = await binding(colab)
+    if (change === 'account') commands.account = 'other@example.com'
+    if (change === 'endpoint') vm.endpoint = 'replacement'
+    if (change === 'busy') vm.busy = true
+    if (change === 'duplicate') commands.running.push({ ...vm, endpoint: 'duplicate' })
+    if (change === 'missing') commands.running.pop()
+
+    await expect(colab.execute('task', png(), picture, undefined, undefined, options)).rejects.toThrow(/账号|虚拟机/)
+    expect(commands.actions.filter((action) => ['new', 'exec', 'upload', 'stop'].includes(action))).toEqual([])
+  })
+
+  it('never sends a prompt or cleanup script to a replacement session under the same name', async () => {
+    const commands = new Commands()
+    const vm = external()
+    commands.running.push(vm)
+    commands.on.upload = async (go) => {
+      const result = await go()
+      vm.endpoint = 'replacement'
+      return result
+    }
+    const colab = new ColabCli({ dataDir: dir, runner: commands, log: () => undefined })
+
+    await expect(colab.execute('task', png(), picture, undefined, undefined, await binding(colab))).rejects.toThrow('重新选择')
+    expect(commands.actions.filter((action) => ['new', 'exec', 'upload', 'stop'].includes(action))).toEqual(['exec', 'upload'])
+  })
+
+  it('cleans the task directory on cancellation without stopping a borrowed VM', async () => {
+    const commands = new Commands()
+    commands.running.push(external())
+    const cancel = new AbortController()
+    commands.on.upload = (go) => {
+      cancel.abort(new Error('cancelled'))
+      return go()
+    }
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+    await expect(colab.execute('task', png(), picture, cancel.signal, undefined, await binding(colab))).rejects.toThrow('cancelled')
+    expect(commands.calls.filter(([action]) => action === 'exec').map((args) => args[4])).toEqual([
+      expect.stringContaining('prepare.py'),
+      expect.stringContaining('cleanup.py'),
+    ])
+    expect(commands.actions).not.toContain('stop')
+  })
+
+  it('holds the chosen GPU between tasks and releases its exact private session once, not the caller’s display name', async () => {
+    const commands = new Commands()
+    commands.running.push(external())
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const vm = { id: 'lease', name: 'my-gpu', gpu: 'G4' as const, owned: true }
+    await colab.reserve(vm.id, vm.gpu, commands.account, new AbortController().signal)
+    const record = await colab.status(vm.id)
+    expect(record).toMatchObject({ phase: 'allocated' })
+    expect(inspect(record)).not.toMatch(/someone|gpu-g4-s-/)
+    for (const id of ['task_1', 'task_2']) {
+      const options = { account: commands.account, gpu: vm.gpu, vm }
+      await expect(colab.execute(id, png(), picture, undefined, undefined, options)).resolves.toEqual(png())
+      expect(colab.held()).toMatchObject([{ id: 'lease' }])
+      expect(commands.running).toMatchObject([external(), { gpu: 'G4' }])
+      await expect(colab.pending()).resolves.toEqual([])
+    }
+    await Promise.all([colab.release(vm.id), colab.release(vm.id)])
+    expect(commands.actions.filter((action) => ['new', 'stop'].includes(action))).toEqual(['new', 'stop'])
+    for (const args of commands.calls.filter((args) => args.includes('--session'))) {
+      expect(args.slice(0, 2)).toEqual(['--config', commands.configs[0]])
+      expect(args[args.indexOf('--session') + 1]).toBe(record!.session)
+    }
+    expect(commands.running).toEqual([external()])
+    expect(colab.held()).toEqual([])
+    await expect(colab.status(vm.id)).resolves.toBeNull()
+    await expect(readFile(commands.configs[0]!)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each(['reserve', 'task'])(
+    'keeps a %s recoverable if the account changes during allocation, without stopping as another user',
+    async (kind) => {
+      const commands = new Commands()
+      const { account } = commands
+      commands.on.new = async (go) => {
+        const result = await go()
+        commands.account = 'another@example.com'
+        return result
+      }
+      const colab = new ColabCli({ dataDir: dir, runner: commands })
+      const request =
+        kind === 'reserve'
+          ? colab.reserve('lease', 'T4', account, new AbortController().signal)
+          : colab.execute('lease', png(), picture, undefined, undefined, { gpu: 'T4', account })
+      await expect(request).rejects.toThrow('开始任务时使用的 Google 账号')
+      await colab.settled()
+      expect(commands.actions).not.toContain('upload')
+      expect(commands.actions).not.toContain('stop')
+      expect(commands.actions).not.toContain('status')
+      await expect(left(colab)).resolves.toEqual(['lease'])
+      commands.account = account
+      const restarted = new ColabCli({ dataDir: dir, runner: commands })
+      await expect(restarted.release('lease')).resolves.toEqual({ phase: 'released' })
+      expect(commands.running).toEqual([])
+    },
+  )
+
+  it('does not allocate a GPU under a different account than the one that confirmed the plan', async () => {
+    const commands = new Commands()
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const account = 'another@example.com'
+    await expect(colab.reserve('lease', 'T4', account, new AbortController().signal)).rejects.toThrow('Google 账号')
+    await expect(colab.execute('task', png(), picture, undefined, undefined, { gpu: 'A100', account })).rejects.toThrow('Google 账号')
+    expect(commands.actions).not.toContain('new')
+    expect([...colab.held(), ...(await colab.pending())]).toEqual([])
+  })
+
+  it('cancels an allocating reservation on explicit release and still stops the arriving GPU', async () => {
+    const commands = new Commands()
+    const asked = Promise.withResolvers<void>()
+    const arriving = Promise.withResolvers<void>()
+    commands.on.new = async (go) => {
+      asked.resolve()
+      await arriving.promise
+      return go()
+    }
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const reserved = colab.reserve('lease', 'A100', commands.account, new AbortController().signal)
+    await asked.promise
+    const released = colab.release('lease')
+    await expect(reserved).rejects.toMatchObject({ name: 'AbortError' })
+    expect(colab.held()).toMatchObject([{ id: 'lease', releasing: true }])
+    arriving.resolve()
+    await expect(released).resolves.toEqual({ phase: 'released' })
+    expect([...commands.running, ...colab.held(), ...(await colab.pending())]).toEqual([])
+  })
+
+  it('refuses an allocation that lost authorization before submission, without an uncertain record', async () => {
+    const commands = new Commands()
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const check = () => {
+      throw new Error('project changed')
+    }
+    await expect(colab.reserve('lease', 'L4', commands.account, new AbortController().signal, check)).rejects.toThrow('project changed')
+    await expect(colab.execute('task', png(), picture, undefined, undefined, { gpu: 'L4', check })).rejects.toThrow('project changed')
+    expect(commands.actions).not.toContain('new')
+    expect([...colab.held(), ...(await colab.pending())]).toEqual([])
+  })
+
+  it('rechecks authorization before uploading and releases a new GPU if the project changed', async () => {
+    const commands = new Commands()
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    const check = () => {
+      if (commands.running.length) throw new Error('project changed')
+    }
+    await expect(colab.execute('task', png(), picture, undefined, undefined, { gpu: 'L4', check })).rejects.toThrow('project changed')
+    await colab.settled()
+    expect(commands.actions).not.toContain('upload')
+    expect(commands.running).toEqual([])
+  })
+})
+
 describe('a `new` that did not end well', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
@@ -630,6 +915,7 @@ describe('a `new` that did not end well', () => {
     ['was given no answer', (commands) => (commands.on.new = () => failed(SAID.timedOut))],
     ['lost its connection', (commands) => (commands.on.new = () => failed(SAID.reset))],
     ['met a gateway’s error', (commands) => (commands.on.new = () => failed(SAID.firstTime))],
+    ['also reported a rate limit', (commands) => (commands.on.new = () => failed(`${SAID.tooMany}HTTP 429 Too Many Requests\n`))],
   ])('can still get its GPU, which is then told of: it %s', async (_, end) => {
     const commands = new Commands()
     end(commands)
@@ -643,6 +929,24 @@ describe('a `new` that did not end well', () => {
 
     await expect(released).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: UNCLEAR })
     await expect(left(colab)).resolves.toEqual(['node_34'])
+  })
+
+  it('does not resubmit or forget an uncertain reservation that may yet receive a GPU', async () => {
+    const commands = new Commands()
+    commands.takes.new = 6
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    await expect(colab.reserve('lease', 'L4', commands.account, new AbortController().signal)).rejects.toMatchObject({
+      stage: 'create',
+      failure: 'failed',
+    })
+    await colab.settled()
+    expect(colab.held()).toMatchObject([{ id: 'lease', releasing: true, confirming: true }])
+    commands.running.push(notebook('GPU'))
+    const released = colab.release('lease')
+    await vi.advanceTimersByTimeAsync(30_000)
+    await expect(released).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: UNCLEAR })
+    expect(commands.running).toEqual([notebook('GPU')])
+    await expect(left(colab)).resolves.toEqual(['lease'])
   })
 
   it('is taken to have got none once two minutes went by without one', async () => {

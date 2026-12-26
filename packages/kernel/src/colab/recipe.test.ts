@@ -83,6 +83,142 @@ it('ships the locked cu126 environment and has no arguments that choose code, a 
   expect(script).not.toContain('shell=True')
 })
 
+it.each([
+  ['T4', 'Tesla T4', 'Tesla T40'],
+  ['L4', 'NVIDIA L4', 'NVIDIA L40S'],
+  ['A100', 'NVIDIA A100-SXM4-40GB', 'NVIDIA A1000'],
+  ['H100', 'NVIDIA H100 80GB HBM3', 'NVIDIA A100-SXM4-80GB'],
+  ['G4', 'NVIDIA RTX PRO 6000 Blackwell Server Edition', 'NVIDIA RTX 6000 Ada Generation'],
+] as const)('accepts only a usable %s and selects its locked CUDA wheels', async (gpu, name, wrong) => {
+  const task = colabSd15Task({ prompt: 'harbour', seed: 7 }, gpu)
+  const build = gpu === 'G4' ? 'cu130' : 'cu126'
+  expect(task.recipe.accelerator).toBe(gpu)
+  expect(task.requirements).toContain(`--extra-index-url https://download.pytorch.org/whl/${build}`)
+  expect(task.requirements).toContain(`torch==2.14.1+${build}`)
+  expect(task.requirements).toContain(`torchvision==0.29.1+${build}`)
+  expect(task.requirements).toContain('diffusers==0.43.0')
+  expect((await checked(task)).status).toBe(0)
+  const run = spawnSync(
+    'python3',
+    [
+      '-c',
+      `
+import contextlib, io, pathlib, sys
+from unittest.mock import Mock, patch
+filename = "sd15_img2img.py"
+script = pathlib.Path(filename).read_text(encoding="utf-8").replace("/content", ".")
+torch, pil = Mock(), Mock()
+pil.Image.open.side_effect = ValueError("ready to decode")
+def device(name, gib):
+    torch.cuda.is_available.return_value = bool(name)
+    torch.cuda.get_device_name.return_value = name
+    torch.cuda.get_device_properties.return_value.total_memory = gib * 1024**3
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        try:
+            exec(script, {"__name__": "__main__", "__file__": filename})
+        except SystemExit:
+            return err.getvalue().strip()
+with patch.dict(sys.modules, {"torch": torch, "diffusers": Mock(), "PIL": pil}):
+    sys.argv = [filename, "--prepared"]
+    assert device("${name}", 24) == "ready to decode"
+    for name, memory in [("${wrong}", 24), ("${name}", 4), ("", 0)]:
+        assert device(name, memory) == "Google Colab 的 GPU 或驱动不符合所选配置：${gpu}"
+`,
+    ],
+    { cwd: dir, encoding: 'utf8' },
+  )
+  expect([run.status, run.stderr]).toEqual([0, ''])
+})
+
+const workspace = '864180c1-9ddb-41bb-821d-93212b381229'
+
+it.each(['', '..', `${workspace}/../other`, `${workspace}"`])('rejects a non-UUID workspace %j', (path) => {
+  expect(() => colabSd15Task({ prompt: 'harbour', seed: 7 }, 'T4', path)).toThrow()
+})
+
+it('isolates reusable jobs, rejects stale files and protects an occupied directory even on late cleanup', async () => {
+  const first = colabSd15Task({ prompt: 'harbour', seed: 7 }, 'G4', workspace)
+  const second = colabSd15Task({ prompt: 'other', seed: 8 }, 'G4', workspace)
+  expect(first.recipe.remoteDir).toBe(`/content/picreation-${workspace}`)
+  expect((await checked(first)).status).toBe(0)
+  const run = spawnSync(
+    'python3',
+    [
+      '-c',
+      `
+import json, pathlib, sys
+from unittest.mock import patch
+base = pathlib.Path.cwd()
+root = base / "picreation-${workspace}"
+prepare, cleanup, later, later_cleanup = json.load(sys.stdin)
+notebook = {"__builtins__": __builtins__, "__file__": "mine.py", "main": 1, "Path": 2, "GPU": 3}
+original = notebook.copy()
+def cell(source):
+    exec(source.replace("/content", base.as_posix()), notebook)
+    assert notebook == original
+
+(base / "result.png").write_bytes(b"user picture")
+cell(prepare)
+for name in ["task.json", "input.png", "sd15.requirements.txt", "sd15_img2img.py"]:
+    (root / name).write_bytes((base / name).read_bytes())
+script = (root / "sd15_img2img.py").read_text(encoding="utf-8")
+try:
+    cell(later)
+    raise AssertionError("reused another job's files")
+except FileExistsError:
+    pass
+cell(later_cleanup)
+assert (root / "task.json").is_file()
+
+with patch("subprocess.run") as launch:
+    lock = root / "sd15.requirements.txt"
+    pinned = lock.read_bytes()
+    lock.write_bytes(pinned + b"# changed")
+    try:
+        cell(script)
+        raise AssertionError("ran with a modified lock")
+    except ValueError as error:
+        assert "requirements file does not match" in str(error)
+    lock.write_bytes(pinned)
+    (root / "result.png").write_bytes(b"old")
+    try:
+        cell(script)
+        raise AssertionError("accepted a stale result")
+    except ValueError as error:
+        assert "result.png already exists" in str(error)
+    assert (root / "result.png").read_bytes() == b"old"
+    launch.assert_not_called()
+    (root / "result.png").unlink()
+    def run(args, **kwargs):
+        if "venv" in args:
+            pathlib.Path(args[-1]).mkdir()
+        elif "-c" in args:
+            assert (root / "sd15_img2img.py").as_posix() in args[-1]
+            (root / "result.png").write_bytes(b"fresh")
+    launch.side_effect = run
+    cell(script)
+    assert (root / "result.png").read_bytes() == b"fresh"
+
+cell(cleanup)
+assert not root.exists()
+cell(later)
+try:
+    cell(script)
+    raise AssertionError("ran a stale script in another job's directory")
+except ValueError as error:
+    assert "workspace changed" in str(error)
+cell(cleanup)
+assert root.is_dir()
+cell(later_cleanup)
+assert not root.exists()
+assert (base / "result.png").read_bytes() == b"user picture"
+`,
+    ],
+    { cwd: dir, encoding: 'utf8', input: JSON.stringify([first.prepare, first.cleanup, second.prepare, second.cleanup]) },
+  )
+  expect([run.status, run.stderr]).toEqual([0, ''])
+})
+
 it('installs into an isolated environment even when the notebook lacks ensurepip', async () => {
   await checked()
   const run = spawnSync(

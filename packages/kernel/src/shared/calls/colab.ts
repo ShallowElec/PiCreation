@@ -1,4 +1,4 @@
-/** A personal Colab runtime is allocated only after confirming one immutable task. */
+/** Personal Colab. Only an explicit reservation or a confirmed picture can request a GPU. */
 import { z } from 'zod'
 import type { RunLane } from '../api'
 import { ASSET_ID } from '../mediaId'
@@ -14,12 +14,63 @@ export const COLAB_LANE: RunLane = { id: 'machine:colab', slots: 1 }
 /** Whether `run` is such a task. Making its picture again is no retry of it: that runs the recipe, maybe a paid one. */
 export const onColab = (run: { lane?: RunLane }): boolean => run.lane?.id === COLAB_LANE.id
 
+export const COLAB_GPUS = ['T4', 'L4', 'G4', 'A100', 'H100'] as const
+export type ColabGpu = (typeof COLAB_GPUS)[number]
+
+export const COLAB_MIN_RETRY_SECONDS = 5
+const plan = z.strictObject({
+  gpu: z.enum(COLAB_GPUS),
+  startAt: z.int().positive().optional(),
+  /** Omitted for automatic backoff; otherwise wait this long after each confirmed refusal. */
+  retrySeconds: z.int().min(COLAB_MIN_RETRY_SECONDS).optional(),
+})
+export type ColabPlan = z.infer<typeof plan>
+
+/** Only locally named GPU sessions. The id binds the account, name and runtime without exposing its endpoint. */
+export interface ColabSession {
+  id: string
+  name: string
+  gpu: ColabGpu
+  busy: boolean
+}
+
+export interface ColabAccount {
+  email: string
+  sessions: ColabSession[]
+  balance?: number
+  rate?: number
+  warning?: string
+}
+
+/** A borrowed VM is only detached. Only leases we created have release deadlines. */
+export interface ColabVm {
+  id: string
+  name: string
+  gpu: ColabGpu
+  owned: boolean
+  expiresAt?: number
+  idleAt?: number
+}
+
+export interface ColabWait {
+  id: string
+  gpu: ColabGpu
+  kind: 'task' | 'reserve'
+  attempt: number
+  nextAt?: number
+  until: number
+}
+
 /** A GPU a task holds, from its start on, when it only means to ask for one. */
 export interface ColabHeld {
   /** The task, as `ColabStatus.pending` names it. */
   id: string
   /** When the task began, in epoch milliseconds; not told of one an earlier run of the app left held. */
   since?: number
+  /** A pending plan must be cancelled before leaving the desktop, even before it has a GPU. */
+  waiting?: true
+  reserved?: true
+  running?: true
   /** It is being given back. */
   releasing?: true
   /** Asking for it went wrong, and Colab may still give it: it asks again until that is over, which takes minutes. */
@@ -51,6 +102,10 @@ export interface ColabStatus {
   blocked?: true
   held: ColabHeld[]
   busy: boolean
+  account?: ColabAccount
+  vm?: ColabVm
+  waiting?: ColabWait
+  failure?: string
 }
 
 export interface ColabPreview {
@@ -59,6 +114,8 @@ export interface ColabPreview {
   asset: string
   prompt: string
   seed: number
+  plan?: ColabPlan
+  vm?: ColabVm
 }
 
 export const colabCalls = {
@@ -69,7 +126,34 @@ export const colabCalls = {
     risks: [],
     undo: 'again',
   }),
-  colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID)).returns<ColabPreview>({
+  colabLogin: call('admin').returns<ColabStatus>({
+    title: '登录 Google Colab',
+    at: 'engines',
+    risks: ['rights'],
+    undo: 'none',
+    note: '在浏览器中登录 Google，凭据由本机 Colab CLI 管理',
+  }),
+  colabRefresh: call('admin').returns<ColabStatus>({
+    title: '刷新 Colab 账号和虚拟机',
+    at: 'engines',
+    risks: ['send'],
+    undo: 'look',
+  }),
+  colabBind: call('admin', z.string().min(1).max(128).nullable()).returns<ColabStatus>({
+    title: '绑定或解绑 Colab 虚拟机',
+    at: 'engines',
+    risks: ['rights'],
+    undo: 'again',
+    note: '只绑定本机 Colab CLI 已命名的 GPU 会话，解绑不关机',
+  }),
+  colabReserve: call({ scope: 'admin', spending: '运行' }, plan).returns<ColabStatus>({
+    title: '预约 Colab GPU',
+    at: 'engines',
+    risks: ['money'],
+    undo: { by: 'colabRelease' },
+    note: '分配后开始消耗额度，空闲 10 分钟或累计 60 分钟释放',
+  }),
+  colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID), plan.optional()).returns<ColabPreview>({
     plumbing: 'Shows what would be sent before the person agrees to it',
     of: 'colabGenerate',
   }),

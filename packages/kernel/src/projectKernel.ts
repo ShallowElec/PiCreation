@@ -1093,6 +1093,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       stopRevocations()
       stopQuestions?.()
       serverAdmin?.stop()
+      colab.closing()
       stopWatchingComponents()
       await part('the collaboration', collaboration.close())
       await part('remote access', remote.close())
@@ -1132,6 +1133,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
 
   // A person's own state changed, on a server perhaps at another kernel, or was first read here.
   const stopPersonNews = persons.on((account) => {
+    colab.preferencesChanged()
     if (gateway) {
       backends.reread(account)
       runtime.renameDefaultModel()
