@@ -11,6 +11,7 @@ import { Activity } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { fakeAgentModels } from './fakeAgent'
+import { computeCatalog } from './fixtures/computeCatalog'
 import { questionsIn, replying } from './fixtures/decided'
 import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
@@ -24,7 +25,7 @@ import { agentRoutes } from './routes/agent'
 import { Session, type SessionBackends } from './session'
 import type { Receipt } from './shared/agent'
 import { filmEdit, readFilm } from './shared/film'
-import { defaultRecipe, IMAGE, NOTHING_OFFERED } from './shared/image'
+import { defaultRecipe, IMAGE } from './shared/image'
 import { emptyCut } from './shared/timeline'
 import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
@@ -32,6 +33,7 @@ import type { AgentMode } from './shared/agentMode'
 import type { AskReply, PendingAsk } from './shared/ask'
 import { agentCalls } from './shared/calls/agent'
 import type { AgentQuestion } from './shared/question'
+import { reserveDownload } from './tools/compute'
 import { Dispatcher } from './tools/dispatcher'
 import { registerFilmTools } from './tools/film'
 import { ToolRegistry } from './tools/registry'
@@ -331,14 +333,15 @@ async function setup(
 
 async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
   const service = await setup({ models, mode })
+  const catalog = computeCatalog()
   let ids = 0
   registerFilmTools(service.registry, {
     views: { active: () => undefined, of: () => undefined },
     newId: () => `story-${++ids}`,
     now: Date.now,
-    catalog: () => NOTHING_OFFERED,
-    newRecipe: unused,
-    keptSource: unused,
+    catalog: () => catalog,
+    newRecipe: (prompt) => defaultRecipe({ model: 'cloud', tier: 'high', width: 320, height: 180, count: 1 }, catalog, prompt),
+    keptSource: async () => undefined,
     routes: { checkFilm: unused, cancelFilm: unused, exportFilm: unused, transcribeFilmSound: unused, filmHasSound: unused },
     render: { missing: unused, preview: unused, export: unused },
   })
@@ -625,6 +628,57 @@ describe('AgentService', () => {
     expect((await agent.state(OWNER)).creation?.compute).toBe(compute)
   })
 
+  it('applies a steer to the remaining download allowance and the next shot before the turn ends', async () => {
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const operations: Record<string, string>[] = [
+      { op: 'add', number: '01', action: '归航' },
+      { op: 'card', shot: '01', output: 'image' },
+    ]
+    const models = fauxAgentModels([calls(['download_model', {}]), calls(['edit_shots', { operations }]), replySeeing('剩余额度')])
+    const { agent, session, receipt, registry } = await filmAgent(models)
+    registry.register({
+      ...registry.get('canvas_view')!,
+      name: 'download_model',
+      title: '下载模型',
+      effect: 'edit',
+      async run(_, ctx) {
+        reserveDownload(ctx, 1e6)
+        started.resolve()
+        await resume.promise
+        reserveDownload(ctx, 1e6)
+        return { text: '已下载' }
+      },
+    })
+    const { turn } = await agent.prompt('做 8 镜短片《归航》，允许用云端，下载不超过 3MB。')
+    await started.promise
+    try {
+      await agent.prompt('只用本机')
+      const checkpoint = () => session.activity!.newest(Infinity).find((e) => e.tool === 'canvas_view')?.brief
+      expect(checkpoint()).toMatchObject({ compute: 'local', downloadLimit: 2e6 })
+      await agent.prompt('禁止下载')
+      expect(checkpoint()).toMatchObject({ compute: 'local', downloadLimit: 0, goal: { shots: 8 } })
+    } finally {
+      resume.resolve()
+    }
+    expect((await receipt(turn)).reply).toContain('剩余额度')
+    const card = Object.values(session.bus.document.nodes).find((node) => node.type === IMAGE)
+    expect(card?.params).toMatchObject({ recipe: { model: 'local' } })
+    expect(session.activity!.newest(1)[0]?.brief).toMatchObject({ title: '《归航》', compute: 'local', downloadLimit: 0 })
+  })
+
+  it('keeps a running check read-only when the person changes only its compute constraints', async () => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), calls(['add_note', { name: '不应出现' }]), fauxAssistantMessage('好')])
+    const { agent, session, receipt, asks } = await setup({ models })
+    const { turn } = await agent.prompt('只检查短片能否导出，允许用云端。', { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    await agent.prompt('只用本机算力，禁止下载。', { client: 'tab' })
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: {} }, 'tab')
+    await receipt(turn)
+    expect(session.bus.document.nodes).toEqual({})
+    expect((await agent.state(OWNER)).creation).toMatchObject({ checksOnly: true, compute: 'local' })
+  })
+
   it('checks and restores the episode created after approval rather than the previously open cut', async () => {
     const write = calls(['write_script', { newEpisode: '归航', operations: [{ op: 'put', text: '灯亮了。' }] }])
     const wrongCut = '这不是目标剧集或剪辑'
@@ -729,6 +783,30 @@ describe('AgentService', () => {
     await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
     await receipt('turn-2')
     expect((await agent.state(OWNER)).creation).toMatchObject({ turn: 'turn-2', compute: 'owned', state: 'blocked' })
+  })
+
+  it.each([false, true])('keeps a film export report separate from picture generation (finished: %s)', async (finished) => {
+    const report = finished ? '导出完成，已保存视频。' : '正在导出视频。'
+    const models = fauxAgentModels([
+      () => {
+        const activity = session.activity!
+        activity.begin({
+          id: 'export',
+          kind: 'run',
+          at: Date.now(),
+          title: '导出成片',
+          actor: 'agent:local',
+          account: OWNER,
+          turn: 'turn-1',
+          outside: true,
+          targets: [{ id: 'cut', name: '初剪' }],
+        })
+        if (finished) activity.end('export', { ms: 1, outcome: 'done' })
+        return fauxAssistantMessage(report)
+      },
+    ])
+    const { agent, session, receipt } = await setup({ models })
+    expect(await receipt((await agent.prompt('汇报工作进度')).turn)).toMatchObject({ outcome: 'done', reply: report })
   })
 
   it('runs a prompt from a page as one turn whose writes undo as one step named after the prompt', async () => {

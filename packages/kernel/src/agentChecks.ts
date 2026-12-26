@@ -79,7 +79,8 @@ export class PictureReview {
 
   /** A completed edit step may replace the original preview. Only the last selection on each card must still be showing. */
   observe(entry: ActivityView): void {
-    this.#runs.set(entry.id, entry)
+    // A card runs one job at a time. A retry supersedes its failure, never another card's.
+    for (const target of entry.targets ?? []) this.#runs.set(target.id, entry)
     for (const { field, node, after } of entry.changes ?? [])
       if (field === 'picture' && node && after && 'asset' in after) this.#selected.set(node, after.asset)
   }

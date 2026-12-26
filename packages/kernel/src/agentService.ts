@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost, type TurnSummary } from '@picreation/agent'
-import type { Actor, Change, ProjectDocument } from '@picreation/core'
+import { equal, type Actor, type Change, type ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import { MESSAGES } from '@picreation/provider-kit'
 import { Inspections, PictureReview } from './agentChecks'
@@ -397,16 +397,17 @@ export class AgentService {
 
   #request(running: Running, text: string, approval = false): void {
     const { session, account, conversation, client } = running
-    const previous = conversation.task ?? (continuing(text) ? this.#latest(session, account) : undefined)
     // An approval contains provider and tool data. It cannot relax a restriction or add an instruction.
     const request = approval ? '' : text
+    const previous = conversation.task ?? (continuing(request) ? this.#latest(session, account) : undefined)
     const title = /场景(?:名称?(?:叫|是|为)?|叫)\s*[：:]?\s*[「“《"]([^」”》"\n]+)[」”》"]/.exec(request)?.[1]?.trim()
     if (title) running.sceneTitle = title
     const previousPlace = conversation.compute ?? previous?.brief.compute
     const requested = computeOf(request)
     const place =
       requested === 'owned' && (previousPlace === 'local' || previousPlace === 'remote') ? previousPlace : (requested ?? previousPlace)
-    const limit = downloadOf(request) ?? conversation.downloadLimit
+    const requestedLimit = downloadOf(request)
+    const limit = requestedLimit ?? conversation.downloadLimit
     if (place) conversation.compute = place
     if (limit !== undefined) conversation.downloadLimit = limit
     const brief = briefOf(
@@ -418,13 +419,30 @@ export class AgentService {
       },
       session,
     )
+    // A constraint-only steer must reach even a pending reservation without restarting a check as production.
+    const current = running.task
+    if (
+      current &&
+      (requested || requestedLimit !== undefined) &&
+      (!brief ||
+        (!checking(request) &&
+          brief.title === current.brief.title &&
+          brief.awaitingEpisode === current.brief.awaitingEpisode &&
+          equal(brief.goal, current.brief.goal)))
+    ) {
+      if (place) current.brief.compute = place
+      if (requestedLimit !== undefined) current.brief.downloadLimit = requestedLimit
+      current.computeReport = undefined
+      if (current.checkpoint) session.activity?.amend(current.checkpoint, { brief: current.brief })
+      return
+    }
     if (!brief) {
       if (previous && !running.task) this.#filmsOf(session).set(account, null)
       return
     }
     if (place) brief.compute = place
     if (limit !== undefined) brief.downloadLimit = limit
-    const task = new CreationTask(running.turn, brief, checking(request))
+    const task = new CreationTask(running.turn, brief, approval ? !!previous?.checksOnly : checking(request))
     if (previous?.turn === running.turn) {
       task.reads = previous.reads
       task.checkpoint = previous.checkpoint
@@ -1059,7 +1077,7 @@ export class AgentService {
     }
     session.activity?.listen((entry) => {
       if (!entry?.turn || !entry.account) return
-      if (entry.kind === 'run' && entry.targets?.length) this.#turns.get(entry.turn)?.pictures.observe(entry)
+      if (entry.kind === 'run' && !entry.outside && entry.targets?.length) this.#turns.get(entry.turn)?.pictures.observe(entry)
       const task = this.#films.get(session)?.get(entry.account)
       if (task?.turn !== entry.turn) return
       task.observe(entry)

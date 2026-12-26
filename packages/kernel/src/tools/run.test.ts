@@ -471,6 +471,30 @@ it.each([
   expect(end.said ?? '').not.toContain('已经画好帆船')
 })
 
+it.each(['p1', 'p2'])('reconciles a failed run only when its own card succeeds next (redrawing %s)', async (next) => {
+  const live = new Live({
+    open: () => session,
+    emit: () => undefined,
+    keepStopped: unused,
+    downloads: { underWay: unused, filesOf: unused, cancel: unused },
+  })
+  const runner = backends.runner(() => null)
+  vi.spyOn(runner, 'generate').mockRejectedValueOnce(new Error('首次生成失败'))
+  vi.spyOn(backends, 'runner').mockReturnValue(runner)
+  const { registry, dispatcher } = await setup(['local', 'local'], { live })
+  const draw = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
+  const wait = (run: string) => fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: [run] }), { stopReason: 'toolUse' })
+  const service = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([draw('p1'), wait('r1'), draw(next), wait('r2'), fauxAssistantMessage('好')]),
+  )
+  await service.prompt('重新生成')
+  const words = expect.stringContaining(next === 'p1' ? '已生成 1 个结果' : '首次生成失败')
+  const outcome = next === 'p1' ? { outcome: 'done', reply: words } : { outcome: 'error', message: words }
+  await expect.poll(async () => (await service.state(OWNER)).receipts[0]).toMatchObject({ ...outcome, counts: { generated: 1 } })
+})
+
 it('checks both outputs but compares the canvas only with the final take after a redraw in the same turn', async () => {
   const live = new Live({
     open: () => session,
