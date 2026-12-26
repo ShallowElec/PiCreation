@@ -153,6 +153,49 @@ describe('requestFor', () => {
     expect(asked.recipe.plugins?.['picreation.backend-moss']?.['regions']).toEqual([box, { ...box, hidden: true, text: '草稿' }])
   })
 
+  it('sends only settings active for this model, selected place and type of generation', () => {
+    const box = { label: 'text', caption: '斜体', text: '海风', bbox: [0.1, 0.2, 0.8, 0.4] }
+    const title = { ...box, palette: ['#0088FF'] }
+    const style = { lighting: '晨光', palette: ['#FEDD21'] }
+    const plugins = {
+      'picreation.backend-moss': { regions: [title, { ...title, text: '隐藏的草稿', hidden: true }] },
+      'picreation.diffusion-servers': { style, snapback: 'on', regions: [{ ...box, text: '未审核' }] },
+      'picreation.backend-ncnn': { transparent: true },
+    }
+    const offering = {
+      backends: [],
+      models: ['moss-layout', 'ideogram-layout', 'transparent-image', 'text-to-image'].map((name) => ({
+        name,
+        id: recipe.model,
+        backend: name,
+        tiers: [],
+        capabilities: [name],
+      })),
+    }
+    const sent = (on: string, inputs: Input[] = []) =>
+      requestFor(job(inputs, { plugins }), 0, { ...catalog, on, offering }, files, '/tmp/run').plugins
+    expect(sent('ideogram-layout')).toEqual({ 'picreation.diffusion-servers': { style, regions: [title] } })
+    expect(sent('ideogram-layout', [input('reference', 'b.png')])).toEqual({ 'picreation.diffusion-servers': { snapback: 'on' } })
+    expect(sent('ideogram-layout', [input('init', 'a.png'), input('reference', 'b.png')])).toBeUndefined()
+    expect(sent('moss-layout')).toEqual({ 'picreation.backend-moss': { regions: [box] } })
+    expect(sent('transparent-image')).toEqual({ 'picreation.backend-ncnn': { transparent: true } })
+    expect(sent('text-to-image')).toBeUndefined()
+    expect(sent('ideogram-layout')).toEqual({ 'picreation.diffusion-servers': { style, regions: [title] } })
+  })
+
+  it('uses the same family for an unassigned control map even if tile and other adapters came first', () => {
+    const controls = [
+      { id: 'z', family: 'z', name: 'Z', kinds: ['scribble'] },
+      { id: 'tile', family: 'q', name: 'Tile', kinds: ['tile-upscale'] },
+      { id: 'q', family: 'q', name: 'Q', kinds: ['scribble', 'pose'] },
+    ]
+    const offering = {
+      backends: [],
+      models: [{ id: recipe.model, backend: 'local', name: 'Q', family: 'q', tiers: [], capabilities: ['control-studio'] }],
+    }
+    const asked = job([input('control', 'pose.png')], { control: { ...recipe.control, kind: 'pose' } })
+    expect(requestFor(asked, 0, { controls, offering }, files, '/tmp/run').control?.adapter).toBe('q')
+  })
   it('refuses a layout input when the backend has no control adapter', () => {
     expect(() => requestFor(job([input('control', 'c.png')]), 0, { controls: [] }, files, '/tmp/run')).toThrow('ControlNet')
   })

@@ -274,6 +274,25 @@ const two: Parameters<typeof fitRecipe>[1] = {
 }
 
 describe('fitRecipe', () => {
+  it.each(['pose', 'lineart'])('does not reuse the other family’s adapter or relabel a %s drawing as depth', (kind) => {
+    const models = ['z', 'q'].map((id) => ({
+      id,
+      family: id,
+      name: id,
+      tiers: [],
+      capabilities: ['text-to-image', 'control', 'control-studio'],
+    }))
+    const controls = [
+      { id: 'ca', family: 'z', name: 'A', kinds: ['depth', 'pose', 'scribble'] },
+      { id: 'cb', family: 'q', name: 'B', kinds: ['depth', 'pose', 'scribble', 'lineart'] },
+    ]
+    const current = { ...recipe, model: 'q', control: { ...recipe.control, adapter: 'cb', kind, start: 0.2 } }
+    const available = { ...nothingOffered, models, controls, capabilities: [] }
+    const next = fitChange(current, { model: 'z' }, available)
+    expect(next.control).toEqual({ ...recipe.control, adapter: '', kind })
+    const resized = fitChange(next, { width: 768 }, available)
+    expect(resized.control).toEqual(next.control)
+  })
   const catalog = {
     ...nothingOffered,
     models: [

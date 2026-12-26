@@ -592,6 +592,35 @@ describe('canvas.paste', () => {
     },
   )
 
+  function draw(bus: CommandBus, port: string) {
+    const { position, type, params } = bus.document.nodes['a']!
+    const map = { asset: '0'.repeat(64) + '.png', width: 64, height: 64 }
+    const control = { adapter: 'qwen', kind: 'pose', start: 0, end: 1, strength: 0.7 }
+    const nodes = [{ key: 'k', type, position, params: { ...params, recipe: null, results: [map] } }]
+    const edges = [{ from: 'k', fromPort: 'image', to: 'p', port, replace: port, control }]
+    const result = bus.execute({ command: 'canvas.paste', args: { nodes, edges }, actor: 'user' })
+    return { result, map, control }
+  }
+
+  it('replaces a map and its control settings in the same undo step', () => {
+    const bus = fed()
+    const before = bus.document
+    const { result, map, control } = draw(bus, 'control')
+    expect(result.ok).toBe(true)
+    expect(readImage(bus.document.nodes['p'])?.recipe?.control).toEqual(control)
+    const source = at(bus, 'control')[0]!.from.node
+    expect(readImage(bus.document.nodes[source])?.results).toEqual([map])
+    bus.undo({ actor: 'user' })
+    expect(bus.document).toEqual(before)
+  })
+
+  it('rejects drawn control settings on a reference without replacing the previous line', () => {
+    const bus = fed()
+    const before = bus.document
+    expect(draw(bus, 'reference').result.ok).toBe(false)
+    expect(bus.document).toEqual(before)
+  })
+
   it('adds one more line at a port that takes several', () => {
     const bus = fed()
     expect(feed(bus, 'reference').ok).toBe(true)

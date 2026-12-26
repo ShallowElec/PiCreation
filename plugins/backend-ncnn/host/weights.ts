@@ -17,13 +17,13 @@ const packs: Record<Pack, Bundle> = {
   'z-image-turbo': { name: 'Z-Image Turbo', tool: 'zimage', note: '文生图、局部重绘和扩图' },
   'z-image': { name: 'Z-Image', tool: 'zimage', note: '文生图、局部重绘和扩图', shared: 'z-image-turbo' },
   qwenimage21: { name: 'Qwen-Image 2.1', tool: 'qwenimage', note: '多图编辑、透明 PNG' },
-  'qwenimage21-turbo': { name: 'Qwen-Image 2.1 Turbo', tool: 'qwenimage', note: '八步生成、多图编辑', shared: 'qwenimage21' },
+  'qwenimage21-turbo': { name: 'Qwen-Image 2.1 Turbo', tool: 'qwenimage', note: '八步生成、多图编辑、透明 PNG', shared: 'qwenimage21' },
   h3image: { name: 'MiniMax-H3-Image', tool: 'h3image', note: '六步生成、多图编辑' },
   h3: { name: 'MiniMax-H3', tool: 'h3', note: '有声视频、首尾帧 · Vulkan' },
   'h3-ref': { name: 'MiniMax-H3 Ref2VA', tool: 'h3', note: '参考图生成有声视频 · Vulkan', shared: 'h3' },
-  'z-image-control': { name: 'Z-Image Turbo ControlNet', tool: 'zimage', control: true, note: '构图控制' },
+  'z-image-control': { name: 'Z-Image Turbo ControlNet', tool: 'zimage', control: true, note: '开启构图：姿势、涂鸦、轮廓与深度' },
   'z-image-control-tile': { name: 'Z-Image Turbo Tile', tool: 'zimage', control: true, note: '分块放大' },
-  'qwen-control': { name: 'Qwen-Image 2.1 ControlNet', tool: 'qwenimage', control: true, note: '构图控制' },
+  'qwen-control': { name: 'Qwen-Image 2.1 ControlNet', tool: 'qwenimage', control: true, note: '开启构图：姿势、涂鸦、线稿、轮廓与深度' },
 }
 const ids = Object.keys(packs) as Pack[]
 const partOf = (id: string): id is Pack => Object.hasOwn(packs, id)

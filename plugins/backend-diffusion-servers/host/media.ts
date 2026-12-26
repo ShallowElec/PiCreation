@@ -17,8 +17,43 @@ export async function imageFile(path: string): Promise<File> {
   return new File([await openAsBlob(path)], name, { type })
 }
 
-export async function dataUrl(path: string): Promise<string> {
-  return `data:${picture(path).type};base64,${await readFile(path, 'base64')}`
+/** A JPEG's size is in its SOF segment; WebP has three encodings for the dimensions. */
+export function pictureSize(bytes: Buffer, type: string) {
+  if (type === 'image/png' && bytes.length >= 24 && bytes.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n')
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+  if (type === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    for (let i = 2; i + 9 < bytes.length && bytes[i] === 0xff;) {
+      const marker = bytes[i + 1]!
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc)
+        return { width: bytes.readUInt16BE(i + 7), height: bytes.readUInt16BE(i + 5) }
+      i += marker === 0xff ? 1 : 2 + bytes.readUInt16BE(i + 2)
+    }
+  }
+  if (
+    type === 'image/webp' &&
+    bytes.length >= 30 &&
+    bytes.toString('ascii', 0, 4) === 'RIFF' &&
+    bytes.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    const chunk = bytes.toString('ascii', 12, 16)
+    if (chunk === 'VP8 ') return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff }
+    if (chunk === 'VP8X') return { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 }
+    if (chunk === 'VP8L') {
+      const bits = bytes.readUInt32LE(21)
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 }
+    }
+  }
+}
+
+export async function dataUrl(path: string, match?: Pick<GenerateRequest, 'width' | 'height'>): Promise<string> {
+  const { type } = picture(path)
+  if (!match) return `data:${type};base64,${await readFile(path, 'base64')}`
+  // Check the very bytes being sent, not a stand-in the kernel can use during a dry run.
+  const bytes = await readFile(path)
+  const size = pictureSize(bytes, type)
+  if (!size || size.width !== match.width || size.height !== match.height)
+    throw new Error('保留背景要求输出尺寸与第一张参考图相同，请调整尺寸或关闭保留背景')
+  return `data:${type};base64,${bytes.toString('base64')}`
 }
 
 /** Read the PNG dimensions: a pipeline may fit the requested size to its own grid. */

@@ -259,7 +259,7 @@ const regionsField = asked(
     .array(regionSchema)
     .optional()
     .describe(
-      'Only for moss-layout models. Replace the layout with object, character or text boxes. bbox is [left, top, right, bottom] from 0 to 1, origin top left. Describe each box in caption; for text use caption for style and text for the exact words. [] clears the layout.',
+      'For moss-layout or ideogram-layout. Replace the layout with object, character or text boxes. bbox is [left, top, right, bottom] from 0 to 1, origin top left. Describe each box in caption; for text use caption for style and text for the exact words. Only ideogram-layout accepts palette (up to 5 #RRGGBB colors per box), and it uses layouts only without image inputs. [] clears the layout.',
     ),
   { count: '个区域' },
 )
@@ -680,7 +680,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   function withRegions(recipe: Recipe, regions: Region[] | undefined, offering: Offering, backend?: string): Recipe {
     if (!regions) return recipe
     if (regions.length && !supportsRegions(offering, recipe, backend))
-      throw new KernelError('invalid', 'This model does not take layout boxes. Choose a model with moss-layout or omit regions.')
+      throw new KernelError('invalid', 'This model does not take layout boxes. Choose moss-layout or ideogram-layout, or omit regions.')
+    if (
+      regions.some((r) => r.palette?.length) &&
+      !offering.models.find((m) => m.id === recipe.model)?.capabilities?.includes('ideogram-layout')
+    )
+      throw new KernelError('invalid', 'Only ideogram-layout supports a palette per region.')
     return { ...recipe, ...regionPatch(recipe, regions) }
   }
 

@@ -7,7 +7,7 @@ import { regionSchema } from './shared/regions'
 import { KernelError } from './shared/rpc'
 import { downscale } from './tools/picture'
 
-const systemPrompt = `Draft an editable MOSS-Image layout. Return only a JSON object, no Markdown or commentary:
+const systemPrompt = `Draft an editable image layout. Return only a JSON object, no Markdown or commentary:
 {"prompt":"整体画面、环境、风格和光线","regions":[{"label":"object","caption":"物体外观","bbox":[0.1,0.2,0.5,0.8]}]}
 Write the overall prompt and every caption in simplified Chinese. Use a separate tight box for each main subject or lettering block.
 Use label "object" for objects, "character" for characters and "text" for lettering. For text only, add a "text" string with the exact

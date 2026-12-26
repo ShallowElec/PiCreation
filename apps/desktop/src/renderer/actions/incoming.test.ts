@@ -10,7 +10,7 @@ import { Store } from '../store'
 import { toast } from '../toast'
 import { undo } from './commands'
 import * as files from './files'
-import { giveUp, importPictures, pngOf, replacePicture } from './incoming'
+import { applyMap, giveUp, importPictures, pngOf, replacePicture } from './incoming'
 import { createText } from './text'
 
 // The store reads the page's window and location at import, which unit tests do not have.
@@ -87,6 +87,20 @@ function importing() {
     execute.mock.calls.map(([{ args }]) => (args as { nodes: { params: { name: string } }[] }).nodes.map((n) => n.params.name))
   return { store, stored, execute, pasted }
 }
+it('never replaces another person’s control map when an upload finishes late', async () => {
+  const { store, stored, execute } = importing()
+  const recipe = defaultRecipe({ model: '', tier: '', width: 768, height: 512, count: 1 }, backend)
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const card = { id: 'to', type: IMAGE, position: { x: 0, y: 0 }, params }
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] }, doc: { nodes: { to: card }, edges: {} } })
+  stored.mockImplementationOnce(async () => {
+    const mine = { id: 'line', from: { node: 'other', port: 'image' }, to: { node: 'to', port: 'control' } }
+    store.set({ doc: { nodes: { to: card, other: { ...card, id: 'other' } }, edges: { line: mine } } })
+    return '0'.repeat(64) + '.png'
+  })
+  await expect(applyMap(store, 'to', recipe, undefined, picture('轮廓').file, recipe.control)).rejects.toThrow('构图已更改')
+  expect(execute).not.toHaveBeenCalled()
+})
 const at = { at: { x: 0, y: 0 } }
 /** Has the canvas of `store` show the pictures `ids`, as made of files. */
 function stands(store: Store, ids: string[]) {

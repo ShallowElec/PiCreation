@@ -83,7 +83,6 @@ function problem(id: Engine, { card, model }: Listed, r: GenerateRequest): strin
     return '尺寸超出当前模型的限制，请减小宽高'
   if (limits?.steps && (r.steps < limits.steps.min || r.steps > limits.steps.max))
     return `请将步数设在 ${limits.steps.min} 到 ${limits.steps.max} 之间`
-  if (id === 'tela') return tela.problem(card, r)
   if (id === 'multimodal') return multimodal.problem(card, r)
 }
 
@@ -238,7 +237,8 @@ export class DiffusionBackend implements Backend {
     if (!listed) throw new Error(`${server.name} 没有列出所选模型，请重新选择`)
     const reason = problem(this.id, listed, r)
     if (reason) throw new Error(reason)
-    return { server, card: listed.card }
+    const request = this.id === 'tela' ? tela.prepare(listed.card, r) : r
+    return { server, card: listed.card, request }
   }
 
   async check(r: GenerateRequest, credentials: Credentials): Promise<CheckResult> {
@@ -253,10 +253,10 @@ export class DiffusionBackend implements Backend {
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
     const signal = job.signal as AbortSignal
     signal.throwIfAborted()
-    const { server, card } = this.#prepare(r, job.credentials)
+    const { server, card, request } = this.#prepare(r, job.credentials)
     // Tela treats 0 as random. Choose it here so the saved result has a reproducible seed.
     const seed = r.seed === null || (this.id === 'tela' && r.seed === 0) ? randomInt(1, 2 ** 32) : r.seed
-    const generate = () => this.#generate(server, card, r, job, seed)
+    const generate = () => this.#generate(server, card, request, job, seed)
     return this.#managed ? this.#managed.run(server, r.model, signal, generate) : generate()
   }
 

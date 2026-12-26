@@ -77,6 +77,7 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
     { id: 'layout', name: 'Layout', tiers: ['high'], capabilities: ['text-to-image', 'moss-layout'] },
+    { id: 'poster', name: 'Poster', tiers: ['high'], capabilities: ['text-to-image', 'ideogram-layout'] },
     { id: 'clip', name: 'Clip', tiers: ['high'], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
     ...[
       { backend: 'local', durations: [2, 4] },
@@ -685,6 +686,15 @@ describe('edit tools', () => {
     expect(region()).toBeUndefined()
   })
 
+  it('keeps a palette on the lettering it belongs to and rejects it on a plain layout model', async () => {
+    const { call } = await setup()
+    const title = { label: 'text', caption: '粗体', text: '海上', bbox: [0.1, 0.2, 0.9, 0.4], palette: ['#AB1052'] }
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'poster', regions: [title] }] })
+    const [id] = pictureIds()
+    const refused = await call('edit_recipes', { items: ['p1'], model: 'layout', regions: [title] })
+    expect(refused.isError).toBe(true)
+    expect(picture(id!)?.recipe).toMatchObject({ model: 'poster', plugins: { 'picreation.backend-moss': { regions: [title] } } })
+  })
   it('the agent can set a model field', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'flow' }] })

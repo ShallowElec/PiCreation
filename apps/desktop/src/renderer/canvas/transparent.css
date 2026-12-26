@@ -1,0 +1,124 @@
+.alpha-tools {
+  display: inline-flex;
+  flex: none;
+  border-radius: 6px;
+  background: var(--ui-lift);
+  color: var(--ui-dim);
+
+  & button {
+    display: grid;
+    place-items: center;
+    min-height: 20px;
+    padding: 0 6px;
+    border-radius: inherit;
+    color: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  & button:is(:hover, :focus-visible) {
+    color: var(--pia-sun);
+  }
+
+  & button + button {
+    padding: 0 5px;
+  }
+
+  & svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+.alpha-tools button[aria-pressed='true'],
+.alpha-inspection button[aria-pressed='true'] {
+  color: var(--pia-sun);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.card2d-line:has(textarea) > .alpha-tools {
+  margin-top: 4px;
+
+  & button {
+    min-height: 24px;
+  }
+}
+
+/* Share a column beside the three-line field when layout also has a place in this row. */
+.card2d-line:has(textarea):has(> .layout-trigger) > .alpha-tools {
+  flex-direction: column;
+}
+
+.card2d-body[data-prompt='beside'] .card2d-line:has(> .card2d-snippet-add) {
+  & > .layout-trigger:has(~ .alpha-tools) {
+    margin-right: 0;
+  }
+
+  & > .alpha-tools:last-child {
+    margin-right: 30px;
+  }
+}
+
+.alpha-inspection::backdrop {
+  background: #080807b8;
+}
+
+.alpha-inspection {
+  box-sizing: border-box;
+  margin: auto;
+  width: min(800px, 94vw);
+  height: min(780px, 90dvh);
+  padding: 0;
+  color: var(--ui-ink);
+  background: var(--ui-pane);
+  border: 1px solid var(--ui-hair);
+  border-radius: 14px;
+  box-shadow: 0 16px 64px #0007;
+  overscroll-behavior: contain;
+
+  &[open] {
+    display: grid;
+    grid-template: auto minmax(80px, 1fr) auto / minmax(0, 1fr);
+  }
+
+  & header,
+  & footer,
+  & [role='group'] {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  & header,
+  & footer {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 12px 16px;
+  }
+
+  & [role='alert'] {
+    place-self: center;
+    color: var(--sr-err);
+  }
+}
+
+.alpha-preview {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  background: var(--ui-inset);
+
+  & img {
+    max-width: 100%;
+    max-height: 100%;
+    background: repeating-conic-gradient(#aaa 0 25%, #ddd 0 50%) 0 0 / 20px 20px;
+  }
+
+  &[data-background='深色'] img {
+    background: #151515;
+  }
+
+  &[data-background='浅色'] img {
+    background: #fff;
+  }
+}

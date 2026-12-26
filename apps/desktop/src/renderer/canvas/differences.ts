@@ -27,7 +27,7 @@ import {
   type ImageParams,
   type Result,
 } from '@picreation/kernel/shared/image'
-import { regionsOf, type Region } from '@picreation/kernel/shared/regions'
+import { regionsOf, styleOf, type Region } from '@picreation/kernel/shared/regions'
 import { settingsNamed } from '@picreation/kernel/shared/shotPlaces'
 import { tierName } from '../labels'
 
@@ -179,6 +179,36 @@ export function differences(then: Result | undefined, now: Result | undefined, n
         })
         continue
       }
+      if (plugin === 'picreation.diffusion-servers' && (id === 'style' || id === 'snapback')) {
+        const show = (recipe: Recipe) => {
+          if (id === 'snapback') {
+            const mode = recipe.plugins?.[plugin]?.[id]
+            return mode === 'on' ? '保留背景' : mode === 'off' ? '整图重绘' : '自动'
+          }
+          const { palette, background, medium, lighting, aesthetics, photo } = styleOf(recipe)
+          return (
+            [palette?.join(' '), background, medium === 'photograph' ? '摄影' : medium, lighting, aesthetics, photo]
+              .filter(Boolean)
+              .join(' · ') || '默认'
+          )
+        }
+        out.push({
+          kind: 'settings',
+          field: `plugins ${plugin} ${id}`,
+          label: id === 'style' ? '配色与风格' : '背景处理',
+          values: { then: show(r), now: show(s) },
+        })
+        continue
+      }
+      if (plugin === 'picreation.backend-ncnn' && id === 'transparent') {
+        out.push({
+          kind: 'settings',
+          field: `plugins ${plugin} ${id}`,
+          label: '透明背景',
+          values: { then: was[id] === true ? '开' : '关', now: is[id] === true ? '开' : '关' },
+        })
+        continue
+      }
       const field = name.field(plugin, id, r) ?? name.field(plugin, id, s)
       const label = r.modelFields?.[plugin]?.[id]?.title ?? s.modelFields?.[plugin]?.[id]?.title ?? field?.title ?? id
       const values = { then: fieldValue(field, was[id]), now: fieldValue(field, is[id]) }
@@ -203,7 +233,8 @@ function layoutSummary(regions: Region[], index: number): string {
   const words = content.length > 20 ? `${content.slice(0, 20)}…` : content
   const [left, top, right, bottom] = region.bbox
   const pct = (n: number) => `${Math.round(n * 1000) / 10}%`
-  return `${name}「${words}」左 ${pct(left)}，上 ${pct(top)}，${pct(right - left)} × ${pct(bottom - top)}`
+  const colors = region.palette?.length ? ' · ' + region.palette.join(' ') : ''
+  return `${name}「${words}」左 ${pct(left)}，上 ${pct(top)}，${pct(right - left)} × ${pct(bottom - top)}` + colors
 }
 
 /** A plugin field's value as the user reads it: an option by its title, on or off, the words or the number; one left out is its default. */
