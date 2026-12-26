@@ -1,0 +1,87 @@
+/* Both the wide recipe menu and the narrower add panel use the same engine rows. */
+.places .menu-head,
+.places .place-name,
+.place-option,
+.places .place-report {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.places .place-row,
+.places .place-name,
+.place-path {
+  flex-wrap: wrap;
+}
+
+.places .place-row .place-pick {
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.places .place-name .ui-chip {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+}
+
+.places .place-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(84px, 100%), 1fr));
+  align-items: start;
+  gap: 6px 10px;
+}
+
+.places .place-row > .place-report {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  padding: 0 10px 6px;
+  margin: 0;
+}
+
+.place-options {
+  margin-top: 4px;
+  border-top: 1px solid var(--sr-field);
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.place-options > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.place-options > button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.place-options > button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.place-option {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 10px;
+}
+
+.place-option + .place-option {
+  margin-top: 4px;
+  border-top: 1px solid var(--sr-field);
+  padding-top: 10px;
+}
+
+.place-path,
+.place-path .links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--sr-t3);
+  font-size: 12px;
+}

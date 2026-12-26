@@ -47,6 +47,7 @@ import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Ali
 import { mediaKinds } from '../shared/media'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { worded } from '../shared/reason'
+import { regionPatch, regionSchema, supportsRegions, type Region } from '../shared/regions'
 import { KernelError } from '../shared/rpc'
 import { cardSettings, withoutSetting } from '../shared/shotPlaces'
 import { shotRecipe } from '../shared/shotRecipe'
@@ -252,6 +253,17 @@ function checkSelection(catalog: Offering, recipe: Recipe, backend: string | und
     throw new KernelError('invalid', `Model ${model} does not take a duration. Omit duration or choose another model with find_models.`)
 }
 
+const regionsField = asked(
+  '画面布局',
+  z
+    .array(regionSchema)
+    .optional()
+    .describe(
+      'Only for moss-layout models. Replace the layout with object, character or text boxes. bbox is [left, top, right, bottom] from 0 to 1, origin top left. Describe each box in caption; for text use caption for style and text for the exact words. [] clears the layout.',
+    ),
+  { count: '个区域' },
+)
+
 /** The fields of a recipe a tool may set as they are; the description has its own patch. */
 const recipeFields = {
   negative: asked('反向提示词', z.string().optional().describe('What must not appear.')),
@@ -318,6 +330,7 @@ const createInput = z.object({
             ),
         ),
         ...recipeFields,
+        regions: regionsField,
         runsOn: runsOnField,
         inputs: z
           .array(z.object({ from: asked('输入', picture), role: lineRoles, layout: layoutField }))
@@ -348,6 +361,7 @@ const editInput = z.object({
       "set the whole description, append text to its end as given (with any separator), or replace every occurrence of a phrase. A picture for a storyboard shot follows the shot's words until this changes them, and again once set to an empty string.",
     ),
   ...recipeFields,
+  regions: regionsField,
   runsOn: runsOnField,
   strength: asked('重绘幅度', z.number().optional().describe('How far a redraw may move from its init picture, 0–1.')),
   fields: z
@@ -663,6 +677,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   const carrying = (recipe: Recipe, kept: Recipe['source']): Recipe =>
     kept && recipe.model === kept.model && recipe.source?.model !== kept.model ? { ...recipe, source: kept } : recipe
 
+  function withRegions(recipe: Recipe, regions: Region[] | undefined, offering: Offering, backend?: string): Recipe {
+    if (!regions) return recipe
+    if (regions.length && !supportsRegions(offering, recipe, backend))
+      throw new KernelError('invalid', 'This model does not take layout boxes. Choose a model with moss-layout or omit regions.')
+    return { ...recipe, ...regionPatch(recipe, regions) }
+  }
+
   const createPictures: ToolDef<z.infer<typeof createInput>> = {
     name: 'create_pictures',
     title: '添加图片',
@@ -679,14 +700,14 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const available = catalog(personOf(ctx))
       const placed = new Map<string, string>()
       const recipeFor = (picture: (typeof wanted)[number], offering: Offering) => {
-        const { prompt, inputs: _inputs, name: _name, runsOn, variantOf, ...fields } = picture
+        const { prompt, inputs: _inputs, name: _name, runsOn, variantOf, regions, ...fields } = picture
         // As 变体 has it, a new seed every run; a picture brought in has no recipe to start from.
         const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
         const recipe = original
           ? changedRecipe({ ...original, ...(prompt !== undefined && { prompt }), seed: null }, given(fields), offering)
           : fitted(newRecipe(prompt ?? '', personOf(ctx)), given(fields), offering)
         checkSelection(offering, recipe, runsOn, fields.duration)
-        return recipe
+        return withRegions(recipe, regions, offering, runsOn)
       }
       // A backend choice belongs to the model, including cards earlier in the batch that left it out.
       const explicit = new Map<number, Recipe>()
@@ -870,7 +891,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           const before = nodes[id]!
           return { table: 'nodes', id, before, after: { ...before, params: { ...before.params, recipe: next(id).recipe } } }
         }),
-        rest: given({ runsOn, fields, settings }),
+        rest: given({ runsOn, fields, settings, regions: args.regions }),
       }
     },
     async run(args, ctx) {
@@ -903,7 +924,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     { prompt, fields: own, ...args }: z.infer<typeof editInput>,
     ctx: ToolContext,
   ): Promise<(id: string) => { recipe: Recipe; offering: Offering }> {
-    const { items: _items, runsOn, settings: _settings, ...fields } = args
+    const { items: _items, runsOn, regions, settings: _settings, ...fields } = args
     const offering = onBackend(catalog(personOf(ctx)), runsOn)
     const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
     return (id) => {
@@ -911,7 +932,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (!recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
       const fit = changedRecipe(recipe, { ...given(fields), prompt: patched(ctx, id, recipe.prompt, prompt) }, offering)
       checkSelection(offering, fit, runsOn, fields.duration)
-      return { recipe: carrying(own ? withFields(fit, own, offering) : fit, kept), offering }
+      const fielded = own ? withFields(fit, own, offering) : fit
+      return { recipe: carrying(withRegions(fielded, regions, offering, runsOn), kept), offering }
     }
   }
 

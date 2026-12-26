@@ -182,7 +182,7 @@ const baseSpec = {
   nice: z.int().min(0).max(19).optional(),
   components: z.array(z.string().min(1)).optional(),
   stop: z.strictObject({ line: z.string().optional(), graceMs: z.int().min(0).optional() }).optional(),
-  log: z.strictObject({ stderr: z.enum(['python', 'plain']).optional(), skip: needles.optional() }).optional(),
+  log: z.strictObject({ stderr: z.enum(['python', 'plain']).optional(), skip: z.union([z.literal(true), needles]).optional() }).optional(),
 }
 const timeoutMs = z.int().positive().optional()
 
@@ -379,7 +379,8 @@ class Launcher {
   launch(spec: z.infer<typeof runSpecSchema>, args: string[], env: Env, line: (stream: Stream, line: string) => void): Launched {
     const { name, command, cwd, log: options } = spec
     if (unlockedInstall(command, args)) this.log('warn', `未锁定的运行时安装：${[command, ...args].join(' ')}`)
-    const skip = options?.skip === undefined ? null : containsAny(options.skip)
+    const skip = options?.skip
+    const matches = skip === true || skip === undefined ? undefined : containsAny(skip)
     const before = oomKills()
     const child = spawn(command, args, { ...(cwd ? { cwd } : {}), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const ended = new Promise<Outcome>((resolve) => {
@@ -405,7 +406,7 @@ class Launcher {
     readLines(child.stdout, (text) => line('stdout', text))
     readLines(child.stderr, (text) => {
       line('stderr', text)
-      if (!text.trim() || skip?.(text)) return
+      if (skip === true || !text.trim() || matches?.(text)) return
       const kept = text.slice(0, KEPT_LINE)
       l.tail.push(kept)
       if (l.tail.length > TAIL) l.tail.shift()

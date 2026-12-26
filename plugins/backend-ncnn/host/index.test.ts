@@ -1,0 +1,251 @@
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { modelOffers } from '@picreation/kernel/testing'
+import type {
+  Backend,
+  DownloadInfo,
+  DownloadRequest,
+  EditStepRunner,
+  ModelOffer,
+  PluginContext,
+  RunSpec,
+  StepRunContext,
+} from '@picreation/plugin-api'
+import { png, requestFor, runOn } from '@picreation/provider-kit/testing'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { activate, deactivate } from './index.ts'
+
+// Keep the real layout and dependency graph, but use tiny files with a distinct digest for each part.
+vi.mock(import('./catalog.ts'), async (original) => {
+  const { catalog } = await original()
+  for (const { files } of Object.values(catalog)) {
+    for (const file of files) {
+      file.size = file.path.length
+      file.sha256 = createHash('sha256').update(file.path).digest('hex')
+    }
+  }
+  return { catalog }
+})
+
+async function desktop() {
+  const dataDir = await mkdtemp(join(tmpdir(), 'ncnn-desktop-'))
+  const dir = join(dataDir, 'models')
+  const os = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'
+  for (const [tool, release] of Object.entries({ zimage: '20260626', qwenimage: '20261010', h3image: '20261118', h3: '20261222' })) {
+    const base = `${tool}-ncnn-vulkan`
+    const folder = join(dataDir, 'engine', `${base}-${release}-${os}`)
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, os === 'windows' ? `${base}.exe` : base), 'program', { mode: 0o755 })
+    if (os === 'windows') await writeFile(join(folder, 'vcomp140.dll'), 'dll')
+  }
+  const rows = new Map<string, DownloadInfo>()
+  const listeners = new Set<(row: DownloadInfo) => void>()
+  const requests: DownloadRequest[] = []
+  let device = 'vulkan'
+  let change: () => void
+  let backend: Backend
+  const steps = new Map<string, EditStepRunner>()
+  const log = vi.fn()
+  const models = {
+    dir,
+    list: () => [],
+    onChange: () => () => {},
+    offers: (list: () => ModelOffer[]) => modelOffers({ dataDir, log, models, downloads }, list),
+  }
+  const downloads = {
+    list: () => [...rows.values()],
+    onProgress(fn: (row: DownloadInfo) => void) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    enqueue: async (file: DownloadRequest) => {
+      requests.push(file)
+      const part = join(dir, file.file)
+      const row: DownloadInfo = {
+        id: part,
+        owner: 'ncnn',
+        file: part,
+        name: file.name,
+        group: file.group?.id,
+        bytes: 0,
+        state: 'running',
+        priority: 0,
+      }
+      rows.set(part, row)
+      return part
+    },
+    cancel: vi.fn(),
+  }
+  const release = vi.fn()
+  const acquire = vi.fn(async () => ({ release }))
+  const run = vi.fn(async ({ args }: RunSpec) => {
+    await writeFile(args[args.indexOf('-o') + 1]!, png(64, 64))
+    return { code: 0, tail: [] }
+  })
+  await activate({
+    dataDir,
+    models,
+    downloads,
+    log,
+    settings: {
+      get: () => device,
+      onChange(fn: () => void) {
+        change = fn
+        return () => {}
+      },
+    },
+    gpu: { acquire, holding: vi.fn(), devices: async () => [] },
+    process: { run },
+    editSteps: { register: (id: string, runner: EditStepRunner) => steps.set(id, runner) },
+    backends: {
+      register(b: Backend) {
+        backend = b
+      },
+    },
+  } as unknown as PluginContext)
+  onTestFinished(async () => {
+    deactivate()
+    await rm(dataDir, { force: true, recursive: true })
+  })
+  const lib = backend!.library!
+  async function queue(id: string) {
+    const queued = Promise.withResolvers<void>()
+    const off = lib.onChange(() => queued.resolve())
+    const at = requests.length
+    lib.download(id)
+    await queued.promise
+    off()
+    return requests.slice(at)
+  }
+  async function complete(parts: DownloadRequest[]) {
+    for (const part of parts) {
+      const path = join(dir, part.file)
+      const data = part.file.slice('ncnn/'.length)
+      expect(createHash('sha256').update(data).digest('hex')).toBe(part.sha256)
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, data)
+      const row = rows.get(path)!
+      row.state = 'done'
+      row.bytes = data.length
+      for (const listener of listeners) listener(row)
+    }
+  }
+  const cpu = () => {
+    device = 'cpu'
+    change()
+  }
+  return { lib, backend: backend!, queue, complete, dir, cpu, run, acquire, release, steps, dataDir }
+}
+
+it('plans and runs the chosen super-resolution model at the same rounded size on an odd crop', async () => {
+  const { steps } = await desktop()
+  const runner = steps.get('super-resolution')!
+  const call = {
+    input: { path: 'photo.jpg', width: 101, height: 57, kind: 'image' as const },
+    settings: { model: 'realcugan', factor: 1.5 },
+    assets: {},
+    description: '',
+  }
+  const size = { width: 152, height: 86 }
+  expect(await runner.plan(call)).toEqual({ output: size, calls: [{ ...size, task: 'upscale', model: 'realcugan' }] })
+  const engine = vi.fn<StepRunContext['engine']>(async () => ({
+    outputs: [{ file: 'result.png', mime: 'image/png', kind: 'image', ...size }],
+  }))
+  const ctx: StepRunContext = {
+    engine,
+    dir: 'step',
+    signal: new AbortController().signal,
+    progress: vi.fn(),
+    redraw: vi.fn(),
+    image: { read: vi.fn(), write: vi.fn(), resize: vi.fn() },
+  }
+  expect((await runner.run(call, ctx)).outputs[0]).toEqual({ path: 'result.png', kind: 'image', ...size })
+  expect(engine).toHaveBeenCalledWith('upscale', {
+    ...size,
+    media: [join('step', 'picture.png')],
+    model: 'realcugan',
+    params: { factor: 1.5 },
+  })
+})
+
+it('offers the CPU upscaler instead of a tool requiring Vulkan on a CPU-only installation', async () => {
+  const { cpu, lib, backend, dataDir } = await desktop()
+  const root = join(dataDir, 'realesrgan')
+  await mkdir(join(root, 'models'), { recursive: true })
+  const name = 'realesrgan-ncnn-vulkan'
+  await writeFile(join(root, process.platform === 'win32' ? `${name}.exe` : name), 'program', { mode: 0o755 })
+  if (process.platform === 'win32') await writeFile(join(root, 'vcomp140.dll'), 'dll')
+  for (const ext of ['bin', 'param']) await writeFile(join(root, 'models', `realesrgan-x4plus.${ext}`), 'model')
+  await lib.refresh()
+  expect(backend.catalog().models).toMatchObject([{ id: 'realesrgan', plainInputs: false }])
+  cpu()
+  expect(backend.catalog().models).toEqual([])
+  expect(
+    lib
+      .state()
+      .items.filter((i) => i.capabilities?.includes('upscale'))
+      .map((i) => i.id),
+  ).toEqual(['realcugan'])
+  await lib.remove('realesrgan')
+  expect(lib.state().items.some((i) => i.id === 'realesrgan')).toBe(false)
+})
+
+it('offers a complete model only after its last file, reuses the shared VAE and leaves it usable after removal', async () => {
+  const { backend, lib, queue, complete, dir } = await desktop()
+  expect(backend.catalog()).toMatchObject({ ready: false, noModels: true })
+  const base = await queue('z-image')
+  expect(new Set(base.map((f) => f.group?.id)).size).toBe(1)
+  expect(base.some((f) => f.file.includes('z-image-turbo/z_image_turbo_transformer'))).toBe(false)
+  await complete(base.slice(1))
+  expect(backend.catalog().ready).toBe(false)
+  await complete([base[0]!])
+  expect(backend.catalog().models.map((m) => m.id)).toEqual(['z-image'])
+  const turbo = await queue('z-image-turbo')
+  expect(turbo.every((f) => f.file.includes('turbo_transformer'))).toBe(true)
+  await complete(turbo)
+  await lib.remove('z-image')
+  expect(backend.catalog().models.map((m) => m.id)).toEqual(['z-image-turbo'])
+  const vocab = join(dir, 'ncnn/z-image-turbo/vocab.txt')
+  expect(await readFile(vocab, 'utf8')).toBe('z-image-turbo/vocab.txt')
+  await writeFile(vocab, 'incomplete')
+  await lib.refresh()
+  expect(backend.catalog().ready).toBe(false)
+  expect(() => lib.download('z-image-turbo')).toThrow(/vocab\.txt/)
+})
+
+it('limits ControlNet to its installed family, frees the GPU on failure and never leaks the CLI echo', async () => {
+  const { backend, lib, queue, complete, cpu, run, acquire, release } = await desktop()
+  expect(() => lib.download('qwen-control')).toThrow('先安装')
+  await complete(await queue('qwenimage21-turbo'))
+  await complete(await queue('qwen-control'))
+  expect(backend.catalog().controls.map((a) => a.id)).toEqual(['qwen-control'])
+  const request = { model: 'qwenimage21-turbo', prompt: 'private\nsecond line', width: 64, height: 64 }
+  run.mockImplementationOnce(async ({ onLine }) => {
+    onLine?.('stderr', 'vkAllocateMemory failed')
+    return { code: 1, tail: [] }
+  })
+  await expect(runOn(backend, request)).rejects.toMatchObject({ code: 'out_of_memory' })
+  expect(run.mock.calls[0]?.[0].log?.skip).toBe(true)
+  expect(release).toHaveBeenCalledOnce()
+  cpu()
+  expect(backend.catalog().models[0]?.processorOnly).toBe(true)
+  const { made } = await runOn(backend, request)
+  expect(made.outputs[0]?.mime).toBe('image/png')
+  expect(acquire).toHaveBeenCalledOnce()
+  expect(run.mock.calls[1]![0].args.slice(-2)).toEqual(['-g', '-1'])
+})
+
+it('prevents removing H3 under Ref2VA and never offers the Vulkan video engine on the CPU', async () => {
+  const { backend, lib, queue, complete, cpu } = await desktop()
+  await complete(await queue('h3-ref'))
+  expect(backend.catalog().models.map((m) => m.id)).toEqual(['h3', 'h3-ref'])
+  await expect(lib.remove('h3')).rejects.toThrow('Ref2VA')
+  cpu()
+  expect(backend.catalog().models).toEqual([])
+  expect(await backend.check!(await requestFor({ model: 'h3', kind: 'video' }), {})).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining('Vulkan'),
+  })
+})

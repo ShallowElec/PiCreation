@@ -59,8 +59,9 @@ export interface ProcessSpec {
    * Its stderr goes to the app's log under the plugin, each line's level told from its words: `python` knows tracebacks
    * and Python's errors, `plain` (the default) warnings and errors in words. Lines that contain `skip`, or one of several,
    * as plain text, not a pattern (such as `it/s]` for progress bars), are left out of the log and of failure messages.
+   * Set `skip` to `true` to leave out all stderr, including from `run()`'s tail. `onLine` still hears every line.
    */
-  log?: { stderr?: 'python' | 'plain'; skip?: string | string[] }
+  log?: { stderr?: 'python' | 'plain'; skip?: true | string | string[] }
 }
 
 /** Where a supervised program stands. */

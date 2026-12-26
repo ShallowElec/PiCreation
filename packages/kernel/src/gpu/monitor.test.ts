@@ -80,6 +80,42 @@ describe('GpuMonitor', () => {
     },
   )
 
+  it('takes a request peak only from its own processes, even when a higher reported figure hides every change', async () => {
+    const ours = { pid: 100, name: 'python', bytes: 6 * GiB }
+    const { gpu } = monitor({ used: 14 * GiB, processes: [ours, { pid: 7, name: 'blender', bytes: 8 * GiB }] }, [
+      { plugin: 'picreation.comfyui', reported: 10 * GiB, busy: true },
+    ])
+    await gpu.measure()
+    const finish = gpu.track('picreation.comfyui')
+    ours.bytes = 2 * GiB
+    await gpu.measure()
+    ours.bytes += 32 * MiB
+    await gpu.measure()
+    ours.bytes = GiB
+    await gpu.measure()
+    expect(finish()).toBe(2 * GiB + 32 * MiB)
+  })
+
+  it('does not count a look that was already in progress when the request started', async () => {
+    const { gpu } = monitor({ used: 4 * GiB, processes: [{ pid: 100, name: 'python', bytes: 3 * GiB }] })
+    const earlier = gpu.measure()
+    const finish = gpu.track('picreation.comfyui')
+    await earlier
+    expect(finish()).toBeUndefined()
+  })
+
+  it('does not assign a shared process peak to either overlapping request, or carry it into the next one', async () => {
+    const { gpu } = monitor({ used: 4 * GiB, processes: [{ pid: 100, name: 'python', bytes: 3 * GiB }] })
+    const first = gpu.track('picreation.comfyui')
+    const second = gpu.track('picreation.comfyui')
+    await gpu.measure()
+    expect(first()).toBeUndefined()
+    expect(second()).toBeUndefined()
+    const next = gpu.track('picreation.comfyui')
+    await gpu.measure()
+    expect(next()).toBe(3 * GiB)
+  })
+
   it('tells the pages only when a figure moved by more than 64 MiB or someone came or went', async () => {
     const look = { used: 4 * GiB, processes: [{ pid: 7, name: 'blender', bytes: GiB }] }
     const { gpu, emitted } = monitor(look)

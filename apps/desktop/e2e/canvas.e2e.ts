@@ -27,6 +27,7 @@ import {
 const PROBING = [
   'picreation.a1111',
   'picreation.backend-diffusers',
+  'picreation.diffusion-servers',
   'picreation.backend-moss',
   'picreation.backend-onnx',
   'picreation.backend-sdcpp',
@@ -2835,7 +2836,25 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await card.locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
     await expect(window.getByText('选择「MOSS-Image SFT」的运行位置')).toBeVisible()
-    await window.getByRole('menuitemradio', { name: '第二个演示后端' }).click()
+    const choices = window.locator('.places')
+    const twin = choices.getByRole('menuitemradio', { name: '第二个演示后端' })
+    await expect(twin).toContainText('FP16')
+    await expect(twin).toContainText('暂无实测')
+    await expect(choices).not.toContainText(/最快|最省显存|本机实测/)
+    const more = choices.getByRole('menuitem', { name: '更多运行方案' })
+    await expect(more).toHaveAttribute('aria-expanded', 'false')
+    await expect(choices.getByText('Q4_K')).toHaveCount(0)
+    await more.click()
+    await expect(more).toHaveAttribute('aria-expanded', 'true')
+    const alternative = choices.locator('.place-option').filter({ hasText: 'Q4_K' })
+    await expect(alternative.getByText('Q4_K')).toBeVisible()
+    await expect(alternative.getByText('GGUF')).toBeVisible()
+    await expect(alternative.getByText('另需下载 1.5 GB')).toBeVisible()
+    await expect(alternative.getByRole('button', { name: '去获取模型' })).toBeVisible()
+    // The second file is not a third choice and opening it did not silently switch where the model runs.
+    await expect(choices.getByRole('menuitemradio')).toHaveCount(2)
+    await expect(where).toHaveText('选择位置')
+    await twin.click()
     await expect(where).toHaveText('第二个演示后端')
     await card.locator('.card2d-field').click()
     await window.keyboard.type('灯塔')
@@ -2859,6 +2878,14 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await expect(inspectorOf(window).getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
     await expect(node(window, '灯塔').locator('.card2d-run')).toBeEnabled()
     await expect(node(window, '灯塔').locator('.card2d-go')).not.toHaveClass(/\bblocked\b/)
+    // The same disclosure in the inspector takes the user to the actual download, not another model picker.
+    await inspectorOf(window).getByRole('button', { name: '第二个演示后端', exact: true }).click()
+    await window.getByRole('menuitem', { name: '更多运行方案' }).click()
+    const alternative = window.locator('.place-option').filter({ hasText: 'Q4_K' })
+    await alternative.getByRole('button', { name: '去获取模型' }).click()
+    const offered = window.locator('.models-offered .library-name', { hasText: 'MOSS-Image SFT Q4' })
+    await expect(offered).toBeVisible()
+    await expect(offered).toBeInViewport()
   } finally {
     await second.close()
   }

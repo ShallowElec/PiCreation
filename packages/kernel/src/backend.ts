@@ -34,6 +34,8 @@ import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugi
 import { MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
+import type { RunHistory } from './performance'
+import { measured, workload } from './shared/performance'
 import { APP } from './shared/aiLabel'
 import type { BackendInfo, BackendSummary, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
@@ -50,6 +52,7 @@ import {
   sumCosts,
   type Input,
   type MadeCast,
+  type Offering,
   type Provenance,
   type Recipe,
 } from './shared/image'
@@ -67,6 +70,7 @@ import {
   type LibraryEntry,
 } from './shared/models'
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
+import { visibleValues } from './shared/regions'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -317,6 +321,7 @@ export interface DeclaredBackend {
   id: string
   name: string
   plugin: string
+  variants?: NonNullable<BackendSummary['variants']>
   /** The version of the plugin, which each result it makes records. */
   version: string
   /** Its plugin was written by an agent from a platform's docs, so its errors count towards a repair (providerHealth.ts). */
@@ -534,7 +539,7 @@ const charges = ({ cloud, models }: BackendCatalog, model: string): boolean =>
 export function requestFor(
   job: Job,
   index: number,
-  catalog: Pick<BackendCatalog, 'controls'>,
+  catalog: BackendCatalog | { controls: BackendCatalog['controls']; offering?: Offering; on?: string | undefined },
   assetPath: (asset: string) => string | null,
   dir: string,
 ): GenerateRequest {
@@ -549,7 +554,9 @@ export function requestFor(
   const references = job.inputs.filter((i) => i.role === 'reference')
   const adapter = r.control.adapter || catalog.controls[0]?.id
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
-  const plugins = currentValues(r)
+  // A decision must refer to exactly the layout the selected engine will receive.
+  const values = currentValues(r)
+  const plugins = 'models' in catalog ? visibleValues(values, catalog, r) : visibleValues(values, catalog.offering, r, catalog.on)
   return {
     kind: r.output,
     ...sampling(r),
@@ -878,6 +885,7 @@ export class Backends {
   /** The id a worker's clients know a choice of no file by whose own id holds a path (constructor). */
   readonly #naming: ((backend: string, id: string) => string) | undefined
   readonly #upright: (file: string) => Promise<string>
+  readonly #history: Pick<RunHistory, 'begin' | 'list' | 'devices'> | undefined
 
   /**
    * `credentials` are what a plugin's backends sign in with for an account. A call that names no account, as a worker's
@@ -899,7 +907,9 @@ export class Backends {
     naming?: (backend: string, id: string) => string,
     upright: (file: string) => Promise<string> = async (file) => file,
     shown: (said: string) => string = (said) => shownSaid(said, []),
+    history?: Pick<RunHistory, 'begin' | 'list' | 'devices'>,
   ) {
+    this.#history = history
     this.#shown = shown
     this.#upright = upright
     this.#naming = naming
@@ -1466,6 +1476,32 @@ export class Backends {
     return offered && { on, model, prices: offered.prices ?? [] }
   }
 
+  /** A service without a price or a worker's local runtime is not necessarily running on this computer. */
+  #performance(d: DeclaredBackend, c: BackendCatalog | undefined): Pick<BackendSummary, 'local' | 'build' | 'history' | 'variants'> {
+    if (d.machine !== undefined || d.billed || c?.cloud) return {}
+    const variants = d.variants ? { variants: d.variants } : {}
+    if (!c?.local) return variants
+    const active = this.#libraries.get(d.id)?.items.find((i) => i.kind === 'engine' && i.active)
+    const build = [d.version, c.engine?.version, active?.id, c.profile].filter(Boolean).join(' · ')
+    const history = this.#history?.list(d.id)
+    return { ...variants, local: true as const, build, ...(history?.length ? { history } : {}) }
+  }
+
+  #timing({ backend, catalog }: Pick<Ready, 'backend' | 'catalog'>, model: ModelChoice | undefined, job: Job) {
+    if (!this.#history || !catalog.local || !model || model.processorOnly || pathIn(model.id) || pathIn(model.name)) return
+    const d = this.#declared.find((d) => d.id === backend)
+    if (!d) return
+    const runtime = this.#performance(d, catalog)
+    if (!runtime.build) return
+    const work = workload(job.recipe, job.inputs)
+    const history = this.#history
+    const { build } = runtime
+    return {
+      seconds: measured({ ...runtime, ...(catalog.engine ? { engine: catalog.engine } : {}) }, model, history.devices(), work).seconds,
+      start: () => history.begin(backend, d.plugin, model, build, work),
+    }
+  }
+
   /**
    * The backends and their models as `account` sees them: where they chose models to run, their keys and key checks.
    * Someone who `runsMachine` is offered the models people brought as anyone is, and still has every one in the
@@ -1541,6 +1577,7 @@ export class Backends {
           name: d.name,
           plugin: d.plugin,
           ready: c?.ready ?? false,
+          ...this.#performance(d, c),
           ...(c?.cloud ? { cloud: true } : {}),
           ...(d.machine === undefined ? {} : { machine: d.machine }),
           ...(d.machineOffline ? { machineOffline: true as const } : {}),
@@ -1814,8 +1851,10 @@ export class Backends {
     if (issue) return { ok: false, reason: issue }
     const answer = await calls.check(backend, requestFor(asked, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
     const model = catalog.models.find((m) => m.id === asked.recipe.model)
-    const rate = answer.ok && model ? rateOf(model) : undefined
-    return rate ? { ...answer, rate } : answer
+    if (!answer.ok || !model) return answer
+    const rate = rateOf(model)
+    const seconds = this.#timing({ backend, catalog }, model, asked)?.seconds
+    return { ...answer, ...(rate ? { rate } : {}), ...(seconds !== undefined ? { seconds } : {}) }
   }
 
   /**
@@ -2177,7 +2216,7 @@ export class Backends {
       ...(sizes ? { sizes } : {}),
       ...(shown ? { shown } : {}),
       free: !this.#paid(chosen),
-      plain: !!this.#catalogs.get(chosen.ready.backend)?.plainInputs,
+      plain: this.#plainInputs(chosen.ready.backend, on.id),
       progress,
     })
   }
@@ -3008,7 +3047,9 @@ export class Backends {
         throw collected ? collected.failed(error, error) : error
       }
       const { backend, catalog, calls } = on
-      const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
+      const model = catalog.models.find((m) => m.id === job.recipe.model)
+      const timing = !sent && state === undefined ? this.#timing(on, model, job) : undefined
+      const typical = timing?.seconds ?? model?.seconds
       const dir = await this.#folder(backend, 'run')
       try {
         const request = { ...(sent?.request ?? requestFor(job, i, catalog, assetPath, dir)), dir, preview: join(dir, 'preview.png') }
@@ -3026,6 +3067,8 @@ export class Backends {
         // leave the share and the time left as its last word put them; the time since then moves them on.
         const ticking = typical === undefined ? undefined : setInterval(() => said.fraction === undefined && show(said), TICK_MS).unref()
         let made: Made
+        const finish = timing?.start()
+        let completed = false
         try {
           if (!collected) signal.throwIfAborted()
           made = await this.#request(
@@ -3058,8 +3101,10 @@ export class Backends {
                 }
               : hooks.paid && ((to, r, price) => hooks.paid?.(i, to, r, price)),
           )
+          completed = !signal.aborted && !made.note && made.outputs.length === 1
         } finally {
           clearInterval(ticking)
+          finish?.(completed)
         }
         const seed = made.seed ?? request.seed ?? undefined
         await hooks.made(i, { ...made, ...(seed === undefined ? {} : { seed }) })
@@ -3181,7 +3226,7 @@ export class Backends {
     if (paid && 'made' in paid) return paid.made
     const state = paid?.state ?? call.state
     // One picked up again was sent already. A remote machine's catalog does not say so here: its own kernel does this.
-    const plain = this.#catalogs.get(backend)?.plainInputs && state === undefined
+    const plain = state === undefined && this.#plainInputs(backend, request.model)
     const sent = plain ? await withPlainInputs(request) : request
     try {
       const made = await calls.generate(backend, sent, {
@@ -3205,6 +3250,11 @@ export class Backends {
       const shown = this.#shownFailure(error, message, declared)
       throw paid ? paid.failed(shown, error) : shown
     }
+  }
+
+  #plainInputs(backend: string, model: string): boolean {
+    const catalog = this.#catalogs.get(backend)
+    return catalog?.models.find((m) => m.id === model)?.plainInputs ?? !!catalog?.plainInputs
   }
 
   /** `error` of a request to `declared`, saying `message`, as its run's failure shows on the canvas. */

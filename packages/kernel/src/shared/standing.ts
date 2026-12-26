@@ -38,8 +38,8 @@ export const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] 
  * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
  * since its card then shows the progress. One that has not reported yet, or says what it is busy with, as while it
  * starts its engine, is starting. A backend that offers builds and has none on disk, or could not list any, or lacks
- * an environment, is not installed, which is no failure. One with no library and no environment, such as a WebUI of
- * the user's own that is not running, is not connected. What the app installed and does not run has failed, unless
+ * an environment, is not installed, which is no failure. A service the user runs can have a library of its own
+ * that offers nothing until connected. What the app installed and does not run has failed, unless
  * the backend says a model is all it lacks: one that lists none because it did not start has failed.
  */
 export function engineState(
@@ -50,9 +50,10 @@ export function engineState(
   if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
   if (b.ready) return 'ready'
   if (b.starting || b.busy !== undefined) return 'starting'
-  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library?.problem !== undefined)) return 'absent'
+  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library?.problem !== undefined || b.library?.unsupported))
+    return 'absent'
   if (envs.some((e) => e.state === 'absent')) return 'absent'
-  if (b.library === undefined && envs.length === 0) return 'unset'
+  if (!envs.length && (!b.library || (!b.library.items.length && !b.noModels))) return 'unset'
   return b.noModels && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
 }
 

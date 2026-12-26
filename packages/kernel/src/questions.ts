@@ -346,7 +346,7 @@ function generation(document: ProjectDocument, id: string, recipe: Recipe, prepa
   // A draft can still lack its adapter. There is no request to compare until the model can run.
   if (layout && !recipe.control.adapter && !controls.length) return [prepared?.on, job]
   const skip = job.skip ?? 0
-  const request = requestFor(job, skip, { controls }, (asset) => asset, '')
+  const request = requestFor(job, skip, prepared ?? { controls }, (asset) => asset, '')
   // Queued inputs are read again by source, after upstream runs may have replaced the picture they show.
   const sources = job.inputs.flatMap(({ role, node }) => (isSettingNode(node) ? [] : [[role, node] as const]))
   // Each role has its own request field. Keep the order within one field, notably the list of references.

@@ -23,9 +23,11 @@ import { explainIssues } from './issues'
  * whether an importer keeps what it reads, a failure's code for a job whose result came too late, an edit step's icon,
  * group, order, button word and whether it is retired, how a model that takes no mask is shown a selection, a redraw of
  * a picture made wider, that a number is the strength of a redraw through a mask, the words a step needs where its
- * model takes none, and the most reference pictures a model takes.
+ * model takes none, and the most reference pictures a model takes. 0.7.4 adds local execution and measurements
+ * of a backend's model variants. 0.7.5 lets a plugin keep all stderr out of logs and failure messages. 0.7.6 lets
+ * individual models override the backend's handling of transparent inputs and each engine show its own connection fields.
  */
-export const API_VERSION = '0.7.3'
+export const API_VERSION = '0.7.6'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

@@ -754,6 +754,20 @@ describe('recipe files', () => {
     expect(readImage((await kernel.session()).document.nodes[a2 ?? ''])?.recipe?.plugins).toEqual(plugins)
   })
 
+  it('keeps the editable lettering of the shown result when the layout on its card has since changed', async () => {
+    const title = { label: 'text', caption: '蓝色标题', text: '风起\n云涌', bbox: [0.1, 0.2, 0.9, 0.4] }
+    const plugins = { 'picreation.backend-moss': { regions: [title] } }
+    const id = await picture('海报', { ...recipe('海岸', 2), plugins })
+    const [first] = readImage((await kernel.session()).document.nodes[id])!.results
+    const newer = recipe('海岸', 3)
+    const results = [first, { ...first, made: { recipe: newer, inputs: [], seed: 3 } }]
+    await kernel.execute({ command: 'node.setParams', args: { id, params: { recipe: newer, results, current: 0 } } })
+    const file = recipeFile((await kernel.session()).document, [id], [], maskOnly)
+    const imported = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
+    if (typeof imported === 'string') throw new Error(imported)
+    expect(imported.nodes[0]?.params.recipe).toMatchObject({ prompt: '海岸', plugins })
+  })
+
   it('carry the description a text on an old line gives a picture, not the one under it', async () => {
     const a = await picture('甲', recipe('甲自己的描述', 2))
     const made = await kernel.execute({

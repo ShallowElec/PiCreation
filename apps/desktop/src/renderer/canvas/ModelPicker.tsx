@@ -1,8 +1,8 @@
 /**
  * Choosing a recipe's model and where it runs. The model picker lists each model once, however many backends offer it,
  * with what it can do and where it can run; the ones that cannot run now are folded away, each with its reason. The
- * place chooser lists every backend that offers a model, with what a run costs there and about how long it takes, and
- * on this machine or a remote one whether the model fits that graphics card. A remote machine's places say how its
+ * place chooser lists every backend that offers a model, with what a run costs there and what comparable runs took.
+ * Other weights of the same revision are never places to run these weights. A remote machine's places say how its
  * connection stands; one not connected cannot be chosen until it is. A model several backends offer asks the first
  * time it is used, and keeps the answer; one with a single backend uses it without asking. A run never moves to
  * another backend on its own: when the chosen one cannot run, the run button says why.
@@ -10,11 +10,24 @@
 import type { ProjectDocument } from '@picreation/core'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState, type PluginInfo } from '@picreation/kernel/shared/api'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { gb } from '@picreation/kernel/shared/gpu'
-import { canMake, fitRecipe, inputIssue, placeOf, placesOf, readImage, type Recipe, type Socket } from '@picreation/kernel/shared/image'
+import {
+  canMake,
+  fitRecipe,
+  inputIssue,
+  placeOf,
+  placesOf,
+  readImage,
+  takes,
+  type Recipe,
+  type Socket,
+} from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { compareEngines, moreOptions, type EngineOption, type EnginePerformance } from '@picreation/kernel/shared/performance'
+import { sizeText } from '@picreation/kernel/shared/size'
 import { isFile } from '@picreation/kernel/shared/readiness'
 import {
   engineState,
@@ -33,14 +46,16 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
-import { Again, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
-import { capabilityTags, FAMILIES, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
+import { heldBy, OFFERED } from '../chrome/settings/Models'
+import { Again, ChevronDown, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
+import { capabilityTags, FAMILIES, modelTitle, OWN_MACHINE, priceText } from '../labels'
 import { holds, useStore, type State, type Store } from '../store'
 import { jump, placeAt, type Where } from '../places/places'
 import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, Stat, StateBadge } from '../ui/labels'
-import { Meter } from '../ui/meters'
+import { incompatible, planOf, sourceOf, workOf, type ForRun } from './engineTime'
+import './engineChoices.css'
 
 /**
  * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), what a blocked run
@@ -553,14 +568,142 @@ function ModelRow({
   )
 }
 
-/**
- * Where `model` can run, each backend that offers it: what a run there costs and about how long it takes, and on this
- * machine or a remote one its file's size against that graphics card's memory. The quickest one is marked; one whose
- * platform has no key yet links to where it is filled in. A remote machine's shows its state and rate, and while it is
- * not connected cannot be chosen, saying why, with 连接 when connecting is what it waits for. The time is what the
- * check of picture `node` says where it runs now, else what the place declares or the project's runs there took.
- * `choose` makes one the model's own.
- */
+/** Only the time is multiplied by the number made in sequence, never the memory needed at once. */
+function readings(facts: EnginePerformance | undefined, count: number, estimate?: number, cost?: string, local = !!facts) {
+  const seconds = facts?.seconds ?? estimate
+  const source = facts && sourceOf(facts)
+  const stats: [string, string][] = []
+  if (seconds !== undefined) stats.push([source ?? '引擎估算', `约 ${Math.max(1, Math.round(seconds * count))} 秒`])
+  else if (local) stats.push(['用时与显存峰值', '暂无实测'])
+  if (facts?.peakBytes) stats.push([facts.source === 'local' ? '观测显存峰值' : '测试显存峰值', gb(facts.peakBytes)])
+  else if (facts?.source === 'local') stats.push(['观测显存峰值', '暂无实测'])
+  if (facts?.benchmark?.ramBytes) stats.push(['测试内存峰值', gb(facts.benchmark.ramBytes)])
+  if (cost) stats.push(['花费', cost])
+  return stats
+}
+
+function Stats({ values }: { values: [string, string][] }) {
+  if (!values.length) return null
+  return (
+    <span className="place-stats">
+      {values.map(([label, value]) => (
+        <Stat key={label} label={label} mono={/\d/.test(value)}>
+          {value}
+        </Stat>
+      ))}
+    </span>
+  )
+}
+
+/** The full report is one click away; a measurement of another task is not evidence for this one. */
+function Report({ facts }: { facts: EnginePerformance | undefined }) {
+  const b = facts?.published ?? facts?.benchmark
+  if (!b) return null
+  // A second source is per request, never a way to fill missing readings of the local run.
+  const label = facts?.published
+    ? [
+        sourceOf({ source: b.source }),
+        `${b.seconds} 秒 / 次`,
+        b.peakBytes && `显存峰值 ${gb(b.peakBytes)}`,
+        b.ramBytes && `内存峰值 ${gb(b.ramBytes)}`,
+      ]
+    : ['测试来源']
+  return (
+    <a className="link place-report" href={b.url} target="_blank" rel="noreferrer">
+      {[...label, b.gpu, b.version, b.date].filter(Boolean).join(' · ')}
+    </a>
+  )
+}
+
+const OPTION_STATE = { paused: '已暂停', downloading: '下载中', failed: '下载失败', blocked: '暂不可用' }
+
+function optionStatus({ state, remainingBytes }: EngineOption): string {
+  if (state === 'ready') return '可直接运行 · 无需下载'
+  if (state === 'blocked' && remainingBytes === undefined) return OPTION_STATE.blocked
+  const prefix = state === 'paused' || state === 'downloading' ? '剩余' : '另需下载'
+  const amount =
+    remainingBytes === undefined ? '需下载 · 大小未知' : remainingBytes === 0 ? '无需下载' : `${prefix} ${sizeText(remainingBytes)}`
+  return state === 'available' ? amount : `${OPTION_STATE[state]} · ${amount}`
+}
+
+/** Other files of the same revision, not radios: opening their page cannot change the picture or its run location. */
+function OtherWeights({
+  options,
+  models,
+  library,
+  count,
+  open,
+}: {
+  options: EngineOption[]
+  models: BackendModel[]
+  library: LibraryEntry[]
+  count: number
+  open(to: Where): void
+}) {
+  const [shown, setShown] = useState(false)
+  if (!options.length) return null
+  return (
+    <div className="place-options">
+      <button className="link" role="menuitem" aria-expanded={shown} onClick={() => setShown(!shown)}>
+        更多运行方案
+        <ChevronDown />
+      </button>
+      {shown && (
+        <>
+          <p className="places-note">以下是不同权重，需在「模型」中另选。</p>
+          {options.map((option) => {
+            const { backend, variant, item, model, state, problem } = option
+            const name = model?.name ?? item?.name ?? variant.name
+            const file = model && (entryOf(model, library) ?? library.find((f) => f.id === model.id))
+            const row = item ?? backend.library?.items.find((i) => i.kind === 'model' && i.id === model?.id)
+            const target = file
+              ? { ...placeAt('models'), search: file.card.name }
+              : row && {
+                  ...(heldBy(backend, models, row) ? placeAt('models') : OFFERED),
+                  setting: itemOffered(backend.id, row.id),
+                }
+            return (
+              <div key={`${backend.id}:${model?.id ?? item?.id}`} className="place-option">
+                <span className="place-name">
+                  {backend.name}
+                  <Chip>{variant.precision}</Chip>
+                  <Chip>{variant.format}</Chip>
+                </span>
+                <span>{name}</span>
+                {option.recommended && option.reason && <span className="picker-why">推荐：{option.reason}</span>}
+                {problem && <span>{problem}</span>}
+                {state !== 'blocked' && (
+                  <>
+                    <Stats values={readings(option, count)} />
+                    <Report facts={option} />
+                  </>
+                )}
+                {variant.note && <span className="picker-why">{variant.note}</span>}
+                <div className="place-path">
+                  <span>{optionStatus(option)}</span>
+                  <span className="links">
+                    {(!target || (!backend.ready && !backend.noModels)) && (
+                      <button className="link" onClick={() => open(placeAt('engine', backend.plugin))}>
+                        去引擎与平台
+                      </button>
+                    )}
+                    {target && (
+                      <button className="link" onClick={() => open(target)}>
+                        {target.section === 'models' ? '去模型库' : '去获取模型'}
+                      </button>
+                    )}
+                  </span>
+                </div>
+              </div>
+            )
+          })}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** What each place takes for the current picture. Only a place that can be picked participates in a comparison. */
 export function PlaceChooser({
   store,
   info,
@@ -569,21 +712,21 @@ export function PlaceChooser({
   gpu,
   model,
   node = '',
+  draft,
   refs = [],
   tier,
   ask,
   places,
   choose,
+  close,
   onKeys,
-}: {
+}: ForRun & {
   store: Store
   info: BackendInfo
   doc: ProjectDocument
   library: LibraryEntry[]
   gpu: GpuState
   model: string
-  /** The picture whose 运行于 this is, checked where it runs; none for a model chosen elsewhere, as an edit step's. */
-  node?: string
   /** The recipe's own record of its models, which names one no backend and no library entry here does. */
   refs?: Recipe['refs']
   tier: string
@@ -592,30 +735,52 @@ export function PlaceChooser({
   /** When adding from a picture, only locations that accept the requested use. */
   places?: readonly string[]
   choose(backend: string): void
+  close?(): void
   onKeys(plugin: string): void
 }) {
   const envs = useStore(store, (s) => s.envs)
-  const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
   const at = placeOf(info, model)
   const entries = (places ?? placesOf(info, model)).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
   const name = modelTitle(info, library, { model, refs })
-  // The kernel checks a picture only where it runs now, so another place's time is what it declares or took before.
-  const check = useCheck(store, node, [])?.[0]?.result
-  const checked = at !== undefined && check?.ok ? check.seconds : undefined
-  // A run makes the picture's 数量 one after another, as its card's estimate counts them; an edit step's model makes one.
-  const count = readImage(doc.nodes[node])?.recipe?.count ?? 1
-  const seconds = new Map(
-    entries.map((m) => {
-      const one = (m.backend === at ? checked : undefined) ?? runSeconds(m, results)
-      return [m.backend, one === undefined ? undefined : one * count]
-    }),
-  )
-  const timed = entries.filter((m) => seconds.get(m.backend) !== undefined && !placeBlocker(info, envs, model, m.backend))
-  const fastest =
-    timed.length > 1 ? timed.reduce((a, b) => ((seconds.get(b.backend) ?? 0) < (seconds.get(a.backend) ?? 0) ? b : a)) : undefined
-  const machineOf = (backend: string) => info.backends.find((b) => b.id === backend)?.machine
-  const remote = entries.some((m) => machineOf(m.backend) !== undefined)
+  const own = readImage(doc.nodes[node])?.recipe
+  const plan = own?.model === model ? planOf(doc, info, node, own) : draft?.recipe.model === model ? draft : undefined
+  const work = plan && workOf(plan)
+  const count = plan?.recipe.count ?? 1
+  const check = useCheck(store, own?.model === model ? node : '', [])?.[0]?.result
+  const remote = entries.some((m) => info.backends.find((b) => b.id === m.backend)?.machine !== undefined)
   const { machines } = useMachines(store, remote)
+  const rows = entries.map((m) => {
+    const platform = info.backends.find((b) => b.id === m.backend)
+    const id = platform?.machine
+    const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
+    const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
+    const blocker = placeBlocker(info, envs, model, m.backend)
+    const refusal = m.backend === at && check && !check.ok ? check.reason || '未通过生成前检查' : undefined
+    const blocked = away ?? blocker?.reason ?? incompatible(info, m, plan) ?? refusal
+    return { m, platform, machine, blocker, blocked }
+  })
+  // A wire's destination may be one of only a subset of the model's places.
+  const allowed = new Set(rows.filter((r) => !r.blocked).map(({ m }) => m.backend))
+  const comparison = compareEngines(info, model, gpu.devices, work, (id) => !allowed.has(id))
+  const options = moreOptions(info, model, gpu.devices, work, (m) =>
+    m.id === model ? rows.find((r) => r.m === m)?.blocked : incompatible(info, m, plan),
+  )
+  const open = (to: Where) => {
+    close?.()
+    jump(store, to)
+  }
+  const taken = plan && takes(info, plan.recipe)
+  const context =
+    work &&
+    [
+      taken?.size && `${work.width} × ${work.height}`,
+      taken?.steps && `${work.steps} 步`,
+      work.frames && `${work.frames} 帧`,
+      work.inputs > 0 && `${work.inputs} 张输入`,
+      count > 1 && `共 ${count} ${work.output === 'image' ? '张' : '段'}`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
   return (
     <div className="places">
       <div className="menu-head">选择「{name}」的运行位置</div>
@@ -624,25 +789,46 @@ export function PlaceChooser({
           {places ? '记住本次选择，可在「运行于」更改。' : '第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。'}
         </p>
       )}
-      {entries.map((m) => {
+      {context && <p className="places-note ui-digits">{context}</p>}
+      {rows.map(({ m, platform, machine, blocker, blocked }) => {
         const { name: where, cloud } = placeName(info, m.backend)
-        const id = machineOf(m.backend)
-        const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
-        const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
-        const blocker = placeBlocker(info, envs, model, m.backend)
-        const platform = info.backends.find((b) => b.id === m.backend)
-        const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : unreachedTip(info, m.backend))
-        const tip = away ?? blocker?.reason ?? unreachedTip(info, m.backend)
+        const id = platform?.machine
+        const why = blocked ?? unreachedTip(info, m.backend)
+        const facts = comparison.get(m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
         // A machine's rate is its chip; one not heard of yet may have one.
         let cost: string | undefined
         if (price) cost = price.amount ? priceText(price) : '免费'
         else if (!machine?.rate && (cloud || platform?.billed)) cost = '价格未知'
         else if (id === undefined || (machine && !machine.rate)) cost = '免费'
-        const s = seconds.get(m.backend)
-        const size = entryOf(m, library)?.size
-        const vram = id === undefined ? gpu.devices[0]?.totalBytes : machine?.gpus?.[0]?.totalBytes
+        const local = !cloud && id === undefined
+        const checked = m.backend === at && check?.ok ? check.seconds : undefined
+        // A generic duration in the catalog or a check does not time this workload on this computer.
+        const estimate = blocked || facts ? undefined : (checked ?? m.seconds)
+        const stats = readings(blocked ? undefined : facts, count, estimate, cost, local && !blocked)
+        const file = local ? entryOf(m, library) : undefined
+        const weights = [
+          facts && !blocked && '可直接运行',
+          facts?.variant?.precision,
+          facts?.variant?.format ?? file?.format,
+          file?.size && `文件 ${sizeText(file.size)}`,
+          !blocked && facts?.benchmark && '本机暂无实测',
+          local && !facts && estimate !== undefined && '暂无实测',
+        ]
+          .filter(Boolean)
+          .join(' · ')
         const connect = machine && (machine.state.state === 'disconnected' || machine.state.state === 'failed')
+        const recommend = comparison.size > 1 && facts?.recommended
+        const description = [
+          why,
+          weights,
+          ...stats.map(([label, value]) => `${label}：${value}`),
+          recommend && `推荐：${facts.reason}`,
+          facts?.fastest && '最快',
+          facts?.economical && '最省显存',
+        ]
+          .filter(Boolean)
+          .join('，')
         return (
           <div key={m.backend} className="place-row">
             <button
@@ -650,36 +836,29 @@ export function PlaceChooser({
               role="menuitemradio"
               aria-checked={m.backend === at}
               aria-label={where}
-              aria-disabled={away === undefined ? undefined : 'true'}
-              aria-description={tip}
-              data-tip={tip}
-              onClick={away === undefined ? () => choose(m.backend) : undefined}
+              aria-disabled={blocked ? 'true' : undefined}
+              aria-description={description}
+              data-tip={why}
+              onClick={blocked ? undefined : () => choose(m.backend)}
             >
               <span className="place-name">
                 {machine?.engines.find((e) => e.id === m.backend)?.name ?? where}
                 {machine ? <MachineChip m={machine} /> : <Chip tone={cloud ? 'info' : 'neutral'}>{placeKind(info, m.backend)}</Chip>}
                 {machine && <RateChip m={machine} />}
-                {m === fastest && <Chip tone="accent">最快</Chip>}
+                {recommend && (
+                  <Chip tone="accent" tip={facts.reason}>
+                    推荐
+                  </Chip>
+                )}
+                {facts?.fastest && <Chip tone="ok">最快</Chip>}
+                {facts?.economical && <Chip tone="ok">最省显存</Chip>}
                 <span className="menu-check" aria-hidden="true">
                   {m.backend === at && '✓'}
                 </span>
               </span>
-              <span className="place-stats">
-                {cost && <Stat label="花费">{cost}</Stat>}
-                {s !== undefined && (
-                  <Stat label="预计用时" mono>
-                    {`约 ${Math.max(1, Math.round(s))} 秒`}
-                  </Stat>
-                )}
-                {!cloud && size !== undefined && vram !== undefined && (
-                  <Meter
-                    label="显存"
-                    segments={[{ value: size, tone: size > vram ? 'danger' : 'ok' }]}
-                    max={vram}
-                    valueText={`${gb(size)} / ${gb(vram)}`}
-                  />
-                )}
-              </span>
+              {weights && <span className="picker-why">{weights}</span>}
+              <Stats values={stats} />
+              {recommend && facts.reason && <span className="picker-why">{facts.reason}</span>}
               {why && <span className="picker-why">{why}</span>}
             </button>
             {connect && (
@@ -690,14 +869,29 @@ export function PlaceChooser({
                 {machine.state.state === 'failed' ? <Again /> : <Link />}
               </IconButton>
             )}
-            {blocker?.fix === 'key' && blocker.plugin && platform && (
-              <button className="link" onClick={() => onKeys(blocker.plugin ?? '')}>
+            {blocker?.fix === 'key' && platform && (
+              <button className="link" onClick={() => onKeys(platform.plugin)}>
                 {keyAction(platform)}
               </button>
             )}
+            {!connect && platform && blocker?.fix === 'engine' && (
+              <button className="link" onClick={() => (id ? open(machineCard(id)) : onKeys(platform.plugin))}>
+                去引擎与平台
+              </button>
+            )}
+            {!blocker && !!m.lacking?.length && platform && (
+              <button
+                className="link"
+                onClick={() => (isFile(m) ? open({ ...placeAt('models'), search: m.name }) : onKeys(platform.plugin))}
+              >
+                {isFile(m) ? '去模型库' : '去引擎与平台'}
+              </button>
+            )}
+            {!blocked && <Report facts={facts} />}
           </div>
         )
       })}
+      <OtherWeights options={options} models={info.models} library={library} count={count} open={open} />
     </div>
   )
 }
@@ -720,7 +914,8 @@ export function ModelMenu({
   pick,
   close,
   onKeys,
-}: {
+  ...context
+}: ForRun & {
   store: Store
   doc: ProjectDocument
   info: BackendInfo
@@ -740,7 +935,9 @@ export function ModelMenu({
   if (asking) {
     return (
       <PlaceChooser
+        {...context}
         store={store}
+        close={close}
         info={info}
         doc={doc}
         library={library}

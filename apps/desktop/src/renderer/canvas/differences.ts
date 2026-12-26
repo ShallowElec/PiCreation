@@ -27,6 +27,7 @@ import {
   type ImageParams,
   type Result,
 } from '@picreation/kernel/shared/image'
+import { regionsOf, type Region } from '@picreation/kernel/shared/regions'
 import { settingsNamed } from '@picreation/kernel/shared/shotPlaces'
 import { tierName } from '../labels'
 
@@ -165,6 +166,19 @@ export function differences(then: Result | undefined, now: Result | undefined, n
     const [was, is] = [r.plugins?.[plugin] ?? {}, s.plugins?.[plugin] ?? {}]
     for (const id of new Set([...Object.keys(was), ...Object.keys(is)])) {
       if (equal(was[id], is[id])) continue
+      if (plugin === 'picreation.backend-moss' && id === 'regions') {
+        const before = regionsOf(r)
+        const after = regionsOf(s)
+        const index = before.findIndex((region, i) => !equal(region, after[i]))
+        const first = index === -1 ? before.length : index
+        out.push({
+          kind: 'settings',
+          field: `plugins ${plugin} ${id}`,
+          label: '画面布局',
+          values: { then: layoutSummary(before, first), now: layoutSummary(after, first) },
+        })
+        continue
+      }
       const field = name.field(plugin, id, r) ?? name.field(plugin, id, s)
       const label = r.modelFields?.[plugin]?.[id]?.title ?? s.modelFields?.[plugin]?.[id]?.title ?? field?.title ?? id
       const values = { then: fieldValue(field, was[id]), now: fieldValue(field, is[id]) }
@@ -172,6 +186,24 @@ export function differences(then: Result | undefined, now: Result | undefined, n
     }
   }
   return out
+}
+
+/** A comparison tip has room for the first changed box, not a whole layout. Position and size are relative to the picture. */
+function layoutSummary(regions: Region[], index: number): string {
+  if (!regions.length) return '无'
+  const count = `${regions.length} 个区域`
+  const region = regions[index]
+  if (!region) return count
+  const kind = { character: '人物', object: '物体', text: '文字' }[region.label]
+  const name = `${count}，${kind} ${index + 1}`
+  if (region.hidden) return `${name} 已隐藏`
+  const content = (region.label === 'text' && region.text ? `${region.text} · ${region.caption}` : region.caption)
+    .replace(/\s+/g, ' ')
+    .trim()
+  const words = content.length > 20 ? `${content.slice(0, 20)}…` : content
+  const [left, top, right, bottom] = region.bbox
+  const pct = (n: number) => `${Math.round(n * 1000) / 10}%`
+  return `${name}「${words}」左 ${pct(left)}，上 ${pct(top)}，${pct(right - left)} × ${pct(bottom - top)}`
 }
 
 /** A plugin field's value as the user reads it: an option by its title, on or off, the words or the number; one left out is its default. */

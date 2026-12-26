@@ -32,6 +32,7 @@ async function exec(
     command: f[program],
     args,
     signal: options.signal,
+    log: { skip: true },
     ...(options.env ? { env: options.env } : {}),
     onLine(stream, line) {
       if (stream === 'stderr') {

@@ -136,6 +136,7 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     await backend.refresh()
     expect(backend.catalog()).toMatchObject({
       ready: true,
+      local: true,
       models: [
         { id: 'sd_xl_base_1.0', name: 'sd_xl_base_1.0' },
         { id: 'dreamshaper_8', name: 'dreamshaper_8' },

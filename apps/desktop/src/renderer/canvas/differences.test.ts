@@ -101,6 +101,21 @@ it('a result made with 林夏 tells that she was taken off since, not that a sni
   })
 })
 
+it('names a moved box in the history and shows what changed even when the region count stayed the same', () => {
+  const placed = (left: number) => ({
+    plugins: { 'picreation.backend-moss': { regions: [{ label: 'object', caption: '灯塔', bbox: [left, 0.2, left + 0.3, 0.8] }] } },
+  })
+  const then = result(placed(0.1), 7, [])
+  const now = placed(0.6)
+  const doc = picture({ ...base, ...now }, false)
+  const p = doc.nodes['p']!
+  const shown = { ...doc, nodes: { p: { ...p, params: { ...(p.params as object), results: [then] } } } }
+  expect(changedSince(shown, 'p', names.field)).toBe('画面布局已更改')
+  expect(differences(then, result(now, 7, []), names).map(diffLine)).toEqual([
+    '画面布局：1 个区域，物体 1「灯塔」左 10%，上 20%，30% × 60% → 1 个区域，物体 1「灯塔」左 60%，上 20%，30% × 60%',
+  ])
+})
+
 it('a picture imported rather than made here has nothing to compare', () => {
   const imported = { asset: asset(1), width: 4, height: 3 }
   expect([differences(imported, result(), names), differences(result({}, 8), imported, names)]).toEqual([[], []])

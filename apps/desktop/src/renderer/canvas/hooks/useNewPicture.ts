@@ -60,14 +60,16 @@ export function useNewPicture({
   }, [refill, store])
   const blocked = draftBlocker(backend, recipe, envs)
   const sockets = inputs.map((i) => i.role)
-  const sent = useStore(store, (s) => act.newCast(s, of, inputs, recipe).flatMap((one) => one.adds).length)
-  const issue = cardInputIssue(backend, recipe, [...sockets, ...Array.from({ length: sent }, () => 'reference' as const)])
+  const sent = useStore(store, (s) => act.newCast(s, of, inputs, recipe).reduce((n, one) => n + one.adds.length, 0))
+  for (let i = 0; i < sent; i++) sockets.push('reference')
+  const issue = cardInputIssue(backend, recipe, sockets)
   const cost = useNewCost(
     store,
     recipe,
     others,
     inputs.flatMap(({ from, role }): Omit<Input, 'asset'>[] => (role === PROMPT ? [] : [{ role, node: from }])),
     of,
+    sockets,
   )
   const starts = startsFrom(backend, blocked)
   // Its run button's menu: the way out of a workflow its server's owner declined, where nothing changes the recipe until
@@ -99,6 +101,7 @@ export function useNewPicture({
     issue,
     starts,
     choosing,
+    draft: { recipe, sockets },
     menu: [menuOpen, setMenu] as const,
     go,
     cost,

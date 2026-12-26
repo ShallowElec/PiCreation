@@ -166,6 +166,49 @@ it('deletes what it fetched when cancelled, and offers it whole again', async ()
   expect(await there('encoder')).toBe(false)
 })
 
+it('resumes the paused model as the same request, so cancelling it still removes the completed parts', async () => {
+  const { lib, queue, deliver, asked } = await open([EDITOR])
+  lib.download(EDITOR.id)
+  await deliver('encoder')
+  const part = queue.list().find((d) => d.name === 'model')!
+  queue.pause(part.id)
+  await vi.waitFor(() => expect(queue.list().filter((d) => d.state === 'paused')).toHaveLength(2))
+  expect(item(lib)).toMatchObject({ paused: true, progress: { fraction: 0.3 } })
+  asked.length = 0
+  lib.download(EDITOR.id)
+  await vi.waitFor(() => expect(asked.sort()).toEqual(['model', 'vae']))
+  expect(item(lib)?.paused).toBeUndefined()
+  await queue.cancel(part.id)
+  expect(await there('encoder')).toBe(false)
+  expect(item(lib)).toMatchObject({ state: 'available', size: 100 })
+})
+
+it('continuing a model during the cancellation grace keeps every part past the original deadline', async () => {
+  const { lib, queue, deliver } = await open([EDITOR])
+  lib.download(EDITOR.id)
+  await deliver('encoder')
+  const part = queue.list().find((d) => d.name === 'model')!
+  queue.limit(0)
+  vi.useFakeTimers()
+  try {
+    await queue.cancelSoon(part.id)
+    expect(item(lib)?.paused).toBe(true)
+    lib.download(EDITOR.id)
+    await vi.advanceTimersByTimeAsync(8_000)
+  } finally {
+    vi.useRealTimers()
+  }
+  // Wait for any asynchronous deletion triggered by the deadline before inspecting the partial model.
+  await queue.close()
+  expect(
+    queue
+      .list()
+      .map((d) => d.state)
+      .sort(),
+  ).toEqual(['done', 'queued', 'queued'])
+  expect(await there('encoder')).toBe(true)
+})
+
 it('goes on with a download after a restart, still as one', async () => {
   const before = await open([EDITOR])
   before.lib.download(EDITOR.id)

@@ -1,5 +1,5 @@
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool, type ThinkingLevel } from '@earendil-works/pi-agent-core'
-import type { AssistantMessage, ImageContent, TextContent } from '@earendil-works/pi-ai'
+import { normalizeContext, type AssistantMessage, type ImageContent, type TextContent } from '@earendil-works/pi-ai'
 import type { Cost, LoginProvider } from '@picreation/plugin-api'
 import type { AgentModels } from './providers'
 
@@ -103,6 +103,8 @@ export interface BuiltInAgentOptions {
 
 const SUMMARY_LENGTH = 120
 
+const costOf = (message: AssistantMessage): Cost => ({ amount: message.usage.cost.total, currency: 'USD' })
+
 const textOf = (content: readonly { type: string; text?: string }[]) =>
   content.flatMap((block) => (block.type === 'text' && block.text ? [block.text] : [])).join('\n')
 
@@ -125,6 +127,28 @@ export class BuiltInAgent {
 
   constructor(o: BuiltInAgentOptions) {
     this.#o = o
+  }
+
+  /** A single response, without a conversation or a tool loop, even if the provider replies with a tool call. */
+  static async once(
+    models: Pick<AgentModels, 'stream'>,
+    model: Awaited<ReturnType<AgentModels['resolve']>>,
+    request: { systemPrompt: string; text: string; image?: ImageContent; effort: Exclude<ThinkingLevel, 'off'>; signal: AbortSignal },
+  ) {
+    const { systemPrompt, text, image, effort, signal } = request
+    const context = normalizeContext({
+      systemPrompt,
+      messages: [{ role: 'user', content: image ? [{ type: 'text', text }, image] : text, timestamp: Date.now() }],
+    })
+    const stream = await models.stream(model, context, { signal, reasoning: effort, maxRetries: 0 })
+    const reply = await stream.result()
+    const { stopReason } = reply
+    return {
+      cost: costOf(reply),
+      stopReason,
+      failure: stopReason === 'error' ? failureOf(reply.errorMessage ?? '') : undefined,
+      text: stopReason === 'stop' ? textOf(reply.content) : '',
+    }
   }
 
   async prompt(text: string, ctx: TurnOptions): Promise<TurnSummary> {
@@ -163,7 +187,7 @@ export class BuiltInAgent {
       const unsubscribe = agent.subscribe((event: AgentEvent) => {
         if (event.type === 'message_end' && event.message.role === 'assistant') {
           seen.last = event.message
-          this.#o.onUsage({ cost: { amount: event.message.usage.cost.total, currency: 'USD' }, billing })
+          this.#o.onUsage({ cost: costOf(event.message), billing })
           const reply = textOf(event.message.content)
           if (!reply) return
           summary.text = reply

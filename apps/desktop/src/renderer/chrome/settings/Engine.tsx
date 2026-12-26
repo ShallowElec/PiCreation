@@ -7,8 +7,17 @@
  */
 import { use, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
-import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
+import type {
+  BackendSummary,
+  ComponentInfo,
+  Contribution,
+  EnvInfo,
+  GpuState,
+  PluginInfo,
+  UpdatePolicy,
+} from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
@@ -17,7 +26,7 @@ import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Again, Close, Engine as EngineIcon, Eye, IconButton, Key, Layers, Log, Settings, Trash } from '../../icons'
+import { Again, Clock, Close, Engine as EngineIcon, Eye, IconButton, Key, Layers, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { dateTime, OWN_MACHINE, pasteText } from '../../labels'
 import { jump, placeAt, type Where } from '../../places/places'
@@ -35,6 +44,7 @@ import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
 import { ADD_MACHINE, REMOTE_MACHINES, RemoteMachines } from './Machines'
+import { PerformanceDetails, performanceSummary } from './Performance'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
@@ -453,6 +463,8 @@ export function engineInstall(b: BackendSummary, envs: readonly EnvInfo[]): { in
   }
 }
 
+type EnginePart = 'logs' | 'runtimes' | 'more' | 'performance'
+
 /** One of an engine card's actions: its icon with its name beside it, as an icon alone leaves it to be guessed. */
 function CardAction({ label, expanded, onClick, children }: { label: string; expanded?: boolean; onClick(): void; children: ReactNode }) {
   return (
@@ -489,16 +501,27 @@ function EngineCard({
   lead: boolean
   recommended: boolean
 }) {
-  const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
   const entries = useStore(store, (s) => s.contributions.entries)
+  const declared = entries.find((c): c is Contribution<'backends'> => c.kind === 'backends' && c.enabled && runsOn(c.plugin, c.id, b))?.data
+  const description = declared?.description ?? plugin?.description
+  const keys = declared?.credentialKeys
+  const credentials = keys ? plugin?.credentials.filter((c) => keys.includes(c.key)) : plugin?.credentials
+  const configurable = (plugin?.settings.length ?? 0) + (credentials?.length ?? 0) > 0
   const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
   const forRuntime = useStore(store, (s) => wanted && runtimes.some((c) => c.id === s.place.setting))
-  const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(forRuntime ? 'runtimes' : wanted && configurable ? 'more' : null)
-  const toggle = (part: 'logs' | 'runtimes' | 'more') => setOpen(open === part ? null : part)
+  const [open, setOpen] = useState<EnginePart | null>(forRuntime ? 'runtimes' : wanted && configurable ? 'more' : null)
+  const toggle = (part: EnginePart) => setOpen(open === part ? null : part)
+  const devices = useStore(store, (s) => s.gpu.devices)
+  const records = b.machine === undefined && !!(b.variants?.length || b.history?.length)
   // Why an engine of the person's own cannot be reached is news only once they set it up or ask it to connect.
-  const [connecting, setConnecting] = useState(plugin?.credentials.some((c) => c.saved) ?? false)
+  const [connecting, setConnecting] = useState(() => credentials?.some((c) => c.saved) ?? false)
   const state = engineState(b, envs)
-  const look = ENGINE_LOOK[state]
+  // A service may keep its own weights, so importing a file into the app's model grid would not give it a model.
+  const model =
+    state === 'empty'
+      ? b.library?.items.find((i) => i.kind === 'model' && i.state !== 'installed' && i.state !== 'update' && !b.unoffered?.includes(i.id))
+      : undefined
+  const look: Look = model ? { tone: 'neutral', label: '缺少模型' } : ENGINE_LOOK[state]
   const builds = engineBuilds(b)
   const installing = builds.find((i) => i.state === 'downloading')
   const failed = builds.find((i) => i.state === 'failed')
@@ -511,9 +534,9 @@ function EngineCard({
   const unsupported = b.library?.unsupported
   const fetch = state === 'absent' ? engineInstall(b, envs) : null
   // Its plugin takes the address of the engine where the person runs it, and they may have given it.
-  const addressed = plugin?.credentials.some((c) => c.type === 'text') ?? false
-  const reaches = plugin?.credentials.some((c) => c.type === 'text' && c.saved) ?? false
-  const connects = state === 'unset' || (state === 'absent' && addressed)
+  const addressed = credentials?.some((c) => c.type === 'text') ?? false
+  const reaches = credentials?.some((c) => c.type === 'text' && c.saved) ?? false
+  const connects = (state === 'unset' && (keys === undefined || !!credentials?.length)) || (state === 'absent' && addressed)
   const components = runtimes.filter((c) => c.owner === b.plugin)
   const sections = useSections(store)
   // It installs builds it could not list, as when the releases did not come: the card says why and offers to list them
@@ -523,8 +546,8 @@ function EngineCard({
   const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
   const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
   const told = state === 'failed' || state === 'starting' || (connects && connecting) || (unlisted && !sendsHere)
-  // Why it does not run, or what it is busy with while it starts.
-  const why = b.problem ?? b.busy
+  // The build can fail even while another one still runs.
+  const why = failed?.problem ?? (told ? (b.problem ?? b.busy) : undefined)
   const install = lead && !reaches ? 'pill primary engine-install' : 'pill engine-install'
   return (
     <Card className={`engine-card ${state}`}>
@@ -536,7 +559,7 @@ function EngineCard({
           {look.label}
         </Status>
       </header>
-      {plugin?.description && <p className="engine-about">{plugin.description}</p>}
+      {description && <p className="engine-about">{description}</p>}
       {state === 'installing' ? (
         <Installing item={installing} envs={envs} />
       ) : state === 'absent' ? (
@@ -565,9 +588,9 @@ function EngineCard({
           )}
         </span>
       )}
-      {told && why && (
-        <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
-          <SettingsText store={store} text={failed?.problem ?? why} />
+      {why && (
+        <p className={failed || state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
+          <SettingsText store={store} text={why} />
         </p>
       )}
       {refused?.problem && <p className="engine-problem bad">{refused.problem}</p>}
@@ -609,8 +632,11 @@ function EngineCard({
         </button>
       )}
       {state === 'empty' && (
-        <button className="pill engine-install" onClick={() => jump(store, placeAt('models'))}>
-          <span>打开模型库</span>
+        <button
+          className="pill engine-install"
+          onClick={() => jump(store, model ? { ...placeAt('sites'), setting: itemOffered(b.id, model.id) } : placeAt('models'))}
+        >
+          <span>{model ? '获取模型' : '打开模型库'}</span>
         </button>
       )}
       {unlisted && b.library?.problem && (
@@ -630,6 +656,20 @@ function EngineCard({
         </CardAction>
         {/* Its plugin's code is no step towards installing it, which is what a card not installed is about. */}
         {plugin && state !== 'absent' && <Reveal path={plugin.dir} label="打开文件夹" link="link engine-action" />}
+        {records ? (
+          <span className="engine-action">
+            <CardAction
+              label={open === 'performance' ? '收起性能详情' : '性能详情'}
+              expanded={open === 'performance'}
+              onClick={() => toggle('performance')}
+            >
+              <Clock />
+            </CardAction>
+            <Chip>{performanceSummary(b, devices)}</Chip>
+          </span>
+        ) : b.local && b.machine === undefined ? (
+          <Chip>暂无实测</Chip>
+        ) : null}
         {(envs.length > 0 || runtimes.length > 0) && (
           <CardAction
             label={open === 'runtimes' ? '收起运行环境' : '运行环境'}
@@ -676,7 +716,8 @@ function EngineCard({
           <EngineRuntimes store={store} b={b} />
         </div>
       )}
-      {open === 'more' && <EngineDetails store={store} b={b} plugin={plugin} />}
+      {open === 'more' && <EngineDetails store={store} b={b} settings={plugin?.settings} credentials={credentials} />}
+      {records && open === 'performance' && <PerformanceDetails store={store} b={b} devices={devices} />}
     </Card>
   )
 }
@@ -731,7 +772,17 @@ function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvIn
  * What a card unfolds to: the engine builds to install, use or remove, its node packs, its plugin's settings, and its
  * credentials, such as the address and login of an engine the user runs: an engine's plugin shows them only here.
  */
-function EngineDetails({ store, b, plugin }: { store: Store; b: BackendSummary; plugin?: PluginInfo }) {
+function EngineDetails({
+  store,
+  b,
+  settings,
+  credentials,
+}: {
+  store: Store
+  b: BackendSummary
+  settings?: PluginInfo['settings']
+  credentials?: PluginInfo['credentials']
+}) {
   const [all, setAll] = useState(false)
   const builds = engineBuilds(b)
   // The builds that matter here: the one suggested for this GPU and any the user has; the rest on request.
@@ -760,16 +811,16 @@ function EngineDetails({ store, b, plugin }: { store: Store; b: BackendSummary; 
         </Group>
       )}
       {b.library && <NodePacks library={b.library} backend={b.id} />}
-      {plugin && plugin.settings.length > 0 && (
+      {settings && settings.length > 0 && (
         <Group title="引擎设置">
-          {plugin.settings.map((setting) => (
+          {settings.map((setting) => (
             <PluginSettingRow key={setting.key} store={store} setting={setting} />
           ))}
         </Group>
       )}
-      {plugin && plugin.credentials.length > 0 && (
+      {credentials && credentials.length > 0 && (
         <Group title="连接">
-          {plugin.credentials.map((c) => (
+          {credentials.map((c) => (
             <CredentialRow key={c.key} c={c} />
           ))}
         </Group>

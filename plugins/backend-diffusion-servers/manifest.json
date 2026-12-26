@@ -1,0 +1,441 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.diffusion-servers",
+  "version": "0.5.1",
+  "license": "Apache-2.0",
+  "name": "Tela、SGLang Diffusion、Multimodal.cpp 与 audio.cpp",
+  "description": "安装 Tela、Multimodal.cpp 或 audio.cpp，也可以连接已有绘图和视频服务。配音、拟音、字幕和声音修复模型按需下载。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-diffusion-servers",
+  "engines": { "@picreation/plugin-api": "^0.7.6" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "audio-cpp",
+        "name": "audio.cpp",
+        "description": "在本机为视频配音、拟音、添加字幕、提取人声或修复音频。只下载要用的模型。",
+        "credentialKeys": [],
+        "components": ["ffmpeg"]
+      },
+      {
+        "id": "tela",
+        "name": "Tela",
+        "description": "在 NVIDIA 显卡上用 MiniMax-H3 生成有声视频，也可连接已有的 Tela 服务。",
+        "credentialKeys": ["telaUrl", "telaKey"],
+        "components": ["ffmpeg"],
+        "variants": [
+          {
+            "revision": "ideogram-4.6-dev",
+            "name": "Ideogram 4.6 dev",
+            "precision": "INT8 ConvRot",
+            "format": "safetensors",
+            "model": "ideogram_4.6_int8_convrot.safetensors",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/sfumato-ai/tela/blob/e3f49f06acc6681842a96b9282229fd348361acb/README.md#ideogram-46-dev-t2i--multi-ref-image-editing",
+                "gpu": "RTX 4090",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "steps": 12,
+                "inputs": 0,
+                "phase": "warm",
+                "seconds": 2.33,
+                "note": "tela serve 已预热，文本编码器使用 INT8。"
+              },
+              {
+                "source": "upstream",
+                "url": "https://github.com/sfumato-ai/tela/blob/e3f49f06acc6681842a96b9282229fd348361acb/README.md#ideogram-46-dev-t2i--multi-ref-image-editing",
+                "gpu": "RTX 3090",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "steps": 12,
+                "inputs": 0,
+                "phase": "warm",
+                "seconds": 6.55,
+                "note": "tela serve 已预热，文本编码器使用 INT8，注意力使用 attn_d256_f16。"
+              }
+            ]
+          },
+          {
+            "revision": "minimax-h3-image",
+            "name": "MiniMax-H3-Image",
+            "precision": "INT8 ConvRot",
+            "format": "safetensors",
+            "model": "minimax_h3_image_pruned_int8_convrot.safetensors",
+            "sha256": "83eb140f1ff95c068f8a6886e6d3f3d0d4ab2e07bb2fe6d2ef992a51146ee622",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/sfumato-ai/tela/blob/e3f49f06acc6681842a96b9282229fd348361acb/docs/assets/fig_speedup_vs_comfyui.png",
+                "gpu": "RTX 4090",
+                "output": "image",
+                "width": 3552,
+                "height": 4736,
+                "steps": 6,
+                "phase": "warm",
+                "seconds": 16.8,
+                "peakBytes": 23300197581,
+                "note": "400 W、稠密注意力、4 位 Qwen3-VL；4 次单参考图、1 次文生图，5 次热运行均值。"
+              }
+            ]
+          },
+          {
+            "revision": "minimax-h3-image",
+            "name": "MiniMax-H3-Image",
+            "precision": "W4A8",
+            "format": "safetensors",
+            "model": "minimax-h3-image-int4.safetensors",
+            "sha256": "6ae05bbf938790fca7642f462135ad0043117403d600f1abb6f8611dbc88415c",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/sfumato-ai/tela/blob/e3f49f06acc6681842a96b9282229fd348361acb/docs/assets/fig_speedup_vs_comfyui.png",
+                "gpu": "RTX 4090",
+                "output": "image",
+                "width": 3552,
+                "height": 4736,
+                "steps": 6,
+                "phase": "warm",
+                "seconds": 17.8,
+                "peakBytes": 14173392077,
+                "note": "400 W、稠密注意力、4 位 Qwen3-VL；4 次单参考图、1 次文生图，5 次热运行均值。"
+              }
+            ]
+          },
+          {
+            "revision": "minimax-h3-fl2va",
+            "name": "MiniMax-H3 FL2VA",
+            "precision": "INT8 ConvRot",
+            "format": "safetensors",
+            "model": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+            "sha256": "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/sfumato-ai/tela/blob/e3f49f06acc6681842a96b9282229fd348361acb/docs/assets/fig_speedup_vs_comfyui.png",
+                "gpu": "RTX 4090",
+                "output": "video",
+                "width": 736,
+                "height": 1312,
+                "steps": 6,
+                "frames": 73,
+                "fps": 24,
+                "inputs": 0,
+                "phase": "warm",
+                "seconds": 22.8,
+                "peakBytes": 24696061952,
+                "note": "文生视频带音频，Pika LoRA、稠密注意力、4 位 Qwen3-VL；400 W，5 次热运行均值。"
+              }
+            ]
+          },
+          {
+            "revision": "minimax-h3-fl2va",
+            "name": "MiniMax-H3 FL2VA",
+            "precision": "W4A8",
+            "format": "safetensors",
+            "model": "minimax-h3-fl2va-int4.safetensors",
+            "sha256": "6ec95525090051baf6f2611c8ded5829141aea41534d50f51641f0c3ec36646c",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/sfumato-ai/tela/blob/e3f49f06acc6681842a96b9282229fd348361acb/docs/assets/fig_speedup_vs_comfyui.png",
+                "gpu": "RTX 4090",
+                "output": "video",
+                "width": 736,
+                "height": 1312,
+                "steps": 6,
+                "frames": 73,
+                "fps": 24,
+                "inputs": 0,
+                "phase": "warm",
+                "seconds": 23.6,
+                "peakBytes": 16320875725,
+                "note": "文生视频带音频，Pika LoRA 以分支模式运行，稠密注意力、4 位 Qwen3-VL；400 W，5 次热运行均值。"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "sglang",
+        "name": "SGLang Diffusion",
+        "description": "连接已有的 SGLang Diffusion 服务，使用服务端已加载的图片和视频模型。",
+        "credentialKeys": ["sglangUrl", "sglangKey"],
+        "variants": [
+          {
+            "revision": "qwen-image-edit-2511",
+            "name": "Qwen-Image-Edit-2511",
+            "precision": "服务端默认",
+            "format": "Diffusers",
+            "model": "Qwen/Qwen-Image-Edit-2511",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/sgl-project/sglang/blob/8465e432dadcb456fb0c14aa64d761edf50cb860/docs/cookbook/diffusion/Qwen-Image/Qwen-Image-Edit.mdx#511-edit-an-image",
+                "version": "0.5.6.post2",
+                "gpu": "NVIDIA B200",
+                "output": "image",
+                "phase": "total",
+                "seconds": 35.3053,
+                "note": "单卡 vbench 图生图，1 次请求，无并发。未公布尺寸、步数及精度。"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "multimodal",
+        "name": "Multimodal.cpp",
+        "description": "在本机生成图片、视频，复用已下载的配音模型，也可连接已有的绘图和视频服务。",
+        "credentialKeys": ["multimodalUrl", "multimodalKey"],
+        "variants": [
+          {
+            "revision": "qwen-image-2.1",
+            "name": "Qwen Image 2.1",
+            "precision": "BF16",
+            "format": "GGUF",
+            "model": "qwen-image-2.1:bf16",
+            "offer": "qwen-image-2.1:bf16",
+            "note": "与量化版共用文本编码器、VAE 和分词器。"
+          },
+          {
+            "revision": "qwen-image-2.1",
+            "name": "Qwen Image 2.1",
+            "precision": "Q4_K",
+            "format": "GGUF",
+            "model": "qwen-image-2.1:q4_k",
+            "offer": "qwen-image-2.1:q4_k",
+            "note": "仅图像 Transformer 使用 4 位权重，画面细节可能改变。",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/qwen-image-2-1.md#all-results",
+                "gpu": "Apple M6 Mac GPU",
+                "output": "image",
+                "width": 128,
+                "height": 128,
+                "phase": "total",
+                "seconds": 18.4,
+                "note": "4 位权重，单次请求的中位数或 P95，仅测小图；冷启动另计。"
+              }
+            ]
+          },
+          {
+            "revision": "qwen-image-2.1-turbo",
+            "name": "Qwen Image 2.1 Turbo",
+            "precision": "Q8_0",
+            "format": "GGUF",
+            "model": "qwen-image-2.1-turbo:q8_0",
+            "offer": "qwen-image-2.1-turbo:q8_0",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/qwen-image-2-1-turbo.md#all-results",
+                "gpu": "RTX 4090",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "phase": "total",
+                "seconds": 4.09,
+                "peakBytes": 10844792422,
+                "note": "Turbo 文生图，图像 Transformer 使用 8 位权重。单次请求的中位数或 P95，冷启动另计。"
+              }
+            ]
+          },
+          {
+            "revision": "flux-2-klein-4b",
+            "name": "FLUX.2 klein 4B",
+            "precision": "BF16",
+            "format": "GGUF",
+            "model": "flux-2-klein-4b:bf16",
+            "offer": "flux-2-klein-4b:bf16"
+          },
+          {
+            "revision": "flux-3-image-klein",
+            "name": "FLUX.3 Image Klein",
+            "precision": "BF16",
+            "format": "GGUF",
+            "model": "flux-3-image-klein:bf16",
+            "offer": "flux-3-image-klein:bf16",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/models/flux.md#more-memory-for-faster-new-prompts",
+                "gpu": "RTX 4090",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "phase": "total",
+                "seconds": 4.97,
+                "note": "BF16 权重，默认卸载设置，每次使用新提示词，取 10 次请求的中位数。"
+              }
+            ]
+          },
+          {
+            "revision": "minimax-h3-image",
+            "name": "MiniMax-H3-Image",
+            "precision": "Q8_0",
+            "format": "GGUF",
+            "model": "minimax-h3-image:q8_0",
+            "offer": "minimax-h3-image:q8_0",
+            "note": "需按 multimodal pull minimax-h3-image:q8_0 的提示在本机转换权重。",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/minimax-h3-image.md#all-results",
+                "gpu": "RTX 4090",
+                "output": "image",
+                "width": 2048,
+                "height": 2048,
+                "phase": "total",
+                "seconds": 6.87,
+                "peakBytes": 23300197581,
+                "note": "8 位权重，单次请求的中位数或 P95，未注明参考图数量。"
+              }
+            ]
+          },
+          {
+            "revision": "ltx-2.5-dev",
+            "name": "LTX-2.5 Dev",
+            "precision": "Q4_K",
+            "format": "GGUF",
+            "model": "ltx-2.5-dev:q4_k",
+            "offer": "ltx-2.5-dev:q4_k",
+            "note": "去噪模型和文本编码器使用 4 位权重，音视频 VAE 使用 BF16。",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/ltx-2-5.md#all-results",
+                "gpu": "RTX 3060",
+                "output": "video",
+                "width": 768,
+                "height": 448,
+                "frames": 49,
+                "phase": "total",
+                "seconds": 87.3,
+                "peakBytes": 5121748500,
+                "note": "单次请求的中位数或 P95，冷启动另计。峰值显存不是显卡容量要求。"
+              },
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/ltx-2-5.md#all-results",
+                "gpu": "AMD Radeon RX 9070 XT",
+                "output": "video",
+                "width": 768,
+                "height": 448,
+                "frames": 49,
+                "phase": "total",
+                "seconds": 43.9,
+                "peakBytes": 14280766259,
+                "note": "单次请求的中位数或 P95，冷启动另计。未公布步数和帧率。"
+              }
+            ]
+          },
+          {
+            "revision": "ltx-2.5-dev",
+            "name": "LTX-2.5 Dev",
+            "precision": "Q8_0",
+            "format": "GGUF",
+            "model": "ltx-2.5-dev:q8_0",
+            "offer": "ltx-2.5-dev:q8_0",
+            "note": "去噪模型和文本编码器使用 8 位权重，音视频 VAE 使用 BF16。",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/ltx-2-5.md#all-results",
+                "gpu": "RTX 4090",
+                "output": "video",
+                "width": 768,
+                "height": 448,
+                "frames": 49,
+                "phase": "total",
+                "seconds": 20.6,
+                "peakBytes": 22226455757,
+                "note": "单次请求的中位数或 P95，冷启动另计。未公布步数和帧率。"
+              }
+            ]
+          },
+          {
+            "revision": "wan2.2-ti2v-5b",
+            "name": "Wan2.2 TI2V-5B",
+            "precision": "F16 + Q8_0",
+            "format": "GGUF",
+            "model": "wan2.2-ti2v-5b:mixed",
+            "offer": "wan2.2-ti2v-5b:mixed",
+            "note": "扩散模型和 VAE 使用 F16，文本编码器使用 Q8_0。",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/wan2-2-ti2v-5b.md#all-results",
+                "gpu": "RTX 4090",
+                "output": "video",
+                "width": 768,
+                "height": 448,
+                "frames": 49,
+                "phase": "total",
+                "seconds": 13.7,
+                "peakBytes": 22011707392,
+                "note": "混合精度，单次请求的中位数或 P95，冷启动另计。未公布步数和帧率。"
+              },
+              {
+                "source": "upstream",
+                "url": "https://github.com/KittenML/multimodal.cpp/blob/7499aecc7fde6423eb1cba5d94859b2e4f0b1ca7/docs/benchmarks/wan2-2-ti2v-5b.md#all-results",
+                "gpu": "AMD Radeon RX 7900 XTX",
+                "output": "video",
+                "width": 768,
+                "height": 448,
+                "frames": 49,
+                "phase": "total",
+                "seconds": 29.1,
+                "peakBytes": 22333829939,
+                "note": "混合精度，单次请求的中位数或 P95，冷启动另计。未公布步数和帧率。"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "credentials": {
+      "telaUrl": {
+        "type": "text",
+        "title": "Tela 地址",
+        "description": "直接安装时不必填写。安装后在「获取模型」选择权重。要连接已有服务，请填写地址；清空地址和密钥可切回应用安装的引擎。未安装时默认连接 http://127.0.0.1:8765。",
+        "optional": true
+      },
+      "telaKey": {
+        "type": "secret",
+        "title": "Tela API 密钥",
+        "description": "仅在 Tela 开启 API 验证时填写。",
+        "optional": true
+      },
+      "sglangUrl": {
+        "type": "text",
+        "title": "SGLang Diffusion 地址",
+        "description": "用 sglang serve 启动图像或视频模型。留空时连接 http://127.0.0.1:30000。",
+        "optional": true
+      },
+      "sglangKey": {
+        "type": "secret",
+        "title": "SGLang Diffusion API 密钥",
+        "description": "仅在服务开启 API 验证时填写，用普通 API 密钥，不要填管理密钥。",
+        "optional": true
+      },
+      "multimodalUrl": {
+        "type": "text",
+        "title": "Multimodal.cpp 地址",
+        "description": "直接安装时不必填写。安装后在「获取模型」选择权重。要连接已有服务，请填写地址；清空地址和密钥可切回应用安装的引擎。未安装时默认连接 http://127.0.0.1:8000。",
+        "optional": true
+      },
+      "multimodalKey": {
+        "type": "secret",
+        "title": "Multimodal.cpp API 密钥",
+        "description": "本机服务无需密钥。仅在反向代理要求验证时填写。",
+        "optional": true
+      }
+    }
+  }
+}

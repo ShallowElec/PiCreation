@@ -6,6 +6,7 @@ import type {
   ComponentId,
   ContributionData,
   Cost,
+  EngineVariant,
   GenerateRequest,
   Json,
   Kind,
@@ -56,6 +57,7 @@ import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { AgentQuestion, QuestionOver } from './question'
 import type { CallTable, ClientCalls } from './rpc'
+import type { RunSample } from './performance'
 import type { EngineWait, Offer, ShownRun } from './places'
 import type { FailedStep, Kept, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
@@ -159,6 +161,11 @@ export interface BackendSummary {
   busy?: string
   /** It has not reported yet. */
   starting?: true
+  /** Only a confirmed local runtime can learn timings for this machine. */
+  local?: true
+  build?: string
+  variants?: EngineVariant[]
+  history?: RunSample[]
   /** The program that runs its models, and the address of the program's own page, when the backend tells. */
   engine?: { name: string; version: string; page?: string }
   /** It can put a picture's request into its engine's own editor (`engineEdit`). */

@@ -199,6 +199,7 @@ test('a LoRA imported while no engine is installed says 未安装 in its details
   const engines = [
     'picreation.a1111',
     'picreation.backend-diffusers',
+    'picreation.diffusion-servers',
     'picreation.backend-moss',
     'picreation.backend-onnx',
     'picreation.backend-sdcpp',

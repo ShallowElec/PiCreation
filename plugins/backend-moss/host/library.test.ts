@@ -134,12 +134,18 @@ describe('the moss library', () => {
   })
 
   it.each([
-    ['with what it needs, when none of that is there', [], 111],
-    ['with what it needs that is not there', ['Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'], 101],
-    ['as its own files, once it is there', ['someone--model/model.safetensors'], 100],
-  ])('offers a model at the bytes downloading it fetches: %s', async (_, present, size) => {
+    ['with what it needs, when none of that is there', [], 111, 'available'],
+    ['with what it needs that is not there', ['Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'], 101, 'available'],
+    ['with just the missing parts when the weights are there', ['someone--model/model.safetensors'], 11, 'available'],
+    [
+      'as its own files once everything is there',
+      ['someone--model/model.safetensors', 'someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'],
+      100,
+      'installed',
+    ],
+  ])('offers a model at the bytes downloading it fetches: %s', async (_, present, size, state) => {
     const { library } = await started(present)
-    expect(library.state().items.find((i) => i.id === 'model')?.size).toBe(size)
+    expect(library.state().items.find((i) => i.id === 'model')).toMatchObject({ size, state })
   })
 
   it.each<[string, DownloadInfo['state'], string[]]>([

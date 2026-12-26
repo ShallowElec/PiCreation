@@ -1,7 +1,7 @@
 /** How the backend's words are shown. */
 import type { NodeRecord } from '@picreation/core'
 import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
-import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Offers } from '@picreation/kernel/shared/api'
 import {
   isVideo,
   levelOf,
@@ -12,7 +12,6 @@ import {
   sameFamily,
   type Provenance,
   type Recipe,
-  type Result,
 } from '@picreation/kernel/shared/image'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
 import { autoV2, modelTitle as titleOf, refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
@@ -97,6 +96,7 @@ const CAPABILITY_NAMES = {
   upscale: '放大',
   references: '参考图',
   control: '构图',
+  'moss-layout': '画框布局',
   'instruct-edit': '指令编辑',
   'camera-angle': '换机位',
   'text-to-video': '文生视频',
@@ -112,7 +112,10 @@ const CAPABILITY_NAMES = {
   'video-upscale': '视频放大',
   'video-to-audio': '配音',
   'text-to-speech': '朗读',
-} satisfies Record<KnownCapability, string>
+  'isolate-speech': '提取人声',
+  'restore-audio': '修复音频',
+  'video-caption': '自动字幕',
+} satisfies Record<KnownCapability | 'moss-layout', string>
 const named: Partial<Record<Capability, string>> = CAPABILITY_NAMES
 
 /** What capability `c` is called, or undefined for one a step plugin and a backend agree on that the app does not know. */
@@ -155,26 +158,9 @@ const CAPABILITY_TAGS: [string, Capability[]][] = [
   [CAPABILITY_NAMES['last-frame'], ['last-frame']],
 ]
 
-const median = (values: number[]): number => {
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
-}
-
 /** What a model can do, as tags in a fixed order. */
 export const capabilityTags = (capabilities: readonly Capability[]): string[] =>
   CAPABILITY_TAGS.filter(([, needs]) => needs.some((c) => capabilities.includes(c))).map(([tag]) => tag)
-
-/**
- * About how long a run of `model` takes on its backend, in seconds: as the backend declares, or else the median of the
- * runs of it there among `results` (the project's), so one slow run does not set it. A run from before results said
- * where they were made counts for every backend.
- */
-export function runSeconds(model: BackendModel, results: readonly Result[]): number | undefined {
-  const here = (made: NonNullable<Result['made']>) => (made.provenance?.backend.id ?? model.backend) === model.backend
-  const runs = results.flatMap(({ made }) => (made?.recipe.model === model.id && made.ms !== undefined && here(made) ? [made.ms] : []))
-  return model.seconds ?? (runs.length ? median(runs) / 1000 : undefined)
-}
 
 /** Model families by the library's names for them. */
 export const FAMILIES: Readonly<Record<string, string>> = {

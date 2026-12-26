@@ -3422,6 +3422,67 @@ input.number {
   font-weight: 500;
 }
 
+/* The current offer stays in place while the alternatives take a full line beneath it. */
+.library-item:has(> .model-options) {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+
+.model-options {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.model-options > .library-facts {
+  padding: 2px 0 10px;
+}
+
+.model-alternatives {
+  width: 100%;
+  border-radius: 8px;
+  background: var(--ui-inset);
+  overflow-wrap: anywhere;
+}
+
+.place[data-place='models'] .model-alternatives > .library-item {
+  padding: 12px 14px;
+  column-gap: 16px;
+}
+
+.model-alternatives .model-chips {
+  align-items: center;
+}
+
+.model-alternatives strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.model-measurements {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.model-measurements > .model-chips {
+  flex-basis: 100%;
+  align-items: center;
+}
+
+@media (width < 640px) {
+  .library-item:has(> .links > .model-compare),
+  .model-alternatives .library-item {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .library-item:has(> .links > .model-compare) > .library-text,
+  .model-alternatives .library-text {
+    flex-basis: 100%;
+  }
+}
+
 .models-fold {
   display: inline-flex;
   align-items: center;

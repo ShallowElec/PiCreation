@@ -9,10 +9,27 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQ
 export function activate(context: PluginContext): void {
   const backend: Backend = {
     id: 'twin',
+    library: context.models.offers(() => [
+      {
+        id: 'moss-q4',
+        name: 'MOSS-Image SFT Q4',
+        files: [
+          {
+            name: 'MOSS-Image SFT Q4',
+            file: 'moss-q4.gguf',
+            into: 'models',
+            urls: ['https://example.invalid/moss-q4.gguf'],
+            size: 1_500_000_000,
+            sha256: 'a'.repeat(64),
+          },
+        ],
+      },
+    ]),
     catalog: () => ({
       ready: true,
+      local: true,
       models: [{ id: 'moss-image-sft', name: 'MOSS-Image SFT', tiers: ['reference', 'high', 'turbo'] }],
-      capabilities: ['text-to-image'],
+      capabilities: ['text-to-image', 'moss-layout'],
       vaes: [],
       loras: [],
       samplers: [],

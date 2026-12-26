@@ -6,6 +6,21 @@
   "engines": { "@picreation/plugin-api": "^0.7.0" },
   "host": "host.ts",
   "contributes": {
-    "backends": [{ "id": "twin", "name": "第二个演示后端" }]
+    "backends": [
+      {
+        "id": "twin",
+        "name": "第二个演示后端",
+        "variants": [
+          {
+            "model": "moss-image-sft",
+            "revision": "moss-image-sft",
+            "name": "MOSS-Image SFT",
+            "precision": "FP16",
+            "format": "safetensors"
+          },
+          { "offer": "moss-q4", "revision": "moss-image-sft", "name": "MOSS-Image SFT Q4", "precision": "Q4_K", "format": "GGUF" }
+        ]
+      }
+    ]
   }
 }

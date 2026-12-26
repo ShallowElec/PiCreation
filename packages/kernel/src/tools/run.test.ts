@@ -1148,6 +1148,20 @@ describe('a run the person said no to', () => {
     expect(session.questions!.pending()).toMatchObject([{ lines: [{ cost: [yuan(0.75)], refused: { cost: [yuan(0.5)] } }] }])
   })
 
+  it.each([true, false])('compares only the layout boxes sent to the chosen engine (hidden: %s)', async (hidden) => {
+    vi.spyOn(backends, 'offering').mockReturnValue({
+      models: [{ id: 'cloud', name: 'Cloud', tiers: ['high'], backend: 'fal', capabilities: ['text-to-image', 'moss-layout'] }],
+      backends: [],
+    })
+    const { call, nodes, queued } = await refused(['cloud'])
+    const box = { label: 'object', caption: '灯塔', bbox: [0.1, 0.2, 0.4, 0.9], hidden }
+    done('image.setRecipe', { id: nodes[0], recipe: { plugins: { 'picreation.backend-moss': { regions: [box] } } } })
+    const result = await call('generate', { items: ['p1'] }, 't1', 'review')
+    expect(result.text).toContain(hidden ? 'The person said no to q1' : 'Not done yet')
+    expect(session.questions!.pending()).toHaveLength(hidden ? 0 : 1)
+    expect(queued()).toEqual([])
+  })
+
   it('shows both local engines after a refusal without treating either as a platform to send to', async () => {
     const { listed } = backends
     const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }

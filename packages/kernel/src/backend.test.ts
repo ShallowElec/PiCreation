@@ -44,6 +44,7 @@ import { wholeRun } from './redraw'
 import { ProviderHealth } from './providerHealth'
 import { beyond, type Estimate } from './spend'
 import { RequestFolders } from './requestFolders'
+import { RunHistory } from './performance'
 import { uprightCopies } from './upright'
 import { workerNaming } from './worker'
 
@@ -129,6 +130,27 @@ describe('requestFor', () => {
     ],
   ])('%s', (_, overrides, sent) => {
     expect(requestFor(job([], overrides), 0, catalog, files, '/tmp/run').plugins).toEqual(sent)
+  })
+
+  it('only sends visible layout boxes to the selected engine when it supports them, keeping the others in the recipe', () => {
+    const box = { label: 'text', caption: '蓝色标题', text: '海风', bbox: [0.1, 0.2, 0.8, 0.4] }
+    const regions = [box, { ...box, hidden: true, text: '草稿' }]
+    const plugins = { 'picreation.backend-moss': { regions }, 'other.style': { colour: 'blue' } }
+    const asked = job([], { plugins })
+    const engine = {
+      ...catalog,
+      models: [{ id: 'm', name: 'M', tiers: ['high'] }],
+      ready: true,
+      capabilities: ['text-to-image', 'moss-layout'],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+    }
+    const plain = { ...engine, models: [{ ...engine.models[0]!, capabilities: ['text-to-image'] }] }
+    expect(requestFor(asked, 0, plain, files, '/tmp/run').plugins).toEqual({ 'other.style': { colour: 'blue' } })
+    expect(requestFor(asked, 0, engine, files, '/tmp/run').plugins).toEqual({ ...plugins, 'picreation.backend-moss': { regions: [box] } })
+    expect(asked.recipe.plugins?.['picreation.backend-moss']?.['regions']).toEqual([box, { ...box, hidden: true, text: '草稿' }])
   })
 
   it('refuses a layout input when the backend has no control adapter', () => {
@@ -1124,6 +1146,62 @@ describe('Backends', () => {
       schedulers: [],
       controls: [],
     })
+
+    it('uses a completed local request for the next check, never a different mode or the same model on an external service', async () => {
+      const history = new RunHistory({
+        file: join(requests.root, 'timings.json'),
+        monitor: () => ({
+          devices: () => [{ index: 0, vendor: 'nvidia', name: 'RTX 3080', totalBytes: 10 * 2 ** 30 }],
+          track: () => () => 8000,
+        }),
+        changed: () => undefined,
+        warn: (message) => {
+          throw new Error(message)
+        },
+      })
+      const backends = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+        undefined,
+        undefined,
+        OWNER,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        history,
+      )
+      const calls = {
+        check: async () => ({ ok: true, seconds: 60 }),
+        generate: async (_: string, r: GenerateRequest) => ({
+          outputs: [{ kind: 'image', file: join(r.dir, 'out.png'), mime: 'image/png', width: r.width, height: r.height }],
+        }),
+      }
+      backends.attach([{ id: 'a', plugin: 'p', name: 'A', version: '1' }], calls as unknown as BackendCalls)
+      const local = { ...catalogOf(['m']), local: true as const }
+      backends.catalog('a', local)
+      const asked = job([], { count: 1 })
+      const seconds = async () => (await backends.check(asked, files)).seconds
+      expect(await seconds()).toBe(60)
+      await backends.runner(files).generate(asked, {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      })
+      await history.saved()
+      const samples = backends.info(OWNER).backends[0]?.history
+      expect(samples).toMatchObject([{ peakBytes: 8000, model: 'm' }])
+      expect(await seconds()).toBe(samples![0]!.seconds)
+      backends.catalog('a', { ...local, profile: 'offload' })
+      expect(await seconds()).toBe(60)
+      backends.catalog('a', catalogOf(['m']))
+      expect(backends.info(OWNER).backends[0]?.history).toBeUndefined()
+      expect(await seconds()).toBe(60)
+    })
+
     /** The backends `a` and `b`, offering what `offers` says, with `choices` saved. */
     /** `b: null` is a backend that has not reported yet. */
     function places(offers: { a: string[]; b: string[] | null; bReady?: boolean }, choices: Record<string, string> = {}) {
@@ -3123,6 +3201,31 @@ describe('Backends', () => {
             ),
         ],
       ]
+
+      it('keeps a cutout transparent for an upscaler even when its backend normally needs a white background', async () => {
+        const b = editing(
+          {
+            generate: async (_, r) => {
+              const file = r.media![0]!
+              const picture = await codec.read(file)
+              const output = join(r.dir, 'kept.png')
+              await writeFile(output, await codec.encode(picture))
+              return { outputs: [{ file: output, kind: 'image', width: 64, height: 64, mime: 'image/png' }] }
+            },
+          },
+          ['upscale'],
+          { plainInputs: false },
+          [],
+          true,
+        )
+        const made = await b.task(
+          { task: 'upscale', recipe: m, width: 64, height: 64, media: [cutout()] },
+          join(dir, 'alpha'),
+          hooks.signal,
+          hooks.progress,
+        )
+        expect((await codec.read(made.outputs[0]!.file)).data[3]).toBe(0)
+      })
 
       it.each(calls.flatMap(([what, send]) => [true, false].map((plain) => [what, plain, send] as const)))(
         'that %s is laid on white when the engine says so (%s)',

@@ -18,6 +18,7 @@ import { choicesOf, editedShape, ModelChip, PlaceChip, ShapeChip, shapeWord, Tie
 import { RunButton } from './cardControls/RunButtons'
 import { useRunGo, type RunText } from './cardControls/runCheck'
 import { LacksMenu } from './cardControls/RunMenus'
+import type { PicturePlan } from './engineTime'
 import { mayCharge, othersOf, runLabel } from './RecipeBar'
 
 export { CardInputs, castLack, castTip, mostReferences, OlderVersion, type LinkedInput } from './cardControls/CardInputs'
@@ -62,7 +63,7 @@ export {
   Stopped,
   useStopped,
 } from './cardControls/RunButtons'
-export { draftText, newEstimate, useLacking, useLacks, useRunGo, type RunText } from './cardControls/runCheck'
+export { draftText, useLacking, useLacks, useRunGo, type RunText } from './cardControls/runCheck'
 export { askNeeds, LacksMenu, useNeeding } from './cardControls/RunMenus'
 export { BudgetLeft, RunAll, RunSummary, unitOf } from './cardControls/RunSummary'
 
@@ -185,6 +186,7 @@ export function ControlRow({
   locked = false,
   runText,
   node,
+  draft,
   stop,
 }: {
   store: Store
@@ -212,6 +214,7 @@ export function ControlRow({
   locked?: boolean
   /** The picture whose row it is; none for one not made yet. */
   node?: string
+  draft?: PicturePlan
 }) {
   const backend = useStore(store, (s) => s.backend)
   const { model, placed, off, tiered, sized } = choicesOf(backend, recipe)
@@ -220,8 +223,8 @@ export function ControlRow({
   const unit = recipe.output === 'video' ? '段' : '张'
   const shared = (
     <span className="card2d-shared">
-      <ModelChip store={store} edit={edit} recipe={recipe} />
-      {placed && <PlaceChip store={store} recipe={recipe} node={node} choosing={choosing} />}
+      <ModelChip store={store} edit={edit} recipe={recipe} node={node} draft={draft} />
+      {placed && <PlaceChip store={store} recipe={recipe} node={node} draft={draft} choosing={choosing} />}
     </span>
   )
   const count = (
@@ -262,7 +265,13 @@ export function ControlRow({
   // Of two rows, the first gives where it is too narrow, so ⚙ stands there for a model that may charge, which leaves the
   // price room beside the run button on a card as wide as a new one.
   const aloft = !one && !apart && mayCharge(backend, recipe.model) && fits([...first, gearWidth], w)
-  const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu || aloft, apart: !one && !!apart && i >= BARE }))
+  // Give a measured time priority in a single row. With two rows it can move beside the engine instead.
+  const ways = GIVING.map((g, i) => ({
+    ...g,
+    priced: g.priced || (one && !!shown.timing),
+    gear: g.gear || menu || aloft,
+    apart: !one && !!apart && i >= BARE,
+  }))
   const room =
     ways.find((g) =>
       fits(
@@ -300,6 +309,7 @@ export function ControlRow({
     </div>
   )
   if (one) return row
+  const beside = !room.priced && !stop && shown.timing && shown.estimate
   return (
     <>
       <div className="card2d-row">
@@ -308,6 +318,11 @@ export function ControlRow({
             {shared}
             {room.apart && apart?.lacks}
           </>,
+        )}
+        {beside && fits([...first, aloft && gearWidth, textWidth(beside, 12)], w) && (
+          <span className="card2d-estimate" data-tip={shown.timing} aria-description={shown.timing}>
+            {beside}
+          </span>
         )}
         {aloft && gear}
       </div>

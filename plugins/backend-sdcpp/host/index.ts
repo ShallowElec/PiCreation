@@ -111,7 +111,7 @@ class SdcppBackend implements Backend {
   /** The headers read, by path, of the file's size and time then. */
   readonly #headers = new Map<string, { size: number; modified: number; header: ModelHeader | null }>()
   #running: Running | null = null
-  #version: string | undefined
+  #started: Engine | null = null
   #problem: string | undefined
   /** What it is doing while it starts its engine, which is no problem: the app shows the backend as starting. */
   #phase: string | undefined = '正在启动引擎'
@@ -192,7 +192,7 @@ class SdcppBackend implements Backend {
       ...(noModels ? { noModels: true as const } : {}),
       ...(this.#phase ? { busy: this.#phase } : {}),
       note: '使用 stable-diffusion.cpp 在本机运行 GGUF 等量化模型，支持 NVIDIA、AMD、Intel 显卡和 Apple 芯片。',
-      models: this.#found.models,
+      models: this.#started?.variant === 'cpu' ? this.#found.models.map((m) => ({ ...m, processorOnly: true })) : this.#found.models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
       vaes: [],
       loras: [],
@@ -200,7 +200,7 @@ class SdcppBackend implements Backend {
       schedulers: SCHEDULER_NAMES,
       controls: [],
       plainInputs: true,
-      ...(this.#version ? { engine: { name: 'stable-diffusion.cpp', version: this.#version } } : {}),
+      ...(this.#started ? { local: true, engine: { name: 'stable-diffusion.cpp', version: this.#started.tag } } : {}),
     }
   }
 
@@ -243,7 +243,7 @@ class SdcppBackend implements Backend {
       if (stale()) return
       const running = this.#running
       this.#running = null
-      this.#version = undefined
+      this.#started = null
       await running?.program.dispose()
       const engine = this.#engines.engine()
       if (!engine) {
@@ -254,7 +254,7 @@ class SdcppBackend implements Backend {
       try {
         await this.#begin(engine)
         if (stale()) return
-        this.#version = this.#engines.engine()?.tag
+        this.#started = this.#engines.engine()
         this.#say(undefined)
       } catch (error) {
         if (!stale()) this.#failed('引擎无法启动', error)

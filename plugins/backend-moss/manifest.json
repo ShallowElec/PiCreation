@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-moss",
-  "version": "0.1.8",
+  "version": "0.1.10",
   "license": "Apache-2.0",
   "name": "MOSS 本地引擎",
   "description": "在本机运行 MOSS-Image 模型，有 NVIDIA 显卡并想尽快开始时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-moss",
   "engines": {
-    "@picreation/plugin-api": "^0.7.0"
+    "@picreation/plugin-api": "^0.7.4"
   },
   "host": "host/index.ts",
   "contributes": {
@@ -16,7 +16,101 @@
       {
         "id": "moss",
         "name": "MOSS 本地引擎",
-        "components": ["cuda-12", "cuda-13"]
+        "components": ["cuda-12", "cuda-13"],
+        "variants": [
+          {
+            "revision": "moss-image-sft",
+            "name": "MOSS-Image SFT",
+            "precision": "INT8 ConvRot",
+            "format": "safetensors",
+            "sha256": "b4d1475bc7eeffd7b809e82ea13a1fba1fb85c4e18365af3813722faa5c0fe4f",
+            "offer": "moss-sft-int8",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/AIGCPP/mossimage.cpp/blob/b7db2a750932fff1654ed2b5a705451e461aab33/docs/integration.md#performance",
+                "gpu": "RTX 5090",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "steps": 50,
+                "tier": "high",
+                "phase": "step",
+                "seconds": 0.186,
+                "peakBytes": 7730941133,
+                "note": "模型常驻显存，使用 q8_fp8 注意力。"
+              },
+              {
+                "source": "upstream",
+                "url": "https://github.com/AIGCPP/mossimage.cpp/blob/b7db2a750932fff1654ed2b5a705451e461aab33/docs/sm75.md#performance",
+                "gpu": "RTX 2080 Ti",
+                "vramGiB": 11,
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "tier": "high",
+                "phase": "step",
+                "seconds": 2.58,
+                "peakBytes": 8053063680,
+                "note": "均衡模式，使用 BF16 文本编码器，模型已加载、提示词已缓存。"
+              },
+              {
+                "source": "upstream",
+                "url": "https://github.com/AIGCPP/mossimage.cpp/blob/b7db2a750932fff1654ed2b5a705451e461aab33/docs/sm70.md#performance",
+                "gpu": "Tesla V100-SXM2-32GB",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "steps": 20,
+                "tier": "high",
+                "phase": "total",
+                "seconds": 39,
+                "note": "含模型加载和解码，提示词已缓存。W4A8 文本编码器，精确注意力，Euler，CFG 3。"
+              }
+            ]
+          },
+          {
+            "revision": "moss-image-sft",
+            "name": "MOSS-Image SFT",
+            "precision": "BF16",
+            "format": "safetensors",
+            "sha256": "f96738d8116d78b7316b57c663d8c98591ddafab7488f48e3099b7655e34ab6f",
+            "offer": "moss-sft-bf16",
+            "note": "参考档需要 BF16 文本编码器，默认配套下载的是 INT8 编码器。",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/AIGCPP/mossimage.cpp/blob/b7db2a750932fff1654ed2b5a705451e461aab33/docs/integration.md#performance",
+                "gpu": "RTX 5090",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "steps": 50,
+                "tier": "reference",
+                "phase": "step",
+                "seconds": 0.466,
+                "peakBytes": 12562779341,
+                "note": "上游使用常驻显存的完整 BF16 模型包，未测试单文件搭配 INT8 文本编码器。"
+              }
+            ]
+          },
+          {
+            "revision": "moss-image-base",
+            "name": "MOSS-Image Base",
+            "precision": "INT8 ConvRot",
+            "format": "safetensors",
+            "sha256": "f601c1e1161915fb3fea003da0c1782e374dd960fbb3978bc0e4e3fa1f2d8e6f",
+            "offer": "moss-base-int8"
+          },
+          {
+            "revision": "moss-image-base",
+            "name": "MOSS-Image Base",
+            "precision": "BF16",
+            "format": "safetensors",
+            "sha256": "cacd158728a1fb9e57c408a922b54752ec71fceb566b3821269927964e62b41f",
+            "offer": "moss-base-bf16"
+          }
+        ]
       }
     ],
     "modelFamilies": [{ "id": "moss-image", "name": "MOSS-Image", "kind": "image" }],

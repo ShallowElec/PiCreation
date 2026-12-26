@@ -411,6 +411,18 @@ export class Downloads {
     const same = this.#items.find((i) => i.file === wanted.file)
     const held = same?.state === 'done' && this.#members(same.id).some(active)
     if (same && (active(same) || held)) {
+      // Continuing the same model from the library must withdraw the group's pending cancellation.
+      // A different group sharing this file must not undo the original group's cancellation.
+      if (
+        same.cancelAt !== undefined &&
+        same.group &&
+        same.owner === owner &&
+        same.group.id === wanted.group?.id &&
+        same.folder === wanted.folder
+      ) {
+        this.resume(same.id)
+        return same.id
+      }
       // Else the folder would count as there while this file of it is still downloading.
       if (!held && wanted.folder !== undefined && same.folder === undefined) {
         this.#alsoFor(same, { owner: same.owner, ...(same.group ? { group: same.group } : {}) })

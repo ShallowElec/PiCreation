@@ -4,7 +4,9 @@
 /plugins/backend-a1111/ @xycld
 /plugins/backend-comfyui/ @xycld
 /plugins/backend-diffusers/ @xycld
+/plugins/backend-diffusion-servers/ @xycld
 /plugins/backend-moss/ @xycld
+/plugins/backend-ncnn/ @xycld
 /plugins/backend-onnx/ @xycld
 /plugins/backend-sdcpp/ @xycld
 /plugins/fake-backend/ @xycld

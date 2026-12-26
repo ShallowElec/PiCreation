@@ -1,5 +1,6 @@
 /** The row an engine build, model file or node pack a backend offers appears as, alike in 引擎与平台 and in Models. */
 import type { ReactNode } from 'react'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { IconMenu } from '../../canvas/controls'
@@ -44,6 +45,8 @@ export function LibraryRow({
   downloadTo,
   short,
   recommended = item.recommended,
+  comparison,
+  alternative,
   member,
   removes = false,
 }: {
@@ -52,6 +55,10 @@ export function LibraryRow({
   downloadTo?: (close: () => void) => ReactNode
   short?: number | undefined
   recommended?: boolean | undefined
+  /** Keep the jump target here, but put the download controls in the comparison while it is open. */
+  comparison?: { toggle(): void; panel: ReactNode; inPanel: boolean } | undefined
+  /** The comparison supplies its own name, evidence and remaining download, not the full file size. */
+  alternative?: ReactNode
   member?: { asks: boolean; asked?: 'waiting' | 'declined' | undefined } | undefined
   removes?: boolean
 }) {
@@ -63,16 +70,38 @@ export function LibraryRow({
   const downloading = item.state === 'downloading'
   const fraction = progress?.fraction ?? 0
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
-  const speed = (downloading && progress?.bytesPerSecond) || undefined
-  const eta = downloading ? progress?.etaSeconds : undefined
+  const speed = (downloading && !item.paused && progress?.bytesPerSecond) || undefined
+  const eta = downloading && !item.paused ? progress?.etaSeconds : undefined
+  const resume = downloading && item.paused && item.kind === 'model'
+  const action = resume ? '继续' : item.state === 'available' && pack ? '安装' : NEXT[item.state]
+  const download =
+    !member &&
+    !comparison?.inPanel &&
+    action &&
+    (item.state === 'available' && downloadTo ? (
+      <IconMenu label="下载">{downloadTo}</IconMenu>
+    ) : short !== undefined && item.state !== 'update' ? (
+      <Unavailable look="link" reason="room" why={`还差 ${bytes(short)}`}>
+        {action}
+      </Unavailable>
+    ) : (
+      <button className="link" onClick={() => void lib.download(item.id, backend)}>
+        {action}
+      </button>
+    ))
   return (
-    <li className={`library-item ${item.state}`}>
+    <li
+      className={`library-item ${item.state}`}
+      data-setting={item.kind === 'model' && !alternative ? itemOffered(backend, item.id) : undefined}
+    >
       <div className="library-text">
-        <span className="library-name">
-          {item.name}
-          {item.active && <Status tone="ok">使用中</Status>}
-          {recommended && !item.active && <Chip>推荐</Chip>}
-        </span>
+        {alternative ?? (
+          <span className="library-name">
+            {item.name}
+            {item.active && <Status tone="ok">使用中</Status>}
+            {recommended && !item.active && !comparison?.inPanel && <Chip>推荐</Chip>}
+          </span>
+        )}
         {removes ? null : downloading && !pack ? (
           <Meter
             value={fraction}
@@ -96,14 +125,14 @@ export function LibraryRow({
             )}
           </span>
         )}
-        {item.note && (
+        {!alternative && item.note && (
           <small data-tip={item.tip} aria-description={item.tip}>
             {item.note}
           </small>
         )}
-        {(item.size !== undefined || speed !== undefined || eta !== undefined) && (
+        {((!alternative && item.size !== undefined) || speed !== undefined || eta !== undefined) && (
           <span className="library-facts">
-            {item.size !== undefined && (
+            {!alternative && item.size !== undefined && (
               <Stat label="大小" mono>
                 {bytes(item.size)}
               </Stat>
@@ -121,9 +150,16 @@ export function LibraryRow({
           </span>
         )}
       </div>
-      {member ? (
-        <span className="links">
-          {item.state in NEXT && member.asked !== 'waiting' && (
+      <span className="links">
+        {comparison && (
+          <button className="link quiet-link model-compare" aria-expanded={!!comparison.panel} onClick={comparison.toggle}>
+            比较本机方案
+          </button>
+        )}
+        {member ? (
+          !comparison?.inPanel &&
+          item.state in NEXT &&
+          member.asked !== 'waiting' && (
             <button
               className="link"
               {...(member.asks && { 'data-tip': ASKED, 'aria-description': ASKED })}
@@ -131,49 +167,29 @@ export function LibraryRow({
             >
               {item.state === 'available' && member.asks ? '请求下载' : NEXT[item.state]}
             </button>
-          )}
-        </span>
-      ) : (
-        <span className="links">
-          {item.state === 'available' &&
-            (downloadTo ? (
-              <IconMenu label="下载">{downloadTo}</IconMenu>
-            ) : short !== undefined ? (
-              <Unavailable look="link" reason="room" why={`还差 ${bytes(short)}`}>
-                {pack ? '安装' : '下载'}
-              </Unavailable>
-            ) : (
-              <button className="link" onClick={() => void lib.download(item.id, backend)}>
-                {pack ? '安装' : '下载'}
+          )
+        ) : (
+          <>
+            {download}
+            {!comparison?.inPanel && downloading && !pack && (
+              <button className="link" onClick={() => void lib.cancel(item.id, backend)}>
+                取消
               </button>
-            ))}
-          {item.state === 'failed' && (
-            <button className="link" onClick={() => void lib.download(item.id, backend)}>
-              重试
-            </button>
-          )}
-          {item.state === 'update' && (
-            <button className="link" onClick={() => void lib.download(item.id, backend)}>
-              更新
-            </button>
-          )}
-          {item.state === 'downloading' && !pack && (
-            <button className="link" onClick={() => void lib.cancel(item.id, backend)}>
-              取消
-            </button>
-          )}
-          {item.kind === 'engine' && (item.state === 'installed' || item.state === 'update') && !item.active && (
-            <button className="link" onClick={() => void lib.use(item.id, backend)}>
-              使用
-            </button>
-          )}
-          {(removable || removes) && (
-            <button className="link quiet-link" onClick={() => void lib.remove(item.id, backend)}>
-              {removes ? '移除' : '删除'}
-            </button>
-          )}
-        </span>
-      )}
+            )}
+            {removable && !pack && !item.active && (
+              <button className="link" onClick={() => void lib.use(item.id, backend)}>
+                使用
+              </button>
+            )}
+            {(removable || removes) && (
+              <button className="link quiet-link" onClick={() => void lib.remove(item.id, backend)}>
+                {removes ? '移除' : '删除'}
+              </button>
+            )}
+          </>
+        )}
+      </span>
+      {comparison?.panel}
     </li>
   )
 }

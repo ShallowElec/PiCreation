@@ -1,0 +1,28 @@
+.layout-assistant {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.layout-assistant p {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.layout-assistant [role='alert'] {
+  color: var(--sr-err);
+}
+
+.layout-assistant .ui-chip {
+  background: var(--pia-paper);
+  color: var(--pia-sun);
+}
+
+.layout-assistant .ui-chip:is(:hover, :focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--pia-edge);
+}

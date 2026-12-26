@@ -309,6 +309,11 @@ it.each<[string, (page: typeof api) => Promise<unknown>, string]>([
   ['运行', (api) => api.runSteps('p'), '未连接，未运行'],
   ['a plugin’s command', (api) => api.runPluginCommand('a.b'), '未连接，未运行'],
   ['words to the agent', (api) => api.agentPrompt('画灯塔'), '未连接，未发送'],
+  [
+    'a layout sent for analysis',
+    (api) => api.agentLayout({ id: '1'.repeat(32), provider: 'faux', model: 'm', width: 1024, height: 768, prompt: '灯塔' }),
+    '未连接，未发送',
+  ],
   ['a yes to a price', (api) => api.answerAsk('ask', { action: 'accept', values: {} }), '未连接，未发送'],
   ['an answer to an agent’s question', (api) => api.answerQuestion('question:1', { yes: {}, no: ['l1'] }), '未连接，未发送'],
   ['a click on an object', (api) => api.selectObject('a.png', []), '未连接，未选择'],

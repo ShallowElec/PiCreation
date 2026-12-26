@@ -745,6 +745,14 @@ export class Session {
     else if (!request.of) this.#paid.expire(request)
   }
 
+  /** Stop a model request with its project and let it finish accounting before the ledger closes. */
+  alongside<T>(run: (ending: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.#ending.signal.aborted) return Promise.reject(new KernelError('unavailable', '项目正在关闭'))
+    const work = run(this.#ending.signal)
+    this.#alongside(work)
+    return work
+  }
+
   /** Has the session's end wait for `work`, whose caller or paid request tells how it ended. */
   #alongside(work: Promise<unknown>): void {
     const done = work.then(

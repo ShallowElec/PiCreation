@@ -1,0 +1,17 @@
+{
+  "name": "@picreation/plugin-backend-diffusion-servers",
+  "version": "0.5.1",
+  "private": true,
+  "description": "Installs Tela, Multimodal.cpp and audio.cpp locally or connects to existing image and video servers.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@picreation/provider-kit": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

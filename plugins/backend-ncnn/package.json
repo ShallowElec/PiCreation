@@ -1,0 +1,17 @@
+{
+  "name": "@picreation/plugin-backend-ncnn",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Local image and video generation, interpolation and super-resolution with portable ncnn programs.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@picreation/provider-kit": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

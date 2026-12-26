@@ -15,6 +15,12 @@
 
 合并进 `main` 后，每个插件的压缩包和应用安装时读取的签名目录会发布出去（`.github/workflows/plugins-publish.yml`）。已发布的版本不再改变，所以压缩包里的内容（测试、`node_modules`、`package.json` 和 `tsconfig.json` 以外的文件）每次改动都要提高 `version`，否则发布会失败。[blocked.json](blocked.json) 列出应用要停用的插件版本，每项是 `{ "id", "versions", "reason" }`：`versions` 是 `*`、一个版本号或一个 caret 范围，`reason` 用中文写给用户看。
 
+### 本机引擎性能数据
+
+只在引擎运行于本机时设置 `BackendCatalog.local`。卸载到内存等配置会影响性能时，用 `profile` 标明配置。在 `contributes.backends[].variants` 里写明模型的确切修订版、精度、格式、权重哈希（或服务端模型 ID），以及模型库中用于下载的 `offer`。只有等效的发布版本才能共用修订版，不能只看模型系列或文件名。
+
+每条 `benchmarks` 都要用 HTTPS 链接注明测试出处，只填原文给出的条件。`standard` 指 PiCreation 的受控测试，`upstream` 指上游公布的结果。只有完整请求的耗时才能记为 `total`，时间以秒计，实测峰值以字节计。分别标明加载、冷启动或热启动、步数和去噪轮次。日期等未公开的值留空。画质取舍与特殊测试条件用中文说明。
+
 ## 信任
 
 插件拥有和应用相同的权限：它不声明权限，安装和更新时应用也不逐项询问。保护用户的是审查和封禁清单：这里每个插件的每次改动都是一个 PR，由插件负责人和维护者审查；应用安装时读取的目录带签名；[blocked.json](blocked.json) 停用后来发现有害的版本。旧 manifest 里的 `capabilities` 字段，应用读到时直接忽略。

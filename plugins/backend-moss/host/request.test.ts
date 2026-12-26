@@ -1,4 +1,4 @@
-import type { GenerateRequest } from '@picreation/plugin-api'
+import type { GenerateRequest, JobState } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { engineParams } from './request.ts'
 
@@ -20,6 +20,95 @@ const request: GenerateRequest = {
   height: 768,
   dir: '/tmp/run',
 }
+
+describe('MOSS-Image layout prompts', () => {
+  const generate = (regions: JobState | undefined, overrides: Partial<GenerateRequest> = {}) =>
+    engineParams(
+      { ...request, ...overrides, plugins: regions === undefined ? undefined : { 'picreation.backend-moss': { regions } } },
+      { bundle: '/m/sft' },
+      undefined,
+      '/tmp/run/picture.png',
+    ).generate
+  const object = { label: 'object', caption: '蓝色山体', bbox: [0, 0, 1, 1] }
+
+  it('matches the travel poster boxes in the MOSS-Image user guide', () => {
+    const params = generate(
+      [
+        { label: 'text', caption: '深蓝色标题', text: 'EXPLORE', bbox: [128 / 1024, 96 / 1024, 896 / 1024, 224 / 1024] },
+        { ...object, id: 'a', hidden: false, text: '旧文字', bbox: [224 / 1024, 320 / 1024, 800 / 1024, 896 / 1024] },
+      ],
+      { height: 1024, prompt: ' 旅行海报 ' },
+    )
+    expect(JSON.parse(String(params['prompt']))).toEqual({
+      summary: { caption: '旅行海报', canvas: 'single' },
+      items: [
+        { label: 'text', caption: '深蓝色标题', text: 'EXPLORE', bbox: [-416, -384, -288, 384] },
+        { label: 'object', caption: '蓝色山体', bbox: [-192, -288, 384, 288] },
+      ],
+      bbox_coord_space: 'abs_centralized',
+      bbox_format: 'yxyx',
+    })
+  })
+
+  it('uses each final dimension, keeping exact lettering but no hidden boxes or editor fields', () => {
+    const text = ' “你好”\n"Hello" '
+    const params = generate([
+      { label: 'character', caption: ' 船长 ', bbox: [0.1, 0.25, 0.6, 0.8] },
+      { hidden: true, caption: '' },
+      { ...object, label: 'text', text },
+    ])
+    expect(JSON.parse(String(params['prompt']))).toMatchObject({
+      items: [
+        { label: 'character', caption: '船长', bbox: [-192, -410, 230, 102] },
+        { label: 'text', caption: '蓝色山体', text, bbox: [-384, -512, 384, 512] },
+      ],
+    })
+    expect(params).toMatchObject({
+      width: 1024,
+      height: 768,
+      negative_prompt: '文字',
+      loras: [{ path: '/m/film.safetensors', strength: 0.8 }],
+    })
+  })
+
+  it('keeps subpixel boxes one pixel wide and high without crossing the canvas edges', () => {
+    const params = generate([
+      { ...object, bbox: [0, 0, 0.0001, 0.0001] },
+      { ...object, bbox: [0.9999, 0.9999, 1, 1] },
+    ])
+    expect(JSON.parse(String(params['prompt']))).toMatchObject({
+      items: [{ bbox: [-384, -512, -383, -511] }, { bbox: [383, 511, 384, 512] }],
+    })
+  })
+
+  it('leaves a plain prompt untouched when no regions are visible', () => {
+    const prompt = ' 灯塔\n'
+    for (const regions of [undefined, [], [{ hidden: true }]]) expect(generate(regions, { prompt })['prompt']).toBe(prompt)
+  })
+
+  const invalid: [JobState, string][] = [
+    ['bad', '区域列表'],
+    [[null], '区域 1'],
+    [[{ ...object, label: 'shape' }], '类型'],
+    [[{ ...object, hidden: 'false' }], '显示状态'],
+    [[{ ...object, caption: ' ' }], '描述'],
+    [[{ ...object, label: 'text', text: '\n' }], '显示的文字'],
+    [[{ ...object, bbox: [0, 0, 1] }], '框'],
+    [[{ ...object, bbox: [0, 0, '1', 1] }], '框'],
+    [[{ ...object, bbox: [0, 0, 1, NaN] }], '框'],
+    [[{ ...object, bbox: [-0.1, 0, 1, 1] }], '框'],
+    [[{ ...object, bbox: [0, 0.8, 1, 0.7] }], '框'],
+    [[{ ...object, bbox: [0, 0, 0, 1] }], '框'],
+  ]
+  it.each(invalid)('rejects invalid layout data %j', (regions, reason) => {
+    expect(() => generate(regions)).toThrow(reason)
+  })
+
+  it('requires an overall description and a valid canvas for a layout', () => {
+    expect(() => generate([object], { prompt: ' ' })).toThrow('整体描述')
+    expect(() => generate([object], { width: 1025 })).toThrow('16 的正整数倍')
+  })
+})
 
 describe('engineParams', () => {
   it('loads the bundle with the single-file DiT and VAE in place of its own', () => {

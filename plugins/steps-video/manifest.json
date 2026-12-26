@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-video",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "视频编辑",
-  "description": "视频编辑步骤：修剪、补帧、放大、延长、音效和配音。",
+  "description": "视频编辑步骤：修剪、补帧、放大、延长、音效、配音、提取人声、修复音频和自动字幕。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-video",
-  "engines": { "@picreation/plugin-api": "^0.7.3" },
+  "engines": { "@picreation/plugin-api": "^0.7.5" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [
@@ -61,7 +61,7 @@
         "order": 1,
         "verb": "放大",
         "hue": 250,
-        "version": 1,
+        "version": 2,
         "media": ["video"],
         "needs": ["video-upscale"],
         "settings": {
@@ -72,9 +72,10 @@
               { "value": 2, "title": "2 倍" },
               { "value": 4, "title": "4 倍" }
             ]
-          }
+          },
+          "model": { "type": "model", "title": "模型", "task": "video-upscale" }
         },
-        "defaults": { "factor": 2 },
+        "defaults": { "factor": 2, "model": "" },
         "agent": { "description": "Enlarge a video 2 or 4 times, adding detail." }
       },
       {
@@ -107,22 +108,23 @@
       {
         "id": "soundtrack",
         "name": "音效",
-        "description": "按画面配上音效或音乐",
+        "description": "根据画面和提示词生成音效",
         "icon": "sound",
         "group": "change",
         "order": 1,
         "verb": "生成音效",
         "hue": 320,
-        "version": 1,
+        "version": 2,
         "media": ["video"],
         "needs": ["video-to-audio"],
         "settings": {
           "prompt": { "type": "text", "title": "音效提示词", "placeholder": "例如：海浪和远处的汽笛" },
-          "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与新的声音混合；关闭则只留新的声音" }
+          "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与新的声音混合；关闭则只留新的声音" },
+          "model": { "type": "model", "title": "模型", "task": "video-to-audio" }
         },
-        "defaults": { "prompt": "", "keep": true },
+        "defaults": { "prompt": "", "keep": true, "model": "" },
         "agent": {
-          "description": "Give a video sound effects or music that fit the picture, as the prompt describes; mixed over the original sound when keep is on, else replacing it."
+          "description": "Give a video sound effects that fit the picture and optional prompt; mix over the original sound when keep is on, else replace it."
         }
       },
       {
@@ -134,17 +136,78 @@
         "order": 2,
         "verb": "生成配音",
         "hue": 350,
-        "version": 1,
+        "version": 2,
         "media": ["video"],
         "needs": ["text-to-speech"],
         "settings": {
           "text": { "type": "text", "title": "朗读文字", "placeholder": "要朗读的文字" },
-          "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与朗读混合；关闭则只留朗读" }
+          "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与朗读混合；关闭则只留朗读" },
+          "model": { "type": "model", "title": "模型", "task": "text-to-speech" }
         },
-        "defaults": { "text": "", "keep": true },
+        "defaults": { "text": "", "keep": true, "model": "" },
         "agent": {
           "description": "Give a video a voice reading the text; mixed over the original sound when keep is on, else replacing it."
         }
+      },
+      {
+        "id": "isolate-speech",
+        "name": "提取人声",
+        "description": "从视频原声中分离对白，去掉背景音乐和音效",
+        "icon": "voice",
+        "group": "separate",
+        "order": 1,
+        "hue": 170,
+        "version": 1,
+        "media": ["video"],
+        "needs": ["isolate-speech"],
+        "settings": {
+          "model": { "type": "model", "title": "模型", "task": "isolate-speech" }
+        },
+        "defaults": { "model": "" },
+        "agent": { "description": "Keep only speech from the video's soundtrack, removing music and sound effects." }
+      },
+      {
+        "id": "restore-audio",
+        "name": "修复音频",
+        "description": "补回视频原声在压缩时损失的高频细节",
+        "icon": "sound",
+        "group": "improve",
+        "order": 3,
+        "hue": 210,
+        "version": 1,
+        "media": ["video"],
+        "needs": ["restore-audio"],
+        "settings": {
+          "model": { "type": "model", "title": "模型", "task": "restore-audio" }
+        },
+        "defaults": { "model": "" },
+        "agent": { "description": "Replace the video's sound with a restoration of high frequencies lost to compression." }
+      },
+      {
+        "id": "caption",
+        "name": "自动字幕",
+        "description": "识别视频中的语音，将字幕烧录到视频副本中",
+        "icon": "instruct",
+        "group": "change",
+        "order": 3,
+        "hue": 280,
+        "version": 1,
+        "media": ["video"],
+        "needs": ["video-caption"],
+        "settings": {
+          "language": {
+            "type": "choice",
+            "title": "语音语言",
+            "options": [
+              { "value": "auto", "title": "自动识别" },
+              { "value": "zh", "title": "中文" },
+              { "value": "en", "title": "英文" }
+            ]
+          },
+          "model": { "type": "model", "title": "模型", "task": "video-caption" }
+        },
+        "defaults": { "language": "auto", "model": "" },
+        "agent": { "description": "Transcribe speech and burn the captions into a copy of the video." }
       }
     ]
   }

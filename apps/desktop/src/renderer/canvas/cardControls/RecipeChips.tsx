@@ -20,6 +20,7 @@ import { jump, placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, Unavailable } from '../../ui/labels'
 import { Chip } from '../controls'
+import type { ForRun } from '../engineTime'
 import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from '../ModelPicker'
 import { DurationItems, shapeOf, SizeItems, TierItems } from '../RecipeBar'
 import { engineWay } from './run'
@@ -40,11 +41,18 @@ function useMenuReads(store: Store, close: () => void) {
 }
 
 /** A recipe's 模型 chip's menu. */
-function ModelChoice({ store, edit, recipe, close }: { store: Store; edit: RecipeEdit; recipe: Recipe; close(): void }) {
+function ModelChoice({
+  store,
+  edit,
+  recipe,
+  close,
+  ...context
+}: ForRun & { store: Store; edit: RecipeEdit; recipe: Recipe; close(): void }) {
   const reads = useMenuReads(store, close)
   return (
     <ModelMenu
       {...reads}
+      {...context}
       listed={recipeRows(reads.info, recipe, edit.inputs?.(reads.doc) ?? edit.roles(reads.doc))}
       picked={recipe.model}
       tier={recipe.tier}
@@ -76,15 +84,13 @@ export function TaskModelChoice({
 export function PlaceChoice({
   store,
   model,
-  node,
   refs,
   tier,
   close,
-}: {
+  ...context
+}: ForRun & {
   store: Store
   model: string
-  /** The picture whose 运行于 this is, whose check tells the time where it runs (PlaceChooser). */
-  node?: string | undefined
   refs?: Recipe['refs']
   tier: string
   close(): void
@@ -94,7 +100,8 @@ export function PlaceChoice({
     <PlaceChooser
       {...reads}
       model={model}
-      {...(node === undefined ? {} : { node })}
+      {...context}
+      close={close}
       {...(refs && { refs })}
       tier={tier}
       ask={placeOf(reads.info, model) === undefined}
@@ -158,7 +165,8 @@ export function ModelChip({
   edit,
   recipe,
   shown,
-}: {
+  ...context
+}: ForRun & {
   store: Store
   edit: RecipeEdit
   recipe: Recipe
@@ -169,7 +177,7 @@ export function ModelChip({
   // card, as `wide` places one, it read as detached from what it changes.
   return (
     <Chip label={<Value icon={<Models />}>{name}</Value>} title={`模型：${name}`} menuClass="wide" {...(shown ? { shown } : {})}>
-      {(close) => <ModelChoice store={store} edit={edit} recipe={recipe} close={close} />}
+      {(close) => <ModelChoice {...context} store={store} edit={edit} recipe={recipe} close={close} />}
     </Chip>
   )
 }
@@ -181,13 +189,11 @@ export function ModelChip({
 export function PlaceChip({
   store,
   recipe,
-  node,
   choosing,
-}: {
+  ...context
+}: ForRun & {
   store: Store
   recipe: Recipe
-  /** The picture whose recipe it is; none for several at once, or one not made yet. */
-  node?: string | undefined
   choosing?: readonly [boolean, (open: boolean) => void] | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
@@ -205,7 +211,7 @@ export function PlaceChip({
       wide
       {...(choosing ? { shown: choosing } : {})}
     >
-      {(close) => <PlaceChoice store={store} model={recipe.model} node={node} refs={recipe.refs} tier={recipe.tier} close={close} />}
+      {(close) => <PlaceChoice {...context} store={store} model={recipe.model} refs={recipe.refs} tier={recipe.tier} close={close} />}
     </Chip>
   )
 }
@@ -282,10 +288,11 @@ export function RecipeChips({
     useStore(store, (s) => s.backend),
     recipe,
   )
+  const draft = { recipe, sockets: [] }
   return (
     <>
-      <ModelChip store={store} edit={edit} recipe={recipe} />
-      {placed && <PlaceChip store={store} recipe={recipe} choosing={choosing} />}
+      <ModelChip store={store} edit={edit} recipe={recipe} draft={draft} />
+      {placed && <PlaceChip store={store} recipe={recipe} draft={draft} choosing={choosing} />}
       {sized && <ShapeChip edit={edit} recipe={recipe} model={model} />}
       {model && tiered && <TierChip model={model} recipe={recipe} title={`质量：${tierName(recipe.tier, model)}`} set={edit.set} />}
     </>

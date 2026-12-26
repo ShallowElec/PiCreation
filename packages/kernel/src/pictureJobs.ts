@@ -197,7 +197,7 @@ export class PictureJobs {
       const on = this.#use.backends.listed(job)?.on
       const backend = 'backends' in offering && offering.backends.find((b) => b.id === on)
       const engine = backend && !backend.cloud ? (backend.name ?? backend.id) : undefined
-      return { job, on, engine, controls: offersFor(offering, job.recipe.model).controls }
+      return { job, on, engine, offering, controls: offersFor(offering, job.recipe.model).controls }
     }
   }
 

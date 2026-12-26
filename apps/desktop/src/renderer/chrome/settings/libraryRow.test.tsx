@@ -29,6 +29,26 @@ it.each<[string, { paused?: boolean }]>([
   expect(text.match(/下载中|已暂停/g)).toEqual([word])
 })
 
+it('a paused model can resume without quoting the transfer’s old speed or time left', () => {
+  const item = {
+    id: 'model',
+    kind: 'model' as const,
+    name: '模型',
+    state: 'downloading' as const,
+    paused: true,
+    progress: { fraction: 0.25, bytesPerSecond: 3e6, etaSeconds: 90 },
+  }
+  const text = renderToStaticMarkup(<LibraryRow item={item} backend="local" />).replace(/<[^>]+>/g, '')
+  expect(text).toContain('继续')
+  expect(text).not.toMatch(/速度|剩余/)
+})
+
+it('a failed transfer with no space cannot be retried until the missing disk space is available', () => {
+  const item = { id: 'model', kind: 'model' as const, name: '模型', state: 'failed' as const, problem: '下载失败' }
+  const html = renderToStaticMarkup(<LibraryRow item={item} backend="local" short={2e6} />)
+  expect(html).toMatch(/aria-disabled="true"[^>]+aria-label="重试"[^>]+空间不足：还差 2 MB/)
+})
+
 it('says a file not downloaded yet is 未安装 in a state badge, as every other state is told', () => {
   const item = { id: 'sd15', kind: 'model' as const, name: 'SD 1.5', state: 'available' as const }
   const html = renderToStaticMarkup(<LibraryRow item={item} backend="sdcpp" />)

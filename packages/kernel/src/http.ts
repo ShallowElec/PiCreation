@@ -658,7 +658,7 @@ export async function serve(
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
-    const hearer = { principal, client: client ?? undefined }
+    const hearer = { principal, client: client ?? undefined, remote: !isLoopback(req.socket.remoteAddress) }
     const own = ownFolder(principal)
     const stops = channels
       .filter((channel) => principal.scopes.includes(EVENTS[channel].scope))

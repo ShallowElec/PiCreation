@@ -40,7 +40,7 @@ import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
 import { pressCost, variantCost, type ModelCheck } from './hooks/useCheck'
-import { aboutSeconds, amounts, awayTip, usualSeconds, waitLabel, waitTip } from './RecipeBar'
+import { aboutSeconds, amounts, awayTip, waitLabel, waitTip } from './RecipeBar'
 import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
 
 /** What an action's label says it costs, if anything. */
@@ -240,7 +240,7 @@ export function cardActions(
   const after = countSteps(remade, made?.checks ?? new Map())
   const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
   const another = p?.recipe && variantCost(p.recipe, check, backend)
-  const takes = another && p?.recipe && (another.seconds ?? usualSeconds(backend, doc, p.recipe))
+  const takes = another?.seconds
   const price = another ? about(another) : ''
   const time = takes ? aboutSeconds(takes) : ''
   const settings = one && mayUseImage ? readFilm(doc.nodes).film.entities.filter(takesPictures) : []

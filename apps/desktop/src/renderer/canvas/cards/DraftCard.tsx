@@ -13,6 +13,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
+import { supportsRegions } from '@picreation/kernel/shared/regions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { withoutSetting } from '@picreation/kernel/shared/shotPlaces'
 import { composePrompt, readText } from '@picreation/kernel/shared/text'
@@ -24,14 +25,15 @@ import { StartProgress } from '../../firstRun/start'
 import { CancelButton, ChevronDown, Film, Picture, Settings } from '../../icons'
 import { isTyping } from '../../keys'
 import { modelTitle, tierName } from '../../labels'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { Stat } from '../../ui/labels'
 import type { Rect } from '../camera'
-import { CardInputs, ControlRow, DraftGo, draftText, newEstimate, PromptWith, type LeftOut, type LinkedInput } from '../CardControls'
+import { CardInputs, ControlRow, DraftGo, draftText, PromptWith, type LeftOut, type LinkedInput } from '../CardControls'
 import { Chip, Text } from '../controls'
 import { DRAFT, ownWordsShown, type NotMade } from '../hooks/useDraft'
 import { useNewPicture } from '../hooks/useNewPicture'
 import type { DropZones } from '../ImageNode'
+import { LayoutButton } from '../LayoutEditor'
 import { placeName } from '../ModelPicker'
 import { InputPorts } from '../Ports'
 import type { SaidCost } from '../prices'
@@ -99,6 +101,7 @@ export function DraftCard({
   const envs = useStore(store, (s) => s.envs)
   const doc = useStore(store, (s) => s.doc)
   const library = useStore(store, (s) => s.models.models)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const { recipe } = draft
   // A text the draft was drawn from joins its words to the draft's own, as on the picture it becomes.
   const fromText = draft.inputs.find((i) => i.role === PROMPT)?.from
@@ -112,7 +115,17 @@ export function DraftCard({
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
   const of = act.draftOf(doc, draft)
-  const { blocked, issue, starts, choosing, menu, go, cost, ready } = useNewPicture({
+  const {
+    blocked,
+    issue,
+    starts,
+    choosing,
+    menu,
+    go,
+    cost,
+    ready,
+    draft: plan,
+  } = useNewPicture({
     store,
     recipe,
     others,
@@ -371,6 +384,9 @@ export function DraftCard({
                   </>
                 )
               )}
+              {!making && mayEdit && supportsRegions(backend, recipe) && (
+                <LayoutButton store={store} recipe={recipe} edit={edit} words={words} from={fromText} mode={act.draftTextMode(draft)} />
+              )}
             </div>
             {takesPrompt && ownWordsShown(store, draft) && (
               <Triggers
@@ -397,7 +413,8 @@ export function DraftCard({
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }
-                runText={draftText(newEstimate(store, recipe, cost), blocked, issue)}
+                draft={plan}
+                runText={draftText(cost, blocked, issue)}
                 choosing={choosing}
                 settings={settings}
                 settingsText={comparing}

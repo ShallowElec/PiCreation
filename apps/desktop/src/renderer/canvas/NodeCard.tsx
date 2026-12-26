@@ -21,6 +21,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
+import { supportsRegions } from '@picreation/kernel/shared/regions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -63,6 +64,7 @@ import { Badges } from './cards/PictureBadges'
 import { RunOverlay } from './cards/RunOverlay'
 import { useCast } from './hooks/useCast'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
+import { LayoutButton } from './LayoutEditor'
 import { runBlocker } from './ModelPicker'
 import { InputPorts } from './Ports'
 import { staleWhy } from './RecipeBar'
@@ -503,6 +505,17 @@ function PictureCardView(props: CardProps) {
                     {own}
                     {solo && mayEdit && recipe && <SnippetPort />}
                   </>
+                )}
+                {mayEdit && recipe && supportsRegions(backend, recipe) && (
+                  <LayoutButton
+                    key={id}
+                    store={store}
+                    recipe={recipe}
+                    edit={act.pictureEdit(store, id)}
+                    words={words}
+                    from={fromText}
+                    mode={storedTextMode(node)}
+                  />
                 )}
               </div>
               {controls && recipe && (

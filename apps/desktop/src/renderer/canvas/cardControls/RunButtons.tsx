@@ -13,7 +13,7 @@ import { saidOf, useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
 import { heldCost, ReadinessChip, useServerRate } from '../RecipeBar'
 import { busy, startsFrom, type CardActions } from './run'
-import { estimateText, estimateTip, inputShortLabel, newEstimate, useRunGo } from './runCheck'
+import { estimateText, estimateTip, inputShortLabel, useRunGo } from './runCheck'
 import { DeclinedMenu, TierMenu } from './RunMenus'
 
 /**
@@ -153,13 +153,12 @@ export function DraftGo({
   put(model: string): void
 }) {
   const backend = useStore(store, (s) => s.backend)
-  // The time is that of the runs of it in the project.
-  useStore(store, (s) => s.doc)
   const rate = useServerRate(store, [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)])
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
-  const { estimated, unknownCost } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
+  const estimated = blocked || inputLabel ? null : cost
+  const unknownCost = !!estimated?.unpriced
   const estimate = estimateText(estimated, unknownCost)
   const tip =
     blocked?.reason ??

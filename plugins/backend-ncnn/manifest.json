@@ -1,0 +1,192 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-ncnn",
+  "version": "0.2.0",
+  "license": "Apache-2.0",
+  "name": "NCNN 本地引擎",
+  "description": "在本机生成或编辑图片、制作有声视频。安装后可单独下载 RIFE 补帧、Real-ESRGAN 照片超分和 Real-CUGAN 动漫超分。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-ncnn",
+  "engines": { "@picreation/plugin-api": "^0.7.6" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "ncnn",
+        "name": "NCNN 本地引擎",
+        "components": ["ffmpeg"],
+        "variants": [
+          {
+            "revision": "z-image-turbo",
+            "name": "Z-Image Turbo",
+            "precision": "BF16",
+            "format": "NCNN",
+            "model": "z-image-turbo",
+            "offer": "z-image-turbo"
+          },
+          {
+            "revision": "z-image",
+            "name": "Z-Image",
+            "precision": "BF16",
+            "format": "NCNN",
+            "model": "z-image",
+            "offer": "z-image"
+          },
+          {
+            "revision": "qwen-image-2.1",
+            "name": "Qwen-Image 2.1",
+            "precision": "BF16",
+            "format": "NCNN",
+            "model": "qwenimage21",
+            "offer": "qwenimage21",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/nihui/qwenimage-ncnn-vulkan/blob/20261010/README.md#features",
+                "version": "20260928",
+                "gpu": "AMD Radeon RX 9060 XT",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "inputs": 0,
+                "phase": "step",
+                "seconds": 4.17,
+                "note": "文生图的 DiT 单步耗时，不含加载、文本编码和解码。"
+              }
+            ]
+          },
+          {
+            "revision": "qwen-image-2.1-turbo",
+            "name": "Qwen-Image 2.1 Turbo",
+            "precision": "BF16",
+            "format": "NCNN",
+            "model": "qwenimage21-turbo",
+            "offer": "qwenimage21-turbo"
+          },
+          {
+            "revision": "minimax-h3-image",
+            "name": "MiniMax-H3-Image",
+            "precision": "BF16",
+            "format": "NCNN",
+            "model": "h3image",
+            "offer": "h3image",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/nihui/h3image-ncnn-vulkan/blob/20261118/README.md#features",
+                "version": "20261116",
+                "gpu": "AMD Radeon RX 9060 XT",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "inputs": 0,
+                "phase": "step",
+                "seconds": 4.57,
+                "note": "文生图的 DiT 单步耗时。"
+              },
+              {
+                "source": "upstream",
+                "url": "https://github.com/nihui/h3image-ncnn-vulkan/blob/20261118/README.md#features",
+                "version": "20261116",
+                "gpu": "NVIDIA GeForce RTX 3060",
+                "output": "image",
+                "width": 1024,
+                "height": 1024,
+                "inputs": 0,
+                "phase": "step",
+                "seconds": 10.03,
+                "note": "文生图的 DiT 单步耗时。"
+              }
+            ]
+          },
+          {
+            "revision": "minimax-h3-fl2va",
+            "name": "MiniMax-H3 FL2VA",
+            "precision": "BF16",
+            "format": "NCNN",
+            "model": "h3",
+            "offer": "h3",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/nihui/h3-ncnn-vulkan/blob/20261222/README.md#features",
+                "version": "20261222",
+                "gpu": "AMD Radeon RX 9060 XT",
+                "output": "video",
+                "width": 832,
+                "height": 480,
+                "frames": 124,
+                "inputs": 0,
+                "phase": "step",
+                "seconds": 16.52,
+                "note": "文生视频第 2 次 DiT 前向耗时，50 个调度点，内存预算 14 GiB，禁用交换。"
+              },
+              {
+                "source": "upstream",
+                "url": "https://github.com/nihui/h3-ncnn-vulkan/blob/20261222/README.md#features",
+                "version": "20261222",
+                "gpu": "NVIDIA GeForce RTX 3060",
+                "output": "video",
+                "width": 832,
+                "height": 480,
+                "frames": 124,
+                "inputs": 0,
+                "phase": "step",
+                "seconds": 40.4,
+                "note": "文生视频第 2 次 DiT 前向耗时，50 个调度点，内存预算 14 GiB，禁用交换。"
+              }
+            ]
+          },
+          {
+            "revision": "minimax-h3-ref2va",
+            "name": "MiniMax-H3 Ref2VA",
+            "precision": "BF16",
+            "format": "NCNN",
+            "model": "h3-ref",
+            "offer": "h3-ref"
+          }
+        ]
+      }
+    ],
+    "editSteps": [
+      {
+        "id": "super-resolution",
+        "name": "超分放大",
+        "description": "放大图片并恢复细节。照片选 Real-ESRGAN，动漫选 Real-CUGAN。",
+        "icon": "enlarge",
+        "group": "improve",
+        "order": 2,
+        "hue": 62,
+        "version": 1,
+        "media": ["image"],
+        "needs": ["upscale"],
+        "settings": {
+          "factor": {
+            "type": "choice",
+            "title": "放大倍数",
+            "options": [
+              { "value": 1.5, "title": "1.5×" },
+              { "value": 2, "title": "2×" },
+              { "value": 3, "title": "3×" },
+              { "value": 4, "title": "4×" }
+            ]
+          },
+          "model": { "type": "model", "title": "模型", "task": "upscale" }
+        },
+        "defaults": { "factor": 2, "model": "" },
+        "agent": { "description": "Upscale a picture by 1.5, 2, 3 or 4 with a super-resolution model, without a prompt or redraw." }
+      }
+    ],
+    "settings": {
+      "device": {
+        "type": "choice",
+        "title": "运行设备",
+        "description": "默认使用 Vulkan 显卡。图片生成、补帧和 Real-CUGAN 可以改用 CPU，速度较慢。H3 视频生成和 Real-ESRGAN 需要 Vulkan。",
+        "options": [
+          { "value": "vulkan", "title": "Vulkan 显卡" },
+          { "value": "cpu", "title": "仅 CPU" }
+        ]
+      }
+    }
+  }
+}

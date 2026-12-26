@@ -1,7 +1,6 @@
 /**
- * The video steps. 修剪 keeps the part of a video between two times, cut to the frame with the app's FFmpeg. 补帧,
- * 视频放大, 延长, 音效 and 配音 each ask the backends for one engine task, then use FFmpeg to read what came back, to join
- * a continuation to the video it continues and to put a new sound on the video.
+ * The video steps. 修剪 cuts the video to the frame with the app's FFmpeg. The other steps each ask the backends for
+ * one engine task, then use FFmpeg to read the result, join a continuation or put a new sound on the video.
  */
 import { join } from 'node:path'
 import type {
@@ -83,25 +82,26 @@ function trim(context: Context): EditStepRunner {
 /** The input's length, for an engine call; left out while it is not known. */
 const lengthOf = (call: StepCall) => (call.input.duration === undefined ? {} : { duration: call.input.duration })
 
+const modelOf = ({ settings }: StepCall) => (settings['model'] ? { model: settings['model'] as string } : {})
+
+// Version 1 of upscale, soundtrack and voiceover left the model to the app.
+const migrate = (settings: Record<string, unknown>) => ({ ...settings, model: '' })
+
 /** A step that is one engine task on the video, whose answer is the step's output as it is. */
 function task(
   context: Context,
   name: string,
-  ask: (call: StepCall) => { width: number; height: number; params: Record<string, number> },
+  ask: (call: StepCall) => { width: number; height: number; params: Record<string, number | string> },
 ): EditStepRunner {
-  const callOf = (call: StepCall): EngineCall => {
-    const { width, height } = ask(call)
-    return { task: name, width, height, ...lengthOf(call) }
-  }
   return {
     plan(call) {
-      const { width, height, duration } = callOf(call)
-      return { output: { width, height, ...(duration === undefined ? {} : { duration }) }, calls: [callOf(call)] }
+      const { width, height } = ask(call)
+      const output = { width, height, ...lengthOf(call) }
+      return { output, calls: [{ task: name, ...output, ...modelOf(call) }] }
     },
     async run(call, ctx) {
       const f = await ffmpegOf(context)
-      const { width, height, params } = ask(call)
-      const answer = await ctx.engine(name, { media: [call.input.path], params, width, height, ...lengthOf(call) })
+      const answer = await ctx.engine(name, { media: [call.input.path], ...ask(call), ...lengthOf(call), ...modelOf(call) })
       return made(f, fileOf(answer, 'video'), ctx)
     },
   }
@@ -121,6 +121,13 @@ const upscale = (context: Context) =>
     const factor = numberOf(call, 'factor')
     return { width: call.input.width * factor, height: call.input.height * factor, params: { factor } }
   })
+
+const caption = (context: Context) =>
+  task(context, 'video-caption', (call) => ({
+    width: call.input.width,
+    height: call.input.height,
+    params: { language: call.settings['language'] as string },
+  }))
 
 function extend(context: Context): EditStepRunner {
   const callOf = (call: StepCall): EngineCall => ({
@@ -160,25 +167,25 @@ function extend(context: Context): EditStepRunner {
  */
 function sounding(
   context: Context,
-  name: 'video-to-audio' | 'text-to-speech',
+  name: 'video-to-audio' | 'text-to-speech' | 'isolate-speech' | 'restore-audio',
   file: string,
   ask: (call: StepCall) => TaskRequest,
   blocker: (call: StepCall) => string | undefined = () => undefined,
 ): EditStepRunner {
   return {
     plan(call) {
-      const { width, height, duration } = call.input
-      const output = { width, height, ...(duration === undefined ? {} : { duration }) }
+      const { width, height } = call.input
+      const output = { width, height, ...lengthOf(call) }
       const why = blocker(call)
       if (why) return { blocker: why, output, calls: [] }
-      return { output, calls: [{ task: name, width, height, ...lengthOf(call) }] }
+      return { output, calls: [{ task: name, ...output, ...modelOf(call) }] }
     },
     async run(call, ctx) {
       const f = await ffmpegOf(context)
-      const answer = await ctx.engine(name, ask(call))
+      const answer = await ctx.engine(name, { ...ask(call), ...modelOf(call) })
       const video: Clip = { path: call.input.path, ...(await probe(f, call.input.path, ctx.signal)) }
       const output = join(ctx.dir, file)
-      const keep = call.settings['keep'] as boolean
+      const keep = call.settings['keep'] === true
       const sound = fileOf(answer, 'sound')
       const args = (encoders: readonly string[]) => muxArgs({ video, sound, keep, output, encoders })
       await encode(f, args, { duration: video.duration, signal: ctx.signal, progress: (fraction) => ctx.progress({ fraction }) })
@@ -187,15 +194,16 @@ function sounding(
   }
 }
 
+const fromVideo = (call: StepCall) => ({
+  media: [call.input.path],
+  width: call.input.width,
+  height: call.input.height,
+  ...lengthOf(call),
+})
+
 /** 音效: sound made for the picture, as a prompt says. */
 const soundtrack = (context: Context) =>
-  sounding(context, 'video-to-audio', 'scored.mp4', (call) => ({
-    media: [call.input.path],
-    prompt: call.settings['prompt'] as string,
-    width: call.input.width,
-    height: call.input.height,
-    ...lengthOf(call),
-  }))
+  sounding(context, 'video-to-audio', 'scored.mp4', (call) => ({ ...fromVideo(call), prompt: call.settings['prompt'] as string }))
 
 /** 配音: a voice reading a text. */
 function voiceover(context: Context): EditStepRunner {
@@ -212,8 +220,11 @@ function voiceover(context: Context): EditStepRunner {
 export function activate(context: PluginContext): void {
   context.editSteps.register('trim', trim(context))
   context.editSteps.register('interpolate', interpolate(context))
-  context.editSteps.register('upscale', upscale(context))
+  context.editSteps.register('upscale', { ...upscale(context), migrate })
   context.editSteps.register('extend', extend(context))
-  context.editSteps.register('soundtrack', soundtrack(context))
-  context.editSteps.register('voiceover', voiceover(context))
+  context.editSteps.register('soundtrack', { ...soundtrack(context), migrate })
+  context.editSteps.register('voiceover', { ...voiceover(context), migrate })
+  context.editSteps.register('isolate-speech', sounding(context, 'isolate-speech', 'speech.mp4', fromVideo))
+  context.editSteps.register('restore-audio', sounding(context, 'restore-audio', 'restored.mp4', fromVideo))
+  context.editSteps.register('caption', caption(context))
 }

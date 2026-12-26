@@ -72,9 +72,10 @@ function follow(canvas: HTMLElement, view: View, field: HTMLTextAreaElement, bod
     room.y += viewport.top
     const right = room.x + room.w
     const bottom = room.y + room.h
-    // On a short screen the rail can occupy more than one column.
+    // The rail stays in the window while the stage slides home. Reserve its width in the canvas's coordinates;
+    // a draft from the model library can already have focus before the slide finishes.
     const rail = canvas.ownerDocument.querySelector('.rail')?.getBoundingClientRect()
-    if (rail) room.x = Math.max(room.x, rail.right + 8)
+    if (rail) room.x = Math.max(room.x, viewport.left + rail.right + 8)
     const foot = [...canvas.querySelectorAll('.zoom-cluster, .minimap.open .minimap-map')].map((el) => el.getBoundingClientRect())
     const bar = canvas.querySelector('.toolbar2d .bar')?.getBoundingClientRect()
     const floor = (x1: number, x2: number) => {

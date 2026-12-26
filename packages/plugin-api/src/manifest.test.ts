@@ -45,9 +45,21 @@ describe('readManifest', () => {
     expect(readManifest(valid)).toEqual({ ok: true, manifest: valid })
   })
 
-  it('a plugin asking for ^0.7.0 loads on 0.7.3', () => {
+  it('a plugin asking for ^0.7.0 still loads', () => {
     const asking = { ...valid, engines: { '@picreation/plugin-api': '^0.7.0' } }
-    expect([API_VERSION, readManifest(asking)]).toEqual(['0.7.3', { ok: true, manifest: asking }])
+    expect(readManifest(asking)).toEqual({ ok: true, manifest: asking })
+  })
+
+  it.each([
+    ['a link outside HTTPS', { url: 'file:///tmp/test' }],
+    ['a negative time', { seconds: -1 }],
+    ['an invented measurement scope', { phase: 'fast' }],
+  ])('refuses a performance source with %s', (_, change) => {
+    const test = { url: 'https://example.org/run', source: 'upstream', output: 'image', phase: 'total', seconds: 3 }
+    const variant = { revision: 'moss-sft', name: 'SFT', precision: 'INT8', format: 'safetensors', offer: 'sft' }
+    const backends = (record: object) => [{ id: 'moss', name: 'MOSS', variants: [{ ...variant, benchmarks: [record] }] }]
+    expect(readManifest(contributing({ backends: backends(test) })).ok).toBe(true)
+    expect(readManifest(contributing({ backends: backends({ ...test, ...change }) })).ok).toBe(false)
   })
 
   it('loads a manifest that still declares capabilities, which it leaves out', () => {

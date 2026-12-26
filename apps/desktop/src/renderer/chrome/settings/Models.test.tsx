@@ -1,7 +1,8 @@
-import type { BackendInfo, BackendSummary, Contribution, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendModel, BackendSummary, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
+import { workload } from '@picreation/kernel/shared/performance'
 import type { Capability, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -704,6 +705,7 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
   const escape = () => [...keys].forEach((listener) => listener({ key: 'Escape' }))
   const session = {
     runs: [],
+    gpu: { devices: [] },
     backend: { models: [], backends: [] },
     models: { models: [model({})], folders: [], found: [] },
     downloads: { downloads: [] },
@@ -808,16 +810,182 @@ const holding = (models: LibraryModel[], backends: unknown[] = []) =>
   new Store(
     {
       runs: [],
-      backend: { models: [], backends },
+      backend: { models: [], backends, runsOn: {} },
+      gpu: { devices: [] },
+      settings: { model: '', tier: 'high', width: 1024, height: 1024, count: 1 },
       models: { models, folders: [], found: [] },
       downloads: { downloads: [] },
       envs: [],
       contributions: { entries: [] },
       preferences: { remoteMachines: false, modelsView: 'grid', modelsSort: 'name' },
-      principal: { scopes: ['view', 'own', 'admin'] },
+      principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
     } as unknown as Session,
     { state: 'idle' },
   )
+
+const qwen = { revision: 'qwen-image-2.1', name: 'Qwen Image 2.1', format: 'GGUF' }
+const full: LibraryItem = { id: 'qwen-image-2.1:bf16', kind: 'model', name: qwen.name, state: 'installed', size: 14e9 }
+const quant: LibraryItem = { id: 'qwen-image-2.1:q4_k', kind: 'model', name: qwen.name, state: 'available', size: 80e6 }
+const installed: BackendModel = {
+  id: full.id,
+  name: full.name,
+  backend: 'multimodal',
+  capabilities: ['text-to-image'],
+  tiers: ['high'],
+  seconds: 99,
+}
+const variants = [
+  { ...qwen, precision: 'BF16', model: full.id, offer: full.id },
+  { ...qwen, precision: 'Q4_K', model: quant.id, offer: quant.id },
+]
+
+function comparing(items: LibraryItem[], models = [installed], patch: Partial<BackendSummary> = {}) {
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const local: BackendSummary = {
+    ...engine('multimodal', 'Multimodal.cpp', 'ready'),
+    offers,
+    local: true,
+    build: '1.0',
+    library: { items },
+    variants,
+    ...patch,
+  }
+  const store = holding([], [local])
+  store.set({ backend: { backends: [local], models, runsOn: {} } })
+  return { store, local }
+}
+
+it.each<[string, typeof Held | typeof OfferedModels, LibraryItem]>([
+  ['获取模型', OfferedModels, quant],
+  ['引擎保存的模型', Held, full],
+])('%s compares the actual downloads inline and drafts only the chosen installed weights', async (_, View, anchor) => {
+  const { store, local } = comparing([full, quant])
+  const elsewhere = { ...engine('other', '另一位置', 'ready'), offers, machine: ROOM.id }
+  const runsOn = { [full.id]: elsewhere.id }
+  store.set({
+    backend: { backends: [local, elsewhere], models: [{ ...installed, backend: elsewhere.id }, installed], runsOn },
+    place: OFFERED,
+  })
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const shown = mount(<View store={store} />)
+  expect(shown.said()).not.toContain('新建图片')
+  await shown.click('比较本机方案')
+  expect(shown.tagged('div')).toContainEqual(expect.objectContaining({ role: 'group', 'aria-label': '本机运行方案' }))
+  expect(shown.tagged('li').flatMap((li) => li['data-setting'] ?? [])).toEqual([itemOffered(local.id, anchor.id)])
+  expect(shown.said().filter((label) => label === '下载')).toEqual(['下载'])
+  for (const fact of ['BF16', 'GGUF', '本机可直接运行', '无需下载', 'Q4_K', '额外下载80 MB', '沿用已选位置「另一位置」'])
+    expect(shown.text()).toContain(fact)
+  expect(shown.text()).not.toContain('99 秒')
+  expect(store.state.draftModel).toBeNull()
+  await shown.click('新建图片')
+  expect(store.state.draftModel).toEqual({ model: full.id, ref: { kind: 'model', name: full.name } })
+  expect(store.state.place).toEqual(CANVAS)
+  expect(store.state.backend.runsOn).toEqual({ [full.id]: elsewhere.id })
+  expect(call).not.toHaveBeenCalled()
+})
+
+it('a file that lacks a component is not a runnable recommendation or a draft, even beside an unknown download', async () => {
+  const unknown: LibraryItem = { id: quant.id, name: quant.name, state: 'available', kind: 'model' }
+  const { store } = comparing([full, unknown], [{ ...installed, lacking: ['VAE'], note: '缺少 VAE' }])
+  const shown = mount(<Held store={store} />)
+  await shown.click('比较本机方案')
+  for (const fact of ['未就绪', '缺少 VAE', '大小未知', '用时暂无实测', '显存峰值暂无数据']) expect(shown.text()).toContain(fact)
+  expect(shown.text()).not.toMatch(/可直接运行|用时最短|需下载的数据量最小|99 秒/)
+  expect(shown.said()).not.toContain('新建图片')
+})
+
+it('a catalog without installed models can recommend the smallest known download, but not a speed', async () => {
+  const available: LibraryItem = { ...full, state: 'available' }
+  const { store } = comparing([available, quant], [], { ready: false, noModels: true })
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const shown = mount(<OfferedModels store={store} />)
+  await shown.click('比较本机方案')
+  expect(shown.text()).toContain('Q4_KGGUF推荐需下载的数据量最小')
+  expect(shown.text()).not.toMatch(/同条件最快|本机实测|新建图片默认设置/)
+  expect(shown.said().filter((label) => label === '下载')).toHaveLength(2)
+  await shown.click('下载')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', [quant.id], installed.backend)
+  await shown.click('比较本机方案')
+  expect(shown.text()).not.toContain('需下载的数据量最小')
+  expect(shown.said().filter((label) => label === '下载')).toHaveLength(2)
+})
+
+it('the default task keeps its local time separate from the published peak and drops both for another resolution', async () => {
+  const { store, local } = comparing([full, quant])
+  const recipe = act.modelRecipe(store, { model: full.id, ref: { kind: 'model', name: full.name } })
+  const work = workload(recipe, [])
+  const gpu = 'RTX 4080'
+  const totalBytes = 16 * 2 ** 30
+  const url = 'https://example.com/qwen'
+  const report = {
+    source: 'upstream' as const,
+    gpu,
+    url,
+    output: 'image' as const,
+    phase: 'total' as const,
+    width: work.width,
+    height: work.height,
+    tier: work.tier,
+    steps: work.steps,
+    inputs: 0,
+    seconds: 17,
+    peakBytes: 9 * 2 ** 30,
+  }
+  store.set({
+    gpu: { devices: [{ index: 0, name: gpu, totalBytes }], others: [], holders: [], pressure: 'ok' },
+    backend: {
+      ...store.state.backend,
+      backends: [
+        {
+          ...local,
+          history: [{ at: 1, model: full.id, name: full.name, build: '1.0', gpu, totalBytes, work, seconds: 8 }],
+          variants: [
+            { ...variants[0]!, benchmarks: [report] },
+            { ...variants[1]!, benchmarks: [{ ...report, phase: 'step', seconds: 0.2 }] },
+          ],
+        },
+      ],
+    },
+  })
+  const shown = mount(<OfferedModels store={store} />)
+  await shown.click('比较本机方案')
+  expect(shown.text()).toContain('本机实测 1 次中位数 8 秒观测显存峰值 未记录')
+  expect(shown.text()).toContain('上游测试17 秒 / 次测试显存峰值 9.0 GB')
+  expect(shown.links()).toEqual([{ name: '上游测试', href: url }])
+  expect(shown.text()).toContain('目标分辨率1024 × 1024')
+  expect(shown.text()).not.toContain('0.2 秒')
+  await shown.settle(() => store.set({ settings: { ...store.state.settings, width: 768 } }))
+  expect(shown.text()).not.toMatch(/本机实测|上游测试|9.0 GB/)
+  expect(shown.text()).toContain('暂无实测')
+})
+
+it('an open comparison follows the transfer, resumes against the missing bytes and retries the same failed offer once', async () => {
+  const paused: LibraryItem = { ...quant, state: 'downloading', paused: true, progress: { fraction: 0.75 } }
+  const { store, local } = comparing([full, paused])
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 25e6, total: 500e9 })
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const shown = mount(<OfferedModels store={store} />)
+  await shown.click('比较本机方案')
+  expect(shown.text()).toContain('额外下载20 MB')
+  expect(shown.said().filter((label) => label === '继续')).toEqual(['继续'])
+  await shown.click('继续')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', [quant.id], local.id)
+  call.mockClear()
+  const failed: LibraryItem = { ...quant, state: 'failed', size: 20e6, problem: '镜像连接中断' }
+  await shown.settle(() => store.set({ backend: { ...store.state.backend, backends: [{ ...local, library: { items: [full, failed] } }] } }))
+  expect(shown.text()).toContain('镜像连接中断')
+  expect(shown.said()).not.toContain('继续')
+  expect(shown.said().filter((label) => label === '重试')).toEqual(['重试'])
+  await shown.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', [quant.id], local.id)
+})
+
+it('a single offer has no comparison with a missing sibling or a service that is not confirmed local', () => {
+  const { store, local } = comparing([quant], [])
+  const outside: BackendSummary = { ...engine('remote', '远端服务', 'ready'), offers, variants, library: { items: [full] } }
+  store.set({ backend: { backends: [local, outside], models: [{ ...installed, backend: outside.id }], runsOn: {} } })
+  expect(mount(<OfferedModels store={store} />).said()).not.toContain('比较本机方案')
+})
 
 it('the 模型库 opens again as the list it was left as, which the preferences keep for the next start', async () => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
@@ -870,6 +1038,47 @@ it('the details of a model file say what its engine takes it for', async () => {
   const { shown } = await withEditor()
   await shown.click('选择 FLUX.1 dev')
   expect(shown.text()).toContain('stable-diffusion.cppFlux.2按 klein 4B 运行')
+})
+
+it('a file recommends only a working engine and offers other weights as a separate download without switching models', async () => {
+  const original = model({ runsOn: ['unfit', 'local'] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [original], total: 1 })
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const variant = { revision: 'flux-dev', name: original.name, format: 'safetensors', precision: 'BF16', model: original.id }
+  const local = {
+    ...engine('local', '本地引擎', 'ready'),
+    offers,
+    local: true as const,
+    variants: [variant, { ...variant, model: 'quant', precision: 'INT8', offer: 'weights' }],
+    library: { items: [{ id: 'weights', kind: 'model' as const, name: '轻量权重', state: 'available' as const, size: 6.2e9 }] },
+  }
+  const store = holding([original], [local, { ...engine('unfit', '另一引擎', 'ready'), local: true, offers }])
+  const choice = { id: original.id, name: original.name, tiers: ['high'], capabilities: original.capabilities }
+  store.set({
+    backend: {
+      ...store.state.backend,
+      models: [
+        { ...choice, backend: 'local' },
+        { ...choice, backend: 'unfit', unfit: '需要 32 GB 显存', seconds: 1 },
+      ],
+    },
+  })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  expect(shown.text()).toContain('本地引擎推荐')
+  expect(shown.text()).toContain('需要 32 GB 显存')
+  expect(shown.text()).not.toContain('轻量权重')
+  expect(shown.text()).not.toContain('最快')
+  await shown.click('更多运行方案1')
+  expect(shown.text()).toContain('INT8')
+  expect(shown.text()).toContain('额外下载6.2 GB')
+  expect(call).not.toHaveBeenCalled()
+  await shown.click('下载')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['weights'], 'local')
+  await shown.click('新建图片')
+  expect(store.state.draftModel?.model).toBe(original.id)
 })
 
 it('the 模型库 opened at a model a message names searches for it', async () => {

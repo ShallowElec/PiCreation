@@ -2,9 +2,25 @@
 import { z } from 'zod'
 import type { AgentState } from '../agent'
 import { modeRequestSchema, type ModeSet } from '../agentMode'
+import { PICTURE_ID } from '../mediaId'
+import type { Region } from '../regions'
 import { call, type CallTable } from '../rpc'
 
 export const MODES_BATCH = 100
+
+const layoutId = z.string().regex(/^[0-9a-f]{32}$/)
+const layout = z
+  .strictObject({
+    id: layoutId,
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    width: z.int().min(64).max(4096),
+    height: z.int().min(64).max(4096),
+    prompt: z.string().trim().max(4000),
+    asset: z.string().regex(PICTURE_ID, '请选择项目中的图片').optional(),
+  })
+  .refine(({ prompt, asset }) => !!prompt || !!asset, '请描述画面或选择一张图片')
+export type LayoutRequest = z.infer<typeof layout>
 
 export const agentCalls = {
   /** Stops an agent at work, by its id (`AgentAtWork`): what it does is aborted, its runs are called off, and its later calls refused. */
@@ -27,6 +43,21 @@ export const agentCalls = {
   /** The modes that win over their own in the open project, of those of the caller's agents named that have one. */
   agentModesHere: call('own', z.array(z.string().min(1)).max(MODES_BATCH)).returns<Record<string, ModeSet>>({
     plumbing: 'What the page draws the mode of an agent from that is not at work',
+  }),
+  /** One draft, outside the conversation. Only pass an asset after consent to send it to this provider and model. */
+  agentLayout: call({ scope: 'edit', spending: '发送' }, layout).returns<{ prompt: string; regions: Region[] }>({
+    title: '规划画面布局',
+    at: 'agent',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '向选定模型发送描述或确认过的图片缩略图，可能计费。只返回草案，不改动画布',
+  }),
+  agentLayoutAbort: call('edit', layoutId).returns({
+    title: '取消布局规划',
+    at: 'agent',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '已经发送的请求仍可能计费',
   }),
   /** Logs the agent in with a provider; what the login asks reaches the calling page as questions. */
   agentLogin: call('own', z.string().min(1), z.enum(['api_key', 'oauth'])).returns({

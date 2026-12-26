@@ -1,16 +1,19 @@
 import type { BackendInfo, BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { defaultRecipe, IMAGE, PROMPT, type Socket } from '@picreation/kernel/shared/image'
 import type { LibraryModel } from '@picreation/kernel/shared/models'
+import { workload } from '@picreation/kernel/shared/performance'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
-import { ModelTile } from '../chrome/settings/Models'
+import { ModelTile, OFFERED } from '../chrome/settings/Models'
 import { mount } from '../fakeDom'
 import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { placeStop, runOrFix, startsFrom } from './CardControls'
+import type { PicturePlan } from './engineTime'
 import { ModelMenu, PlaceChooser, recipeRows, runBlocker } from './ModelPicker'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -470,8 +473,180 @@ it('the chooser of where a picture runs tells the time its check says there, and
   expect({ time: text.includes('约 40 秒'), checked: text.indexOf('✓') > text.indexOf('引擎') }).toEqual({ time: true, checked: true })
 })
 
-it('the chooser of where a picture runs tells the time of all the pictures its run makes', async () => {
-  expect(await timedChooser(20, 2)).toContain('约 40 秒')
+it('a time from the chosen place’s check is an estimate of all the pictures, never a measured winner', async () => {
+  const text = await timedChooser(20, 2)
+  expect(text).toContain('引擎估算约 40 秒')
+  expect(text).not.toMatch(/本机实测|最快|最省显存/)
+})
+
+const gpu = { index: 0, name: 'GPU A', totalBytes: 8 * 2 ** 30 }
+
+function chooser(info: BackendInfo, draft?: PicturePlan) {
+  const store = storeOf(info)
+  const choose = vi.fn()
+  const page = mount(
+    <PlaceChooser
+      store={store}
+      info={info}
+      doc={store.state.doc}
+      library={[]}
+      gpu={{ ...store.state.gpu, devices: [gpu] }}
+      model="m"
+      draft={draft}
+      tier={draft?.recipe.tier ?? ''}
+      ask={false}
+      choose={choose}
+      onKeys={() => undefined}
+    />,
+  )
+  return { page, store, choose }
+}
+
+function withReference(hashed: boolean) {
+  const info = offeredBy({ local: true, build: 'one' })
+  info.runsOn.m = 'B'
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 2 }, info)
+  const work = workload(recipe, [{ role: 'reference' }])
+  const sample = { model: 'm', name: 'M', at: 1, build: 'one', gpu: gpu.name, totalBytes: gpu.totalBytes, work }
+  const engine = info.backends[0]!
+  const local = (id: string, seconds: number, gb: number): BackendSummary => ({
+    ...engine,
+    id,
+    name: id,
+    history: [
+      { ...sample, seconds, peakBytes: gb * 2 ** 30 },
+      { ...sample, seconds: 1, work: workload(recipe, []) },
+    ],
+  })
+  info.backends = [local('A', 6, 4), local('B', 10, 2), local('C', 2, 1)]
+  info.models = info.backends.map(({ id }) => ({
+    ...info.models[0]!,
+    backend: id,
+    ...(hashed && { sha256: HASH }),
+    capabilities: id === 'C' ? ['text-to-image'] : ['text-to-image', 'references'],
+  }))
+  return chooser(info, { recipe, sockets: [PROMPT, 'reference'] })
+}
+
+it('the chooser ranks only engines that take this reference, multiplying time but not measured VRAM by count', async () => {
+  const { page, choose } = withReference(true)
+  const rows = page.tagged('button').filter((b) => b.role === 'menuitemradio')
+  expect(rows[0]?.['aria-checked']).toBe(false)
+  expect(rows[1]?.['aria-checked']).toBe(true)
+  expect(rows[0]?.['aria-description']).toMatch(/本机实测 · 1 次：约 12 秒.*观测显存峰值：4.0 GB.*最快/)
+  expect(rows[1]?.['aria-description']).toMatch(/约 20 秒.*观测显存峰值：2.0 GB.*最省显存/)
+  expect(rows[2]?.['aria-disabled']).toBe('true')
+  expect(page.text()).not.toContain('约 4 秒')
+  await page.click('C')
+  expect(choose).not.toHaveBeenCalled()
+  await page.click('B')
+  expect(choose).toHaveBeenCalledWith('B')
+})
+
+it('two local readings for the same short id without a hash or a declared variant do not establish a winner', () => {
+  const { page } = withReference(false)
+  expect(page.text()).toMatch(/本机实测.*约 12 秒.*本机实测.*约 20 秒/)
+  expect(page.text()).not.toMatch(/最快|最省显存/)
+})
+
+const original = { revision: 'm1', model: 'm', name: 'M', format: 'safetensors', precision: 'FP16' }
+
+it('a matching report stays separate from the local total and cannot supply a missing local peak', () => {
+  const info = offeredBy({ local: true, build: 'one' })
+  info.models[0]!.tiers = ['high']
+  const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 512, height: 512, count: 2 }, info)
+  const work = workload(recipe, [])
+  const url = 'https://example.org/measurements'
+  const engine = info.backends[0]!
+  engine.variants = [
+    {
+      ...original,
+      benchmarks: [
+        {
+          source: 'upstream',
+          url,
+          gpu: gpu.name,
+          output: 'image',
+          width: 512,
+          height: 512,
+          steps: recipe.steps,
+          inputs: 0,
+          tier: recipe.tier,
+          phase: 'total',
+          seconds: 7,
+          peakBytes: 3 * 2 ** 30,
+        },
+      ],
+    },
+  ]
+  engine.history = [{ model: 'm', name: 'M', at: 1, build: 'one', gpu: gpu.name, totalBytes: gpu.totalBytes, work, seconds: 5 }]
+  const { page } = chooser(info, { recipe, sockets: [] })
+  const row = page.tagged('button').find((b) => b.role === 'menuitemradio')
+  expect(row?.['aria-description']).toMatch(/可直接运行.*本机实测 · 1 次：约 10 秒.*观测显存峰值：暂无实测/)
+  expect(page.links()).toEqual([{ href: url, name: '上游测试 · 7 秒 / 次 · 显存峰值 3.0 GB · GPU A' }])
+  info.models[0]!.seconds = 99
+  const changed = chooser(info, { recipe: { ...recipe, steps: recipe.steps + 1 }, sockets: [] }).page
+  expect(changed.text()).toContain('暂无实测')
+  expect(changed.text()).not.toMatch(/秒|显存峰值 3.0 GB/)
+  expect(changed.links()).toEqual([])
+})
+
+const alternative = { revision: 'm1', model: 'q', offer: 'q', name: 'M Q4', format: 'GGUF', precision: 'Q4' }
+
+it('even a single place can show other weights, which open the download page without choosing anything', async () => {
+  const info = offeredBy({
+    local: true,
+    variants: [original, alternative],
+    library: { items: [{ id: 'q', name: 'M Q4', kind: 'model', state: 'available', size: 2_500_000_000 }] },
+  })
+  const { page, store, choose } = chooser(info)
+  expect(page.text()).not.toContain('GGUF')
+  await page.click('更多运行方案')
+  expect(page.text()).toMatch(/Q4.*GGUF.*另需下载 2.5 GB/)
+  expect(page.tagged('button').filter((b) => b.role === 'menuitemradio')).toHaveLength(1)
+  await page.click('去获取模型')
+  expect(store.state.place).toEqual({ ...OFFERED, setting: itemOffered('b', 'q'), from: CANVAS })
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it.each([
+  [{ state: 'available' }, '需下载 · 大小未知'],
+  [{ state: 'downloading', size: 80_000_000, progress: { fraction: 0.25 } }, '下载中 · 剩余 60 MB'],
+  [{ state: 'downloading', size: 80_000_000, progress: { fraction: 0.75 }, paused: true }, '已暂停 · 剩余 20 MB'],
+  [{ state: 'failed', size: 80_000_000, problem: '网络中断' }, '下载失败 · 另需下载 80 MB'],
+] as const)('the alternate file shows its remaining download and links to its controls: %s', async (transfer, label) => {
+  const info = offeredBy({
+    local: true,
+    variants: [original, alternative],
+    library: { items: [{ id: 'q', name: 'M Q4', kind: 'model', ...transfer }] },
+  })
+  const { page, store, choose } = chooser(info)
+  await page.click('更多运行方案')
+  expect(page.text()).toContain(label)
+  expect(page.text().includes('网络中断')).toBe(transfer.state === 'failed')
+  await page.click('去获取模型')
+  expect(store.state.place).toEqual({ ...OFFERED, setting: itemOffered('b', 'q'), from: CANVAS })
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it('an engine-held alternative opens its actual row and checks the current steps against that file’s limits', async () => {
+  const info = offeredBy({
+    local: true,
+    variants: [original, alternative],
+    library: { items: [{ id: 'q', name: 'M Q4', kind: 'model', state: 'installed' }] },
+  })
+  info.models.push({ ...info.models[0]!, id: 'q', name: 'M Q4', limits: { steps: { min: 1, max: 12 } } })
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, info)
+  const { page, store, choose } = chooser(info, { recipe: { ...recipe, steps: 12 }, sockets: [] })
+  await page.click('更多运行方案')
+  expect(page.text()).toMatch(/Q4.*可直接运行 · 无需下载/)
+  await page.click('去模型库')
+  expect(store.state.place).toEqual({ place: 'models', section: 'models', setting: itemOffered('b', 'q'), from: CANVAS })
+  expect(choose).not.toHaveBeenCalled()
+  const blocked = chooser(info, { recipe: { ...recipe, steps: 13 }, sockets: [] }).page
+  await blocked.click('更多运行方案')
+  expect(blocked.text()).toContain('「13 步」超出 M Q4 的上限 12')
+  expect(blocked.text()).not.toMatch(/Q4.*可直接运行/)
 })
 
 it('a model on a platform the last check did not reach stays a choice, and says 未连接 where it says 云端', () => {

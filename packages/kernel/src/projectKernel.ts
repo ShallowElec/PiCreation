@@ -225,7 +225,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     },
     silent: (reason) => session?.runs.unanswered(reason),
   })
-  const { services, common, compute, processes, requests, mirrorRules, discovered, launched } = runtime
+  const { services, common, compute, processes, requests, mirrorRules, discovered, launched, runHistory } = runtime
   const {
     emit,
     prefs,
@@ -1111,6 +1111,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
       await part('Google Colab', colab.close())
       await part('the plugins and their programs', stopped)
+      if (runHistory) await part('the local engine timings', runHistory.saved())
       await part('the machines', disconnected)
       await part('the record of settings', ownActivity.saved())
       await finish(materialsClosed)

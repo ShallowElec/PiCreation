@@ -17,10 +17,19 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendModel, BackendSummary, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
+import { gb } from '@picreation/kernel/shared/gpu'
 import { canMake, capabilitiesOf, money, runnableModels } from '@picreation/kernel/shared/image'
+import {
+  compareEngines,
+  moreOptions,
+  remainingDownload,
+  revisionOptions,
+  type EngineOption,
+  type EnginePerformance,
+} from '@picreation/kernel/shared/performance'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   againFrom,
@@ -40,6 +49,7 @@ import {
   keyAction,
   localStart,
   modelStanding,
+  placeBlocker,
   recommends,
   unreached,
   type ModelStanding,
@@ -50,6 +60,7 @@ import * as act from '../../actions'
 import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
+import { incompatible, workOf, type PicturePlan } from '../../canvas/engineTime'
 import { EDITOR_TYPE, MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
 import { isEnter, isTyping } from '../../keys'
@@ -70,6 +81,7 @@ import { engineInstall } from './Engine'
 import { machineCard } from './MachineBilling'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
+import { sampleTime, Source, TaskFacts, Variant } from './Performance'
 import { bytes, Foot, Group, Row } from './primitives'
 
 export const KINDS: Record<ModelKind, string> = {
@@ -99,6 +111,9 @@ const Manages = createContext(true)
 
 /** On the page of a member of a server, whether their download waits for its owner, who may let anyone download at once. */
 const Asks = createContext(false)
+
+/** A file's details and the engines' own lists share one open comparison and one set of actions. */
+const Comparing = createContext<[string | undefined, (key: string | undefined) => void] | null>(null)
 
 /** Why a member of a server cannot change the library. */
 const OWNERS_LIBRARY = '模型库由服务器所有者管理'
@@ -762,9 +777,12 @@ function Rights({ store, children }: { store: Store; children: ReactNode }) {
 
 /** The 模型 tab, whose controls that change the library a page that may not change it shows greyed (`Manages`). */
 export function Models({ store }: { store: Store }) {
+  const comparison = useState<string>()
   return (
     <Rights store={store}>
-      <ModelsTab store={store} />
+      <Comparing.Provider value={comparison}>
+        <ModelsTab store={store} />
+      </Comparing.Provider>
     </Rights>
   )
 }
@@ -1219,20 +1237,29 @@ const runsThere = (b: BackendInfo['backends'][number]) => {
   return builds.some((i) => i.recommended || i.state === 'installed' || i.state === 'update')
 }
 
+const withoutFile = (m: BackendModel) => m.file === undefined && m.fileName === undefined
+
+/** Index the catalog once for a list, rather than looking through every model for every offer. */
+function heldIndex(models: BackendInfo['models']) {
+  const held = new Set<string>()
+  for (const m of models) if (withoutFile(m)) held.add(itemOffered(m.backend, m.id))
+  return held
+}
+
 /**
  * Whether item `i` of backend `b`'s library is a model its catalog lists with no file, which the library's list
  * therefore does not hold, such as a ComfyUI workflow dropped onto the canvas: its row is where it is removed. So is one
  * a member brought that is not offered here (`unoffered`), which the owner manages though no model chooser lists it.
  */
-const heldBy = (b: BackendInfo['backends'][number], models: BackendInfo['models'], i: LibraryItem) =>
+export const heldBy = (b: BackendSummary, models: BackendInfo['models'] | ReadonlySet<string>, i: LibraryItem) =>
   !!b.unoffered?.includes(i.id) ||
-  models.some((m) => m.backend === b.id && m.id === i.id && m.file === undefined && m.fileName === undefined)
+  (Array.isArray(models) ? models.some((m) => m.backend === b.id && m.id === i.id && withoutFile(m)) : models.has(itemOffered(b.id, i.id)))
 
 /**
  * The model files a backend offers, other than its engine's builds and node packs, which its card holds, and the
  * models it holds itself (`Held`): none from one that cannot run on its machine, whose models nothing there could run.
  */
-const offeredItems = (b: BackendInfo['backends'][number], models: BackendInfo['models']) =>
+const offeredItems = (b: BackendSummary, models: ReadonlySet<string>) =>
   runsThere(b) ? (b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node' && !heldBy(b, models, i)) ?? []) : []
 
 /**
@@ -1241,7 +1268,11 @@ const offeredItems = (b: BackendInfo['backends'][number], models: BackendInfo['m
  */
 function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void }) {
   const found = useStore(store, (s) => s.models.found)
-  const offers = useStore(store, (s) => s.backend.backends.some((b) => offeredItems(b, s.backend.models).length > 0))
+  const info = useStore(store, (s) => s.backend)
+  const offers = useMemo(() => {
+    const held = heldIndex(info.models)
+    return info.backends.some((b) => offeredItems(b, held).length > 0)
+  }, [info])
   const server = useStore(store, (s) => s.server !== undefined)
   const manages = useContext(Manages)
   if (!manages)
@@ -1814,15 +1845,60 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
   )
 }
 
+/** Only a revision declared more than once can have alternatives. No recipes or measurements until it opens. */
+function comparableRows(info: BackendInfo) {
+  const revisions = new Map<string, number>()
+  for (const b of info.backends) {
+    if (!b.local) continue
+    for (const v of b.variants ?? []) revisions.set(v.revision, (revisions.get(v.revision) ?? 0) + 1)
+  }
+  const groups = new Map<string, { options: EngineOption[]; option: EngineOption }>()
+  for (const [revision, count] of revisions) {
+    if (count < 2) continue
+    const options = revisionOptions(info, revision, [])
+    if (options.length < 2) continue
+    for (const option of options) {
+      const id = option.item?.id ?? option.model?.id
+      if (id !== undefined) groups.set(itemOffered(option.backend.id, id), { options, option })
+    }
+  }
+  return groups
+}
+
+const downloadable = (option: EngineOption) => option.state !== 'ready' && option.state !== 'blocked'
+
+/** A transfer can turn a download into a held model, moving the row to a different tab. */
+function useModelRows(store: Store, held: boolean) {
+  const info = useStore(store, (s) => s.backend)
+  const saved = useMemo(() => heldIndex(info.models), [info.models])
+  const groups = useMemo(() => comparableRows(info), [info])
+  const own = useState<string>()
+  const [open, select] = useContext(Comparing) ?? own
+  const from = open && groups.get(open)
+  const active = from && (!from.option.item || heldBy(from.option.backend, saved, from.option.item) === held) && from.options
+  const row = useOfferRow(store, info.backends, !held || !!active)
+  const compare = (b: BackendSummary, item: LibraryItem) => {
+    if (item.kind !== 'model' || !groups.size) return
+    const key = itemOffered(b.id, item.id)
+    const group = groups.get(key)
+    if (!group) return
+    return {
+      toggle: () => select(open === key ? undefined : key),
+      panel: open === key && <LocalOptions store={store} options={group.options} current={group.option} row={row} />,
+      inPanel: active === group.options && downloadable(group.option),
+    }
+  }
+  return { info, saved, compare, row }
+}
+
 /**
  * The models each backend holds itself, which no file of the library is: removing one deletes it from the backend, and
  * a card that still uses it shows the model missing.
  */
 export function Held({ store }: { store: Store }) {
-  const backends = useStore(store, (s) => s.backend.backends)
-  const models = useStore(store, (s) => s.backend.models)
-  return backends.map((b) => {
-    const items = b.library?.items.filter((i) => heldBy(b, models, i)) ?? []
+  const { info, saved, compare } = useModelRows(store, true)
+  return info.backends.map((b) => {
+    const items = b.library?.items.filter((i) => heldBy(b, saved, i)) ?? []
     return (
       items.length > 0 && (
         <Group
@@ -1837,7 +1913,7 @@ export function Held({ store }: { store: Store }) {
         >
           <ul className="library">
             {items.map((item) => (
-              <LibraryRow key={item.id} item={item} backend={b.id} removes />
+              <LibraryRow key={item.id} item={item} backend={b.id} removes comparison={compare(b, item)} />
             ))}
           </ul>
         </Group>
@@ -1846,28 +1922,45 @@ export function Held({ store }: { store: Store }) {
   })
 }
 
+/** Another edition of a model is the very same download as in 获取模型, with the same disk and permission checks. */
+function useOfferRow(store: Store, backends: BackendInfo['backends'], enabled: boolean) {
+  const manages = useContext(Manages)
+  const asks = useContext(Asks)
+  const asked = useAsked(store)
+  // The person's own request of an item of the server's engine `b`, which the worker knows by its own id for `b`.
+  const askedOf = (b: (typeof backends)[number], item: string) =>
+    b.machine === SERVER_MACHINE ? asked(itemOffered(b.id.slice(0, -`@${SERVER_MACHINE}`.length), item)) : undefined
+  const disk = useDisk(enabled && manages)
+  // With remote machines off, nothing offers one.
+  const on = useStore(store, (s) => enabled && s.preferences.remoteMachines)
+  const { machines } = useMachines(store, on)
+  const remote = on ? (machines?.machines ?? []) : []
+  return (b: BackendSummary, item: LibraryItem, option?: EngineOption) => {
+    const need = option ? option.remainingBytes : remainingDownload(item)
+    return {
+      item,
+      backend: b.id,
+      member: manages ? undefined : { asks, asked: askedOf(b, item.id) },
+      short: disk && need !== undefined && need > disk.free ? need - disk.free : undefined,
+      ...(!option &&
+        remote.some((m) => takes(m, b.id)) && {
+          downloadTo: (close: () => void) => <OfferedTo item={item} backend={b.id} backends={backends} machines={remote} close={close} />,
+        }),
+    }
+  }
+}
+
 /**
  * The model files each backend offers to download into the library, whichever runs pictures: its engine builds and
  * node packs are on its card in 引擎与平台. 下载 asks where (OfferedTo) only while a machine can take it too; with this
  * machine alone it starts at once, as its row already says the size, unless this machine's disk has too little room.
  */
 export function Offered({ store }: { store: Store }) {
-  const backends = useStore(store, (s) => s.backend.backends)
+  const { info, saved, compare, row } = useModelRows(store, false)
+  const { backends } = info
   const envs = useStore(store, (s) => s.envs)
-  const manages = useContext(Manages)
-  const asks = useContext(Asks)
   const server = useStore(store, (s) => s.server !== undefined)
-  const asked = useAsked(store)
-  // The person's own request of an item of the server's engine `b`, which the worker knows by its own id for `b`.
-  const askedOf = (b: (typeof backends)[number], item: string) =>
-    b.machine === SERVER_MACHINE ? asked(itemOffered(b.id.slice(0, -`@${SERVER_MACHINE}`.length), item)) : undefined
-  const disk = useDisk(manages)
-  // With remote machines off, nothing offers one.
-  const on = useStore(store, (s) => s.preferences.remoteMachines)
-  const { machines } = useMachines(store, on)
-  const remote = on ? (machines?.machines ?? []) : []
-  const models = useStore(store, (s) => s.backend.models)
-  const offers = backends.map((b) => ({ b, items: offeredItems(b, models) })).filter(({ items }) => items.length > 0)
+  const offers = backends.map((b) => ({ b, items: offeredItems(b, saved) })).filter(({ items }) => items.length > 0)
   // 推荐 goes only to the model of the start recommended on the backend's machine, as the empty canvas offers it; what a
   // plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
   const startOf = (b: (typeof backends)[number]) => {
@@ -1876,36 +1969,27 @@ export function Offered({ store }: { store: Store }) {
   }
   // On a server's page every engine is the server's, so its own name says which, without （服务器）.
   const nameOf = (b: (typeof backends)[number]) => (server && b.machine === SERVER_MACHINE ? (b.ownName ?? b.name) : b.name)
-  return offers.map(({ b, items }) => (
-    <Group
-      key={b.id}
-      title={
-        <>
-          可下载
-          <Chip>{nameOf(b)}</Chip>
-        </>
-      }
-      note={`「${nameOf(b)}」推荐的模型，下载后加入模型库。`}
-    >
-      <ul className="library">
-        {items.map((item) => (
-          <LibraryRow
-            key={item.id}
-            item={item}
-            backend={b.id}
-            recommended={item.id === startOf(b)}
-            member={manages ? undefined : { asks, asked: askedOf(b, item.id) }}
-            short={disk && item.size !== undefined && item.size > disk.free ? item.size - disk.free : undefined}
-            {...(remote.some((m) => takes(m, b.id)) && {
-              downloadTo: (close: () => void) => (
-                <OfferedTo item={item} backend={b.id} backends={backends} machines={remote} close={close} />
-              ),
-            })}
-          />
-        ))}
-      </ul>
-    </Group>
-  ))
+  return offers.map(({ b, items }) => {
+    const start = startOf(b)
+    return (
+      <Group
+        key={b.id}
+        title={
+          <>
+            可下载
+            <Chip>{nameOf(b)}</Chip>
+          </>
+        }
+        note={`「${nameOf(b)}」推荐的模型，下载后加入模型库。`}
+      >
+        <ul className="library">
+          {items.map((item) => (
+            <LibraryRow key={item.id} {...row(b, item)} recommended={item.id === start} comparison={compare(b, item)} />
+          ))}
+        </ul>
+      </Group>
+    )
+  })
 }
 
 /**
@@ -1922,10 +2006,26 @@ function NewPicture({ store, model, standing }: { store: Store; model: LibraryMo
       </Unavailable>
     )
   if (!dragged) return null
-  return (
-    <button className="pill primary" onClick={() => store.set({ place: CANVAS, draftModel: dragged })}>
+  if (standing.state === 'partial')
+    return (
+      <Unavailable look="pill primary" reason="unsupported" why={standing.why ?? '模型缺少必要文件'}>
+        新建图片
+      </Unavailable>
+    )
+  return <DraftPicture store={store} draft={dragged} look="pill primary" />
+}
+
+/** Draft the model, not a change of location. The canvas still asks where to run it if no choice was saved. */
+function DraftPicture({ store, draft, look }: { store: Store; draft: DraggedModel; look: string }) {
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  return mayEdit ? (
+    <button className={look} onClick={() => store.set({ place: CANVAS, draftModel: draft })}>
       新建图片
     </button>
+  ) : (
+    <Unavailable look={look} reason="viewer" why="向所有者申请编辑">
+      新建图片
+    </Unavailable>
   )
 }
 
@@ -1981,18 +2081,215 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
   )
 }
 
+/** Each source keeps its own time and peak. A published peak is not a measurement of a run on this computer. */
+function Measured({ result }: { result: EnginePerformance }) {
+  if (result.seconds === undefined) return null
+  const test = result.published ?? result.benchmark
+  return (
+    <span className="model-measurements">
+      {result.source === 'local' && (
+        <span className="model-chips">
+          <Chip tone="accent">本机实测 {result.samples} 次</Chip>
+          <Chip>中位数 {sampleTime(result.seconds)}</Chip>
+          <Chip>观测显存峰值 {result.peakBytes ? gb(result.peakBytes) : '未记录'}</Chip>
+        </span>
+      )}
+      {test && (
+        <span className="model-chips">
+          <Source test={test} />
+          <Chip>{test.seconds} 秒 / 次</Chip>
+          <Chip>测试显存峰值 {test.peakBytes ? gb(test.peakBytes) : '未注明'}</Chip>
+          {test.note && <small>{test.note}</small>}
+        </span>
+      )}
+      {result.fastest && <Chip tone="accent">同条件最快</Chip>}
+      {result.economical && <Chip tone="accent">更省显存</Chip>}
+    </span>
+  )
+}
+
+const forPicture = (m: BackendModel): DraggedModel => ({
+  model: m.id,
+  ref: { kind: 'model', name: m.name, ...(m.sha256 && { sha256: m.sha256 }), ...(m.family && { family: m.family }) },
+})
+
+/** Only an installed text-to-image model can supply a real default task. A catalog of downloads alone cannot. */
+function imagePlan(store: Store, option: EngineOption): PicturePlan | undefined {
+  const { model, state } = option
+  if (state !== 'ready' || !model?.capabilities.includes('text-to-image')) return
+  const recipe = act.modelRecipe(store, forPicture(model))
+  if (recipe.model !== model.id || recipe.output !== 'image') return
+  const plan = { recipe, sockets: [] }
+  return incompatible(store.state.backend, model, plan) ? undefined : plan
+}
+
+interface OptionList {
+  store: Store
+  options: EngineOption[]
+  row: ReturnType<typeof useOfferRow>
+}
+
+function LocalOptions({ store, options, current, row }: OptionList & { current: EngineOption }) {
+  const info = useStore(store, (s) => s.backend)
+  const devices = useStore(store, (s) => s.gpu.devices)
+  // modelRecipe reads the current settings, including changes from another window.
+  useStore(store, (s) => s.settings)
+  let plan = imagePlan(store, current)
+  if (!plan) {
+    for (const option of options) {
+      if (option !== current) plan = imagePlan(store, option)
+      if (plan) break
+    }
+  }
+  const work = plan && workOf(plan)
+  const choices = work ? revisionOptions(info, current.variant.revision, devices, work, (m) => incompatible(info, m, plan)) : options
+  return (
+    <div className="model-options" role="group" aria-label="本机运行方案">
+      {work && choices.some((o) => o.seconds !== undefined) && (
+        <span className="library-facts">
+          <Stat label="新建图片默认设置">{devices[0]?.name}</Stat>
+          <TaskFacts work={work} />
+        </span>
+      )}
+      <Alternatives store={store} options={choices} row={row} plan={plan} />
+    </div>
+  )
+}
+
+function OptionFacts({ option, short }: { option: EngineOption; short: boolean }) {
+  const { backend, variant, model, item, state, remainingBytes, problem } = option
+  return (
+    <>
+      <span className="model-chips">
+        <strong>{backend.name}</strong>
+        <Variant variant={variant} />
+        {state === 'ready' && !option.recommended && <Status tone="ok">可运行</Status>}
+        {state === 'blocked' && <Status tone="warn">未就绪</Status>}
+        {option.recommended && !short && <Chip tone="accent">推荐</Chip>}
+        {option.recommended && !short && <small>{option.reason}</small>}
+      </span>
+      <span className="library-facts">
+        <Stat label="额外下载" mono>
+          {remainingBytes === undefined ? '大小未知' : remainingBytes === 0 ? '无需下载' : bytes(remainingBytes)}
+        </Stat>
+        {option.seconds === undefined && (
+          <>
+            <Stat label="用时">暂无实测</Stat>
+            <Stat label="显存峰值">{model?.processorOnly ? '仅 CPU' : '暂无数据'}</Stat>
+          </>
+        )}
+      </span>
+      <Measured result={option} />
+      {item && item.name !== variant.name && item.name !== `${variant.name} · ${variant.precision}` && <small>{item.name}</small>}
+      {variant.note && <small>{variant.note}</small>}
+      {problem && <small className="bad">{problem}</small>}
+    </>
+  )
+}
+
+/** One draft action per exact model. If several places offer it, prefer its saved row, without changing that choice. */
+function draftRows(info: BackendInfo, options: EngineOption[]) {
+  const rows = new Map<string, { option: EngineOption; shared: boolean }>()
+  for (const option of options) {
+    const m = option.model
+    if (option.state !== 'ready' || !m?.capabilities.includes('text-to-image')) continue
+    if (!rows.has(m.id) || info.runsOn[m.id] === m.backend) rows.set(m.id, { option, shared: false })
+  }
+  if (rows.size) {
+    for (const m of info.models) {
+      const row = rows.get(m.id)
+      if (row && row.option.backend.id !== m.backend) row.shared = true
+    }
+  }
+  return rows
+}
+
+/** The same comparison rows serve a file's other weights and an engine's full list, including the current weights. */
+function Alternatives({ store, options, row, plan }: OptionList & { plan: PicturePlan | undefined }) {
+  const info = useStore(store, (s) => s.backend)
+  const drafts = useMemo(() => draftRows(info, options), [info, options])
+  return (
+    <ul className="library model-alternatives" aria-label="更多运行方案">
+      {options.map((option) => {
+        const { backend, item, model, state } = option
+        const key = itemOffered(backend.id, item?.id ?? model!.id)
+        if (item && downloadable(option)) {
+          const props = row(backend, item, option)
+          return <LibraryRow key={key} {...props} alternative={<OptionFacts option={option} short={!!props.short} />} />
+        }
+        const target = model && drafts.get(model.id)
+        const draft = model && target?.option === option && (plan ?? imagePlan(store, option)) ? forPicture(model) : undefined
+        const saved = draft && target?.shared && model && info.runsOn[model.id]
+        return (
+          <li key={key} className="library-item">
+            <div className="library-text">
+              <OptionFacts option={option} short={false} />
+              {draft && target?.shared && (
+                <small>
+                  {saved ? `沿用已选位置「${info.backends.find((b) => b.id === saved)?.name ?? saved}」` : '在画布上选择运行位置'}
+                </small>
+              )}
+            </div>
+            {draft && <DraftPicture store={store} draft={draft} look="link" />}
+            {state === 'blocked' && (
+              <button className="link" onClick={() => jump(store, placeAt('engine', backend.plugin))}>
+                查看引擎
+              </button>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /**
  * A model file of this machine: how it stands, its size and the engines that run it, where its bytes are, what its site
  * says of it, and a picture to draft with it; what the person wrote down of it, behind 编辑.
  */
 function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const [editing, setEditing] = useState(false)
+  const [open, select] = useContext(Comparing)!
+  const key = `file:${model.id}`
+  const more = open === key
   const updates = useStore(store, (s) => s.models.updates)
-  const { backends, models } = useStore(store, (s) => s.backend)
+  const info = useStore(store, (s) => s.backend)
+  const devices = useStore(store, (s) => s.gpu.devices)
   const envs = useStore(store, (s) => s.envs)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
-  const names = { backends: new Map(backends.map((b) => [b.id, b.name])), info: { backends } }
-  const standing = modelStanding(model, names.info, envs)
+  const names = { backends: new Map(info.backends.map((b) => [b.id, b.name])), info }
+  const standing = modelStanding(model, info, envs)
+  const choices = info.models.filter((m) => m.id === model.id)
+  const blocked = new Map<string, string>()
+  for (const m of choices) {
+    const why =
+      info.backends.find((b) => b.id === m.backend)?.library?.unsupported ??
+      placeBlocker(info, envs, model.id, m.backend)?.why ??
+      incompatible(info, m, undefined)
+    if (why) blocked.set(m.backend, why)
+  }
+  const ready = standing.state === 'ready' || standing.state === 'update'
+  const here =
+    (model.kind === 'model' || model.kind === 'video') &&
+    (model.state === 'ready' || model.state === 'update' || model.state === 'partial') &&
+    model.machines.some((p) => p.machine === null && p.present)
+  const available = standing.runs.filter((b) => b.ready && !blocked.has(b.id))
+  // Use precisely what 新建图片 would draft. Editors and tasks needing an input have no such benchmark here.
+  const local = here && ready && info.backends.some((b) => b.local && available.some((run) => run.id === b.id))
+  const draft = local ? draggedOf(model, info) : null
+  const plan = draft?.model ? { recipe: act.modelRecipe(store, draft), sockets: [] } : undefined
+  const eligible = new Set<string>()
+  if (local) {
+    for (const m of choices) {
+      if (available.some((b) => b.id === m.backend) && (!plan || !incompatible(info, m, plan))) eligible.add(m.backend)
+    }
+  }
+  const task = plan && plan.recipe.model === model.id && eligible.size ? plan : undefined
+  const work = task && workOf(task)
+  const results = local ? compareEngines(info, model.id, devices, work, (id) => !eligible.has(id)) : undefined
+  const options = here ? moreOptions(info, model.id, devices, work, (m) => incompatible(info, m, task)) : []
+  const row = useOfferRow(store, info.backends, more && options.some(downloadable))
+  const timed = results && choices.some((m) => eligible.has(m.backend) && results.get(m.backend)?.seconds !== undefined)
   return (
     <div className="models-about">
       <span className="models-about-head">
@@ -2005,27 +2302,71 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
         </Stat>
         <Stat label="运行于">
           <span className="model-chips">
-            <RunsOn
-              model={model}
-              standing={standing}
-              names={names}
-              onEngines={(plugin, machine) => jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))}
-            />
+            {ready && choices.length ? (
+              available.length ? (
+                available.map((b) => {
+                  const result = results?.get(b.id)
+                  return (
+                    <Chip key={b.id} tone={result?.recommended ? 'accent' : 'ok'} tip={result?.reason}>
+                      {b.name}
+                      {result?.recommended && <span>推荐</span>}
+                    </Chip>
+                  )
+                })
+              ) : (
+                '暂无可用引擎'
+              )
+            ) : filling(model, standing) ? (
+              <Fill model={model} />
+            ) : standing.at?.library?.unsupported ? (
+              standing.at.library.unsupported
+            ) : (standing.state === 'unsupported' || standing.state === 'partial') && standing.why ? (
+              standing.why
+            ) : (
+              <RunsOn
+                model={model}
+                standing={standing}
+                names={names}
+                onEngines={(plugin, machine) => jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))}
+              />
+            )}
           </span>
         </Stat>
-        {models
-          .filter((m) => m.id === model.id && m.note && !m.lacking?.length && m.unfit === undefined)
-          .map((m) => (
-            // What the engine takes the file for, whose kind the person may have to correct.
+        {work && !timed && !!eligible.size && <Stat label="新建图片默认设置">暂无实测</Stat>}
+        {choices.map((m) => {
+          const why = blocked.get(m.backend)
+          const result = results?.get(m.backend)
+          if (!why && !m.note && !result?.variant && result?.seconds === undefined) return null
+          if (why && !ready) return null
+          return (
             <Stat key={m.backend} label={names.backends.get(m.backend) ?? m.backend}>
-              <span className="model-chips">
-                {m.note?.split(' · ').map((part) => (
-                  <Chip key={part}>{part}</Chip>
-                ))}
-              </span>
+              {why ?? (
+                <span className="model-chips">
+                  {m.note?.split(' · ').map((part) => (
+                    <Chip key={part}>{part}</Chip>
+                  ))}
+                  {result?.variant && <Variant variant={result.variant} />}
+                  {result?.variant?.note && result.variant.note !== m.note && <span>{result.variant.note}</span>}
+                  {result && eligible.has(m.backend) && <Measured result={result} />}
+                </span>
+              )}
             </Stat>
-          ))}
+          )
+        })}
       </span>
+      {work && (timed || (more && options.some((o) => o.seconds !== undefined))) && (
+        <span className="library-facts">
+          <Stat label="新建图片默认设置">{devices[0]?.name}</Stat>
+          <TaskFacts work={work} />
+        </span>
+      )}
+      {options.length > 0 && (
+        <button className="link engine-action" aria-expanded={more} onClick={() => select(more ? undefined : key)}>
+          {more ? '收起更多运行方案' : '更多运行方案'}
+          <CountBadge count={options.length} />
+        </button>
+      )}
+      {more && options.length > 0 && <Alternatives store={store} options={options} row={row} plan={task} />}
       <ul className="models-files" aria-label="文件">
         {model.locations.map((path) => (
           <li key={path}>

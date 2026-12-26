@@ -45,19 +45,25 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
     return f.has?.() || models.list().some((m) => m.sha256 === f.sha256 || m.path === path || m.copies.includes(path))
   }
   /** The files of `offer` in the queue, and those of them that are its own download's: two offers may share a file. */
-  const queued = (offer: ModelOffer) => {
+  const queued = (offer: ModelOffer, now = downloads.list()) => {
     const paths = new Set(offer.files.map(pathOf))
-    const parts = downloads.list().filter((d) => paths.has(d.file) && d.state !== 'cancelled')
+    const parts = now.filter((d) => paths.has(d.file) && d.state !== 'cancelled')
     return { parts, own: parts.filter((d) => !d.group || d.group.slice(0, d.group.lastIndexOf(':')) === offer.id) }
   }
 
-  const standing = (offer: ModelOffer): Pick<LibraryItem, 'state' | 'progress' | 'problem' | 'detail' | 'size'> => {
+  const standing = (offer: ModelOffer): Pick<LibraryItem, 'state' | 'progress' | 'paused' | 'problem' | 'detail' | 'size'> => {
     const { parts, own } = queued(offer)
     if (own.length && parts.some(active)) {
       const live = new Set(parts.filter(active).map((d) => d.group))
       const fetched = new Map(parts.filter((d) => live.has(d.group)).map((d) => [d.file, d.bytes]))
       const size = sizeOf(offer.files.filter((f) => fetched.has(pathOf(f))))
-      return { state: 'downloading', size, progress: { fraction: Math.min(1, sum([...fetched.values()]) / size) } }
+      const paused = own.some((d) => d.state === 'paused')
+      return {
+        state: 'downloading',
+        size,
+        ...(paused ? { paused: true } : {}),
+        progress: { fraction: Math.min(1, sum([...fetched.values()]) / size) },
+      }
     }
     const missing = offer.files.filter((f) => !there(f))
     if (!missing.length) return { state: 'installed', size: sizeOf(offer.files.filter((f) => f.into === 'models')) }
@@ -105,8 +111,9 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
     const live = new Set(now.filter(active).map((d) => d.group))
     // Done as a part of a download still under way, a file goes when that one is cancelled, unless this one asks too.
     const held = new Set(now.filter((d) => d.state === 'done' && d.group && live.has(d.group)).map((d) => d.file))
-    // A group of its own each time: a cancel deletes what its group finished, and the queue may still list the last one's.
-    const group = { id: `${offer.id}:${randomUUID()}`, name: offer.name }
+    // Reusing the paused request matters: a second group would keep its files alive even after the person cancels.
+    const paused = queued(offer, now).own.find((d) => d.state === 'paused')
+    const group = { id: paused?.group ?? `${offer.id}:${randomUUID()}`, name: offer.name }
     for (const file of offer.files.filter((f) => !there(f) || held.has(pathOf(f)))) {
       const { has: _, ...request } = file
       await downloads.enqueue({ ...request, group })
