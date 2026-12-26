@@ -11,6 +11,7 @@ import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without } from '../activityChanges'
+import { runCompute } from '../computeTarget'
 import { workUnderWay } from '../downloadWork'
 import type { Grants } from '../permissions'
 import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
@@ -18,6 +19,7 @@ import type { Session } from '../session'
 import { askerOf, cardState, modesThat, taskOf, type Wanted } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
+import type { BackendInfo } from '../shared/api'
 import type { Principal, Scope as TokenScope } from '../shared/auth'
 import type { ActionAnswer, ActionCall } from './general'
 import { agentKey } from '../agentModes'
@@ -27,9 +29,10 @@ import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type CallContext, type ErrorCode } from '../shared/rpc'
 import { actions } from './actionIndex'
 import { told } from '../told'
-import { aboutOf, actsOf, judge, type Judged } from './acts'
+import { aboutOf, actsOf, judge, locationTerms, type Judged } from './acts'
 import { callDigest, givenBy, toldOf } from './asked'
 import { Handles, resolveHandles } from './handles'
+import { checkDownload, computeScope } from './compute'
 import { previewRun, SpendConsent } from './consent'
 import { beforeSpend } from './once'
 import { proposed, resultsAside } from './plan'
@@ -68,6 +71,7 @@ export interface DispatcherOptions {
   keptSource?: ToolContext['keptSource']
   pluginEffect?: ToolContext['pluginEffect']
   billed?: ToolContext['billed']
+  offering?(account: string): BackendInfo
   /** The open project's session; throws when none is open. */
   session(): Session
   /** The grants the session's bus checks. */
@@ -252,6 +256,7 @@ export class Dispatcher {
       ...record.task,
       title: preview ? '预览操作' : (def?.title ?? '未知工具'),
       tool: name.slice(0, 64),
+      ...(caller.checkpoint && { brief: caller.checkpoint }),
       ...(batch && { of: [batch] }),
       ...(def ? { effect: preview ? 'read' : def.effect } : {}),
       ...(def?.name !== 'do_actions' && (action?.def.name === 'action:runOn' || def?.does?.some(actsOutside)) ? { outside: true } : {}),
@@ -426,13 +431,22 @@ export class Dispatcher {
     const task = caller.turn === undefined ? undefined : tasks.get(caller.turn)
     const turnLabel = caller.turnLabel ?? (task === undefined ? undefined : `${caller.name ?? '外部 Agent'}：${task}`)
     const principal = scope.principal ?? (scope.audience === 'builtin' ? this.#options.owner?.() : undefined)
+    const compute = computeScope(caller)
+    let install: { bytes?: number } | null = null
     const ctx: ToolContext = {
       ...caller,
+      get compute() {
+        return caller.limits?.compute ?? caller.compute
+      },
+      get downloadLimit() {
+        return caller.limits?.downloadLimit ?? caller.downloadLimit
+      },
       ...(principal && { principal }),
       local: !!this.#options.desktop && !this.#options.served && !scope.remote && (scope.audience === 'mcp' || principal?.kind === 'owner'),
       ...(this.#options.keptSource && { keptSource: this.#options.keptSource }),
       ...(this.#options.pluginEffect && { pluginEffect: this.#options.pluginEffect }),
       ...(this.#options.billed && { billed: this.#options.billed }),
+      ...(this.#options.offering && { offering: () => this.#options.offering!(caller.account ?? OWNER) }),
       deferred: (waits) => (consent.waits ??= waits),
       ...(name === 'do_actions' && { action: (call: ActionCall) => this.#action(call, record.id, session, caller, scope) }),
       ...(turnLabel === undefined ? {} : { turnLabel }),
@@ -443,7 +457,14 @@ export class Dispatcher {
       },
       stands: () => line !== undefined || doing.every((act) => act.spends || judge(act, modeOf()).verdict === 'do'),
       handles,
-      missing: this.#options.missing,
+      missing: async (id) => {
+        const missing = await this.#options.missing(id)
+        if (missing) {
+          checkDownload(caller, missing.bytes)
+          install = missing
+        }
+        return missing
+      },
       startTask: (title) => {
         const turn = this.#options.newId()
         tasks.set(turn, title)
@@ -510,6 +531,7 @@ export class Dispatcher {
         return this.#options.spend.run(
           {
             ...request,
+            ...(compute && request.kind !== 'spend' && { compute }),
             actor: caller.actor,
             ...turnOf(caller),
             ...startedBy(caller),
@@ -542,6 +564,8 @@ export class Dispatcher {
     const cards = cardsAsked(session.bus.document, targets)
     const title = titleOf(def, acts, asked)
     const facts = [...new Set(asked.flatMap((act) => act.facts))]
+    const details = () => (action?.gives ? { gives: action.gives } : toldOf(def, marked, args, ctx, cut))
+    const timeBilled = asked.some((act) => act.timeBilled)
     if (action?.check) {
       const quote = action.run
         ? await previewRun(
@@ -557,7 +581,8 @@ export class Dispatcher {
         ...quote,
         asks: asked.length > 0 || !!quote?.asks,
         risks: [...new Set([...acts.flatMap((act) => act.risks), ...(quote?.risks ?? [])])],
-        ...(await toldOf(def, marked, args, ctx, cut)),
+        ...(timeBilled && { timeBilled }),
+        ...(await details()),
       }
       return { text: title }
     }
@@ -582,13 +607,14 @@ export class Dispatcher {
         effect: def.effect,
         gives: [],
         facts: [...facts, ...readFacts(outside)],
+        ...(timeBilled && { timeBilled }),
         irreversible: asked.some((act) => act.irreversible),
         call: record.id,
         digest: digest(),
         ...(action && { nth: action.nth }),
         about: aboutOf(def, args, targets),
         cards,
-        terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts])],
+        terms: [...new Set([...asked.flatMap((act) => act.risks), ...facts, ...locationTerms(doing)])],
         modes: modesThat((other) => doing.some((act) => !act.spends && judge(act, other).verdict !== 'do')),
       },
     }
@@ -598,7 +624,7 @@ export class Dispatcher {
     const only = doing.length === 1 && doing[0]?.spends
     if (asked.length || (mode !== 'bypass' && questions?.planned(wanted, typeof only === 'object' && !only.later))) {
       if (!questions) throw new KernelError('unavailable', '现在无法询问用户')
-      const more = await toldOf(def, marked, args, ctx, cut)
+      const more = await details()
       const ruling = await questions.rule({ ...wanted, line: { ...wanted.line, ...more } })
       caller.signal.throwIfAborted()
       if (ruling.is === 'wait' || ruling.is === 'no') {
@@ -613,6 +639,7 @@ export class Dispatcher {
     }
     const consent = new SpendConsent({
       session,
+      install,
       ...(batch && { batch }),
       ...(action && { nth: action.nth }),
       caller,
@@ -642,7 +669,7 @@ export class Dispatcher {
             if (callUnderWay.getStore() === record) made ??= changes.find((c) => c.table === 'nodes' && c.before === undefined)?.id
             else for (const id of cardsOf(changes)) others.add(id)
           })
-    const run = def.run(args, ctx).finally(() => off?.())
+    const run = runCompute.run(compute, () => def.run(args, ctx)).finally(() => off?.())
     const ran = await run.catch((error: unknown) => {
       // It stopped at the question, whatever a plugin's tool made of that on the way.
       const waits = consent.waits

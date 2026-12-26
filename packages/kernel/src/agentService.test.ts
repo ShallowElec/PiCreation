@@ -10,6 +10,8 @@ import { z } from 'zod'
 import { Activity } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
+import { fakeAgentModels } from './fakeAgent'
+import { computeCatalog } from './fixtures/computeCatalog'
 import { questionsIn, replying } from './fixtures/decided'
 import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
@@ -22,14 +24,18 @@ import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
 import { Session, type SessionBackends } from './session'
 import type { Receipt } from './shared/agent'
+import { filmEdit, readFilm } from './shared/film'
 import { defaultRecipe, IMAGE } from './shared/image'
+import { emptyCut } from './shared/timeline'
 import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
 import type { AgentMode } from './shared/agentMode'
 import type { AskReply, PendingAsk } from './shared/ask'
 import { agentCalls } from './shared/calls/agent'
 import type { AgentQuestion } from './shared/question'
+import { reserveDownload } from './tools/compute'
 import { Dispatcher } from './tools/dispatcher'
+import { registerFilmTools } from './tools/film'
 import { ToolRegistry } from './tools/registry'
 import { LOCAL_LANE } from './runs'
 import { undoTask } from './undo'
@@ -123,7 +129,7 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
 }
 
 /** A response that calls the tools named, with their arguments. */
-const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =>
+const calls = (...tools: [string, Parameters<typeof fauxToolCall>[1]][]): FauxResponseStep =>
   fauxAssistantMessage(
     tools.map(([name, args]) => fauxToolCall(name, args)),
     { stopReason: 'toolUse' },
@@ -322,7 +328,24 @@ async function setup(
   const use = (next: Session) => {
     current = next
   }
-  return { agent, session: opened, asks, asked, receipt, release, use, grants }
+  return { agent, session: opened, asks, asked, receipt, release, use, grants, registry }
+}
+
+async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
+  const service = await setup({ models, mode })
+  const catalog = computeCatalog()
+  let ids = 0
+  registerFilmTools(service.registry, {
+    views: { active: () => undefined, of: () => undefined },
+    newId: () => `story-${++ids}`,
+    now: Date.now,
+    catalog: () => catalog,
+    newRecipe: (prompt) => defaultRecipe({ model: 'cloud', tier: 'high', width: 320, height: 180, count: 1 }, catalog, prompt),
+    keptSource: async () => undefined,
+    routes: { checkFilm: unused, cancelFilm: unused, exportFilm: unused, transcribeFilmSound: unused, filmHasSound: unused },
+    render: { missing: unused, preview: unused, export: unused },
+  })
+  return service
 }
 
 describe('agentLayout', () => {
@@ -331,6 +354,19 @@ describe('agentLayout', () => {
   const draft = { prompt: '明亮的灯塔海报', regions: [region] }
   const caller = { client: 'tab', principal: { ...holder('ann-token'), account: 'ann' } }
   const api = (agent: AgentService) => bindCalls(agentCalls, agentRoutes(agent, {} as Parameters<typeof agentRoutes>[1], unused, unused))
+
+  it('keeps scripted creation calls out of one-off layout drafts', async () => {
+    const { agent, receipt } = await setup({ models: fakeAgentModels() })
+    const script = join(dir, 'replay.json')
+    await writeFile(script, JSON.stringify([['add_note', { name: '灯塔' }]]))
+    vi.stubEnv('PICREATION_AGENT_REPLAY', script)
+    try {
+      expect(await api(agent).calls.agentLayout(request)).toMatchObject({ prompt: '灯塔海报' })
+      expect((await receipt((await agent.prompt(PROMPT)).turn)).counts.created).toBe(1)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
 
   it('sends neither the conversation, the canvas nor tools, and keeps the draft out of the next turn', async () => {
     const sent: Parameters<AgentModels['stream']>[1]['messages'] = []
@@ -488,6 +524,292 @@ describe('agentLayout', () => {
 })
 
 describe('AgentService', () => {
+  it('stops an alternating search with the actual compute blocker before it spends the turn budget', async () => {
+    const discovery = ['prepare_compute', 'find_models', 'read_app', 'find_action']
+    const models = fauxAgentModels(
+      [...Array.from({ length: 16 }, (_, i) => calls([discovery[i % discovery.length]!, {}])), fauxAssistantMessage('已找到。')],
+      { cost: 0.01 },
+    )
+    const { agent, receipt, registry, session } = await setup({ models })
+    for (const name of discovery)
+      registry.register({
+        ...registry.get('canvas_view')!,
+        name,
+        run: async () => ({
+          text: 'Not available.',
+          ...(name === 'prepare_compute' && { computeReport: { ready: false, reason: '远程模型未索引', next: '刷新模型库' } }),
+        }),
+      })
+    const result = await receipt((await agent.prompt('请在 AutoDL 上画灯塔')).turn)
+    expect(result).toMatchObject({ outcome: 'error', message: expect.stringMatching(/已停止查找.*远程模型未索引.*刷新模型库/) })
+    expect(result.total[0]?.amount).toBeLessThan(0.16)
+    expect(session.activity!.newest(1)[0]).toMatchObject({ outcome: 'failed', reason: result.message })
+  })
+
+  it('keeps the last completed check visible between calls and starts a new search after an edit', async () => {
+    const reached = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const look = () => calls(['find_models', {}])
+    const models = fauxAgentModels([
+      look(),
+      look(),
+      look(),
+      async () => {
+        reached.resolve()
+        await resume.promise
+        return fauxAssistantMessage(fauxToolCall('add_note', { name: '素材' }), { stopReason: 'toolUse' })
+      },
+      look(),
+      fauxAssistantMessage('查完了'),
+    ])
+    const { agent, receipt, registry } = await setup({ models })
+    registry.register({ ...registry.get('canvas_view')!, title: '找模型', name: 'find_models' })
+    const { turn } = await agent.prompt('检查素材')
+    await reached.promise
+    try {
+      expect((await agent.state(OWNER)).running).toMatchObject([{ turn, status: expect.stringContaining('找模型'), inspections: 3 }])
+    } finally {
+      resume.resolve()
+    }
+    expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '查完了', counts: { created: 1 } })
+  })
+
+  it('reads a long catalogue to the last page without treating successive offsets as a search loop', async () => {
+    const models = fauxAgentModels([
+      ...Array.from({ length: 12 }, (_, offset) =>
+        fauxAssistantMessage(fauxToolCall('find_action', { offset }), { stopReason: 'toolUse' }),
+      ),
+      fauxAssistantMessage('目录已读完'),
+    ])
+    const { agent, receipt, registry } = await setup({ models })
+    registry.register({ ...registry.get('canvas_view')!, name: 'find_action', input: z.object({ offset: z.number() }) })
+    expect(await receipt((await agent.prompt('检查整个操作目录')).turn)).toMatchObject({ outcome: 'done', reply: '目录已读完' })
+  })
+
+  it('keeps the film blocked despite a confident model reply and counts the last model charge', async () => {
+    const models = fauxAgentModels([fauxAssistantMessage('已经全部导出，不用花钱。')], { cost: 0.08 })
+    const { agent, receipt, session } = await setup({ models })
+    const { turn } = await agent.prompt(
+      '做 30 秒横屏短片《回信》，8 个镜头，中文字幕，不要音乐，导出 MP4。只用本机 GPU，总下载不超过 18GB。',
+    )
+    await receipt(turn)
+    const state = await agent.state(OWNER)
+    expect(state.creation).toMatchObject({
+      turn,
+      state: 'blocked',
+      compute: 'local',
+      title: expect.stringContaining('30 秒'),
+      ready: 0,
+      spent: [{ currency: 'USD', amount: 0.08 }],
+    })
+    expect(state.creation?.spent).toEqual(state.receipts[0]?.total)
+    const end = session.activity!.newest(1)[0]!
+    expect(end.brief).toMatchObject({
+      downloadLimit: 18_000_000_000,
+      goal: { format: 'mp4', orientation: 'landscape', captions: true, chineseCaptions: true, music: false, shots: 8, seconds: 30 },
+    })
+    expect(end.creation).not.toHaveProperty('spent')
+    expect((await agent.state('another')).creation).toBeUndefined()
+  })
+
+  it.each([
+    ['用我接入的远程 GPU，不要使用云端平台。', 'remote'],
+    ['AutoDL 还没接入，用这台电脑。如果需要下载或安装先告诉我。', 'local'],
+    ['不用云端平台。', 'owned'],
+    ['只用远程机器，不要使用本机或云端平台。', 'remote'],
+    ['别用远程机器或云端平台，只用本机。', 'local'],
+    ['别用远程机器或云端平台。', 'local'],
+    ['之前允许本地或远程，现在只用本机。', 'local'],
+    ['只用本机或我接入的远程 GPU，不买云端生成。', 'owned'],
+  ])('keeps the destination of a commission across a continuation: %s', async (instruction, compute) => {
+    const { agent, receipt } = await setup({ models: fauxAgentModels([fauxAssistantMessage('好'), fauxAssistantMessage('继续')]) })
+    await receipt((await agent.prompt(`做一条动画短片。${instruction}`)).turn)
+    await receipt((await agent.prompt('继续上次的创作，保留我的修改。')).turn)
+    expect((await agent.state(OWNER)).creation?.compute).toBe(compute)
+  })
+
+  it.each(['下载不超过 3MB', ''])('applies a steer to an outstanding download and the next shot (initial limit: %s)', async (limit) => {
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const operations: Record<string, string>[] = [
+      { op: 'add', number: '01', action: '归航' },
+      { op: 'card', shot: '01', output: 'image' },
+    ]
+    const models = fauxAgentModels([calls(['download_model', {}]), calls(['edit_shots', { operations }]), replySeeing('超过剩余的 0 B')])
+    const { agent, session, receipt, registry } = await filmAgent(models)
+    registry.register({
+      ...registry.get('canvas_view')!,
+      name: 'download_model',
+      title: '下载模型',
+      effect: 'edit',
+      async run(_, ctx) {
+        reserveDownload(ctx, 1e6)
+        const pending = { ...ctx }
+        started.resolve()
+        await resume.promise
+        reserveDownload(pending, 1e6)
+        return { text: '已下载' }
+      },
+    })
+    const { turn } = await agent.prompt(`做 8 镜短片《归航》，允许用云端。${limit}`)
+    await started.promise
+    try {
+      await agent.prompt('只用本机')
+      const checkpoint = () => session.activity!.newest(Infinity).find((e) => e.tool === 'canvas_view')?.brief
+      expect(checkpoint()?.downloadLimit).toBe(limit ? 2e6 : undefined)
+      await agent.prompt('禁止下载')
+      expect(checkpoint()).toMatchObject({ compute: 'local', downloadLimit: 0, goal: { shots: 8 } })
+    } finally {
+      resume.resolve()
+    }
+    expect((await receipt(turn)).reply).toContain('超过剩余的 0 B')
+    const card = Object.values(session.bus.document.nodes).find((node) => node.type === IMAGE)
+    expect(card?.params).toMatchObject({ recipe: { model: 'local' } })
+    expect(session.activity!.newest(1)[0]?.brief).toMatchObject({ title: '《归航》', compute: 'local', downloadLimit: 0 })
+  })
+
+  it('keeps a running check read-only when the person changes only its compute constraints', async () => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), calls(['add_note', { name: '不应出现' }]), fauxAssistantMessage('好')])
+    const { agent, session, receipt, asks } = await setup({ models })
+    const { turn } = await agent.prompt('只检查短片能否导出，允许用云端。', { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    await agent.prompt('只用本机算力，禁止下载。', { client: 'tab' })
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: {} }, 'tab')
+    await receipt(turn)
+    expect(session.bus.document.nodes).toEqual({})
+    expect((await agent.state(OWNER)).creation).toMatchObject({ checksOnly: true, compute: 'local' })
+  })
+
+  it('checks and restores the episode created after approval rather than the previously open cut', async () => {
+    const write = calls(['write_script', { newEpisode: '归航', operations: [{ op: 'put', text: '灯亮了。' }] }])
+    const wrongCut = '这不是目标剧集或剪辑'
+    const models = fauxAgentModels([write, fauxAssistantMessage('请确认'), write, calls(['read_film', {}]), replySeeing(wrongCut)])
+    const { agent, session, receipt, grants, use } = await filmAgent(models, 'review')
+    const { nodes } = session.bus.document
+    const { film } = readFilm(nodes)
+    const original = { ...film.episodes[0]!, cuts: [emptyCut('rough')] }
+    const args = filmEdit(film, { ...film, episodes: [original] }, nodes, 1)
+    const saved = session.execute({ command: 'film.save', args }, undefined)
+    if (!saved.ok) throw new Error(saved.message)
+    await receipt((await agent.prompt('新建 2 镜短片《归航》，只用本机。')).turn)
+    expect(session.activity!.newest(1)[0]?.brief?.goal).toMatchObject({ episode: original.id, cut: 'rough' })
+    const { id, lines } = session.questions!.pending()[0]!
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
+    expect((await receipt('turn-2')).reply).toContain(wrongCut)
+    const created = readFilm(session.bus.document.nodes).film.episodes[1]!
+    const goal = { episode: created.id, cut: created.activeCut, shots: 2 }
+    expect(session.activity!.newest(1)[0]?.brief).toMatchObject({ goal, compute: 'local' })
+    const checkpoint = session.activity!.newest(Infinity).find((e) => e.turn === 'turn-2' && e.tool === 'canvas_view')
+    expect(checkpoint?.brief?.goal).toMatchObject(goal)
+    await session.activity!.saved()
+    expect((await agent.state(OWNER)).creation?.reads).toBe(2)
+    use(await openSession(dir, grants))
+    expect((await agent.state(OWNER)).creation?.steps[0]).toMatchObject({ at: 'script', done: true })
+  })
+
+  it('ignores failed episode creation and keeps the first saved target when a continuation adds another episode', async () => {
+    const write = (newEpisode: string) => calls(['write_script', { newEpisode, operations: [{ op: 'put', text: '船靠岸。' }] }])
+    const models = fauxAgentModels([
+      calls(['write_script', { newEpisode: '未保存', operations: [{ op: 'replace', passage: '不存在', text: '船' }] }]),
+      write('归航'),
+      fauxAssistantMessage('好了'),
+      write('花絮'),
+      fauxAssistantMessage('好了'),
+    ])
+    const { agent, session, receipt } = await filmAgent(models)
+    await receipt((await agent.prompt('做短片《归航》')).turn)
+    await receipt((await agent.prompt('继续，另写一集花絮剧本。')).turn)
+    const { episodes } = readFilm(session.bus.document.nodes).film
+    expect(episodes.slice(1).map((e) => e.name)).toEqual(['归航', '花絮'])
+    expect(session.activity!.newest(1)[0]?.brief?.goal.episode).toBe(episodes[1]!.id)
+  })
+
+  it('distinguishes a check from delivery and refuses a model edit during the check', async () => {
+    const models = fauxAgentModels([
+      fauxAssistantMessage('好'),
+      calls(['add_note', { name: '不应出现' }]),
+      fauxAssistantMessage('检查完毕'),
+      fauxAssistantMessage('你好'),
+    ])
+    const { agent, session, receipt } = await setup({ models })
+    await receipt((await agent.prompt('用本机显卡制作 8 镜短片')).turn)
+    await receipt((await agent.prompt('只检查成片能不能导出，不买云端生成')).turn)
+    expect(session.bus.document.nodes).toEqual({})
+    expect((await agent.state(OWNER)).creation).toMatchObject({ state: 'blocked', checksOnly: true, compute: 'local' })
+    expect(session.activity!.newest(1)[0]).toMatchObject({
+      title: '检查已结束',
+      creation: { state: 'blocked' },
+      said: expect.stringContaining('时间线没有画面'),
+    })
+    await receipt((await agent.prompt('你好')).turn)
+    expect((await agent.state(OWNER)).creation).toBeUndefined()
+  })
+
+  it('shows an interrupted commission after reopening without making a request and resumes its constraints only on demand', async () => {
+    const { agent, session, use, grants, receipt } = await setup({ models: fauxAgentModels([fauxAssistantMessage('继续。')]) })
+    session.activity!.add({
+      id: 'look',
+      at: 1,
+      account: OWNER,
+      kind: 'tool',
+      actor: 'agent:builtin',
+      title: '看画布',
+      tool: 'canvas_view',
+      turn: 'interrupted',
+      outcome: 'done',
+      brief: { title: '《灯塔》', compute: 'remote', goal: { shots: 8, format: 'mp4' } },
+    })
+    await session.activity!.saved()
+    for (let i = 0; i < 2; ++i) {
+      use(await openSession(dir, grants))
+      expect(await agent.state(OWNER)).toMatchObject({ running: [], receipts: [], creation: { state: 'interrupted', turn: 'interrupted' } })
+    }
+    await receipt((await agent.prompt('继续上次的创作，保留我的修改。', { client: 'new-page' })).turn)
+    expect((await agent.state(OWNER)).creation).toMatchObject({
+      compute: 'remote',
+      title: expect.stringContaining('8 镜'),
+      state: 'blocked',
+    })
+  })
+
+  it('keeps a pending approval separate from a finished turn and rechecks the film after the answer', async () => {
+    const remove = calls(['remove', { id: 'node-1' }])
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([remove, fauxAssistantMessage('请确认'), remove, fauxAssistantMessage('好了')]),
+    })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt('为短片清掉便签，用本地或我接入的远程 GPU。')).turn)
+    expect((await agent.state(OWNER)).creation).toMatchObject({ state: 'waiting', compute: 'owned' })
+    const { id, lines } = session.questions!.pending()[0]!
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
+    await receipt('turn-2')
+    expect((await agent.state(OWNER)).creation).toMatchObject({ turn: 'turn-2', compute: 'owned', state: 'blocked' })
+  })
+
+  it.each([false, true])('keeps a film export report separate from picture generation (finished: %s)', async (finished) => {
+    const report = finished ? '导出完成，已保存视频。' : '正在导出视频。'
+    const models = fauxAgentModels([
+      () => {
+        const activity = session.activity!
+        activity.begin({
+          id: 'export',
+          kind: 'run',
+          at: Date.now(),
+          title: '导出成片',
+          actor: 'agent:local',
+          account: OWNER,
+          turn: 'turn-1',
+          outside: true,
+          targets: [{ id: 'cut', name: '初剪' }],
+        })
+        if (finished) activity.end('export', { ms: 1, outcome: 'done' })
+        return fauxAssistantMessage(report)
+      },
+    ])
+    const { agent, session, receipt } = await setup({ models })
+    expect(await receipt((await agent.prompt('汇报工作进度')).turn)).toMatchObject({ outcome: 'done', reply: report })
+  })
+
   it('runs a prompt from a page as one turn whose writes undo as one step named after the prompt', async () => {
     const models = fauxAgentModels([calls(['add_note', { name: '灯塔' }], ['add_note', { name: '海' }]), fauxAssistantMessage('加好了。')])
     const { agent, session, receipt } = await setup({ models })

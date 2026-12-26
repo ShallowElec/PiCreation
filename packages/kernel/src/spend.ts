@@ -11,12 +11,14 @@ import type { Cost } from '@picreation/plugin-api'
 import { callUnderWay } from './activity'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
+import { computeRefusal, runCompute, targetOf, type ComputeScope } from './computeTarget'
 import type { Ledger } from './ledger'
 import type { Aside, RunOrigin } from './runs'
 import type { AgentMode } from './shared/agentMode'
 import type { RunKind, RunState, TaskPlace } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
+import type { ComputeTarget } from './shared/creation'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { givesWay, type ShownPlaces, type ShownPrice } from './shared/places'
 import { spaced } from './shared/reason'
@@ -110,6 +112,8 @@ export interface Spender {
  * itself makes sure, so it is not weighed, and nobody is asked.
  */
 export interface SpendRequest extends Spender, StepsRun {
+  /** A user restriction, not an allowance: even approval or bypass cannot lift it. */
+  compute?: ComputeScope
   /**
    * `held` lets the held runs of `nodes` go on (`RunState.paused`), each weighed as it does at what is left of it. One is
    * held to what was said of it as it was started, before what is said here (`shown`, `prices`).
@@ -243,6 +247,8 @@ export interface Spending {
   readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total' | 'outsideRuns'>
   /** What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. */
   job(node: string, account: string | undefined): Job | string
+  /** Recheck the actual job snapshots before asking for money and again before releasing the queue. */
+  checkCompute?(target: ComputeTarget, request: SpendRequest, terms: Pick<GenerationTerms, 'weighed' | 'jobs' | 'waiting'>): void
   /** The request a generation of `node` for `account` would wait for in place of ordering another, at no cost. */
   lostJob(node: string, account: string | undefined): string | undefined
   /** Who else has paid for what a run of `kind` would make of `nodes` and can still fetch it, by name. */
@@ -744,8 +750,17 @@ export class SpendGate {
     start: (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => void,
   ): Promise<{ grant?: string }> {
     const before = request.consent?.beforeSpend
+    const check = ({ each, jobs, waiting }: Priced) => {
+      if (request.kind === 'spend' || !each.size) return
+      const target = targetOf(request.compute)
+      if (!target) return
+      if (!session.checkCompute) throw computeRefusal(target)
+      session.checkCompute(target, request, { weighed: each, jobs, waiting })
+    }
     const approved = (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => {
-      start(adds, priced, began, given)
+      check(priced)
+      if (request.kind !== 'spend' && request.compute) runCompute.run(request.compute, start, adds, priced, began, given)
+      else start(adds, priced, began, given)
       const { more, agreed = false } = priced
       return more.cost.length || more.unpriced.length ? { grant: this.#grant(request.actor, whose(request), more, agreed) } : {}
     }
@@ -753,6 +768,7 @@ export class SpendGate {
       const left = request.kind === 'generate' ? { ...request, nodes: request.nodes.filter((node) => !made.has(node)) } : request
       const w = await this.#weigh(session, left, allowance, waits)
       if (!w.ask) return approved(w.adds, w, before && (await before()))
+      check(w)
       this.#asking.add(w.hold)
       return w
     })

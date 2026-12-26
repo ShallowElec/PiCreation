@@ -35,7 +35,7 @@ import { isNarrow, isSheet } from '../../narrow'
 import { goTo } from '../../pages'
 import { usePanel } from '../../panels'
 import { drafterOf, holds, NO_FOCUS, useStore, type PictureAsked, type Store } from '../../store'
-import { fitInto, sameSight, toScreen, type Camera, type Rect } from '../camera'
+import { fit, fitInto, sameSight, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
 import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
@@ -457,12 +457,15 @@ export function useEditMode(m: EditMode) {
   const seenShape = useRef('')
   if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
   const shape = seenShape.current
+  const watched = useStore(store, (s) => (s.agentEdit?.workspace === 'canvas' ? s.agentEdit : null))
   useLayoutEffect(() => {
     const key = drafting ? `draft ${shape}` : oneKey ? `${oneKey} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
     const canvas = rootRef.current
     // Until the canvas has been drawn, the view still has the size it was left at (`useCameraBinding`).
     const smaller = canvas !== null && (canvas.clientWidth < view.viewport.w || canvas.clientHeight < view.viewport.h)
     if (key === null || (opening.current && smaller)) view.brought = null
+    // Returning from a film page can also select a shot's card. It must not jump back over the agent's flight.
+    if (watched) view.brought = key
     if (view.brought === key) {
       opening.current = false
       return
@@ -521,7 +524,7 @@ export function useEditMode(m: EditMode) {
     }
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
-  }, [one, oneKey, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store, editing])
+  }, [one, oneKey, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store, editing, watched])
   /**
    * Leaves the draft with `leave`, and takes the camera back to where it came to the draft from, if it stands there still
    * and no other draft was begun while the kernel kept that one.
@@ -532,13 +535,13 @@ export function useEditMode(m: EditMode) {
     if (came && !draftRef.current && standsAt(view.heading, came.to)) view.glide(came.back, 240)
   }
 
-  // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control
-  // rows and ports included, as the kernel placed it, comes where a selected card is brought, clear of the inspector
-  // beside it and of the line (`clear`, on the page), zoomed out as far as it needs to fit, and the camera does not move when it is in sight.
-  const sightAsked = useStore(store, (s) => s.bringIntoSight)
+  // An agent edit can arrive before its card is drawn. Fly to where it will rest, including its words and controls,
+  // without selecting it or putting the keys in its field. A manual tidy still only nudges what is out of sight.
+  const sightAsked = useStore(store, (s) => s.bringIntoSight) ?? watched
+  const drawn = !!sightAsked && sightAsked.ids.some((id) => restOf(id))
   useEffect(() => {
-    if (!sightAsked) return
-    store.set({ bringIntoSight: null })
+    if (!sightAsked || (watched && !drawn)) return
+    if (sightAsked !== watched) store.set({ bringIntoSight: null })
     const root = rootRef.current
     // A text, another card or a frame added out of sight comes the same way, with what it draws round it.
     const box = bounds(
@@ -563,9 +566,27 @@ export function useEditMode(m: EditMode) {
     const g = INSPECTOR_GAP
     const line = clear && { x: clear.x - at.left, y: clear.y - at.top, w: clear.w, h: clear.h }
     const free = line && freeOf(beside, [{ x: line.x - g, y: line.y - g, w: line.w + 2 * g, h: line.h + 2 * g }])
-    const next = free && free.w > 0 && free.h > 0 ? writable(shown, cam, free, null, g, 0) : writable(shown, cam, beside, line, g, 0)
+    const area = free && free.w > 0 && free.h > 0 ? free : beside
+    if (watched && sightAsked === watched) {
+      const framed = fit(box, area, Math.min(24, area.w / 8, area.h / 8), 1.25)
+      const target = { ...framed, x: framed.x + area.x, y: framed.y + area.y }
+      let cancelled = false
+      const arrive = (landed: boolean) => {
+        if (cancelled || store.state.agentEdit !== watched) return
+        if (landed) view.pulse(watched.ids[0]!)
+        watched.arrived()
+      }
+      if (standsAt(cam, target)) return arrive(true)
+      void view.fly(target, 360).then(arrive)
+      return () => {
+        cancelled = true
+        if (view.heading === target) view.setCamera(view.camera)
+      }
+    }
+    const next = writable(shown, cam, area, area === free ? null : line, g, 0)
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
-  }, [sightAsked, store, rootRef, byId, restOf, view])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- measure once when drawn; another document change must not restart the flight
+  }, [sightAsked, watched, drawn, store, rootRef, view])
 
   return {
     actions,

@@ -511,7 +511,7 @@ const writing = () => {
 const windowed = () => {
   const kept = new Map<string, string>()
   return (store: Store) => {
-    store.set({ project: { dir: '/a' }, principal: { id: 'me' } } as Partial<State>)
+    store.set({ project: { dir: '/a' } } as Partial<State>)
     keepStart(store, {
       getItem: (key: string) => kept.get(key) ?? null,
       setItem: (key: string, value: string) => void kept.set(key, value),
@@ -1045,7 +1045,15 @@ it('what one person was writing, on the canvas and before that, is not the next 
   /** `id` signs in from another tab, which this one finds out as its connection comes back. */
   const signIn = (id: string) => {
     const { project, backend, settings, doc: document, rev } = store.state
-    const session = { project, backend, settings, document, rev, runs: [], principal: { id } } as unknown as Session
+    const session = {
+      project,
+      backend,
+      settings,
+      document,
+      rev,
+      runs: [],
+      principal: { ...store.state.principal, id },
+    } as unknown as Session
     vi.spyOn(api, 'session').mockResolvedValueOnce(session)
     return page.settle(() => void store.reload())
   }
@@ -1647,7 +1655,7 @@ it.each([
   const held = new Map<string, RunState>([['a', { node: 'a', state: 'queued', kind: 'generate', paused: true }]])
   let seen = {} as Seen
   const store = storeOf({ a: node })
-  store.set({ server: {} as never, principal: { id: 'me', account: 'me' } as State['principal'], runs: held })
+  store.set({ server: {} as never, principal: { ...store.state.principal, account: 'me' }, runs: held })
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.runPicture('a'))
   expect({ continued: going.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ continued: [[['a']]], said })

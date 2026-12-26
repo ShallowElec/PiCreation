@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { originOf } from '../auth'
 import { ColabCli, ColabCommandError } from '../colab/cli'
 import { colabInput, colabPicture, colabResult, confirmedJob } from '../colab/picture'
+import { computeRefusal, runCompute, targetOf } from '../computeTarget'
 import type { KernelParts } from '../parts'
 import { within } from '../processes'
 import { RunFailure, type Run } from '../runs'
@@ -143,6 +144,7 @@ export function colabRoutes(
       const entry = pending()
       const job = confirmedJob(session, entry.preview)
       const { asset, prompt, seed } = entry.preview
+      const limits = ctx.agent && runCompute.getStore()
       const run: Run = async (signal, progress) => {
         active = { id, node: job.node, session }
         const started = performance.now()
@@ -154,6 +156,8 @@ export function colabRoutes(
           if (!machinePreferences().remoteMachines || !prefs.value.colab || current() !== session)
             throw new KernelError('conflict', '项目或运行位置已更改')
           confirmedJob(session, entry.preview)
+          const target = targetOf(limits)
+          if (target && target !== 'cloud') throw computeRefusal(target)
           const image = await cli.execute(id, input, { prompt, seed }, signal, progress).catch((error: unknown) => {
             // What the person does on Colab's own page: end another session of theirs, or accept its terms.
             if (!(error instanceof ColabCommandError && (error.failure === 'busy' || error.failure === 'terms'))) throw error

@@ -265,7 +265,12 @@ describe('the ComfyUI backend', () => {
     const model = 'workflow:x.json'
     await writeFile(join(folder, 'x.json'), text)
     const backend = await backendOn(fake.url, [folder])
-    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({ name: 'x', note: '不支持' })
+    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({
+      name: 'x',
+      note: '不支持',
+      unfit: reason,
+      capabilities: [],
+    })
     const request = await requestFor({ model, init: { path: await inputPicture(), strength: 0.5 } })
     expect(await backend.check(request)).toEqual({ ok: false, reason })
     await expect(backend.generate(request, job().context)).rejects.toThrow(reason)

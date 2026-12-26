@@ -1,36 +1,89 @@
+import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
-import { api } from '../bridge'
+import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
+import { holdModal } from '../modal'
 import { Store } from '../store'
 import { register } from '../unsaved'
+import { useFollowEdits } from './followEdits'
 import { PromptLine } from './PromptLine'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 const FIELD = '让 Agent 做'
 
-/** The open line of a page with a provider logged in. */
-function line() {
-  const session = { document: { nodes: {}, edges: {} }, runs: [], plugins: { plugins: [] }, principal: { scopes: ['view', 'edit'] } }
+/** The line of a page with a provider logged in. */
+function line(open = true) {
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    agents: [],
+    plugins: { plugins: [] },
+    principal: { scopes: ['view', 'edit'] },
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [] } as never })
-  const shown = mount(<PromptLine store={store} open close={() => undefined} field={createRef()} />)
-  return { store, shown }
+  const subscriptions = vi.spyOn(api, 'on')
+  function Line() {
+    useFollowEdits(store)
+    return <PromptLine store={store} open={open} close={() => undefined} field={createRef()} />
+  }
+  const shown = mount(<Line />)
+  const news = subscriptions.mock.calls.findLast(([channel]) => channel === 'activity')![1] as (news: ActivityNews) => void
+  return { store, shown, news }
 }
+
+const amount = { currency: 'USD', amount: 0.42 }
+const checking = {
+  turn: 't1',
+  client,
+  label: '画灯塔',
+  status: '上一步：检查可用的图像模型和运行位置',
+  inspections: 7,
+  spent: [amount],
+  model: { spent: amount, cap: { ...amount, amount: 1 } },
+}
+
+it('keeps the last check and consecutive count visible on each page with the prompt folded, then clears the count on an edit', async () => {
+  const { store, shown } = line(false)
+  const agent = store.state.agent!
+  for (const workspace of ['canvas', 'script', 'board', 'edit'] as const) {
+    await shown.settle(() => store.set({ workspace, agent: { ...agent, running: [checking] } }))
+    expect(shown.text()).toBe(`Agent${checking.status} · 连续检查 7 次`)
+    expect([...shown.tagged('input'), ...shown.tagged('textarea')]).toEqual([])
+  }
+  await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, status: '编辑分镜', inspections: 0 }] } }))
+  expect(shown.text()).toBe('Agent编辑分镜')
+  await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, client: 'other' }] } }))
+  expect(shown.text()).toBe('')
+})
+
+it('keeps the action, count, model budget, steering and stop available together', async () => {
+  const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
+  const { store, shown } = line()
+  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [checking] } }))
+  await shown.type(FIELD, '继续用这台机器')
+  expect(shown.text()).toContain(`${checking.status} · 连续检查 7 次`)
+  expect(shown.text()).toContain('模型US$0.42 / US$1.00')
+  expect(shown.valueOf(FIELD)).toBe('继续用这台机器')
+  await shown.click('停止')
+  expect(stop).toHaveBeenCalledExactlyOnceWith('t1')
+})
 
 it('sends a prompt once when Enter is pressed again before the agent has taken it', async () => {
   const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
   const { shown } = line()
   await shown.type(FIELD, '雾中灯塔')
-  await shown.press(FIELD, 'Enter')
+  expect(await shown.press(FIELD, 'Enter')).toBe(true)
   await shown.press(FIELD, 'Enter')
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
 })
@@ -53,13 +106,14 @@ it('a late reply after a handover neither enters the new history nor releases th
   const { store, shown } = line()
   await shown.type(FIELD, '灯塔')
   await shown.press(FIELD, 'Enter')
-  await shown.settle(() => store.set({ principal: { ...store.state.principal, account: 'bob' }, agentSending: null, agentDraft: '' }))
+  await shown.settle(() => store.set({ principal: { ...store.state.principal, account: 'bob' }, agentDraft: '' }))
   prompt.mockReturnValue(new Promise(() => undefined))
   await shown.type(FIELD, '海岸')
   await shown.press(FIELD, 'Enter')
   await shown.settle(() => taken({ turn: 't1' }))
   await shown.press(FIELD, 'Enter')
   expect(store.state.agentPrompts).toEqual([])
+  expect(shown.valueOf(FIELD)).toBe('海岸')
   expect(prompt.mock.calls).toEqual([['灯塔'], ['海岸']])
 })
 
@@ -97,29 +151,142 @@ it('asks nothing of the agent, and keeps the words, while an edit it would not s
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
 })
 
-it('keeps what is typed while a prompt is on its way to the agent', async () => {
-  let taken!: (answer: { turn: string }) => void
-  vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise((resolve) => (taken = resolve)))
-  const { shown } = line()
-  await shown.type(FIELD, '雾中灯塔')
-  await shown.press(FIELD, 'Enter')
-  await shown.type(FIELD, '再画一张夜景')
-  await shown.settle(() => taken({ turn: 't2' }))
-  expect(shown.valueOf(FIELD)).toBe('再画一张夜景')
+it('does not submit a prompt if edit access was withdrawn while saving', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+  const saved = Promise.withResolvers<boolean>()
+  const forget = register({ left: () => '剧本', save: () => saved.promise })
+  try {
+    const { store, shown } = line()
+    await shown.type(FIELD, '雾中灯塔')
+    await shown.press(FIELD, 'Enter')
+    await shown.settle(() => {
+      store.set({ principal: { ...store.state.principal, scopes: ['view'] } })
+      saved.resolve(true)
+    })
+    expect(prompt).not.toHaveBeenCalled()
+    expect(shown.valueOf(FIELD)).toBe('雾中灯塔')
+  } finally {
+    forget()
+  }
 })
 
-it('brings what its turn made into sight once, when the turn is over and the cards are there', async () => {
-  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
-  const { store, shown } = line()
+it('keeps what is typed while a prompt is on its way and does not take the page back on acknowledgement', async () => {
+  const pending = Promise.withResolvers<{ turn: string }>()
+  vi.spyOn(api, 'agentPrompt').mockReturnValue(pending.promise)
+  const { shown, store, news } = line()
+  store.set({ workspace: 'script', rev: 2, doc: { nodes: node('n1'), edges: {} } })
   await shown.type(FIELD, '雾中灯塔')
   await shown.press(FIELD, 'Enter')
-  const receipt = { turn: 't1', outcome: 'done', entries: [], counts: { created: 1, changed: 0, generated: 0 } }
-  await shown.settle(() => store.set({ agent: { ...store.state.agent, receipts: [receipt] } as never }))
-  expect(store.state.bringIntoSight).toBeNull()
-  const node = (id: string) => ({ [id]: { id, type: 'image', position: { x: 0, y: 0 }, params: {} } })
-  await shown.settle(() => store.set({ doc: { nodes: node('n1'), edges: {} } }))
-  expect(store.state.bringIntoSight?.ids).toEqual(['n1'])
-  store.set({ bringIntoSight: null })
-  await shown.settle(() => store.set({ doc: { nodes: { ...node('n1'), ...node('n2') }, edges: {} } }))
-  expect(store.state.bringIntoSight).toBeNull()
+  await shown.settle(() => news({ entry: wrote }))
+  await shown.settle(() => void window.dispatchEvent(new Event('beforeinput')))
+  await shown.type(FIELD, '再画一张夜景')
+  await shown.settle(() => pending.resolve({ turn: 't1' }))
+  expect(shown.valueOf(FIELD)).toBe('再画一张夜景')
+  expect(store.state.workspace).toBe('script')
+  expect(store.state.agentPrompts).toEqual([{ turn: 't1', text: '雾中灯塔' }])
 })
+
+const node = (id: string) => ({ [id]: { id, type: 'text', position: { x: 4000, y: 0 }, params: { name: id, text: '远处的灯塔' } } })
+const wrote: ActivityView = {
+  id: 'call',
+  actor: 'agent:builtin',
+  account: 'owner',
+  turn: 't1',
+  at: 1,
+  title: '修改提示词片段',
+  kind: 'tool',
+  effect: 'edit',
+  outcome: 'done',
+  targets: [{ id: 'n1', name: '灯塔' }],
+  changes: [{ node: 'n1', field: 'text', after: { text: '远处的灯塔' } }],
+  steps: [{ id: 1, rev: 2 }],
+}
+
+it('shows only the card this page’s turn made, even when the tool and receipt beat the reply and the document', async () => {
+  const { store, shown, news } = line()
+  const receipt = { turn: 't1', outcome: 'done', entries: [], counts: { created: 1, changed: 0, generated: 0 } }
+  vi.spyOn(api, 'agentPrompt').mockImplementation(async () => {
+    news({ entry: { ...wrote, changes: [{ node: 'n1', field: 'card', after: { value: true } }] } })
+    news({ entry: { ...wrote, kind: 'end', id: 'end' } })
+    store.set({ agent: { ...store.state.agent, receipts: [receipt] } as never })
+    return { turn: 't1' }
+  })
+  store.set({ workspace: 'script' })
+  await shown.type(FIELD, '雾中灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() => store.set({ rev: 1, doc: { nodes: node('someone-else'), edges: {} } }))
+  expect([store.state.workspace, store.state.bringIntoSight]).toEqual(['script', null])
+  await shown.settle(() => store.set({ rev: 2, doc: { nodes: { ...node('n1'), ...node('someone-else') }, edges: {} } }))
+  expect(store.state.workspace).toBe('canvas')
+  expect(store.state.agentEdit).toMatchObject({ ids: ['n1'] })
+  const shownOnce = store.state.agentEdit
+  await shown.settle(() => news({ entry: wrote }))
+  expect(store.state.agentEdit).toBe(shownOnce)
+})
+
+it.each(['document', 'account', 'permission'])('drops an edit awaiting its revision after a change of %s', async (what) => {
+  const { store, shown, news } = line()
+  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+  store.set({ workspace: 'script' })
+  await shown.type(FIELD, '改成夜景')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() => news({ entry: wrote }))
+  await shown.settle(() => {
+    const { principal } = store.state
+    if (what === 'document') store.set({ documentId: 'reopened' })
+    else if (what === 'account') store.set({ principal: { ...principal, account: 'bob' } })
+    else store.set({ principal: { ...principal, scopes: ['view'] } })
+    store.set({ rev: 2, doc: { nodes: node('n1'), edges: {} } })
+  })
+  expect(store.state.workspace).toBe('script')
+  expect(store.state.agentEdit).toBeNull()
+})
+
+it('does not follow reads, previews, failed calls, history or another agent, account or turn', async () => {
+  const { store, shown, news } = line()
+  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+  store.set({ workspace: 'script', rev: 2, doc: { nodes: node('n1'), edges: {} } })
+  await shown.type(FIELD, '改成夜景')
+  await shown.press(FIELD, 'Enter')
+  const ignored: Partial<ActivityView>[] = [
+    { effect: 'read' },
+    { changes: [] },
+    { outcome: 'running' },
+    { outcome: 'failed' },
+    { undone: true },
+    { kind: 'redo' },
+    { actor: 'external:a' },
+    { actor: 'agent:someone' },
+    { account: 'someone' },
+    { turn: 'other-page' },
+  ]
+  await shown.settle(() => {
+    ignored.forEach((more, i) => news({ entry: { ...wrote, id: `c${i}`, ...more } }))
+    news({ own: { account: 'owner' }, entry: wrote })
+  })
+  expect(store.state.workspace).toBe('script')
+  await shown.settle(() => news({ entry: wrote }))
+  expect(store.state.workspace).toBe('canvas')
+})
+
+it.each(['pointerdown', 'wheel', 'keydown', 'beforeinput', 'dialog', 'unsaved'])(
+  'does not turn the page after %s while a verified edit is waiting to be drawn',
+  async (what) => {
+    const { store, shown, news } = line()
+    vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+    store.set({ workspace: 'script' })
+    await shown.type(FIELD, '改成夜景')
+    await shown.press(FIELD, 'Enter')
+    await shown.settle(() => news({ entry: wrote }))
+    const leave =
+      what === 'dialog' ? holdModal('question') : what === 'unsaved' ? register({ left: () => '剧本', save: async () => false }) : undefined
+    try {
+      if (!leave) await shown.settle(() => void window.dispatchEvent(new Event(what)))
+      await shown.settle(() => store.set({ rev: 2, doc: { nodes: node('n1'), edges: {} } }))
+    } finally {
+      leave?.()
+    }
+    await shown.settle(() => news({ entry: { ...wrote, id: 'again' } }))
+    expect(store.state.workspace).toBe('script')
+  },
+)

@@ -72,8 +72,6 @@ export interface PictureAsked {
 export interface SentPrompt {
   turn: string
   text: string
-  /** The cards there were as it was sent, until those its turn made have been brought into sight. */
-  before?: ReadonlySet<string>
 }
 
 export interface Focus {
@@ -135,6 +133,13 @@ interface PersonalWorkspace {
   keptCards: ReadonlyMap<string, readonly string[]>
   /** The agent at work the camera goes along with (`useFollow`), by its id. */
   following: string | null
+  /** Only the latest request sent here, from submission until the person takes over. The RPC names its turn. */
+  followPrompt: { turn?: string } | null
+  /** A confirmed edit, kept through the turn's end so the destination has time to mount. Never takes the keys. */
+  agentEdit:
+    | ({ workspace: 'canvas'; arrived(): void } & NonNullable<WorkspaceState['bringIntoSight']>)
+    | { workspace: 'script' | 'board' | 'edit'; piece: string | undefined }
+    | null
   /** The agent's question whose sheet is open, by its id (ask/QuestionSheet.tsx). */
   question: string | null
   /** A destination accepted on this page, consumed when the canvas is mounted. */
@@ -222,6 +227,8 @@ export function personalWorkspace(): PersonalWorkspace {
     result: null,
     keptCards: new Map(),
     following: null,
+    followPrompt: null,
+    agentEdit: null,
     question: null,
     canvasHint: null,
     askFirst: null,
@@ -305,10 +312,7 @@ export interface WorkspaceState extends PersonalWorkspace {
   editNode: PictureAsked | null
   /** The picture's page is to close, as the header's 画布 asks while one is open; false once done. */
   leavePicture: boolean
-  /**
-   * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
-   * such as the agent's line; null once done.
-   */
+  /** Nodes to bring into sight, clear of a box on the page such as the agent's line; null once done. */
   bringIntoSight: { ids: readonly string[]; clear: { x: number; y: number; w: number; h: number } | null } | null
   /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
   openAdd: boolean

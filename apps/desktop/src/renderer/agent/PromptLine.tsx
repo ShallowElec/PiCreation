@@ -1,31 +1,22 @@
 /**
- * The built-in agent shares its draft with the studio. Shift+Enter adds a line on the canvas.
- * Enter or its send button sends the words to the agent (`agentPrompt`), once until the
- * kernel has taken them. While this page's turn runs, the line says what the turn does and what it spent against its
- * cap beside 停止, and Enter steers the turn. ↑ and ↓ bring back earlier prompts, and Escape folds the line back into the
- * star. What a turn came to shows at the top right (Receipt.tsx). With no provider logged in, the line says so and leads
- * to the Agent settings.
+ * The built-in agent shares its draft with the studio. Its progress stays when the field folds, even as an edit turns
+ * the page. Enter sends or steers, Shift+Enter adds a line, ↑ and ↓ recall earlier prompts, and Escape folds the line.
+ * What the turn came to shows at the top right (Receipt.tsx).
  */
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { AgentTurn } from '@picreation/kernel/shared/agent'
 import * as act from '../actions'
 import { api, client } from '../bridge'
-import type { Rect } from '../canvas/camera'
 import { isEnter } from '../keys'
 import * as icon from '../icons'
 import { duration } from '../motion'
 import { jump, placeAt } from '../places/places'
-import { useStore, type Store } from '../store'
+import { useStore, type State, type Store } from '../store'
 import { Stat } from '../ui/labels'
-import { spendText, walk } from './receiptText'
+import { spendText, turnText, walk } from './receiptText'
+import { hasSheet } from './results'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
-
-/** The screen box of the line. */
-function docked(): Rect | null {
-  const box = document.querySelector('.agent-dock')?.getBoundingClientRect()
-  return box ? { x: box.left, y: box.top, w: box.width, h: box.height } : null
-}
 
 export function PromptLine({
   store,
@@ -50,24 +41,11 @@ export function PromptLine({
   const [at, setAt] = useState(-1)
   const draft = useStore(store, (s) => s.agentDraft)
   const running = agent?.running.find((t) => t.client === client)
+  const work = useStore(store, (s) => running && s.agents.find((a) => a.id === running.turn))
+  const onPage = useStore(store, hasSheet)
+  const issue = useStore(store, issueOf)
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
-
-  // Once the newest turn of this page's is over and the document holds the cards it made, the canvas brings them into
-  // sight above the line. A turn may end before this page ever hears it run, so its receipt is what is waited for.
-  const [sent] = prompts
-  const doc = useStore(store, (s) => s.doc)
-  useLayoutEffect(() => {
-    const ended = sent?.before && !running && agent?.receipts.find((r) => r.turn === sent.turn)
-    if (!ended) return
-    const made = Object.keys(doc.nodes).filter((id) => !sent.before?.has(id))
-    if (made.length < ended.counts.created) return
-    const { before: _seen, ...rest } = sent
-    store.set({
-      agentPrompts: store.state.agentPrompts.map((p) => (p === sent ? rest : p)),
-      ...(made.length ? { bringIntoSight: { ids: made, clear: docked() } } : {}),
-    })
-  }, [agent, running, doc, sent, store])
 
   const sending = useStore(store, (s) => s.agentSending !== null)
   const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
@@ -91,12 +69,21 @@ export function PromptLine({
       e.preventDefault()
       setAt(walk(at, up ? 1 : -1, prompts.length))
     } else if (isEnter(e)) {
+      // The default line break would count as a new edit taking over from the agent.
       e.preventDefault()
       if (!e.repeat) void send()
     }
   }
 
-  if (!shown) return null
+  const status = running && !work?.stopped ? (work?.waiting ? '等待你确认' : turnText(running)) : undefined
+  const note = !running && !text && !proposal ? issue : undefined
+  if (!shown)
+    return onPage && (status || note) ? (
+      <div className="agent-glance">
+        <strong>Agent</strong>
+        <span className={note ? 'agent-status agent-issue' : 'agent-status'}>{status ?? note}</span>
+      </div>
+    ) : null
   return (
     <Line closing={!open} onGone={gone} onEscape={close}>
       {proposal && (
@@ -125,6 +112,8 @@ export function PromptLine({
           </button>
         </div>
       )}
+      {status && running && <Running turn={running} status={status} />}
+      {note && <span className="agent-status agent-issue">{note}</span>}
       {signedOut ? (
         <p className="agent-note">
           先登录一个模型提供商
@@ -155,7 +144,12 @@ export function PromptLine({
           onKeyDown={keys}
         />
       )}
-      {running && <Running turn={running} />}
+      {running && !work?.stopped && (
+        <button className="pill" onClick={() => void api.stopAgent(running.turn).catch(act.failed)}>
+          <icon.Stop />
+          停止
+        </button>
+      )}
       {!signedOut && (
         <icon.IconButton label="发送" disabled={!text.trim() || sending} onClick={() => void send()}>
           <icon.Send />
@@ -165,24 +159,31 @@ export function PromptLine({
   )
 }
 
-/** What the running turn does and what it spent, beside 停止. */
-function Running({ turn }: { turn: AgentTurn }) {
+/** A receipt need not open over the edit it followed. Keep its explanation here until the person has seen it. */
+function issueOf(state: State): string | undefined {
+  const turn = state.agentPrompts[0]?.turn
+  if (!turn || state.question || state.result) return
+  const result = state.results.findLast(({ end }) => end.turn === turn)
+  if (!result || result.gone || result.seen || result.background) return
+  const { end } = result
+  if (end.outcome === 'failed') return end.reason
+  const film = state.agent?.creation
+  if (film?.turn === turn && (film.state === 'blocked' || film.state === 'partial' || film.state === 'interrupted'))
+    return [film.reason, film.next && `下一步：${film.next}`].filter(Boolean).join(' · ')
+}
+
+/** Never make the current action compete with the steering field or stop button for space. */
+function Running({ turn, status }: { turn: AgentTurn; status: string }) {
   const { label, tip, text } = spendText(turn)
   return (
-    <>
-      <span className="agent-status" data-tip={turn.status} aria-description={turn.status}>
-        {turn.status}
-      </span>
+    <div className="agent-progress">
+      <span className="agent-status">{status}</span>
       <span className="agent-spend" data-tip={tip}>
         <Stat label={label} mono>
           {text}
         </Stat>
       </span>
-      <button className="pill" onClick={() => void api.stopAgent(turn.turn).catch(act.failed)}>
-        <icon.Stop />
-        停止
-      </button>
-    </>
+    </div>
   )
 }
 

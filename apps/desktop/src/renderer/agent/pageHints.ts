@@ -17,14 +17,14 @@ import { keep, toast } from '../toast'
 function offer(store: Store, command: ViewCommand, importRecipes: () => void): void {
   const { account, agent, name = 'Agent', target, manual } = command
   if (command.client !== client || account !== drafterOf(store.state) || !holds(store.state, 'edit')) return
-  const { documentId } = store.state
+  const { current } = store.operation()
   const title = target.kind === 'agent' ? '查看给 Agent 的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
   const form = target.kind === 'place' && target.form
   const pending = !form ? '' : form.kind === 'token' ? '（尚未创建）' : '（尚未生成邀请）'
   const suggest = () => toast(`${name} 建议：${title}${pending}`, ACTION_MS, { label: '去看看', run: show })
   const show = () => {
     const state = store.state
-    if (state.documentId !== documentId || account !== drafterOf(state) || state.closed || state.signedOut) return
+    if (!current() || account !== drafterOf(state) || !holds(state, 'edit') || state.closed || state.signedOut) return
     if (!state.online) return void toast('连接已断开，请重新连接后再试')
     // A token shown only once must survive even automatic navigation while following.
     if (stayed()) return keep(suggest())

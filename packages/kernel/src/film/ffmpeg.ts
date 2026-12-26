@@ -4,6 +4,7 @@
  */
 import { equal } from '@picreation/core'
 import type { Components } from '../components'
+import { runCompute } from '../computeTarget'
 import type { Logs } from '../logs'
 import { Unreachable, type WorkerClient } from '../machines/client'
 import type { FilmTools } from '../shared/calls/worker'
@@ -38,6 +39,7 @@ const missing = (state: keyof typeof WHY, error: unknown, logs: Pick<Logs, 'add'
 export function ownFfmpeg(components: Pick<Components, 'found' | 'present'>, logs: Pick<Logs, 'add'>): FindFfmpeg {
   return async (fetch = true) => {
     const found = await (fetch ? components.found('ffmpeg') : components.present('ffmpeg')).catch((error: unknown) => {
+      if (error instanceof KernelError && error.code === 'refused') throw error
       throw missing('uninstalled', error, logs)
     })
     if (!found) throw new NoFfmpeg('uninstalled')
@@ -51,14 +53,19 @@ export function workerFfmpeg(reach: (signal: AbortSignal) => Promise<WorkerClien
     const worker = await reach(AbortSignal.timeout(REACH_MS)).catch((error: unknown) => {
       throw missing('disconnected', error, logs)
     })
+    const scope = runCompute.getStore()
     let found: FilmTools | null
-    // Null while it still downloads.
-    do
-      found = await worker.call<FilmTools | null>('filmTools', [fetch]).catch((error: unknown) => {
+    // The worker reports no download size. Under a limit only ask for an existing installation, even on a later poll.
+    do {
+      const download = fetch && !(typeof scope === 'object' && scope.downloadLimit !== undefined)
+      found = await worker.call<FilmTools | null>('filmTools', [download]).catch((error: unknown) => {
         throw missing(error instanceof Unreachable ? 'disconnected' : 'uninstalled', error, logs)
       })
-    while (!found && fetch)
-    if (!found) throw new NoFfmpeg('uninstalled')
+      if (!found && !download) {
+        if (fetch && typeof scope === 'object') scope.reserveComponent?.(undefined)
+        throw new NoFfmpeg('uninstalled')
+      }
+    } while (!found)
     // The same object while it stays the same: which encoder works for a film is remembered by the list it is in.
     if (!last || !equal(last, found)) last = found
     return last

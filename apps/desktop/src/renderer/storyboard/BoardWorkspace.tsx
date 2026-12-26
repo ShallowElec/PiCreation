@@ -12,7 +12,7 @@ import { PanelButton } from '../chrome/PanelButton'
 import { SidePart } from '../chrome/Part'
 import { ScriptPeople } from '../film/ScriptPeople'
 import * as icon from '../icons'
-import type { Store } from '../store'
+import { useStore, type Store } from '../store'
 import { Card, Chip } from '../ui/labels'
 import { BoardDetail, type DetailActions } from './BoardDetail'
 import { BoardList, type BoardView, type ListActions } from './BoardList'
@@ -88,6 +88,7 @@ export function BoardWorkspace({
   const appending = entry === 'lines'
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const selectedRef = useRef<HTMLElement>(null)
+  const edited = useStore(store, (s) => (s.agentEdit?.workspace === 'board' ? s.agentEdit : null))
   const duration = useRef<HTMLInputElement>(null)
   const requestedTime = useRef<string | null>(null)
   const focusTime = () => {
@@ -100,8 +101,14 @@ export function BoardWorkspace({
     requestedTime.current = null
   }, [detailOpen, detailShotId])
   useEffect(() => {
-    if (!appending) selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [detailShotId, appending])
+    if (appending || store.state.agentEdit?.workspace === 'board') return
+    selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [store, detailShotId, appending])
+  useEffect(() => {
+    if (!edited || edited.piece !== detailShotId) return
+    if (!selectedRef.current && filter !== 'all') onChangeFilter('all')
+    else selectedRef.current?.scrollIntoView({ block: 'center', inline: 'center' })
+  }, [edited, detailShotId, filter, onChangeFilter])
   const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
   const closeDetail = () => onDetail(false)
   const showDetail = (shotId: string, focus?: 'duration') => {

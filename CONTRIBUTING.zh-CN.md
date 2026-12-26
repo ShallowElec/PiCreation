@@ -24,6 +24,12 @@
 
 需要 Node（版本见 `.nvmrc`，内核至少需要这个版本）、pnpm，以及 PATH 上的 Python 3，命令名为 `python3`（Windows 上为 `python`；Microsoft Store 那个只会提示去安装的别名不算）：单元测试用它运行 diffusers 插件的 Python 测试，只需要标准库。运行 `pnpm install`，用 `pnpm dev` 打开应用。开 PR 前运行 `pnpm check`，改了应用的话再运行 `pnpm build && pnpm test:e2e`；视频的测试需要 PATH 上有 FFmpeg 6 或更高版本及 ffprobe。阶段分支合回 `main` 之前，维护者按[检查点表单](.github/ISSUE_TEMPLATE/checkpoint.yml)检查 CI 覆盖不到的部分，比如安装包、真实显卡、其他系统、手机和审查用的截图。
 
+### 创作评测
+
+`pnpm build` 后，`pnpm eval:creation:replay` 用固定的 Agent 动作操作桌面应用，每个场景新建项目，不接图像生成引擎，实际用 FFmpeg 导出。它验证工作台，不代表模型能力。`pnpm eval:creation` 则会把委托和测试项目上下文发给 DeepSeek，**可能产生费用**。通过环境变量提供 `PICREATION_EVAL_KEY`；用 `PICREATION_EVAL_PROVIDER` 和 `PICREATION_EVAL_MODEL` 可另选支持密钥登录的提供商、固定模型。评测不会代替用户批准操作。
+
+用 `--grep "off-screen"` 单跑一个场景，或用 `--repeat-each=3` 独立重复三次。比较时固定模型和花费上限。`apps/desktop/playwright-report/creation/<run>/summary.json` 指向每次尝试的耗时、工具结果、窗口状态和检查项，截图或成片在旁边。正确指出受阻不算交付成片。复核时先不看工具日志：能否看懂改了什么、改在哪里、还在等什么？叙事连贯性、文字可读性与自动检查分开评价。
+
 ## 改动怎么进入 `main`
 
 1. 从 `main` 拉分支：`feat/`、`fix/`、`docs/`、`refactor/`、`chore/`、`build/`、`ci/`、`test/`、`perf/`。

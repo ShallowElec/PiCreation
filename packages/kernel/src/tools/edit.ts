@@ -9,7 +9,9 @@ import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { OWNER } from '../auth'
-import type { Contribution } from '../shared/api'
+import { chooseModel, computeRefusal, matchesCompute, selectedOffering } from '../computeTarget'
+import { nameIn } from '../plain'
+import type { BackendInfo, Contribution } from '../shared/api'
 import { FRAME, readFrame } from '../shared/frame'
 import {
   cardRects,
@@ -70,7 +72,7 @@ import {
 import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import { othersPictures } from '../othersPictures'
 import type { Views } from '../views'
-import { billing, takesFrom, type Act } from './acts'
+import { billing, locationTitle, takesFrom, type Act } from './acts'
 import { asked, type Words } from './asked'
 import { handle } from './handles'
 import { sendView } from './pageActions'
@@ -78,10 +80,12 @@ import { JOINED, nodeHandle, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
 
+type Catalog = Offering & Partial<Pick<BackendInfo, 'runsOn'>>
+
 export interface EditToolsOptions {
   views: Pick<Views, 'of' | 'active' | 'command'>
   /** What the backends offer `account`: a recipe is fitted to it and a line is checked against it, as on their page. */
-  catalog(account: string): Offering
+  catalog(account: string): Catalog
   /** The recipe a new picture with `prompt` starts from: `account`'s defaults where the backend offers them. */
   newRecipe(prompt: string, account: string): Recipe
   /** The plugin of `backend`, under whose id a recipe keeps the values of its models' own fields; undefined when unknown. */
@@ -104,10 +108,12 @@ export interface EditToolsOptions {
 const MEDIA_WORDS = { image: '图片', video: '视频', audio: '音频' }
 
 /** The names of the models and backends of `offering`, by their ids. */
-const offeringWords = (offering: Offering): Words => {
-  const backends = 'backends' in offering ? offering.backends : []
-  const named = backends.flatMap((b) => ('name' in b && typeof b.name === 'string' ? [{ id: b.id, name: b.name }] : []))
-  const names = new Map([...offering.models, ...named].map(({ id, name }) => [id, name]))
+const offeringWords = (offering: Offering, places?: ReadonlyMap<string, string>): Words => {
+  const names = new Map<string, string>()
+  for (const { id, name, backend } of offering.models) {
+    if (!names.has(id) || places?.get(id) === backend) names.set(id, name)
+  }
+  if ('backends' in offering) for (const { id, name } of offering.backends) if (name) names.set(id, name)
   return (text) => names.get(text)
 }
 
@@ -232,7 +238,7 @@ const runsOnField = asked(
     .min(1)
     .optional()
     .describe(
-      'A backend id from find_models to run the model on. A model several backends offer runs nowhere until one is chosen; the choice is kept for that model, for the person too.',
+      'Backend id from find_models. Omit if already selected. A new choice is saved for this model, including for the person. No separate runOn action is needed.',
     ),
   { named: true },
 )
@@ -689,6 +695,34 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     return { ...recipe, ...regionPatch(recipe, regions) }
   }
 
+  type NewPicture = z.infer<typeof createInput>['pictures'][number]
+
+  function recipeFor(picture: NewPicture, offering: Offering, ctx: ToolContext): Recipe {
+    const { prompt, inputs, name: _name, runsOn, variantOf, regions, ...fields } = picture
+    // As 变体 has it, a new seed every run; a picture brought in has no recipe to start from.
+    const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
+    const base = original ? { ...original, ...(prompt !== undefined && { prompt }), seed: null } : newRecipe(prompt ?? '', personOf(ctx))
+    const patch = given(fields)
+    if (ctx.compute) {
+      const lines = inputs ?? (variantOf === undefined ? [] : inputEdges(ctx.session.bus.document, variantOf))
+      const wanted = { output: fields.output ?? base.output, model: fields.model }
+      patch.model = chooseModel(
+        offering,
+        ctx.compute,
+        wanted,
+        base.model,
+        lines.map((l) => l.role),
+      )
+    }
+    const recipe = original ? changedRecipe(base, patch, offering) : fitted(base, patch, offering)
+    checkSelection(offering, recipe, runsOn, fields.duration)
+    return withRegions(recipe, regions, offering, runsOn)
+  }
+
+  function atPlace(picture: NewPicture, backend: string, available: Offering, ctx: ToolContext) {
+    return recipeFor(picture, ctx.compute ? selectedOffering(available, ctx.compute, backend) : onBackend(available, backend), ctx)
+  }
+
   const createPictures: ToolDef<z.infer<typeof createInput>> = {
     name: 'create_pictures',
     title: '添加图片',
@@ -698,39 +732,47 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: createInput,
     source: 'builtin',
     does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
-    words: (ctx) => offeringWords(catalog(personOf(ctx))),
+    words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
     targets: ({ beside }) => beside ?? [],
-    acts: ({ pictures: wanted }) => [{ does: 'canvas.paste' }, ...movesTo(wanted.map((p) => p.runsOn))],
+    acts: ({ pictures: wanted }, ctx) => {
+      const acts: Act[] = [{ does: 'canvas.paste' }]
+      if (!wanted.some((p) => p.runsOn)) return acts
+      const available = catalog(personOf(ctx))
+      const choices = wanted.flatMap((p) =>
+        p.runsOn ? [{ model: p.model ?? atPlace(p, p.runsOn, available, ctx).model, backend: p.runsOn }] : [],
+      )
+      return [...acts, ...movesTo(ctx, available, choices)]
+    },
     async run({ pictures: wanted, beside }, ctx) {
       const available = catalog(personOf(ctx))
       const placed = new Map<string, string>()
-      const recipeFor = (picture: (typeof wanted)[number], offering: Offering) => {
-        const { prompt, inputs: _inputs, name: _name, runsOn, variantOf, regions, ...fields } = picture
-        // As 变体 has it, a new seed every run; a picture brought in has no recipe to start from.
-        const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
-        const recipe = original
-          ? changedRecipe({ ...original, ...(prompt !== undefined && { prompt }), seed: null }, given(fields), offering)
-          : fitted(newRecipe(prompt ?? '', personOf(ctx)), given(fields), offering)
-        checkSelection(offering, recipe, runsOn, fields.duration)
-        return withRegions(recipe, regions, offering, runsOn)
-      }
       // A backend choice belongs to the model, including cards earlier in the batch that left it out.
       const explicit = new Map<number, Recipe>()
       wanted.forEach((picture, i) => {
         const { runsOn } = picture
         if (!runsOn) return
-        const recipe = recipeFor(picture, onBackend(available, runsOn))
+        const recipe = atPlace(picture, runsOn, available, ctx)
         const other = placed.get(recipe.model)
         if (other && other !== runsOn)
           throw new KernelError('invalid', `Nothing added: choose one runsOn for ${recipe.model}, not both ${other} and ${runsOn}.`)
         placed.set(recipe.model, runsOn)
         explicit.set(i, recipe)
       })
-      const offering = { ...available }
-      if (placed.size) offering.models = available.models.filter((m) => !placed.has(m.id) || placed.get(m.id) === m.backend)
-      const recipes = wanted.map((picture, i) => explicit.get(i) ?? recipeFor(picture, offering))
-      const models = [...new Set(recipes.map((r) => r.model))]
-      const kept = new Map(await Promise.all(models.map(async (m) => [m, await options.keptSource(m, personOf(ctx))] as const)))
+      const offering = ctx.compute ? selectedOffering(available, ctx.compute, placed) : { ...available }
+      if (!ctx.compute && placed.size) offering.models = available.models.filter((m) => !placed.has(m.id) || placed.get(m.id) === m.backend)
+      const recipes = wanted.map((picture, i) => explicit.get(i) ?? recipeFor(picture, offering, ctx))
+      const kept = await sourcesFor(
+        recipes.map((r) => r.model),
+        ctx,
+      )
+      if (ctx.compute || placed.size) {
+        const current = catalog(personOf(ctx))
+        if (ctx.compute) {
+          const selected = selectedOffering(current, ctx.compute, placed)
+          for (const r of recipes) chooseModel(selected, ctx.compute, r)
+        }
+        for (const [model, backend] of placed) if (!needsMove(ctx, current, model, backend)) placed.delete(model)
+      }
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
       const made = wanted.map(({ prompt, name, variantOf, inputs: chosen, width, height, duration }, i) => {
@@ -848,7 +890,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         return why === null ? ` ${own} takes ${words} too.` : ` ${own} goes without ${words}: ${why}.`
       })
       const said = [...instead, ...worded].join('')
-      return { text: `Added ${added.join('; ')}.${said} Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
+      return { text: `Added ${added.join('; ')}.${said} Nothing is made yet.${await runOn(placed, ctx)}` }
     },
   }
 
@@ -884,9 +926,23 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: editInput,
     source: 'builtin',
     does: ['image.setRecipe', 'image.setRecipes', 'image.setCast', 'image.takeSettingOff', 'runOn'],
-    words: (ctx) => offeringWords(catalog(personOf(ctx))),
+    words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
     targets: ({ items }) => items,
-    acts: ({ runsOn }) => [{ does: 'image.setRecipes' }, ...movesTo([runsOn])],
+    acts: ({ runsOn, model, items, output, width, height }, ctx) => {
+      const edit: Act = { does: 'image.setRecipes' }
+      if (!runsOn) return [edit]
+      const available = catalog(personOf(ctx))
+      if (model !== undefined) return [edit, ...movesTo(ctx, available, [{ model, backend: runsOn }])]
+      const fit = !ctx.compute && (output !== undefined || width !== undefined || height !== undefined)
+      const offering = fit && onBackend(available, runsOn)
+      const choices = items.flatMap((id) => {
+        const recipe = pictureOf(ctx, id).recipe
+        if (!recipe) return []
+        const next = offering ? changedRecipe(recipe, given({ output, width, height }), offering) : recipe
+        return [{ model: next.model, backend: runsOn }]
+      })
+      return [edit, ...movesTo(ctx, available, choices)]
+    },
     async would(args, ctx) {
       const { items, runsOn, fields, settings } = args
       const next = await nextRecipes(args, ctx)
@@ -903,12 +959,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const { items, prompt, runsOn, settings } = args
       const placed = new Map<string, string>()
       const nextOf = await nextRecipes(args, ctx)
+      const current = runsOn && catalog(personOf(ctx))
       const result = each(
         items,
         (id) => {
           const { recipe: next, offering } = nextOf(id)
           const p = pictureOf(ctx, id)
-          if (runsOn) placed.set(next.model, runsOn)
+          if (runsOn && current && needsMove(ctx, current, next.model, runsOn)) placed.set(next.model, runsOn)
           const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
           const cast = settings && castFor(ctx, id, p, settings)
           if (!Object.keys(changed).length && !cast)
@@ -920,25 +977,47 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         },
         { apart: true },
       )
-      return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
+      return { ...result, text: result.text + (await runOn(placed, ctx)) }
     },
   }
+
+  const sourcesFor = async (models: Iterable<string>, ctx: ToolContext) =>
+    new Map(await Promise.all([...new Set(models)].map(async (m) => [m, await options.keptSource(m, personOf(ctx))] as const)))
 
   /** What the recipe of each picture is once `edit_recipes` changed it, or why it cannot. */
   async function nextRecipes(
     { prompt, fields: own, ...args }: z.infer<typeof editInput>,
     ctx: ToolContext,
   ): Promise<(id: string) => { recipe: Recipe; offering: Offering }> {
-    const { items: _items, runsOn, regions, settings: _settings, ...fields } = args
-    const offering = onBackend(catalog(personOf(ctx)), runsOn)
-    const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
+    const { items, runsOn, regions, settings: _settings, ...fields } = args
+    const { compute } = ctx
+    const available = catalog(personOf(ctx))
+    const offering = compute ? selectedOffering(available, compute, runsOn) : onBackend(available, runsOn)
+    let selected: Map<string, string> | undefined
+    if (compute) {
+      for (const id of items) {
+        const { recipe } = pictureOf(ctx, id)
+        if (!recipe) continue
+        const roles = inputEdges(ctx.session.bus.document, id).map((l) => l.role)
+        const wanted = { output: fields.output ?? recipe.output, model: fields.model ?? (runsOn ? recipe.model : undefined) }
+        const model = chooseModel(offering, compute, wanted, recipe.model, roles)
+        if (model !== recipe.model || runsOn) (selected ??= new Map()).set(id, model)
+      }
+    }
+    const models = fields.model === undefined ? selected?.values() : [fields.model]
+    const kept = models && (await sourcesFor(models, ctx))
+    const current = compute && selectedOffering(catalog(personOf(ctx)), compute, runsOn)
     return (id) => {
       const { recipe } = pictureOf(ctx, id)
       if (!recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
-      const fit = changedRecipe(recipe, { ...given(fields), prompt: patched(ctx, id, recipe.prompt, prompt) }, offering)
+      const patch = given(fields)
+      const model = selected?.get(id)
+      if (model) patch.model = model
+      const fit = changedRecipe(recipe, { ...patch, prompt: patched(ctx, id, recipe.prompt, prompt) }, offering)
+      if (compute && current) chooseModel(current, compute, fit)
       checkSelection(offering, fit, runsOn, fields.duration)
       const fielded = own ? withFields(fit, own, offering) : fit
-      return { recipe: carrying(withRegions(fielded, regions, offering, runsOn), kept), offering }
+      return { recipe: carrying(withRegions(fielded, regions, offering, runsOn), kept?.get(fit.model)), offering }
     }
   }
 
@@ -981,13 +1060,46 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     )
   }
 
-  /** The models sent to run in `places`: on a machine billed by the time that costs money for as long as it runs. */
-  const movesTo = (places: (string | undefined)[]): Act[] =>
-    [...new Set(places)].flatMap((place) => (place === undefined ? [] : [{ does: 'runOn', known: [billing(options.billed(place))] }]))
+  // The dispatcher gives each call its own context. A choice that was only read must never become a write if the
+  // person changes it while the card's files are being brought in.
+  const moves = new WeakMap<ToolContext, Map<string, string>>()
+
+  function movesTo(ctx: ToolContext, info: Catalog, choices: { model: string; backend: string }[]): Act[] {
+    const requested = new Map<string, string>()
+    for (const { model, backend } of choices) {
+      if (ctx.compute && !matchesCompute('backends' in info ? info.backends.find((b) => b.id === backend) : undefined, ctx.compute))
+        throw computeRefusal(ctx.compute)
+      if (info.runsOn?.[model] !== backend) requested.set(model, backend)
+    }
+    moves.set(ctx, requested)
+    return [...requested].map(([model, backend]) => {
+      const billed = options.billed(backend)
+      const name = billed && info.models.find((m) => m.id === model && m.backend === backend)?.name
+      return {
+        does: 'runOn',
+        args: [model, backend],
+        known: [billing(billed)],
+        ...(name && billed && { title: locationTitle(nameIn(name), nameIn(billed)) }),
+      }
+    })
+  }
+
+  function needsMove(ctx: ToolContext, info: Catalog, model: string, backend: string): boolean {
+    if (info.runsOn?.[model] === backend) return false
+    if (moves.get(ctx)?.get(model) !== backend) throw new KernelError('conflict', '运行位置已更改，请重新检查模型和运行位置。')
+    return true
+  }
 
   /** Keeps where each model of `placed` runs, and says so. */
-  async function runOn(placed: Map<string, string>, account: string): Promise<string> {
-    for (const [model, backend] of placed) await options.runOn(model, backend, account)
+  async function runOn(placed: Map<string, string>, ctx: ToolContext): Promise<string> {
+    for (const [model, backend] of placed) {
+      ctx.signal.throwIfAborted()
+      if (ctx.session.closed || !ctx.stands()) throw new KernelError('refused', '项目或授权已更改，请重新确认运行位置。')
+      const account = personOf(ctx)
+      if (ctx.compute && !selectedOffering(catalog(account), ctx.compute, backend).models.some((m) => m.id === model))
+        throw computeRefusal(ctx.compute)
+      await options.runOn(model, backend, account)
+    }
     return [...placed].map(([model, backend]) => `\n${model} runs on ${backend} from now on.`).join('')
   }
 

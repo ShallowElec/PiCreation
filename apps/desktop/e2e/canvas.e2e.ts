@@ -15,6 +15,7 @@ import {
   newHome,
   node,
   openSample,
+  PROBING,
   resizeCopiedRecipes,
   startOf,
   stillCamera,
@@ -23,16 +24,6 @@ import {
   unfoldPlaces,
 } from './app'
 
-/** The backends that look for an engine on this machine or ask the network, which a first run in a test turns off. */
-const PROBING = [
-  'picreation.a1111',
-  'picreation.backend-diffusers',
-  'picreation.diffusion-servers',
-  'picreation.backend-moss',
-  'picreation.backend-onnx',
-  'picreation.backend-sdcpp',
-  'picreation.comfyui',
-]
 /** The panel of the selection's settings along the right edge. */
 const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
 

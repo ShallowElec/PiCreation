@@ -9,7 +9,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelField, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendInfo, RunState } from '../shared/api'
+import type { BackendInfo, BackendModel, RunState } from '../shared/api'
 import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
@@ -38,13 +38,16 @@ import {
 import { kindOf, stillOf } from '../shared/media'
 import { ASSET_ID } from '../shared/mediaId'
 import { OWNER } from '../auth'
+import { computeModels, matchesCompute } from '../computeTarget'
 import { KernelError } from '../shared/rpc'
+import { notApproved } from '../shared/standing'
 import { runsOf } from '../shared/steps'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
+import { remoteModelIssue } from './compute'
 import { MAX_TEXT } from './dispatcher'
 import { handle, type Handles } from './handles'
 import { composeView, downscale, sceneOf, type ScenePicture, type SceneText } from './picture'
@@ -624,7 +627,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
       'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, video durations and price. Use ' +
-      'the id in a recipe, and the backend as its runsOn when the model has no backend chosen yet.',
+      'the id in a recipe. Pass runsOn directly to create_pictures or edit_recipes unless that backend is already selected.',
     effect: 'read',
     input: z.object({
       text: z.string().min(1).optional().describe('Part of the model id or name, in any case'),
@@ -637,18 +640,27 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const info = options.backends(ctx.account ?? OWNER)
       const backends = new Map(info.backends.map((b) => [b.id, b]))
       const words = text?.toLowerCase()
-      const found = info.models.filter((m) => {
+      const { compute } = ctx
+      const matches = (m: BackendModel) =>
+        (words === undefined || `${m.id}\n${m.name}${m.fileSuffix ?? ''}`.toLowerCase().includes(words)) &&
+        (capability === undefined || m.capabilities.includes(capability))
+      const blocked = (m: BackendModel) => {
         const b = backends.get(m.backend)
         return (
-          (words === undefined || `${m.id}\n${m.name}`.toLowerCase().includes(words)) &&
-          (capability === undefined || m.capabilities.includes(capability)) &&
-          (ready === undefined || (b?.ready ?? false) === ready)
+          m.unfit ??
+          (m.approval && notApproved(m.approval)) ??
+          (m.lacking?.length ? `缺少${m.lacking.join('、')}` : undefined) ??
+          b?.missing ??
+          (b?.machineOffline ? 'machine offline' : !b?.ready ? (b?.problem ?? 'backend not ready') : undefined) ??
+          (b?.key?.state === 'invalid' ? b.key.reason : undefined)
         )
-      })
+      }
+      const candidates = compute ? computeModels(info, compute) : info.models
+      const found = candidates.filter((m) => matches(m) && (ready === undefined || (blocked(m) === undefined) === ready))
       // Local backends list every checkpoint they find, so the list is bounded, and what is said of the backends whose
       // models are missing comes first, where it is never left out.
       const listed = new Set(info.models.map((m) => m.backend))
-      const others = info.backends.filter((b) => !listed.has(b.id))
+      const others = info.backends.filter((b) => !b.ready && !listed.has(b.id) && (!compute || matchesCompute(b, compute)))
       const head =
         ready !== true && others.length
           ? [
@@ -660,23 +672,56 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               ),
             ]
           : []
+      if (!found.length && (compute || ready !== false)) {
+        const reasons = new Set<string>()
+        for (const model of info.models) {
+          if ((compute && !matchesCompute(backends.get(model.backend), compute)) || !matches(model)) continue
+          const why = blocked(model)
+          if (why) reasons.add(excerpt(why, 100))
+          if (reasons.size === 3) break
+        }
+        const recovery =
+          ready !== false && (compute === 'remote' || ((!compute || compute === 'owned') && !reasons.size))
+            ? remoteModelIssue(info.backends, info.models, matches, compute === 'remote')
+            : undefined
+        if (recovery) head.push(`${recovery.reason}。${recovery.next}`)
+        const why = reasons.size ? ` ${[...reasons].join('; ')}.` : ''
+        if (compute || recovery) {
+          const where = compute ? ` on ${compute} compute` : ''
+          head.push(`No runnable model matches${where}.${why} Check the filters or call prepare_compute. Do not change targets.`)
+          return { text: head.join('\n'), ...(recovery && { computeReport: { ready: false, ...recovery } }) }
+        }
+      }
+      if (compute && found.some((m) => placeOf(info, m.id) !== m.backend))
+        head.push(
+          'Pass runsOn directly in create_pictures or edit_recipes unless already selected. Use runOn only for actions without runsOn.',
+        )
       const models = found.map((m) => {
         const b = backends.get(m.backend)
         const places = placesOf(info, m.id)
         const place = placeOf(info, m.id)
+        const why = blocked(m)
         return [
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
           `backend ${m.backend}${b && b.name !== m.backend ? ` 「${excerpt(b.name, 40)}」` : ''} (${b?.cloud ? 'cloud' : b?.machine ? 'remote machine' : 'this machine'})`,
-          b?.ready ? 'ready' : b?.missing ? `needs ${excerpt(b.missing, 40)}` : 'not ready',
+          why !== undefined ? `not ready: ${excerpt(why, 100)}` : 'ready',
           // Also of one place that is not taken unasked, as a billed machine is: the agent must pass runsOn for it.
-          ...(places.length > 1 || (places.length && place === undefined) ? [runsOnText(place, m.backend)] : []),
+          ...(compute && place !== m.backend
+            ? [`choose runsOn ${m.backend}`]
+            : places.length > 1 || (places.length && place === undefined)
+              ? [runsOnText(place, m.backend)]
+              : []),
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           `tiers ${excerpt(m.tiers.join(', '))}`,
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
             ? [`video durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`]
             : []),
-          m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud ? 'price unknown' : 'free',
+          m.prices?.length
+            ? excerpt(m.prices.map(priceText).join(', '), 120)
+            : b?.cloud || (compute && b?.billed)
+              ? 'price unknown'
+              : 'free',
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
         ].join(' · ')
       })

@@ -1,0 +1,380 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { API_VERSION, type LibraryItem } from '@picreation/plugin-api'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { replying } from '../fixtures/decided'
+import { dispatching, unused } from '../fixtures/dispatching'
+import { createKernel } from '../kernel'
+import { agent, modern } from '../mcp/testing'
+import type { BackendInfo, BackendSummary, EnvInfo } from '../shared/api'
+import { ROLES, type Principal } from '../shared/auth'
+import type { MachineInfo } from '../shared/calls/machines'
+import { KernelError } from '../shared/rpc'
+import { actionRoutes } from './actionRoutes'
+import { registerComputeTools, reserveSiteDownload } from './compute'
+import { registerGeneral } from './general'
+import type { CallerContext } from './registry'
+import { registerRunTools } from './run'
+
+const owner = agent([...ROLES.owner])
+const machine = 'm-abcdefghij'
+const worker: MachineInfo = {
+  id: machine,
+  name: '租用显卡',
+  billed: true,
+  rate: { amount: 2, currency: 'CNY' },
+  engines: [],
+  gpus: [{ index: 0, name: 'GPU', totalBytes: 12e9, usedBytes: 1e9 }],
+  models: 1,
+  state: { state: 'connected' },
+  transport: { kind: 'direct', url: 'http://private.example' },
+}
+const offers = { loras: [], controls: [], schedulers: [], samplers: [], vaes: [] }
+const local: BackendSummary = { id: 'draw', plugin: 'test.draw', name: '画图', offers, ready: true }
+const remote: BackendSummary = { ...local, id: `draw@${machine}`, machine, billed: true }
+const cloud: BackendSummary = { ...local, id: 'online', cloud: true }
+const image = { id: 'still', name: '静帧', backend: local.id, capabilities: ['text-to-image'], tiers: ['high'] }
+const video = { ...image, id: 'film', name: '短片', backend: remote.id, capabilities: ['image-to-video'] }
+const build: LibraryItem = { id: 'engine:cpu', name: 'CPU', kind: 'engine', state: 'available', recommended: true, size: 10e6 }
+const weights: LibraryItem = { id: 'weight', name: '照片', kind: 'model', state: 'available', capabilities: ['text-to-image'], size: 20e6 }
+
+async function setup(
+  info: BackendInfo,
+  options: { machines?: MachineInfo[]; disabled?: boolean; missing?: boolean; env?: EnvInfo; scan?: () => Promise<void> } = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-compute-'))
+  const { dispatcher, registry, session, stop } = await dispatching(dir)
+  onTestFinished(async () => {
+    await session.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const index = { call: options.scan ?? unused }
+  const machines = { list: () => options.machines ?? [worker], machine: unused, reachable: () => index }
+  const parts = {
+    backends: { info: () => info },
+    plugins: { running: () => !options.missing, catalog: unused },
+    contributions: { list: () => [] },
+    sites: { sites: unused, offer: unused },
+    machines,
+    machinePreferences: () => ({ remoteMachines: !options.disabled }),
+    gpuMonitor: { devices: () => [{ index: 0, name: 'RTX', vendor: 'nvidia' as const, totalBytes: 8e9, uuid: 'private-gpu-id' }] },
+    envs: { list: () => (options.env ? [options.env] : []), installProblem: async () => undefined },
+    library: { dir, list: unused, state: unused },
+    downloads: unused,
+    components: { list: unused },
+    gateway: undefined,
+  }
+  registerComputeTools(registry, parts)
+  registerRunTools(registry, { spend: { estimate: unused } })
+  const starts: unknown[] = []
+  registerGeneral(
+    registry,
+    actionRoutes({
+      parts,
+      machines,
+      admin: unused,
+      hint: unused,
+      answerPage: async (_, args) => {
+        starts.push(args)
+      },
+    }),
+  )
+  const call = (name: string, args: object, extra: Partial<CallerContext> = {}, principal: Principal = owner) =>
+    dispatcher.call(
+      name,
+      args,
+      { actor: 'agent:a', turn: 't1', signal: stop.signal, progress: unused, ...extra },
+      {
+        audience: 'builtin',
+        tier: 'run',
+        admin: principal.scopes.includes('admin'),
+        principal,
+        mode: 'bypass',
+      },
+    )
+  return { call, starts }
+}
+
+it('keeps location, capability, billing and readiness separate, even for the same model at several places', async () => {
+  const { call } = await setup({
+    runsOn: { still: cloud.id },
+    backends: [cloud, local, remote],
+    models: [
+      { ...image, backend: cloud.id },
+      image,
+      video,
+      { ...video, backend: local.id, unfit: '需要更多显存' },
+      { ...video, id: 'partial', lacking: ['VAE'] },
+      { ...video, id: 'held', approval: 'waiting' },
+    ],
+  })
+  const result = await call('prepare_compute', {}, { compute: 'owned' })
+  expect(result.computeReport).toMatchObject({ ready: true })
+  expect(JSON.parse(result.text)).toMatchObject({
+    ready: [
+      { model: 'still', runsOn: local.id, select: { lines: [{ id: 'runOn', args: ['still', local.id] }] } },
+      { model: 'film', runsOn: remote.id, fromText: false, mayCost: true },
+    ],
+    local: { gpus: [{ name: 'RTX', totalBytes: 8e9 }] },
+    machines: [{ id: machine, billed: true, gpus: [{ usedBytes: 1e9 }] }],
+    use: expect.stringContaining('runsOn directly to create_pictures or edit_recipes'),
+  })
+  expect(result.text).not.toMatch(/private|online/)
+  const localVideo = await call('prepare_compute', { capability: 'video' }, { compute: 'local' })
+  expect(localVideo.computeReport).toMatchObject({ ready: false, reason: expect.stringContaining('显存') })
+  expect(JSON.parse(localVideo.text)).toMatchObject({ ready: [], missing: ['video'] })
+  const member = await call('prepare_compute', {}, { compute: 'owned' }, agent([...ROLES.member]))
+  expect(member.text).not.toMatch(/RTX|totalBytes|machines|private/)
+})
+
+it('refreshes a connected worker only once per turn and never treats its unindexed files or incomplete templates as ready', async () => {
+  const scan = vi.fn(async () => undefined)
+  const template = { ...image, backend: remote.id, id: 'template:scene', opensInEngine: true as const, lacking: ['模型文件 scene'] }
+  const { call } = await setup({ runsOn: {}, backends: [{ ...remote, unindexed: 1 }], models: [template] }, { scan })
+  const check = (turn: string, principal = owner) =>
+    call('prepare_compute', { capability: 'image' }, { compute: 'remote', turn }, principal)
+  await check('member', agent([...ROLES.member]))
+  await call('prepare_compute', { capability: 'image' }, { compute: 'local' })
+  expect(scan).not.toHaveBeenCalled()
+  const result = await check('first')
+  expect(result.computeReport).toEqual({
+    ready: false,
+    reason: expect.stringMatching(/模板.*未索引.*SHA-256/),
+    next: expect.stringContaining('Worker 的模型库'),
+  })
+  expect(JSON.parse(result.text)).toMatchObject({ ready: [], missing: ['image'], guidance: result.computeReport?.next })
+  expect(JSON.parse(result.text)).not.toHaveProperty('next')
+  await check('first')
+  expect(scan).toHaveBeenCalledExactlyOnceWith('rescanModels', [], expect.any(AbortSignal))
+  await check('second')
+  expect(scan).toHaveBeenCalledTimes(2)
+})
+
+it('distinguishes an uninstalled remote engine from a running engine offering only incomplete templates', async () => {
+  const template = { ...image, backend: remote.id, opensInEngine: true as const, lacking: ['节点包 A'] }
+  const { call } = await setup({ runsOn: {}, backends: [remote], models: [template] })
+  const inspect = { machine, capability: 'image', model: 'missing' }
+  const result = await call('prepare_compute', inspect, { compute: 'remote' })
+  expect(result.computeReport).toMatchObject({
+    ready: false,
+    reason: expect.stringContaining('模板'),
+    next: expect.stringContaining('节点'),
+  })
+  const absent = await setup({ runsOn: {}, backends: [{ ...remote, ready: false, library: { items: [build] } }], models: [] })
+  const check = await absent.call('prepare_compute', inspect, { compute: 'remote' })
+  expect(check.computeReport).toMatchObject({
+    ready: false,
+    reason: expect.stringContaining('尚未安装'),
+    next: expect.stringContaining('安装'),
+  })
+  expect(JSON.parse(check.text)).not.toHaveProperty('next')
+})
+
+it('reports a connected worker that has not supplied any engine rather than inventing a model or installation', async () => {
+  const { call } = await setup({ runsOn: {}, backends: [local], models: [image] })
+  const result = await call('prepare_compute', { machine, capability: 'image' }, { compute: 'remote' })
+  expect(result.computeReport).toMatchObject({
+    ready: false,
+    reason: expect.stringContaining('未收到远程生成引擎'),
+    next: expect.stringContaining('安装或启用'),
+  })
+  expect(JSON.parse(result.text)).not.toHaveProperty('next')
+})
+
+it('does not prepare a missing machine, expose its address or fall back to a cloud platform', async () => {
+  const { call } = await setup({ runsOn: {}, backends: [local, remote, cloud], models: [image, video] })
+  const result = await call('prepare_compute', { machine: 'm-zzzzzzzzzz' }, { compute: 'remote' })
+  expect(result.computeReport).toMatchObject({ ready: false, reason: expect.stringContaining('没有这台') })
+  expect(JSON.parse(result.text)).not.toHaveProperty('next')
+  expect(result.text).not.toMatch(/private|online|RTX/)
+})
+
+it('proposes a single consent-gated connection, never a download on a disconnected billed machine', async () => {
+  const { call } = await setup(
+    { runsOn: {}, backends: [{ ...remote, machineOffline: true }], models: [video] },
+    {
+      machines: [{ ...worker, state: { state: 'disconnected' } }],
+    },
+  )
+  const result = await call('prepare_compute', { capability: 'video' }, { compute: 'remote' })
+  expect(JSON.parse(result.text)).toMatchObject({
+    ready: [],
+    next: { lines: [{ id: 'machinesConnect', args: [machine], once: expect.any(String) }] },
+  })
+  expect(result.computeReport?.next).toContain('按时计费')
+})
+
+it.each([
+  ['unsupported', { unsupported: '不支持这块显卡', items: [build, weights] }, false, '不支持'],
+  ['missing plugin', { items: [build, weights] }, true, '插件'],
+  ['in progress', { items: [{ ...build, state: 'downloading' as const }, weights] }, false, '正在安装'],
+  ['failed', { items: [{ ...build, state: 'failed' as const, problem: '安装包损坏' }, weights] }, false, '安装包损坏'],
+] as const)('does not offer a blind retry for an engine that is %s', async (_, library, missing, why) => {
+  const { call } = await setup(
+    { runsOn: {}, backends: [{ ...local, ready: false, library: { ...library, items: [...library.items] } }], models: [] },
+    { missing },
+  )
+  const result = await call('prepare_compute', { capability: 'image' }, { compute: 'local' })
+  expect(result.computeReport?.reason).toContain(why)
+  expect(JSON.parse(result.text)).not.toHaveProperty('next')
+})
+
+it('offers the declared environment for an existing video model, not a guessed engine library or an estimated download under a cap', async () => {
+  const env: EnvInfo = { id: 'torch', plugin: local.plugin, name: '环境', state: 'absent', bytes: 100, previous: false }
+  const { call } = await setup({ runsOn: {}, backends: [{ ...local, ready: false }], models: [{ ...video, backend: local.id }] }, { env })
+  const args = { capability: 'video' }
+  expect(JSON.parse((await call('prepare_compute', args)).text)).toMatchObject({
+    next: { lines: [{ id: 'envInstall', args: [local.plugin, env.id] }] },
+  })
+  const capped = await call('prepare_compute', args, { downloadLimit: 1e9 })
+  expect(JSON.parse(capped.text)).not.toHaveProperty('next')
+  expect(capped.computeReport?.reason).toContain('无法确认')
+})
+
+it('fits a remote setup to the entire allowance and verifies only on the requested machine', async () => {
+  const items = [{ ...weights, id: 'other', size: 500e6 }, { ...weights, id: 'editing', capabilities: ['instruct-edit'] }, weights]
+  const { call } = await setup({ runsOn: {}, backends: [local, { ...remote, library: { items } }], models: [image] })
+  const result = await call('prepare_compute', { machine, capability: 'image' }, { compute: 'owned', downloadLimit: 20e6 })
+  expect(JSON.parse(result.text)).toMatchObject({
+    ready: [],
+    setup: { bytes: 20e6 },
+    next: { lines: [{ id: 'libraryCall', args: ['download', [weights.id], remote.id] }] },
+    verify: { tool: 'prepare_compute', args: { machine, capability: 'image' } },
+  })
+})
+
+it('rejects an oversized or unmeasured group before charging any file against the download budget', () => {
+  const file = { id: 'f', name: 'weights', ref: {}, path: 'site/file', url: 'https://site.example/file' }
+  const offer = {
+    id: 'o',
+    site: 'site',
+    page: 'https://site.example/model',
+    card: { name: 'Model' },
+    ref: {},
+    files: [{ ...file, size: 4e6 }],
+    groups: [
+      {
+        id: 'group',
+        name: 'Full',
+        files: [
+          { ...file, size: 4e6 },
+          { ...file, id: 'part', size: 3e6 },
+        ],
+      },
+      { id: 'unmeasured', name: 'Unknown', files: [file] },
+    ],
+  }
+  let reserved = 0
+  const parts = { sites: { offer: () => offer }, library: { list: () => [] }, gateway: undefined }
+  const limit = {
+    downloadLimit: 5e6,
+    reserveDownload: (size: number) => {
+      reserved += size
+    },
+  }
+  expect(() => reserveSiteDownload(parts, { offer: 'o', group: 'group' }, limit)).toThrow(/超过/)
+  expect(() => reserveSiteDownload(parts, { offer: 'o', group: 'unmeasured' }, limit)).toThrow(/无法确认/)
+  reserveSiteDownload(parts, { offer: 'o', files: ['f'] }, limit)
+  expect(reserved).toBe(4e6)
+})
+
+it('reserves the cumulative bytes when a line starts, not during inspection, and refuses stale or invented items', async () => {
+  const { call, starts } = await setup({
+    runsOn: {},
+    backends: [{ ...local, ready: false, library: { items: [build, weights] } }],
+    models: [],
+  })
+  let left = 25e6
+  const gate = {
+    downloadLimit: left,
+    reserveDownload(bytes: number) {
+      if (bytes > left) throw new KernelError('refused', '超过限额')
+      left -= bytes
+    },
+  }
+  const probe = await call('prepare_compute', { capability: 'image' }, gate)
+  expect(probe.computeReport?.reason).toContain('超过')
+  expect(JSON.parse(probe.text)).not.toHaveProperty('next')
+  const lines = [build.id, weights.id, 'fiction'].map((id) => ({ id: 'libraryCall', args: ['download', [id], local.id] }))
+  await call('do_actions', { lines, check: true }, gate)
+  expect(left).toBe(25e6)
+  const batch = await call('do_actions', { lines }, gate)
+  const answers = JSON.parse(batch.text) as { result: { handle: string } }[]
+  const waited = await call('wait_for_run', { runs: answers.map((a) => a.result.handle) })
+  expect(waited.text).toContain('超过限额')
+  expect(waited.text).toContain('没有这项下载')
+  expect(starts).toEqual([lines[0]!.args])
+  expect(left).toBe(15e6)
+})
+
+it('installs and downloads through the real agent routes and rechecks the plugin catalogue', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-compute-engine-'))
+  const plugin = join(dir, 'plugins', 'draw')
+  await mkdir(plugin, { recursive: true })
+  await writeFile(
+    join(plugin, 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      id: local.plugin,
+      version: '0.1.0',
+      name: 'Drawing',
+      engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+      host: 'host.mjs',
+      contributes: { backends: [{ id: local.id, name: local.name }] },
+    }),
+  )
+  await writeFile(
+    join(plugin, 'host.mjs'),
+    `export function activate(context) {
+    const items = ${JSON.stringify([build, weights])}
+    const listeners = new Set()
+    const listen = (f) => { listeners.add(f); return () => listeners.delete(f) }
+    context.backends.register({
+      id: 'draw', onCatalog: listen,
+      catalog: () => ({ ...${JSON.stringify(offers)}, capabilities: ['text-to-image'], ready: items[0].state === 'installed',
+        models: items[1].state === 'installed' ? [{ id: 'usable', name: '照片', tiers: ['high'] }] : [] }),
+      generate: async () => { throw new Error('unexpected generation') },
+      library: {
+        state: () => ({ items }), onChange: listen,
+        download: (id) => { items.find(i => i.id === id).state = 'installed'; for (const f of listeners) f() },
+        cancel: () => {}, remove: async () => {}, refresh: async () => {},
+      },
+    })
+  }`,
+  )
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.0.0',
+  })
+  onTestFinished(async () => {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const call = async (name: string, args: object) => {
+    const { body } = await modern({ fetch: kernel.mcp }, owner, 'tools/call', { name, arguments: args })
+    return (body.result?.['content'] as { text: string }[])[0]!.text
+  }
+  await vi.waitFor(async () => expect((await kernel.session()).backend.backends.find((b) => b.id === local.id)?.library).toBeDefined(), {
+    timeout: 5_000,
+  })
+  const inspect = async () =>
+    JSON.parse(await call('prepare_compute', { capability: 'image' })) as { next?: { lines: object[] }; ready: object[] }
+  const first = await inspect()
+  expect(first.ready).toEqual([])
+  expect(first.next).toBeDefined()
+  const preview = await call('do_actions', { ...first.next, check: true })
+  expect(JSON.parse(preview)).toMatchObject([{ result: { asks: true } }, { result: { asks: true } }])
+  const pending = await call('do_actions', first.next!)
+  expect(JSON.parse(pending)).toMatchObject([{ status: 'waiting' }, { status: 'waiting' }])
+  expect((await inspect()).ready).toEqual([])
+  const [question] = (await kernel.session()).questions
+  await kernel.answerQuestion(question!.id, replying(question!.lines, true))
+  const answers = JSON.parse(await call('do_actions', first.next!)) as { result: { handle: string } }[]
+  const waited = await call('wait_for_run', { runs: answers.map((a) => a.result.handle), timeout_s: 1 })
+  for (const { result } of answers) expect(waited).toContain(`${result.handle} libraryCall: done`)
+  await vi.waitFor(async () => expect((await inspect()).ready).toMatchObject([{ model: 'usable', runsOn: local.id }]))
+  expect((await inspect()).next).toBeUndefined()
+})

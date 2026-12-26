@@ -6,8 +6,15 @@
       "ignoreBinaries": ["shutdown", "halt", "loginctl", "init"]
     },
     "apps/desktop": {
-      "entry": ["e2e/fixtures/**/host.ts", "e2e/fixtures/**/ui/*.js", "e2e/fixtures/kernel-timeout/times-out.ts", "scripts/screens.mjs"],
-      "ignoreBinaries": ["Xvfb", "ffprobe"]
+      "entry": [
+        "e2e/fixtures/**/host.ts",
+        "e2e/fixtures/**/ui/*.js",
+        "e2e/fixtures/kernel-timeout/times-out.ts",
+        "e2e/creation/playwright.config.ts",
+        "e2e/creation/report.ts",
+        "scripts/screens.mjs"
+      ],
+      "ignoreBinaries": ["Xvfb", "ffmpeg", "ffprobe"]
     },
     "apps/extension": {
       "entry": ["src/popup.ts", "src/options.ts", "src/background.ts"]

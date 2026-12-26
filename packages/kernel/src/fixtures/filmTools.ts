@@ -8,6 +8,7 @@ import { onTestFinished } from 'vitest'
 import type { AgentMode } from '../shared/agentMode'
 import type { Principal } from '../shared/auth'
 import type { filmCalls } from '../shared/calls/film'
+import type { ComputeTarget } from '../shared/creation'
 import { defaultRecipe, type Offering } from '../shared/image'
 import type { Handlers } from '../shared/rpc'
 import type { Tier } from '../tools/dispatcher'
@@ -30,6 +31,8 @@ const offered: Offering = {
 
 interface Options {
   tier?: Tier
+  compute?: ComputeTarget
+  sceneTitle?: string
   actor?: Actor
   mode?: AgentMode
   own?: boolean
@@ -80,7 +83,14 @@ export async function filmTools(catalog: Offering = offered) {
     return dispatcher.call(
       name,
       args,
-      { actor, signal, turn, progress: unused },
+      {
+        actor,
+        signal,
+        turn,
+        progress: unused,
+        ...(options.compute && { compute: options.compute }),
+        ...(options.sceneTitle && { sceneTitle: options.sceneTitle }),
+      },
       { audience: actor.startsWith('external:') ? 'mcp' : 'builtin', tier, mode, principal },
     )
   }

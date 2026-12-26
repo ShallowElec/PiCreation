@@ -1,11 +1,16 @@
 /** What is selected goes along between the pages of a film: the canvas, 剧本, 分镜 and 剪辑. */
+import type { ActivityNews } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { act, type ReactNode } from 'react'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { askAgent } from '../actions/agent'
+import { useFollowEdits } from '../agent/followEdits'
+import { LINGER_MS } from '../agent/marks'
+import { api } from '../bridge'
 import { useScene } from '../canvas/hooks/useScene'
 import { useKeepSelection, useSelection } from '../canvas/hooks/useShowNode'
 import { View } from '../canvas/view'
@@ -48,6 +53,7 @@ function filmStore() {
     documentId: 'document',
     document: { nodes: Object.fromEntries(nodes.map((node) => [node.id, { ...node, position: { x: 0, y: 0 } }])), edges: {} },
     rev: 0,
+    history: {},
     project: { name: '潮汐来信', dir: '/projects/tide' },
     runs: [],
     asks: [],
@@ -172,6 +178,85 @@ it.each<[string, string[], string[][]]>([
     selected.push(pages[workspace].selected(shown, store))
   }
   expect(selected).toEqual(seen)
+})
+
+it('keeps a fast script edit readable, then reveals the updated seventh shot and the caption in a folded inspector', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const frames: FrameRequestCallback[] = []
+  const raf = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((draw) => frames.push(draw))
+  onTestFinished(() => {
+    raf.mockRestore()
+    vi.useRealTimers()
+  })
+  const store = filmStore()
+  store.set({ panels: { edit: { right: false } }, agentLine: true })
+  const subscriptions = vi.spyOn(api, 'on')
+  function Film() {
+    useFollowEdits(store)
+    return <Page store={store} />
+  }
+  const shown = mount(<Film />)
+  const hear = subscriptions.mock.calls.find(([channel]) => channel === 'activity')![1] as (news: ActivityNews) => void
+  const paint = () => shown.settle(() => frames.splice(0).forEach((draw) => draw(performance.now())))
+  const pass = (ms: number) => shown.settle(() => void vi.advanceTimersByTime(ms))
+  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't' })
+  await act(async () => {
+    await askAgent(store, '完成第七镜')
+  })
+  const { nodes } = store.state.doc
+  const story = nodes['story/episode']!
+  const cut = nodes['cut/episode/cut']!
+  const script = '薄雾散开，灯塔出现。'
+  const shots = Array.from({ length: 7 }, (_, n) => ({ ...newShot({ action: n === 6 ? '灯塔出现' : '薄雾' }), id: `s${n + 1}` }))
+  const captions = [{ id: 'cue', start: 72, frames: 48, text: '你看，灯塔。' }]
+  const edit = (id: string, node: string, field: string, piece?: string, backup?: string) =>
+    hear({
+      entry: {
+        id,
+        turn: 't',
+        actor: 'agent:builtin',
+        title: id,
+        tool: id,
+        kind: 'tool',
+        at: 1,
+        outcome: 'done',
+        targets: [{ id: node, name: node, ...(piece && { piece }) }, ...(backup ? [{ id: backup, name: '旧版' }] : [])],
+        changes: [{ node, field }, ...(backup ? [{ node: backup, field: 'card', after: { value: true } }] : [])],
+      },
+    })
+  await shown.settle(() => {
+    store.set({
+      doc: {
+        nodes: {
+          ...nodes,
+          [story.id]: { ...story, params: { ...story.params, script, shots } },
+          [cut.id]: { ...cut, params: { ...cut.params, captions } },
+        },
+        edges: {},
+      },
+    })
+    edit('write_script', story.id, 'script', undefined, 'story-version/episode/old')
+    edit('first_shot', story.id, 'shots', 's1')
+    edit('edit_shots', story.id, 'shots', 's7')
+    edit('edit_captions_and_sound', cut.id, 'captions', 'cue')
+  })
+  await paint()
+  await pass(LINGER_MS - 1)
+  expect([shown.valueOf('剧本'), store.state.agentLine, shown.focused()]).toEqual([script, false, undefined])
+  await pass(1)
+  expect(pages.board.selected(shown, store)).toEqual(['s7'])
+  expect(shown.scrolled().map((s) => s.attrs.class)).toContain('story-shot board-row selected')
+  await paint()
+  await pass(LINGER_MS)
+  expect(shown.valueOf('字幕文字')).toBe('你看，灯塔。')
+  expect(shown.scrolled().map((s) => s.attrs['aria-label'])).toContain('字幕文字')
+  expect(shown.focused()).toBeUndefined()
+  // The caption starts at the first frame of the second shot. Its missing-picture controls act on that shot, not the cue.
+  vi.spyOn(api, 'listProjects').mockResolvedValue([])
+  await shown.click('选择画面')
+  expect(pages.edit.selected(shown, store)).toEqual(['k2'])
+  await shown.click('查看分镜')
+  expect(pages.board.selected(shown, store)).toEqual(['s2'])
 })
 
 it('a shot deleted from its menu leaves another that is selected as it is', async () => {

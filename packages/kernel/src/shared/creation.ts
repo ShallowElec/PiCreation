@@ -1,0 +1,64 @@
+import type { Cost } from '@picreation/plugin-api'
+import { z } from 'zod'
+
+/** A rented machine is still the person's GPU, not a generation provider. */
+const compute = z.enum(['local', 'remote', 'owned', 'cloud'])
+export type ComputeTarget = z.infer<typeof compute>
+
+const filmGoal = z.object({
+  episode: z.string().optional(),
+  cut: z.string().optional(),
+  format: z.enum(['mp4', 'webm']).optional(),
+  shots: z.int().positive().optional(),
+  seconds: z.number().positive().optional(),
+  captions: z.boolean().optional(),
+  chineseCaptions: z.boolean().optional(),
+  music: z.boolean().optional(),
+  orientation: z.enum(['landscape', 'portrait']).optional(),
+  silent: z.boolean().optional(),
+})
+export type FilmGoal = z.infer<typeof filmGoal>
+
+/** Only objective constraints survive a restart. Never replay a prompt, a grant or a generation request. */
+export const briefSchema = z.object({
+  title: z.string(),
+  goal: filmGoal,
+  awaitingEpisode: z.literal(true).optional(),
+  compute: compute.optional(),
+  downloadLimit: z.number().nonnegative().optional(),
+})
+export type CreationBrief = z.infer<typeof briefSchema>
+
+export interface FilmAssessment {
+  shots: number
+  ready: number
+  captions: number
+  seconds: number
+  script: boolean
+  delivered: boolean
+  exporting?: boolean
+  reason?: string
+  next: string
+}
+
+/** The facts as they stood at the end of a turn. Costs are personal and come from the ledger, never the shared log. */
+export const progressSchema = z.object({
+  turn: z.string(),
+  title: z.string(),
+  state: z.enum(['running', 'waiting', 'blocked', 'partial', 'delivered', 'interrupted']),
+  action: z.string(),
+  next: z.string(),
+  reason: z.string().optional(),
+  steps: z.array(z.object({ label: z.string(), done: z.boolean(), at: z.enum(['canvas', 'script', 'board', 'cut', 'engines']) })),
+  shots: z.int().nonnegative(),
+  ready: z.int().nonnegative(),
+  captions: z.int().nonnegative(),
+  seconds: z.number().nonnegative(),
+  compute: compute.optional(),
+  reads: z.int().nonnegative(),
+  checksOnly: z.boolean().optional(),
+})
+export type CreationSnapshot = z.infer<typeof progressSchema>
+export interface CreationProgress extends CreationSnapshot {
+  spent: Cost[]
+}

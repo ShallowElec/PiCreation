@@ -22,6 +22,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { client } from '../bridge'
 import * as act from '../actions'
 import { PromptLine } from '../agent/PromptLine'
+import { useFollowEdits } from '../agent/followEdits'
 import { usePageHints } from '../agent/pageHints'
 import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
@@ -29,12 +30,14 @@ import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
 import { type Navigation } from '../canvas/navigation'
 import type { View } from '../canvas/view'
-import { stayed } from '../modal'
+import { matchKey } from '../keymap'
+import { isTyping } from '../keys'
+import { held, stayed } from '../modal'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import companion from '../home/companion.png'
 import * as icon from '../icons'
-import { useKeyOf, useMenu } from '../registry'
+import { useKeymap, useKeyOf, useMenu, useWhenContext } from '../registry'
 import { holds, quietSample, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
 import { BillingPills } from './BillingPill'
@@ -83,6 +86,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     void act.importRecipeFile(store, middle).catch(act.failed)
   }, [store, view])
   usePageHints(store, importRecipes)
+  useFollowEdits(store)
   const [unfolded, setUnfolded] = useState(false)
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
   // A place's page ends above the row, as tall as its billing pills and, on a phone, the lines its icons wrap to (shell.css `.place`).
@@ -147,8 +151,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const go = (section: string) => store.set({ place: placeAt(section) })
   const again = (to: Away) => openPlace(store, to)
   const close = () => setPanel(null)
-  // A panel or the agent's line is about the canvas, which a place slides out of view: the line there would go on
-  // changing a project no longer in sight.
+  // Fold the line when leaving the canvas, keeping its draft for the next time it opens on any page of the film.
   useEffect(() => {
     if (!away && !home && !inStory) return
     setPanel(null)
@@ -173,6 +176,20 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const closeAgent = useCallback(() => setAgentOpen(false), [setAgentOpen])
   const agentField = useRef<HTMLTextAreaElement>(null)
   const openAgent = useStore(store, (s) => s.openAgent)
+  const keymap = useKeymap(store)
+  const context = useWhenContext(store)
+  useEffect(() => {
+    if (away || home || !inStory) return
+    const down = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.keyCode === 229 || held() || isTyping(event.target)) return
+      const binding = matchKey(event, context, keymap)
+      if (binding?.plugin !== APP || binding.command !== 'agent') return
+      event.preventDefault()
+      store.set({ openAgent: true })
+    }
+    window.addEventListener('keydown', down)
+    return () => window.removeEventListener('keydown', down)
+  }, [store, away, home, inStory, keymap, context])
   const openLine = useCallback(() => {
     // The line is what is open then: the places fold back and the rail's panel closes.
     setUnfolded(false)
@@ -478,7 +495,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           )}
         </>
       )}
-      {!home && !inStory && <div className="agent-dock">{prompt}</div>}
+      {!home && mayEdit && <div className="agent-dock">{prompt}</div>}
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>

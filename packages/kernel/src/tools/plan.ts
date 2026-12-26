@@ -10,7 +10,7 @@ import { money, sumCosts } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { askerOf, cardState, modesThat, PLACE, runsOf, taskOf, without, type Question, type Questions } from '../questions'
 import type { Need } from '../spend'
-import { aboutOf, actsOf, judge, type Act, type Quoted } from './acts'
+import { aboutOf, actsOf, judge, locationTerms, type Act, type Quoted } from './acts'
 import { callDigest, toldOf } from './asked'
 import { PAST_BUDGET } from './consent'
 import type { Handles } from './handles'
@@ -158,6 +158,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       ...(needs.size ? { needs: [...needs] } : {}),
       ...(await toldOf(def, marked(def), args, ctx, cut)),
       facts: [...new Set(facts)],
+      ...(acts.some((act) => act.timeBilled) && { timeBilled: true }),
       irreversible: acts.some((act) => act.irreversible) || cost.length > 0 || unpriced.length > 0,
       ...(cost.length ? { cost } : {}),
       // Named by no call of 活动: none waits on it, as the plan's own is answered by all of them.
@@ -167,7 +168,14 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       about: aboutOf(def, args, targets),
       cards,
       planned: loose ? 'loose' : 'asIs',
-      terms: [...new Set([...acts.flatMap((act) => [...act.risks, ...act.facts]), ...platforms, ...(past ? [PAST_BUDGET] : [])])],
+      terms: [
+        ...new Set([
+          ...acts.flatMap((act) => [...act.risks, ...act.facts]),
+          ...locationTerms(doing),
+          ...platforms,
+          ...(past ? [PAST_BUDGET] : []),
+        ]),
+      ],
       // In this mode the whole of a plan is one, with what of it needs no yes.
       modes: modesThat((other) => other === mode || (other !== 'bypass' && asksIn(other))),
       ...(unknown && !guessed ? {} : { price: { cost, unpriced, hourly: quotes.flatMap(({ price }) => price.hourly ?? []) } }),

@@ -7,6 +7,8 @@ import type { Manifest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import type { ComponentInfo } from './shared/api'
 import { Components, pluginRuntime, type ComponentPlugins } from './components'
+import { runCompute, type TurnLimits } from './computeTarget'
+import { computeScope } from './tools/compute'
 import { Contributions } from './contributions'
 import { HttpError } from './download'
 import type { NetRequest, Progress } from './net/service'
@@ -488,6 +490,30 @@ describe('Components from plugins', () => {
     components.register('sox', 'acme.sox', sox())
     expect(await components.need('sox')).toBe('/data/acme.sox/sox')
     expect(components.list().at(-1)).toMatchObject({ state: 'installed', version: '7.1' })
+  })
+
+  it('rechecks the live allowance before an implicit install and charges neither a join nor an installed component', async () => {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    components.register('sox', 'acme.sox', { ...sox(), latest: async () => ({ version: '7.1', size: 100 }) })
+    await components.check()
+    const limits: TurnLimits = {}
+    const scope = computeScope({
+      limits,
+      reserveDownload(bytes) {
+        limits.downloadLimit = limits.downloadLimit! - bytes
+      },
+    })
+    const need = () => runCompute.run(scope, () => components.need('sox'))
+    const pending = need()
+    limits.downloadLimit = 0
+    await expect(pending).rejects.toThrow('超过剩余的 0 B')
+    expect(await components.present('sox')).toBeNull()
+    limits.downloadLimit = 100
+    await Promise.all([need(), need()])
+    expect(limits.downloadLimit).toBe(0)
+    expect(await need()).toBe('/data/acme.sox/sox')
+    await components.remove('sox')
+    expect(await components.need('sox')).toBe('/data/acme.sox/sox')
   })
 
   it('a plugin component whose path is not a full one is not given', async () => {

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { file, result, shot } from '../fakeFilm'
+import { computeCatalog } from '../fixtures/computeCatalog'
 import { replying } from '../fixtures/decided'
 import { filmTools } from '../fixtures/filmTools'
 import { sourceRefusal, withKeptSources } from '../keptSources'
@@ -16,6 +17,30 @@ const first = (session: Session) => episode(session).story.shots[0]!
 const put = (text: string) => ({ operations: [{ op: 'put', text }] })
 const add = { op: 'add', number: '01', action: '车门开了。' }
 const picture = { op: 'card', shot: '01', output: 'image' }
+
+it.each([
+  ['local', 'image', 'local'],
+  ['owned', 'image', 'local'],
+  ['remote', 'video', 'movie'],
+  ['cloud', 'image', 'cloud'],
+] as const)('chooses a runnable %s model for a new %s shot with no inputs', async (compute, output, model) => {
+  const { call, session } = await filmTools(computeCatalog())
+  const reply = await call('edit_shots', { operations: [add, { ...picture, output }] }, { compute })
+  expect(reply.text).toContain('Call generate.')
+  const card = cardsOf(session.bus.document.nodes, first(session).id)[0]!
+  expect(readImage(session.bus.document.nodes[card.id])?.recipe).toMatchObject({ model, output })
+})
+
+it.each([{ output: 'video' }, { model: 'cloud' }, { model: 'unknown' }, { model: 'shared' }, { model: 'oversize' }])(
+  'refuses the whole storyboard edit if there is no matching local offer for %j',
+  async (choice) => {
+    const { call, session } = await filmTools(computeCatalog())
+    const before = session.bus.document
+    const reply = await call('edit_shots', { operations: [add, picture, { ...picture, ...choice }] }, { compute: 'local' })
+    expect(reply).toMatchObject({ isError: true, text: expect.stringContaining('prepare_compute') })
+    expect(session.bus.document).toBe(before)
+  },
+)
 
 /** As a run does, store results outside the person's and the agent's history. */
 async function withResults() {
@@ -45,6 +70,70 @@ it.each([
   expect(answer.text).toMatch(/Saved versions: v\d+/)
   expect(episode(session).story).toEqual({ ...before.story, script: expected })
   expect(episode(session).history.at(-1)?.story).toEqual(before.story)
+})
+
+it.each([
+  [{ title: '雨停之前' }, '雨停之前\n\n', {}],
+  [{}, '「雨停之前」\n\n', { sceneTitle: '雨停之前' }],
+  [{ title: '' }, '「雨停之前」\r\n\r\n', { sceneTitle: '雨停之前' }],
+] as const)('keeps the scene name out of the ordered shots when given %j and %j', async (fields, heading, context) => {
+  const { call, session } = await filmTools()
+  const lines = ['末班车驶离。', '红伞收起。', '车票对折。', '纸船落下。', '水洼泛起涟漪。', '倒影散开。', '路灯熄灭。', '天光亮起。']
+  const script = lines.join('\n')
+  await call('write_script', { operations: [{ op: 'put', ...fields, text: heading + script }] }, context)
+  expect(episode(session).story).toEqual({ title: '雨停之前', script, shots: [] })
+  await call('edit_shots', { operations: [{ op: 'replace', script: true }] })
+  const { story } = episode(session)
+  expect(story.shots.map((shot) => shot.action)).toEqual(lines)
+  expect(story).toMatchObject({ title: '雨停之前', script })
+})
+
+it.each([
+  { text: '「别走」\n\n她回过头。' },
+  { title: '别走', text: '「别走」\n\n她回过头。' },
+  { text: '站台\n\n她回过头。' },
+  { title: '站台', text: '阿禾：「站台」\n\n她回过头。' },
+  { title: '站台', text: '站台\n站台\n她回过头。' },
+  { title: '站台', text: '站台\n\n她回过头。', keepHeading: true },
+  { title: '站台', text: '站台\n\n' },
+])('preserves opening words that are not a redundant heading: %j', async (fields) => {
+  const { call, session } = await filmTools()
+  await call('write_script', { operations: [{ op: 'put', ...fields }] })
+  expect(episode(session).story).toMatchObject({ title: fields.title ?? '', script: fields.text })
+})
+
+it('keeps a person’s opening paragraph and shot correction through a rewrite and undo', async () => {
+  const { call, session } = await filmTools()
+  await call('edit_shots', { operations: [add] })
+  const { id, story } = episode(session)
+  const shots = [{ ...story.shots[0]!, action: '车门没有开。' }]
+  const params = { title: '站台', script: '站台\n\n有人来了。', shots }
+  const result = session.execute({ command: 'node.setParams', args: { id: filmId('story', id), params } }, undefined)
+  if (!result.ok) throw new Error(result.message)
+  await call('read_film', { parts: ['script', 'shots'], full: true })
+  const script = '站台\n\n她等了一夜。'
+  await call('write_script', { operations: [{ op: 'put', title: '站台', text: script }] }, { turn: 'revise' })
+  expect(episode(session).story).toEqual({ ...params, script })
+  expect(episode(session).history.at(-1)?.story).toEqual(params)
+  expect(session.bus.undoTurn('revise', { actor: 'user' }).ok).toBe(true)
+  expect(episode(session).story).toEqual(params)
+})
+
+it('shows the separated scene name and body and does not apply that approval to a literal opening', async () => {
+  const { call, session } = await filmTools()
+  const before = session.bus.document
+  const args = put('「归航」\n\n船离开港口。')
+  await call('write_script', args, { mode: 'review', sceneTitle: '归航' })
+  const [waiting] = session.questions!.pending()
+  expect(waiting!.lines[0]!.gives).toEqual(
+    expect.arrayContaining([
+      { title: '场景名称', value: '归航' },
+      { title: '正文', value: '船离开港口。' },
+    ]),
+  )
+  await session.questions!.answer(waiting!.id, replying(waiting!.lines, true), { account: waiting!.account, admin: true })
+  expect((await call('write_script', args, { mode: 'review' })).text).toMatch(/q\d+/)
+  expect(session.bus.document).toBe(before)
 })
 
 it('takes a named snapshot, restores its storyboard too, and leaves the open episode alone when starting another', async () => {

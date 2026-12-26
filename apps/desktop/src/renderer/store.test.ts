@@ -504,7 +504,12 @@ it('retains the workspace across a reconnect but leaves drafts, agent turns and 
   expect(store.state).toMatchObject({ workspace: 'board', panels, promptDraft, machineDraft, search: '灯塔', settings: { count: 4 } })
   const spent = { amount: 0, currency: 'USD' }
   const turn = { turn: 't', label: '灯塔', status: '思考中', spent: [], model: { spent, cap: { ...spent, amount: 1 } } }
-  store.set({ agent: { providers: [], running: [turn], receipts: [] }, following: turn.turn })
+  store.set({
+    agent: { providers: [], running: [turn], receipts: [] },
+    following: turn.turn,
+    followPrompt: { turn: turn.turn },
+    agentEdit: { workspace: 'board', piece: 'p' },
+  })
   store.update(added(1, 'agent:ann', 'p'))
   expect(store.state.wrote.get('p')?.actor).toBe('agent:ann')
   Object.assign(session.principal, { account: 'bob', scopes: ['view'] })
@@ -519,6 +524,8 @@ it('retains the workspace across a reconnect but leaves drafts, agent turns and 
     agent: null,
     wrote: new Map(),
     following: null,
+    followPrompt: null,
+    agentEdit: null,
     settings: { count: 2 },
   })
   saving.reject(new Error('旧账号的保存失败'))

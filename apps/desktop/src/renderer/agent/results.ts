@@ -15,6 +15,8 @@ export interface TaskResult {
   /** How it stands, in a word or two for the bar. */
   word: string
   tone: Tone
+  /** The agent returned, but some work it started has not. */
+  background?: boolean
   /** The sheet has opened by itself, or had the one chance to. */
   offered?: true
   /** The person has had its sheet open, once it was settled. */
@@ -25,8 +27,12 @@ export interface TaskResult {
   until?: number | undefined
 }
 
-export const endWord = (end: ActivityView): string => outcomeOf(end)?.word ?? '完成'
-export const endTone = (end: ActivityView): Tone => (end.outcome === 'failed' ? 'danger' : (outcomeOf(end)?.tone ?? 'ok'))
+/** The bar dates the turn, not its film: the cut can change after the receipt was written. */
+export function turnResult(end: ActivityView): Pick<TaskResult, 'word' | 'tone'> {
+  if (end.outcome === 'done') return { word: end.creation?.checksOnly ? '检查已结束' : '本轮结束', tone: 'neutral' }
+  const outcome = outcomeOf(end)
+  return { word: outcome?.word ?? '本轮结束', tone: end.outcome === 'failed' ? 'danger' : (outcome?.tone ?? 'neutral') }
+}
 
 export function setResult(store: Store, id: string, patch: Partial<TaskResult>): void {
   store.set({ results: store.state.results.map((result) => (result.end.id === id ? { ...result, ...patch } : result)) })

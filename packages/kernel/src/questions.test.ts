@@ -107,6 +107,17 @@ it.each<[string, Partial<Wanted['line']>, string[] | undefined, string[]]>([
 })
 
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
+it('shows time billing beside the quoted cost and keeps it visible on a previous refusal', async () => {
+  const questions = await open()
+  const hourly = { on: 'remote', model: 'm', prices: [{ tier: '', per: 'hour' as const, ...yuan(6) }], each: yuan(0.2), requests: 1 }
+  const request = { effect: 'run' as const, about: ['run'], terms: ['money'], cost: [hourly.each] }
+  await questions.rule(wanted({ ...request, price: { cost: request.cost, unpriced: [], hourly: [hourly] } }))
+  expect(questions.pending()[0]?.lines[0]).toMatchObject({ timeBilled: true, cost: [yuan(0.2)] })
+  await answer(questions, false)
+  await questions.rule(wanted({ ...request, digest: 'different', cost: [yuan(0.4)] }))
+  expect((await open()).pending()[0]?.lines[0]).toMatchObject({ cost: [yuan(0.4)], refused: { timeBilled: true, cost: [yuan(0.2)] } })
+})
+
 it('lets a task spend up to the cap of the yes it used, past a restart and for a day', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   const priced = (turn: string) =>

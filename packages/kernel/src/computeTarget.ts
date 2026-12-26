@@ -1,0 +1,70 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import type { BackendInfo, BackendSummary } from './shared/api'
+import type { ComputeTarget, CreationBrief } from './shared/creation'
+import { canMake, inputIssue, placeOf, runnableModels, type Offering, type Recipe, type Role } from './shared/image'
+import { KernelError } from './shared/rpc'
+
+/** The built-in agent can be steered while a tool awaits a price, an approval or a place in the queue. */
+export type TurnLimits = Pick<CreationBrief, 'compute' | 'downloadLimit'>
+export type ComputeScope = ComputeTarget | Readonly<TurnLimits & { reserveComponent?(bytes: number | undefined): void }>
+export const targetOf = (scope: ComputeScope | undefined) => (typeof scope === 'object' ? scope.compute : scope)
+
+/** A queued run can start in the async context of an unrelated run that freed its slot. */
+export const runCompute = new AsyncLocalStorage<ComputeScope | undefined>()
+
+export function matchesCompute(
+  backend: Pick<BackendSummary, 'cloud' | 'machine'> | undefined,
+  target: ComputeTarget,
+  cloud = backend?.cloud,
+): boolean {
+  if (!backend) return false
+  if (cloud) return target === 'cloud'
+  return target === 'owned' || target === (backend.machine === undefined ? 'local' : 'remote')
+}
+
+export function computeModels(info: BackendInfo, target: ComputeTarget): BackendInfo['models'] {
+  return runnableModels(info).filter((model) => {
+    const backend = info.backends.find((b) => b.id === model.backend)
+    return !backend?.machineOffline && matchesCompute(backend, target)
+  })
+}
+
+const locations = { local: '本机', remote: '自有远程机器', owned: '本机或自有远程机器', cloud: '云平台' }
+
+export const computeRefusal = (target: ComputeTarget) =>
+  new KernelError('refused', `未执行：本次仅允许在${locations[target]}运行。请检查模型和运行位置。`)
+
+const located = (info: Offering | undefined): info is BackendInfo => !!info && 'backends' in info && 'runsOn' in info
+
+/** Resolve the location against the whole catalogue. Removing another offer first could silently move a model. */
+export function selectedOffering(
+  info: Offering | undefined,
+  target: ComputeTarget,
+  choice?: string | ReadonlyMap<string, string>,
+): BackendInfo {
+  if (!located(info)) throw computeRefusal(target)
+  const models = computeModels(info, target).filter(({ id, backend }) =>
+    typeof choice === 'string' ? choice === backend : (choice?.get(id) ?? placeOf(info, id)) === backend,
+  )
+  return { ...info, models }
+}
+
+/** Only an implicit choice may fall back to a different model, never to a different compute target. */
+export function chooseModel(
+  info: Offering,
+  target: ComputeTarget,
+  { output, model: explicit }: Pick<Recipe, 'output'> & { model?: string | undefined },
+  preferred?: string,
+  inputs?: readonly Role[],
+): string {
+  const works = (id: string) => canMake(info, id, output) && (!inputs || !inputIssue(info, id, output, inputs))
+  const first = explicit ?? preferred
+  if (first !== undefined && info.models.some((m) => m.id === first) && works(first)) return first
+  const other = explicit === undefined && info.models.find((m) => works(m.id))
+  if (other) return other.id
+  throw new KernelError(
+    'refused',
+    `No runnable ${output} model${explicit ? ` (${explicit})` : ''} for these inputs on ${target} compute. ` +
+      'Call find_models. If a backend needs choosing, use runOn via do_actions first; otherwise call prepare_compute. Do not switch compute targets.',
+  )
+}

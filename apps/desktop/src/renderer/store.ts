@@ -159,18 +159,27 @@ export class Store {
     }
     const handover = patch.principal && personOf({ principal: patch.principal }) !== personOf(this.#state)
     if (patch.workspace !== undefined || patch.home !== undefined || patch.opened || patch.place) this.#visit++
-    if (
+    const replaced =
       handover ||
       (patch.documentId !== undefined && patch.documentId !== this.#state.documentId) ||
       (patch.paused && !this.#state.paused) ||
       patch.signedOut ||
       patch.closed
-    ) {
+    if (replaced) {
       this.#commands.replace()
       this.#commands = new DocumentCommands()
       this.ownRev = null
     }
     this.#state = { ...this.#state, ...patch }
+    // A restarted kernel may never acknowledge the old prompt. Its edits cannot follow the person into the new document.
+    if (replaced || ((patch.principal || patch.agent) && !holds(this.#state, 'edit'))) {
+      this.#state.agent = patch.agent && holds(this.#state, 'edit') ? patch.agent : null
+      this.#state.agentSending = null
+      this.#state.openAgent = false
+      this.#state.agentLine = false
+      this.#state.followPrompt = null
+      this.#state.agentEdit = null
+    }
     if (patch.told) Object.assign(this.#state, withSaving(patch.told, this.#saving))
     if (patch.place?.place === 'canvas') this.#state.settingsQuery = ''
     for (const listener of this.#listeners) listener()
@@ -203,9 +212,10 @@ export class Store {
   async takeAgent(): Promise<void> {
     if (!this.#state.principal.scopes.includes('edit')) return
     const session = this.#session
+    const { current } = this.operation()
     const before = this.#state.agent
     const agent = await api.agentState()
-    if (session === this.#session && this.#state.agent === before) this.set({ agent })
+    if (current() && session === this.#session && this.#state.agent === before) this.set({ agent })
   }
 
   /** This copy lacks a change the page's own commands made, or may: the session asked for again is not in yet. */

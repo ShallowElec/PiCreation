@@ -1,7 +1,20 @@
 /** The agents' costs in words, a running turn's spend against its caps, and the walk through earlier prompts with ↑ and ↓. */
-import type { AgentTurn } from '@picreation/kernel/shared/agent'
+import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { money } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
+
+/** A count of consecutive checks, not steps towards a known total. */
+export const turnText = ({ status, inspections }: AgentTurn): string => (inspections ? `${status} · 连续检查 ${inspections} 次` : status)
+
+/** The live list can still have the preceding bill. Use only the matching turn's ledger, never the project's total. */
+export function turnCosts(agent: AgentState | null, id: string): Cost[] | undefined {
+  if (!agent) return
+  return (
+    agent.running.find((t) => t.turn === id)?.spent ??
+    agent.receipts.find((r) => r.turn === id)?.total ??
+    (agent.creation?.turn === id ? agent.creation.spent : undefined)
+  )
+}
 
 /** Costs in words, one per currency; a model call priced by its list is marked as an estimate. */
 export const costsText = (costs: readonly Cost[], estimated: boolean): string => `${estimated ? '约 ' : ''}${costs.map(money).join(' + ')}`

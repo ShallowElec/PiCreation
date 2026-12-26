@@ -6,6 +6,7 @@
 import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
+import { chooseModel, selectedOffering } from '../computeTarget'
 import { assetUri } from '../mcp/resources'
 import type { RunPlace, RunQueue } from '../runs'
 import { SETTLED, type OpenRequest, type RunKind } from '../shared/api'
@@ -20,6 +21,7 @@ import { costSchema, resultsOf, staleSteps } from '../shared/steps'
 import { type SpendGate } from '../spend'
 import { installs } from './acts'
 import { asked } from './asked'
+import { checkFilmExport } from './filmRender'
 import { handle } from './handles'
 import { jobOf, runHandle, startedIn } from './longWork'
 import { downscale } from './picture'
@@ -144,6 +146,20 @@ export async function missingFor({ session, missing }: ToolContext, nodes: strin
   return video ? missing('ffmpeg') : null
 }
 
+/** A lookup or a wait for an existing paid job makes no new request, even on a platform now outside the target. */
+export function checkGeneration(ctx: ToolContext, nodes: string[], anew = false, document = ctx.session.bus.document): void {
+  const { compute, session, account } = ctx
+  if (!compute) return
+  let offering: ReturnType<typeof selectedOffering> | undefined
+  for (const node of nodes) {
+    if (session.runs.has(node) || (!anew && session.lostJob(node, account) !== undefined)) continue
+    const recipe = readImage(document.nodes[node])?.recipe
+    if (!recipe) continue
+    offering ??= selectedOffering(ctx.offering?.(), compute)
+    chooseModel(offering, compute, recipe)
+  }
+}
+
 /** Runs already under way are returned too. Only a sequence already over before the call can be a stale result. */
 export function beforeRuns({ session: { runs } }: ToolContext, nodes: readonly string[]): Map<string, number | undefined> {
   return new Map(nodes.map((node) => [node, runs.has(node) ? undefined : runs.latest(node)]))
@@ -245,13 +261,16 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     source: 'builtin',
     does: ['run', 'runSteps'],
     targets: ({ items }) => items,
-    acts: async ({ items, what }, ctx) => [
-      {
-        does: what === 'generate' ? 'run' : 'runSteps',
-        spends: { kind: what, nodes: items },
-        known: [installs(await missingFor(ctx, items))],
-      },
-    ],
+    async acts({ items, what }, ctx) {
+      if (what === 'generate') checkGeneration(ctx, items)
+      return [
+        {
+          does: what === 'generate' ? 'run' : 'runSteps',
+          spends: { kind: what, nodes: items },
+          known: [installs(await missingFor(ctx, items))],
+        },
+      ]
+    },
     async run({ items, what }, ctx) {
       const { session, handles } = ctx
       const nodes = [...new Set(items)]
@@ -353,7 +372,11 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       const still: string[] = []
       const links: NonNullable<ToolResult['links']> = []
       const records = films
-        ? new Map(readFilm(session.bus.document.nodes).film.episodes.flatMap((e) => e.exports.map((item) => [item.id, item] as const)))
+        ? new Map(
+            readFilm(session.bus.document.nodes).film.episodes.flatMap((e) =>
+              e.exports.map((item) => [item.id, { episodeId: e.id, record: item }] as const),
+            ),
+          )
         : undefined
       for (const { id, run, work } of list) {
         const handle = handles.of(run || work ? 'r' : 'j', id)
@@ -364,21 +387,28 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         }
         if (!run) {
           const job = session.films.get(id)
-          const record = records?.get(id)
+          const found = records?.get(id)
           if (job && (job.state === 'running' || job.state === 'queued')) {
             still.push(handle)
             lines.push(`${handle}: ${job.state} ${job.progress}%.`)
           } else if (job && job.state !== 'done') {
             // The bus may already hold the record when saving it to disk failed.
             lines.push(`${handle}: ${job.state}${job.error ? `: ${excerpt(job.error, 200)}` : ''}. Check read_film before retrying.`)
-          } else if (record) {
+          } else if (found) {
+            const { episodeId, record } = found
+            const { available, note } = await checkFilmExport(ctx, episodeId, record)
+            if (!available) {
+              lines.push(`${handle}: ${note}`)
+              continue
+            }
             const { asset } = record.video
             const name = `${handle}.${asset.split('.').at(-1)}`
             links.push({ asset, name, mime: assetType(asset) })
-            lines.push(`${handle}: done, ${record.frames} frames at ${record.fps} fps. ${assetUri(asset)}`)
+            lines.push(`${handle}: done, ${record.frames} frames at ${record.fps} fps. ${assetUri(asset)} ${note}`)
             for (const warning of record.warnings ?? []) lines.push(`  ${excerpt(warning.message, 200)}`)
             if (record.subtitles) lines.push(`  SRT: ${JSON.stringify(record.subtitles)}`)
           } else if (job?.kind === 'transcribe') lines.push(`${handle}: transcription done.`)
+          else if (job?.kind === 'export') lines.push(`${handle}: no saved file. Use read_film to review the cut and export_film again.`)
           else throw new KernelError('not-found', `${handle} has no file in this project. Use read_film for current exports.`)
           continue
         }

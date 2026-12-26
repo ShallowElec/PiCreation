@@ -110,6 +110,7 @@ import { Drafts, providerTools } from './tools/provider'
 import { providerTrialTools } from './tools/providerTrial'
 import { registerReadTools } from './tools/read'
 import { registerFilmTools } from './tools/film'
+import { registerComputeTools, reserveSiteDownload } from './tools/compute'
 import { registerRunTools } from './tools/run'
 import { type ToolContext, ToolRegistry } from './tools/registry'
 import { registerStoryTools } from './tools/storySuggestions'
@@ -576,10 +577,12 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     },
   })
   const billed = (backend: string) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name
+  const catalog = (account: string) => backends.info(account)
   const dispatcher = new Dispatcher({
     registry: tools,
     desktop: desktopApp,
     owner: () => principals.owner,
+    offering: catalog,
     keptSource,
     pluginEffect: (id) => plugins.command(id).data.effect,
     billed,
@@ -610,6 +613,8 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     preferences: (account) => preferences(account).agent,
     mode: (account) => preferences(account).agentMode,
     systemPrompt: SYSTEM_PROMPT,
+    catalog,
+    views,
     emit: (state) => emit('agent', state),
     newId: randomUUID,
     warn: (message) => logs.add('kernel', 'warn', message),
@@ -618,7 +623,6 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   tools.register(startTask)
   tools.register(finishTask)
   tools.register(checkQuestion)
-  const catalog = (account: string) => backends.info(account)
   const newRecipe = (prompt: string, account: string) => newPictureRecipe(settings(account), catalog(account), prompt)
   for (const tool of editTools({
     views,
@@ -905,6 +909,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }
 
   const { routes: filmHandlers, render } = filmRoutes(parts, processes)
+  registerComputeTools(tools, parts)
   registerFilmTools(tools, { views, newId: randomUUID, now: Date.now, catalog, newRecipe, keptSource, routes: filmHandlers, render })
   const siteHandlers = sitesRoutes(parts)
   // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
@@ -913,7 +918,10 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     pageOf: (sha256) => updates.lookup({ sha256 }),
     offer: (id) => sites.offer(id),
     has: (sha256) => library.list().some((m) => m.sha256 === sha256),
-    download: async (request, { principal }) => siteHandlers.downloadModel(request, principal ? { principal } : {}),
+    download: async (request, ctx) => {
+      reserveSiteDownload(parts, request, ctx)
+      return siteHandlers.downloadModel(request, ctx.principal ? { principal: ctx.principal } : {})
+    },
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway ? options.keychain : undefined)
@@ -991,7 +999,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   )
 
   const hint: Invoke = (entry, args, ctx) => pageAction(entry, args, ctx, views)
-  const routes = actionRoutes({ answerPage, admin: admin.dispatch, gateway, serverAdmin, machines, hint })
+  const routes = actionRoutes({ answerPage, admin: admin.dispatch, gateway, serverAdmin, machines, hint, parts })
   const uploads = { image: importImage(parts), media: importMedia(parts) }
   const checkProject = (ctx: ToolContext) => {
     ctx.signal.throwIfAborted()

@@ -19,6 +19,7 @@ import { WorkerAdmin } from './gateway/workerAdmin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel, type WorkerKernel } from './kernel'
 import { WorkerClient } from './machines/client'
+import { agent, modern } from './mcp/testing'
 import { extract } from './extract'
 import { FORMAT } from './formats'
 import { ownFolder, shownEvent } from './ownFolder'
@@ -765,7 +766,7 @@ it.each([
 async function pathsWorker(
   data: string,
   failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
-  flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly'> = { id: `workflow:${data}/flows/a.json` },
+  flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly' | 'fileName'> = { id: `workflow:${data}/flows/a.json` },
   state: { ready: boolean; busy?: string } = { ready: true },
 ): Promise<{ kernel: WorkerKernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
@@ -812,12 +813,57 @@ async function pathsWorker(
     allowUnlistedPlugins: true,
   })
   const listed = await new Promise<BackendInfo>((resolve, reject) => {
-    const check = (backend: BackendInfo) => backend.models.some((m) => m.backend === 'paths') && resolve(backend)
+    const check = (backend: BackendInfo) =>
+      (backend.models.some((m) => m.backend === 'paths') || backend.backends.some((b) => b.id === 'paths' && b.unindexed)) &&
+      resolve(backend)
     kernel.on('backend', check)
     kernel.dispatch('workerState', [], {}).then((state) => check((state as WorkerState).backend), reject)
   })
   return { kernel, flow: listed.models.find((m) => m.backend === 'paths')?.id ?? '' }
 }
+
+it('discovers a file added to a running worker’s configured model library on compute preflight, only after hashing it', async () => {
+  const data = join(dir, 'index-worker')
+  const fileName = 'a.safetensors'
+  const { kernel: remote } = await pathsWorker(data, undefined, { id: `private/${fileName}`, fileName })
+  const endpoint = await serve(remote, { host: '127.0.0.1', port: 0 })
+  const local = await createKernel({ dataDir: join(dir, 'index-client'), projectsDir: join(dir, 'index-projects'), version: '1.2.3' })
+  try {
+    const folder = await mkdtemp(join(dir, 'custom-library-'))
+    await remote.dispatch('setDownloadFolder', [folder], {})
+    const machine = await local.machinesAdd({
+      name: '图像',
+      transport: { kind: 'direct', url: `http://127.0.0.1:${endpoint.port}`, token: TOKEN },
+      billed: false,
+    })
+    const id = `paths@${machine.id}`
+    const offered = async () => (await local.session()).backend
+    await vi.waitFor(async () => expect((await offered()).backends.find((b) => b.id === id)).toMatchObject({ unindexed: 1, modelCount: 0 }))
+    expect((await offered()).models.filter((m) => m.backend === id)).toEqual([])
+    const bytes = weights('late arrival')
+    await writeFile(join(folder, fileName), bytes)
+    const call = async (name: string, args: object) => {
+      const { body } = await modern({ fetch: local.mcp }, agent([...ROLES.owner]), 'tools/call', { name, arguments: args })
+      return (body.result?.['content'] as { text: string }[])[0]!.text
+    }
+    const inspect = (model: string) => call('prepare_compute', { machine: machine.id, capability: 'image', model })
+    await inspect(fileName)
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    await vi.waitFor(async () => {
+      const info = await offered()
+      expect(info.models.filter((m) => m.backend === id)).toMatchObject([{ id: `sha256:${hash}`, sha256: hash }])
+      expect(info.backends.find((b) => b.id === id)?.unindexed).toBeUndefined()
+      expect(JSON.stringify(info)).not.toMatch(/private\/a\.safetensors|custom-library-/)
+    })
+    expect(JSON.parse(await inspect(fileName))).toMatchObject({ ready: [{ runsOn: id, model: `sha256:${hash}` }] })
+    expect(JSON.parse(await inspect('a.gguf'))).toMatchObject({ ready: [] })
+    expect(await call('find_models', { text: fileName, ready: true })).toContain(`sha256:${hash}`)
+  } finally {
+    await local.close()
+    await endpoint.close()
+    await remote.close()
+  }
+})
 
 it('tells a check that its engine is still starting, apart from one that cannot run it', async () => {
   const data = join(dir, 'starts')
@@ -1785,10 +1831,13 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
   ['a choice known by its file’s name only with the SHA-256 of the one file of that name', { fileName: 'a.safetensors' }, 'a'.repeat(64)],
   ['no choice of a file not hashed yet', { file: '/w/b.safetensors' }, null],
   ['no choice of a file its library does not hold', { file: '/w/elsewhere.safetensors' }, null],
+  ['no choice of an ambiguous file name', { fileName: 'same.safetensors' }, null],
 ])('lists to its client %s and not its file, among the models and the offers alike', (_, file, sha256) => {
   const library = [
     { id: `sha256:${'a'.repeat(64)}`, sha256: 'a'.repeat(64), path: '/w/a.safetensors' },
     { id: 'path:/w/b.safetensors', path: '/w/b.safetensors' },
+    { id: `sha256:${'c'.repeat(64)}`, sha256: 'c'.repeat(64), path: '/w/one/same.safetensors' },
+    { id: `sha256:${'d'.repeat(64)}`, sha256: 'd'.repeat(64), path: '/w/two/same.safetensors' },
   ].map((e): ModelEntry => ({
     ...e,
     copies: [],
@@ -1819,6 +1868,7 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
   const seen = (choices: Choice[] = []) => choices.map((c) => [c.sha256, c.file, c.fileName])
   const shown = sha256 === null ? [] : [[sha256, undefined, undefined]]
   expect([seen(listed.models), seen(offers?.vaes), seen(offers?.loras), seen(offers?.controls)]).toEqual([shown, shown, shown, shown])
+  expect(listed.backends[0]?.unindexed).toBe(sha256 === null ? 1 : undefined)
 })
 
 it('a worker lists of a choice’s former ids only those that hold no path', () => {

@@ -4,6 +4,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { ASSET_ID } from './mediaId'
 import type { AgentStopped } from './live'
+import type { CreationBrief, CreationSnapshot } from './creation'
 
 /**
  * `tool`, a call of an agent's; `edit`, a step of the undo history made otherwise, by a person or a plugin; `undo` and
@@ -101,6 +102,11 @@ export interface ActivityEntry {
   detail?: string
   /** For an `end`, what the agent said it did, in its own words: nothing here vouches for them. */
   said?: string
+  /** A constraint checkpoint on the opening look and the outcome on the closing entry. Neither includes spend. */
+  brief?: CreationBrief
+  creation?: CreationSnapshot
+  /** Evidence tying a finished export to the cut it rendered. */
+  filmProof?: string
   /** A person said yes to it, and how long it waited for their answer in all, in ms. */
   agreed?: boolean
   waited?: number

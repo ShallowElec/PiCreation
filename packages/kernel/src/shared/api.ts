@@ -110,6 +110,8 @@ export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
 export interface BackendModel extends ModelChoice {
   backend: string
   capabilities: Capability[]
+  /** A verified worker file's extension when its public name is exactly the stem. */
+  fileSuffix?: string
   /**
    * On a worker, for a model people brought in a file of theirs, such as a dropped workflow: those of them the listing
    * may name (`workerCarried.ts`).
@@ -172,6 +174,8 @@ export interface BackendSummary {
   edits?: true
   /** How many models it offers now; absent until it has reported. */
   modelCount?: number
+  /** Model files a worker's engine sees but its library cannot yet match to one SHA-256. Never their names or paths. */
+  unindexed?: number
   /** The engine builds and files it offers to fetch, as its update policy shows them. */
   library?: LibraryState
   /**

@@ -53,6 +53,8 @@ import './inspector.css'
 export interface InspectorProps {
   cut: Cut
   selected: string
+  /** Bring a followed caption's words into the visible part of a short inspector, without taking the keyboard. */
+  showWords?: boolean
   onChange(cut: Cut): void
   onEdit(action: EditAction): void
   readOnly: boolean
@@ -229,6 +231,7 @@ export function AllCaptions({
 export function Inspector({
   cut,
   selected,
+  showWords,
   onChange,
   onEdit,
   readOnly,
@@ -243,6 +246,10 @@ export function Inspector({
   const [error, setProblem] = useState<Worded | null>(null)
   const setError = (message: string) => setProblem(message ? { message } : null)
   const [captionCaret, setCaptionCaret] = useState<Record<string, number>>({})
+  const words = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (showWords) words.current?.scrollIntoView({ block: 'center' })
+  }, [showWords, selected])
   const [detaching, setDetaching] = useState(false)
   const [replacement, setReplacement] = useState<Record<string, string>>({})
   const [soundCaptionImport, setSoundCaptionImport] = useState<{ soundId: string; prepared: PreparedSoundCaptionImport } | null>(null)
@@ -989,6 +996,7 @@ export function Inspector({
         </Section>
         <Section title="文字">
           <textarea
+            ref={words}
             aria-label="字幕文字"
             value={caption.text}
             readOnly={unavailable}

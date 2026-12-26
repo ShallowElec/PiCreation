@@ -19,7 +19,9 @@
     "test:unit": "vitest run --passWithNoTests",
     "knip": "knip",
     "dup": "jscpd",
-    "test:e2e": "pnpm --filter @picreation/desktop test:e2e"
+    "test:e2e": "pnpm --filter @picreation/desktop test:e2e",
+    "eval:creation": "pnpm test:e2e --config=e2e/creation/playwright.config.ts --project=live",
+    "eval:creation:replay": "pnpm test:e2e --config=e2e/creation/playwright.config.ts --project=replay"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",

@@ -1,0 +1,182 @@
+import { rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { briefOf, CreationTask } from './creationTask'
+import { assessFilm } from './filmAcceptance'
+import { filmTools } from './fixtures/filmTools'
+import { emptyEpisode, filmEdit, readFilm, type Episode } from './shared/film'
+import { KernelError } from './shared/rpc'
+import { emptyCut, type StoredCut } from './shared/timeline'
+import { registerGeneral } from './tools/general'
+
+async function setup() {
+  const { session } = await filmTools()
+  const asset = await session.project.putAsset(Buffer.from('89504e47', 'hex'))
+  const clip = {
+    id: 'placed',
+    frames: 48,
+    speed: 1,
+    fit: 'contain' as const,
+    transition: 'cut' as const,
+    transitionFrames: 0,
+    volume: 1,
+    source: { kind: 'image' as const, name: '灯塔', asset },
+  }
+  const cut: StoredCut = {
+    ...emptyCut('selected'),
+    clips: [clip, { ...clip, id: 'removed', excluded: true }],
+    captions: [
+      { id: 'word', start: 0, frames: 12, text: '靠岸。' },
+      { id: 'empty', start: 12, frames: 8, text: ' ' },
+      { id: 'hidden', start: ['removed', 0], frames: 6, text: '下船。' },
+    ],
+  }
+  const goal = { episode: 'harbour', cut: cut.id }
+  const episode = emptyEpisode(goal.episode, '海港')
+  const save = (selected: StoredCut) => {
+    const { nodes } = session.bus.document
+    const { film } = readFilm(nodes)
+    const other: Episode = { ...episode, story: { ...episode.story, script: '回家' }, cuts: [...episode.cuts, selected] }
+    const args = filmEdit(film, { ...film, episodes: [film.episodes[0]!, other] }, nodes, 1)
+    const result = session.execute({ command: 'film.save', args }, undefined)
+    if (!result.ok) throw new Error(result.message)
+  }
+  save(cut)
+  return { session, goal, cut, asset, save }
+}
+
+it.each([
+  ['做一个 8 镜短片，每镜 3 秒，导出 MP4。', 24],
+  ['做一个短片，每个镜头 2.5 秒，8 个镜头。', 20],
+  ['做一个 8 镜短片，每镜 3 秒，总时长 30 秒。', 30],
+  ['做一个短片，每镜 3 秒。', undefined],
+])('checks the length of the entire film for %s', async (text, seconds) => {
+  const { session } = await filmTools()
+  expect(briefOf(text, undefined, () => ({ cuts: {} }), session)?.goal.seconds).toBe(seconds)
+})
+
+it('applies a caption change to the original film without mistaking one shot for a new total', async () => {
+  const { session } = await filmTools()
+  const start = briefOf('做 8 镜 24 秒短片，中文字幕。', undefined, () => ({ cuts: {} }), session)!
+  const another = () => ({ episode: 'another', cuts: {} })
+  const checked = briefOf('只检查是否去掉字幕', start, another, session)!
+  expect(checked.goal.chineseCaptions).toBe(true)
+  const updated = briefOf('去掉字幕，第 2 镜改为 4 秒', checked, another, session)!
+  expect(updated.goal).toEqual({ episode: start.goal.episode, cut: start.goal.cut, shots: 8, seconds: 24, captions: false })
+})
+
+it('reports the current empty timeline despite a stale background check and unavailable generation', async () => {
+  const { session, call, registry } = await filmTools()
+  const { rev } = session.bus
+  const task = new CreationTask('film', { title: '《白帆》', goal: { format: 'mp4' }, compute: 'local', downloadLimit: 0 }, true)
+  session.activity!.listen((entry) => entry && task.observe(entry))
+  registerGeneral(registry, async () => {
+    throw new KernelError('conflict', '剪辑已更改，请重新检查')
+  })
+  const stale = { documentId: 'old', episodeId: 'old', cut: emptyCut('old'), format: 'mp4', captions: 'none' }
+  expect((await call('read_app', { reads: [{ id: 'checkFilm' }] })).isError).toBe(true)
+  await call('read_app', { reads: [{ id: 'checkFilm', args: [stale] }] })
+  await call('read_film')
+  expect(session.activity!.newest(5)).toContainEqual(
+    expect.objectContaining({ kind: 'run', outcome: 'failed', reason: '剪辑已更改，请重新检查' }),
+  )
+  task.computeReport = { ready: false, reason: '没有可用的视频模型', next: '准备视频模型' }
+  const film = await task.assess(session, () => undefined, true)
+  expect(task.snapshot(film, undefined, false)).toMatchObject({
+    state: 'blocked',
+    checksOnly: true,
+    reason: '时间线没有画面',
+    next: '添加分镜或放入已有画面',
+    ready: 0,
+    reads: 3,
+  })
+  expect(session.bus.rev).toBe(rev)
+  expect(session.films.job).toBeNull()
+  expect(session.runs.states()).toEqual([])
+})
+
+it('rechecks a reopened film instead of carrying over the previous cut’s blocker', async () => {
+  const { session, goal, cut, save } = await setup()
+  const task = new CreationTask('check', { title: '海港', goal: { ...goal, seconds: 3 } }, true)
+  const creation = task.snapshot(await task.assess(session, () => undefined), undefined, false)
+  expect(creation.reason).toContain('需要 3 秒')
+  session.activity!.add({
+    id: 'end',
+    at: 1,
+    actor: 'agent:builtin',
+    account: 'owner',
+    turn: task.turn,
+    kind: 'end',
+    title: '检查已结束',
+    outcome: 'done',
+    brief: task.brief,
+    creation,
+  })
+  save(emptyCut(cut.id))
+  const restored = CreationTask.restore(session, 'owner')!
+  expect(restored.snapshot(await restored.assess(session, () => undefined), undefined, false)).toMatchObject({
+    state: 'blocked',
+    reason: '时间线没有画面',
+    next: '添加分镜或放入已有画面',
+  })
+})
+
+it('checks the requested episode and cut, counting only picture and captions that will play', async () => {
+  const { session, goal } = await setup()
+  const progress = await assessFilm(session, { ...goal, chineseCaptions: true })
+  expect(progress).toMatchObject({ shots: 1, ready: 1, seconds: 2, captions: 1, script: true, delivered: false })
+  expect(progress.reason).toBeUndefined()
+  expect(progress.next).toContain('导出')
+  expect(await assessFilm(session, {})).toMatchObject({ shots: 0, ready: 0, script: false, delivered: false })
+  expect(await assessFilm(session, { ...goal, cut: 'lost' })).toMatchObject({ delivered: false, reason: expect.stringContaining('剪辑') })
+  expect(await assessFilm(session, { episode: 'lost' })).toMatchObject({ delivered: false, reason: expect.stringContaining('剧集') })
+})
+
+it('stops counting deleted media and does not count a split as an extra storyboard shot', async () => {
+  const { session, goal, cut, asset, save } = await setup()
+  const first = { ...cut.clips[0]!, shotId: 'one' }
+  save({ ...cut, clips: [first, { ...first, id: 'rest' }], captions: [] })
+  expect(await assessFilm(session, goal)).toMatchObject({ shots: 1, ready: 1, seconds: 4 })
+  await rm(session.project.assetPath(asset)!)
+  expect(await assessFilm(session, goal)).toMatchObject({ ready: 0, delivered: false, reason: expect.stringContaining('媒体') })
+})
+
+it('requires Han text when requested, not just the presence of a timed cue', async () => {
+  const { session, goal, cut, save } = await setup()
+  save({ ...cut, captions: [{ id: 'one', text: 'Home', start: 0, frames: 12 }] })
+  expect(await assessFilm(session, { ...goal, chineseCaptions: true })).toMatchObject({
+    delivered: false,
+    reason: expect.stringContaining('中文'),
+  })
+})
+
+it('distinguishes an audible music track from dialogue and a muted music track', async () => {
+  const { session, goal, cut, save } = await setup()
+  const file = join(session.project.dir, 'sound.wav')
+  await writeFile(file, Buffer.from('RIFF0000WAVE'))
+  const asset = await session.project.putFile(file)
+  const source = { asset, kind: 'audio' as const, name: '声音' }
+  const sound = { source, start: 0, inFrame: 0, frames: 12, volume: 1, fadeIn: 0, fadeOut: 0 }
+  const sounds = [
+    { ...sound, id: 'voice', track: 'dialogue' as const },
+    { ...sound, id: 'score', track: 'music' as const },
+  ]
+  save({ ...cut, sounds })
+  expect((await assessFilm(session, { ...goal, music: false })).reason).toContain('配乐')
+  save({ ...cut, sounds, muted: ['music'] })
+  expect((await assessFilm(session, { ...goal, music: false })).reason).toBeUndefined()
+  expect((await assessFilm(session, { ...goal, music: true })).reason).toContain('配乐')
+})
+
+it.each([
+  [{ orientation: 'portrait' as const }, '竖屏'],
+  [{ shots: 3 }, '3'],
+  [{ seconds: 4 }, '4'],
+  [{ captions: true }, '字幕'],
+])('names what is missing from the requested cut for %j before export', async (condition, why) => {
+  const { session, goal, cut, save } = await setup()
+  save({ ...cut, captions: cut.captions.slice(1) })
+  const result = await assessFilm(session, { ...goal, ...condition })
+  expect(result).toMatchObject({ delivered: false, reason: expect.stringContaining(why) })
+  expect(result.next).toBeTruthy()
+})

@@ -1,6 +1,6 @@
 /** What the page asks of the built-in agent. */
 import { api } from '../bridge'
-import type { Store } from '../store'
+import { holds, type Store } from '../store'
 import { allSaved, failed } from './commands'
 
 /**
@@ -8,25 +8,28 @@ import { allSaved, failed } from './commands'
  * a proposal, retry or repair may happen to say the same thing.
  */
 export async function askAgent(store: Store, text: string, fromField = false): Promise<boolean> {
-  if (store.state.agentSending) return false
-  // A remounted line shares the pending request, but someone else signing in does not.
+  if (store.state.agentSending || !holds(store.state, 'edit')) return false
   const { current } = store.operation()
   const request = Symbol()
-  store.set({ agentSending: request })
+  const pending = () => current() && store.state.agentSending === request
+  // Taking over while saving or awaiting the reply cancels the camera, not the submission.
+  const followPrompt = {}
+  store.set({ agentSending: request, followPrompt, agentEdit: null })
   try {
-    if (!(await allSaved('发送')) || !current() || store.state.agentSending !== request) return false
-    const before = new Set(Object.keys(store.state.doc.nodes))
+    if (!(await allSaved('发送')) || !pending()) return false
     const { turn } = await api.agentPrompt(text)
-    if (!current() || store.state.agentSending !== request) return false
+    if (!pending()) return false
     store.set({
-      agentPrompts: [{ turn, text, before }, ...store.state.agentPrompts],
+      agentPrompts: [{ turn, text }, ...store.state.agentPrompts],
+      ...(store.state.followPrompt === followPrompt && { followPrompt: { turn } }),
       ...(fromField && store.state.agentDraft.trim() === text && { agentDraft: '' }),
     })
     return true
   } catch (error) {
-    if (current() && store.state.agentSending === request) failed(error)
+    if (pending()) failed(error)
     return false
   } finally {
-    if (store.state.agentSending === request) store.set({ agentSending: null })
+    if (store.state.agentSending === request)
+      store.set({ agentSending: null, ...(store.state.followPrompt === followPrompt && { followPrompt: null }) })
   }
 }

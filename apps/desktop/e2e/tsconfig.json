@@ -3,6 +3,8 @@
   "compilerOptions": {
     "lib": ["ES2024", "DOM"],
     "types": ["node"],
+    // The creation suite reuses playwright.config.ts and its no-power guard.
+    "allowJs": true,
     "allowImportingTsExtensions": true
   },
   "include": ["."]

@@ -50,6 +50,7 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
     const { id, source } = entry
     if (source === 'upload') entry.args = upload
     if (id === 'run') entry.args = z.toJSONSchema(run, { io: 'input' })
+    if (id === 'libraryCall') entry.note += '。先用 prepare_compute 核对运行位置、硬件和可下载项；只传该引擎实际列出的项目编号。'
     if (id === 'queryMaterials' || id === 'addMaterials') entry.synonyms.push('project results', '生成结果', '项目结果')
     if (source === 'page' || source === 'shell') {
       const input = pageInputs[id]
@@ -205,7 +206,7 @@ const examples: Readonly<Record<string, unknown>> = {
   machineSettings: ['m-abcdefghij', { idleMinutes: 15 }],
   jobsCancel: ['j-0123456789abcdef'],
   setGpuRate: [{ amount: 1, currency: 'USD' }],
-  libraryCall: ['download', ['model'], 'engine'],
+  libraryCall: ['download', ['item-id'], 'backend-id'],
   'shell.openExternal': { url: 'https://example.org/' },
   'page.fitSelection': { items: ['p1'] },
   'page.compare': { items: ['p1', 'p2'] },
@@ -278,7 +279,8 @@ const outputs: Readonly<Record<string, string>> = {
   activity: 'Page of project activity, including changes and turns.',
   ownActivity: 'Page of personal activity, including settings before and after.',
   pipeline: 'What would be submitted to the engine.',
-  runOn: 'Sets the backend for this model. Pass [model id, backend id] from the same line of find_models.',
+  runOn:
+    'Saves the model’s default backend. Pass [model id, backend id] from find_models. For create_pictures or edit_recipes use runsOn instead.',
   agentModesHere: 'Project overrides for the requested agent ids. An absent id has no override here.',
   engineEdit: 'Address of the engine editor.',
   recipeText: 'Recipe text or null.',

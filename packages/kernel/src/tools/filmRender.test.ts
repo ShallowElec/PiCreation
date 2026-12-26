@@ -1,13 +1,16 @@
 /** The same stateless MCP calls a client makes. Only the project's FFmpeg is used, never the network or a graphics card. */
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fauxAgentModels, fauxAssistantMessage, fauxToolCall } from '@picreation/agent/testing'
 import { Components } from '../components'
 import { card, shot } from '../fakeFilm'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
+import { assessFilm } from '../filmAcceptance'
 import { replying } from '../fixtures/decided'
+import { dispatching } from '../fixtures/dispatching'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import { agent, modern } from '../mcp/testing'
@@ -51,7 +54,17 @@ async function save(next: Cut) {
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-agent-film-'))
-  kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.0', fakeBackend: true })
+  kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.0',
+    fakeBackend: true,
+    agentModels: () =>
+      fauxAgentModels([
+        fauxAssistantMessage(fauxToolCall('export_film', { format: 'webm', captions: 'none' }), { stopReason: 'toolUse' }),
+        ({ messages }) => fauxAssistantMessage(JSON.stringify(messages.findLast((m) => m.role === 'toolResult'))),
+      ]),
+  })
   const token = { name: 'Studio', kind: 'agent', scopes: ['view', 'edit', 'own'], ttlMs: null }
   principal = ((await kernel.admin('tokens.create', [token])) as { principal: Principal }).principal
   const sharp = await loadSharp()
@@ -151,6 +164,17 @@ it('asks before installing FFmpeg in auto, even when nobody has a page open', as
   expect(Components.prototype.found).not.toHaveBeenCalled()
 })
 
+it.each([false, true])('honours 禁止下载 on export without blocking an installed encoder (installed: %s)', async (installed) => {
+  if (installed) installedEncoder()
+  const { turn } = await kernel.agentPrompt('导出当前剪辑，禁止下载。')
+  const reply = async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn)?.reply
+  await expect.poll(reply).toMatch(installed ? /wait_for_run/ : /下载/)
+  expect(Components.prototype.found).not.toHaveBeenCalled()
+  expect((await kernel.session()).questions).toEqual([])
+  const done = expect.objectContaining({ state: 'done' })
+  await expect.poll(async () => (await kernel.session()).filmJob).toEqual(installed ? done : null)
+})
+
 it('never downloads without approval if FFmpeg disappears after the gate', async () => {
   vi.mocked(Components.prototype.present).mockResolvedValueOnce({ path: 'ffmpeg', encoders: ['libvpx-vp9'] })
   expect(await call('export_film', { format: 'webm' })).toMatchObject({ error: true, text: expect.stringContaining('FFmpeg') })
@@ -186,6 +210,60 @@ function installedEncoder() {
   )
 }
 
+const acceptance = async () => JSON.parse((await call('read_film', { parts: ['cut'] })).text).acceptance
+
+it('keeps a verified export over a restart, but not across a different take of exactly the same length', async () => {
+  installedEncoder()
+  const start = await call('export_film', { format: 'webm', captions: 'embedded' })
+  expect(start.text).toMatch(/Not delivered yet.*wait_for_run/)
+  const done = await call('wait_for_run', { runs: ['j1'] })
+  expect(done.text).toContain('已核对成片文件')
+  expect(await acceptance()).toMatchObject({ delivered: true, job: 'j1', shots: 2, ready: 2, captions: 1, seconds: 1 })
+  const { project } = await kernel.session()
+  await kernel.newProject()
+  await kernel.openProject(project.dir)
+  expect(await acceptance()).toMatchObject({ delivered: true })
+  await save({ ...cut, clips: cut.clips.toReversed() })
+  const changed = await acceptance()
+  expect(changed).toMatchObject({ delivered: false, seconds: 1, reason: expect.stringContaining('不一致') })
+  expect((await call('wait_for_run', { runs: [changed.job] })).text).toContain('尚未通过交付核验')
+  await save(cut)
+  expect(await acceptance()).toMatchObject({ delivered: true })
+})
+
+it('matches the requested format, audio and subtitles against the saved film, not the timeline or a sidecar', async () => {
+  installedEncoder()
+  await call('export_film', { format: 'webm', captions: 'srt' })
+  const file = await call('wait_for_run', { runs: ['j1'] })
+  expect(file.text).toContain('The signal')
+  const { project } = await kernel.session()
+  await kernel.newProject()
+  const { session } = await dispatching(project.dir)
+  try {
+    const goal = { shots: 2, seconds: 1, orientation: 'landscape' as const, format: 'webm' as const }
+    expect(await assessFilm(session, goal)).toMatchObject({ delivered: true, captions: 1 })
+    expect((await assessFilm(session, { ...goal, captions: true })).reason).toContain('字幕')
+    expect((await assessFilm(session, { ...goal, format: 'mp4' })).reason).toContain('MP4')
+    expect((await assessFilm(session, { ...goal, silent: true })).reason).toContain('音轨')
+  } finally {
+    await session.close()
+  }
+})
+
+it.each(['removed', 'overwritten'])('withdraws delivery and the link when an inspected file is %s', async (change) => {
+  installedEncoder()
+  await call('export_film', { format: 'webm', captions: 'none' })
+  const wait = () => call('wait_for_run', { runs: ['j1'] })
+  expect((await wait()).text).toContain('已核对成片文件')
+  const file = kernel.assetPath((await episode()).exports[0]!.video.asset)!
+  if (change === 'removed') await rm(file)
+  else await writeFile(file, Buffer.from('00000000', 'hex'))
+  const result = await wait()
+  expect(result.text).toContain('File missing or changed')
+  expect(result.content.some((entry) => entry.type === 'resource_link')).toBe(false)
+  expect(await acceptance()).toMatchObject({ delivered: false, reason: expect.stringContaining('文件') })
+})
+
 it('reports each export in the task that started it, even when a queued film is cancelled before the first ends', async () => {
   installedEncoder()
   const release = Promise.withResolvers<void>()
@@ -200,6 +278,7 @@ it('reports each export in the task that started it, even when a queued film is 
   const started = await call('export_film', { task, exports: [output, output, output] })
   try {
     expect(started.text).toContain('j3: queued')
+    expect(await acceptance()).toMatchObject({ delivered: false, exporting: true, job: 'j1' })
     const cancel = () => call('export_film', { task, cancel: ['j3'] }, { ...principal, mode: { is: 'review' } })
     expect((await cancel()).text).toContain('Not done yet')
     const [question] = (await kernel.session()).questions
@@ -384,6 +463,7 @@ describe.skipIf(!bin)('using the actual film renderer', { timeout: 15_000 }, () 
     const result = await call('wait_for_run', { runs: ['j1'] })
     expect(result.text).toContain('j1: failed')
     expect(result.content.some(({ type }) => type === 'resource_link')).toBe(false)
+    expect(await acceptance()).toMatchObject({ delivered: false, reason: expect.stringContaining('未成功') })
   })
 
   it.each(['cancel', 'stopAgent'])('does not claim a cancellation after the film has landed (%s)', async (how) => {

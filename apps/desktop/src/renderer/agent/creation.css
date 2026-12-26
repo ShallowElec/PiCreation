@@ -1,0 +1,239 @@
+/* Keep the plan in the bar, outside both the editor and the area that holds an agent's stop under the pointer. */
+.frame-header .creation-glance {
+  height: 40px;
+  gap: 12px;
+  padding-inline: 10px 6px;
+  background: var(--sr-s2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.frame-header .creation-glance:is(:hover, [aria-expanded='true']) {
+  background: var(--sr-s4);
+}
+
+.creation-glance > span {
+  display: grid;
+  gap: 2px;
+  line-height: 16px;
+  text-align: left;
+}
+
+.creation-glance strong {
+  color: var(--sr-t1);
+  font-weight: 600;
+}
+
+.creation-stamp strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.creation-glance > :is(.creation-now, .creation-count) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.creation-now {
+  width: clamp(110px, 11vw, 212px);
+}
+
+.creation-now > *,
+.creation-count > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.creation-count {
+  max-width: 116px;
+}
+
+.header-right[data-tight~='1'] .creation-now {
+  width: 104px;
+}
+
+.creation-short,
+.creation-ready,
+.header-right[data-tight~='3'] .creation-steps,
+.header-right[data-tight~='3'] .creation-count,
+.header-right[data-tight~='8'] .creation-now,
+.header-right[data-tight~='8'] .creation-glance > svg {
+  display: none;
+}
+
+.header-right[data-tight~='3'] .creation-ready {
+  display: block;
+}
+
+.header-right[data-tight~='8'] .creation-glance {
+  padding-inline: 6px;
+}
+
+.header-right[data-tight~='10'] > .at-work-slot:has(.creation-glance) {
+  min-width: min-content;
+}
+
+/* At phone widths keep the progress button, approval and stop in reach together. */
+@media (width < 640px) {
+  .frame-header:has(.creation-glance) {
+    grid-template-columns: minmax(28px, 1fr) auto minmax(min(48vw, 200px), 1fr);
+    padding-inline: 4px;
+  }
+
+  .frame-header:has(.creation-glance) .header-pages button {
+    width: clamp(30px, 8.5vw, 44px);
+  }
+
+  .frame-header:has(.creation-glance) .header-left {
+    overflow: hidden;
+  }
+
+  .at-work-slot:has(.creation-glance) .agent-who > span,
+  .header-right[data-tight~='10'] .creation-word {
+    display: none;
+  }
+
+  .header-right[data-tight~='10'] .creation-short {
+    display: inline;
+  }
+
+  .header-right .at-work-slot:has(.creation-glance) :is(.btn, .home-nav-btn) {
+    padding-inline: 4px;
+  }
+
+  .at-work-slot:has(.creation-glance) .at-work:has(.at-work-ask, .mode-badge) {
+    gap: 2px;
+  }
+}
+
+@media (width < 480px) {
+  .at-work-slot:has(.creation-glance) .at-work:has(.mode-badge):has(.at-work-ask) {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(2, 21px);
+    align-items: center;
+  }
+
+  .at-work-slot:has(.creation-glance) .at-work > :not(.mode-badge, .at-work-ask) {
+    grid-row: span 2;
+  }
+
+  .at-work-slot:has(.creation-glance):has(.at-work-ask) .mode-badge .ui-mono {
+    display: none;
+  }
+
+  .at-work-slot:has(.creation-glance) .mode-badge ~ .at-work-ask {
+    height: 21px;
+  }
+}
+
+.flyout.creation-menu {
+  position: fixed;
+  z-index: 80;
+  box-sizing: border-box;
+  width: min(400px, 100vw - 16px);
+  padding: 16px;
+  background: var(--sr-pop);
+}
+
+.creation-plan,
+.creation-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  color: var(--sr-t2);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.creation-plan :is(header, footer),
+.creation-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.creation-plan header > button {
+  margin-inline-start: auto;
+}
+
+.creation-plan footer > span {
+  margin-inline-end: auto;
+  font-size: 12px;
+}
+
+.creation-plan h2 {
+  margin: 0;
+  color: var(--sr-t1);
+  font-size: 16px;
+}
+
+.creation-facts {
+  gap: 6px;
+}
+
+.creation-facts strong {
+  color: var(--sr-t1);
+  font-weight: 500;
+}
+
+.creation-reason {
+  color: var(--sr-warn);
+}
+
+.creation-stats {
+  gap: 8px 20px;
+}
+
+.creation-plan ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.creation-plan li button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr) auto 16px;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 6px;
+  border-radius: 6px;
+  color: var(--sr-t1);
+  text-align: left;
+  font: inherit;
+}
+
+.creation-plan li button:hover {
+  background: var(--sr-s3);
+}
+
+.creation-plan li svg {
+  width: 15px;
+  height: 15px;
+}
+
+.creation-plan li button > :first-child {
+  justify-self: center;
+}
+
+.creation-plan li svg:first-child {
+  color: var(--sr-ok);
+}
+
+.creation-plan li button > :not(:first-child) {
+  color: var(--sr-t3);
+}
+
+.creation-plan textarea {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font: inherit;
+  resize: vertical;
+  user-select: text;
+}

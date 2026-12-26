@@ -13,6 +13,7 @@ import { preview } from '../film/preview'
 import { diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import { watched } from '../film/watched'
+import { rememberFilmExport } from '../filmAcceptance'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessOwner, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
@@ -126,6 +127,7 @@ export function filmRoutes(
   {
     current,
     backends,
+    components,
     ffmpeg,
     library,
     logs,
@@ -140,6 +142,7 @@ export function filmRoutes(
     KernelParts,
     | 'current'
     | 'backends'
+    | 'components'
     | 'ffmpeg'
     | 'library'
     | 'logs'
@@ -342,6 +345,7 @@ export function filmRoutes(
           ...subtitles,
         }
         await keepRecord(s, episodeId, record)
+        rememberFilmExport(s, episodeId, cut, captions, record)
       })
     }
     const filmMs = (pictureLength(cut) / cut.fps) * 1000
@@ -358,8 +362,9 @@ export function filmRoutes(
         await untilStopped(() => ffmpeg(false), signal)
         return null
       } catch (error) {
-        if (error instanceof NoFfmpeg && error.state === 'uninstalled') return { name: 'FFmpeg' }
-        throw error
+        if (!(error instanceof NoFfmpeg) || error.state !== 'uninstalled') throw error
+        const bytes = gateway ? undefined : components.list().find((c) => c.id === 'ffmpeg')?.size
+        return { name: 'FFmpeg', ...(bytes === undefined ? {} : { bytes }) }
       }
     },
     async preview(s: Session, cut: Cut, frames: number[], choice: Choice, ctx: Caller & { signal: AbortSignal }) {

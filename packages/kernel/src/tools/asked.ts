@@ -71,6 +71,17 @@ export async function toldOf(
   const { changes = [], rest } = (await would()) ?? {}
   const told = atMost(changesOf(changes, document, cut).changes ?? [])
   if (!told.changes) return { gives: givenBy(schema, args, document, words) }
+  // A recipe edit shows the model in the diff instead of the named argument.
+  if (words) {
+    for (const { field, before, after } of told.changes) {
+      if (field !== 'recipe.model') continue
+      for (const side of [before, after]) {
+        if (!side || !('text' in side)) continue
+        const name = words(side.text)
+        if (name) side.text = long(cut(name))
+      }
+    }
+  }
   return {
     changes: told.changes,
     gives: [

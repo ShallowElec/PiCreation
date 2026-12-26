@@ -318,11 +318,17 @@ export class View {
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     const from = init()
-    const t0 = performance.now()
+    let last = performance.now()
+    let elapsed = 0
     const length = duration('glide', Math.max(0, ms))
     if (flight) this.flight = length
     const frame = (now: number) => {
-      const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
+      // A paint can predate the request. As with the cards in usePositionGlide, let a stall slow the flight, not skip it.
+      if (now > last) {
+        elapsed += Math.min(50, now - last)
+        last = now
+      }
+      const t = length === 0 ? 1 : Math.min(1, elapsed / length)
       step(from, ease(t))
       if (t >= 1) {
         done?.()

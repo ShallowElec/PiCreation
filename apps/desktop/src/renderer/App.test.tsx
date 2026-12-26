@@ -147,6 +147,14 @@ it('opens an attributed prompt draft on request and sends only what the person r
   expect(prompt).toHaveBeenCalledTimes(1)
 })
 
+it('does not open a proposed prompt after edit access was withdrawn', async () => {
+  const { store, page, point } = listening()
+  await point('agentPrompt', ['Draw the lighthouse'])
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view'] } }))
+  await page.click('去看看')
+  expect(store.state).toMatchObject({ workspace: 'script', agentDrafts: [], agentLine: false })
+})
+
 it('shows the full external address before a separate press opens it, even while following', async () => {
   const { page, point, follow } = listening()
   const open = vi.fn()

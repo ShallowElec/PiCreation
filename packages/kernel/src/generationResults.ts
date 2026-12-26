@@ -34,6 +34,13 @@ export class GenerationResults {
 
   /** A free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
+  readonly #observers = new Map<string, (made: Finished) => void>()
+
+  /** Observe whole batches while their turn is active, including files not selected for display. */
+  watch(turn: string, receive: (made: Finished) => void): () => void {
+    this.#observers.set(turn, receive)
+    return () => this.#observers.delete(turn)
+  }
 
   /** Results added by turn or actor `by`, or with `node`, by call `by` to that picture. */
   generated(by: string, node?: string): number {
@@ -159,6 +166,7 @@ export class GenerationResults {
    */
   finish(made: Finished, origin: RunOrigin | undefined, from: { run?: boolean; paid?: string | undefined }): boolean {
     if (!this.#addResults(made.node, made.results, origin, made.shown)) return false
+    if (origin?.turn !== undefined) this.#observers.get(origin.turn)?.(made)
     this.#use.kept.finish(made, from).catch(this.#use.error)
     this.#use.edits.onDisk(() => void this.#use.kept.written(made).catch(this.#use.error))
     // One the person had called off names no request, and is news all the same: what became of it.
