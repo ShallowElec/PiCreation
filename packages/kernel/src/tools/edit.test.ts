@@ -536,6 +536,71 @@ describe('edit tools', () => {
     expect(await call('edit_recipes', { items: ['p1'], ...storm })).not.toHaveProperty('isError')
   })
 
+  it.each([
+    ['canvas_view', {}],
+    ['find_items', { text: '旁白' }],
+    ['inspect_item', { item: 'x1' }],
+    ['inspect_item', { item: 'x1', textOffset: 0 }],
+  ] as const)('does not mistake a partial %s read for seeing a new ending: %j', async (tool, args) => {
+    const { call, user } = await setup()
+    const before = '船进港。'.repeat(10000)
+    await call('edit_texts', { texts: [{ create: before, name: '旁白' }] })
+    const [id] = Object.keys(doc().nodes)
+    const text = before + '钟声响了。'
+    user('node.setParams', { id, params: { text } })
+    const partial = await call(tool, args)
+    expect(partial.text).not.toContain('钟声响了')
+    expect(await call('edit_texts', { texts: [{ item: 'x1', name: '夜航' }] })).not.toHaveProperty('isError')
+    const stale = await call('edit_texts', { texts: [{ item: 'x1', text: before + '旧结尾' }] })
+    expect(stale).toMatchObject({ isError: true, text: expect.stringContaining('textOffset') })
+    expect(doc().nodes[id!]!.params).toMatchObject({ name: '夜航', text })
+  })
+
+  it('keeps a changed prompt protected until inspection covers it without gaps', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [id] = pictureIds()
+    const prompt = '海边'.repeat(19000) + '听见钟声'
+    user('image.setRecipe', { id, recipe: { prompt, seed: 78 } })
+    await call('find_items', { text: '海边' })
+    expect((await call('edit_recipes', { items: ['p1'], seed: 1 })).text).toContain('seed is now 78')
+    expect(picture(id!)?.recipe?.seed).toBe(78)
+    const page = (textOffset: number, rev?: number) => call('inspect_item', { item: 'p1', textOffset, rev })
+    const edit = () => call('edit_recipes', { items: ['p1'], ...storm })
+    expect((await edit()).isError).toBe(true)
+    const first = JSON.parse((await page(0)).text)
+    expect((await page(first.nextOffset + 1, first.rev)).text).toContain('听见钟声')
+    expect((await edit()).isError).toBe(true)
+    expect(picture(id!)?.recipe?.prompt).toBe(prompt)
+    await page(first.nextOffset, first.rev)
+    expect(await edit()).not.toHaveProperty('isError')
+    expect(picture(id!)?.recipe?.prompt).toBe('暴风雨')
+  })
+
+  it('does not acknowledge a changed prompt snippet through a picture that only shows its beginning', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1'] }] })
+    const source = Object.values(doc().nodes).find((node) => node.type === TEXT)!
+    const text = '海水'.repeat(1800) + '落日'
+    user('node.setParams', { id: source.id, params: { text } })
+    const list = await call('find_items', { text: '灯塔' })
+    expect(list.text).not.toContain('落日')
+    expect((await call('edit_texts', { texts: [{ item: 'x1', text: '夜' }] })).isError).toBe(true)
+    expect(doc().nodes[source.id]?.params.text).toBe(text)
+  })
+
+  it.each(['油画', ''])('allows editing a fully displayed snippet after the person sets it to "%s"', async (text) => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1'] }] })
+    const source = Object.values(doc().nodes).find((node) => node.type === TEXT)!
+    user('node.setParams', { id: source.id, params: { text } })
+    await call('find_items', { text: '灯塔' })
+    expect(await call('edit_texts', { texts: [{ item: 'x1', text: '夜' }] })).not.toHaveProperty('isError')
+    expect(doc().nodes[source.id]?.params.text).toBe('夜')
+  })
+
   it('keeps the LoRAs of a recipe whose description alone changes, though the backend no longer offers them', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
@@ -594,6 +659,23 @@ describe('edit tools', () => {
     expect(await call('create_pictures', { pictures: [{ ...fixed, duration: 2 }] })).toMatchObject(refused)
     expect(await call('edit_recipes', { items: ['p1'], duration: 2 })).toMatchObject(refused)
     expect(doc()).toBe(before)
+  })
+
+  it('protects a prompt the person changed while the inspection only showed a replacement text', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [id] = pictureIds()
+    await call('edit_texts', { texts: [{ create: '晴天', feeds: ['p1'] }] })
+    const join = (mode: string) => call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join: mode }] })
+    await join('replace')
+    const prompt = '人工改稿'.repeat(700)
+    user('image.setRecipe', { id, recipe: { prompt } })
+    expect((await call('inspect_item', { item: 'p1' })).text).not.toContain(prompt)
+    expect(await join('after')).not.toHaveProperty('isError')
+    expect((await call('edit_recipes', { items: ['p1'], ...storm })).isError).toBe(true)
+    expect(picture(id!)?.recipe?.prompt).toBe(prompt)
+    expect((await call('inspect_item', { item: 'p1' })).text).toContain(prompt)
+    expect(await call('edit_recipes', { items: ['p1'], ...storm })).not.toHaveProperty('isError')
   })
 
   it('refuses to change the prompt of a picture whose text replaces it, as the picture is drawn from the text', async () => {

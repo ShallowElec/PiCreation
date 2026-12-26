@@ -51,6 +51,7 @@ export class Handles {
   readonly #next: Partial<Record<HandleKind, number>> = {}
   readonly #read = new Map<string, number>()
   readonly #seen = new Map<string, NodeRecord>()
+  #prefixes?: { rev: number; pages: Map<string, { end: number; version?: string }> }
 
   /** The task slot recorded in the ledger survives a restart, unlike handles for in-memory work. */
   restoreTask(id: string, slot: number): void {
@@ -113,6 +114,25 @@ export class Handles {
       if (node) this.#seen.set(id, node)
       else this.#seen.delete(id)
     }
+  }
+
+  /** Interleaved chunks count as a read only when they cover the same selection from zero at one revision. */
+  readThrough(rev: number, selection: readonly unknown[], start: number, next: number | undefined, version?: string): boolean {
+    if (!start && next === undefined) return true
+    if (this.#prefixes?.rev !== rev) this.#prefixes = { rev, pages: new Map() }
+    const { pages } = this.#prefixes
+    const key = JSON.stringify(selection)
+    const page = pages.get(key)
+    if (start && page && page.version !== version)
+      throw new KernelError('conflict', 'The inspection changed. Start again at textOffset: 0.')
+    const end = page?.version === version ? (page?.end ?? 0) : 0
+    if (start > end) return false
+    if (next !== undefined) {
+      if (next > end) pages.set(key, { end: next, version })
+      return false
+    }
+    pages.delete(key)
+    return true
   }
 
   /** What the actor knows of card `id`: as it last read it, with what it wrote there since. */

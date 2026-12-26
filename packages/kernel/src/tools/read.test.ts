@@ -404,6 +404,21 @@ describe('inspect_item', () => {
     await expect(page(first.nextOffset, first.rev)).rejects.toThrow(/rev/)
   })
 
+  it('refuses to join inspection pages when a backend change moves the prompt without editing the card', async () => {
+    const model = 'moss-image-sft'
+    add(IMAGE, 0, 0, picture('灯塔', recipe('雾'.repeat(40000), model, 7)))
+    let active = info
+    const call = tools(VIEW, () => active)
+    await call('canvas_view')
+    const page = (textOffset: number, rev?: number) => call('inspect_item', { item: 'p1', textOffset, rev })
+    const first = JSON.parse((await page(0)).text)
+    active = { ...info, models: [] }
+    await expect(page(first.nextOffset, first.rev)).rejects.toThrow(/start again/i)
+    const fresh = JSON.parse((await page(0)).text)
+    const last = JSON.parse((await page(fresh.nextOffset, fresh.rev)).text)
+    expect(fresh.chunk + last.chunk).toContain('雾'.repeat(40000))
+  })
+
   it('reads a picture in full, with its inputs by role and its picture made small', async () => {
     const asset = await session.project.putAsset(
       await sharp({ create: { width: 2000, height: 1000, channels: 3, background: '#808080' } })
