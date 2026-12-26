@@ -7,7 +7,9 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
+import { materialResult } from '../materials/results'
 import { skillsIn } from '../mcp/skills'
+import { agent } from '../mcp/testing'
 import { NodeTypes } from '../nodeTypes'
 import { computeCatalog } from '../fixtures/computeCatalog'
 import { questionsIn } from '../fixtures/decided'
@@ -16,6 +18,7 @@ import { Project } from '../project'
 import { askerOf } from '../questions'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, BackendModel } from '../shared/api'
+import type { Principal } from '../shared/auth'
 import type { ComputeTarget } from '../shared/creation'
 import { FRAME } from '../shared/frame'
 import { IMAGE, PROMPT, type ImageParams, type Recipe, type Result } from '../shared/image'
@@ -182,6 +185,7 @@ function tools(
   registry.register(readSkill(skills))
   registerReadTools(registry, {
     views,
+    materialResult,
     backends: (of) => (typeof models === 'function' ? models(of) : models),
     budget: () => null,
     spend: new SpendGate({ session: () => session, budget: () => null, ask: unused, warn: unused }),
@@ -206,8 +210,8 @@ function tools(
     ...(account === undefined ? {} : { account }),
     ...(compute && { compute }),
   }
-  return async (name: string, args: unknown = {}, audience: Audience = 'builtin') => {
-    const out = await dispatcher.call(name, args, caller, { audience, tier: 'read' })
+  return async (name: string, args: unknown = {}, scope: { audience?: Audience; principal?: Principal } = {}) => {
+    const out = await dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'read', ...scope })
     if (out.isError) throw new Error(out.text)
     return out
   }
@@ -258,7 +262,7 @@ describe('read_skill', () => {
   })
 
   it('refuses a direct MCP call even with a valid skill name', async () => {
-    await expect(tools()('read_skill', { name: 'domain' }, 'mcp')).rejects.toThrow(/There is no tool read_skill/)
+    await expect(tools()('read_skill', { name: 'domain' }, { audience: 'mcp' })).rejects.toThrow(/There is no tool read_skill/)
   })
 })
 
@@ -369,6 +373,37 @@ describe('find_items', () => {
 })
 
 describe('inspect_item', () => {
+  it('keeps the selected and latest takes visible even with a long history and prompt', async () => {
+    const r = recipe('雾中灯塔'.repeat(10_000), 'moss-image-sft', 7)
+    add(IMAGE, 0, 0, {
+      ...picture(
+        '灯塔',
+        r,
+        Array.from({ length: 24 }, (_, i) => result(r, 100 + i)),
+      ),
+      current: 1,
+    })
+    const call = tools(VIEW)
+    await call('canvas_view')
+    const { text } = await call('inspect_item', { item: 'p1' })
+    expect(text).toMatch(/^#2 · 96×64 · seed 101 /m)
+    expect(text).toMatch(/^#24 · 96×64 · seed 123 /m)
+    expect(text).not.toContain('addMaterials')
+    const earlier = await call('inspect_item', { item: 'p1', result: 3 })
+    expect(earlier.text).toMatch(/^#3 · 96×64 · seed 102 /m)
+    expect(earlier.text).toMatch(/^#2 · 96×64 · seed 101 /m)
+    expect(earlier.text).toMatch(/^#24 · 96×64 · seed 123 /m)
+    expect(earlier.text.match(/^Results \(/gm)).toHaveLength(1)
+    expect(earlier.text).not.toContain('[Cut short')
+    expect(earlier.text).toContain('textOffset:0')
+    const page = (textOffset: number, rev?: number) => call('inspect_item', { item: 'p1', result: 3, textOffset, rev })
+    const first = JSON.parse((await page(0)).text)
+    const tail = JSON.parse((await page(first.nextOffset, first.rev)).text)
+    expect(first.chunk + tail.chunk).toContain(`"prompt":"${r.prompt}"`)
+    add(IMAGE, 400, 0, picture('另一张', null))
+    await expect(page(first.nextOffset, first.rev)).rejects.toThrow(/rev/)
+  })
+
   it('reads a picture in full, with its inputs by role and its picture made small', async () => {
     const asset = await session.project.putAsset(
       await sharp({ create: { width: 2000, height: 1000, channels: 3, background: '#808080' } })
@@ -377,7 +412,7 @@ describe('inspect_item', () => {
     )
     const r = recipe('雾中灯塔', 'moss-image-sft', 7)
     const source = add(IMAGE, 0, 0, picture('参考', null, [{ asset, width: 2000, height: 1000 }]))
-    const target = add(IMAGE, 400, 0, picture('灯塔', r, [{ ...result(r, 7, 20), liked: true }]))
+    const target = add(IMAGE, 400, 0, picture('灯塔', r, [{ ...result(r, 7, 20), asset, liked: true }]))
     session.execute(
       { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: target, port: 'reference' } } },
       undefined,
@@ -389,9 +424,18 @@ describe('inspect_item', () => {
     expect(text).toContain('"prompt":"雾中灯塔"')
     expect(text).toContain(`Inputs: reference from ${sourceHandle}.`)
     expect(text).toMatch(/^#1 · 96×64 · seed 7 · made 2026-11-20T00:00Z · liked$/m)
+    const principal = agent(['view', 'edit', 'own'])
+    const inspect = (item: string | undefined) => call('inspect_item', { item }, { principal })
+    expect((await inspect(sourceHandle)).text).not.toContain('addMaterials')
+    expect((await inspect(targetHandle)).text).toContain(`/${target}/${asset}"`)
+    // An undone card deletion can leave its picture in the trash until an edit needs it.
+    await session.project.trashFiles([asset])
+    const before = session.project.peekAsset(asset)
+    expect((await inspect(targetHandle)).text).not.toContain('addMaterials')
     const shown = await call('inspect_item', { item: sourceHandle, images: true })
     const meta = await sharp(Buffer.from(shown.images?.[0]?.data ?? '', 'base64')).metadata()
     expect([shown.images?.[0]?.asset, meta.format, meta.width, meta.height]).toEqual([asset, 'webp', 1568, 784])
+    expect(session.project.peekAsset(asset)).toBe(before)
   })
 
   it.each([

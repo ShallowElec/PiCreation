@@ -2084,6 +2084,39 @@ describe('the MCP endpoint', () => {
     expect((await post(await headers(), 'tools/list')).status).toBe(status)
   })
 
+  it('offers the selected generation for the library only to agents with edit and personal access', async () => {
+    const params = picture('港口定稿', await backendReady)
+    const first = await kernel.importImage(new Uint8Array(PNG))
+    const latest = await kernel.importImage(await photo(1).jpeg().toBuffer())
+    params.results = [first, latest].map((asset, at) => ({ asset, width: 1, height: 1, made: { at, recipe: params.recipe!, inputs: [] } }))
+    await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    await kernel.saved()
+    const inspect = async (token: string, result?: number) => {
+      const found = await tool(token, 'find_items', { text: params.name })
+      const item = /\bp\d+\b/.exec(found.content[0]!.text)![0]
+      const reply = await tool(token, 'inspect_item', { item, result })
+      expect(reply.isError).toBeUndefined()
+      return reply.content[0]!.text
+    }
+    const { token } = await agentToken(['view', 'edit', 'own'])
+    const offered = await inspect(token)
+    const result = /"result":"([^"]+)"/.exec(offered)![1]!
+    expect(offered).not.toContain(dir)
+    expect(offered).not.toContain(latest)
+    expect(await inspect(token, 2)).not.toContain('addMaterials')
+    for (const scopes of [
+      ['view', 'own'],
+      ['view', 'edit'],
+    ] satisfies Scope[][])
+      expect(await inspect((await agentToken(scopes)).token)).not.toContain(result)
+    const lines = [{ id: 'addMaterials', args: [[{ result }]] }]
+    const preview = await tool(token, 'do_actions', { lines, check: true })
+    expect(JSON.parse(preview.content[0]!.text)).toMatchObject([{ id: 'addMaterials', status: 'check' }])
+    const [kept] = await kernel.addMaterials([{ result }])
+    if (!kept || 'reason' in kept) throw new Error(kept?.reason)
+    expect(await kernel.readMaterials([kept.id])).toMatchObject([{ hash: first.slice(0, 64) }])
+  })
+
   it('gives an agent the file of a photo as it shows, not as the camera stored it', async () => {
     const asset = await kernel.importImage(new Uint8Array(await photo(6).jpeg().toBuffer()))
     const headers = { authorization: `Bearer ${(await agentToken(['view'])).token}` }

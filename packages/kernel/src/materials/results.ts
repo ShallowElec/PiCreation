@@ -10,7 +10,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { NodeRecord } from '@picreation/core'
 import type { MediaKind } from '@picreation/plugin-api'
 import { migrate, type RawProject } from '../formats'
-import { ASSETS, readProjectFile, writeAtomic } from '../project'
+import { ASSETS, readProjectFile, writeAtomic, type Project } from '../project'
 import { projectKey } from '../projects'
 import type { ProjectSummary } from '../shared/api'
 import { ran, readImage, type GenerationRecord, type Recipe } from '../shared/image'
@@ -64,6 +64,13 @@ interface ProjectResultsOptions {
 
 const isGone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
+const projectResultId = (key: string, node: string, asset: string): string => `${key}/${node}/${asset}`
+
+/** The library indexes active assets only. Inspecting a card must not restore a file from the trash. */
+export function materialResult(project: Project, node: string, asset: string): string | undefined {
+  if (project.peekAsset(asset) === join(project.dir, ASSETS, asset)) return projectResultId(projectKey(project.dir), node, asset)
+}
+
 /** What the runs of a project made, as its cards tell of it, of that whose files are there. */
 async function resultsOf({ key, dir }: ListedProject): Promise<Made[]> {
   const file = migrate(JSON.parse(await readProjectFile(dir)) as RawProject)
@@ -76,7 +83,14 @@ async function resultsOf({ key, dir }: ListedProject): Promise<Made[]> {
     const { name = '', results = [] } = readImage(card) ?? {}
     for (const result of results)
       if (ran(result) && assets.has(result.asset))
-        found.push({ media: result, made: result.made, liked: result.liked ?? false, id: `${key}/${node}/${result.asset}`, node, name })
+        found.push({
+          media: result,
+          made: result.made,
+          liked: result.liked ?? false,
+          id: projectResultId(key, node, result.asset),
+          node,
+          name,
+        })
   }
   return found
 }

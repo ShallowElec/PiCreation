@@ -66,6 +66,10 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
         },
       })
     if (id === 'queryMaterials' || id === 'addMaterials') entry.synonyms.push('project results', '生成结果', '项目结果')
+    if (id === 'saveCollection') entry.synonyms.push('新建合集', '新建素材集', 'create collection')
+    if (id === 'queryMaterials') entry.synonyms.push('查看合集', 'collection contents')
+    if (id === 'addMaterials') entry.synonyms.push('收集生成结果')
+    if (id === 'addMaterials' || id === 'changeMaterials') entry.synonyms.push('加入合集', 'add to collection')
     if (id === 'queryModels') entry.synonyms.push('edit_studio', '创作工具箱', ...Object.keys(studioTitle), ...Object.values(studioTitle))
     if (source === 'page' || source === 'shell') {
       const input = pageInputs[id]
@@ -222,6 +226,7 @@ const examples: Readonly<Record<string, unknown>> = {
   document: { path: 'nodes' },
   settings: { handle: 'setting.wheel' },
   projectMedia: ['0123456789abcdef'],
+  saveCollection: [{ name: 'References' }],
   queryMaterials: [{ in: 'results' }],
   addMaterials: [[{ result: `0123456789abcdef/shot1/${'a'.repeat(64)}.mp4` }]],
   colabPreview: ['p1', `${'a'.repeat(64)}.png`],
@@ -288,12 +293,13 @@ function example(schema: Schema, root = schema, refs: readonly string[] = []): u
 const personal = 'A hint only. Not created until the person submits the form; the secret appears only there.'
 
 export const resultLookup =
-  'For project results, read_app queryMaterials with args [{"in":"results"}]. Copy each matching tiles[].id into result, not params.results[].asset or hash.'
+  'With edit and own access, inspect_item gives {result} for the selected generation before edit steps when the local library is available. ' +
+  'For indexed takes copy tiles[].id from read_app queryMaterials with args [{"in":"results"}], not the asset filename or hash.'
 export const resultIndex =
   'Indexing is asynchronous. read_app openMaterials (args: []) only reports state; if looking is true, query again after it clears. ' +
-  'For a missing saved generation in your own open project, use read_app listProjects (args: []) for the key of the open:true row without owner. ' +
-  'Read document (e.g. args: {"handle":"p1"}) for the node id (not the handle) and params.results[n].asset. ' +
-  'Join those values as key/id/asset for addMaterials result. It checks the project if the id is not indexed.'
+  'For several cards, even before indexing: batch listProjects (args: []) and document (args: {"handle":"p1"} per card) in one read_app. ' +
+  'Use the key of the open:true project without owner, the document node id (not the handle) and params.results[n].asset (n = params.current, zero-based, not necessarily the newest). ' +
+  'Pass key/id/asset as result for saved generations. addMaterials checks the project if the id is not indexed.'
 
 /** Result types on RPC definitions are erased at runtime. Describe the useful values, not the transport envelope. */
 const outputs: Readonly<Record<string, string>> = {
@@ -325,11 +331,14 @@ const outputs: Readonly<Record<string, string>> = {
   createShare: 'Share link details.',
   listShares: 'Active share links.',
   openMaterials: 'Read-only library state, including counts.results and looking while indexing. Does not start a refresh.',
-  queryMaterials: `{tiles, total, facets}. For addMaterials use tiles[].id from in:"results". ${resultIndex}`,
-  readMaterials: 'Details of the requested materials.',
-  addMaterials: `In input order: {id, was: new|there|bin} or {reason} on failure. Retry only failed items. ${resultLookup} ${resultIndex}`,
+  queryMaterials: `{tiles, total, facets}. Use in:{"collection":"id"} to verify a collection. ${resultLookup} ${resultIndex}`,
+  readMaterials: 'Details by id. A project result’s result.material points to the existing library item, if any.',
+  addMaterials: `Pass [entries, collectionId] to add to a collection. In input order: {id, was: new|there|bin} or {reason} on failure. Retry only failed items. ${resultLookup} ${resultIndex}`,
+  changeMaterials:
+    'To keep other memberships, pass [[materialId], {"collections":{"add":[collectionId]}}]. Use the material id, not a project result id.',
   linkMaterials: 'Linked folder id.',
-  saveCollection: 'Collection id.',
+  saveCollection:
+    'Collection id. Give this line as:"album" and use {"$":"album"} as the second argument of addMaterials in the same batch. List collections with read_app openMaterials.',
   materialProblems: 'Materials the app could not read.',
   queryModels:
     '{models, total, facets, disk} for the model library. For local editing use find_models with the studio kind or Chinese title, then edit_studio with project handles.',

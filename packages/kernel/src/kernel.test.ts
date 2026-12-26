@@ -2083,6 +2083,9 @@ describe('unused files', () => {
     expect(await kernel.cleanUnused()).toMatchObject({ count: 1 })
     expect(await readdir(assets)).toEqual([])
     await kernel.undo()
+    const { body } = await modern({ fetch: kernel.mcp }, agent(['view']), 'resources/read', { uri: `picreation://asset/${asset}` })
+    expect(body.result?.['contents']).toMatchObject([{ blob: Buffer.from(png(1)).toString('base64') }])
+    expect(await readdir(assets)).toEqual([])
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(png(1)))
   })
 
