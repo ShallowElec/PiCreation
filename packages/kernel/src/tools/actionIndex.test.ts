@@ -68,6 +68,15 @@ it.each([
   ['外观', '设置', 'setting.defaultSky'],
   ['appearance', 'settings', 'setting.motion'],
   ['默认引擎', '', 'runOn'],
+  ['默认引擎', '设置', 'runOn'],
+  ['set default engine', 'settings', 'runOn'],
+  ['模型运行位置', '设置', 'runOn'],
+  ['运行于', '画布', 'runOn'],
+  ['change default image model', 'settings', 'setting.model'],
+  ['默认图片尺寸', '设置', 'setting.size'],
+  ['滚轮平移', '设置', 'setting.wheel'],
+  ['starry canvas background', 'settings', 'setting.defaultSky'],
+  ['canvas background', 'settings', 'shell.saveDeviceBackground'],
   ['runsOn', '', 'runOn'],
   ['语义选区', '', 'queryModels'],
   ['videoEdit', '', 'queryModels'],
@@ -86,11 +95,29 @@ it.each([
   expect(hits.map(({ id }) => id)).toContain(expected)
 })
 
+it('offers the default model before a change of where that model runs', async () => {
+  const { hits } = await find({ at: '设置', words: '设置默认模型' })
+  expect(hits[0]?.id).toBe('setting.model')
+})
+
 it('offers places and counts after a miss, and pages summaries without repeating an action', async () => {
   const { hits, places } = await find({ words: 'zzz-not-an-action' })
   expect(hits).toEqual([])
   expect(places?.map((place) => place.at)).toEqual(Object.keys(PLACES))
-  expect(places?.reduce((sum, place) => sum + place.count, 0)).toBe(actions().size)
+  const listed = new Set<string>()
+  for (const place of places!) {
+    const ids: string[] = []
+    let next: Page['next'] = { offset: 0 }
+    while (next) {
+      const page = await find({ at: place.at, ...next })
+      ids.push(...page.hits.map(({ id }) => id))
+      next = page.next
+    }
+    expect(ids, place.at).toHaveLength(place.count)
+    expect(new Set(ids).size, place.at).toBe(place.count)
+    for (const id of ids) listed.add(id)
+  }
+  expect(listed).toEqual(new Set(actions().keys()))
   const first = await find({})
   expect(first.hits.length).toBeGreaterThanOrEqual(10)
   expect(first.hits.length).toBeLessThanOrEqual(20)

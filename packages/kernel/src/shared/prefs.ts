@@ -18,7 +18,7 @@ export const settingsSchema = z.object({
 })
 export const preferencesSchema = z.object({
   wheel: z.enum(['zoom', 'pan']).meta(risks()),
-  sky: z.boolean().meta(risks()),
+  sky: z.boolean().describe('Show a starry canvas on next open only on devices without a saved background.').meta(risks()),
   minimap: z.enum(['auto', 'shown', 'hidden']).meta(risks()),
   motion: z.enum(['system', 'off', 'slow', 'normal', 'fast']).meta(risks()),
   depthView: z.boolean().meta(risks()),
