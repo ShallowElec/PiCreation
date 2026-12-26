@@ -1,9 +1,77 @@
+/* Unselected cards keep their one-line footprint. The active prompt has room for a second row of tools. */
+.creative-tools {
+  --tool-height: 20px;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 72%;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+
+  & .chip-wrap {
+    flex: none;
+  }
+
+  & .chip {
+    min-height: var(--tool-height);
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--ui-lift);
+    color: var(--ui-dim);
+    font-size: 12px;
+    white-space: nowrap;
+
+    &.warn {
+      background: var(--sr-warn-soft);
+      color: var(--sr-warn);
+    }
+
+    &:is(:hover, :focus-visible, [aria-expanded='true']) {
+      color: var(--pia-sun);
+    }
+  }
+}
+
+.card2d-line:has(textarea) > .creative-tools {
+  --tool-height: 24px;
+  margin-top: 4px;
+  max-width: 52%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  overflow: visible;
+}
+
+/* Beside a docked prompt the snippet button occupies the last 30 px of the line. */
+.card2d-body[data-prompt='beside'] .card2d-line:has(> .card2d-snippet-add) > .creative-tools {
+  margin-right: 30px;
+}
+
+.menu.creative-message {
+  max-width: min(24em, 85vw);
+
+  & p {
+    margin: 0;
+    padding: 6px 10px;
+    color: var(--ui-dim);
+    line-height: 1.5;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  & [role='alert'] {
+    color: var(--sr-err);
+  }
+}
+
 .layout-trigger {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 4px;
-  min-height: 20px;
+  min-height: var(--tool-height, 20px);
+  white-space: nowrap;
   padding: 0 6px;
   border-radius: 6px;
   color: var(--ui-dim);
@@ -19,16 +87,6 @@
   &:is(:hover, :focus-visible) {
     color: var(--pia-sun);
   }
-}
-
-.card2d-line:has(textarea) > .layout-trigger {
-  margin-top: 4px;
-  min-height: 24px;
-}
-
-/* Beside a docked prompt the snippet button occupies the last 30 px of the line. */
-.card2d-body[data-prompt='beside'] .card2d-line:has(> .card2d-snippet-add) > .layout-trigger {
-  margin-right: 30px;
 }
 
 .layout-editor::backdrop {

@@ -191,7 +191,7 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
   return copied.nodes.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))
 }
 
-type Media = { asset?: unknown; poster?: unknown }
+type Media = { asset?: unknown; poster?: unknown; drawing?: { base?: unknown } }
 /** A recipe as a copied card may hold it, naming the workflow file its model came from. */
 type Sourced = { source?: { asset?: unknown } }
 /** An edit step's call as a copied card may hold it, whose settings may name files; and a result a step made with one. */
@@ -207,7 +207,7 @@ export function assetsOf(copied: Copied): string[] {
   // A video's poster is a file of its own beside the video.
   const add = (m: Media) => {
     // A plugin's node type keeps params nothing checks, and the kernel refuses a paste naming anything but asset ids.
-    for (const v of [m.asset, m.poster]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
+    for (const v of [m.asset, m.poster, m.drawing?.base]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   for (const n of copied.nodes) {
     const { results = [], recipe } = n.params as {

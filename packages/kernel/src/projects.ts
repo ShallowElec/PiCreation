@@ -25,7 +25,7 @@ import {
   unusable,
   writeAtomic,
 } from './project'
-import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
+import { SETTLED, type MovedProject, type ProjectModels, type ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { EXPORTING_NOW } from './shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
@@ -35,6 +35,8 @@ import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
+import type { Job } from './backend'
+import { KeptRuns, lacks, type PaidRequest } from './keptRuns'
 
 const FILE = 'project.json'
 /** In the projects folder; the dot keeps it out of the listing. */
@@ -855,12 +857,40 @@ export class Projects {
    * leaves every project as it was. A project this app cannot read is left as it is. The open project is closed first
    * when it is taken down: its next save, an edit or a run that finishes, would write the newer format again.
    */
-  async downgrade(to: number, force: boolean): Promise<{ dir: string; name: string; lost: string[] }[]> {
+  async downgrade(to: number, force: boolean, dataDir: string): Promise<{ dir: string; name: string; lost: string[] }[]> {
+    // Only project.json goes down. An older app would silently omit the design when resuming a job from the journal.
+    const incompatible = (job: Job | undefined, request?: PaidRequest['request']) =>
+      to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)
+    const checkRuns = async ({ dir, name }: Pick<ProjectSummary, 'dir' | 'name'>) => {
+      const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, dir), (cause) => {
+        throw new KernelError('refused', `「${name}」的任务记录无法读取：请先打开项目核对队列，再回退版本`, { cause })
+      })
+      const finished = kept.finished()
+      if (finished.length) {
+        const { document } = parseProjectFile(JSON.parse(await readProjectFile(dir)) as RawProject)
+        if (finished.some((made) => lacks(document, made)))
+          throw new KernelError('refused', `「${name}」有生成结果还没有保存：请先打开项目恢复并保存结果，再回退版本`)
+      }
+      if (
+        kept.list().some(({ job }) => incompatible(job)) ||
+        kept.paid().some(({ status, of, request }) => {
+          if (status !== 'sending' && status !== 'sent' && SETTLED.has(status)) return false
+          return incompatible(of?.kind === 'generate' ? of.job : undefined, request)
+        })
+      )
+        throw new KernelError('refused', `「${name}」有旧版无法继续的生成任务：请先打开项目，在队列中完成或取消任务并保存结果，再回退版本`)
+    }
     const above = (await this.list(OWNER)).filter((s) => !s.missing && s.problem === undefined && s.format > to)
+    await Promise.all(above.map(checkRuns))
     const plan = await Promise.all(above.map(async ({ dir, name }) => ({ dir, name, lost: await Project.downgradeLoss(dir, to) })))
     if (!force && plan.some((p) => p.lost.length > 0)) return plan
     const open = this.#open()
-    if (plan.some((p) => resolve(p.dir) === open)) await this.#o.close()
+    const closing = plan.find((p) => resolve(p.dir) === open)
+    if (closing) {
+      await this.#o.close()
+      // Closing waits for runs and their last writes, which may have changed the journal since the check.
+      await checkRuns(closing)
+    }
     for (const { dir } of plan) await Project.downgrade(dir, to)
     return plan
   }

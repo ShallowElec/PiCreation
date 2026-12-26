@@ -14,6 +14,7 @@ import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { appendWhole } from './append'
 import type { FileStore } from './fileStore'
 import type { Principal } from './shared/auth'
+import { migrateSubmitted } from './shared/creationMigration'
 import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import {
@@ -262,6 +263,8 @@ export class WorkerJobs {
     })
     const first = events[0]
     if (first?.type !== 'queued') throw new Error(`job journal ${file} does not begin with its request`)
+    // Queued jobs run from this request after a restart, without rebuilding it from the client's project.
+    first.request = migrateSubmitted(first.request) as JobRequest
     const job: Job = {
       id,
       n: first.n,

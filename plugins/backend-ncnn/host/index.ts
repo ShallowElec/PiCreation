@@ -11,7 +11,7 @@ import type {
   PluginContext,
 } from '@picreation/plugin-api'
 import { Binaries } from './binaries.ts'
-import { generateImage, imageChoices, imageProblem } from './images.ts'
+import { checkControl, generateImage, imageChoices, imageProblem } from './images.ts'
 import { interpolate, rifeChoice, rifeProblem } from './rife.ts'
 import { superResolution } from './superResolution.ts'
 import { upscale, upscaleChoices, upscaleProblem } from './upscale.ts'
@@ -161,7 +161,15 @@ class Ncnn implements Backend {
 
   async check(r: GenerateRequest): Promise<CheckResult> {
     const reason = this.#problem(r)
-    return reason ? { ok: false, reason } : { ok: true }
+    if (reason) return { ok: false, reason }
+    if (r.control && r.planning !== true) {
+      try {
+        await checkControl({ ctx: this.#ctx, request: r })
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : '无法读取控制图' }
+      }
+    }
+    return { ok: true }
   }
 
   async generate(request: GenerateRequest, job: JobContext): Promise<Made> {

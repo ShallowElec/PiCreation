@@ -6,7 +6,6 @@ import {
   promptSource,
   readImage,
   runnableModels,
-  runSockets,
   wordsTaken,
   type Provenance,
   type Recipe,
@@ -16,6 +15,7 @@ import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/sh
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { composePrompt } from '@picreation/kernel/shared/text'
 import * as act from '../../actions'
+import { pictureInputIssue } from '../../actions/image'
 import { api } from '../../bridge'
 import { machineCard } from '../../chrome/settings/MachineBilling'
 import { lacksTier } from '../../labels'
@@ -177,7 +177,7 @@ export function stopOf(store: Store, id: string): Stop | null {
   if (lost) return awayStop(lost)
   const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
   if (recipe) return recipe
-  const input = cardInputIssue(store.state.backend, p.recipe, runSockets(store.state.doc, id, p.recipe, store.state.backend))
+  const input = pictureInputIssue(store.state.doc, id, p.recipe, store.state.backend)
   if (input) return { input }
   return wordless(store, id) ? 'prompt' : null
 }

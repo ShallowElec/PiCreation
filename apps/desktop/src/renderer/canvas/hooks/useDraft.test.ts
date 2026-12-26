@@ -181,18 +181,45 @@ it.each<[string, act.Draft['inputs'], string[]]>([
   expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
 })
 
-it.each<[string, Recipe['plugins']]>([
-  ['laid out a subject', { 'picreation.backend-moss': { regions: [{ label: 'object', caption: '灯塔', bbox: [0.1, 0.1, 0.4, 0.7] }] } }],
-  ['picked a palette', { 'picreation.diffusion-servers': { style: { palette: ['#FA8072'] } } }],
-])('keeps a picture when the person %s before writing the overall description', async (_, plugins) => {
+it('creative tools leave no empty picture after the last design choice is cleared', async () => {
+  const execute = vi.spyOn(api, 'execute').mockClear()
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), creation: { transparent: true } }))
+  await page.settle(() => seen.drafting.changeDraft((draft) => act.patchDraft(store, draft, { creation: {} })))
+  expect(seen.drafting.draft?.recipe).not.toHaveProperty('creation')
+  await react(() => seen.drafting.leaveDraft())
+  expect(seen.drafting.draft).toBeNull()
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it.each<[string, Recipe['creation']]>([
+  ['laid out a subject', { regions: [{ label: 'object', caption: '灯塔', bbox: [0.1, 0.1, 0.4, 0.7] }] }],
+  ['hid an unfinished box', { regions: [{ label: 'text', caption: '', bbox: [0, 0, 1, 1], hidden: true }] }],
+  ['picked a palette', { style: { palette: ['#FA8072'] } }],
+  ['requested transparency', { transparent: true }],
+  [
+    'planned motion',
+    {
+      motion: {
+        subject: '海鸥',
+        points: [
+          { x: 0, y: 0, t: 0 },
+          { x: 1, y: 1, t: 1 },
+        ],
+      },
+    },
+  ],
+])('keeps a picture when the person %s before writing the overall description', async (_, creation) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   execute.mockClear()
   const store = storeOf({})
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
-  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), plugins }))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), creation }))
   await react(() => seen.drafting.leaveDraft())
-  expect(execute.mock.calls.map(([r]) => r)).toMatchObject([{ command: 'node.create', args: { params: { recipe: { plugins } } } }])
+  expect(execute.mock.calls.map(([r]) => r)).toMatchObject([{ command: 'node.create', args: { params: { recipe: { creation } } } }])
 })
 
 it.each<[string, (drafting: DraftState) => unknown]>([

@@ -1,48 +1,6 @@
+import { colors, joints, limbs, poseRadius, type Drawing } from '@picreation/kernel/shared/drawing'
 import type { Point } from './camera'
 
-// COCO-18, frontal view. The model reads limb colours by connection order, not by either endpoint.
-const joints: [string, number, number][] = [
-  ['鼻尖', 0, -38],
-  ['颈部', 0, -28],
-  ['右肩', -10, -27],
-  ['右肘', -16, -12],
-  ['右手腕', -20, 1],
-  ['左肩', 10, -27],
-  ['左肘', 16, -12],
-  ['左手腕', 20, 1],
-  ['右髋', -7, 2],
-  ['右膝', -9, 22],
-  ['右脚踝', -11, 43],
-  ['左髋', 7, 2],
-  ['左膝', 9, 22],
-  ['左脚踝', 11, 43],
-  ['右眼', -2, -40],
-  ['左眼', 2, -40],
-  ['右耳', -5, -38],
-  ['左耳', 5, -38],
-]
-const limbs: [number, number][] = [
-  [1, 2],
-  [1, 5],
-  [2, 3],
-  [3, 4],
-  [5, 6],
-  [6, 7],
-  [1, 8],
-  [8, 9],
-  [9, 10],
-  [1, 11],
-  [11, 12],
-  [12, 13],
-  [1, 0],
-  [0, 14],
-  [14, 16],
-  [0, 15],
-  [15, 17],
-]
-export const jointNames = joints.map(([name]) => name)
-const colors = joints.map((_, i) => `hsl(${i * 20} 100% 50%)`)
-const radius = (width: number, height: number) => Math.max(1, Math.min(width, height) / 128)
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
 
 /** Use one scale for both axes, even on a very wide or tall shot. */
@@ -51,9 +9,20 @@ export function standing(width: number, height: number, center = 0.5): Point[] {
   return joints.map(([, x, y]) => ({ x: width * center + x * unit, y: height / 2 + y * unit }))
 }
 
+/** Dragging, keyboard nudges and rigid scaling work in output pixels; only the saved positions are relative. */
+export function poseInFrame(drawing: Drawing | undefined, width: number, height: number): Point[][] {
+  return drawing?.kind === 'pose'
+    ? drawing.people.map((pose) => pose.map(({ x, y }) => ({ x: x * width, y: y * height })))
+    : [standing(width, height)]
+}
+
+export function poseDrawing(people: Point[][], width: number, height: number): Drawing {
+  return { kind: 'pose', people: people.map((pose) => pose.map(({ x, y }) => ({ x: x / width, y: y / height }))) }
+}
+
 /** A joint moves alone. At the frame boundary a whole person stops or changes scale as one, without bending. */
 export function adjustPose(points: Point[], width: number, height: number, joint: number, dx: number, dy: number, scale = 1): Point[] {
-  const r = radius(width, height)
+  const r = poseRadius(width, height)
   const at = points[joint]
   if (at) return points.with(joint, { x: clamp(at.x + dx, r, width - r), y: clamp(at.y + dy, r, height - r) })
   const xs = points.map((p) => p.x)
@@ -73,7 +42,7 @@ export function adjustPose(points: Point[], width: number, height: number, joint
 }
 
 export function drawPose(ctx: CanvasRenderingContext2D, points: Point[]) {
-  const r = radius(ctx.canvas.width, ctx.canvas.height)
+  const r = poseRadius(ctx.canvas.width, ctx.canvas.height)
   ctx.globalAlpha = 0.6
   limbs.forEach(([from, to], i) => {
     const a = points[from]!,

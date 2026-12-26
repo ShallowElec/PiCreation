@@ -273,6 +273,32 @@ const two: Parameters<typeof fitRecipe>[1] = {
   ],
 }
 
+it.each([
+  [
+    'an out-of-frame coordinate',
+    [
+      { x: 0, y: 0, t: 0 },
+      { x: 1.1, y: 1, t: 1 },
+    ],
+  ],
+  [
+    'a zero-length interval',
+    [
+      { x: 0, y: 0, t: 0 },
+      { x: 1, y: 1, t: 0 },
+      { x: 0, y: 0, t: 1 },
+    ],
+  ],
+  [
+    'an incomplete trip',
+    [
+      { x: 0, y: 0, t: 0 },
+      { x: 1, y: 1, t: 0.5 },
+    ],
+  ],
+])('rejects a saved path with %s before it can become prompt guidance', (_, points) => {
+  expect(recipeSchema.safeParse({ ...recipe, creation: { motion: { subject: '落叶', points } } }).success).toBe(false)
+})
 describe('fitRecipe', () => {
   it.each(['pose', 'lineart'])('does not reuse the other family’s adapter or relabel a %s drawing as depth', (kind) => {
     const models = ['z', 'q'].map((id) => ({
@@ -280,7 +306,8 @@ describe('fitRecipe', () => {
       family: id,
       name: id,
       tiers: [],
-      capabilities: ['text-to-image', 'control', 'control-studio'],
+      capabilities: ['text-to-image', 'control'],
+      creative: { drawing: { kinds: ['pose' as const, 'scribble' as const], fullRange: true } },
     }))
     const controls = [
       { id: 'ca', family: 'z', name: 'A', kinds: ['depth', 'pose', 'scribble'] },
@@ -289,7 +316,7 @@ describe('fitRecipe', () => {
     const current = { ...recipe, model: 'q', control: { ...recipe.control, adapter: 'cb', kind, start: 0.2 } }
     const available = { ...nothingOffered, models, controls, capabilities: [] }
     const next = fitChange(current, { model: 'z' }, available)
-    expect(next.control).toEqual({ ...recipe.control, adapter: '', kind })
+    expect(next.control).toEqual({ ...recipe.control, adapter: '', kind, start: 0.2 })
     const resized = fitChange(next, { width: 768 }, available)
     expect(resized.control).toEqual(next.control)
   })

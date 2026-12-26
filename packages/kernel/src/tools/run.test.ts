@@ -1,6 +1,6 @@
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall } from '@picreation/agent/testing'
 import type { Actor } from '@picreation/core'
-import type { Cost } from '@picreation/plugin-api'
+import type { Cost, CreativeTools } from '@picreation/plugin-api'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1126,12 +1126,13 @@ describe('catalogue runs', () => {
   it('previews and applies the layout supported by the chosen copy only after approving the new location', async () => {
     const { call, answer, catalog, model, worker, other, placed } = await rentedModel()
     catalog.runsOn[model] = worker.id
-    catalog.models.find((m) => m.id === model && m.backend === worker.id)!.capabilities = ['text-to-image', 'moss-layout']
-    catalog.models.find((m) => m.id === model && m.backend === other.id)!.capabilities = ['text-to-image', 'ideogram-layout']
+    catalog.models.find((m) => m.id === model && m.backend === worker.id)!.creative = { layout: { modes: ['generate'] } }
+    catalog.models.find((m) => m.id === model && m.backend === other.id)!.creative = {
+      layout: { modes: ['generate'], palette: { global: 16, region: 5 } },
+    }
     const title = { label: 'text', caption: '标题', text: '海上', bbox: [0.1, 0.2, 0.9, 0.4] }
     await call('create_pictures', { pictures: [{ prompt: '灯塔', model, runsOn: worker.id, regions: [title] }] })
-    const regions = () =>
-      (Object.values(session.bus.document.nodes)[0]!.params as ImageParams).recipe?.plugins?.['picreation.backend-moss']?.['regions']
+    const regions = () => (Object.values(session.bus.document.nodes)[0]!.params as ImageParams).recipe?.creation?.regions
     const colored = { ...title, palette: ['#AB1052'] }
     const edit = () => call('edit_recipes', { items: ['p1'], runsOn: other.id, regions: [colored] })
     await edit()
@@ -1575,36 +1576,85 @@ describe('a run the person said no to', () => {
 
   it.each([true, false])('compares only the layout boxes sent to the chosen engine (hidden: %s)', async (hidden) => {
     vi.spyOn(backends, 'offering').mockReturnValue({
-      models: [{ id: 'cloud', name: 'Cloud', tiers: ['high'], backend: 'fal', capabilities: ['text-to-image', 'moss-layout'] }],
+      models: [
+        {
+          id: 'cloud',
+          name: 'Cloud',
+          tiers: ['high'],
+          backend: 'fal',
+          capabilities: ['text-to-image'],
+          creative: { layout: { modes: ['generate'] } },
+        },
+      ],
       backends: [],
     })
     const { call, nodes, queued } = await refused(['cloud'])
     const box = { label: 'object', caption: '灯塔', bbox: [0.1, 0.2, 0.4, 0.9], hidden }
-    done('image.setRecipe', { id: nodes[0], recipe: { plugins: { 'picreation.backend-moss': { regions: [box] } } } })
+    done('image.setRecipe', { id: nodes[0], recipe: { creation: { regions: [box] } } })
     const result = await call('generate', { items: ['p1'] }, 't1', 'review')
     expect(result.text).toContain(hidden ? 'The person said no to q1' : 'Not done yet')
     expect(session.questions!.pending()).toHaveLength(hidden ? 0 : 1)
     expect(queued()).toEqual([])
   })
 
-  it.each(['ideogram-layout', 'transparent-image', 'text-to-image'])(
-    'reuses refusal only when the design settings are inactive on %s',
-    async (capability) => {
-      vi.spyOn(backends, 'offering').mockReturnValue({
-        models: [{ id: 'cloud', name: 'Cloud', tiers: ['high'], backend: 'fal', capabilities: ['text-to-image', capability] }],
-        backends: [],
+  it.each<[string, CreativeTools, boolean]>([
+    ['a palette', { layout: { modes: ['generate'], palette: { global: 16, region: 5 } } }, true],
+    ['transparency', { transparent: true }, true],
+    ['neither', {}, false],
+  ])('reuses refusal only when the design settings are inactive on a model supporting %s', async (_, creative, changed) => {
+    vi.spyOn(backends, 'offering').mockReturnValue({
+      models: [{ id: 'cloud', name: 'Cloud', tiers: ['high'], backend: 'fal', capabilities: ['text-to-image'], creative }],
+      backends: [],
+    })
+    const { call, nodes, queued } = await refused(['cloud'])
+    const creation = { style: { palette: ['#112233'] }, transparent: true }
+    done('image.setRecipe', { id: nodes[0], recipe: { creation } })
+    const result = await call('generate', { items: ['p1'] }, 't1', 'review')
+    expect(result.text).toContain(changed ? 'Not done yet' : 'The person said no to q1')
+    expect(queued()).toEqual([])
+  })
+  it('shows the effective guidance in approval and compares the actual motion words on a refused video', async () => {
+    vi.spyOn(backends, 'offering').mockReturnValue({
+      models: [
+        {
+          id: 'cloud',
+          name: 'Cloud',
+          tiers: ['high'],
+          backend: 'fal',
+          capabilities: ['text-to-video', 'text-to-image'],
+          creative: { motion: { mode: 'prompt' } },
+        },
+      ],
+      backends: [],
+    })
+    const { call, nodes, answer, queued } = await setup(['cloud'])
+    const args = { items: ['p1'] }
+    const set = (x: number) =>
+      done('image.setRecipe', {
+        id: nodes[0],
+        recipe: {
+          output: 'video',
+          creation: {
+            motion: {
+              subject: '白鹭',
+              points: [
+                { x: 0, y: 0, t: 0 },
+                { x, y: 0.5, t: 1 },
+              ],
+            },
+          },
+        },
       })
-      const { call, nodes, queued } = await refused(['cloud'])
-      const plugins = {
-        'picreation.diffusion-servers': { style: { palette: ['#112233'] } },
-        'picreation.backend-ncnn': { transparent: true },
-      }
-      done('image.setRecipe', { id: nodes[0], recipe: { plugins } })
-      const result = await call('generate', { items: ['p1'] }, 't1', 'review')
-      expect(result.text).toContain(capability === 'text-to-image' ? 'The person said no to q1' : 'Not done yet')
-      expect(queued()).toEqual([])
-    },
-  )
+    set(0.5)
+    await call('generate', args, 't1', 'review')
+    expect(session.questions!.pending()[0]?.lines[0]?.facts).toContainEqual(expect.stringContaining('文字引导'))
+    await answer(false)
+    set(0.501)
+    expect((await call('generate', args)).text).toContain('The person said no to q1')
+    set(0.9)
+    expect((await call('generate', args)).text).toContain('Not done yet')
+    expect(queued()).toEqual([])
+  })
   it('shows both local engines after a refusal without treating either as a platform to send to', async () => {
     const { listed } = backends
     const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }

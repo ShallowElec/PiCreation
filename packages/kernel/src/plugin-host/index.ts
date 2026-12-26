@@ -45,6 +45,7 @@ import { readHeader } from '../modelHeader.ts'
 import { libraryEnv } from '../processes.ts'
 import { because, messageOf, worded } from '../shared/reason.ts'
 import { activatePlugin } from './activate.ts'
+import { engineService } from './engines.ts'
 import { gpuClient } from './gpu.ts'
 import { netClient } from './net.ts'
 import { modelOffers, type OffersHost } from './offers.ts'
@@ -382,8 +383,12 @@ function libraryTarget(target: string, library: Library): TargetHandler {
       const own = before?.state !== 'downloading'
       const observe = () => {
         const current = item()
-        if (!current || current.state === 'installed') return result.resolve()
-        if (current.state === 'failed') return result.reject(new Error(current.problem ?? current.state))
+        if (!current) return result.resolve()
+        // A refused upgrade leaves the old build usable; a refused start leaves the candidate installed for retry.
+        // Neither completed the requested operation. An installed model, unlike an engine, needs no activation.
+        const refused = current.problem && (current.state === 'update' || (current.state === 'installed' && current.kind === 'engine'))
+        if (current.state === 'failed' || refused) return result.reject(new Error(current.problem ?? current.state))
+        if (current.state === 'installed') return result.resolve()
         // The archive is no longer downloading before its installer has started.
         if (current.state !== 'downloading') return
         const fraction = current.progress?.fraction
@@ -539,6 +544,9 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     python: python.service,
     models: modelsFor({ dataDir: plugin.dataDir, downloads, log }),
     downloads,
+    engines: engineService({ dataDir: plugin.dataDir, downloads, log, process: processes.service }, (text) =>
+      masked(text, Object.values(credentials)),
+    ),
     net: net.service,
     archive: { extract: (archive, into) => extract(archive, into) },
     ask: async (question) => (await request('ask', question)) === true,

@@ -1,18 +1,21 @@
 import { equal } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readsDepth, type Recipe } from '@picreation/kernel/shared/image'
+import { jointNames, MAX_POINTS, MAX_STROKES, type Drawing } from '@picreation/kernel/shared/drawing'
+import { readImage, readsDepth, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { ControlChoice } from '@picreation/plugin-api'
 import { useLayoutEffect, useRef, useState, type PointerEvent, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { failureOf } from '../../shared/failure'
+import { api } from '../bridge'
 import { canvasMedia } from '../film/settingPictures'
 import { Area, Close, Cube, Eye, Import, Lasso, Minus, Off, Pencil, People, Picture, Plus, Trash, Undo } from '../icons'
 import { holdModal } from '../modal'
 import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import type { Point } from './camera'
-import { adjustPose, drawPose, jointNames, standing } from './controlPose'
+import { basePng, drawPaper } from './controlMap'
+import { adjustPose, drawPose, poseDrawing, poseInFrame, standing } from './controlPose'
 import { Slider } from './controls'
 import { FirstUse } from './FirstUse'
 import { useControlSource, type Picture as Source } from './useControlSource'
@@ -24,7 +27,9 @@ interface Props {
   recipe: Recipe
   adapter: ControlChoice
   source?: string
-  apply(file: File, kind: string, strength: number): Promise<void>
+  drawing?: Drawing
+  fullRange?: boolean
+  apply(file: File, kind: string, strength: number, drawing?: Drawing): Promise<void>
   close(): void
 }
 
@@ -39,28 +44,50 @@ const depthTask = ['depth']
 const defaultLineThreshold = 170
 const stop = (event: SyntheticEvent) => event.stopPropagation()
 
-type Stroke = { points: Point[]; diameter: number; erase: boolean }
-type Sketch = { strokes: Stroke[]; lines?: Source; saved?: 'scribble' | 'lineart' }
-type Gesture = { id: number; rect: DOMRect } & ({ stroke: Stroke } | { start: Point; people: Point[][]; index: number; joint: number })
+type Ink = Exclude<Drawing, { kind: 'pose' }>
+type Stroke = Ink['strokes'][number]
+type Lines = { picture: Source; threshold: number; whiteInk: boolean } | { picture: { asset: string; name: string }; kind: Ink['kind'] }
+// Each entry is a change of paper. Undo strokes back to the change, then restore the previous paper in one step.
+type Sketch = { strokes: Stroke[]; lines?: Lines; boundary: number }
+type Gesture = { id: number; rect: DOMRect } & (
+  { stroke: Stroke; room: number } | { start: Point; people: Point[][]; index: number; joint: number }
+)
 
-function at(event: PointerEvent<HTMLCanvasElement>, rect: DOMRect): Point {
-  const { width, height } = event.currentTarget
-  return { x: ((event.clientX - rect.left) / rect.width) * width, y: ((event.clientY - rect.top) / rect.height) * height }
+function sketchOf(drawing?: Drawing): Sketch {
+  if (!drawing || drawing.kind === 'pose') return { strokes: [], boundary: 0 }
+  const { base, strokes, kind } = drawing
+  return { strokes, boundary: 0, ...(base && { lines: { picture: { asset: base, name: '已保存的线稿' }, kind } }) }
+}
+
+function kindFor(drawing: Drawing, adapter: ControlChoice): Drawing['kind'] | undefined {
+  if (adapter.kinds.includes(drawing.kind)) return drawing.kind
+  if (drawing.kind !== 'pose') return (['scribble', 'lineart'] as const).find((k) => adapter.kinds.includes(k))
+}
+
+const limit = { message: `最多支持 ${MAX_STROKES} 笔、共 ${MAX_POINTS} 个点，请撤销部分笔迹再继续` }
+const unit = (n: number) => Math.min(1, Math.max(0, n))
+
+function at(event: PointerEvent<HTMLCanvasElement>, rect: DOMRect, relative: boolean): Point {
+  const x = (event.clientX - rect.left) / rect.width
+  const y = (event.clientY - rect.top) / rect.height
+  return relative ? { x: unit(x), y: unit(y) } : { x: x * event.currentTarget.width, y: y * event.currentTarget.height }
 }
 
 /** A click needs a dot: a zero-length path with round caps can produce nothing. */
 function paint(ctx: CanvasRenderingContext2D, { points, diameter, erase }: Stroke, whitePaper: boolean, from = 0) {
+  const { width, height } = ctx.canvas
+  const size = diameter * Math.min(width, height)
   const first = points[from]!
   ctx.fillStyle = ctx.strokeStyle = erase === whitePaper ? '#fff' : '#000'
   ctx.beginPath()
   if (points.length === 1) {
-    ctx.arc(first.x, first.y, diameter / 2, 0, 2 * Math.PI)
+    ctx.arc(first.x * width, first.y * height, size / 2, 0, 2 * Math.PI)
     ctx.fill()
   } else {
-    ctx.lineWidth = diameter
+    ctx.lineWidth = size
     ctx.lineCap = ctx.lineJoin = 'round'
-    ctx.moveTo(first.x, first.y)
-    for (let i = from + 1; i < points.length; i++) ctx.lineTo(points[i]!.x, points[i]!.y)
+    ctx.moveTo(first.x * width, first.y * height)
+    for (let i = from + 1; i < points.length; i++) ctx.lineTo(points[i]!.x * width, points[i]!.y * height)
     ctx.stroke()
   }
 }
@@ -87,36 +114,70 @@ function CanvasPictures({ store, pick }: { store: Store; pick(source: Source): v
   )
 }
 
-export function ControlStudio({ store, recipe, adapter, source, apply, close }: Props) {
-  const [start] = useState(() => ({ recipe, source, adapter: adapter.id, visit: store.operation() }))
+function CanvasDrawings({
+  store,
+  adapter,
+  reuse,
+}: Pick<Props, 'store' | 'adapter'> & { reuse(drawing: Drawing, kind: Drawing['kind']): void }) {
+  const nodes = useStore(store, (s) => s.doc.nodes)
+  const maps = Object.values(nodes).flatMap((node) => {
+    const image = readImage(node)
+    const result = image && shownResult(image)
+    if (!image || !result || !('drawing' in result) || !result.drawing) return []
+    return [{ id: node.id, name: image.name, asset: result.asset, drawing: result.drawing }]
+  })
+  return (
+    <div className="layout-assets" role="group" aria-label="可编辑控制图">
+      {!maps.length && <small>画布上还没有可编辑的控制图。</small>}
+      {maps.map(({ id, name, asset, drawing }) => {
+        const kind = kindFor(drawing, adapter)
+        const detail = drawing.kind === 'pose' ? `${drawing.people.length} 人` : `${drawing.strokes.length} 笔`
+        return (
+          <button key={id} type="button" disabled={!kind} onClick={() => kind && reuse(drawing, kind)}>
+            <img src={thumbUrl(asset)} loading="lazy" draggable={false} alt="" />
+            <span>{name}</span>
+            <small>{!kind ? '当前模型不支持' : kind !== drawing.kind ? `转为${tools.find((t) => t.kind === kind)!.name}` : detail}</small>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+export function ControlStudio({ store, recipe, adapter, source, drawing: initial, fullRange = false, apply, close }: Props) {
+  const [start] = useState(() => {
+    const { kind, from } = recipe.control
+    // Format 6 kept only the map PNG. Never put a flattened preview under its own strokes or treat a photo as a map.
+    const map: Drawing | undefined =
+      !initial && source?.endsWith('.png') && from !== 'picture' && (kind === 'scribble' || kind === 'lineart')
+        ? { kind, base: source, strokes: [] }
+        : initial
+    return { recipe, source, initial, map, fullRange, adapter: adapter.id, visit: store.operation() }
+  })
   const { width, height } = start.recipe
   const available = tools.filter((t) => adapter.kinds.includes(t.kind))
   const [kind, select] = useState(
     () =>
+      (start.map && kindFor(start.map, adapter)) ??
       (source || recipe.control.kind !== 'depth' ? available.find((t) => t.kind === recipe.control.kind) : undefined)?.kind ??
       available[0]?.kind,
   )
   const tool = available.find((t) => t.kind === kind)
   const [strength, setStrength] = useState(recipe.control.strength)
-  const [picture, setPicture] = useState<Source | undefined>(() => (source ? { asset: source, name: '当前构图' } : undefined))
-  const [picking, setPicking] = useState(false)
+  const [picture, setPicture] = useState<Source | undefined>(() => (source && !start.map ? { asset: source, name: '当前构图' } : undefined))
+  const [picking, setPicking] = useState<'pictures' | 'drawings'>()
   const [opacity, setOpacity] = useState(40)
   const [hidden, setHidden] = useState(false)
   const [depth, setDepth] = useState<'extract' | 'depth' | undefined>(
-    source && recipe.control.kind === 'depth' && !readsDepth(recipe) ? 'depth' : undefined,
+    picture && recipe.control.kind === 'depth' && !readsDepth(recipe) ? 'depth' : undefined,
   )
   const [edgeThreshold, setEdgeThreshold] = useState(120)
-  const [lineThreshold, setLineThreshold] = useState(defaultLineThreshold)
-  const [whiteInk, setWhiteInk] = useState(!!source && recipe.control.kind === 'scribble')
   const [retry, setRetry] = useState(0)
-  const [people, setPeople] = useState(() => [standing(width, height)])
+  const [people, setPeople] = useState(() => poseInFrame(start.map, width, height))
+  const [poses, setPoses] = useState<Point[][][]>([])
   const [person, setPerson] = useState(0)
   const [joint, setJoint] = useState(-1)
-  const [history, setHistory] = useState<Sketch[]>(() => [
-    picture && (recipe.control.kind === 'scribble' || recipe.control.kind === 'lineart')
-      ? { strokes: [], lines: picture, saved: recipe.control.kind }
-      : { strokes: [] },
-  ])
+  const [history, setHistory] = useState<Sketch[]>(() => [sketchOf(start.map)])
   const [diameter, setDiameter] = useState(Math.max(2, Math.round(Math.min(width, height) / 90)))
   const [erase, setErase] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -131,9 +192,11 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
   const sketch = history.at(-1)!
   const drawing = kind === 'scribble' || kind === 'lineart'
   const tracing = kind === 'pose' || drawing
-  const imported = !!picture && drawing && sketch.lines === picture
-  const saved = imported && sketch.saved
-  const mode = kind === 'canny' ? kind : kind === 'depth' ? (depth ?? 'trace') : imported ? kind : 'trace'
+  const lines = drawing ? sketch.lines : undefined
+  const saved = lines && 'kind' in lines ? lines : undefined
+  const original = lines && 'threshold' in lines ? lines : undefined
+  const imported = !!picture && lines?.picture === picture
+  const mode = kind === 'canny' ? kind : kind === 'depth' ? (depth ?? 'trace') : 'trace'
   const mayEdit = useStore(store, (s) => s.online && holds(s, 'edit') && start.visit.here())
   const changed =
     !start.visit.here() ||
@@ -141,6 +204,8 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
     width !== recipe.width ||
     height !== recipe.height ||
     source !== start.source ||
+    !equal(initial, start.initial) ||
+    fullRange !== start.fullRange ||
     !equal(recipe.control, start.recipe.control) ||
     adapter.id !== start.adapter ||
     !tool
@@ -155,91 +220,129 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
   useLayoutEffect(() => {
     stale.current = !!blocked
   }, [blocked])
-  const threshold = mode === 'canny' ? edgeThreshold : saved ? defaultLineThreshold : imported ? lineThreshold : 0
-  const { trace, pixels, problem, waiting } = useControlSource(
+  // A new tracing sheet must neither replace an imported base nor become part of the saved map.
+  const photo = useControlSource(
     store,
-    changed ? undefined : picture,
-    saved && saved === kind ? 'restore' : mode,
+    changed || imported ? undefined : picture,
+    mode,
     start.recipe,
-    threshold,
-    saved ? saved === 'scribble' : imported && whiteInk,
+    mode === 'canny' ? edgeThreshold : 0,
+    false,
     retry,
   )
-  const ready = kind === 'pose' || !!pixels || (drawing && sketch.strokes.length > 0)
+  const paper = useControlSource(
+    store,
+    changed ? undefined : lines?.picture,
+    saved ? (saved.kind === kind ? 'base' : 'inverted') : drawing ? kind : 'trace',
+    start.recipe,
+    original?.threshold ?? 0,
+    original?.whiteInk ?? false,
+    retry,
+  )
+  const { trace } = photo
+  const pixels = drawing ? paper.pixels : photo.pixels
+  const problem = paper.problem ?? photo.problem
+  const waiting = paper.waiting ?? photo.waiting
+  const ready = kind === 'pose' || !!paper.image || !!pixels || (drawing && sketch.strokes.length > 0)
   const disabled = !!(blocked || !ready || saving || waiting || problem || moving || picking)
   const active = people[person]!
   const focus = active[joint]
   const pick = (next?: Source) => {
     setError(undefined)
     setDepth(undefined)
-    setWhiteInk(false)
     setHidden(false)
     setPicture(next)
-    setPicking(false)
+    setPicking(undefined)
   }
   const change = (next: Sketch) => {
     setError(undefined)
     setHistory((h) => [...h.slice(-64), next])
   }
-  const undo = () => {
-    setError(undefined)
-    setHistory((h) => (h.length > 1 ? h.slice(0, -1) : h))
+  const replaceLines = (next?: Lines) => change({ strokes: sketch.strokes, boundary: sketch.strokes.length, lines: next })
+  const changePose = (next: Point[][], before = people) => {
+    if (!equal(next, before)) setPoses((p) => [...p.slice(-63), before])
+    setPeople(next)
   }
   const choose = (index: number, part = -1) => {
     setPerson(index)
     setJoint(part)
     board.current?.focus({ preventScroll: true })
   }
+  const reuse = (next: Drawing, selected: Drawing['kind']) => {
+    pick()
+    if (next.kind === 'pose') {
+      changePose(poseInFrame(next, width, height))
+      choose(0)
+    } else change(sketchOf(next))
+    select(selected)
+  }
+  const undo = () => {
+    setError(undefined)
+    if (kind === 'pose') {
+      const last = poses.at(-1)
+      if (!last) return
+      setPeople(last)
+      setPoses(poses.slice(0, -1))
+      choose(Math.min(person, last.length - 1), joint)
+    } else if (history.length > 1 && sketch.strokes.length === sketch.boundary) setHistory(history.slice(0, -1))
+    else if (sketch.strokes.length) setHistory(history.with(-1, { ...sketch, strokes: sketch.strokes.slice(0, -1) }))
+  }
   const add = () => {
     const side = active[1]!.x <= width / 2 ? 0.75 : 0.25
     const first = equal(active, standing(width, height)) ? standing(width, height, 1 - side) : active
-    setPeople([first, standing(width, height, side)])
+    changePose([first, standing(width, height, side)])
     choose(1)
   }
   const remove = () => {
-    setPeople(people.toSpliced(person, 1))
+    changePose(people.toSpliced(person, 1))
     choose(0)
   }
   const adjust = (part: number, x: number, y: number, scale?: number) =>
-    setPeople(people.with(person, adjustPose(active, width, height, part, x, y, scale)))
+    changePose(people.with(person, adjustPose(active, width, height, part, x, y, scale)))
 
   useLayoutEffect(() => {
     const el = dialog.current!
     const release = holdModal('control-studio')
     el.showModal()
-    board.current?.focus({ preventScroll: true })
     return () => {
       release()
       el.close()
     }
   }, [])
 
+  useLayoutEffect(() => {
+    const target = picking
+      ? dialog.current?.querySelector<HTMLButtonElement>('.layout-assets button:enabled, .layout-hint button')
+      : board.current
+    target?.focus({ preventScroll: true })
+  }, [picking])
+
   // Only the canvas is exported. The tracing sheet and joint selection are separate DOM layers.
   useLayoutEffect(() => {
     if (moving && kind !== 'pose') return
     const ctx = board.current!.getContext('2d')
     if (!ctx) return setUnpaintable(true)
-    ctx.fillStyle = kind === 'lineart' ? '#fff' : '#000'
-    ctx.fillRect(0, 0, width, height)
-    if (pixels instanceof HTMLImageElement) ctx.drawImage(pixels, 0, 0)
-    else if (pixels) ctx.putImageData(pixels, Math.floor((width - pixels.width) / 2), Math.floor((height - pixels.height) / 2))
+    drawPaper(ctx, kind === 'lineart', pixels)
+    if (paper.image) ctx.drawImage(paper.image, 0, 0)
     if (kind === 'pose') people.forEach((points) => drawPose(ctx, points))
     if (drawing) sketch.strokes.forEach((stroke) => paint(ctx, stroke, kind === 'lineart'))
-  }, [drawing, kind, moving, width, height, people, pixels, sketch])
+  }, [drawing, kind, moving, width, height, people, paper.image, pixels, sketch])
 
   const press = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (e.button || !e.isPrimary || drag.current || !tracing || waiting || saving || blocked || picking) return
+    if (e.button || !e.isPrimary || drag.current || !tracing || waiting || problem || saving || blocked || picking) return
+    const room = drawing ? MAX_POINTS - sketch.strokes.reduce((count, stroke) => count + stroke.points.length, 0) : 0
+    if (drawing && (sketch.strokes.length >= MAX_STROKES || !room)) return setError(limit)
     const el = e.currentTarget
     const rect = el.getBoundingClientRect()
-    const point = at(e, rect)
+    const point = at(e, rect, drawing)
     el.focus({ preventScroll: true })
     el.setPointerCapture(e.pointerId)
     const id = e.pointerId
     setError(undefined)
     setMoving(true)
     if (drawing) {
-      const stroke = { points: [point], diameter, erase: erase || e.altKey }
-      drag.current = { id, rect, stroke }
+      const stroke = { points: [point], diameter: diameter / Math.min(width, height), erase: erase || e.altKey }
+      drag.current = { id, rect, stroke, room }
       paint(el.getContext('2d')!, stroke, kind === 'lineart')
       return
     }
@@ -268,20 +371,27 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
   const move = (e: PointerEvent<HTMLCanvasElement>) => {
     const g = drag.current
     if (!g || e.pointerId !== g.id) return
-    const point = at(e, g.rect)
+    if (blocked) return cancel()
+    const point = at(e, g.rect, 'stroke' in g)
+    const done = e.type === 'pointerup'
     if ('stroke' in g) {
       const points = g.stroke.points
       const last = points.at(-1)!
       if (point.x !== last.x || point.y !== last.y) {
-        points.push(point)
-        paint(e.currentTarget.getContext('2d')!, g.stroke, kind === 'lineart', points.length - 2)
+        if (points.length < g.room) {
+          points.push(point)
+          paint(e.currentTarget.getContext('2d')!, g.stroke, kind === 'lineart', points.length - 2)
+        } else setError(limit)
       }
+      if (done) setHistory(history.with(-1, { ...sketch, strokes: [...sketch.strokes, g.stroke] }))
     } else {
-      const next = adjustPose(g.people[g.index]!, width, height, g.joint, point.x - g.start.x, point.y - g.start.y)
-      setPeople(g.people.with(g.index, next))
+      const dx = point.x - g.start.x,
+        dy = point.y - g.start.y
+      const next = dx || dy ? g.people.with(g.index, adjustPose(g.people[g.index]!, width, height, g.joint, dx, dy)) : g.people
+      if (done) changePose(next, g.people)
+      else setPeople(next)
     }
-    if (e.type === 'pointerup') {
-      if ('stroke' in g) change({ ...sketch, strokes: [...sketch.strokes, g.stroke] })
+    if (done) {
       drag.current = null
       setMoving(false)
     }
@@ -297,9 +407,26 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
         throw new Error('画板上没有笔迹，请先绘制或导入线稿')
       const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
       if (!png) throw new Error('无法导出控制图，请减小输出尺寸')
-      if (!dialog.current?.open || stale.current) return
-      if (!start.visit.here() || !store.state.online || !holds(store.state, 'edit')) throw new Error('项目已断开或没有编辑权限')
-      await apply(new File([png], `${tool.name}.png`, { type: 'image/png' }), tool.kind, strength)
+      const current = () => {
+        if (!start.visit.here() || !store.state.online || !holds(store.state, 'edit')) throw new Error('项目已断开或没有编辑权限')
+        return dialog.current?.open && !stale.current
+      }
+      if (!current()) return
+      let edited: Drawing | undefined
+      if (kind === 'pose') edited = poseDrawing(people, width, height)
+      if (drawing) {
+        let base = saved?.kind === kind ? saved.picture.asset : undefined
+        if (lines && !base) {
+          if (!pixels) throw new Error('线稿尚未载入')
+          const clean = sketch.strokes.length ? await basePng(width, height, kind === 'lineart', pixels) : png
+          const bytes = new Uint8Array(await clean.arrayBuffer())
+          if (!current()) return
+          base = await api.importImage(bytes)
+          if (!current()) return
+        }
+        edited = { kind, strokes: sketch.strokes, ...(base && { base }) }
+      }
+      await apply(new File([png], `${tool.name}.png`, { type: 'image/png' }), tool.kind, strength, edited)
       if (dialog.current?.open) close()
     } catch (cause) {
       setError(failureOf('应用控制图失败', cause))
@@ -332,15 +459,15 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
         e.preventDefault()
         if (sending.current) return
         if (drag.current) cancel()
-        else if (picking) setPicking(false)
+        else if (picking) setPicking(undefined)
         else close()
       }}
       onKeyDown={(e) => {
         stop(e)
-        if (!drawing || (!e.ctrlKey && !e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey || e.target instanceof HTMLInputElement)
+        if (!tracing || (!e.ctrlKey && !e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey || e.target instanceof HTMLInputElement)
           return
         e.preventDefault()
-        if (!drag.current && !saving && !picking) undo()
+        if (!drag.current && !saving && !picking && !blocked) undo()
       }}
       onPointerDown={stop}
       onPointerMove={stop}
@@ -360,7 +487,7 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
         stop(e)
         e.preventDefault()
         const image = e.dataTransfer.files[0]
-        if (image && !saving && !moving) {
+        if (image && !saving && !moving && !blocked) {
           if (image.type.startsWith('image/')) pick(image)
           else setError({ message: '请选择图片文件' })
         }
@@ -381,7 +508,7 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
           </button>
         </div>
       </header>
-      <div className="layout-workspace" inert={saving}>
+      <div className="layout-workspace" inert={saving || changed}>
         <div className="layout-tools" role="group" aria-label="控制类型" inert={moving}>
           {available.map(({ kind: k, name, Icon }) => (
             <button
@@ -391,7 +518,7 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
               aria-pressed={kind === k}
               onClick={() => {
                 setError(undefined)
-                setPicking(false)
+                setPicking(undefined)
                 if (kind === 'depth' && k !== kind && waiting) setDepth(undefined)
                 select(k)
               }}
@@ -400,12 +527,23 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
               {name}
             </button>
           ))}
+          {available.some((t) => t.kind !== 'canny' && t.kind !== 'depth') && (
+            <button
+              type="button"
+              className="control-reuse"
+              aria-expanded={picking === 'drawings'}
+              onClick={() => setPicking(picking === 'drawings' ? undefined : 'drawings')}
+            >
+              <Picture />
+              复用控制图
+            </button>
+          )}
         </div>
         <div className="layout-surface">
           <div
             className="control-paper"
             data-kind={kind}
-            inert={picking}
+            inert={!!picking}
             style={{ width: `min(100cqw, ${(100 * width) / height}cqh)`, aspectRatio: `${width} / ${height}` }}
           >
             <canvas
@@ -425,7 +563,7 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
                 if (drag.current?.id === e.pointerId) cancel()
               }}
               onKeyDown={(e) => {
-                if (kind !== 'pose' || drag.current || e.ctrlKey || e.metaKey || e.altKey) return
+                if (kind !== 'pose' || drag.current || blocked || e.ctrlKey || e.metaKey || e.altKey) return
                 if ((e.key === 'Delete' || e.key === 'Backspace') && people.length > 1) remove()
                 if (!e.key.startsWith('Arrow')) return
                 e.preventDefault()
@@ -449,17 +587,18 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
               <i className="control-joint" style={{ left: `${(100 * focus.x) / width}%`, top: `${(100 * focus.y) / height}%` }} />
             )}
             {!tracing && !picture && (
-              <button type="button" className="btn" onClick={() => setPicking(true)}>
+              <button type="button" className="btn" onClick={() => setPicking('pictures')}>
                 <Picture />
                 选择图片
               </button>
             )}
           </div>
-          {picking && <CanvasPictures store={store} pick={pick} />}
+          {picking === 'pictures' && <CanvasPictures store={store} pick={pick} />}
+          {picking === 'drawings' && <CanvasDrawings store={store} adapter={adapter} reuse={reuse} />}
         </div>
         <div className="layout-hint">
           {picking ? (
-            <button type="button" onClick={() => setPicking(false)}>
+            <button type="button" onClick={() => setPicking(undefined)}>
               <Close size={15} />
               返回画板
             </button>
@@ -480,7 +619,7 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
           )}
         </div>
       </div>
-      <aside inert={saving || moving}>
+      <aside inert={saving || moving || changed || picking === 'drawings'}>
         {kind === 'pose' && (
           <section>
             <div className="layout-heading">
@@ -528,11 +667,15 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
                 type="button"
                 className="btn small"
                 onClick={() => {
-                  setPeople(people.with(person, standing(width, height, people.length === 1 ? 0.5 : person ? 0.75 : 0.25)))
+                  changePose(people.with(person, standing(width, height, people.length === 1 ? 0.5 : person ? 0.75 : 0.25)))
                   choose(person)
                 }}
               >
                 重置姿势
+              </button>
+              <button type="button" className="btn small" disabled={!poses.length} onClick={undo}>
+                <Undo />
+                撤销
               </button>
             </div>
           </section>
@@ -551,20 +694,18 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
               <button type="button" className="btn small" aria-pressed={erase} onClick={() => setErase(true)}>
                 橡皮
               </button>
-              <button type="button" className="btn small" disabled={history.length === 1} onClick={undo}>
+              <button type="button" className="btn small" disabled={history.length === 1 && !sketch.strokes.length} onClick={undo}>
                 <Undo />
                 撤销
               </button>
-              <button
-                type="button"
-                className="btn small"
-                disabled={!imported && !sketch.strokes.length}
-                onClick={() => change({ strokes: [] })}
-              >
+              <button type="button" className="btn small" disabled={!lines && !sketch.strokes.length} onClick={() => change(sketchOf())}>
                 清空
               </button>
             </div>
-            <span>笔粗</span>
+            <div className="layout-heading">
+              笔粗
+              <small className="control-count">{sketch.strokes.length} 笔</small>
+            </div>
             <Slider
               name="笔粗"
               min={1}
@@ -581,7 +722,12 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
             <strong>{drawing ? '线稿与底板' : tracing ? '描图底板' : '原图'}</strong>
           </div>
           <div className="control-row">
-            <button type="button" className="btn" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+            <button
+              type="button"
+              className="btn"
+              aria-expanded={picking === 'pictures'}
+              onClick={() => setPicking(picking === 'pictures' ? undefined : 'pictures')}
+            >
               <Picture />
               画布图片
             </button>
@@ -605,8 +751,24 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
           {picture && (
             <div className="control-row">
               <span className="control-filename">{picture.name}</span>
-              <button type="button" className="btn small" aria-label="移除图片" onClick={() => pick()}>
+              <button
+                type="button"
+                className="btn small"
+                aria-label="移除图片"
+                onClick={() => {
+                  if (imported) replaceLines()
+                  pick()
+                }}
+              >
                 <Close />
+              </button>
+            </div>
+          )}
+          {lines && !imported && (
+            <div className="control-row">
+              <span className="control-filename">{saved ? saved.picture.name : `线稿：${lines.picture.name}`}</span>
+              <button type="button" className="btn small" onClick={() => replaceLines()}>
+                移除线稿
               </button>
             </div>
           )}
@@ -617,7 +779,7 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
                 className="btn small"
                 aria-pressed={!imported}
                 onClick={() => {
-                  if (imported) change({ strokes: sketch.strokes })
+                  if (imported) replaceLines()
                 }}
               >
                 仅描图
@@ -627,22 +789,33 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
                 className="btn small"
                 aria-pressed={imported}
                 onClick={() => {
-                  if (!imported) change({ strokes: sketch.strokes, lines: picture })
+                  if (!imported) replaceLines({ picture, threshold: defaultLineThreshold, whiteInk: false })
                 }}
               >
-                导入线稿
+                {lines && !imported ? '替换线稿' : '导入线稿'}
               </button>
             </div>
           )}
-          {imported && !saved && (
+          {original && (
             <>
               <label>
-                <input type="checkbox" checked={whiteInk} onChange={(e) => setWhiteInk(e.target.checked)} />
+                <input
+                  type="checkbox"
+                  checked={original.whiteInk}
+                  onChange={(e) => replaceLines({ ...original, whiteInk: e.target.checked })}
+                />
                 原稿为黑底白线
               </label>
               <span>线稿阈值</span>
-              <Slider name="线稿阈值" value={lineThreshold} min={1} max={255} step={1} onCommit={setLineThreshold} />
-              <small>{kind === 'lineart' ? '保留黑色线条，用提示词指定颜色。' : '转为黑底白线，可继续涂改。'}</small>
+              <Slider
+                name="线稿阈值"
+                value={original.threshold}
+                min={1}
+                max={255}
+                step={1}
+                onCommit={(threshold) => replaceLines({ ...original, threshold })}
+              />
+              <small>应用时仅保存处理后的线稿和笔迹，不保存原图。</small>
             </>
           )}
           {tracing && trace && (
@@ -723,6 +896,9 @@ export function ControlStudio({ store, recipe, adapter, source, apply, close }: 
             onCommit={setStrength}
           />
           <small>{adapter.name}</small>
+          {fullRange && (recipe.control.start !== 0 || recipe.control.end !== 1) && (
+            <small>当前模型要求全程生效，应用时将调整构图区间为 0%–100%。</small>
+          )}
         </section>
       </aside>
     </dialog>,

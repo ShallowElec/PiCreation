@@ -1,7 +1,7 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
-import { IMAGE, PROMPT, readImage, runRecipe, stepChain, type Recipe } from './shared/image'
+import { freshness, IMAGE, PROMPT, readImage, runRecipe, stepChain, type Recipe } from './shared/image'
 import { NOTE, TEXT, TEXT_OUT, type TextMode } from './shared/text'
 
 const asset = (n: number, ext = 'png') => `${n.toString(16).padStart(64, '0')}.${ext}`
@@ -83,6 +83,69 @@ function meaning(file: RawProject) {
 }
 
 const below = Array.from({ length: FORMAT - 1 }, (_, i) => i + 1)
+
+describe('designs in format 6', () => {
+  const moss = 'picreation.backend-moss'
+  const server = 'picreation.diffusion-servers'
+  const ncnn = 'picreation.backend-ncnn'
+  const regions = [
+    { label: 'text', caption: '标题', text: '海边', bbox: [0.1, 0.2, 0.8, 0.4], palette: ['#123ABC'] },
+    { label: 'text', caption: '', hidden: true, bbox: [0, 0, 1, 1] },
+  ]
+  const style = { palette: ['#ABCDEF'], background: '晚霞', lighting: '黄昏', medium: '水彩' }
+  const other = { [moss]: { mode: 'fast' }, [server]: { quality: 1 }, [ncnn]: { tile: 2 }, 'acme.other': { regions, style } }
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const card = (id: string, params: object) => ({ ...nodes[id]!, params: { ...nodes[id]!.params, ...params } })
+
+  it('moves the card and every generation independently, keeping the shown picture current and round-tripping every other value', () => {
+    const plugins = {
+      ...other,
+      [moss]: { ...other[moss], regions },
+      [server]: { ...other[server], style, snapback: 'off' },
+      [ncnn]: { ...other[ncnn], transparent: false },
+    }
+    const current = { ...recipe, plugins }
+    const first = { ...recipe, seed: 1, plugins: { [ncnn]: { transparent: true } } }
+    const results = [
+      picture(1, { recipe: first, inputs: [], seed: 1 }),
+      picture(2, { recipe: current, inputs: [{ role: 'reference', node: 'b', asset: asset(3) }], seed: 2 }),
+    ]
+    const a = card('a', { recipe: current, results })
+    const b = card('b', { results: [picture(3, { recipe: first, inputs: [] })] })
+    const old = { ...plain, version: 6, document: { nodes: { a, b }, edges } }
+    const up = migrate(old)
+    const doc = up['document'] as ProjectDocument
+    const revised = { ...recipe, plugins: other, creation: { regions, style, snapback: 'off', transparent: false } }
+    const earlier = { ...recipe, seed: 1, creation: { transparent: true } }
+    expect(readImage(doc.nodes['a'])?.recipe).toEqual(revised)
+    expect(readImage(doc.nodes['a'])?.results.map((r) => r.made?.recipe)).toEqual([earlier, revised])
+    expect(readImage(doc.nodes['b'])?.results[0]?.made?.recipe).toEqual(earlier)
+    expect(freshness(doc, 'a')).toBe('fresh')
+    expect(downgrade(up, 6)).toEqual({ file: old, lost: [] })
+  })
+
+  it('keeps explicit design choices, ignores a second set of boxes and quarantines damaged fields without losing sound ones', () => {
+    const damaged = { [moss]: { regions: [{ bbox: 'bad' }] }, [server]: { style: { palette: ['red'] } } }
+    const plugins = { ...damaged, [server]: { ...damaged[server], regions, snapback: 'off' }, [ncnn]: { transparent: true } }
+    const creation = { transparent: false }
+    const a = card('a', { recipe: { ...recipe, plugins, creation } })
+    const up = migrate({ version: 6, document: { nodes: { a }, edges: {} } })
+    expect(pictureOf(up)?.recipe).toEqual({ ...recipe, plugins: damaged, creation: { transparent: false, snapback: 'off' } })
+  })
+
+  it('reports only the colors beyond the old palette limits, keeping the boxes, lettering and rest of the style usable', () => {
+    const palette = Array.from({ length: 17 }, (_, i) => `#${String(i).padStart(6, '0')}`)
+    const box = { ...regions[0]!, palette: palette.slice(0, 7) }
+    const creation = { style: { ...style, palette }, regions: [box] }
+    const a = card('a', { recipe: { ...recipe, creation } })
+    const down = downgrade({ ...plain, document: { nodes: { a }, edges: {} } }, 6)
+    expect(down.lost.sort()).toEqual(['1 个超出上限的全图颜色', '2 个超出上限的区域颜色'])
+    expect(pictureOf(migrate(down.file))?.recipe?.creation).toEqual({
+      style: { ...style, palette: palette.slice(0, 16) },
+      regions: [{ ...box, palette: palette.slice(0, 5) }],
+    })
+  })
+})
 
 it('takes away every record of a film on the way to format 5, saying how many of each are lost', () => {
   const ids = [

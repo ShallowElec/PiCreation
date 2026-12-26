@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { modelOffers } from '@picreation/kernel/testing'
-import type { DownloadRequest, ModelEntry, ModelOffer, PluginContext } from '@picreation/plugin-api'
+import { engineService, modelOffers } from '@picreation/kernel/testing'
+import type { DownloadRequest, EnginePlan, ModelEntry, ModelOffer, PluginContext } from '@picreation/plugin-api'
 import { requestFor, runOn } from '@picreation/provider-kit/testing'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { AudioBackend } from './audio.ts'
@@ -35,7 +35,17 @@ async function desktop() {
   }
   const acquire = vi.fn(async () => ({ release: vi.fn() }))
   const run = vi.fn(async () => ({ code: 1, tail: [] }))
-  const b = new AudioBackend({ dataDir, log, models, downloads, gpu: { acquire }, process: { run } } as unknown as PluginContext)
+  const b = new AudioBackend({
+    dataDir,
+    log,
+    models,
+    downloads,
+    gpu: { acquire },
+    process: { run },
+    engines(this: PluginContext, plan: EnginePlan) {
+      return engineService(this)(plan)
+    },
+  } as unknown as PluginContext)
   onTestFinished(async () => {
     b.dispose()
     await rm(dataDir, { recursive: true, force: true })

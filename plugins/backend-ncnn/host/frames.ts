@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Made } from '@picreation/plugin-api'
-import { ffmpeg, run, videoOutput } from './run.ts'
+import { ffmpeg, run, videoOutput, type MediaContext } from './run.ts'
 import type { Execution } from './types.ts'
 
 interface Stream {
@@ -16,7 +16,7 @@ interface Stream {
   side_data_list?: { rotation?: number }[]
 }
 
-export async function mediaSource(e: Execution, input: string) {
+export async function mediaSource(e: MediaContext, input: string) {
   const entries =
     'stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation'
   const text = await ffmpeg(e, ['-v', 'error', '-show_entries', entries, '-of', 'json', input], true)

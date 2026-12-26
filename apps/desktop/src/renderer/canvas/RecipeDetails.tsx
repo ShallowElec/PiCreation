@@ -6,9 +6,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ControlChoice, ModelRef } from '@picreation/plugin-api'
 import { thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
+import { creativePlan } from '@picreation/kernel/shared/creativePlan'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
-  controlFor,
+  creativeInputs,
   inputEdges,
   inputSlot,
   modelInputs,
@@ -125,7 +126,10 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const offers = offersFor(backend, recipe.model)
   const model = backend.models.find((m) => m.id === recipe.model)
   const family = model?.family
-  const studio = !!model?.capabilities.includes('control-studio')
+  const control = inputs.some((i) => i.role === 'control')
+    ? creativePlan(backend, recipe, creativeInputs(doc, id, recipe, backend)).control
+    : undefined
+  const drawing = model?.creative?.drawing
   const unused = byFamily(
     offers.loras.filter((l) => !recipe.loras.some((x) => x.id === l.id)),
     family,
@@ -338,9 +342,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                 store={store}
                 recipe={recipe}
                 input={r}
-                controls={studio ? offers.controls.filter((c) => c.family === family) : offers.controls}
-                studio={studio}
-                fallback={controlFor(backend, recipe.model, offers.controls)}
+                controls={drawing ? offers.controls.filter((c) => !c.family || c.family === family) : offers.controls}
+                fullRange={!!(drawing?.fullRange || control?.fullRange)}
+                adapter={control}
                 family={family}
                 all={all}
                 onAll={setAll}
@@ -489,8 +493,8 @@ function ControlFields({
   recipe,
   input,
   controls,
-  studio,
-  fallback,
+  fullRange,
+  adapter,
   family,
   all,
   onAll,
@@ -500,20 +504,19 @@ function ControlFields({
   recipe: Recipe
   input: MediaAsset | null | undefined
   controls: ControlChoice[]
-  studio: boolean
-  fallback: ControlChoice | undefined
+  fullRange: boolean
+  adapter: ControlChoice | undefined
   family: string | undefined
   all: boolean
   onAll(all: boolean): void
   set(patch: Partial<Recipe>): void
 }) {
-  const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? fallback
   const listed = byFamily(controls, family, all, adapter?.id)
   const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
   const takeFor = (from: 'picture' | 'map') => set({ control: withLayout(recipe, from).control })
   return (
     <>
-      {controls.length > 1 && (
+      {(controls.length > 1 || (controls.length === 1 && controls[0]?.id !== adapter?.id)) && (
         <Field label="ControlNet">
           <Choice
             value={adapter?.id ?? ''}
@@ -521,10 +524,15 @@ function ControlFields({
               value: c.id,
               label: <NameChip name={c.name} chip={familyChip(c.family, other)} />,
             }))}
-            onChange={(id) => change({ adapter: id, kind: controls.find((c) => c.id === id)?.kinds[0] ?? recipe.control.kind })}
+            onChange={(id) => change({ adapter: id })}
           />
           <ShowAll others={listed.others} all={all} onChange={onAll} />
         </Field>
+      )}
+      {adapter && !adapter.kinds.includes(recipe.control.kind) && (
+        <p className="quiet" role="status">
+          当前权重不支持「{controlKindName[recipe.control.kind] ?? recipe.control.kind}」，请选择控制类型。
+        </p>
       )}
       <Field label="控制类型">
         <Choice
@@ -559,7 +567,7 @@ function ControlFields({
           onCommit={(strength) => change({ strength })}
         />
       </Field>
-      {studio ? (
+      {fullRange ? (
         recipe.control.start !== 0 || recipe.control.end !== 1 ? (
           <button type="button" className="link" onClick={() => change({ start: 0, end: 1 })}>
             改为全程生效

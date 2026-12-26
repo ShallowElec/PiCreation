@@ -22,7 +22,7 @@ import { drawnCost } from './prices'
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -77,7 +77,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
       models: { models: [] },
       plugins: { plugins: [], problems: [] },
       envs: [],
-      preferences: {},
+      preferences: { agent: { provider: null, model: null } },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     } as unknown as Session,
     { state: 'idle' },
@@ -2938,6 +2938,244 @@ const drafted = (store: Store, props: Partial<ComponentProps<typeof DraftCard>>)
   />
 )
 
+it('creative tools title an unnamed wordless card from visible lettering without replacing a custom name', () => {
+  const own: Recipe = {
+    ...recipe,
+    prompt: '',
+    creation: {
+      regions: [
+        { label: 'object', caption: '隐藏的草稿', bbox: [0, 0, 1, 1], hidden: true },
+        { label: 'text', text: '风起归航', caption: '白色粗体', bbox: [0.1, 0.1, 0.9, 0.4] },
+      ],
+    },
+  }
+  const shown = (name: string) => card(storeWith(picture({ name, recipe: own, results: [] })))
+  const page = mount(shown('未命名'))
+  expect(page.text()).toContain('风起归航')
+  expect(page.text()).not.toContain('隐藏的草稿')
+  page.show(shown('我的海报'))
+  expect(page.text()).toContain('我的海报')
+  expect(page.text()).not.toContain('风起归航')
+})
+
+it('creative tools compose on an unrelated model and a boxes-only edit preserves its unsupported settings', async () => {
+  const model = {
+    ...backend.models[0],
+    name: '组合模型',
+    capabilities: ['text-to-image', 'control'],
+    creative: {
+      layout: { modes: ['generate'] },
+      transparent: true,
+      drawing: { kinds: ['pose'], fullRange: false },
+    },
+  }
+  const store = storeWith(picture(), [], undefined, {
+    ...backend,
+    models: [model],
+    backends: [
+      { ...backend.backends[0], offers: { ...backend.backends[0]!.offers, controls: [{ id: 'pose', name: '姿势', kinds: ['pose'] }] } },
+    ],
+  })
+  const design: NonNullable<Recipe['creation']> = {
+    regions: [
+      { label: 'object', caption: '灯塔', bbox: [0.1, 0, 1, 1], palette: ['#112233'] },
+      { label: 'text', caption: '', bbox: [0, 0, 0.5, 0.5], hidden: true },
+    ],
+    style: { lighting: '夕阳', palette: ['#FFDB87'] },
+    transparent: true,
+  }
+  let draft: act.Draft = { at: { x: 0, y: 0 }, recipe: { ...recipe, creation: design }, inputs: [] }
+  const page = mount(
+    drafted(store, {
+      draft,
+      change: (update) => {
+        draft = update(draft)
+      },
+    }),
+  )
+  expect(page.said()).toEqual(expect.arrayContaining(['布局 1', '构图', '透明', '创作设置提示']))
+  await page.click('创作设置提示')
+  expect(page.text()).toContain('区域配色')
+  expect(page.text()).toContain('全图配色')
+  expect(page.text()).toContain('设置已保留')
+  await page.click('创作设置提示')
+  await page.click('布局 1')
+  expect(page.said()).toContain('显示区域 2')
+  expect(page.text()).not.toMatch(/调色板|背景与风格/)
+  await page.type('物体的外形、材质和颜色', '港口灯塔')
+  await page.click('应用布局')
+  expect(draft.recipe.creation).toEqual({ ...design, regions: [{ ...design.regions![0], caption: '港口灯塔' }, design.regions![1]] })
+})
+
+it('creative tools keep an oversized saved palette editable and enforce distinct global and region caps', async () => {
+  const model = { ...backend.models[0], creative: { layout: { modes: ['generate'], palette: { global: 1, region: 2 } } } }
+  const store = storeWith(picture(), [], undefined, { ...backend, models: [model] })
+  const design: NonNullable<Recipe['creation']> = {
+    regions: [{ label: 'object', caption: '灯塔', bbox: [0, 0, 1, 1], palette: ['#123456'] }],
+    style: { palette: ['#0099FF', '#FFCCAA'], lighting: '晨光' },
+  }
+  let draft: act.Draft = { at: { x: 0, y: 0 }, recipe: { ...recipe, creation: design }, inputs: [] }
+  const create = vi.fn()
+  const page = mount(
+    drafted(store, {
+      draft,
+      create,
+      change: (update) => {
+        draft = update(draft)
+      },
+    }),
+  )
+  expect(page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip']).toContain('全图最多使用 1 种颜色')
+  await page.fire('click', 'card2d-run')
+  expect(create).not.toHaveBeenCalled()
+  await page.click('布局 1')
+  expect(page.text()).toContain('已保留原配色')
+  expect(page.said()).toEqual(expect.arrayContaining(['删除全图颜色 #0099FF', '删除全图颜色 #FFCCAA']))
+  await page.click('删除全图颜色 #FFCCAA')
+  await page.click('套用全图色 #0099FF')
+  for (const scope of ['全图', '区域']) {
+    expect(page.tagged('input').find((i) => i['aria-label'] === scope + ' HEX')).toHaveProperty('disabled')
+    expect(page.tagged('button').find((b) => b['aria-label'] === '为' + scope + '取色')).toHaveProperty('disabled')
+  }
+  await page.click('应用布局')
+  expect(draft.recipe.creation).toMatchObject({
+    regions: [{ palette: ['#123456', '#0099FF'] }],
+    style: { lighting: '晨光', palette: ['#0099FF'] },
+  })
+})
+
+it('creative tools follow the real role, keeping a background choice when that input becomes a redraw', async () => {
+  const model = { ...backend.models[0], creative: { layout: { modes: ['redraw'] }, background: { matchFirst: true }, transparent: true } }
+  const store = storeWith(picture({ recipe: null, results: [{ ...result, height: recipe.height }] }), [], undefined, {
+    ...backend,
+    models: [model],
+  })
+  let draft: act.Draft = {
+    at: { x: 0, y: 0 },
+    recipe: { ...recipe, creation: { transparent: true } },
+    inputs: [{ from: 'n1', role: 'reference' }],
+  }
+  const page = mount(
+    drafted(store, {
+      draft,
+      change: (update) => {
+        draft = update(draft)
+      },
+    }),
+  )
+  expect(page.said()).not.toContain('布局 0')
+  await page.click('背景处理')
+  await page.click('保留背景')
+  expect(draft.recipe.creation).toEqual({ transparent: true, snapback: 'on' })
+  page.show(drafted(store, { draft: { ...draft, inputs: [{ from: 'n1', role: 'init' }] } }))
+  expect(page.said()).toContain('布局 0')
+  expect(page.said()).not.toContain('背景处理')
+  await page.click('创作设置提示')
+  expect(page.text()).toMatch(/底图重绘.*背景处理.*已保留/)
+})
+
+it.each([false, true])(
+  'creative tools reopen an editable control at the new size and save with the right adapter (full range: %s)',
+  async (fullRange) => {
+    const controls = [
+      { id: 'tiles', name: '放大', kinds: ['tile-upscale'] },
+      { id: 'ink', name: '线稿', kinds: ['lineart'], matchSize: true },
+      { id: 'body', name: '姿势', kinds: ['pose'] },
+      { id: 'other', family: 'other', name: '其他模型的深度图', kinds: ['depth'] },
+    ]
+    const model = {
+      ...backend.models[0],
+      family: 'paper',
+      capabilities: ['text-to-image', 'control'],
+      creative: { drawing: { kinds: ['pose', 'lineart', 'depth'], fullRange } },
+    }
+    const target = picture({ recipe: { ...recipe, control: { adapter: 'ink', kind: 'lineart', strength: 0.7, start: 0.2, end: 0.8 } } })
+    const store = storeWith(target, [], undefined, {
+      ...backend,
+      models: [model],
+      backends: [{ ...backend.backends[0], offers: { ...backend.backends[0]!.offers, controls } }],
+    })
+    const drawing = { kind: 'lineart' as const, strokes: [{ points: [{ x: 0.1, y: 0.2 }], diameter: 0.1, erase: false }] }
+    const src = { ...picture({ recipe: null, results: [{ asset: ASSET, width: 128, height: 128, drawing }] }), id: 'ink' }
+    const edge = { id: 'e', from: { node: 'ink', port: 'image' }, to: { node: 'n1', port: 'control' } }
+    store.set({ rev: 1, doc: { nodes: { n1: target, ink: src }, edges: { e: edge } } })
+    const asset = 'b'.repeat(64) + '.png'
+    vi.spyOn(api, 'importImage').mockResolvedValue(asset)
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['new'] } })
+    execute.mockClear()
+    const page = mount(soloCard(store, { wired: 'control:e' }))
+    expect(page.said().includes('创作设置提示')).toBe(fullRange)
+    await page.click('构图')
+    expect(page.said()).toEqual(expect.arrayContaining(['线稿', '姿势', '应用控制图']))
+    expect(page.said()).not.toContain('深度图')
+    expect(page.tagged('button')[page.said().indexOf('应用控制图')]).not.toHaveProperty('disabled')
+    await page.click('姿势')
+    await page.click('添加人物')
+    await page.fire('load', '制作控制图', {}, { open: true })
+    await page.fire('load', '控制图画板', {}, { toBlob: (ready: BlobCallback) => ready(new Blob(['pose'])) })
+    await page.click('应用控制图')
+    const applied = commandsOf(execute).find((call) => call.command === 'canvas.paste')
+    expect(applied?.args).toMatchObject({
+      nodes: [
+        {
+          params: {
+            results: [{ asset, width: 512, height: 512, drawing: { kind: 'pose', people: [expect.any(Array), expect.any(Array)] } }],
+          },
+        },
+      ],
+      edges: [
+        { replace: 'e', control: { adapter: 'body', kind: 'pose', strength: 0.7, start: fullRange ? 0 : 0.2, end: fullRange ? 1 : 0.8 } },
+      ],
+    })
+  },
+)
+
+it('creative tools preview the composed video prompt with motion and use only the incoming first frame as the trace', async () => {
+  const model = { ...backend.models[0], capabilities: ['image-to-video'], creative: { motion: { mode: 'prompt' } } }
+  const clip: Recipe = {
+    ...recipe,
+    output: 'video',
+    duration: 4,
+    creation: {
+      motion: {
+        subject: '海鸥',
+        points: [
+          { x: 0, y: 0.25, t: 0 },
+          { x: 1, y: 0.25, t: 1 },
+        ],
+      },
+    },
+  }
+  const video = picture({
+    recipe: clip,
+    results: [{ ...result, kind: 'video', asset: 'c'.repeat(64) + '.mp4', poster: 'd'.repeat(64) + '.png', duration: 4 }],
+  })
+  const store = storeWith(video, [], undefined, { ...backend, models: [model] })
+  const source = { ...picture({ recipe: null }), id: 'frame' }
+  const frame = { id: 'f', from: { node: 'frame', port: 'out' }, to: { node: 'n1', port: 'first' } }
+  store.set({ doc: { nodes: { n1: video, frame: source, t1: words }, edges: { f: frame } } })
+  const page = mount(
+    drafted(store, {
+      draft: {
+        at: { x: 0, y: 0 },
+        recipe: clip,
+        inputs: [
+          { from: 'frame', role: 'first' },
+          { from: 't1', role: 'prompt' },
+        ],
+        textMode: 'after',
+      },
+    }),
+  )
+  await page.click('更多设置')
+  await page.click('提交内容')
+  expect(page.text()).toContain('海边的灯塔，雪中灯塔\n运动提示：海鸥')
+  expect(page.text()).toContain('0–4 秒向右移动')
+  page.show(soloCard(store, { wired: 'first:f' }))
+  await page.click('运动提示 2')
+  expect(page.tagged('img').find((i) => i.alt === '运动底板')?.src).toBe(thumbUrl(ASSET, 1024))
+})
+
 it('a new picture being made keeps its words, out of reach, and says so once that takes a while', async () => {
   vi.useFakeTimers()
   try {
@@ -3126,6 +3364,17 @@ const withLin = (able: string[], p: Partial<ImageParams> = {}) => {
   store.set({ doc: { nodes: { n2, ...storyOf('s1', '船靠岸'), ...linOf(ASSET, 's1') }, edges: {} } })
   return store
 }
+
+it.each(['card', 'draft'])('creative tools treat a cast picture as a reference of unknown size on a %s', async (where) => {
+  const store = withLin(['text-to-image', 'references'])
+  const models = store.state.backend.models.map((m) => ({ ...m, creative: { background: { matchFirst: true as const } } }))
+  store.set({ backend: { ...store.state.backend, models } })
+  const draft: act.Draft = { at: { x: 0, y: 0 }, recipe, inputs: [], cast: [{ entityId: 'lin', revisionId: 'v1' }] }
+  const page = mount(where === 'card' ? soloCard(store, { id: 'n2' }) : drafted(store, { draft }))
+  await page.click('背景处理')
+  const disabled = page.tagged('button').filter((b) => b.role === 'menuitemradio' && b['aria-disabled'] === 'true')
+  expect(disabled.map((b) => b['aria-description'])).toEqual([expect.stringContaining('首张参考图尺寸未知')])
+})
 
 it('a card of a shot shows who comes along from it, and 去掉 leaves her out of this card alone', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)

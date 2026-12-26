@@ -549,6 +549,34 @@ it('a picture made without a line drawn to its draft, as its model takes no such
   expect(vi.mocked(toast).mock.calls).toEqual([['当前模型不支持参考图']])
 })
 
+it('creative tools stop a comparison before the first run if another model accepts fewer colors', async () => {
+  const store = addedTo()
+  const node = store.state.doc.nodes['p']!
+  const recipe = readImage(node)!.recipe!
+  const creation = { style: { palette: ['#447799', '#88FFFF'] } }
+  const models: BackendInfo['models'] = backend.models.map((m) => ({
+    ...m,
+    creative: { layout: { modes: ['generate'], palette: { global: m.id === 'a' ? 2 : 1, region: 1 } } },
+  }))
+  store.set({
+    backend: { ...backend, models },
+    doc: {
+      ...store.state.doc,
+      nodes: { ...store.state.doc.nodes, p: { ...node, params: { ...node.params, recipe: { ...recipe, creation } } } },
+    },
+  })
+  const asked = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  vi.mocked(toast).mockClear()
+  expect(await runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])).toEqual([])
+  expect(vi.mocked(toast).mock.calls).toEqual([['b：全图最多使用 1 种颜色']])
+  expect(asked).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it('does not start the first comparison when another model cannot take its shared prompt', async () => {
   const store = addedTo()
   store.set({ backend: { ...backend, models: backend.models.map((m) => (m.id === 'b' ? { ...m, takes: ['size'] } : m)) } })

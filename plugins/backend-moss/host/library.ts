@@ -7,20 +7,42 @@
  * seen) is in library.json.
  */
 import { randomUUID } from 'node:crypto'
-import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { basename, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { DownloadInfo, Library, LibraryItem, LibraryState, LogLevel, PluginServices } from '@picreation/plugin-api'
+import type {
+  DownloadInfo,
+  EngineBuild,
+  EngineInstall,
+  EngineLibrary,
+  Library,
+  LibraryItem,
+  LibraryState,
+  LogLevel,
+  PluginServices,
+} from '@picreation/plugin-api'
 import { CATALOG_URL, newest, readCatalog, urlsOf, type Catalog, type CatalogItem } from './catalog.ts'
-import { install, latestRelease, newer, machineOf, recommend, serverIn, variantName, variantOf, type Os, type Release } from './engines.ts'
+import {
+  hasServer,
+  latestRelease,
+  machineOf,
+  newer,
+  prepare,
+  recommend,
+  serverIn,
+  variantName,
+  variantOf,
+  type Os,
+  type Release,
+} from './engines.ts'
 
 const RELEASE_CHECK_MS = 6 * 3600_000
 
-export interface LibraryHooks extends Pick<PluginServices, 'downloads' | 'models' | 'archive' | 'gpu' | 'net'> {
+export interface LibraryHooks extends Pick<PluginServices, 'downloads' | 'models' | 'engines' | 'gpu' | 'net'> {
   /** Starts a newly unpacked moss-server and asks it what it is; rejects when it does not answer as one. */
   test(server: string): Promise<void>
-  /** The engine to use changed; resolves once the old one is stopped. */
-  engineChanged(): Promise<void>
+  /** Switch to the selected engine, rejecting if it fails to start. Restoring the previous choice is not cancellable. */
+  engineChanged(signal?: EngineInstall['signal']): Promise<void>
   log(message: string, level: LogLevel): void
 }
 
@@ -29,6 +51,13 @@ interface Saved {
   engine?: string
   release?: Release
   refreshed?: string
+}
+
+/** Both the cached and the live release supply names used under engines/. */
+function releaseFor(release: Release | undefined, os: Os): Release | undefined {
+  if (!release || typeof release.tag !== 'string' || !/^v?\d+(?:\.\d+)*(?:-[\w.]+)?$/.test(release.tag) || !Array.isArray(release.assets))
+    return
+  return { tag: release.tag, assets: release.assets.filter((a) => a && variantOf(a.name, os)) }
 }
 
 const exists = async (path: string, size?: number) => {
@@ -56,9 +85,12 @@ const active = (d: DownloadInfo) => d.state === 'queued' || d.state === 'running
 export class MossLibrary implements Library {
   readonly #dir: string
   readonly #hooks: LibraryHooks
+  readonly #life: EngineLibrary
   readonly #listeners = new Set<() => void>()
   readonly #os: Os = process.platform === 'win32' ? 'windows' : 'linux'
   #saved: Saved = {}
+  /** The backend sees a candidate during activation, but a concurrent catalog refresh must still save the last working choice. */
+  #selected: string | undefined
   #saving = Promise.resolve()
   #catalog: Catalog = { updated: new Date(0).toISOString(), items: [] }
   /** The catalog files on disk with their full size. */
@@ -67,9 +99,7 @@ export class MossLibrary implements Library {
   #recommended: string | null = null
   /** Why no build runs on this machine, once its GPUs are known and none fits. */
   #unsupported: string | undefined
-  /** Engines being unpacked and tested after their download. */
-  readonly #installing = new Set<string>()
-  /** Why an install failed after its download, or why a download could not be asked for. */
+  /** Why a model download could not be asked for. */
   readonly #failed = new Map<string, string>()
   #problem: string | undefined
   /** Whose model list is shown, which a failed refresh names: the one last fetched and saved, or the one the plugin ships. */
@@ -78,6 +108,14 @@ export class MossLibrary implements Library {
   constructor(dataDir: string, hooks: LibraryHooks) {
     this.#dir = dataDir
     this.#hooks = hooks
+    this.#life = hooks.engines({
+      staging: join(this.#engineDir, '.staging'),
+      adopt: 'queued',
+      builds: () => this.#builds(),
+      scan: () => this.#scanEngines(),
+      select: (build, action, signal) => this.#select(build, action, signal),
+    })
+    this.#life.onChange(() => this.#changed())
   }
 
   get #engineDir() {
@@ -87,15 +125,18 @@ export class MossLibrary implements Library {
   /** Reads what is kept and installed, then looks for updates in the background. */
   async start(): Promise<void> {
     this.#saved = { ...((await readJson(join(this.#dir, 'library.json'))) as Saved | null) }
+    this.#saved.release = releaseFor(this.#saved.release, this.#os)
+    this.#selected = this.#saved.engine
     const saved = readCatalog(await readJson(join(this.#dir, 'catalog.json')))
     const shown = newest(readCatalog(await readJson(bundled)), saved)
     if (shown) {
       this.#catalog = shown
       this.#catalogFrom = shown === saved ? 'saved' : 'bundled'
     }
-    await rm(join(this.#engineDir, '.staging'), { recursive: true, force: true })
-    await this.#check()
-    this.#hooks.downloads.onProgress(() => this.#changed())
+    await Promise.all([this.#check(), this.#life.start()])
+    this.#hooks.downloads.onProgress((d) => {
+      if (d.file.startsWith(this.#hooks.models.dir + sep)) this.#changed()
+    })
     this.#hooks.models.onChange(() => void this.#check().then(() => this.#changed()))
     void this.#hooks.gpu.devices().then(
       (devices) => {
@@ -119,13 +160,13 @@ export class MossLibrary implements Library {
 
   /** The moss-server of the engine in use, when one is installed. */
   engine(): string | null {
-    const dir = this.#saved.engine
+    const dir = this.#selected
     return dir && this.#engines.some((e) => e.dir === dir) ? serverIn(join(this.#engineDir, dir)) : null
   }
 
   state(): LibraryState {
     return {
-      items: [...this.#engineItems(), ...this.#catalog.items.filter((i) => !i.hidden).map((i) => this.#modelItem(i))],
+      items: [...this.#life.state().items, ...this.#catalog.items.filter((i) => !i.hidden).map((i) => this.#modelItem(i))],
       ...(this.#saved.refreshed ? { refreshed: this.#saved.refreshed } : {}),
       ...(this.#problem ? { problem: this.#problem } : {}),
       ...(this.#unsupported ? { unsupported: this.#unsupported } : {}),
@@ -145,7 +186,6 @@ export class MossLibrary implements Library {
   #status(id: string, installed: boolean, targets: { file: string; size: number }[]): Pick<LibraryItem, 'state' | 'progress' | 'problem'> {
     const mine = this.#hooks.downloads.list().filter((d) => targets.some((t) => t.file === d.file))
     const running = mine.filter(active)
-    if (this.#installing.has(id)) return { state: 'downloading', progress: { fraction: 1 } }
     if (running.length) {
       const total = targets.reduce((sum, t) => sum + t.size, 0)
       const have = targets.reduce(
@@ -166,35 +206,52 @@ export class MossLibrary implements Library {
     return problem ? { state: 'failed', problem } : { state: 'available' }
   }
 
-  /** Where an engine build's archive downloads to. */
-  #archiveOf(name: string): string {
-    return join(this.#engineDir, '.downloads', name)
-  }
-
-  #engineItems(): LibraryItem[] {
+  #builds(): EngineBuild[] {
     const release = this.#saved.release
-    const variants = new Set([
-      ...(release?.assets.map((a) => variantOf(a.name, this.#os)).filter((v): v is string => !!v) ?? []),
-      ...this.#engines.map((e) => e.variant),
-    ])
-    return [...variants].map((variant) => {
-      const id = `engine:${variant}`
-      const installed = this.#engines.filter((e) => e.variant === variant).sort((a, b) => (newer(a.tag, b.tag) ? -1 : 1))[0]
-      const asset = release?.assets.find((a) => variantOf(a.name, this.#os) === variant)
-      const status = this.#status(id, !!installed, asset ? [{ file: this.#archiveOf(asset.name), size: asset.size }] : [])
-      const update = status.state === 'installed' && installed && release && asset && newer(release.tag, installed.tag)
-      return {
-        id,
-        kind: 'engine',
-        name: `MOSS 引擎 ${(installed?.tag ?? release?.tag ?? '').replace(/^v/i, '')}`,
-        note: variantName(variant).name,
-        tip: variantName(variant).tip + (update ? `；可更新至 ${release.tag.replace(/^v/i, '')}` : ''),
-        ...(asset && (!installed || update) ? { size: asset.size } : {}),
-        ...status,
-        ...(update ? { state: 'update' as const } : {}),
-        ...(installed && installed.dir === this.#saved.engine ? { active: true } : {}),
-        ...(variant === this.#recommended ? { recommended: true } : {}),
+    const assets = new Map(release?.assets.map((asset) => [variantOf(asset.name, this.#os)!, asset]))
+    const variants = new Set([...assets.keys(), ...this.#engines.map((e) => e.variant)])
+    return [...variants].map((variant): EngineBuild => {
+      const versions = this.#engines.filter((e) => e.variant === variant)
+      const installed = versions[0]
+      const selected = versions.find((e) => e.dir === this.#selected)
+      const asset = assets.get(variant)
+      const update = !!(installed && asset && release && newer(release.tag, installed.tag))
+      const target = !installed || update ? `${release!.tag}-${variant}` : installed.dir
+      const { name, tip } = variantName(variant)
+      const build: EngineBuild = {
+        item: {
+          id: `engine:${variant}`,
+          kind: 'engine',
+          name: `MOSS 引擎 ${(installed?.tag ?? release!.tag).replace(/^v/i, '')}`,
+          note: name,
+          tip: tip + (update ? `；可更新至 ${release!.tag.replace(/^v/i, '')}` : ''),
+          ...(selected && selected === installed ? { active: true } : {}),
+          ...(selected && selected !== installed ? { problem: `新版尚未启用，仍在使用 ${selected.tag}` } : {}),
+          ...(variant === this.#recommended ? { recommended: true } : {}),
+        },
+        dir: join(this.#engineDir, target),
+        installed: versions.map((e) => join(this.#engineDir, e.dir)),
+        files: [],
+        update,
+        prepare,
+        // Windows cannot move a folder while the test server is still exiting.
+        test: (dir) => this.#hooks.test(serverIn(dir)),
       }
+      if (asset && release && target === `${release.tag}-${variant}`) {
+        if (!asset.sha256 || !/^[a-f0-9]{64}$/i.test(asset.sha256)) build.unavailable = '该引擎包缺少校验值，无法安装'
+        else {
+          build.groupName = `MOSS 引擎 ${release.tag.replace(/^v/i, '')}（${name}）`
+          build.files.push({
+            urls: [asset.url],
+            file: `engines/.downloads/${asset.name}`,
+            into: 'data',
+            name: build.groupName,
+            size: asset.size,
+            sha256: asset.sha256,
+          })
+        }
+      }
+      return build
     })
   }
 
@@ -230,12 +287,59 @@ export class MossLibrary implements Library {
       }
     }
     this.#present = present
-    this.#engines = []
-    for (const entry of await readdir(this.#engineDir, { withFileTypes: true }).catch(() => [])) {
+  }
+
+  /** Publish one complete snapshot, newest version first, without disturbing a server that's still running. */
+  async #scanEngines(): Promise<void> {
+    const engines = []
+    const entries = await readdir(this.#engineDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    for (const entry of entries) {
       const match = /^(v?[\d.]+(?:-[\w.]+?)?)-(cu1[23](?:-sm7[05])?(?:-system-cuda)?)$/.exec(entry.name)
-      if (entry.isDirectory() && match && (await exists(serverIn(join(this.#engineDir, entry.name))))) {
-        this.#engines.push({ dir: entry.name, tag: match[1]!, variant: match[2]! })
+      if (entry.isDirectory() && match && (await hasServer(join(this.#engineDir, entry.name)))) {
+        engines.push({ dir: entry.name, tag: match[1]!, variant: match[2]! })
       }
+    }
+    this.#engines = engines.sort((a, b) => (newer(a.tag, b.tag) ? -1 : newer(b.tag, a.tag) ? 1 : 0))
+  }
+
+  async #select(build: EngineBuild, action: 'install' | 'use' | 'remove', signal: EngineInstall['signal']): Promise<void> {
+    const variant = build.item.id.slice('engine:'.length)
+    const previous = this.#saved.engine
+    const current = this.#engines.find((e) => e.dir === previous)
+    let next: string | undefined
+    if (action === 'remove') {
+      if (current?.variant !== variant) return
+      next = this.#engines.find((e) => e.variant !== variant)?.dir
+    } else {
+      // Only the first installation and an update of the selected variant take over automatically.
+      if (action === 'install' && current && current.variant !== variant) return
+      const target = action === 'install' ? basename(build.dir) : undefined
+      next = this.#engines.find((e) => e.variant === variant && (!target || e.dir === target))?.dir
+      if (!next) throw new Error('这个引擎还没有安装')
+    }
+
+    signal.throwIfAborted()
+    this.#selected = next
+    try {
+      await this.#hooks.engineChanged(signal)
+      signal.throwIfAborted()
+      this.#saved.engine = next
+      await this.#save()
+      signal.throwIfAborted()
+    } catch (error) {
+      this.#selected = previous
+      try {
+        if (this.#saved.engine !== previous) {
+          this.#saved.engine = previous
+          await this.#save()
+        }
+      } finally {
+        await this.#hooks.engineChanged()
+      }
+      throw error
     }
   }
 
@@ -249,56 +353,15 @@ export class MossLibrary implements Library {
 
   /** Queues what an item needs; an engine is installed once its archive is in. Failures show in the item's state. */
   download(id: string): void {
+    if (id.startsWith('engine:')) return this.#life.download(id)
     this.#failed.delete(id)
-    const run = id.startsWith('engine:') ? this.#installEngine(id) : this.#downloadModel(id)
-    void run
+    void this.#downloadModel(id)
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
         this.#hooks.log(`download of ${id} failed: ${message}`, 'error')
         this.#failed.set(id, message)
       })
       .finally(() => this.#changed())
-  }
-
-  async #installEngine(id: string): Promise<void> {
-    const variant = id.slice('engine:'.length)
-    const release = this.#saved.release
-    const asset = release?.assets.find((a) => variantOf(a.name, this.#os) === variant)
-    if (!release || !asset) throw new Error('还没有版本列表：先刷新')
-    if (!asset.sha256) throw new Error('该引擎包缺少校验值，无法安装')
-    const download = await this.#hooks.downloads.enqueue({
-      urls: [asset.url],
-      file: `engines/.downloads/${asset.name}`,
-      into: 'data',
-      name: `MOSS 引擎 ${release.tag.replace(/^v/i, '')}（${variantName(variant).name}）`,
-      size: asset.size,
-      sha256: asset.sha256,
-    })
-    const done = await this.#hooks.downloads.finished(download).then(
-      () => true,
-      () => false,
-    )
-    // A download that failed or was cancelled says so in the queue, which the item's state reads.
-    if (!done) return
-    this.#installing.add(id)
-    this.#changed()
-    try {
-      const archive = this.#archiveOf(asset.name)
-      const dir = `${release.tag}-${variant}`
-      await install(archive, this.#engineDir, dir, this.#hooks.test, this.#hooks.archive)
-      await rm(archive, { force: true })
-      const older = this.#engines.filter((e) => e.variant === variant && e.dir !== dir)
-      await this.#check()
-      if (!this.engine() || older.some((e) => e.dir === this.#saved.engine)) {
-        this.#saved.engine = dir
-        await this.#save()
-        await this.#hooks.engineChanged()
-      }
-      for (const e of older) await rm(join(this.#engineDir, e.dir), { recursive: true, force: true })
-      await this.#check()
-    } finally {
-      this.#installing.delete(id)
-    }
   }
 
   /** The item and what it needs that is not there: its configs, and a text encoder and VAE unless one of that kind is. */
@@ -367,16 +430,10 @@ export class MossLibrary implements Library {
    * own, else one it needs. A file it needs may be a part of another download, which cancelling it would call off.
    */
   cancel(id: string): void {
+    if (id.startsWith('engine:')) return this.#life.cancel(id)
     const item = this.#catalog.items.find((i) => i.id === id)
     const files = (items: CatalogItem[]) => items.flatMap((i) => i.files.map((f) => this.#fileOf(i, f.path)))
     const list = this.#hooks.downloads.list()
-    if (id.startsWith('engine:')) {
-      const archives = (this.#saved.release?.assets ?? [])
-        .filter((a) => `engine:${variantOf(a.name, this.#os)}` === id)
-        .map((a) => this.#archiveOf(a.name))
-      for (const d of list) if (active(d) && archives.includes(d.file)) this.#hooks.downloads.cancel(d.id)
-      return
-    }
     if (!item) return
     const own = files([item])
     const needed = files(this.#plan(item))
@@ -388,32 +445,17 @@ export class MossLibrary implements Library {
   /** Deletes an installed engine. Models are removed from the app's model library, which holds them. */
   async remove(id: string): Promise<void> {
     if (!id.startsWith('engine:')) throw new Error('在「模型库」中删除模型')
-    this.#failed.delete(id)
-    const dirs = this.#engines.filter((e) => `engine:${e.variant}` === id).map((e) => e.dir)
-    if (this.#saved.engine && dirs.includes(this.#saved.engine)) {
-      const other = this.#engines.filter((e) => !dirs.includes(e.dir)).sort((a, b) => (newer(a.tag, b.tag) ? -1 : 1))[0]
-      this.#saved.engine = other?.dir
-      await this.#save()
-      await this.#hooks.engineChanged()
-    }
-    for (const dir of dirs) await rm(join(this.#engineDir, dir), { recursive: true, force: true })
-    await this.#check()
-    this.#changed()
+    await this.#life.remove(id)
   }
 
-  async use(id: string): Promise<void> {
-    const engine = this.#engines.filter((e) => `engine:${e.variant}` === id).sort((a, b) => (newer(a.tag, b.tag) ? -1 : 1))[0]
-    if (!engine) throw new Error('这个引擎还没有安装')
-    this.#saved.engine = engine.dir
-    await this.#save()
-    this.#changed()
-    await this.#hooks.engineChanged()
+  use(id: string): Promise<void> {
+    return this.#life.use(id)
   }
 
   async refresh(): Promise<void> {
     const failed = (await Promise.all([this.#checkCatalog(), this.#checkRelease()])).filter(Boolean)
     this.#problem = failed.length ? failed.join('；') : undefined
-    await this.#check()
+    await Promise.all([this.#check(), this.#life.refresh()])
     this.#changed()
   }
 
@@ -446,8 +488,11 @@ export class MossLibrary implements Library {
   /** Fetches the latest engine release, which marks older installed builds as `update`. */
   async #checkRelease(): Promise<string | undefined> {
     try {
-      const release = await latestRelease(this.#hooks.net)
-      this.#saved.release = { tag: release.tag, assets: release.assets.filter((a) => variantOf(a.name, this.#os)) }
+      const release = releaseFor(await latestRelease(this.#hooks.net), this.#os)
+      if (!release) throw new Error('引擎版本号无效')
+      // An interrupted update must be recoverable with the same filenames and hashes after a restart.
+      if (this.#saved.release?.assets.some((a) => this.#life.busy(`engine:${variantOf(a.name, this.#os)}`))) return undefined
+      this.#saved.release = release
       await this.#save()
       this.#changed()
       return undefined

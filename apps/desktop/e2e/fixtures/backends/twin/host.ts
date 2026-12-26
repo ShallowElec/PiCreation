@@ -28,8 +28,15 @@ export function activate(context: PluginContext): void {
     catalog: () => ({
       ready: true,
       local: true,
-      models: [{ id: 'moss-image-sft', name: 'MOSS-Image SFT', tiers: ['reference', 'high', 'turbo'] }],
-      capabilities: ['text-to-image', 'moss-layout'],
+      models: [
+        {
+          id: 'moss-image-sft',
+          name: 'MOSS-Image SFT',
+          tiers: ['reference', 'high', 'turbo'],
+          creative: { layout: { modes: ['generate'] } },
+        },
+      ],
+      capabilities: ['text-to-image'],
       vaes: [],
       loras: [],
       samplers: [],

@@ -327,7 +327,7 @@ function modelFacts(s: Project, m: BackendModel, at = placeOf(s.backend, m.id)):
     // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
     ...(where ? { runsOn: where.machine ? 'machine' : where.cloud ? 'cloud' : 'local' } : {}),
     about: {
-      tags: capabilityTags(here.capabilities),
+      tags: capabilityTags(here.capabilities, here.creative),
       place: where?.name ?? '第一次用时选择',
       cost: !prices.length && where && !where.cloud && !where.billed ? '免费' : pricesText(prices),
       ...(seconds === undefined ? {} : { seconds }),

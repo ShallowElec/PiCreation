@@ -8,7 +8,7 @@ import { sep } from 'node:path'
 import type { Capability, Choice, LibraryState, ModelKind } from '@picreation/plugin-api'
 import type { Part } from './classify'
 import type { About } from './modelLibrary'
-import type { BackendInfo, EnvInfo } from './shared/api'
+import type { BackendInfo, BackendModel, EnvInfo } from './shared/api'
 import {
   FACETS,
   type Facet,
@@ -19,6 +19,7 @@ import {
   type ModelsPage,
   type ModelSearch,
   type ModelUpdate,
+  creativeTags,
   entryOf,
   listedCloudModels,
   pathsOf,
@@ -52,6 +53,11 @@ const marked = ({ favourite, used, added, type }: About) => ({
   ...(type ? { type } : {}),
 })
 
+function editors(models: BackendModel[]) {
+  if (!models.some((m) => m.creative)) return {}
+  return { creativeTags: unique(models.flatMap((m) => (m.creative ? creativeTags(m.creative) : []))) }
+}
+
 export function libraryModels(h: Holdings): LibraryModel[] {
   const { info } = h
   const offering = (id: string) => {
@@ -65,6 +71,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     return {
       runsOn: unique([...models.map((m) => m.backend), ...withAddOns.map((b) => b.id)]),
       capabilities: unique(models.flatMap((m) => m.capabilities)),
+      ...editors(models),
       ...(models[0]?.unfit !== undefined && models.every((m) => m.unfit !== undefined) ? { unfit: models[0].unfit } : {}),
       ...(what.length ? { lacking: { count: what.length, why: short?.note ?? `缺少 ${what.join('、')}` } } : {}),
     }
@@ -174,6 +181,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       size: 0,
       runsOn: offers.map((o) => o.backend),
       capabilities,
+      ...editors(offers),
       platforms: offers.map((o) => ({
         backend: o.backend,
         ...(o.prices ? { prices: o.prices } : {}),
@@ -193,7 +201,7 @@ function valuesOf(m: LibraryModel, facet: Facet, stands: Standing): string[] {
     case 'base':
       return m.architecture ? [m.architecture] : []
     case 'makes':
-      return m.capabilities
+      return m.creativeTags ? [...m.capabilities, ...m.creativeTags] : m.capabilities
     case 'runsOn':
       return m.runsOn
     case 'source':

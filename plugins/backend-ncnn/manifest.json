@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-ncnn",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "Apache-2.0",
   "name": "NCNN 本地引擎",
   "description": "在本机生成或编辑图片、制作有声视频。安装后可单独下载 RIFE 补帧、Real-ESRGAN 照片超分和 Real-CUGAN 动漫超分。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-ncnn",
-  "engines": { "@picreation/plugin-api": "^0.7.6" },
+  "engines": { "@picreation/plugin-api": "^0.7.7" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [

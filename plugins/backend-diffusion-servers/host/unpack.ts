@@ -1,8 +1,8 @@
 import { createReadStream, createWriteStream, lstatSync, statSync } from 'node:fs'
-import { link, readFile, readdir, rm } from 'node:fs/promises'
+import { link, readFile, readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import type { PluginContext, RunSpec } from '@picreation/plugin-api'
+import type { EngineInstall, RunSpec } from '@picreation/plugin-api'
 import { TELA_VERSION, type Build, type LocalEngine } from './release.ts'
 
 const binary = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name)
@@ -86,54 +86,24 @@ async function cudaLibraries(dir: string) {
   })
 }
 
-/** The caller owns the verified downloads and a fresh staging directory. Never publish a build before its probes finish. */
-export async function unpack(
-  ctx: Pick<PluginContext, 'archive' | 'process'>,
-  build: Build,
-  archives: string[],
-  stage: string,
-  runtime: () => Promise<string>,
-  signal: AbortSignal,
-  id: LocalEngine,
-): Promise<void> {
-  const extract = async (path: string) => {
-    signal.throwIfAborted()
-    // Extraction cannot be interrupted: wait for its writes to finish before the caller removes staging.
-    await ctx.archive.extract(path, stage)
-    signal.throwIfAborted()
-  }
-  if (archives.length === 1) await extract(archives[0]!)
-  else {
-    const joined = join(stage, '.rocm.tar.gz')
-    try {
-      for (const [i, part] of archives.entries()) {
-        signal.throwIfAborted()
-        await pipeline(createReadStream(part), createWriteStream(joined, { flags: i ? 'a' : 'wx' }), { signal })
-      }
-      await extract(joined)
-    } finally {
-      await rm(joined, { force: true })
-    }
-  }
-
+/** Finish the native layout and probe the staged programs before the host publishes the directory. */
+export async function unpack(build: Build, work: EngineInstall, id: LocalEngine): Promise<void> {
+  const { stage } = work
+  const signal = work.signal as AbortSignal
   const cli = executable(stage, id)
   if (id === 'audio-cpp') {
     if (!file(cli)) throw new Error('audio.cpp 安装包缺少主程序，请重新下载')
     const probe = async (arg: string, prefix: string) => {
       let found = false
-      const { code } = await ctx.process.run({
+      const code = await work.probe({
         name: 'audio.cpp 环境检查',
         command: cli,
         args: [arg],
         cwd: stage,
-        log: { skip: true },
-        timeoutMs: 15_000,
-        signal,
         onLine: (stream, line) => {
           found ||= stream === 'stdout' && line.startsWith(prefix)
         },
       })
-      signal.throwIfAborted()
       return code === 0 && found
     }
     if (!(await probe('--help', 'audiocpp_cli --task '))) throw new Error('audio.cpp 无法启动，请检查系统版本和运行库后重试')
@@ -150,18 +120,15 @@ export async function unpack(
   if (id === 'tela') {
     if (!file(cli) || !file(join(stage, 'presets', 'recipes.json'))) throw new Error('Tela 安装包缺少主程序或模型清单，请重新下载')
     let version: string | undefined
-    const { code } = await ctx.process.run({
+    const code = await work.probe({
       name: 'Tela 环境检查',
       command: cli,
       args: ['--version'],
       cwd: stage,
-      timeoutMs: 15_000,
-      signal,
       onLine: (_, line) => {
         version ??= /^sfumato tela v?(\S+)/.exec(line)?.[1]
       },
     })
-    signal.throwIfAborted()
     if (code !== 0) throw new Error('Tela 无法启动，请检查系统版本和 NVIDIA 驱动后重试')
     if (version !== TELA_VERSION.slice(1)) throw new Error('Tela 主程序版本不匹配，请重新下载')
     return
@@ -171,21 +138,15 @@ export async function unpack(
   if (!file(cli) || !statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw incomplete('主程序或运行器')
   const windows = process.platform === 'win32'
   if (windows) await windowsLibraries(root, signal)
-  const probe = async (command: string, arg: string, onLine?: RunSpec['onLine']) => {
-    signal.throwIfAborted()
-    const { code } = await ctx.process.run({
+  const probe = (command: string, arg: string, onLine?: RunSpec['onLine']) =>
+    work.probe({
       name: 'Multimodal.cpp 环境检查',
       command,
       args: [arg],
       cwd: command === cli ? stage : root,
       env: { MULTIMODAL_HOME: join(stage, '.probe') },
-      timeoutMs: 15_000,
-      signal,
       onLine,
     })
-    signal.throwIfAborted()
-    return code
-  }
   if ((await probe(cli, '--help')) !== 0) throw new Error('Multimodal.cpp 无法启动，请检查系统版本与引擎要求是否相符')
   if (build.variant !== 'cuda') return
 
@@ -208,7 +169,7 @@ export async function unpack(
   if (file(join(dir, 'cuda-libraries.txt'))) {
     if ((await probe(cli, '--check-cuda-runtime')) === 0 && (await ready())) return
     signal.throwIfAborted()
-    await extract(await runtime())
+    await work.companion()
   }
   if (windows) await install(dirs, await cudaLibraries(dir), signal)
   if (!(await ready())) throw new Error('Multimodal.cpp 无法加载 CUDA 运行库，请检查 NVIDIA 驱动后重试')

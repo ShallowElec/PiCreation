@@ -21,6 +21,9 @@ import type { FieldTitles } from '@picreation/plugin-api/issues'
 import { QUALITY_LEVEL_IDS, qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
+import { creativePlan, drawingAdapter, type CreativeSource } from './creativePlan'
+import { drawingSchema } from './drawing'
+import { creationSchema } from './regions'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { kindOf, mediaAssetSchema, mediaKinds } from './media'
@@ -207,6 +210,8 @@ export const recipeSchema = z.object({
    * plugin is off or missing, so turning it on again finds them.
    */
   plugins: z.record(z.string(), z.record(z.string(), z.json())).optional(),
+  /** Editable design, independent of the model and engine used to render it. */
+  creation: creationSchema.optional(),
   /**
    * Of the values in `plugins` set for a model's own fields (`ModelChoice.fields`), the model and the field's title each
    * was set for, by plugin id and field id: a value whose field that model has since dropped is named by it (modelFields.ts).
@@ -260,6 +265,7 @@ export const RECIPE_TITLES = {
   },
   refs: '缺少的模型',
   plugins: '插件参数',
+  creation: '创作设置',
   modelFields: '模型参数',
   source: { title: '来源文件', fields: { model: '模型', plugin: '插件', asset: '文件' } },
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
@@ -377,6 +383,8 @@ export type GenerationRecord = z.infer<typeof generationRecordSchema>
 
 /** A card's use of a file. The flat shape is also the project and recovery journal format. */
 export const resultSchema = mediaAssetSchema.extend({
+  /** The source of this particular control map, not of a replacement or an edited version. */
+  drawing: drawingSchema.optional(),
   made: generationRecordSchema.optional(),
   /** Marked as liked while picking: what comparing, filtering and exporting keep to. */
   liked: z.boolean().optional(),
@@ -915,20 +923,38 @@ export function wordsBlocker(doc: ProjectDocument, node: string, info: Offering)
   return source && replacesOwn(source.text.text, source.mode) ? `提示词片段「${source.text.name}」还是空的` : '还没有提示词'
 }
 
+/** Original input sizes, including the reference slots taken by shot settings rather than explicit lines. */
+export function creativeInputs(doc: ProjectDocument, node: string, recipe: Recipe, info: Offering): CreativeSource[] {
+  const inputs = inputEdges(doc, node).map(({ role, edge }) => creativeSource(doc, recipe, { role, node: edge.from.node }))
+  for (const member of castOf(doc, node, recipe, info)) for (let i = 0; i < member.adds.length; i++) inputs.push({ role: 'reference' })
+  return inputs
+}
+
+export function creativeSource(doc: ProjectDocument, recipe: Recipe, { role, node }: Pick<Input, 'role' | 'node'>): CreativeSource {
+  const p = readImage(doc.nodes[node])
+  const image = p && shownResult(p)
+  if (!image) return { role }
+  const editable = role === 'control' && 'drawing' in image && image.drawing?.kind === recipe.control.kind
+  return { role, width: image.width, height: image.height, ...(editable && { editable: true }) }
+}
+
 /** Why `node` cannot run now, whether or not it has its words yet (`wordsBlocker`). */
-export function blockerButWords(doc: ProjectDocument, node: string, info: Offering): string | null {
+export function blockerButWords(doc: ProjectDocument, node: string, info: Offering, alternate?: Recipe): string | null {
   const p = readImage(doc.nodes[node])
   if (!p) return '这不是图片'
   if (!p.recipe) return '导入的图片不需要生成'
-  const { output } = p.recipe
+  const recipe = alternate ?? p.recipe
+  const { output } = recipe
   const inputs = currentInputs(doc, node)
   const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
   const misplaced = inputs.find((i) => !rolesFor(output).includes(i.role))
   if (misplaced) return `「${nameOf(misplaced)}」不能作${outputName[output]}的${roleName[misplaced.role]}：改接或断开`
   const sent = sendable(doc, inputs)
   if (typeof sent === 'string') return sent
-  if (!info.models.some((m) => m.id === p.recipe?.model)) return null
-  return inputIssue(info, p.recipe.model, output, runSockets(doc, node, p.recipe, info))
+  if (!info.models.some((m) => m.id === recipe.model)) return null
+  const reason = inputIssue(info, recipe.model, output, runSockets(doc, node, recipe, info))
+  if (reason || (!recipe.creation && !inputs.some((i) => i.role === 'control'))) return reason
+  return creativePlan(info, recipe, creativeInputs(doc, node, recipe, info)).problem ?? null
 }
 
 const isPicture = <T extends { asset: string | null }>(input: T): input is T & { asset: string } =>
@@ -1311,12 +1337,12 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
       : ([...sizes].sort((a, b) => shape(a) - shape(b))[0] ?? recipe)
   const offers = offersFor(catalog, model.id)
   const offered = (choices: Choice[], id: string) => choices.some((c) => c.id === id && sameFamily(c.family, model.family))
-  const studio = model.capabilities?.includes('control-studio')
-  const selected = offers.controls.find((c) => c.id === recipe.control.adapter && (!studio || c.family === model.family))
+  const studio = model.creative?.drawing
+  const selected = offers.controls.find((c) => c.id === recipe.control.adapter && (!studio || sameFamily(c.family, model.family)))
   const adapter = selected?.id ?? ''
   // A later resize must not reinterpret a line drawing as depth after a model switch cleared its adapter.
   const kind =
-    studio && recipe.control.kind
+    (studio || ['pose', 'lineart', 'scribble', 'canny'].includes(recipe.control.kind)) && recipe.control.kind
       ? recipe.control.kind
       : listed((selected ?? controlFor(catalog, model.id, offers.controls))?.kinds ?? [], recipe.control.kind)
   return {
@@ -1336,7 +1362,6 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
       ...recipe.control,
       adapter,
       kind,
-      ...(studio && from !== model.id && { start: 0, end: 1 }),
     },
   }
 }
@@ -1373,11 +1398,9 @@ export function offersFor(info: Offering, model: string): Offers {
 }
 
 /** The default for a drawn map must belong to this model, even when another family (or Tile) was installed first. */
-export function controlFor(info: Catalog | undefined, id: string, controls: Offers['controls'], backend?: string) {
+export function controlFor(info: Catalog | undefined, id: string, controls: Offers['controls'], backend?: string, kind?: string) {
   const model = info?.models.find((m) => m.id === id && (backend === undefined || ('backend' in m && m.backend === backend)))
-  return model?.capabilities?.includes('control-studio')
-    ? controls.find((c) => c.family === model.family && c.kinds.includes('scribble'))
-    : controls[0]
+  return model?.creative?.drawing ? drawingAdapter(model, controls, undefined, kind) : controls[0]
 }
 
 /** Which of a recipe's settings its model takes (`takes`); `sampler` is the sampler, the scheduler and the shift. */

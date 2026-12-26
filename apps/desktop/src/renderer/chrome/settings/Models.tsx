@@ -334,7 +334,7 @@ function Chips({ model: m, names: { families, uses } }: { model: LibraryModel; n
       {licence && NON_COMMERCIAL.test(licence) && <Chip tone="danger">非商用许可</Chip>}
       {used > 0 && <Chip tone="accent">用于 {used} 个项目</Chip>}
       {m.architecture && <Chip>{families.get(m.architecture) ?? m.architecture}</Chip>}
-      {m.capabilities.flatMap((c) => {
+      {(m.creativeTags ? [...m.capabilities, ...m.creativeTags] : m.capabilities).flatMap((c) => {
         const name = capabilityName(c)
         return name
           ? [

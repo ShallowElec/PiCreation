@@ -1,6 +1,34 @@
-import type { GpuDevice } from '@picreation/plugin-api'
+import type { GpuDevice, PluginServices } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { machineOf, newer, recommend, variantOf, type Machine } from './engines.ts'
+import { latestRelease, machineOf, newer, recommend, variantOf, type Machine } from './engines.ts'
+
+it('takes the release digest first and fills only missing hashes from SHA256SUMS', async () => {
+  const first = 'mossinfer-2.3.0-linux-cu12-x86_64.tar.gz'
+  const second = 'mossinfer-2.3.0-linux-cu13-x86_64.tar.gz'
+  const digest = 'a'.repeat(64)
+  const fallback = 'b'.repeat(64)
+  const net = {
+    fetch: async (url: string) =>
+      url.endsWith('/SHA256SUMS')
+        ? { status: 200, text: () => `${fallback}  ${first}\r\n${fallback} *${second}\r\n` }
+        : {
+            status: 200,
+            json: () => ({
+              tag_name: 'v2.3.0',
+              assets: [first, second, 'SHA256SUMS'].map((name) => ({
+                name,
+                browser_download_url: `https://example.org/${name}`,
+                size: 64,
+                digest: name === first ? `sha256:${digest}` : null,
+              })),
+            }),
+          },
+  } as unknown as PluginServices['net']
+  const release = await latestRelease(net)
+  expect(release.tag).toBe('v2.3.0')
+  expect(release.assets.find((a) => a.name === first)?.sha256).toBe(digest)
+  expect(release.assets.find((a) => a.name === second)?.sha256).toBe(fallback)
+})
 
 describe('variantOf', () => {
   it.each([

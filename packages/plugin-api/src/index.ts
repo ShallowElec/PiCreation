@@ -58,6 +58,7 @@ export { settingValueSchema } from './contributions/settings'
 export { isSectionIcon, SECTION_ICONS, type SectionIcon } from './contributions/settingsSections'
 export { readSite, type Site, type SiteCondition, type SiteLookup, type SitePage } from './contributions/sites'
 export type { ToolFolders } from './contributions/toolFolders'
+export { creativeInputSchema, creativeToolsSchema, type CreativeInput, type CreativeTools } from './creative'
 export type {
   Bitmap,
   Drawn,
@@ -71,6 +72,7 @@ export type {
   StepRunContext,
   TaskRequest,
 } from './editSteps'
+export type { EngineBuild, EngineInstall, EngineLibrary, EnginePlan, EngineHost } from './engines'
 export type { Library, LibraryItem, LibraryKind, LibraryState } from './library'
 export { API_VERSION, manifestSchema, readManifest, satisfiesCaret, type Manifest, type ManifestResult } from './manifest'
 export type {

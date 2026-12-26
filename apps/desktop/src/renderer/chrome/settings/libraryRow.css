@@ -1,0 +1,29 @@
+.engine-issues > .library-item {
+  padding: 4px 0;
+}
+
+/* Keep recovery available even on a narrow engine card or with a long, unbroken diagnostic. */
+.library-item.library-issue {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+
+  & > .library-text {
+    flex-basis: min(14em, 100%);
+  }
+
+  & .library-name,
+  & .library-state {
+    flex-wrap: wrap;
+  }
+
+  & .library-state {
+    display: flex;
+    align-items: center;
+    gap: 4px 8px;
+  }
+
+  & > .links {
+    min-width: 0;
+  }
+}

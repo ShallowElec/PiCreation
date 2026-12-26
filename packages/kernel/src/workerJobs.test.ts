@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -356,6 +356,25 @@ it('ends a job that was running when the worker stopped as interrupted, saying w
   const again = await restart(jobs)
   expect(again.list(C).jobs).toMatchObject([{ job: id, status: 'interrupted' }])
   expect((await events(again, id, 2))[0]).toMatchObject({ seq: 2, type: 'interrupted', reason: expect.stringContaining('重启') })
+})
+
+it('restarts an older queued order with its visible boxes and plugin parameters, not damaged or hidden input', async () => {
+  const box = { label: 'object', caption: '灯塔', bbox: [0.1, 0, 0.9, 1] }
+  const plugins = {
+    'picreation.backend-moss': { regions: [box, { ...box, hidden: true }], scale: 2 },
+    'picreation.backend-ncnn': { transparent: 'bad' },
+  }
+  const request = { ...REQUEST, plugins }
+  const first = { seq: 0, at: clock, type: 'queued', n: 0, client: C.client, account: ALICE, backend: 'b', request }
+  await mkdir(join(dir, 'jobs'))
+  const id = 'j-0123456789abcdef'
+  await writeFile(join(dir, 'jobs', `${id}.jsonl`), `${JSON.stringify(first)}\n`)
+  const jobs = await start()
+  const running = await run(0)
+  const expected = { ...REQUEST, plugins: { 'picreation.backend-moss': { scale: 2 } }, creation: { regions: [box] } }
+  expect(running.request).toEqual(expected)
+  await running.make('picture')
+  expect((await events(jobs, id))[0]).toEqual({ ...first, request: expected })
 })
 
 it('runs the jobs that were queued when the worker stopped, in the order they came', async () => {

@@ -25,6 +25,7 @@ export function useNewPicture({
   others = [],
   inputs,
   of = OF_NOTHING,
+  creativeProblem,
   change,
   create,
   runKey,
@@ -35,6 +36,7 @@ export function useNewPicture({
   others?: readonly act.ModelPick[]
   inputs: readonly { from: string; role: Socket }[]
   of?: Pick<ImageParams, 'shotId' | 'cast' | 'castOut'>
+  creativeProblem?: string | undefined
   change(update: (recipe: Recipe) => Recipe): void
   create(cost: SaidCost | undefined): void
   runKey?: RefObject<(() => void) | null> | undefined
@@ -62,7 +64,7 @@ export function useNewPicture({
   const sockets = inputs.map((i) => i.role)
   const sent = useStore(store, (s) => act.newCast(s, of, inputs, recipe).reduce((n, one) => n + one.adds.length, 0))
   for (let i = 0; i < sent; i++) sockets.push('reference')
-  const issue = cardInputIssue(backend, recipe, sockets)
+  const issue = cardInputIssue(backend, recipe, sockets) ?? creativeProblem ?? null
   const cost = useNewCost(
     store,
     recipe,

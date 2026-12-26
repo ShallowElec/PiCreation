@@ -27,7 +27,7 @@ import {
   type ImageParams,
   type Result,
 } from '@picreation/kernel/shared/image'
-import { regionsOf, styleOf, type Region } from '@picreation/kernel/shared/regions'
+import { regionsOf, styleOf, type Creation, type Motion, type Region } from '@picreation/kernel/shared/regions'
 import { settingsNamed } from '@picreation/kernel/shared/shotPlaces'
 import { tierName } from '../labels'
 
@@ -96,7 +96,10 @@ const SETTINGS: Partial<Record<keyof Recipe, Setting>> = {
   strength: { label: RECIPE_TITLES.strength },
   control: {
     label: RECIPE_TITLES.control.title,
-    show: (r) => `${r.control.kind || '默认'} ${r.control.strength}${readsDepth(r) ? ' 照片' : ''}`,
+    show: (r) => {
+      const { kind, strength, start, end } = r.control
+      return `${kind || '默认'} ${strength}${readsDepth(r) ? ' 照片' : ''} · ${pct(start)} – ${pct(end)}`
+    },
   },
 }
 
@@ -160,55 +163,13 @@ export function differences(then: Result | undefined, now: Result | undefined, n
     const show = setting.show ?? ((x: Recipe) => String(x[key]))
     out.push({ kind: 'settings', field: key, label: setting.label, values: { then: show(r, name), now: show(s, name) } })
   }
+  if (r.creation || s.creation) creationDifferences(out, r, s)
   // The fields plugins add, and a model's own, such as the inputs a ComfyUI App marks: named as when their value was set.
   const plugins = new Set([...Object.keys(r.plugins ?? {}), ...Object.keys(s.plugins ?? {})])
   for (const plugin of plugins) {
     const [was, is] = [r.plugins?.[plugin] ?? {}, s.plugins?.[plugin] ?? {}]
     for (const id of new Set([...Object.keys(was), ...Object.keys(is)])) {
       if (equal(was[id], is[id])) continue
-      if (plugin === 'picreation.backend-moss' && id === 'regions') {
-        const before = regionsOf(r)
-        const after = regionsOf(s)
-        const index = before.findIndex((region, i) => !equal(region, after[i]))
-        const first = index === -1 ? before.length : index
-        out.push({
-          kind: 'settings',
-          field: `plugins ${plugin} ${id}`,
-          label: '画面布局',
-          values: { then: layoutSummary(before, first), now: layoutSummary(after, first) },
-        })
-        continue
-      }
-      if (plugin === 'picreation.diffusion-servers' && (id === 'style' || id === 'snapback')) {
-        const show = (recipe: Recipe) => {
-          if (id === 'snapback') {
-            const mode = recipe.plugins?.[plugin]?.[id]
-            return mode === 'on' ? '保留背景' : mode === 'off' ? '整图重绘' : '自动'
-          }
-          const { palette, background, medium, lighting, aesthetics, photo } = styleOf(recipe)
-          return (
-            [palette?.join(' '), background, medium === 'photograph' ? '摄影' : medium, lighting, aesthetics, photo]
-              .filter(Boolean)
-              .join(' · ') || '默认'
-          )
-        }
-        out.push({
-          kind: 'settings',
-          field: `plugins ${plugin} ${id}`,
-          label: id === 'style' ? '配色与风格' : '背景处理',
-          values: { then: show(r), now: show(s) },
-        })
-        continue
-      }
-      if (plugin === 'picreation.backend-ncnn' && id === 'transparent') {
-        out.push({
-          kind: 'settings',
-          field: `plugins ${plugin} ${id}`,
-          label: '透明背景',
-          values: { then: was[id] === true ? '开' : '关', now: is[id] === true ? '开' : '关' },
-        })
-        continue
-      }
       const field = name.field(plugin, id, r) ?? name.field(plugin, id, s)
       const label = r.modelFields?.[plugin]?.[id]?.title ?? s.modelFields?.[plugin]?.[id]?.title ?? field?.title ?? id
       const values = { then: fieldValue(field, was[id]), now: fieldValue(field, is[id]) }
@@ -218,6 +179,50 @@ export function differences(then: Result | undefined, now: Result | undefined, n
   return out
 }
 
+const pct = (n: number) => `${Math.round(n * 1000) / 10}%`
+
+/** Compare saved intent, including settings that the currently selected model cannot send. */
+function creationDifferences(out: Difference[], r: Recipe, s: Recipe) {
+  const add = (field: keyof Creation, label: string, show: (recipe: Recipe) => string) =>
+    out.push({ kind: 'settings', field: `creation ${field}`, label, values: { then: show(r), now: show(s) } })
+  const before = r.creation
+  const after = s.creation
+  if (!equal(before?.regions, after?.regions)) {
+    const a = regionsOf(r)
+    const b = regionsOf(s)
+    const first = a.findIndex((region, i) => !equal(region, b[i]))
+    add('regions', '画面布局', (recipe) => layoutSummary(regionsOf(recipe), first === -1 ? a.length : first))
+  }
+  if (!equal(before?.style, after?.style)) {
+    add('style', '配色与风格', (recipe) => {
+      const { palette, background, medium, lighting, aesthetics, photo } = styleOf(recipe)
+      return (
+        [palette?.join(' '), background, medium === 'photograph' ? '摄影' : medium, lighting, aesthetics, photo]
+          .filter(Boolean)
+          .join(' · ') || '默认'
+      )
+    })
+  }
+  if (before?.snapback !== after?.snapback) {
+    add('snapback', '背景处理', ({ creation }) =>
+      creation?.snapback === 'on' ? '保留背景' : creation?.snapback === 'off' ? '整图重绘' : '自动',
+    )
+  }
+  if (!!before?.transparent !== !!after?.transparent)
+    add('transparent', '透明背景', ({ creation }) => (creation?.transparent ? '开' : '关'))
+  if (!equal(before?.motion, after?.motion)) {
+    const first = before?.motion?.points.findIndex((point, i) => !equal(point, after?.motion?.points[i])) ?? 0
+    add('motion', '运动提示', ({ creation }) => motionSummary(creation?.motion, first))
+  }
+}
+
+function motionSummary(motion: Motion | undefined, index: number): string {
+  if (!motion) return '无'
+  const point = motion.points[index]
+  const name = `${motion.subject} · ${motion.points.length} 个点`
+  return point ? `${name}，第 ${index + 1} 点在 ${pct(point.t)} 时左 ${pct(point.x)}，上 ${pct(point.y)}` : name
+}
+
 /** A comparison tip has room for the first changed box, not a whole layout. Position and size are relative to the picture. */
 function layoutSummary(regions: Region[], index: number): string {
   if (!regions.length) return '无'
@@ -225,14 +230,12 @@ function layoutSummary(regions: Region[], index: number): string {
   const region = regions[index]
   if (!region) return count
   const kind = { character: '人物', object: '物体', text: '文字' }[region.label]
-  const name = `${count}，${kind} ${index + 1}`
-  if (region.hidden) return `${name} 已隐藏`
+  const name = `${count}，${kind} ${index + 1}${region.hidden ? ' 已隐藏' : ''}`
   const content = (region.label === 'text' && region.text ? `${region.text} · ${region.caption}` : region.caption)
     .replace(/\s+/g, ' ')
     .trim()
   const words = content.length > 20 ? `${content.slice(0, 20)}…` : content
   const [left, top, right, bottom] = region.bbox
-  const pct = (n: number) => `${Math.round(n * 1000) / 10}%`
   const colors = region.palette?.length ? ' · ' + region.palette.join(' ') : ''
   return `${name}「${words}」左 ${pct(left)}，上 ${pct(top)}，${pct(right - left)} × ${pct(bottom - top)}` + colors
 }
@@ -260,14 +263,14 @@ export function recipeFieldOf(models: BackendInfo['models'], entries: readonly C
   }
 }
 
-/** The fields of a recipe that hold sets of plugins' values, which a recipe with none leaves out. */
-const SETS: readonly (keyof Recipe)[] = ['plugins', 'modelFields']
+/** A missing group needs an explicit empty patch to remove the current values. */
+const SETS: readonly (keyof Recipe)[] = ['creation', 'plugins', 'modelFields']
 
 /**
  * What 用这张的参数 sends to give picture `id` back the recipe that result `made` of it was made with, as the picture takes
  * it back (`ownRecipe`): each field that differs, as it was then, the prompt the picture's own, which the words of a
  * text that feeds it join again rather than twice, and only where the picture's own differs: words of a text that take
- * its place leave it as it is. A set of plugins' values the result was made without goes as an empty one, which
+ * its place leave it as it is. A settings group the result was made without goes as an empty one, which
  * `image.setRecipe` leaves out, so the recipe is the result's again and the result is up to date.
  * Empty when nothing it would set differs.
  */

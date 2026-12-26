@@ -68,6 +68,11 @@ describe('the files a copied picture brings along', () => {
       [file('6', 'mp4'), file('7'), file('8', 'mp4'), file('9')],
     ],
     [
+      'the clean line-art layer needed to erase hand-drawn strokes after a cross-project paste',
+      { results: [{ asset: file('a'), drawing: { kind: 'lineart', base: file('b'), strokes: [] } }] },
+      [file('a'), file('b')],
+    ],
+    [
       'the workflow file its recipe came from',
       { recipe: { source: { model: 'workflow:b', plugin: 'flows', asset: file('b', 'json') } } },
       [file('b', 'json')],

@@ -755,9 +755,10 @@ describe('recipe files', () => {
   })
 
   it('keeps the editable lettering of the shown result when the layout on its card has since changed', async () => {
-    const title = { label: 'text', caption: '蓝色标题', text: '风起\n云涌', bbox: [0.1, 0.2, 0.9, 0.4] }
-    const plugins = { 'picreation.backend-moss': { regions: [title] } }
-    const id = await picture('海报', { ...recipe('海岸', 2), plugins })
+    const creation: Recipe['creation'] = {
+      regions: [{ label: 'text', caption: '蓝色标题', text: '风起\n云涌', bbox: [0.1, 0.2, 0.9, 0.4] }],
+    }
+    const id = await picture('海报', { ...recipe('海岸', 2), creation })
     const [first] = readImage((await kernel.session()).document.nodes[id])!.results
     const newer = recipe('海岸', 3)
     const results = [first, { ...first, made: { recipe: newer, inputs: [], seed: 3 } }]
@@ -765,7 +766,8 @@ describe('recipe files', () => {
     const file = recipeFile((await kernel.session()).document, [id], [], maskOnly)
     const imported = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
     if (typeof imported === 'string') throw new Error(imported)
-    expect(imported.nodes[0]?.params.recipe).toMatchObject({ prompt: '海岸', plugins })
+    expect(file?.pictures[0]?.recipe.creation).toEqual(creation)
+    expect(imported.nodes[0]?.params.recipe).toMatchObject({ prompt: '海岸', creation })
   })
 
   it('carry the description a text on an old line gives a picture, not the one under it', async () => {
@@ -949,6 +951,29 @@ describe('recipe files', () => {
     const plan = importRecipes(text, { x: 0, y: 0 })
     if (typeof plan === 'string') throw new Error(plan)
     expect(plan.nodes[0]?.params.recipe).not.toHaveProperty('source')
+  })
+
+  it.each([1, 2])('of version %i import an older layout without losing any plugin’s own fields', (version) => {
+    const regions = [{ label: 'object', caption: '渡轮', bbox: [0, 0.25, 1, 0.75] }]
+    const base = recipe('海岸', 8)
+    const plugins = { 'picreation.backend-moss': { regions, mode: 'fast' }, 'acme.extra': { regions: 'north' } }
+    const picture = {
+      name: '海报',
+      size: 100,
+      position: { x: 0, y: 0 },
+      model: { id: base.model },
+      recipe: { ...base, plugins },
+      edits: [],
+      inputs: [],
+    }
+    const text = JSON.stringify({ app: 'PiCreation', kind: 'recipes', version, exported: '', pictures: [picture] })
+    const plan = importRecipes(text, { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    expect(plan.nodes[0]?.params.recipe).toEqual({
+      ...base,
+      creation: { regions },
+      plugins: { 'picreation.backend-moss': { mode: 'fast' }, 'acme.extra': { regions: 'north' } },
+    })
   })
 
   it('of version 1 import with their edits, as steps of steps-basic', () => {

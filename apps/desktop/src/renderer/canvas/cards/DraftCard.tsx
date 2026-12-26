@@ -1,4 +1,6 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
+import type { CreativeSource } from '@picreation/kernel/shared/creativePlan'
+import type { CreativeInput } from '@picreation/plugin-api'
 import {
   currentResult,
   fitChange,
@@ -15,6 +17,7 @@ import {
 import { stillOf } from '@picreation/kernel/shared/media'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { withoutSetting } from '@picreation/kernel/shared/shotPlaces'
+import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
 import { composePrompt, readText } from '@picreation/kernel/shared/text'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
@@ -23,7 +26,7 @@ import type { Draft, ModelPick } from '../../actions'
 import { StartProgress } from '../../firstRun/start'
 import { CancelButton, ChevronDown, Film, Picture, Settings } from '../../icons'
 import { isTyping } from '../../keys'
-import { modelTitle, tierName } from '../../labels'
+import { creationTitle, modelTitle, tierName } from '../../labels'
 import { holds, useStore, type Store } from '../../store'
 import { Stat } from '../../ui/labels'
 import type { Rect } from '../camera'
@@ -32,7 +35,7 @@ import { Chip, Text } from '../controls'
 import { DRAFT, ownWordsShown, type NotMade } from '../hooks/useDraft'
 import { useNewPicture } from '../hooks/useNewPicture'
 import type { DropZones } from '../ImageNode'
-import { ModelTools } from '../ModelTools'
+import { ModelTools, planForCard } from '../ModelTools'
 import { placeName } from '../ModelPicker'
 import { InputPorts } from '../Ports'
 import type { SaidCost } from '../prices'
@@ -114,6 +117,29 @@ export function DraftCard({
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
   const of = act.draftOf(doc, draft)
+  const cast = act.newCast({ doc, backend }, of, draft.inputs, recipe)
+  const spec = modelInputs(backend, recipe.model, recipe.output)
+  const takesPrompt = spec.prompt
+  const linkedInputs: (LinkedInput & CreativeSource)[] = pictures.map((input, index) => {
+    const source = readImage(doc.nodes[input.from])
+    const shown = source && shownResult(source)
+    return {
+      key: `draft-${input.from}-${input.role}-${index}`,
+      role: input.role,
+      from: input.from,
+      name: source?.name ?? '?',
+      still: shown ? stillOf(shown) : undefined,
+      empty: !shown,
+      ...(shown && { width: shown.width, height: shown.height }),
+      ...(input.role === 'control' && shown && 'drawing' in shown && shown.drawing?.kind === recipe.control.kind && { editable: true }),
+      remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => !(x.from === input.from && x.role === input.role)) })),
+    }
+  })
+  const words = act.draftPrompt(doc, draft)
+  const joined = fromText ? composePrompt(words, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft)) : words
+  const settingsOfDraft = cast.length ? act.newSettings(doc, of, recipe) : cast
+  const prompt = settingsOfDraft.length ? withSettings(joined, settingsOfDraft) : joined
+  const planned = planForCard(backend, prompt === recipe.prompt ? recipe : { ...recipe, prompt }, linkedInputs, cast)
   const {
     blocked,
     issue,
@@ -130,25 +156,10 @@ export function DraftCard({
     others,
     inputs: draft.inputs,
     of,
+    creativeProblem: planned.plan.problem,
     change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
     create: (cost) => create(true, others, cost),
     runKey,
-  })
-  const cast = act.newCast({ doc, backend }, of, draft.inputs, recipe)
-  const spec = modelInputs(backend, recipe.model, recipe.output)
-  const takesPrompt = spec.prompt
-  const linkedInputs: LinkedInput[] = pictures.map((input, index) => {
-    const source = readImage(doc.nodes[input.from])
-    const shown = source && shownResult(source)
-    return {
-      key: `draft-${input.from}-${input.role}-${index}`,
-      role: input.role,
-      from: input.from,
-      name: source?.name ?? '?',
-      still: shown ? stillOf(shown) : undefined,
-      empty: !shown,
-      remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => !(x.from === input.from && x.role === input.role)) })),
-    }
   })
   // The start is the new picture's still being written, not of one the kernel is asked for.
   const awaited = useStore(store, (s) => !making && s.awaitingStart !== null && s.awaitingStart.picture === undefined)
@@ -161,7 +172,7 @@ export function DraftCard({
     const asked = store.state.awaitingStart
     if (making || !asked || asked.picture !== undefined || !ready || !online) return
     store.set({ awaitingStart: null })
-    if (!blocked) create(true, others)
+    if (!blocked && !issue) create(true, others)
   })
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -169,7 +180,6 @@ export function DraftCard({
   const [takesKeys, setTakesKeys] = useState(!making)
   useEffect(() => setTakesKeys(!making && !isTyping(document.activeElement)), [making])
   const setPrompt = (prompt: string) => edit.set({ prompt })
-  const words = act.draftPrompt(doc, draft)
   const field = (
     <Text
       className="card2d-field"
@@ -292,24 +302,28 @@ export function DraftCard({
             />
           </MenuGroup>
           <DraftSubmitPreview
-            prompt={
-              takesPrompt
-                ? fromText
-                  ? composePrompt(words, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft))
-                  : words
-                : null
-            }
-            negative={taken.negative && recipe.negative.trim() ? recipe.negative.trim() : null}
+            prompt={takesPrompt ? planned.plan.prompt : null}
+            negative={taken.negative ? withAvoided(recipe.negative, settingsOfDraft).trim() || null : null}
             modelName={modelTitle(backend, library, recipe)}
             place={
               placeOf(backend, recipe.model) === undefined ? '未选择运行位置' : placeName(backend, placeOf(backend, recipe.model)!).name
             }
-            inputs={pictures.map((input) => ({
-              key: `${input.from}-${input.role}`,
-              role: input.role,
-              label: inputSlot(backend, recipe.model, spec, input.role)?.name ?? portName[input.role],
-              name: readImage(doc.nodes[input.from])?.name ?? '?',
-            }))}
+            inputs={[
+              ...linkedInputs.map(({ key, role, name }) => ({
+                key,
+                role,
+                name,
+                label: inputSlot(backend, recipe.model, spec, role)?.name ?? portName[role],
+              })),
+              ...cast.flatMap((member) =>
+                member.adds.map((asset) => ({
+                  key: `${member.entityId}-${asset}`,
+                  role: 'reference' as const,
+                  label: '设定图',
+                  name: member.name,
+                })),
+              ),
+            ]}
             params={[
               { label: '数量', value: `${recipe.count} ${video ? '段' : '张'}`, mono: true },
               ...(taken.size ? [{ label: '尺寸', value: `${recipe.width} × ${recipe.height}`, mono: true }] : []),
@@ -323,6 +337,7 @@ export function DraftCard({
               ...(spec.strength && pictures.some((i) => i.role === 'init')
                 ? [{ label: '重绘幅度', value: recipe.strength.toFixed(2), mono: true }]
                 : []),
+              ...creationParams(planned.plan.creation),
               ...(taken.seed
                 ? [{ label: '种子', value: recipe.seed === null || recipe.seed < 0 ? '随机' : String(recipe.seed), mono: true }]
                 : []),
@@ -339,7 +354,7 @@ export function DraftCard({
       data-tier="full"
       style={placed(rect, 'full')}
     >
-      <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新建视频' : '新建图片'}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={creationTitle(recipe) ?? (video ? '新建视频' : '新建图片')}>
         {!making && <CloseCard close={cancel} />}
       </TitleRow>
       <div className="card2d-stack">
@@ -392,8 +407,7 @@ export function DraftCard({
                   from={fromText}
                   mode={act.draftTextMode(draft)}
                   target={{ draft, rect, change }}
-                  inputs={linkedInputs}
-                  cast={cast}
+                  planned={planned}
                 />
               )}
             </div>
@@ -445,6 +459,20 @@ export function DraftCard({
       </div>
     </div>
   )
+}
+
+/** Only what the plan sends, never hidden boxes or settings retained for a different model. */
+function creationParams(value: CreativeInput | undefined) {
+  const params: { label: string; value: string }[] = []
+  if (value?.regions?.length) params.push({ label: '画面布局', value: `${value.regions.length} 个区域` })
+  if (value?.style) {
+    const { palette, ...look } = value.style
+    if (palette?.length) params.push({ label: '全图配色', value: `${palette.length} 色` })
+    if (Object.keys(look).length) params.push({ label: '背景与风格', value: '已设置' })
+  }
+  if (value?.snapback) params.push({ label: '背景处理', value: value.snapback === 'on' ? '保留背景' : '整图重绘' })
+  if (value?.transparent) params.push({ label: '透明背景', value: '开' })
+  return params
 }
 
 /** A titled group of a menu's items. */

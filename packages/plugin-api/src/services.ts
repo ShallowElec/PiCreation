@@ -5,6 +5,7 @@
  * the machine's GPUs are.
  */
 import type { CancelSignal } from './backend'
+import type { EngineLibrary, EnginePlan } from './engines'
 import type { DownloadQueue, ModelLibrary } from './models'
 
 /**
@@ -166,6 +167,8 @@ export interface PluginServices {
   readonly models: ModelLibrary
   /** Big downloads, which the user sees in the queue and can pause; `net.download` is for small ones the plugin waits on. */
   readonly downloads: DownloadQueue
+  /** A native engine library backed by this plugin's data folder, download queue and archive extractor. */
+  engines(plan: EnginePlan): EngineLibrary
   /**
    * The internet through the kernel, which applies the proxy, the mirrors and the bandwidth limit it applies to its own
    * downloads.

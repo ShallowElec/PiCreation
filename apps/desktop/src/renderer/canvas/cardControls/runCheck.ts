@@ -1,9 +1,10 @@
 import type { Cost } from '@picreation/plugin-api'
 import { leftOf, type RunState } from '@picreation/kernel/shared/api'
-import { money, runSockets, type Freshness, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
+import { money, type Freshness, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { stepsToRun } from '@picreation/kernel/shared/steps'
 import type { ModelPick } from '../../actions'
+import { pictureInputIssue } from '../../actions/image'
 import { lostJob, ordersAgain, quietSample, useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../../ui/labels'
 import { pressCost, useCheck, useStepsCost, type useNewCost } from '../hooks/useCheck'
@@ -11,7 +12,7 @@ import { useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
 import { aboutSeconds, amounts, runLabel, useServerRate, waitLabel, waitTip, type Estimated, type RunCost } from '../RecipeBar'
 import { remadeLinks } from '../stepState'
-import { awayStop, cardInputIssue, placeStop, unsupported } from './run'
+import { awayStop, placeStop, unsupported } from './run'
 
 /**
  * What a run button shows, for the room it takes: its word, or 选择位置 in its place (`blockedText`); the estimate after
@@ -118,7 +119,7 @@ export function useRunCheck(store: Store, id: string, recipe: Recipe, made: Prov
   const quiet = useStore(store, quietSample)
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
-  const input = quiet ? null : cardInputIssue(backend, recipe, runSockets(doc, id, recipe, backend))
+  const input = quiet ? null : pictureInputIssue(doc, id, recipe, backend)
   const answers = input || quiet ? null : check
   const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
   const unasked = answers?.find((c) => c.unavailable)

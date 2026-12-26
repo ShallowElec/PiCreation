@@ -144,6 +144,35 @@ describe('libraryModels', () => {
 })
 
 describe('queryModels', () => {
+  it('finds tools provided by any running place, counting each model once and keeping tasks separate', () => {
+    const file: ModelEntry = { ...lora, kind: 'model' }
+    const models: BackendModel[] = [
+      { ...offered('keyed', 'clip'), creative: { motion: { mode: 'prompt' } } },
+      {
+        id: file.id,
+        name: '海报',
+        tiers: [],
+        backend: 'a',
+        capabilities: ['text-to-image'],
+        creative: { layout: { modes: ['generate'] } },
+      },
+      {
+        id: file.id,
+        name: '海报',
+        tiers: [],
+        backend: 'b',
+        capabilities: ['text-to-image'],
+        creative: { layout: { modes: ['reference'], palette: { global: 2, region: 1 } } },
+      },
+    ]
+    const info = { ...holdings.info, models }
+    const all = libraryModels({ ...holdings, entries: [file], incoming: [], info })
+    const by = (tool: string) => queryModels(all, modelQuerySchema.parse({ facets: { makes: [tool] } }), [], info, [])
+    const posters = by('creative:palette')
+    expect(posters.models.map((m) => [m.id, m.capabilities])).toEqual([[file.id, ['text-to-image']]])
+    expect(posters.facets.makes).toMatchObject({ 'creative:layout': 1, 'creative:palette': 1, 'creative:motion': 1 })
+    expect(by('creative:motion').models.map((m) => m.name)).toEqual(['clip'])
+  })
   it('counts each model under the state its card says, as a platform not reached or an engine not installed', () => {
     const ark = { ...backend('ark'), key: { state: 'unknown' as const, offline: true as const } }
     const build = { id: 'cpu', kind: 'engine' as const, name: 'CPU', state: 'available' as const }

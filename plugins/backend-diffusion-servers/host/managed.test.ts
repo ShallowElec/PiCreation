@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { PluginContext, ProcessSpec } from '@picreation/plugin-api'
+import { engineService } from '@picreation/kernel/testing'
+import type { EnginePlan, PluginContext, ProcessSpec } from '@picreation/plugin-api'
 import { mp4, png, runOn } from '@picreation/provider-kit/testing'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { DiffusionBackend } from './index.ts'
@@ -38,6 +39,9 @@ async function open(credentials: Record<string, string> = {}, tela?: { vram: num
   let reclaim: () => Promise<void>
   const context = {
     dataDir,
+    engines(this: PluginContext, plan: EnginePlan) {
+      return engineService(this)(plan)
+    },
     models: { dir: join(dataDir, 'models'), onChange: () => () => {}, list: () => [] },
     components: { need: async () => join(dataDir, 'bin', 'ffmpeg') },
     process: { supervise },

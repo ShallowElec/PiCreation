@@ -23,6 +23,7 @@ import { writeAtomic } from './project'
 import { nameIn, plain } from './plain'
 import type { ActivityValue } from './shared/activity'
 import { AGENT_MODES, type AgentMode } from './shared/agentMode'
+import { creativePlan } from './shared/creativePlan'
 import {
   QUESTION,
   questionLineSchema,
@@ -74,7 +75,13 @@ const lineSchema = questionLineSchema.extend({
   /** What each card it is about was, by id (`cardState`), and of a run its recipe, to say what changed since a no. */
   cards: z.record(
     z.string(),
-    z.object({ name: z.string(), was: z.string(), recipe: z.unknown().optional(), engine: z.string().optional() }),
+    z.object({
+      name: z.string(),
+      was: z.string(),
+      recipe: z.unknown().optional(),
+      engine: z.string().optional(),
+      design: z.string().optional(),
+    }),
   ),
   /** What it was told to risk and cost here: a call that risks more is not what was agreed to. */
   terms: z.array(z.string()),
@@ -257,6 +264,21 @@ export const digestOf = (tool: string, args: unknown): string => hash([tool, arg
 type RunOptions = StepsRun & Pick<SpendRequest, 'anew' | 'shown' | 'prices'>
 type Prepared = ReturnType<ReturnType<Session['jobsForQuestion']>>
 
+/** A decision sees what runs, not hidden text, the names of files or coordinates from a private sketch. */
+function designFact({ job, offering, on }: NonNullable<Prepared>): string {
+  if (!job.recipe.creation && !job.drawing) return ''
+  const { creation, tools, inactive } = creativePlan(offering, job.recipe, job.inputs, on)
+  const parts: string[] = []
+  if (creation?.regions?.length) parts.push(`布局 ${creation.regions.length} 个区域`)
+  if (creation?.style || creation?.regions?.some((r) => r.palette?.length)) parts.push('风格与配色')
+  if (creation?.transparent) parts.push('透明背景')
+  if (creation?.snapback) parts.push(creation.snapback === 'on' ? '保留首张参考图背景' : '整图重绘')
+  if (tools.motion && job.recipe.creation?.motion) parts.push(`运动提示（${job.recipe.duration} 秒，文字引导）`)
+  if (job.drawing) parts.push(`按 ${job.recipe.width}×${job.recipe.height} 重绘控制图`)
+  if (inactive.length) parts.push(`未生效：${inactive.join('、')}`)
+  return parts.join('；')
+}
+
 /** Only the options of this picture: a decision on a run holds whichever tool and other pictures it came with. */
 function choiceOf({ until, again, free, anew, shown, prices }: RunOptions, node: string): string | undefined {
   const steps = shown?.[node]
@@ -286,6 +308,10 @@ export function runsOf(
       const prepared = jobs?.(node)
       const card = where?.cards?.[node]
       if (card && prepared?.engine) card.engine = nameIn(prepared.engine)
+      if (card && prepared) {
+        const design = designFact(prepared)
+        if (design) card.design = design
+      }
       const state = stoodState(document, node, kind, how, prepared)
       const choice = typeof given === 'string' || given === undefined ? given : choiceOf(given, node)
       return [key, choice === undefined ? state : `${state}\n${choice}`]
@@ -354,6 +380,8 @@ function generation(document: ProjectDocument, id: string, recipe: Recipe, prepa
   const sources = job.inputs.flatMap(({ role, node }) => (isSettingNode(node) ? [] : [[role, node] as const]))
   // Each role has its own request field. Keep the order within one field, notably the list of references.
   if (sources.length > 1) sources.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  // A resized drawing is rendered after consent. Its source, not an old preview of that drawing, determines those pixels.
+  if (job.drawing) return [prepared?.on, request, recipe.count - skip, job.drawing, ...sources]
   return [prepared?.on, request, recipe.count - skip, layout && readsDepth(recipe), ...sources]
 }
 
@@ -509,7 +537,8 @@ export class Questions {
     const now = this.#cardsNow(q, line)
     const changed = now.filter(({ was, is }) => was !== is).map(({ name }) => name)
     const read = {
-      ...{ id, title, effect, gives, facts, irreversible },
+      ...{ id, title, effect, gives, irreversible },
+      facts: [...facts, ...Object.values(cards).flatMap(({ name, design }) => (design ? [`${name}：${design}`] : []))],
       objects: Object.entries(cards).map(([card, { name }]) => {
         const node = byName.get(card) ?? (PLACE.test(card) ? undefined : card)
         return { name, ...(node === undefined ? {} : { id: node }) }

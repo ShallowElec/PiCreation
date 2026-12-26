@@ -19,6 +19,7 @@ import type { ProjectCard } from '../shared/materials'
 import { messageOf } from '../shared/reason'
 import { dropUnused, enterFile, type FileBytes } from './entries'
 import type { MaterialsIndex } from './indexFile'
+import { indexedRecipe } from './queries'
 import { folded, keptOf } from './text'
 import { formatAt } from './sniff'
 
@@ -231,7 +232,7 @@ export class ProjectResults {
     }
     if (!found) return null
     const { title, recipe, asset, ...project } = found
-    return { path: join(this.#dirs.get(project.key)!, ASSETS, asset), title, recipe: JSON.parse(recipe) as Recipe, project }
+    return { path: join(this.#dirs.get(project.key)!, ASSETS, asset), title, recipe: indexedRecipe(recipe), project }
   }
 
   async #lookNow(): Promise<void> {

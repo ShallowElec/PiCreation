@@ -59,6 +59,56 @@ describe('KeptRuns.open', () => {
     expect(kept.paid()).toEqual([expect.objectContaining({ node: 'a', title: '生成', ...read })])
   })
 
+  it('recovers old queued, paid, made and failed recipes while fetching only the design actually submitted', async () => {
+    const file = join(dir, 'runs.json')
+    const box = { label: 'object', caption: '灯塔', bbox: [0, 0.3, 0.9, 1] }
+    const regions = [box, { ...box, hidden: true, caption: '草稿' }]
+    const old = { ...recipe, plugins: { 'picreation.backend-moss': { regions } } }
+    const current = { ...recipe, creation: { regions } }
+    const queued = { ...job, recipe: old }
+    const result = { asset: `${'a'.repeat(64)}.png`, width: 64, height: 64, made: { recipe: old, inputs: [] } }
+    const request = { model: recipe.model, plugins: { 'picreation.diffusion-servers': { regions: [{ ...box, hidden: false }], extra: 1 } } }
+    const entries = [
+      { ...run, job: queued, results: [result] },
+      { paid: { ...paid, status: 'sent', state: run.state, request, of: { ...paid.of, job: queued } } },
+      { finished: { node: 'b', results: [result], shown: 1 } },
+      { failed: { node: 'c', kind: 'generate', message: '中断', from: { recipe: { ...old, count: 0 }, inputs: [] } } },
+    ]
+    await writeFile(file, JSON.stringify(entries))
+    const kept = await KeptRuns.open(file, (error) => {
+      throw error
+    })
+    expect(kept.list()[0]?.job.recipe).toEqual(current)
+    expect(kept.list()[0]?.results[0]?.made?.recipe).toEqual(current)
+    expect(kept.finished()[0]?.results[0]?.made?.recipe).toEqual(current)
+    expect(kept.failures()[0]?.from).toEqual({ recipe: { ...current, count: 0 }, inputs: [] })
+    const order = kept.paid()[0]!
+    expect(order.of).toEqual({ ...paid.of, job: { ...job, recipe: current } })
+    expect(order.request).toEqual({
+      model: recipe.model,
+      creation: { regions: [box] },
+      plugins: { 'picreation.diffusion-servers': { extra: 1 } },
+    })
+    await kept.save()
+    const again = await KeptRuns.open(file, (error) => {
+      throw error
+    })
+    expect(again.paid()).toEqual([order])
+    expect(again.list()).toEqual(kept.list())
+  })
+
+  it('keeps editable source data with the job, never with the request used to retrieve a paid result', async () => {
+    const file = join(dir, 'runs.json')
+    const drawing = { kind: 'lineart', strokes: [], base: `${'b'.repeat(64)}.png` }
+    const request = { model: recipe.model, creation: { transparent: true } }
+    await writeFile(file, JSON.stringify([{ ...run, job: { ...job, drawing } }, { paid: { ...paid, request, status: 'sent' } }]))
+    const kept = await KeptRuns.open(file, (error) => {
+      throw error
+    })
+    expect(kept.list()[0]?.job.drawing).toEqual(drawing)
+    expect(kept.paid()[0]?.request).toEqual(request)
+  })
+
   it('reads failures with and without a category from the same project', async () => {
     const file = join(dir, 'runs.json')
     const old = { node: 'a', kind: 'generate', message: '网络断开' }

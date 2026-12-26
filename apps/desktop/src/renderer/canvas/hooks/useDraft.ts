@@ -16,10 +16,10 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { regionsOf } from '@picreation/kernel/shared/regions'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
+import { pictureInputIssue } from '../../actions/image'
 import { isPaused } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
@@ -58,7 +58,16 @@ export function ownWordsShown(store: Store, d: act.Draft): boolean {
  * A text's words join its own prompt as on the picture it becomes (`draftTextMode`).
  */
 export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
-  const params = { name: '', recipe: d.recipe, results: [], current: 0, size: act.NODE_SIZE, steps: [], outputs: {} }
+  const params = {
+    name: '',
+    recipe: d.recipe,
+    results: [],
+    current: 0,
+    size: act.NODE_SIZE,
+    steps: [],
+    outputs: {},
+    ...act.draftOf(doc, d),
+  }
   const mode = act.draftTextMode(d)
   const node = { id: DRAFT, type: IMAGE, position: d.at, params: { ...params, ...(mode && { textMode: mode }) } }
   const edges = d.inputs.map(({ from, role }) => ({
@@ -70,10 +79,9 @@ export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
   return { nodes: { ...doc.nodes, [DRAFT]: node }, edges: { ...doc.edges, ...Object.fromEntries(edges.map((e) => [e.id, e])) } }
 }
 
-/** A design can precede its words. Keep a hand-drawn map, but a wire alone still does not create a card. */
+/** A design can precede its words, even when the current model cannot use it. A wire alone still doesn't count. */
 const drawn = ({ recipe, inputs }: act.Draft): boolean =>
-  regionsOf(recipe).length > 0 ||
-  !!recipe.plugins?.['picreation.diffusion-servers']?.['style'] ||
+  (!!recipe.creation && Object.keys(recipe.creation).length > 0) ||
   (!!recipe.control.adapter && !recipe.control.from && inputs.some((i) => i.role === 'control'))
 const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.length > 0 || d.feeds !== undefined || drawn(d)
 
@@ -617,10 +625,13 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       const { doc, backend } = store.state
       if (start) {
         const inputs = d.inputs.map((input) => input.role)
+        const planned = d.recipe.creation || inputs.includes('control') ? withDraft(doc, d) : undefined
         const issue =
           act.goneInputs(doc, d, names.current) ??
           [d.recipe, ...others.map((other) => fitChange(d.recipe, other, backend))]
-            .map((recipe) => inputIssue(backend, recipe.model, recipe.output, inputs))
+            .map((recipe) =>
+              planned ? pictureInputIssue(planned, DRAFT, recipe, backend) : inputIssue(backend, recipe.model, recipe.output, inputs),
+            )
             .find((reason): reason is string => reason !== null)
         if (issue) {
           toast(issue)

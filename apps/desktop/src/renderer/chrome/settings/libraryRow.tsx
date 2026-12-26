@@ -4,10 +4,14 @@ import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { IconMenu } from '../../canvas/controls'
+import { Said } from '../../said'
+import type { Store } from '../../store'
 import { Chip, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { bytes, timeLeft } from './primitives'
+import { SettingsText } from './sections'
 import { ASKED } from './SiteFinder'
+import './libraryRow.css'
 
 const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
   available: '未安装',
@@ -28,6 +32,14 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
   failed: 'danger',
 }
 
+/** A failed update leaves the previous version installed. Only a build that failed to start needs activation rather than a download. */
+export function retryFor(item: LibraryItem): 'download' | 'use' | undefined {
+  if (item.state === 'failed') return 'download'
+  if (!item.problem && !item.detail) return
+  if (item.state === 'update') return 'download'
+  if (item.state === 'installed' && item.kind === 'engine') return 'use'
+}
+
 /**
  * One engine build, model file or node pack backend `backend` can fetch: what it is, where
  * it stands, and the one thing to do next. A downloaded model is deleted from the model library's list, which holds it.
@@ -42,6 +54,8 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
 export function LibraryRow({
   item,
   backend,
+  store,
+  summary = false,
   downloadTo,
   short,
   recommended = item.recommended,
@@ -52,6 +66,9 @@ export function LibraryRow({
 }: {
   item: LibraryItem
   backend: string
+  store?: Store
+  /** The collapsed engine card shows only what failed and how to recover it. */
+  summary?: boolean
   downloadTo?: (close: () => void) => ReactNode
   short?: number | undefined
   recommended?: boolean | undefined
@@ -66,43 +83,52 @@ export function LibraryRow({
   const progress = item.progress
   const pack = item.kind === 'node'
   const states = pack ? PACK_STATE : LIBRARY_STATE
-  const removable = (item.kind === 'engine' || pack) && (item.state === 'installed' || item.state === 'update')
+  const removable = !summary && (item.kind === 'engine' || pack) && (item.state === 'installed' || item.state === 'update')
   const downloading = item.state === 'downloading'
+  const retry = retryFor(item)
+  const retained = retry && item.state === 'update'
+  const state = retained ? '更新失败' : retry === 'use' ? '启用失败' : retry && item.kind === 'engine' ? '安装失败' : states[item.state]
+  // An open comparison already names the failure in the alternative's own facts.
+  const explain = !comparison?.inPanel && !member?.asked && !downloading
+  const problem = explain && !alternative && item.problem !== state ? item.problem : undefined
+  const detail = explain && item.detail !== item.problem ? item.detail : undefined
+  const size = !alternative && !summary ? item.size : undefined
   const fraction = progress?.fraction ?? 0
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = (downloading && !item.paused && progress?.bytesPerSecond) || undefined
   const eta = downloading && !item.paused ? progress?.etaSeconds : undefined
-  const resume = downloading && item.paused && item.kind === 'model'
-  const action = resume ? '继续' : item.state === 'available' && pack ? '安装' : NEXT[item.state]
+  const resume = downloading && item.paused && !pack
+  const action = resume ? '继续' : retry ? '重试' : item.state === 'available' && pack ? '安装' : NEXT[item.state]
   const download =
     !member &&
     !comparison?.inPanel &&
     action &&
     (item.state === 'available' && downloadTo ? (
       <IconMenu label="下载">{downloadTo}</IconMenu>
-    ) : short !== undefined && item.state !== 'update' ? (
+    ) : short !== undefined && item.state !== 'update' && retry !== 'use' ? (
       <Unavailable look="link" reason="room" why={`还差 ${bytes(short)}`}>
         {action}
       </Unavailable>
     ) : (
-      <button className="link" onClick={() => void lib.download(item.id, backend)}>
+      <button className="link" onClick={() => void lib[retry ?? 'download'](item.id, backend)}>
         {action}
       </button>
     ))
   return (
     <li
-      className={`library-item ${item.state}`}
+      className={`library-item ${item.state}${retry || problem || detail ? ' library-issue' : ''}`}
+      aria-label={retry ? item.name : undefined}
       data-setting={item.kind === 'model' && !alternative ? itemOffered(backend, item.id) : undefined}
     >
       <div className="library-text">
         {alternative ?? (
           <span className="library-name">
             {item.name}
-            {item.active && <Status tone="ok">使用中</Status>}
-            {recommended && !item.active && !comparison?.inPanel && <Chip>推荐</Chip>}
+            {item.active && !retry && <Status tone="ok">使用中</Status>}
+            {recommended && !item.active && !comparison?.inPanel && !summary && <Chip>推荐</Chip>}
           </span>
         )}
-        {removes ? null : downloading && !pack ? (
+        {comparison?.inPanel || (removes && !retry && !downloading) ? null : downloading && !pack ? (
           <Meter
             value={fraction}
             progress
@@ -116,25 +142,25 @@ export function LibraryRow({
             ) : member?.asked === 'declined' ? (
               <Status tone="danger">已拒绝</Status>
             ) : (
-              <Status
-                tone={STATE_TONE[item.state]}
-                tip={item.state === 'failed' && item.problem ? `${states.failed}：${item.problem}` : undefined}
-              >
-                {states[item.state]}
-              </Status>
+              <>
+                <Status tone={retry ? 'danger' : STATE_TONE[item.state]}>{state}</Status>
+                {retained && <small>{item.active ? '正在使用旧版' : '已保留旧版'}</small>}
+              </>
             )}
           </span>
         )}
-        {!alternative && item.note && (
+        {problem && <small className="bad">{store ? <SettingsText store={store} text={problem} /> : problem}</small>}
+        {detail && <Said text={detail} />}
+        {!summary && !alternative && item.note && item.note !== problem && (
           <small data-tip={item.tip} aria-description={item.tip}>
             {item.note}
           </small>
         )}
-        {((!alternative && item.size !== undefined) || speed !== undefined || eta !== undefined) && (
+        {(size !== undefined || speed !== undefined || eta !== undefined) && (
           <span className="library-facts">
-            {!alternative && item.size !== undefined && (
+            {size !== undefined && (
               <Stat label="大小" mono>
-                {bytes(item.size)}
+                {bytes(size)}
               </Stat>
             )}
             {speed !== undefined && (
@@ -165,7 +191,7 @@ export function LibraryRow({
               {...(member.asks && { 'data-tip': ASKED, 'aria-description': ASKED })}
               onClick={() => void lib.request(item.id, backend, member.asks)}
             >
-              {item.state === 'available' && member.asks ? '请求下载' : NEXT[item.state]}
+              {item.state === 'available' && member.asks ? '请求下载' : action}
             </button>
           )
         ) : (
@@ -176,12 +202,12 @@ export function LibraryRow({
                 取消
               </button>
             )}
-            {removable && !pack && !item.active && (
+            {removable && !pack && !item.active && retry !== 'use' && (
               <button className="link" onClick={() => void lib.use(item.id, backend)}>
-                使用
+                {retained ? '使用旧版' : '使用'}
               </button>
             )}
-            {(removable || removes) && (
+            {(removable || (removes && !downloading)) && (
               <button className="link quiet-link" onClick={() => void lib.remove(item.id, backend)}>
                 {removes ? '移除' : '删除'}
               </button>

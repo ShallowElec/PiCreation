@@ -2,6 +2,7 @@ import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editStepContributionSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -68,7 +69,13 @@ const offers = {
   loras: [],
   samplers: ['euler'],
   schedulers: ['moss'],
-  controls: [{ id: 'depth', name: '深度', kinds: ['depth'] }],
+  controls: [
+    { id: 'depth', name: '深度', kinds: ['depth'] },
+    { id: 'tile', name: '放大', family: 'sketch', kinds: ['tile'] },
+    { id: 'other', name: '其它', family: 'other', kinds: ['pose', 'scribble', 'lineart'] },
+    { id: 'ink', name: '画笔', family: 'sketch', kinds: ['scribble', 'lineart'], matchSize: true as const },
+    { id: 'joints', name: '骨架', family: 'sketch', kinds: ['pose'] },
+  ],
 }
 const catalog: Offering = {
   capabilities: ['text-to-image', 'image-to-image', 'references', 'control'],
@@ -77,9 +84,33 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'local' },
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
-    { id: 'layout', name: 'Layout', tiers: ['high'], capabilities: ['text-to-image', 'moss-layout'] },
-    { id: 'poster', name: 'Poster', tiers: ['high'], capabilities: ['text-to-image', 'ideogram-layout'] },
-    { id: 'clip', name: 'Clip', tiers: ['high'], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
+    { id: 'layout', name: 'Layout', tiers: ['high'], capabilities: ['text-to-image'], creative: { layout: { modes: ['generate'] } } },
+    {
+      id: 'poster',
+      name: 'Poster',
+      tiers: ['high'],
+      capabilities: ['text-to-image', 'references'],
+      creative: {
+        layout: { modes: ['generate'], style: true, palette: { global: 2, region: 1 } },
+        transparent: true,
+        background: { matchFirst: true },
+      },
+    },
+    {
+      id: 'sketch',
+      name: 'Sketch',
+      family: 'sketch',
+      tiers: ['high'],
+      capabilities: ['text-to-image', 'control'],
+      creative: { drawing: { kinds: ['pose', 'scribble', 'lineart'], fullRange: true } },
+    },
+    {
+      id: 'clip',
+      name: 'Clip',
+      tiers: ['high'],
+      capabilities: ['text-to-video', 'image-to-video', 'last-frame'],
+      creative: { motion: { mode: 'prompt' } },
+    },
     ...[
       { backend: 'local', durations: [2, 4] },
       { backend: 'cloud', durations: [6, 8] },
@@ -90,6 +121,7 @@ const catalog: Offering = {
       capabilities: ['text-to-video', 'image-to-video'],
       backend,
       limits: { durations },
+      ...(backend === 'cloud' && { creative: { motion: { mode: 'prompt' as const } } }),
     })),
     { id: 'fixed', name: 'Fixed', tiers: ['high'], capabilities: ['text-to-video'], takes: ['prompt'] },
     { id: 'wordless', name: 'Wordless', tiers: ['high'], takes: ['size'] },
@@ -107,7 +139,7 @@ const catalog: Offering = {
 const info: BackendInfo = {
   models: catalog.models.map((m) => ({ ...m, backend: m.backend ?? 'local', capabilities: m.capabilities ?? catalog.capabilities! })),
   runsOn: {},
-  backends: [],
+  backends: [{ id: 'local', plugin: 'test', name: 'Local', offers, ready: true }],
 }
 const settings = { model: 'm1', tier: 'high', width: 1024, height: 1024, count: 1 }
 /** The file the workflow `flow` was brought in by, which a recipe set to it carries. */
@@ -723,7 +755,7 @@ describe('edit tools', () => {
     const title = { label: 'text', caption: '白色标题', text: '海上', bbox: [0.1, 0.2, 0.9, 0.4] }
     await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'layout', regions: [title] }] })
     const [first] = pictureIds()
-    const region = () => picture(first!)?.recipe?.plugins?.['picreation.backend-moss']?.['regions']
+    const region = () => picture(first!)?.recipe?.creation?.regions
     expect(region()).toEqual([title])
     const moved = { ...title, bbox: [0.1, 0.6, 0.9, 0.9] }
     await call('edit_recipes', { items: ['p1'], regions: [moved] })
@@ -740,8 +772,139 @@ describe('edit tools', () => {
     const [id] = pictureIds()
     const refused = await call('edit_recipes', { items: ['p1'], model: 'layout', regions: [title] })
     expect(refused.isError).toBe(true)
-    expect(picture(id!)?.recipe).toMatchObject({ model: 'poster', plugins: { 'picreation.backend-moss': { regions: [title] } } })
+    expect(picture(id!)?.recipe).toMatchObject({ model: 'poster', creation: { regions: [title] } })
   })
+
+  it('keeps inactive designs across model changes, revises one field at a time and clears even unsupported intent', async () => {
+    const { call, asked } = await setup()
+    const style = { medium: '水彩', palette: ['#FFEEDD'] }
+    const box = { label: 'object', caption: '船', bbox: [0, 0.5, 0.7, 0.9] }
+    const design = { style, transparent: true, regions: [box, { ...box, caption: '备用', hidden: true }] }
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'poster', ...design }] })
+    const [id] = pictureIds()
+    expect(picture(id!)?.recipe?.creation).toEqual(design)
+    const active = (await call('inspect_item', { item: 'p1' })).text.split('\n').find((l) => l.startsWith('Active creative'))
+    expect(active).toContain('水彩')
+    expect(active).not.toContain('备用')
+    await call('create_pictures', { pictures: [{ variantOf: 'p1', transparent: false, style: null, regions: [] }] })
+    expect(picture(pictureIds()[1]!)?.recipe?.creation).toBeUndefined()
+    const changed = await call('edit_recipes', { items: ['p1'], model: 'plain' })
+    expect(changed.text).toContain('inactive')
+    expect(picture(id!)?.recipe?.creation).toEqual(design)
+    const saved = await call('inspect_item', { item: 'p1' })
+    expect(saved.text).toContain('Saved but inactive')
+    expect(saved.text).not.toContain('Active creative settings')
+    const denied = await call('edit_recipes', { items: ['p1'], style: { medium: '油画' } })
+    expect(denied.isError).toBe(true)
+    expect(picture(id!)?.recipe?.creation?.style).toEqual(style)
+    await call('edit_recipes', { items: ['p1'], transparent: false, regions: null })
+    expect(picture(id!)?.recipe?.creation).toEqual({ style })
+    await call('edit_recipes', { items: ['p1'], model: 'poster', style: { lighting: '逆光' } }, {}, 'review')
+    expect(asked[0]?.lines[0]?.gives).toContainEqual({ title: '光照', value: '逆光' })
+    expect(picture(id!)?.recipe?.creation).toEqual({ style: { lighting: '逆光' } })
+    await call('edit_recipes', { items: ['p1'], style: null })
+    expect(picture(id!)?.recipe?.creation).toBeUndefined()
+  })
+
+  it('checks background and layout against the actual reference of a new card, its variants and edits', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '海岸' }] })
+    const [first] = pictureIds()
+    user('node.setParams', { id: first, params: { results: [{ asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }] } })
+    await call('inspect_item', { item: 'p1' })
+    const ref = { model: 'poster', prompt: '船', inputs: [{ role: 'reference', from: 'p1' }] }
+    const before = doc()
+    for (const invalid of [{ snapback: 'on' }, { style: { lighting: '晴' } }, { inputs: [], snapback: 'off' }]) {
+      expect(await call('create_pictures', { pictures: [{ ...ref, ...invalid }] })).toMatchObject({ isError: true })
+      expect(doc()).toBe(before)
+    }
+    await call('create_pictures', { pictures: [{ ...ref, width: 512, height: 512, snapback: 'on' }] })
+    const second = pictureIds()[1]!
+    expect(picture(second)?.recipe?.creation).toEqual({ snapback: 'on' })
+    expect(await call('create_pictures', { pictures: [{ variantOf: 'p2', style: { medium: '水彩' } }] })).toMatchObject({ isError: true })
+    expect(await call('edit_recipes', { items: ['p2'], width: 1024, snapback: 'on' })).toMatchObject({ isError: true })
+    await call('edit_recipes', { items: ['p2'], width: 1024, snapback: 'off' })
+    expect(picture(second)?.recipe?.creation).toEqual({ snapback: 'off' })
+    await call('edit_recipes', { items: ['p2'], snapback: null })
+    expect(picture(second)?.recipe?.creation).toBeUndefined()
+  })
+
+  it('keeps motion separate from the authored prompt and shows its real timing to the agent and reviewer', async () => {
+    const { call, asked } = await setup()
+    const points = [
+      { x: 0, y: 0, t: 0 },
+      { x: 0.3, y: 0.4, t: 0.5 },
+      { x: 1, y: 0.4, t: 1 },
+    ]
+    await call('create_pictures', {
+      pictures: [{ prompt: '追逐', model: 'clip', output: 'video', duration: 4, motion: { subject: '船', points } }],
+    })
+    const [id] = pictureIds()
+    const edit = { items: ['p1'], motion: { subject: '海鸥', points } }
+    await call('edit_recipes', edit, {}, 'review')
+    expect(asked[0]?.lines[0]?.gives).toEqual(
+      expect.arrayContaining([
+        { title: '运动主体', value: '海鸥' },
+        { title: '运动路径', value: '3 个时间点' },
+      ]),
+    )
+    expect(picture(id!)?.recipe).toMatchObject({ prompt: '追逐', creation: { motion: edit.motion } })
+    const shown = (await call('inspect_item', { item: 'p1' })).text
+    expect(shown).toContain('not exact tracking')
+    expect(shown).toContain('海鸥')
+    expect(shown).toContain('2–4 秒')
+    await call('edit_recipes', { items: ['p1'], motion: null })
+    expect((await call('inspect_item', { item: 'p1' })).text).not.toContain('运动提示：')
+  })
+
+  it('checks creative options against the backend selected for the whole batch, not the first model with that id', async () => {
+    const { call, placed } = await setup()
+    const motion = {
+      subject: '海鸥',
+      points: [
+        { x: 0, y: 0, t: 0 },
+        { x: 1, y: 1, t: 1 },
+      ],
+    }
+    const clip = { prompt: '海', model: 'fake-video', output: 'video' }
+    await call('create_pictures', {
+      pictures: [
+        { ...clip, motion },
+        { ...clip, runsOn: 'cloud' },
+      ],
+    })
+    expect(picture(pictureIds()[0]!)?.recipe?.creation?.motion).toEqual(motion)
+    const before = doc()
+    expect(await call('edit_recipes', { items: ['p1'], runsOn: 'local', motion })).toMatchObject({ isError: true })
+    expect(doc()).toBe(before)
+    expect(placed).toEqual([['fake-video', 'cloud']])
+  })
+
+  it('rejects malformed, over-limit and inactive explicit directions before changing a picture', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '船', model: 'poster' }] })
+    const before = doc()
+    const points = [
+      { x: 0, y: 0, t: 0 },
+      { x: 1, y: 1, t: 1 },
+    ]
+    for (const change of [
+      { regions: [{ label: 'text', caption: '标题', bbox: [0, 0, 1, 1] }] },
+      { regions: [{ label: 'object', caption: '船', bbox: [0, 0, 1, 1], palette: ['#FFEEDD', '#ABC123'] }] },
+      { style: { palette: ['#FFEEDD', '#ABC123', '#FFFFFF'] } },
+      { style: { medium: '   ' } },
+      { style: { file: '/tmp/anything' } },
+      { style: { palette: ['red'] } },
+      { model: 'plain', transparent: true },
+      { motion: { subject: '船', points } },
+      { model: 'clip', output: 'video', motion: { subject: '船', points: [points[0], points[0], points[1]] } },
+      { model: 'clip', output: 'video', motion: { subject: '  ', points } },
+    ]) {
+      expect(await call('edit_recipes', { items: ['p1'], ...change })).toMatchObject({ isError: true })
+      expect(doc()).toBe(before)
+    }
+  })
+
   it('the agent can set a model field', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'flow' }] })
@@ -999,6 +1162,176 @@ describe('edit tools', () => {
     expect(Object.values(doc().edges)).toEqual([
       expect.objectContaining({ from: { node: second, port: OUT }, to: { node: third, port: 'init' } }),
     ])
+  })
+
+  describe('draw_control', () => {
+    const target = { model: 'sketch', prompt: '人物', width: 256, height: 192 }
+    const stroke = {
+      points: [
+        { x: 0.1, y: 0.2 },
+        { x: 0.8, y: 0.3 },
+      ],
+      diameter: 0.04,
+      erase: false,
+    }
+    const scribble = { kind: 'scribble', strokes: [stroke] }
+    const person = Array.from({ length: 18 }, (_, i) => ({ x: 0.5 + i / 100, y: i / 20 }))
+
+    it('refuses to change a control recipe outside the requested compute target even in bypass mode', async () => {
+      const { call } = await setup('accept', false, undefined, info)
+      await call('create_pictures', { pictures: [target] })
+      const before = doc()
+      const written = vi.spyOn(session.project, 'putAsset')
+      const draw = { item: 'p1', drawing: scribble }
+      expect(await call('draw_control', draw, { compute: 'remote' }, 'bypass')).toMatchObject({ isError: true })
+      expect(written).not.toHaveBeenCalled()
+      expect(doc()).toBe(before)
+      await call('draw_control', draw, { compute: 'local' })
+      expect(picture(pictureIds()[0]!)?.recipe?.control.adapter).toBe('ink')
+    })
+
+    it('creates a real PNG and source in one undo step, selects the requested adapter and does not duplicate a retry', async () => {
+      const { call } = await setup()
+      await call('create_pictures', { pictures: [target] })
+      const draw = { item: 'p1', drawing: scribble, strength: 0.65 }
+      const first = await call('draw_control', draw)
+      expect(first.text).toContain('p2')
+      const [id, map] = pictureIds()
+      const file = picture(map!)!.results[0]!
+      expect(file.drawing).toEqual(scribble)
+      const metadata = await sharp(session.project.assetPath(file.asset)!).metadata()
+      expect(metadata).toMatchObject({ format: 'png', width: 256, height: 192 })
+      expect(picture(id!)?.recipe?.control).toEqual({ adapter: 'ink', kind: 'scribble', strength: 0.65, start: 0, end: 1 })
+      expect(Object.values(doc().edges)).toMatchObject([{ from: { node: map }, to: { node: id, port: 'control' } }])
+      const before = doc()
+      expect((await call('draw_control', draw)).isError).not.toBe(true)
+      expect(doc()).toBe(before)
+      const pose = { kind: 'pose', people: [person] }
+      const changed = await call('draw_control', { item: 'p1', drawing: pose }, { turn: 'turn2' })
+      expect(changed.text).toContain('replacing the control line from p2')
+      const newMap = pictureIds()[2]!
+      expect(picture(id!)?.recipe?.control).toMatchObject({ adapter: 'joints', kind: 'pose', strength: 0.65 })
+      expect(picture(newMap)?.results[0]?.drawing).toEqual(pose)
+      const saved = await call('inspect_item', { item: 'p3' })
+      expect(saved.text).toContain(JSON.stringify(pose))
+      expect((await call('inspect_item', { item: 'p1' })).text).toContain('inspect_item p3')
+      expect(session.bus.undoTurn('turn2', { actor: 'user' })).toMatchObject({ ok: true })
+      expect(doc()).toEqual(before)
+    })
+
+    it('reuses and amends saved strokes at another resolution while leaving the first card and drawing intact', async () => {
+      const { call } = await setup()
+      await call('create_pictures', { pictures: [target, { ...target, width: 512 }] })
+      await call('draw_control', { item: 'p1', drawing: scribble })
+      const erase = { ...stroke, erase: true, diameter: 0.01 }
+      const result = await call('draw_control', { item: 'p2', reuse: 'p3', drawing: { kind: 'scribble', strokes: [erase] } })
+      expect(result.isError).not.toBe(true)
+      const [one, two, old, copy] = pictureIds()
+      expect(picture(old!)?.results[0]?.drawing).toEqual(scribble)
+      expect(picture(copy!)?.results[0]).toMatchObject({ width: 512, height: 192, drawing: { kind: 'scribble', strokes: [stroke, erase] } })
+      expect(Object.values(doc().edges)).toMatchObject([
+        { from: { node: old }, to: { node: one } },
+        { from: { node: copy }, to: { node: two } },
+      ])
+    })
+
+    it('only reuses the processed base of an inspected source and never exposes its file id', async () => {
+      const { call, user } = await setup()
+      await call('create_pictures', { pictures: [target] })
+      const base = await session.project.putAsset(
+        await sharp({ create: { width: 64, height: 64, channels: 3, background: '#fff' } })
+          .png()
+          .toBuffer(),
+      )
+      const drawing = { kind: 'lineart', strokes: [], base }
+      user('node.create', {
+        type: IMAGE,
+        position: { x: 400, y: 0 },
+        params: { name: '底稿', recipe: null, size: 100, current: 0, results: [{ asset: base, width: 64, height: 64, drawing }] },
+      })
+      await call('find_items', { text: '底稿' })
+      const shown = await call('inspect_item', { item: 'p2' })
+      expect(shown.text).toContain('processed base')
+      expect(shown.text).not.toContain(base)
+      expect(await call('draw_control', { item: 'p1', drawing })).toMatchObject({ isError: true })
+      expect((await call('draw_control', { item: 'p1', reuse: 'p2' })).isError).not.toBe(true)
+      expect(picture(pictureIds()[2]!)?.results[0]).toMatchObject({ drawing, width: 256, height: 192 })
+    })
+
+    it('previews a replacement and its strength without making a map if the person declines', async () => {
+      const { call, asked } = await setup('decline')
+      await call('create_pictures', { pictures: [target] })
+      await call('draw_control', { item: 'p1', drawing: scribble })
+      const before = doc()
+      const written = vi.spyOn(session.project, 'putAsset')
+      const denied = await call('draw_control', { item: 'p1', drawing: { kind: 'pose', people: [person] }, strength: 0.4 }, {}, 'review')
+      expect(denied.isError).toBe(true)
+      expect(doc()).toBe(before)
+      expect(written).not.toHaveBeenCalled()
+      const line = asked[0]?.lines[0]
+      expect(line?.gives).toEqual(
+        expect.arrayContaining([
+          { title: '控制类型', value: '姿态' },
+          { title: '构图权重', value: '0.4' },
+        ]),
+      )
+      expect(line?.changes).toContainEqual(expect.objectContaining({ field: 'input.control', before: { text: '涂鸦控制图' } }))
+    })
+
+    it('refuses untrusted input, unsupported drawings and invalid weights before storage or wiring', async () => {
+      const { call } = await setup()
+      await call('create_pictures', { pictures: [target, { model: 'plain', prompt: '猫' }] })
+      const before = doc()
+      const written = vi.spyOn(session.project, 'putAsset')
+      for (const args of [
+        {},
+        { reuse: 'p2' },
+        { reuse: '/tmp/a.png' },
+        { drawing: { ...scribble, base: `${'a'.repeat(64)}.png` } },
+        { drawing: { ...scribble, path: 'https://example.com/a.png' } },
+        { drawing: { kind: 'pose', people: [person.slice(1)] } },
+        { drawing: { kind: 'pose', people: [person, person, person] } },
+        { drawing: { kind: 'scribble', strokes: [{ ...stroke, erase: true }] } },
+        { drawing: { kind: 'lineart', strokes: [{ ...stroke, diameter: 0 }] } },
+        { drawing: { kind: 'lineart', strokes: [{ ...stroke, points: [{ x: 0, y: 1.1 }] }] } },
+        { drawing: scribble, strength: 11 },
+        { drawing: scribble, start: 0.4 },
+        { drawing: scribble, end: 0.2, start: 0.7 },
+        { item: 'p2', drawing: scribble },
+      ]) {
+        expect(await call('draw_control', { item: 'p1', ...args })).toMatchObject({ isError: true })
+        expect(doc()).toBe(before)
+      }
+      expect(written).not.toHaveBeenCalled()
+    })
+
+    it('stops on a failed file write, cancellation or a concurrent resize, before any canvas change', async () => {
+      const { call, user } = await setup()
+      await call('create_pictures', { pictures: [target] })
+      const before = doc()
+      const draw = { item: 'p1', drawing: scribble }
+      const store = session.project.putAsset.bind(session.project)
+      const put = vi.spyOn(session.project, 'putAsset')
+      put.mockRejectedValueOnce(new Error('full'))
+      expect(await call('draw_control', draw)).toMatchObject({ isError: true, text: expect.stringContaining('store') })
+      expect(doc()).toBe(before)
+      const stop = new AbortController()
+      put.mockImplementationOnce(async (bytes) => {
+        const asset = await store(bytes)
+        stop.abort()
+        return asset
+      })
+      expect(await call('draw_control', draw, { signal: stop.signal })).toMatchObject({ isError: true })
+      expect(doc()).toBe(before)
+      put.mockImplementationOnce(async (bytes) => {
+        user('image.setRecipe', { id: pictureIds()[0], recipe: { width: 512 } })
+        return store(bytes)
+      })
+      expect(await call('draw_control', draw)).toMatchObject({ isError: true, text: expect.stringContaining('inspect_item') })
+      expect(pictureIds()).toHaveLength(1)
+      expect(picture(pictureIds()[0]!)?.recipe?.width).toBe(512)
+      expect(doc().edges).toEqual({})
+    })
   })
 
   it('has a layout it gives a picture, as it makes that or by a line after, taken for a photo', async () => {

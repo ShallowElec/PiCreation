@@ -189,6 +189,15 @@ describe('image.setRecipe', () => {
     expect(recipeOf(bus)?.source).toEqual(source)
   })
 
+  it('takes a cleared design back to the original plain recipe without disturbing unrelated settings', () => {
+    const bus = dropped()
+    const before = recipeOf(bus)
+    set(bus, { creation: { transparent: true } })
+    set(bus, { creation: {} })
+    expect(recipeOf(bus)).toEqual(before)
+    bus.undo({ actor: 'user' })
+    expect(recipeOf(bus)?.creation).toEqual({ transparent: true })
+  })
   it('empty sets of plugins’ values leave the recipe holding none, as a recipe made before any were set', () => {
     const bus = dropped()
     set(bus, { plugins: { 'acme.flow': { steps: 8 } }, modelFields: { 'acme.flow': { steps: { model: 'flow', title: '步数' } } } })

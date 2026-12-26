@@ -14,6 +14,7 @@ import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
 import { activatePlugin } from './plugin-host/activate'
+import { engineService } from './plugin-host/engines'
 import { gpuClient } from './plugin-host/gpu'
 import { netClient } from './plugin-host/net'
 import { modelOffers } from './plugin-host/offers'
@@ -213,6 +214,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
       cancel: (id) => notify('downloads.cancel', id),
     },
     net: net.service,
+    engines: (plan) => engineService(context)(plan),
     archive: {
       extract: async () => {
         throw new Error('the plugin contract test unpacks nothing')

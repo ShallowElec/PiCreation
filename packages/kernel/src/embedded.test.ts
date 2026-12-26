@@ -173,8 +173,25 @@ describe('importing a picture that carries its recipe', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  it('recovers the design of an older PNG independently of the recorded seed and plugin settings', async () => {
+    const style = { medium: '油画', palette: ['#ABCDEF'] }
+    const plugins = {
+      'picreation.diffusion-servers': { style, snapback: 'off', scale: 2 },
+      'picreation.backend-ncnn': { transparent: true },
+    }
+    const own = { app: 'PiCreation', recipe: { ...base, plugins }, seed: 18 }
+    const png = await pngWith({ picreation: JSON.stringify(own) })
+    const info = await kernel.pictureInfo(await kernel.importImage(png))
+    expect(info.recipe).toEqual({
+      ...base,
+      seed: 18,
+      creation: { style, snapback: 'off', transparent: true },
+      plugins: { 'picreation.diffusion-servers': { scale: 2 } },
+    })
+  })
+
   it('gets back the recipe, name and seed PiCreation exported the picture with', async () => {
-    const recipe = { ...base, prompt: '黄昏的灯塔', seed: null }
+    const recipe = { ...base, prompt: '黄昏的灯塔', seed: null, creation: { style: { lighting: '逆光' }, transparent: true } }
     const png = await pixels().png().toBuffer()
     const asset = await kernel.importImage(new Uint8Array(png))
     const params: ImageParams = {

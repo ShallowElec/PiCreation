@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { modelOffers } from '@picreation/kernel/testing'
+import { engineService, modelOffers } from '@picreation/kernel/testing'
 import type {
   Backend,
   DownloadInfo,
   DownloadRequest,
   EditStepRunner,
+  EnginePlan,
   ModelOffer,
   PluginContext,
   RunSpec,
@@ -86,6 +87,9 @@ async function desktop() {
   })
   await activate({
     dataDir,
+    engines(this: PluginContext, plan: EnginePlan) {
+      return engineService(this)(plan)
+    },
     models,
     downloads,
     log,
@@ -97,6 +101,7 @@ async function desktop() {
       },
     },
     gpu: { acquire, holding: vi.fn(), devices: async () => [] },
+    components: { need: async () => '/bin/ffmpeg' },
     process: { run },
     editSteps: { register: (id: string, runner: EditStepRunner) => steps.set(id, runner) },
     backends: {
@@ -215,12 +220,60 @@ it('offers a complete model only after its last file, reuses the shared VAE and 
   expect(() => lib.download('z-image-turbo')).toThrow(/vocab\.txt/)
 })
 
+it('checks real control dimensions in both preflight and generation but never opens a placeholder during planning', async () => {
+  const { backend, queue, complete, dataDir, run } = await desktop()
+  await complete(await queue('z-image-turbo'))
+  await complete(await queue('z-image-control'))
+  const path = join(dataDir, 'drawing.png')
+  const control = { adapter: 'z-image-control', kind: 'pose', path, strength: 0.8, start: 0, end: 1 }
+  const request = await requestFor({ model: 'z-image-turbo', width: 128, height: 64, control })
+  expect(await backend.check!({ ...request, planning: true }, {})).toEqual({ ok: true })
+  expect(await backend.check!({ ...request, planning: true, control: { ...control, end: 0.5 } }, {})).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining('全程'),
+  })
+  expect(await backend.check!(request, {})).toMatchObject({ ok: false, reason: expect.stringContaining('控制图') })
+  await writeFile(path, png(128, 64))
+  expect(await backend.check!(request, {})).toEqual({ ok: true })
+  await writeFile(path, png(128, 96))
+  const reason = /控制图.*128×96.*128×64/
+  expect(await backend.check!(request, {})).toMatchObject({ ok: false, reason: expect.stringMatching(reason) })
+  await expect(runOn(backend, request)).rejects.toThrow(reason)
+  await expect(runOn(backend, { ...request, planning: true })).rejects.toThrow(reason)
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('probes a non-PNG control once per operation and accounts for its orientation', async () => {
+  const { backend, queue, complete, dataDir, run } = await desktop()
+  await complete(await queue('z-image-turbo'))
+  await complete(await queue('z-image-control'))
+  const path = join(dataDir, 'drawing.jpg')
+  const control = { adapter: 'z-image-control', kind: 'pose', path, strength: 0.8, start: 0, end: 1 }
+  const request = await requestFor({ model: 'z-image-turbo', width: 128, height: 64, control })
+  const probe = async ({ args, onLine }: RunSpec) => {
+    expect(args.at(-1)).toBe(path)
+    const stream = { codec_type: 'video', width: 64, height: 128, side_data_list: [{ rotation: 90 }] }
+    onLine?.('stdout', JSON.stringify({ streams: [stream] }))
+    return { code: 0, tail: [] }
+  }
+  run.mockImplementationOnce(probe)
+  expect(await backend.check!(request, {})).toEqual({ ok: true })
+  expect(run).toHaveBeenCalledOnce()
+  run.mockImplementationOnce(probe)
+  await runOn(backend, request)
+  expect(run.mock.calls.map(([spec]) => spec.name)).toEqual(['ffprobe', 'ffprobe', 'zimage-ncnn-vulkan'])
+})
+
 it('limits ControlNet to its installed family, frees the GPU on failure and never leaks the CLI echo', async () => {
   const { backend, lib, queue, complete, cpu, run, acquire, release } = await desktop()
   expect(() => lib.download('qwen-control')).toThrow('先安装')
   await complete(await queue('qwenimage21-turbo'))
   await complete(await queue('qwen-control'))
   expect(backend.catalog().controls.map((a) => a.id)).toEqual(['qwen-control'])
+  expect(backend.catalog().models[0]?.creative).toMatchObject({
+    transparent: true,
+    drawing: { kinds: expect.arrayContaining(['lineart']) },
+  })
   const request = { model: 'qwenimage21-turbo', prompt: 'private\nsecond line', width: 64, height: 64 }
   run.mockImplementationOnce(async ({ onLine }) => {
     onLine?.('stderr', 'vkAllocateMemory failed')

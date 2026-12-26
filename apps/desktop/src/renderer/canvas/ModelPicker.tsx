@@ -512,7 +512,7 @@ function ModelRow({
       <span className="picker-main">
         <span className="picker-name">{model.name}</span>
         <span className="picker-chips">
-          {capabilityTags(model.capabilities).map((tag) => (
+          {capabilityTags(model.capabilities, model.creative).map((tag) => (
             <Chip key={tag} tone={tag.includes('视频') || tag === '首尾帧' ? 'video' : 'neutral'}>
               {tag}
             </Chip>

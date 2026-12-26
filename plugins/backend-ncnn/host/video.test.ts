@@ -14,6 +14,8 @@ async function clip(input: Partial<GenerateRequest>) {
 it('requires the shared H3 files and keeps the reference and keyframe sockets separate', () => {
   expect(videoChoices(new Set(['h3-ref']))).toEqual([])
   const [base, ref] = videoChoices(new Set(['h3', 'h3-ref']))
+  expect(base?.creative).toEqual({ motion: { mode: 'prompt' } })
+  expect(ref?.creative).toEqual({ motion: { mode: 'prompt' } })
   expect(base?.capabilities).toContain('last-frame')
   expect(base?.capabilities).not.toContain('references')
   expect(ref?.capabilities).toContain('references')
@@ -46,7 +48,8 @@ it.each([
   { mode: 'fl2va', input: { firstFrame: 'a.webp', lastFrame: 'b.png' }, duration: 14, frames: 345, images: ['a.webp', 'b.png'] },
   { mode: 'ref2va', input: { model: 'h3-ref', references: ['b.png', 'a.jpg'] }, duration: 2, frames: 56, images: ['b.png', 'a.jpg'] },
 ])('sends $mode inputs in order and rounds $duration s up to $frames frames', async ({ mode, input, duration, frames, images }) => {
-  const request = await clip({ ...input, duration, seed: null })
+  const prompt = '日落。0–1s: the boat moves to the right.'
+  const request = await clip({ ...input, duration, seed: null, prompt })
   expect(videoProblem(request)).toBeUndefined()
   const command = 'h3-ncnn-vulkan'
   let args: string[] = []
@@ -63,6 +66,7 @@ it.each([
   const made = await generateVideo({ ctx, request, job, command, root: '/models/ncnn', seed: 123, cpu: false })
   const value = (flag: string) => args[args.indexOf(flag) + 1]
   expect(value('-t')).toBe(mode)
+  expect(value('-p')).toBe(prompt)
   expect(value('-m')).toBe(join('/models/ncnn', 'h3'))
   expect(value('-s')).toBe('832,480')
   expect(value('-f')).toBe(String(frames))
