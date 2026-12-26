@@ -132,11 +132,11 @@ export class CardTiers {
   private readonly sizes = new Map<number, Tier>()
 
   /** How card `id`, `width` world px wide, is drawn now at `zoom` (`tierOf`). */
-  draw(id: string, width: number, zoom: number, held: boolean): Drawn {
+  draw(id: string, width: number, zoom: number, held: boolean, writing = false): Drawn {
     this.text = band(TEXT_FROM, REFERENCE * zoom, this.text)
     const size = sizeOf(width * zoom, this.sizes.get(width))
     this.sizes.set(width, size)
-    const drawn = drawnAs(size, this.text, held)
+    const drawn = drawnAs(size, writing ? 'full' : this.text, held)
     this.drawn.set(id, drawn.tier)
     return drawn
   }

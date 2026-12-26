@@ -1822,6 +1822,10 @@ input.number {
 .agent-field {
   flex: 1;
   min-width: 10em;
+  field-sizing: content;
+  max-height: min(30vh, 10lh);
+  resize: vertical;
+  overflow-y: auto;
   padding: 8px 0;
   border: 0;
   outline: none;
@@ -2239,35 +2243,42 @@ input.number {
   font-size: inherit;
 }
 
-/* The model sites in 发现 (chrome/settings/SiteFinder.tsx): the sites, each a chip with its icon and name, the address
-   field, and the files a pasted page offers; inset in their cards as a setting's row is. */
-.site-finder,
-.extension {
-  padding: 16px 22px;
+/* Site shortcuts and the address field share a row when there is room. Offers and errors take the full width. */
+.site-finder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 18px;
+}
+
+.site-finder > :not(.sites, .site-address-row) {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .site-finder .sites {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 12px;
 }
 
 .site-link {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px 6px 8px;
-  border-radius: 999px;
-  background: var(--sr-s2);
-  color: var(--sr-t1);
-  font-size: 13.5px;
+  padding: 9px 13px;
+  border-radius: 7px;
+  background: var(--ui-lift);
+  color: var(--ui-ink);
+  font-size: 14px;
   text-decoration: none;
-  transition: background var(--sr-quick);
+  transition: color var(--sr-quick);
 }
 
 .site-link:hover {
-  background: var(--sr-s3);
+  color: var(--pia-sun);
 }
 
 .site-link .plugin-image {
@@ -2293,8 +2304,40 @@ input.number {
   gap: 8px;
 }
 
-.extension .path {
+.extension {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 16px 18px;
+}
+
+.extension > * {
+  grid-column: 1 / -1;
+}
+
+.extension > .link {
+  justify-self: start;
+}
+
+.place .extension .quiet {
+  color: var(--ui-dim);
+}
+
+.place .extension .path {
   padding: 0;
+  font-size: 14px;
+  color: var(--ui-ink);
+}
+
+@media (width >= 640px) {
+  .extension > .extension-line:has(+ .link) {
+    grid-column: 1;
+  }
+
+  .extension > .extension-line + .link {
+    grid-column: 2;
+  }
 }
 
 .extension .paired {
@@ -2312,25 +2355,47 @@ input.number {
 
 .site-address-row {
   display: flex;
+  flex: 1 1 300px;
+  min-width: 0;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
 }
 
 .site-finder .site-address {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  padding: 7px 10px;
+  height: 40px;
+  padding: 7px 12px;
   border: 0;
-  border-radius: 8px;
-  background: var(--sr-s2);
   outline: none;
+}
+
+.site-finder .site-address-row .icon-button {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  background: var(--ui-lift);
+  color: var(--pia-sun);
+}
+
+.site-finder .site-address-row .icon-button:hover {
+  color: var(--ui-ground);
+  background: var(--pia-sun);
 }
 
 .site-finder .offer-name {
   margin-top: 4px;
   color: var(--sr-t1);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.site-finder .offer .item {
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 6px 14px;
 }
 
 /* A question from the kernel (ask/AskCard.tsx): out of the star like a panel, over settings and every other card,
@@ -2696,6 +2761,27 @@ input.number {
   margin-right: auto;
 }
 
+.place[data-place='models'] .place-head .ui-tabs > button {
+  border-radius: 7px;
+  color: var(--ui-dim);
+}
+
+.place[data-place='models'] .place-head .ui-tabs > button:hover {
+  color: var(--ui-ink);
+}
+
+.place[data-place='models'] .place-head .ui-tabs > button[aria-selected='true'] {
+  color: var(--ui-ink);
+  background: var(--ui-lift);
+  font-weight: 600;
+}
+
+.place[data-place='models'] :focus-visible,
+.place[data-place='settings'] .place-main :focus-visible,
+.engines-part :focus-visible {
+  outline-color: var(--pia-sun);
+}
+
 .models-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2704,9 +2790,48 @@ input.number {
   margin-top: 24px;
 }
 
+/* In a short, wide window the toolbar moves into .place-head, with its own measured layout. */
+.models > .models-bar {
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ui-hair);
+}
+
+.models > .models-bar .ui-search {
+  min-height: 40px;
+  color: var(--ui-dim);
+}
+
+.models > .models-bar .ui-search input {
+  font-size: 14px;
+}
+
+.models > .models-bar :is(.choice button, .chip, .icon-button.named) {
+  min-height: 36px;
+  border-radius: 7px;
+  font-size: 14px;
+}
+
+.models > .models-bar .choice button[aria-checked='true'] {
+  background: var(--ui-lift);
+  color: var(--pia-sun);
+  font-weight: 600;
+}
+
+.models > .models-bar .icon-button.named:enabled:not(.unavailable) {
+  background: var(--ui-lift);
+  color: var(--ui-ink);
+  font-weight: 500;
+}
+
+.models > .models-bar .icon-button.named:enabled:not(.unavailable):hover {
+  color: var(--pia-sun);
+}
+
 .models-search {
   display: flex;
-  flex: 1 1 260px;
+  flex: 1 1 192px;
+  min-width: 0;
   max-width: 420px;
 }
 
@@ -2743,7 +2868,7 @@ input.number {
   align-self: start;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 12px;
   max-height: calc(100cqh - var(--head) - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2753,15 +2878,22 @@ input.number {
 .model-facet {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+}
+
+@media (width >= 900px) {
+  .model-facet + .model-facet {
+    padding-top: 12px;
+    border-top: 1px solid var(--ui-hair);
+  }
 }
 
 .model-facet h3 {
   margin: 0;
-  color: var(--sr-t4);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
+  color: var(--ui-ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .model-chips {
@@ -2771,31 +2903,49 @@ input.number {
   min-width: 0;
 }
 
+.model-facets .model-facet button {
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--ui-dim);
+  font-size: 13.5px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+
+.model-facets .model-facet button:hover {
+  color: var(--ui-ink);
+  background: var(--ui-lift);
+}
+
+.model-facets .model-facet button[aria-pressed='true'] {
+  color: var(--pia-sun);
+  background: var(--ui-lift);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
 .model-facet-count {
-  color: var(--sr-t4);
+  flex: none;
+  font-size: 13px;
+  color: var(--ui-quiet);
   font-variant-numeric: tabular-nums;
+}
+
+.model-facet button[aria-pressed='true'] .model-facet-count {
+  color: inherit;
 }
 
 .model-states button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  margin-inline: -10px;
-  border-radius: 10px;
-  color: var(--sr-t2);
-  font-size: 13px;
   transition: background var(--sr-quick);
 }
 
 .model-states button .model-facet-count {
   margin-left: auto;
-}
-
-.model-states button:hover,
-.model-states button[aria-pressed='true'] {
-  background: oklch(0.975 0.014 85 / 0.08);
-  color: var(--sr-t1);
 }
 
 /* In the last column even before the facets are there, so the first page coming in does not move what is below it,
@@ -2810,7 +2960,9 @@ input.number {
   flex-wrap: wrap;
   gap: 4px 12px;
   margin: 0 0 16px;
-  color: var(--sr-t3);
+  color: var(--ui-dim);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .models-note.bad {
@@ -2835,7 +2987,7 @@ input.number {
 /* One card a row's height less the gap under it (GRID in Models.tsx), so the rows can be counted without measuring. */
 .model-cell {
   height: 260px;
-  border-radius: 16px;
+  border-radius: 10px;
   cursor: default;
 }
 
@@ -2843,25 +2995,23 @@ input.number {
   background: oklch(0.975 0.014 85 / 0.03);
 }
 
-.model-card {
+.model-cell .model-card {
   display: flex;
   flex-direction: column;
   height: 100%;
   padding: 0;
   overflow: hidden;
+  border-radius: inherit;
+  background: var(--ui-pane);
   transition: background var(--sr-quick);
 }
 
-.model-cell:hover .model-card {
-  background: oklch(0.975 0.014 85 / 0.08);
+.model-cell:is(:hover, :focus-within, .selected) .model-card {
+  background: var(--ui-lift);
 }
 
 .model-cell.selected {
-  box-shadow: 0 0 0 2px var(--sr-star);
-}
-
-.model-cell.selected .model-card {
-  background: oklch(0.975 0.014 85 / 0.12);
+  box-shadow: 0 0 0 2px var(--pia-sun);
 }
 
 .model-cover {
@@ -2884,7 +3034,12 @@ input.number {
 }
 
 .model-cover .ui-status {
-  background: oklch(0.16 0.008 64 / 0.72);
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ui-ground) 86%, transparent);
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 /* The ring that selects: shown on the card under the pointer, the one selected and the one the keyboard is on. */
@@ -2908,7 +3063,7 @@ input.number {
 }
 
 .model-pick[aria-checked='true'] {
-  background: var(--sr-star);
+  background: var(--pia-sun);
   box-shadow: none;
 }
 
@@ -2936,9 +3091,9 @@ input.number {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
   min-height: 0;
-  padding: 12px 16px 14px;
+  padding: 11px 14px;
 }
 
 .model-title {
@@ -2951,11 +3106,16 @@ input.number {
 .model-name {
   min-width: 0;
   overflow: hidden;
-  color: var(--sr-t1);
+  color: var(--ui-ink);
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.model-title .model-name {
+  font-size: 16px;
+  line-height: 22px;
 }
 
 /* Beside the name it marks, the size kept at the far end. */
@@ -2974,8 +3134,8 @@ input.number {
 
 .model-size {
   flex: none;
-  color: var(--sr-t3);
-  font-size: 12px;
+  color: var(--ui-dim);
+  font-size: 12.5px;
   /* A price such as US$0.025/百万像素 is read as one: it never breaks between its amount and its unit. */
   white-space: nowrap;
 }
@@ -2983,6 +3143,22 @@ input.number {
 .model-body .model-chips {
   max-height: 48px;
   overflow: hidden;
+}
+
+/* Two 20px lines of metadata fit the fixed row heights measured by Models.tsx. */
+.models-window :is(.model-chips, .model-runs) .ui-chip {
+  padding-inline: 6px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.models-window :is(.model-chips, .model-runs) .ui-chip.ui-neutral {
+  color: var(--ui-dim);
+}
+
+.place .model-runs .link {
+  color: var(--pia-sun);
 }
 
 /* What runs it, along the card's foot, with its folder at the end. */
@@ -3018,16 +3194,26 @@ input.number {
   display: grid;
   grid-template-columns: 22px 66px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 10em 26px;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   box-sizing: border-box;
   height: 52px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: 6px;
+  box-shadow: inset 0 -1px var(--ui-hair);
 }
 
-.model-line:hover,
+.model-line > .ui-status {
+  padding-inline: 4px;
+  background: none;
+}
+
+.model-line:is(:hover, :focus-within) {
+  background: var(--ui-pane);
+}
+
 .model-line.selected {
-  background: oklch(0.975 0.014 85 / 0.06);
+  background: var(--ui-lift);
+  box-shadow: inset 3px 0 var(--pia-sun);
 }
 
 .model-line .model-pick {
@@ -3073,16 +3259,17 @@ input.number {
   justify-content: center;
   gap: 8px;
   background: oklch(0.975 0.014 85 / 0.02);
-  color: var(--sr-t3);
+  color: var(--ui-dim);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
   font-size: 14px;
   transition:
     background var(--sr-quick),
     color var(--sr-quick);
 }
 
-.model-import:hover {
-  background: oklch(0.975 0.014 85 / 0.06);
-  color: var(--sr-t1);
+.model-import:is(:hover, :focus-visible) {
+  background: var(--ui-pane);
+  color: var(--pia-sun);
 }
 
 .model-import > span {
@@ -3092,6 +3279,7 @@ input.number {
 
 .model-line.model-import {
   flex-direction: row;
+  border-radius: 10px;
   justify-content: flex-start;
   padding-left: 48px;
 }
@@ -3221,6 +3409,19 @@ input.number {
   scroll-margin-top: calc(var(--head) + 12px);
 }
 
+.models-offered .library-name {
+  flex-wrap: wrap;
+  color: var(--ui-ink);
+  font-weight: 600;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.models-offered .library-item:not(.downloading) .links .link:enabled:not(.unavailable, .bad) {
+  color: var(--pia-sun);
+  font-weight: 500;
+}
+
 .models-fold {
   display: inline-flex;
   align-items: center;
@@ -3229,7 +3430,8 @@ input.number {
   margin-left: -10px;
   border-radius: 10px;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: 15px;
+  font-weight: 500;
 }
 
 .models-fold:hover {
@@ -3265,13 +3467,47 @@ input.number {
   min-width: 0;
 }
 
+.place[data-place='models'] .ui-empty {
+  padding: clamp(20px, 2.4vw, 32px);
+  background: var(--ui-pane);
+  border-radius: 10px;
+}
+
+.place[data-place='models'] .ui-empty h3 {
+  font-size: 22px;
+  color: var(--ui-ink);
+}
+
+.place[data-place='models'] .ui-empty p {
+  color: var(--ui-dim);
+  font-size: 14.5px;
+}
+
+.place[data-place='models'] .ui-empty-ways > .pill,
+.place[data-place='servers'] .pill {
+  border-radius: 7px;
+  font-size: 14px;
+}
+
+.place[data-place='models'] .ui-empty-ways > .pill:first-child:enabled:not(.unavailable) {
+  background: var(--ui-ink);
+  color: var(--ui-ground);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.place[data-place='models'] .ui-empty-ways > .pill:first-child:enabled:not(.unavailable):hover {
+  background: var(--pia-sun);
+}
+
 /* An empty library's folders found on this machine: each a line with its tool, its path and 共用. */
 .models-found {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 8px 0 0;
-  padding: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--ui-hair);
   list-style: none;
 }
 
@@ -3348,7 +3584,32 @@ input.number {
 }
 
 .place[data-place='settings'] {
-  --measure: 760px;
+  --nav: clamp(184px, 18vw, 214px);
+  --measure: 1fr;
+  --pref-inset: clamp(14px, 1.6vw, 18px);
+  --nav-height: 42px;
+}
+
+.place[data-place='settings'] .place-main {
+  overflow-wrap: anywhere;
+}
+
+.place[data-place='settings'] .settings-page :focus-visible,
+.engines-part :focus-visible {
+  scroll-margin-top: calc(var(--head) + 12px);
+}
+
+@media (width >= 900px) {
+  .place[data-place='settings'] .place-main {
+    gap: clamp(20px, 2vw, 32px);
+  }
+
+  .place[data-place='settings'] .place-nav {
+    max-height: calc(100cqh - var(--head));
+    gap: 18px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
 }
 
 .place-column {
@@ -3454,6 +3715,10 @@ input.number {
     margin-top: 0;
   }
 
+  .models > .models-bar {
+    padding-bottom: 10px;
+  }
+
   .models-main {
     margin-top: 16px;
   }
@@ -3541,8 +3806,7 @@ input.number {
   letter-spacing: 0.06em;
 }
 
-.place-nav-group button,
-.settings-hits button {
+.place-nav-group button {
   padding: 9px 14px;
   border-radius: 10px;
   text-align: left;
@@ -3554,8 +3818,7 @@ input.number {
 }
 
 .place-nav-group button:hover,
-.place-nav-group button[aria-current='true'],
-.settings-hits button:hover {
+.place-nav-group button[aria-current='true'] {
   color: var(--sr-t1);
 }
 
@@ -3563,11 +3826,70 @@ input.number {
   background: oklch(0.975 0.014 85 / 0.085);
 }
 
-/* Settings search sits over the section list, and its results take the list's place while it is typed in: each a
-   setting's name and, as a chip, the section or the place it lives in. */
+.place[data-place='settings'] .place-nav-group h3 {
+  margin-bottom: 3px;
+  color: var(--ui-quiet);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place[data-place='settings'] .place-nav button {
+  min-height: var(--nav-height);
+  padding: 6px 14px;
+  border-radius: 7px;
+  color: var(--ui-dim);
+  font-size: 15px;
+  outline-offset: -2px;
+}
+
+.place[data-place='settings'] .place-nav button:hover {
+  color: var(--ui-ink);
+  background: var(--ui-pane);
+}
+
+.place[data-place='settings'] .place-nav button:is([aria-current='true'], [aria-pressed='true']) {
+  color: var(--pia-sun);
+  background: var(--ui-lift);
+  box-shadow: inset 3px 0 currentColor;
+  font-weight: 600;
+}
+
+/* Search results replace the section list and scroll independently of the field above. */
 .settings-finder .ui-search {
   width: 100%;
+}
+
+:is(.settings-finder, .keys-filter, .provider-filter) > .ui-search {
   box-sizing: border-box;
+  min-width: 0;
+  height: var(--nav-height);
+  padding-inline: 12px;
+  color: var(--ui-dim);
+}
+
+:is(.settings-finder, .keys-filter, .provider-filter) > .ui-search input {
+  font-size: 14px;
+  padding-block: 6px;
+}
+
+.place[data-place='settings'] :is(.settings-finder, .keys-filter, .provider-filter) > .ui-search,
+.place[data-place='models'] :is(.models-search:not(.folded) .ui-search, .site-address, .credential input),
+.place[data-place='engines'] :is(.platform-key-field input, .machine-name-field, .engine-details .credential input) {
+  border-radius: 7px;
+  background: var(--ui-inset);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
+}
+
+.place[data-place='settings'] :is(.settings-finder, .keys-filter, .provider-filter) > .ui-search:focus-within,
+.place[data-place='models'] :is(.models-search:not(.folded) .ui-search, .site-address, .credential input):focus-within,
+.place[data-place='engines'] .engines-part :is(.platform-key-field input, .credential input, .machine-name-field):focus {
+  box-shadow: inset 0 0 0 1px var(--pia-sun);
+}
+
+:is(.settings-finder, .keys-filter, .provider-filter, .models-search, .site-finder, .platform-key-field) input::placeholder,
+.place[data-place='models'] .credential input::placeholder,
+.place[data-place='servers'] .add-input ::placeholder {
+  color: var(--ui-quiet);
 }
 
 .settings-hits {
@@ -3577,25 +3899,55 @@ input.number {
   margin: 0;
   padding: 0;
   list-style: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
-.settings-hits button {
+.place[data-place='settings'] .settings-hits button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 3px;
   width: 100%;
+  padding-block: 9px;
+  text-align: left;
+  transition:
+    color var(--sr-quick),
+    background var(--sr-quick);
+}
+
+.settings-hits button > span:first-child {
+  color: var(--ui-ink);
+}
+
+.settings-hits button .ui-chip {
+  background: none;
+  color: var(--ui-quiet);
+  padding: 0;
+  font-size: 13px;
 }
 
 .settings-hits-none {
   margin: 0;
   padding: 0 14px;
-  color: var(--sr-t4);
+  color: var(--ui-dim);
   font-size: 13px;
 }
 
 .settings-modified {
-  padding: 0 8px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--ui-hair);
+}
+
+.place[data-place='settings'] .settings-modified button {
+  width: 100%;
+  justify-content: space-between;
+  background: none;
+  font-size: 14px;
+}
+
+.settings-modified .ui-count.ui-accent {
+  background: var(--pia-sun);
 }
 
 /* A setting a search chose stays lit until another section or search is chosen. */
@@ -3628,7 +3980,7 @@ input.number {
 }
 
 .only-modified > .settings-page + .settings-page {
-  margin-top: 56px;
+  margin-top: 36px;
 }
 
 /* From one section to another the camera moves down or up the place by its height: the section shown leaves one way
@@ -3722,6 +4074,27 @@ input.number {
   line-height: 1.6;
 }
 
+.place[data-place='settings'] .settings-head h2 {
+  font-size: 23px;
+  line-height: 1.35;
+  color: var(--ui-ink);
+}
+
+.place:is([data-place='settings'], [data-place='engines'], [data-place='servers']) .settings-head p {
+  max-width: none;
+  margin: 0;
+  color: var(--ui-dim);
+}
+
+.place[data-place='settings'] .settings-head p {
+  margin-top: 6px;
+}
+
+.place[data-place='models'] .settings-head p {
+  margin-top: 0;
+  color: var(--ui-dim);
+}
+
 /* A titled group: its heading and a sentence above, its rows on one quiet field of tone. */
 .settings-group {
   margin-top: 36px;
@@ -3754,6 +4127,104 @@ input.number {
 .settings-group-body {
   margin-top: 10px;
   padding: 6px 0;
+}
+
+.place:is([data-place='models'], [data-place='settings'], [data-place='servers']) .settings-group-body {
+  padding: 0;
+  border-radius: 9px;
+  background: var(--ui-pane);
+}
+
+.place:is([data-place='models'], [data-place='settings']) .settings-group > h3 {
+  margin-left: 0;
+  color: var(--ui-ink);
+  font-size: 17px;
+  letter-spacing: 0.015em;
+}
+
+.place:is([data-place='models'], [data-place='settings']) .settings-group > p {
+  margin-left: 0;
+  color: var(--ui-dim);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.place:is([data-place='models'], [data-place='settings']) :is(.library-item + .library-item, .pref + .pref) {
+  box-shadow: inset 0 1px var(--ui-hair);
+}
+
+.place[data-place='models'] .settings-group {
+  margin-top: 26px;
+}
+
+.place[data-place='models'] .settings-group :is(.library-item, .pref) {
+  padding: 13px 18px;
+  column-gap: 22px;
+}
+
+.place[data-place='models'] .settings-group :is(.library-text, .pref-label) small:not(.bad) {
+  color: var(--ui-dim);
+  font-size: 13.5px;
+}
+
+.place[data-place='models'] .settings-group .pref-name {
+  font-weight: 500;
+  font-size: 15px;
+}
+
+.place[data-place='models'] .library-facts .ui-stat {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.place[data-place='models'] .settings-group .library-foot {
+  margin: 0 18px;
+  padding-block: 12px;
+  border-top: 1px solid var(--ui-hair);
+}
+
+.place[data-place='models'] :is(.settings-group, .models-disk, .downloads-queue) :is(.ui-stat-label, .ui-meter-head, .ui-legend) {
+  color: var(--ui-dim);
+  font-size: 13px;
+}
+
+.place[data-place='models'] .settings-group:has(.site-finder) > h3 {
+  font-size: 22px;
+}
+
+/* Pairing and account settings follow the site finder, with their names in a separate column. */
+@media (width >= 960px) {
+  .settings-group:has(.site-finder) ~ .settings-group {
+    display: grid;
+    grid-template-columns: clamp(160px, 16vw, 200px) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+    margin-top: 20px;
+  }
+
+  .place[data-place='models'] .settings-group:has(.site-finder) ~ .settings-group > h3 {
+    margin: 14px 0 0;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-group:has(.site-finder) ~ .settings-group .settings-group-body {
+    margin: 0;
+  }
+}
+
+.place[data-place='settings'] .settings-group {
+  margin-top: 28px;
+}
+
+.place[data-place='settings'] .settings-group > h3 {
+  margin: 0;
+  letter-spacing: 0.02em;
+}
+
+.place[data-place='settings'] .settings-group > p {
+  margin: 4px 0 0;
+  line-height: 1.55;
 }
 
 /* A setting: its name and what it does on the left, its control at the right edge, every row on the same grid. */
@@ -3811,19 +4282,6 @@ input.number {
   align-self: flex-start;
 }
 
-/* The ways to connect a server, inset in their card as a row's words are. */
-.servers-add {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px 22px;
-}
-
-.servers-add > .add-keys {
-  align-self: stretch;
-}
-
 /* The versions the app runs on, side by side under its name in 关于. */
 .pref-detail .versions {
   display: flex;
@@ -3848,20 +4306,125 @@ input.number {
   font-size: 14px;
 }
 
+.place[data-place='settings'] :is(.pref, .library-item) {
+  padding: 16px var(--pref-inset);
+  gap: 12px 24px;
+}
+
+.place[data-place='settings'] .pref[data-found] {
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--pia-sun) 9%, transparent);
+  box-shadow: inset 3px 0 var(--pia-sun);
+}
+
+.place[data-place='settings'] .pref-label {
+  gap: 5px;
+}
+
+.place[data-place='settings'] .pref:not(.mirror, .canvas-background) > .pref-label {
+  flex-basis: 15em;
+}
+
+.place[data-place='settings'] :is(.pref-label > .pref-name, .library-name) {
+  color: var(--ui-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.place[data-place='settings'] .pref-label > small {
+  color: var(--ui-dim);
+  font-size: 13.5px;
+}
+
+.place[data-place='settings'] .pref-name .ui-chip {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--pia-sun) 10%, transparent);
+  color: var(--pia-sun);
+  font-weight: 400;
+}
+
+.place[data-place='settings'] :is(.ui-chip, .pref .link, .pref-control .chip),
+.place[data-place='servers'] .pref-detail .ui-chip {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+}
+
+.place[data-place='settings'] :is(.library-name, .pref-detail .versions, .library-foot) {
+  flex-wrap: wrap;
+}
+
+.place[data-place='settings'] .pref-detail .ui-stat-label {
+  color: var(--ui-quiet);
+  font-size: 13px;
+}
+
+.place[data-place='settings'] .pref-control {
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.place[data-place='settings'] .pref-control .links {
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.place[data-place='settings'] .pref-control .ui-status {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+}
+
+.place[data-place='settings'] .pref-control .chip-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.place[data-place='settings'] .pref-control :is(.chip:not(.warn), input.pref-input) {
+  border-radius: 7px;
+  font-size: 14px;
+  color: var(--ui-ink);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
+}
+
+.place[data-place='settings'] .pref-control .chip:not(.warn) {
+  padding: 8px 12px;
+  background: var(--ui-lift);
+}
+
+.place[data-place='settings'] .pref-control .chip:not(.warn):is(:hover, [aria-expanded='true']) {
+  color: var(--pia-sun);
+}
+
+.place[data-place='settings'] .pref-control input.pref-input {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--ui-inset);
+}
+
+.place[data-place='settings'] .pref-control input.pref-input:focus {
+  box-shadow: inset 0 0 0 1px var(--pia-sun);
+}
+
+.place[data-place='settings'] .pref-control input.pref-input[aria-invalid='true'] {
+  box-shadow: inset 0 0 0 1px var(--sr-err);
+}
+
 /* The appearance row keeps its preview and controls together, while each stays useful on a narrow settings page. */
 .pref.canvas-background {
   align-items: stretch;
 }
 
 .canvas-background .pref-control {
-  flex: 1 1 30rem;
+  flex: 1 1 100%;
 }
 
 .background-control {
   display: grid;
-  grid-template-columns: 245px minmax(14rem, 1fr);
+  grid-template-columns: min(38%, 300px) minmax(0, 1fr);
   align-items: center;
-  gap: 12px 18px;
+  gap: 10px 24px;
   width: 100%;
 }
 
@@ -3878,6 +4441,7 @@ input.number {
 }
 
 .place .background-control .choice {
+  justify-self: start;
   justify-content: flex-start;
 }
 
@@ -3887,12 +4451,14 @@ input.number {
   display: flex;
   align-items: center;
   gap: 9px;
-  color: var(--sr-t3);
-  font-size: 13px;
+  color: var(--ui-dim);
+  font-size: 14px;
 }
 
 .background-image-actions {
   justify-self: start;
+  color: var(--sr-t3);
+  font-size: 13px;
 }
 
 .background-image-actions button {
@@ -3917,19 +4483,23 @@ input.number {
 }
 
 .background-brightness input {
-  width: min(12rem, 36vw);
-  accent-color: var(--sr-star);
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--pia-sun);
 }
 
 .background-brightness output {
   min-width: 3.1em;
-  color: var(--sr-t2);
+  color: var(--ui-ink);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 @media (max-width: 620px) {
   .background-control {
     grid-template-columns: 1fr;
+    gap: 12px 18px;
   }
 
   .backdrop-preview {
@@ -3949,6 +4519,69 @@ input.number {
 
 .place .choice button[aria-checked='true'] {
   background: var(--sr-t1);
+}
+
+/* A keyboard focus ring remains distinct from the chosen value. */
+.place[data-place='settings'] .choice {
+  box-sizing: border-box;
+  max-width: 100%;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--ui-inset);
+}
+
+.place:is([data-place='settings'], [data-place='servers']) .choice > button {
+  border-radius: 5px;
+  background: none;
+  color: var(--ui-dim);
+  font-size: 14px;
+}
+
+.place[data-place='settings'] .choice > button {
+  min-width: 40px;
+  max-width: 100%;
+  padding: 6px 13px;
+  outline-offset: 0;
+}
+
+.place:is([data-place='settings'], [data-place='servers']) .choice > button:hover,
+.place[data-place='servers'] .choice > button[aria-checked='true'] {
+  background: var(--ui-lift);
+  color: var(--ui-ink);
+}
+
+.place[data-place='settings'] .choice > button[aria-checked='true'] {
+  color: var(--pia-sun);
+  background: color-mix(in srgb, currentColor 12%, var(--ui-lift));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+  font-weight: 600;
+}
+
+.pref[data-setting='size'] .choice > button {
+  padding-inline: clamp(7px, 1.5vw - 8px, 13px);
+}
+
+@media (height < 720px) {
+  .place[data-place='settings'] {
+    --nav-height: 36px;
+  }
+
+  .place[data-place='settings'] .place-nav {
+    row-gap: 10px;
+  }
+
+  .place[data-place='settings'] .settings-group {
+    margin-top: 18px;
+  }
+
+  .place[data-place='settings'] .settings-group-body {
+    margin-top: 8px;
+  }
+
+  .place[data-place='settings'] .pref {
+    padding-block: 12px;
+  }
 }
 
 .place .path {
@@ -4089,8 +4722,18 @@ input.number {
 
 /* The downloads: the figures of all of them at the right above, then a card each with its picture, what it is and how
    far each file is, its figures in two columns and its actions; a failed one takes the danger tone, seen from afar. */
+.place[data-place='models'] :is(.models-offered, .settings-head) + .ui-empty,
 .downloads-queue {
-  margin-top: 36px;
+  margin-top: 22px;
+}
+
+.downloads-queue + .library-foot {
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 16px 0 0;
+  color: var(--ui-dim);
+  font-size: 13.5px;
+  line-height: 1.6;
 }
 
 .downloads-head {
@@ -4100,6 +4743,18 @@ input.number {
   justify-content: flex-end;
   gap: 16px 36px;
   margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--ui-hair);
+}
+
+:is(.downloads-head, .download-actions) .icon-button:enabled:not(.unavailable) {
+  border-radius: 7px;
+  background: var(--ui-lift);
+  color: var(--ui-ink);
+}
+
+:is(.downloads-head, .download-actions) .icon-button:enabled:not(.unavailable):hover {
+  color: var(--pia-sun);
 }
 
 .downloads-speed {
@@ -4133,6 +4788,11 @@ input.number {
   padding: 18px 20px;
 }
 
+.download.ui-card {
+  border-radius: 9px;
+  background: var(--ui-pane);
+}
+
 .download.failed {
   background: var(--sr-err-soft);
 }
@@ -4156,11 +4816,18 @@ input.number {
 
 .download-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 5px 8px;
   min-width: 0;
-  color: var(--sr-t1);
+  color: var(--ui-ink);
   font-size: 16px;
+  font-weight: 600;
+}
+
+.download-name .ui-status {
+  border-radius: 6px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -4179,8 +4846,17 @@ input.number {
 .download-problem {
   margin: 0;
   color: var(--sr-err);
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.download-facts .ui-chip,
+.place[data-place='engines'] :is(.engines-head, .engine-chips, .engine-actions) .ui-chip {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Two rows of figures kept whether or not a state shows them all (a paused download has no speed or time left), so a
@@ -4200,11 +4876,13 @@ input.number {
   gap: 8px;
 }
 
-.download-retry {
+.downloads-queue .download-actions .download-retry {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
+  border-radius: 7px;
+  box-shadow: none;
 }
 
 .downloads-done {
@@ -4215,9 +4893,9 @@ input.number {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 4px 20px;
-  color: var(--sr-t3);
-  font-size: 13px;
+  padding: 10px 20px;
+  color: var(--ui-dim);
+  font-size: 14px;
 }
 
 .downloads-done-head .link {
@@ -4362,7 +5040,7 @@ input.number {
   align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
-  padding: 10px 22px 4px;
+  padding: 14px var(--pref-inset) 4px;
 }
 
 .place .pref-input,
@@ -4387,79 +5065,159 @@ input.number {
 
 /* ---- the 引擎与平台 place: the GPU, then a grid of cards per part, as many abreast as the page is wide ---- */
 
+.place[data-place='engines'] {
+  --engine-pad: 16px 18px;
+  --engine-gap: 10px;
+}
+
 .engines-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
   margin-top: 8px;
+}
+
+.engines-head > .ui-chip {
+  padding: 0;
+  background: none;
+  color: var(--ui-dim);
+  font-size: 13.5px;
 }
 
 .engines-vram {
   width: 200px;
 }
 
+@media (width >= 880px) {
+  .settings-page:has(> .engines-head) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(46%);
+    align-items: center;
+    column-gap: 20px;
+  }
+
+  .engines-head {
+    justify-content: flex-end;
+    margin: 0;
+    min-width: 0;
+  }
+
+  .settings-page > :is(.engines-part, .engines-machines) {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+}
+
 .engines-part {
-  margin-top: 36px;
+  margin-top: 26px;
+}
+
+.engines-part > h3,
+.add-machine-head h3 {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
 }
 
 .engines-part > h3 {
-  margin: 0 0 14px;
-  color: var(--sr-t3);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  margin-bottom: var(--engine-gap);
 }
 
 .engine-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 14px;
 }
 
-.engine-card {
+.engine-grid > * {
+  min-width: 0;
+}
+
+.engine-grid > [data-plugin] {
+  container: engine-cell / inline-size;
+}
+
+.engines-part :is(.engine-card, .machine-card, .ui-empty, .machine-add) {
+  gap: var(--engine-gap);
+  padding: var(--engine-pad);
+  border-radius: 9px;
+  background: var(--ui-pane);
+}
+
+.engine-card,
+.machine-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
   height: 100%;
   box-sizing: border-box;
-  padding: 20px;
-}
-
-/* A card that runs or holds a key stands forward; one not set up stays a step back, at the page's tone. */
-.engine-card:is(.ready, .installing, .valid) {
-  background: oklch(0.975 0.014 85 / 0.06);
 }
 
 .engine-card-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 
 .engine-card-head h4 {
   margin: 0;
+  color: var(--ui-ink);
   font-size: 17px;
-  font-weight: 500;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-/*
- * Each fact on one line, as a version or a source broken mid-word reads as two: one that does not fit beside the others
- * moves to a line of its own, and one longer than the card ends in an ellipsis, its whole on its tip.
- */
-.engine-stats {
+.engine-card-head > :is(.ui-status, .machine-state) {
+  margin-left: auto;
+}
+
+.engine-card-head .ui-status {
+  gap: 7px;
+  padding: 0;
+  background: none;
+  color: var(--ui-dim);
+  font-size: 14px;
+}
+
+.engine-card-head .ui-status:has(> .ui-dot:not(.ui-neutral)) {
+  color: var(--ui-ink);
+  font-weight: 500;
+}
+
+.engine-stats,
+.machine-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: 6px 20px;
+}
+
+.engine-stats:empty,
+.place[data-place='engines'] .engine-chips:empty {
+  display: none;
 }
 
 .engine-stats .ui-stat {
   max-width: 100%;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.engine-stats .ui-stat-label {
+  flex: none;
+}
+
+.engines-part :is(.ui-stat-label, .ui-meter-head, .machine-label) {
+  color: var(--ui-quiet);
+  font-size: 13px;
 }
 
 .engine-stats .ui-stat-value {
+  color: var(--ui-ink);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   overflow-wrap: normal;
   text-overflow: ellipsis;
@@ -4495,9 +5253,56 @@ input.number {
 /* What the engine is for and when to pick it, as its plugin says (`description`). */
 .engine-about {
   margin: 0;
-  color: var(--sr-t3);
-  font-size: 13px;
+  color: var(--ui-dim);
   line-height: 1.6;
+}
+
+.place[data-place='engines'] :is(.engine-about, .engine-problem) {
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.place[data-place='engines'] .engine-problem:not(.bad),
+.engines-part .quiet {
+  color: var(--ui-dim);
+}
+
+/* A lone or unfolded engine has room for facts opposite its name. Keep downloads beside their progress. */
+@container engine-cell (width >= 700px) {
+  .engine-card:not(.platform, .installing):has(> .engine-stats:not(:empty)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+    align-items: center;
+    gap: 7px 20px;
+
+    & > * {
+      grid-column: 1 / -1;
+    }
+
+    & > .engine-card-head {
+      grid-area: 1 / 1;
+    }
+
+    & > .engine-card-head > .ui-status {
+      margin-left: 6px;
+    }
+
+    & > .engine-stats {
+      grid-area: 1 / 2;
+      justify-content: flex-end;
+    }
+
+    & > .engine-install {
+      justify-self: start;
+    }
+  }
+}
+
+.engine-card:not(.platform) > .engine-actions,
+.machine-card > .engine-actions {
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-hair);
+  gap: 6px 18px;
 }
 
 /* A card's action: its icon with its name, as an icon alone leaves it to be guessed. */
@@ -4506,6 +5311,20 @@ input.number {
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
+}
+
+.place[data-place='engines'] .engine-action {
+  min-height: 26px;
+  max-width: 100%;
+}
+
+span.engine-action {
+  flex-wrap: wrap;
+}
+
+.place[data-place='engines'] .engine-action:is(.on, :enabled:hover),
+.platform-key-row .link:not(.quiet-link) {
+  color: var(--pia-sun);
 }
 
 .engine-action svg {
@@ -4529,6 +5348,15 @@ input.number {
   align-items: baseline;
   gap: 10px;
   margin-top: auto;
+}
+
+.place[data-place='engines'] .engines-part :is(.engine-install, .ui-empty-ways .pill) {
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+.engines-part .ui-empty-ways {
+  margin-top: 4px;
 }
 
 .engine-install + .engine-actions {
@@ -4555,13 +5383,14 @@ input.number {
 
 /* What the way here led to, such as the engine a workflow needs, is lit while the place is open for it, as a setting a
    search chose is. */
-.engine-grid > [data-found] > .engine-card {
+.engine-grid > [data-found] > .engine-card,
+.engine-log[data-found] {
   background: oklch(0.86 0.12 85 / 0.09);
+  box-shadow: inset 3px 0 var(--pia-sun);
 }
 
 .engine-log[data-found] {
   border-radius: 12px;
-  background: oklch(0.86 0.12 85 / 0.09);
 }
 
 /* The engine's own log, unfolded in its card: as tall as its lines up to enough to read a run, short enough to keep the
@@ -4573,10 +5402,19 @@ input.number {
   max-height: 320px;
 }
 
+.engine-log .log-head {
+  padding-left: 0;
+}
+
 .engine-log .log-head h3 {
   flex: 1;
   margin: 0;
-  font-size: 13px;
+}
+
+.engine-log .log-filters .chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* In a card's cell a line takes two rows, its time and source over its words, which the narrow cell leaves room for. */
@@ -4588,9 +5426,62 @@ input.number {
   grid-column: 1 / -1;
 }
 
+.engines-part .engine-details:not(.platform-fields),
+.engine-card > .engine-log {
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-hair);
+}
+
+.engines-part > .settings-group,
+.engines-part .engine-details .settings-group + .settings-group {
+  margin-top: 20px;
+}
+
+.engines-part .settings-group > h3,
+.engine-log .log-head h3 {
+  margin-left: 0;
+  color: var(--ui-ink);
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
+
+.engines-part .settings-group > p {
+  margin-left: 0;
+  color: var(--ui-dim);
+  line-height: 1.55;
+}
+
+.engines-part .settings-group-body {
+  border-radius: 9px;
+  padding-block: 0;
+}
+
+.engines-part .engine-details .settings-group-body {
+  background: none;
+}
+
+.engines-part .engine-details:not(.platform-fields) :is(.library-item, .pref) {
+  padding: 10px 0;
+}
+
+.engines-part :is(.library-name, .log-filters) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.engines-part :is(.library-text, .pref-label) small:not(.bad) {
+  color: var(--ui-dim);
+}
+
 /* A platform's own fields, such as BFL's region, line up with its key row above them, in the card's own inset. */
 .platform-fields .pref {
-  padding-inline: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--ui-hair);
+  gap: 8px 12px;
+}
+
+.platform-fields .pref-label {
+  flex-basis: 5em;
 }
 
 .engine-details .settings-group:first-child {
@@ -4614,27 +5505,27 @@ input.number {
   gap: 12px;
 }
 
+.place[data-place='engines'] :is(.platform-key-field input, .machine-name-field, .engine-details .credential input) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .platform-key-field input {
   flex: 1;
-  min-width: 0;
-  padding: 10px 14px;
+  padding: 9px 12px;
   border: 0;
-  border-radius: 12px;
   outline: none;
-  background: oklch(0.975 0.014 85 / 0.05);
   color: var(--sr-t1);
+  font-size: 14px;
+}
+
+.platform-key-help small {
+  flex: 1 1 12em;
+  color: var(--ui-dim);
   font-size: 13px;
-  transition: background var(--sr-quick);
-}
-
-.platform-key-field input:focus {
-  background: oklch(0.975 0.014 85 / 0.1);
-}
-
-.platform-key-field small {
-  color: var(--sr-t4);
-  font-size: 12.5px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 /* Where to get a key: the plugin's sentence, then the link to the page. */
@@ -4647,6 +5538,8 @@ input.number {
 
 .platform-key-help .link {
   font-size: 12.5px;
+  font-weight: 500;
+  color: var(--pia-sun);
 }
 
 .engines-budget {
@@ -4672,28 +5565,12 @@ input.number {
   gap: 4px 12px;
 }
 
-.machine-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  height: 100%;
-  box-sizing: border-box;
-  padding: 20px;
-}
-
-.machine-card:is(.connected, .connecting, .lost) {
-  background: oklch(0.975 0.014 85 / 0.06);
-}
-
-/* A long state, such as a lost connection's countdown, takes a line of its own under the name. */
-.machine-card .engine-card-head {
-  flex-wrap: wrap;
-}
-
 .machine-title {
   display: flex;
+  flex: 1 1 10em;
+  flex-direction: column;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px 10px;
   min-width: 0;
 }
@@ -4704,9 +5581,9 @@ input.number {
   align-items: center;
   gap: 8px;
   padding: 0;
-  color: var(--sr-t1);
+  color: var(--ui-ink);
   font-size: 17px;
-  font-weight: 500;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -4719,9 +5596,7 @@ input.number {
   width: 12em;
   padding: 4px 10px;
   border: 0;
-  border-radius: 8px;
   outline: none;
-  background: oklch(0.975 0.014 85 / 0.1);
   color: var(--sr-t1);
   font-size: 15px;
 }
@@ -4737,7 +5612,7 @@ input.number {
 }
 
 .machine-host {
-  white-space: nowrap;
+  color: var(--ui-quiet);
 }
 
 .machine-host svg,
@@ -4754,6 +5629,7 @@ input.number {
 
 .machine-state {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -4830,45 +5706,54 @@ input.number {
   gap: 8px;
 }
 
-.machine-add {
-  display: flex;
-  flex-direction: column;
+.engines-part .machine-add {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 220px;
-  padding: 24px;
-  border-radius: 16px;
-  background: oklch(0.975 0.014 85 / 0.028);
-  color: var(--sr-t2);
+  align-content: center;
+  gap: 5px 12px;
+  min-height: 86px;
+  color: var(--ui-ink);
   font-size: 14px;
-  text-align: center;
+  text-align: left;
   transition: background var(--sr-quick);
 }
 
-.machine-add:hover {
-  background: oklch(0.975 0.014 85 / 0.06);
-  color: var(--sr-t1);
+.engines-part .machine-add:hover {
+  background: var(--ui-lift);
 }
 
 .machine-add > svg {
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
+  color: var(--pia-sun);
+}
+
+.machine-add > span:not(.ui-chip) {
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .machine-add small {
-  max-width: 28ch;
-  color: var(--sr-t4);
-  font-size: 12.5px;
+  grid-area: 2 / 2 / 3 / -1;
+  color: var(--ui-dim);
+  font-size: 13.5px;
   line-height: 1.6;
 }
 
-/* A billed machine's session: its figures abreast, the idle ring beside its minutes. */
-.machine-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, auto));
-  justify-content: start;
-  gap: 12px 28px;
+@media (height < 720px) {
+  .place[data-place='engines'] {
+    --engine-pad: 12px 16px;
+    --engine-gap: 7px;
+  }
+
+  .engines-part {
+    margin-top: 16px;
+  }
+
+  .engines-part .machine-add {
+    min-height: 74px;
+  }
 }
 
 .machine-idle {
@@ -4990,12 +5875,6 @@ input.number {
   align-items: center;
   gap: 12px;
   margin-top: 8px;
-}
-
-.add-machine-head h3 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
 }
 
 .add-machine-steps {
@@ -5322,6 +6201,281 @@ input.number {
   background: oklch(0.975 0.014 85 / 0.1);
 }
 
+/* ---- 服务器: keep instructions alongside the controls they describe ---- */
+.place[data-place='servers'] {
+  --server-pad: 22px;
+  --server-gap: 20px;
+}
+
+.place[data-place='servers'] .settings-head p {
+  padding-bottom: var(--server-gap);
+  border-bottom: 1px solid var(--ui-hair);
+  font-size: 15px;
+}
+
+.place[data-place='servers'] .settings-page :focus-visible {
+  scroll-margin-top: calc(var(--head) + 10px);
+}
+
+.place[data-place='servers'] .settings-group {
+  display: grid;
+  grid-template-columns: clamp(224px, 22vw, 284px) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 10px clamp(24px, 3vw, 48px);
+  margin-top: 28px;
+}
+
+.place[data-place='servers'] .settings-group > h3 {
+  margin: 11px 0 0;
+  color: var(--ui-ink);
+  font-size: 21px;
+  letter-spacing: 0.01em;
+}
+
+.place[data-place='servers'] .settings-group > p {
+  margin: 0;
+  color: var(--ui-dim);
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.place[data-place='servers'] .settings-group-body {
+  grid-area: 1 / 2 / 3;
+  align-self: start;
+}
+
+.place[data-place='servers'] .pref {
+  gap: 10px 18px;
+  padding: 17px var(--server-pad);
+}
+
+.place[data-place='servers'] .pref ~ .pref {
+  border-top: 1px solid var(--ui-hair);
+}
+
+.place[data-place='servers'] .pref-label {
+  overflow-wrap: anywhere;
+}
+
+.place[data-place='servers'] .pref-name {
+  color: var(--ui-ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.place[data-place='servers'] .pref-label small {
+  color: var(--ui-dim);
+  font-size: 14px;
+}
+
+/* Only the current location has a status chip directly inside the control. */
+.place[data-place='servers'] .pref:has(> .pref-control > .ui-chip.ui-ok) {
+  justify-content: flex-start;
+  gap: 12px;
+
+  & .pref-label {
+    flex: 0 1 auto;
+  }
+
+  & .pref-control {
+    margin-left: 0;
+  }
+
+  & .ui-chip.ui-ok {
+    padding: 2px 9px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+}
+
+.servers-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--server-gap);
+  padding: 0 var(--server-pad) var(--server-pad);
+}
+
+/* The first choice switches forms. The second selects the transport within Join. */
+.place[data-place='servers'] .choice > button {
+  min-height: 34px;
+  padding-inline: 16px;
+}
+
+.place[data-place='servers'] .choice > button[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.servers-add .choice:first-child {
+  gap: 0 26px;
+  box-shadow: inset 0 -1px var(--ui-hair);
+}
+
+.place[data-place='servers'] .choice:first-child > button {
+  min-height: 54px;
+  padding-inline: 2px;
+  border-radius: 0;
+  background: none;
+  font-size: 16px;
+}
+
+.place[data-place='servers'] .choice:first-child > button[aria-checked='true'] {
+  color: var(--pia-sun);
+  box-shadow: inset 0 -3px currentColor;
+}
+
+.servers-add .choice + .choice {
+  align-self: flex-start;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--ui-inset);
+}
+
+.place[data-place='servers'] .add-keys {
+  gap: 14px;
+}
+
+.place[data-place='servers'] .add-field-label {
+  color: var(--ui-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.place[data-place='servers'] .add-input {
+  gap: 8px;
+}
+
+.place[data-place='servers'] .add-input > :is(input, textarea, .add-input-box),
+.place[data-place='servers'] .mcp-config {
+  min-width: 0;
+  padding: 11px 14px;
+  border-radius: 7px;
+  background: var(--ui-inset);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  color: var(--ui-ink);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.place[data-place='servers'] .add-input-box input {
+  font-size: 14px;
+}
+
+.place[data-place='servers'] .add-input textarea {
+  resize: vertical;
+}
+
+.place[data-place='servers'] .add-input > :is(input, textarea, .add-input-box):focus-within {
+  box-shadow: inset 0 0 0 1px var(--pia-sun);
+}
+
+.place[data-place='servers'] .settings-group-body > :is(.add-keys, .machine-problem, .machine-remove, .said) {
+  padding: 0 var(--server-pad) 16px;
+}
+
+/* Compare fingerprints line by line without truncating long keys. */
+.place[data-place='servers'] .add-keys > .engine-chips {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.place[data-place='servers'] .add-keys .ui-stat-label {
+  color: var(--ui-dim);
+  font-size: 13px;
+}
+
+.place[data-place='servers'] .add-keys .ui-mono {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.place[data-place='servers'] .add-keys > .quiet {
+  color: var(--sr-warn);
+  line-height: 1.65;
+}
+
+.place[data-place='servers'] :is(.add-confirm, .machine-remove p) {
+  color: var(--ui-ink);
+  font-size: 14px;
+}
+
+.place[data-place='servers'] .machine-problem {
+  font-size: 14px;
+}
+
+.place[data-place='servers'] .add-actions .pill.primary {
+  min-width: min(100%, 96px);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.place[data-place='servers'] .add-actions .pill.primary:enabled:not([aria-disabled='true']) {
+  background: var(--ui-ink);
+  color: var(--ui-ground);
+}
+
+.place[data-place='servers'] .add-actions .pill.primary:enabled:not([aria-disabled='true']):hover {
+  background: var(--pia-sun);
+}
+
+.place[data-place='servers'] .servers-add > .pref {
+  padding: 0;
+}
+
+.place[data-place='servers'] .servers-add > .pref + .pref {
+  padding-top: var(--server-gap);
+}
+
+.place[data-place='servers'] .copyable .link {
+  color: var(--pia-sun);
+  font-size: 14px;
+}
+
+@media (height < 720px) {
+  .place[data-place='servers'] {
+    --server-pad: 16px;
+    --server-gap: 12px;
+  }
+
+  .place[data-place='servers'] .settings-group {
+    margin-top: 16px;
+  }
+
+  .place[data-place='servers'] .settings-group > h3 {
+    margin-top: 7px;
+  }
+
+  .place[data-place='servers'] .pref {
+    padding-block: 12px;
+  }
+
+  .place[data-place='servers'] .choice:first-child > button {
+    min-height: 46px;
+  }
+
+  .place[data-place='servers'] .add-input textarea {
+    padding-block: 8px;
+    line-height: 1.5;
+  }
+}
+
+@media (width < 850px) {
+  .place[data-place='servers'] .settings-group {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .place[data-place='servers'] .settings-group-body {
+    align-self: stretch;
+  }
+
+  .servers-add .choice:first-child {
+    column-gap: 14px;
+  }
+}
+
 /* A model's card fields, over the bar of the one selected: one field a line, its name before it. */
 .model-card-fields {
   display: flex;
@@ -5356,30 +6510,6 @@ input.number {
 .plugin {
   flex-wrap: wrap;
   gap: 12px 24px;
-}
-
-.plugin.off .library-name {
-  color: var(--sr-t3);
-}
-
-.plugin-open {
-  flex: 1 1 18em;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-  text-align: left;
-}
-
-.plugin-open small {
-  color: var(--sr-t4);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.plugin-open small.bad {
-  color: var(--sr-err);
 }
 
 .plugin-tags {
@@ -5463,11 +6593,41 @@ input.number {
   padding: 16px 22px;
 }
 
-/* A shortcut: the keys, each alternative as its own cap. */
-/* The shortcuts' search, where the 模型库 has its own: a step under the section's sentence, as wide as that one. */
+/* The shortcuts' search fits beside the heading on a wide page. */
+@media (width >= 900px) {
+  .place-pages .settings-page:has(> .keys-filter) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(33%, 290px);
+    column-gap: 22px;
+  }
+
+  .place-pages .settings-page > .keys-filter {
+    align-self: center;
+    margin: 0;
+  }
+
+  .place-pages .settings-page > .keys-filter ~ * {
+    grid-column: 1 / -1;
+  }
+}
 .keys-filter {
   max-width: 420px;
   margin-top: 24px;
+}
+
+/* Reserve the two action slots even for a locked chord or a gesture. */
+.place[data-place='settings'] .pref:has(.keycaps, .key-recorder) {
+  padding-block: 11px;
+}
+
+.pref-control:has(> .keycaps) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px 26px;
+  column-gap: 14px;
+}
+
+.pref-control:has(> .keycaps) > :last-child:not(.keycaps) {
+  grid-column: 3;
 }
 
 /* A key that cannot be changed: its lock where another row's pencil is, as wide as that, and as quiet. */
@@ -5495,19 +6655,24 @@ input.number {
 /* What the pointer does is words, not keys: each on a line of its own, so two never read as one. */
 .key-gesture {
   flex-basis: 100%;
-  color: var(--sr-t2);
-  font-size: 13px;
+  color: var(--ui-dim);
+  font-size: 13.5px;
   text-align: right;
 }
 
 .keycaps kbd {
-  padding: 3px 9px;
-  border-radius: 7px;
-  background: oklch(0.975 0.014 85 / 0.07);
-  color: var(--sr-t2);
+  box-sizing: border-box;
+  min-width: 30px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border-radius: 5px;
+  background: var(--ui-lift);
+  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  color: var(--ui-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 /* Scrollbars that belong to the dark panels instead of the system's light ones. */
@@ -7736,6 +8901,10 @@ p.offline button {
     display: contents;
   }
 
+  .settings-hits {
+    max-height: 44vh;
+  }
+
   .place-nav-group h3 {
     display: none;
   }
@@ -7854,6 +9023,26 @@ p.offline button {
   /* No keyboard to press Escape on. */
   .place-back kbd {
     display: none;
+  }
+
+  .place[data-place='settings'] {
+    --nav-height: 44px;
+  }
+
+  .place[data-place='settings'] .pref {
+    column-gap: 16px;
+  }
+
+  .place[data-place='settings'] .pref-control:has(> .choice) {
+    margin-left: 0;
+  }
+
+  .place[data-place='settings'] .choice {
+    justify-content: flex-start;
+  }
+
+  .place[data-place='settings'] .choice > button {
+    min-height: 38px;
   }
 
   /* A list row keeps its name, its state and its size. */

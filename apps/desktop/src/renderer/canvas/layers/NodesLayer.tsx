@@ -105,6 +105,7 @@ export function dropZones(
 export function NodesLayer({
   store,
   view,
+  writing,
   doc,
   run,
   state,
@@ -133,6 +134,8 @@ export function NodesLayer({
 }: {
   store: Store
   view: View
+  /** Keep the active prompt mounted across camera changes, including while an IME holds a composition. */
+  writing: string | null
   doc: ProjectDocument
   /** Of the picture being edited: the run that makes the state looked at, and that state (`ImageNode`). */
   run: RunningState | undefined
@@ -236,7 +239,7 @@ export function NodesLayer({
     const rect = box ?? rectOf(id)
     if (!rect) return null
     if (editing !== id) {
-      const { tier, titled } = tiers.draw(id, rect.w, settled, busyHere || zonesOn === id)
+      const { tier, titled } = tiers.draw(id, rect.w, settled, busyHere || zonesOn === id, writing === id && solo === id)
       return (
         <NodeBoundary
           key={id}

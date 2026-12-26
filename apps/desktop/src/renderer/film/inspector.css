@@ -1,32 +1,62 @@
 /* What is selected in the cut, in the page's side panel, which spaces its sections. */
+.side-panel:has(.film-inspector) {
+  background: var(--ui-pane);
+  color: var(--ui-ink);
+}
+.side-panel:has(.film-inspector) > header h2 {
+  font-size: 16px;
+}
+.side-panel:has(.film-inspector-name) > header {
+  box-shadow: inset 0 -1px var(--ui-hair);
+}
+.side-panel:has(.film-inspector-name) > header h2 {
+  font-size: 15px;
+}
+.side-body:has(.film-inspector) {
+  gap: 13px;
+}
 .film-inspector {
   display: contents;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .film-inspector-section {
   margin: 0;
-  padding-bottom: 16px;
-  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.07);
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--ui-hair);
 }
-
-.film-inspector-section h3 {
+.film-inspector-section > h3 {
   margin: 0 0 8px;
-  color: var(--sr-t3, #827b73);
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
 }
-
-.film-inspector-name {
-  margin: 0;
-  font-weight: 600;
+.film-inspector-section > .film-inspector-name {
+  margin: 10px 0 5px;
+  font-size: 16px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
+}
+.film-inspector-source {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--ui-quiet);
+  font-size: 12px;
+  line-height: 20px;
+}
+.film-inspector-source > * {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--ui-hair);
+  font-size: 13px;
 }
 
 .film-inspector-note,
 .film-inspector-warning,
 .film-inspector-error,
-.film-inspector-timing {
+.film-inspector-section > .film-inspector-timing {
   margin: 7px 0 0;
   line-height: 1.45;
 }
@@ -46,48 +76,60 @@
 }
 
 .film-inspector-link {
-  margin-top: 7px;
-  padding: 0;
-  border: 0;
-  color: var(--sr-star, #e6bd67);
-  background: transparent;
-  font: inherit;
+  color: var(--pia-sun);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
 }
 
+.film-inspector-section > :is(.film-inspector-field, .film-inspector-grid) + :is(.film-inspector-field, .film-inspector-grid) {
+  margin-top: 6px;
+}
 .film-inspector-field {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr) max-content;
   align-items: center;
-  gap: 8px;
   min-height: 29px;
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--ui-dim);
 }
-.film-inspector-field > span {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
+.film-inspector-field:focus-within {
+  color: var(--ui-ink);
 }
-.film-inspector-field > span small {
-  color: var(--sr-t3, #827b73);
-  font-size: 10px;
+/* Speed lines up with the source frames even though it has no suffix. */
+.film-inspector-section > .film-inspector-field:has(> input[type='number']) {
+  grid-template-columns: 64px minmax(0, 1fr) 20px;
 }
-
-.film-inspector-field > input,
+.film-inspector-field > small {
+  padding-inline-start: 8px;
+  color: var(--ui-quiet);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.film-inspector-field > input[type='range'] {
+  min-width: 0;
+  accent-color: var(--pia-sun);
+}
+.film-inspector-field > input[type='number'],
 .film-inspector-field > select,
 .film-inspector-section > textarea {
+  box-sizing: border-box;
   min-width: 0;
-  border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
-  padding: 4px 6px;
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s2, #211b17);
+  border: 1px solid var(--ui-hair);
+  border-radius: 6px;
+  padding: 4px 9px;
+  color: var(--ui-ink);
+  background: var(--ui-inset);
   font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.film-inspector-field > input[type='number'] {
+  padding-inline: 6px;
+  text-align: end;
 }
 
 .film-inspector-section > textarea {
   width: 100%;
   min-height: 64px;
-  box-sizing: border-box;
   resize: vertical;
   line-height: 1.45;
 }
@@ -95,11 +137,16 @@
 .film-inspector-field > input:focus,
 .film-inspector-field > select:focus,
 .film-inspector-section > textarea:focus {
-  outline: 1px solid var(--sr-star, #e6bd67);
-  border-color: var(--sr-star, #e6bd67);
+  outline: 1px solid var(--pia-sun);
+  border-color: var(--pia-sun);
 }
 
-.film-inspector-field > input:is(:disabled, [aria-disabled='true']),
+.film-inspector-field > input[type='number']:is(:disabled, [aria-disabled='true']):not(:focus) {
+  background: color-mix(in srgb, var(--ui-ground) 45%, var(--ui-pane));
+  border-color: transparent;
+  color: var(--ui-quiet);
+}
+.film-inspector-field > input[type='range']:disabled,
 .film-inspector-field > select:disabled,
 .film-inspector-section > textarea[readonly] {
   opacity: 0.5;
@@ -107,12 +154,8 @@
 
 .film-inspector-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-}
-.film-inspector-grid .film-inspector-field {
-  grid-template-columns: 1fr;
-  gap: 3px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .film-inspector-actions {

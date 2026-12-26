@@ -245,7 +245,7 @@ function videoBlocked(info: BackendInfo, envs: readonly EnvInfo[]): string | und
 }
 
 /** A new video, with a model that makes videos; it says why it cannot be added while none can run. */
-function videoRow(s: Project): AddRow {
+export function videoRow(s: Project): AddRow {
   const video = videoModel(s.backend)
   const blocked = videoBlocked(s.backend, s.envs)
   return {

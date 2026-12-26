@@ -1,8 +1,6 @@
 /**
- * Independent Projects Home page: calm cover-first gallery backed entirely by existing project list, thumbnail, open,
- * create, import, rename, share, export, clean, reveal, forget and trash capabilities. Mounts without the canvas or its
- * keyboard shortcuts; opening the currently loaded project returns straight to its canvas. While there is no project
- * but an empty one never named, it shows the two ways to start instead.
+ * The studio and the project gallery share one scroll position. Its shortcuts work in the project already open;
+ * only 新建画布, like 新建项目, asks for an empty one.
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
@@ -13,20 +11,18 @@ import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { MenuAction, MenuItem } from '../canvas/controls'
-import { AgentsSlot } from '../agent/AtWork'
-import { BillingPills } from '../chrome/BillingPill'
-import { SERVER_ROLE } from '../chrome/Header'
-import { ServerStatus } from '../chrome/ServerStatus'
-import { CollaborationButton, useHosting } from '../collaboration/Collaboration'
+import { useHosting } from '../collaboration/Collaboration'
 import { useFilm } from '../film/project'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
+import { duration } from '../motion'
+import { startFromHome } from '../pages'
 import { Said } from '../said'
 import { pickPath } from '../shell'
 import { holds, startWritten, useStore, type Store, type ToRemove } from '../store'
 import { toast } from '../toast'
 import { SearchField } from '../ui/inputs'
-import { Chip, Empty } from '../ui/labels'
+import { Empty } from '../ui/labels'
 import {
   filterOrganizedProjects,
   HOME_SORTS,
@@ -46,6 +42,7 @@ import {
 } from './home'
 import { MenuButton } from './MenuButton'
 import { ProjectCard } from './ProjectCard'
+import { Studio } from './Studio'
 
 const LAYOUTS = [
   { layout: 'grid', label: '网格' },
@@ -53,9 +50,9 @@ const LAYOUTS = [
 ] as const
 type LayoutMode = (typeof LAYOUTS)[number]['layout']
 
-type HomeView = { query: string; scope: HomeScope; sort: HomeSort; layout: LayoutMode; scrollTop: number }
+type HomeView = { query: string; scope: HomeScope; sort: HomeSort; layout: LayoutMode; scrollTop: number; still: boolean }
 
-const emptyView: HomeView = { query: '', scope: 'all', sort: 'opened', layout: 'grid', scrollTop: 0 }
+const emptyView: HomeView = { query: '', scope: 'all', sort: 'opened', layout: 'grid', scrollTop: 0, still: false }
 
 function viewKey(key: string): string {
   return `${key}.view`
@@ -73,6 +70,7 @@ function readView(key: string): HomeView {
       sort: HOME_SORTS.find(({ sort }) => sort === value.sort)?.sort ?? 'opened',
       layout: value.layout === 'list' ? 'list' : 'grid',
       scrollTop: typeof value.scrollTop === 'number' && value.scrollTop >= 0 ? value.scrollTop : 0,
+      still: value.still === true,
     }
   } catch {
     return emptyView
@@ -85,6 +83,34 @@ function writeView(key: string, view: HomeView): void {
   } catch {
     // View restoration is helpful but never worth blocking the project page.
   }
+}
+
+/** Only the plush travels. The real button is ready to take a click as soon as the canvas mounts. */
+function handoff(scroll: HTMLDivElement | null) {
+  const arms = scroll?.querySelector('.home-arms')
+  if (!scroll || !arms || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const ms = duration('flight', 510)
+  if (!ms) return
+  const from = arms.getBoundingClientRect()
+  const page = scroll.getBoundingClientRect()
+  if (!from.width || from.top < page.top || from.bottom > page.bottom || from.left < page.left || from.right > page.right) return
+  requestAnimationFrame(() => {
+    const friend = document.querySelector('img.agent-companion')
+    if (!friend?.checkVisibility?.({ opacityProperty: true, visibilityProperty: true })) return
+    const to = friend.getBoundingClientRect()
+    if (!to.width || to.top < 0 || to.bottom > innerHeight || to.left < 0 || to.right > innerWidth) return
+    const x = from.left - to.left + (from.width - to.width) / 2
+    const y = from.top - to.top + (from.height - to.height) / 2
+    const scale = from.width / to.width
+    friend.animate(
+      [
+        { transform: `translate(${x}px, ${y}px) scale(${scale})`, pointerEvents: 'none' },
+        { transform: `translate(${x * 0.55}px, ${y * 0.66}px) scale(${(1 + scale) / 2}) rotate(-7deg)`, offset: 0.45 },
+        { transform: 'none', pointerEvents: 'none' },
+      ],
+      { duration: ms, easing: 'cubic-bezier(.35,.1,.2,1)' },
+    )
+  })
 }
 
 /**
@@ -109,11 +135,10 @@ function OpenRows({ mayOwn, openSample, close }: { mayOwn: boolean; openSample()
 export function ProjectsHome({ store }: { store: Store }) {
   const project = useStore(store, (s) => s.project)
   const doc = useStore(store, (s) => s.doc)
-  const server = useStore(store, (s) => s.server)
+  const serverName = useStore(store, (s) => s.server?.name)
   const principal = useStore(store, (s) => s.principal)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const hosting = useHosting()
-  const serverName = server?.name
 
   const [summaries, setSummaries] = useState<ProjectSummary[] | null>(null)
   const [error, setError] = useState<Worded | null>(null)
@@ -265,11 +290,14 @@ export function ProjectsHome({ store }: { store: Store }) {
   const sample = useSample(mayOwn && none)
 
   /**
-   * Shows the canvas, which is under the pointer by the second click of a double-click. That one is meant for nothing
-   * there, where it could start a picture or press a button, so it ends here.
+   * The second click of a double-click would hit the workspace already under the pointer, where it could start a
+   * picture or press a button. Stop it whichever way the open project was entered.
    */
-  const enter = () => {
-    store.set({ home: false })
+  const enter = (action?: Parameters<typeof startFromHome>[1]) => {
+    const canvas = action ? action === 'image' || action === 'video' || action === 'agent' : store.state.workspace === 'canvas'
+    if (canvas && !view.still) handoff(scroll.current)
+    if (action) startFromHome(store, action)
+    else store.set({ home: false })
     const next = { capture: true, once: true }
     const end = (e: MouseEvent) => {
       e.preventDefault()
@@ -369,7 +397,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   }
 
   const onDragLeave = (e: DragEvent<HTMLElement>) => {
-    if (e.currentTarget === e.target) setDraggingFile(false)
+    if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDraggingFile(false)
   }
 
   const onDrop = (e: DragEvent<HTMLElement>) => {
@@ -383,31 +411,22 @@ export function ProjectsHome({ store }: { store: Store }) {
 
   return (
     <main
-      className={`projects-home${draggingFile ? ' dropping' : ''}`}
+      className={`projects-home${draggingFile ? ' dropping' : ''}${view.still ? ' still' : ''}`}
       aria-label="项目"
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <header className="home-topbar">
-        <div className="home-brand">
-          PiCreation
-          {server && (
-            <Chip icon={<icon.Machine />} tip={`这个窗口连着「${server.name}」`}>
-              {server.name}
-              <span className="quiet-inline">{SERVER_ROLE[server.role]}</span>
-            </Chip>
-          )}
-        </div>
-        <nav className="home-nav" aria-label="页面">
-          <BillingPills store={store} />
-          <ServerStatus store={store} />
-          <CollaborationButton home />
-          <AgentsSlot />
-        </nav>
-      </header>
-
-      <div ref={scroll} className="home-scroll" onScroll={onScroll}>
+      <Studio
+        store={store}
+        name={merged[0]?.open ? merged[0].name : project.name}
+        scroll={scroll}
+        onScroll={onScroll}
+        still={view.still}
+        toggleMotion={() => updateView({ still: !view.still, scrollTop: scroll.current?.scrollTop ?? 0 })}
+        enter={busy || opener.opening ? undefined : enter}
+        create={busy || reading || opener.opening || !mayOwn ? undefined : createProject}
+      >
         <div className="home-inner">
           <header className="home-head">
             <h1>项目</h1>
@@ -549,7 +568,7 @@ export function ProjectsHome({ store }: { store: Store }) {
             </div>
           )}
         </div>
-      </div>
+      </Studio>
     </main>
   )
 }

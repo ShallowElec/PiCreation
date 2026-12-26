@@ -78,11 +78,9 @@ const range = (start: number, frames: number, fps: number) => `${seconds(start, 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="film-inspector-field">
-      <span>
-        {label}
-        {hint && <small>{hint}</small>}
-      </span>
+      <span>{label}</span>
       {children}
+      {hint && <small>{hint}</small>}
     </label>
   )
 }
@@ -166,6 +164,18 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3>{title}</h3>
       {children}
     </section>
+  )
+}
+
+function Source({ kind, name, children }: { kind: keyof typeof KIND; name: string; children?: ReactNode }) {
+  return (
+    <>
+      <h3 className="film-inspector-name">{name}</h3>
+      <div className="film-inspector-source">
+        {KIND[kind]}
+        {children}
+      </div>
+    </>
   )
 }
 
@@ -367,15 +377,16 @@ export function Inspector({
     }
     return (
       <>
-        <Section title="画面">
-          <p className="film-inspector-name">{clip.name}</p>
-          {clip.shotId && onShot && (
-            <button type="button" className="film-inspector-link" onClick={() => onShot(clip.shotId!)}>
-              回到分镜
-            </button>
-          )}
+        <section className="film-inspector-section">
+          <Source kind="clip" name={clip.name}>
+            {clip.shotId && onShot && (
+              <button type="button" className="film-inspector-link" onClick={() => onShot(clip.shotId!)}>
+                回到分镜
+              </button>
+            )}
+          </Source>
           {clip.excluded && <p className="film-inspector-note">已从成片排除</p>}
-        </Section>
+        </section>
         <Section title={`素材 · 帧 · ${cut.fps} fps`}>
           <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={rangeless} onValue={setSourceIn} />
           <NumberField label="源出" unit="帧" value={sourceOut} min={clip.inFrame + 1} disabled={rangeless} onValue={setSourceEnd} />
@@ -671,9 +682,10 @@ export function Inspector({
     }
     return (
       <>
-        <Section title="声音">
-          <p className="film-inspector-name">{soundName(sound)}</p>
-          <p className="film-inspector-note">{soundTrackName[sound.track]}</p>
+        <section className="film-inspector-section">
+          <Source kind="sound" name={soundName(sound)}>
+            <span>{soundTrackName[sound.track]}</span>
+          </Source>
           <p className="film-inspector-timing">时间线 {range(sound.start, sound.frames, cut.fps)}</p>
           {silent?.includes(sound.id) && (
             <p className="film-inspector-warning" role="status">
@@ -691,7 +703,7 @@ export function Inspector({
               复制片段
             </button>
           </ActionRow>
-        </Section>
+        </section>
         <Section title="配音素材">
           <Field label="素材">
             <select
@@ -952,10 +964,11 @@ export function Inspector({
     }
     return (
       <>
-        <Section title="字幕">
-          <p className="film-inspector-name">{caption.soundId ? '关联对白' : '独立字幕'}</p>
-          <p className="film-inspector-timing">时间线 {range(caption.start, caption.frames, cut.fps)}</p>
-        </Section>
+        <section className="film-inspector-section">
+          <Source kind="caption" name={caption.soundId ? '关联对白' : '独立字幕'}>
+            <span className="film-inspector-timing">时间线 {range(caption.start, caption.frames, cut.fps)}</span>
+          </Source>
+        </section>
         <Section title={`时间 · 帧 · ${cut.fps} fps`}>
           <NumberField
             label="开始"

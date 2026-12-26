@@ -5,7 +5,7 @@ import { snapToTimeline, timelineFitScale, timelineMoveIndex, timelineRulerTime,
 import type { Cut } from '@picreation/kernel/shared/timeline'
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -192,6 +192,59 @@ it('does not start a picture drag when the picture track is locked', async () =>
 it('fits a twelve-second cut to the available lane and labels ruler time as minutes and seconds', () => {
   expect(timelineFitScale(12 * 24, 1436)).toBeCloseTo((1436 - 188 - 36) / (12 * 24))
   expect(timelineRulerTime(2 * 24, 24)).toBe('0:02')
+})
+
+it.each([
+  { fps: 24, fit: 2, smaller: 3 },
+  { fps: 25, fit: 5, smaller: 5 },
+  { fps: 30, fit: 2, smaller: 3 },
+  { fps: 48, fit: 4, smaller: 6 },
+  { fps: 50, fit: 5, smaller: 10 },
+  { fps: 60, fit: 4, smaller: 6 },
+])('subdivides each second into whole frames at $fps fps as the scale changes', async ({ fps, fit, smaller }) => {
+  const { page } = render({ cut: { ...cut, fps } })
+  expect(page.text()).toContain(`每格 ${fit} 帧`)
+  await page.click('缩小时间线')
+  expect(page.text()).toContain(`每格 ${smaller} 帧`)
+})
+
+it('reads the unsnapped frame under a stationary pointer as the cut scrolls and the playhead advances', async ({ onTestFinished }) => {
+  const animation = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((draw) => {
+    queueMicrotask(() => draw(0))
+    return 1
+  })
+  onTestFinished(() => animation.mockRestore())
+  const { page, props } = render({ frame: 72, readOnly: true })
+  const scale = timelineFitScale(8 * cut.fps, 960)
+  const viewport = {
+    getBoundingClientRect: () => ({ left: 10, top: 100 }),
+    clientWidth: 600,
+    clientHeight: 200,
+    scrollLeft: 0,
+  }
+  const point = { clientX: 10 + 188 + 71 * scale, clientY: 120 }
+  await page.fire('pointermove', 'film-timeline-scroll', point, viewport)
+  expect(page.text()).toContain('指针00:02:23-1 帧')
+  await page.fire('scroll', 'film-timeline-scroll', {}, { scrollLeft: 2 * scale })
+  expect(page.text()).toContain('指针00:03:01+1 帧')
+  expect(props.onSeek).not.toHaveBeenCalled()
+  await page.fire('keydown', 'film-ruler', { key: 'ArrowRight' })
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(73)
+  page.show(<Timeline {...props} frame={73} />)
+  expect(page.text()).toContain('指针00:03:010 帧')
+
+  await page.fire('pointerdown', 'film-timeline-scroll', point)
+  expect(page.text()).not.toContain('指针')
+  await page.fire('pointermove', 'film-timeline-scroll', { ...point, buttons: 1 })
+  expect(page.text()).not.toContain('指针')
+  await page.fire('pointermove', 'film-timeline-scroll', { ...point, pointerType: 'touch' })
+  expect(page.text()).not.toContain('指针')
+  await page.fire('pointermove', 'film-timeline-scroll', { ...point, clientX: 197 })
+  expect(page.text()).not.toContain('指针')
+  await page.fire('pointermove', 'film-timeline-scroll', point)
+  expect(page.text()).toContain('指针')
+  await page.fire('pointerleave', 'film-timeline-scroll')
+  expect(page.text()).not.toContain('指针')
 })
 
 it('keeps editing controls disabled for viewers', () => {

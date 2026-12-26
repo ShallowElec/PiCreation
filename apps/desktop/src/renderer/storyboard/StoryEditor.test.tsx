@@ -426,6 +426,35 @@ it('matches whole source excerpts when locating, alerts when edited past 12 char
   expect(setSelectionRange).not.toHaveBeenCalled()
 })
 
+it('steps through exact passages and keeps the current shot when the writer selects different words or focuses the script', async () => {
+  const words = ['雨声渐停。', '灯塔亮起。']
+  const script = words.join('\n')
+  const shots = words.map((action, i) => makeShot({ action, source: action, number: `A${i + 1}` }))
+  draftHarness.initial = { title: '', script, shots }
+  const store = storyStore()
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  const button = (label: string) => shown.tagged('button')[shown.said().indexOf(label)]
+  await shown.click('下一镜')
+  expect([shown.caret(), store.state.focusShot, button('上一镜')?.disabled]).toEqual([0, shots[0]!.id, ''])
+  expect(shown.text()).toContain('镜头 A1')
+  await shown.click('下一镜')
+  expect([shown.caret(), store.state.focusShot, button('下一镜')?.disabled]).toEqual([script.indexOf('灯塔'), shots[1]!.id, ''])
+  expect(shown.text()).toContain('镜头 A2')
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: 2 })
+  expect(shown.text()).toContain('已选 2 字')
+  expect(shown.text()).not.toContain('镜头 A2')
+  await shown.click('专注')
+  expect(shown.said()).not.toContain('下一镜')
+  await shown.click('显示对照')
+  await shown.click('上一镜')
+  expect(shown.text()).toContain('镜头 A1')
+  await shown.click('取消选择')
+  expect(shown.said()).not.toContain('添加到分镜')
+  await shown.click('原文索引')
+  await shown.click('A2 灯塔亮起。')
+  expect([shown.caret(), store.state.focusShot]).toEqual([script.indexOf('灯塔'), shots[1]!.id])
+})
+
 it('takes the field with the caret and the selection away when the page turns to another episode', async () => {
   const shot = { ...makeShot({ source: '灯塔亮了。' }), anchor: { start: 5, end: 10 } }
   draftHarness.initial = { title: '', script: '海面很静。灯塔亮了。', shots: [shot] }
@@ -607,8 +636,10 @@ describe('beside a cut somebody has edited', () => {
     expect([shown.valueOf('时长'), execute.mock.calls.length]).toEqual(['2s', 0])
   })
 
-  it('sets no length for a shot with several clips there', () => {
-    const { shown } = edited('s2')
+  it('opens the duration read-only for a shot with several clips there', async () => {
+    const { shown } = edited()
+    await shown.click('查看镜头 2 时长')
+    expect(shown.focused()).toBe('时长')
     expect([shown.valueOf('时长'), length(shown)]).toEqual(['3s', expect.objectContaining({ readOnly: '' })])
     expect(shown.text()).toContain('剪辑中有 2 个片段，请在剪辑中调整')
   })
@@ -664,6 +695,49 @@ it.each<[string, { x: number; y: number } | null, string | undefined]>([
   expect(shown.focused()).toBe(focused)
 })
 
+it('opens the current manuscript at its end only on the visit requested from home', () => {
+  const script = '大雨。\n林夏合上伞。'
+  draftHarness.initial = { title: '', script, shots: [] }
+  const store = storyStore()
+  store.set({ homeAction: 'script' })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  expect([shown.focused(), shown.caret(), store.state.homeAction]).toEqual(['剧本', script.length, null])
+  shown.show(null)
+  shown.show(<StoryEditor store={store} mode="script" />)
+  expect(shown.focused()).toBeUndefined()
+})
+
+it('opens the line draft from home and appends only confirmed nonblank lines, separate from a replacement table', async () => {
+  const kept = makeShot({ action: '渡轮离岸。', duration: '4s' })
+  draftHarness.initial = { title: '', script: '林夏上船。', shots: [kept] }
+  const store = storyStore()
+  store.set({ workspace: 'board', homeAction: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  expect([shown.focused(), store.state.homeAction]).toEqual(['拆分分镜', null])
+  await shown.type('拆分分镜', ' \n\t')
+  expect(shown.tagged('button')[shown.said().indexOf('追加到分镜')]?.disabled).toBe('')
+  const lines = '  灯塔亮起。\n\n\t\n场景：海滩  '
+  await shown.type('拆分分镜', lines)
+  await shown.click('取消')
+  expect(draftHarness.latest).toEqual({ title: '', script: '林夏上船。', shots: [kept] })
+  await shown.click('导入分镜')
+  await shown.type('粘贴分镜表', '镜号\t画面\n1\t新稿')
+  await shown.click('拆分分镜')
+  expect(shown.valueOf('拆分分镜')).toBe(lines)
+  await shown.click('追加到分镜')
+  expect(draftHarness.latest?.shots).toEqual([
+    kept,
+    expect.objectContaining({ action: '灯塔亮起。', source: '' }),
+    expect.objectContaining({ action: '场景：海滩', source: '' }),
+  ])
+  expect(store.state.focusShot).toBe(draftHarness.latest?.shots[1]?.id)
+  expect(shown.said()).not.toContain('追加到分镜')
+  await shown.click('导入分镜')
+  expect(shown.valueOf('粘贴分镜表')).toBe('镜号\t画面\n1\t新稿')
+  await shown.click('拆分分镜')
+  expect(shown.valueOf('拆分分镜')).toBe('')
+})
+
 it('without a shot offers only what works then, adding one with the page’s one bright button', () => {
   draftHarness.initial = { title: '', script: '灯塔亮起', shots: [] }
   const store = storyStore()
@@ -687,6 +761,29 @@ it('selects the shot whose row is pressed, whose 详情 then closes and opens th
     seen.push(panel())
   }
   expect(seen).toEqual([['s1', '镜头 1'], ['s1'], ['s1', '镜头 1']])
+})
+
+it('edits the duration from its row and keeps shot changes within the filtered details', async () => {
+  const shots = [
+    makeShot({ people: '阿遥', sound: '海浪' }),
+    makeShot({ action: '远景' }),
+    makeShot({ people: '小林', sound: '船笛', number: '3B' }),
+  ]
+  draftHarness.initial = { title: '', script: '', shots }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('关闭镜头详情')
+  await shown.click('编辑镜头 3B 时长')
+  expect([shown.focused(), shown.valueOf('声音')]).toEqual(['时长', '船笛'])
+  await shown.type('时长', '5s')
+  await shown.click('缺参考 2')
+  await shown.click('上一镜')
+  expect([shown.valueOf('声音'), shown.valueOf('时长')]).toEqual(['海浪', ''])
+  expect(shown.tagged('button')[shown.said().indexOf('上一镜')]?.disabled).toBe('')
+  await shown.click('下一镜')
+  expect([shown.valueOf('声音'), shown.valueOf('时长')]).toEqual(['船笛', '5s'])
+  expect(shown.tagged('button')[shown.said().indexOf('下一镜')]?.disabled).toBe('')
 })
 
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
@@ -824,12 +921,16 @@ it.each([
 it('renders read-only in view-only mode without offering edit or add controls', async () => {
   draftHarness.initial = { title: '潮声', script: '只读剧本', shots: [{ ...makeShot({ action: '只读镜头' }), id: 's1' }] }
   const store = storyStore({ principal: { id: 'viewer', name: '访客', kind: 'person', scopes: ['view'] } })
-  store.set({ workspace: 'board' })
+  store.set({ workspace: 'board', homeAction: 'board' })
   const shown = mount(headed(store, 'board'))
 
   expect(shown.text()).toContain('仅查看')
   expect(shown.said()).not.toContain('添加镜头')
   expect(shown.said()).not.toContain('导入分镜')
+  expect(shown.said()).not.toContain('追加到分镜')
+  expect(store.state.homeAction).toBeNull()
+  await shown.click('查看镜头 1 时长')
+  expect(shown.focused()).toBe('时长')
   await shown.type('画面', '试图修改')
   expect(draftHarness.latest?.shots[0]?.action).toBe('只读镜头')
 })

@@ -14,6 +14,7 @@ import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
 import { ShotState } from './ShotState'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
+import { ShotSteps } from './ShotSteps'
 import { findSourceRange, isSourceChanged, resolveShotMedia, ShotThumbImage, type ShotRefStatus } from './StoryEditor'
 
 export interface SelectionSpan {
@@ -30,6 +31,7 @@ export interface StoryRequestAgent {
 }
 
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
+const caption = (shot: StoryShot) => shot.action.trim() || shot.sound.trim() || '空白镜头'
 
 export function ScriptWorkspace({
   store,
@@ -139,24 +141,39 @@ export function ScriptWorkspace({
 
   const hasShots = plan.shots.length > 0
   const showShotCol = hasShots && !focus
+  const litIndex = showShotCol && litShotId ? plan.shots.findIndex((shot) => shot.id === litShotId) : -1
+  const current = plan.shots[litIndex]
+  const extracting = mayEdit && !locked && selection.text.length > 0 && plan.script.startsWith(selection.text, selection.start)
 
-  // Auto-grow the manuscript textarea and restore scrollTop after consecutive extractions on long scripts.
+  // Fallback for browsers without native textarea sizing. Restore the page after an extraction, not after each selection.
   useLayoutEffect(() => {
     const editor = editorRef.current
-    if (editor && typeof editor.scrollHeight === 'number') {
+    if (editor && typeof CSS !== 'undefined' && !CSS.supports('field-sizing', 'content')) {
       editor.style.height = 'auto'
-      editor.style.height = `${Math.max(editor.scrollHeight, 320)}px`
+      editor.style.height = `${editor.scrollHeight}px`
     }
     if (savedScrollRef.current !== null && shellRef.current) {
       shellRef.current.scrollTop = savedScrollRef.current
       savedScrollRef.current = null
     }
-  }, [plan.script, plan.shots.length])
+  }, [plan.script, plan.shots.length, showShotCol, extracting, showAnchors, requestSelection])
 
   // Only as the page opens: a shot pressed later shows its passage, which this would scroll away from.
   useEffect(() => {
     litRef.current?.scrollIntoView({ block: 'nearest' })
   }, [])
+
+  // The index scrolls separately on wide screens. Never scroll the selected passage away to reveal its card.
+  useLayoutEffect(() => {
+    const card = litRef.current
+    const column = card?.parentElement
+    if (!card || !column || !(column.scrollHeight > column.clientHeight)) return
+    const rect = card.getBoundingClientRect()
+    const top = column.firstElementChild!.getBoundingClientRect().bottom
+    const bottom = column.getBoundingClientRect().bottom
+    if (rect.top < top) column.scrollTop += rect.top - top - 4
+    else if (rect.bottom > bottom) column.scrollTop += rect.bottom - bottom + 4
+  }, [litShotId, showShotCol])
 
   const readSelection = () => {
     const editor = editorRef.current
@@ -337,18 +354,25 @@ export function ScriptWorkspace({
               ref={editorRef}
               aria-label="剧本"
               className="script-editor"
+              rows={1}
               spellCheck={false}
               readOnly={!mayEdit || locked}
               value={plan.script}
               placeholder="输入剧本，选中文字可添加到分镜"
-              onChange={(event) => onChangeScript(event.target.value)}
+              onChange={(event) => {
+                setSelection(EMPTY_SELECTION)
+                onChangeScript(event.target.value)
+              }}
               onSelect={readSelection}
               onMouseUp={readSelection}
               onKeyUp={readSelection}
             />
 
-            {mayEdit && !locked && selection.text.length > 0 && (
+            {extracting && (
               <div className="script-extract-bar" role="region" aria-label="选区操作">
+                {current && current.source === selection.text && caption(current) === selection.text && (
+                  <span className="pia-script-match">镜头 {shotDisplayNumber(current, litIndex)}</span>
+                )}
                 <span className="script-extract-hint">已选 {selection.text.length} 字</span>
                 <div className="story-inline-row">
                   <button type="button" className="story-btn xs primary" onClick={() => triggerExtract(false)}>
@@ -463,6 +487,7 @@ export function ScriptWorkspace({
             <aside className="script-shot-col" aria-label="分镜对照">
               <div className="script-shot-col-head">
                 <span>分镜（{plan.shots.length}）</span>
+                <ShotSteps shots={plan.shots} index={litIndex} onStep={locateQuote} />
                 <button type="button" className="story-btn xs quiet" onClick={onOpenBoard}>
                   查看分镜
                 </button>
@@ -477,6 +502,7 @@ export function ScriptWorkspace({
                     ref={litShotId === shot.id ? litRef : undefined}
                     type="button"
                     className={litShotId === shot.id ? 'script-shot-item lit' : 'script-shot-item'}
+                    aria-current={litShotId === shot.id ? 'step' : undefined}
                     data-tip="定位原文"
                     onClick={() => locateQuote(shot)}
                   >
@@ -508,7 +534,7 @@ export function ScriptWorkspace({
                           lacks={refStatus.needsAttention ? refStatus.label : undefined}
                         />
                       </div>
-                      <p>{shot.action.trim() || shot.sound.trim() || '空白镜头'}</p>
+                      <p>{caption(shot)}</p>
                     </div>
                   </button>
                 )

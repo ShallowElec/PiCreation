@@ -35,6 +35,44 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
 })
 
+it('reopening the same draft on the canvas cannot submit it twice while waiting for the first turn', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
+  const { store, shown } = line()
+  await shown.type(FIELD, '灯塔')
+  await shown.press(FIELD, 'Enter')
+  shown.show(null)
+  shown.show(<PromptLine store={store} open close={() => undefined} field={createRef()} />)
+  expect(shown.valueOf(FIELD)).toBe('灯塔')
+  await shown.press(FIELD, 'Enter')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('灯塔')
+})
+
+it('a late reply after a handover neither enters the new history nor releases the new person’s pending prompt', async () => {
+  let taken!: (answer: { turn: string }) => void
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise((resolve) => (taken = resolve)))
+  const { store, shown } = line()
+  await shown.type(FIELD, '灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() => store.set({ principal: { ...store.state.principal, account: 'bob' }, agentSending: null, agentDraft: '' }))
+  prompt.mockReturnValue(new Promise(() => undefined))
+  await shown.type(FIELD, '海岸')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() => taken({ turn: 't1' }))
+  await shown.press(FIELD, 'Enter')
+  expect(store.state.agentPrompts).toEqual([])
+  expect(prompt.mock.calls).toEqual([['灯塔'], ['海岸']])
+})
+
+it('sending a reviewed proposal leaves even an identical studio draft alone', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+  const { store, shown } = line()
+  await shown.type(FIELD, '雾中灯塔')
+  await shown.settle(() => store.set({ agentDrafts: [{ name: 'Codex', text: '雾中灯塔' }] }))
+  await shown.click('发送草稿')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+  expect(shown.valueOf(FIELD)).toBe('雾中灯塔')
+})
+
 it('asks nothing of the agent, and keeps the words, while an edit it would not see cannot be saved', async () => {
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't2' })
   const forget = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) })

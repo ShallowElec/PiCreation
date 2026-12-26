@@ -191,6 +191,8 @@ export interface State {
   openSearch: boolean
   /** The independent Projects Home page is shown in place of the canvas. */
   home: boolean
+  /** The editor to open once the workspace chosen on the project page mounts. */
+  homeAction: 'image' | 'video' | 'script' | 'board' | null
   /**
    * The project this window had open as the person deleted it on the project page. Only one that is not open can go, so
    * that page, loaded anew with another open, takes it from here and deletes it.
@@ -264,6 +266,10 @@ export interface State {
   agentPrompts: readonly SentPrompt[]
   /** Proposals the person opened for review on this page. Never part of their own prompt or its sent history. */
   agentDrafts: readonly { name: string; text: string }[]
+  /** Unsent words shared by the studio and the agent line in this project window. */
+  agentDraft: string
+  /** Which submission is awaiting acknowledgement, even across a trip back to the studio. */
+  agentSending: symbol | null
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
   openAgent: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
@@ -592,6 +598,7 @@ export class Store {
       search: '',
       openSearch: false,
       home: false,
+      homeAction: null,
       toRemove: null,
       workspace: 'canvas',
       panels: {},
@@ -613,6 +620,8 @@ export class Store {
       askFirst: null,
       agentPrompts: [],
       agentDrafts: [],
+      agentDraft: '',
+      agentSending: null,
       openAgent: false,
       agentLine: false,
       showNode: null,
@@ -777,6 +786,13 @@ export class Store {
         ...(changedPerson
           ? {
               background: { ...DEFAULT_BACKGROUND },
+              homeAction: null,
+              agentDraft: '',
+              agentSending: null,
+              agentPrompts: [],
+              agentDrafts: [],
+              openAgent: false,
+              agentLine: false,
               start: {},
               awaitingStart: null,
               drafts: [],

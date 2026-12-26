@@ -218,8 +218,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
   const shotId = useStore(store, (s) => shotAmong(s, plan.shots)?.id ?? null)
   const [rulerOpen, setRulerOpen] = useState(false)
-  const [importOpen, setImportOpen] = useState(false)
-  const [importedText, setImportedText] = useUnsent(store, 'shot table', '')
+  const [entry, setEntry] = useState<'table' | 'lines' | null>(() =>
+    mode === 'board' && mayEdit && store.state.homeAction === 'board' ? 'lines' : null,
+  )
+  const appending = mode === 'board' && entry === 'lines'
+  const [entryText, setEntryText] = useUnsent(store, appending ? `shot lines ${film.activeEpisode}` : 'shot table', '')
   const [localError, setProblem] = useState<Worded | null>(null)
   const setLocalError = (message: string) => setProblem(message ? { message } : null)
   const [pendingConfirm, setPendingConfirm] = useState<Question | null>(null)
@@ -236,15 +239,18 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [requestError, setRequestError] = useState('')
   const [submittedRequest, setSubmittedRequest] = useState<string | null>(null)
   // Begun with from an empty canvas, a board with no shots starts with an empty one, whose words take the keys.
-  const [firstShot] = useState(() => (store.state.firstShot && plan.shots.length === 0 ? newShot() : null))
+  const [firstShot] = useState(() => (mayEdit && store.state.firstShot && !appending && plan.shots.length === 0 ? newShot() : null))
   useEffect(() => {
     store.set({ firstShot: false })
     if (firstShot) change((prev) => (prev.shots.length > 0 ? prev : { ...prev, shots: [firstShot] }))
   }, [store, firstShot, change])
 
-  // Begun with from the canvas, which says where its cards go (`storyAt`), the script takes the keys as it opens.
-  const [writing, setWriting] = useState(() => mode === 'script' && store.state.storyAt !== null)
-  useEffect(() => setWriting(false), [])
+  // Both the canvas and the home shortcut can open the manuscript ready for writing.
+  const [writing, setWriting] = useState(() => mode === 'script' && (store.state.storyAt !== null || store.state.homeAction === 'script'))
+  useEffect(() => {
+    if (store.state.homeAction === mode) store.set({ homeAction: null })
+    setWriting(false)
+  }, [store, mode])
 
   const choices = useMemo(() => referenceChoices(doc), [doc])
   const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
@@ -477,8 +483,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     const commit = async () => {
       if (!(await editShots('shot.replace', { episode: episode.id, shots: parsed.map((shot) => newShot(shot)) }, '未替换'))) return
       if (sourceKind === 'import') {
-        setImportOpen(false)
-        setImportedText('')
+        setEntry(null)
+        setEntryText('')
       }
       store.set({ workspace: 'board' })
     }
@@ -503,6 +509,23 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setLocalError('')
     toast(`已添加镜头 ${nextOrder}`)
     if (openBoard) store.set({ workspace: 'board' })
+  }
+
+  // Pasted lines are pictures, not a replacement table or quotations from the manuscript.
+  const appendLines = () => {
+    if (!mayEdit || busy) return
+    const added: StoryShot[] = []
+    for (const line of entryText.split(/\r\n?|\n/)) {
+      const action = line.trim()
+      if (action) added.push(newShot({ action }))
+    }
+    if (!added[0]) return
+    change((prev) => ({ ...prev, shots: [...prev.shots, ...added] }))
+    chooseShot(store, added[0].id)
+    setBoardFilter('all')
+    setLocalError('')
+    setEntryText('')
+    setEntry(null)
   }
 
   const addBlankShot = (afterIndex?: number) => {
@@ -662,18 +685,18 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             tools={tools}
             litShotId={shotId}
             locateShotId={locateShotId}
-            importOpen={importOpen}
-            importedText={importedText}
+            importOpen={entry === 'table'}
+            importedText={entryText}
             linked={linked}
             lengthOf={lengthOf}
             onChangeTitle={(title) => mayEdit && !busy && change({ ...plan, title })}
             onChangeScript={(script) => mayEdit && !busy && change({ ...plan, script })}
             onToggleFocus={() => setScriptFocus((v) => !v)}
             onToggleAnchors={() => setShowAnchors((v) => !v)}
-            onToggleImport={() => setImportOpen((v) => !v)}
-            onChangeImported={setImportedText}
+            onToggleImport={() => setEntry(entry === 'table' ? null : 'table')}
+            onChangeImported={setEntryText}
             onSplitScript={() => replaceShotsFromText(plan.script, 'split')}
-            onImportTable={() => replaceShotsFromText(importedText, 'import')}
+            onImportTable={() => replaceShotsFromText(entryText, 'import')}
             onCopyRequest={copyAgentRequest}
             onCopySelection={copySelectionForAgent}
             requestEnabled={mayRequestStoryboard}
@@ -712,8 +735,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             detailOpen={side}
             firstShotId={firstShot?.id}
             rulerOpen={rulerOpen}
-            importOpen={importOpen}
-            importedText={importedText}
+            entry={entry}
+            entryText={entryText}
             linked={linked}
             lengthOf={lengthOf}
             onChangeLayout={setBoardLayout}
@@ -723,9 +746,12 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onSelectDetail={(id) => chooseShot(store, id)}
             onDetail={(open) => openPanel(store, 'right', open)}
             onToggleRuler={() => setRulerOpen((v) => !v)}
-            onToggleImport={() => setImportOpen((v) => !v)}
-            onChangeImported={setImportedText}
-            onImportTable={() => replaceShotsFromText(importedText, 'import')}
+            onEntry={(next) => {
+              setPendingConfirm(null)
+              setEntry(next)
+            }}
+            onChangeEntry={setEntryText}
+            onSubmitEntry={appending ? appendLines : () => replaceShotsFromText(entryText, 'import')}
             onAddShot={addBlankShot}
             onUpdateShot={(id, patch) => editShot(id, (shot) => ({ ...shot, ...patch }))}
             onSetLength={setLength}

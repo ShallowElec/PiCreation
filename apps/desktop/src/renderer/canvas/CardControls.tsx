@@ -132,6 +132,7 @@ import {
   type Estimated,
   type RunCost,
 } from './RecipeBar'
+import { useResultPeek } from './ResultPeek'
 import { RunStatus } from './RunStatus'
 import { remadeLinks } from './stepState'
 import { joinName, portName, templateJoin } from './wires'
@@ -603,8 +604,8 @@ export const modelNameOf = (state: State, id: string): string | undefined => {
 /**
  * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field.
  * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`). With `line`, the card's,
- * it shows one line cut short with an ellipsis until it is written in. A card that follows its shot shows the shot's
- * words (`promptOf`), which a change makes its own; left blank, or by 恢复为分镜文字, it follows them again.
+ * it expands in place. A card that follows its shot shows the shot's words (`promptOf`), which a change makes its own;
+ * left blank, or by 恢复为分镜文字, it follows them again.
  */
 export function PromptField({
   store,
@@ -627,8 +628,6 @@ export function PromptField({
   }, [asking, store])
   const text = useStore(store, (s) => promptOf(s.doc, id, recipe).text)
   const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
-  const [typed, setTyped] = useState(text)
-  useEffect(() => setTyped(text), [text])
   /** What the field showed as the person began to write, and the picture's own prompt then: none while it follows its shot. */
   const began = useRef<{ text: string; prompt: string }>(undefined)
   const editing = useRef<State['promptDraft']>(null)
@@ -640,9 +639,8 @@ export function PromptField({
   )
   const change = (written: string, was: string) => {
     if (began.current?.text !== was) began.current = { text: was, prompt: recipe.prompt }
-    const next = written.trim() ? written : shot
-    if (line) setTyped(next)
     if (!promptSource(store.state.doc, id)) return
+    const next = written.trim() ? written : shot
     editing.current = next === text ? null : { id, text: next }
     store.set({ promptDraft: editing.current })
   }
@@ -665,12 +663,6 @@ export function PromptField({
         onSubmit={() => run?.()}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
-      {/* A textarea cannot end a line with an ellipsis, so the line at rest is drawn over it; a click goes through. */}
-      {line && (
-        <span className="prompt-rest" aria-hidden>
-          {typed}
-        </span>
-      )}
       {shot && text !== shot && (
         <button
           type="button"
@@ -2473,37 +2465,50 @@ export function ResultsStrip({
 }) {
   // The result shown is shown as its edit steps made it, as the card shows it; the others have no edited version.
   const edited = shownResult(p)
-  const shown = p.results
-    .map((r, i) => ({ r, i, still: stillOf(i === p.current && edited ? edited : r) }))
-    .slice(-(w === undefined ? STRIP : stripRoom(w)))
+  const start = Math.max(0, p.results.length - (w === undefined ? STRIP : stripRoom(w)))
+  const shown = start ? p.results.slice(start) : p.results
+  // A video's poster is a thumbnail, not a still to compare. The current image can be older than the strip.
+  const pair = w === undefined && shown.length > 1 && edited && kindOf(edited) === 'image' && shown.every((r) => kindOf(r) === 'image')
+  const peek = useResultPeek(p, pair ? edited : undefined)
   return (
     <div className="card2d-strip">
-      {shown.map(({ r, i, still }) => (
-        <span key={r.asset + i} className="card2d-thumb">
-          <button
-            className={i === p.current ? 'current' : undefined}
-            disabled={!mayEdit}
-            aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
-            onClick={() => void act.setCurrent(id, i)}
-          >
-            {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
-            {r.liked && <Heart filled />}
-          </button>
-          {mayEdit && act.removable(p, i) && (
+      {shown.map((r, at) => {
+        const i = at + start
+        const still = stillOf(i === p.current && edited ? edited : r)
+        return (
+          <span key={r.asset + i} className="card2d-thumb">
             <button
-              className="card2d-thumb-remove"
-              aria-label={`删除第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}`}
-              data-tip={`删除这${r.kind === 'video' ? '段' : '张'}`}
-              onClick={() => void act.removeResult(store, id, r.asset)}
+              {...peek.button(i)}
+              data-result={pair ? i + 1 : undefined}
+              className={i === p.current ? 'current' : i === peek.index ? 'peeking' : undefined}
+              aria-current={(pair && i === p.current) || undefined}
+              disabled={!mayEdit}
+              aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
+              onClick={() => {
+                peek.dismiss()
+                void act.setCurrent(id, i)
+              }}
             >
-              <Close />
+              {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
+              {r.liked && <Heart filled />}
             </button>
-          )}
-        </span>
-      ))}
+            {mayEdit && act.removable(p, i) && (
+              <button
+                className="card2d-thumb-remove"
+                aria-label={`删除第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}`}
+                data-tip={`删除这${r.kind === 'video' ? '段' : '张'}`}
+                onClick={() => void act.removeResult(store, id, r.asset)}
+              >
+                <Close />
+              </button>
+            )}
+          </span>
+        )
+      })}
       <button className="card2d-all" aria-label={`浏览全部 ${p.results.length} 个结果`} onClick={review}>
         全部 {p.results.length}
       </button>
+      {peek.pane}
     </div>
   )
 }

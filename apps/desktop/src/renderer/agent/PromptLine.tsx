@@ -1,6 +1,6 @@
 /**
- * The built-in agent on the canvas, with no panel of its own: one line that grows out of the ✦ along the bottom edge,
- * where the row would unfold. Enter or its send button sends its words to the agent (`agentPrompt`), once until the
+ * The built-in agent shares its draft with the studio. Shift+Enter adds a line on the canvas.
+ * Enter or its send button sends the words to the agent (`agentPrompt`), once until the
  * kernel has taken them. While this page's turn runs, the line says what the turn does and what it spent against its
  * cap beside 停止, and Enter steers the turn. ↑ and ↓ bring back earlier prompts, and Escape folds the line back into the
  * star. What a turn came to shows at the top right (Receipt.tsx). With no provider logged in, the line says so and leads
@@ -37,7 +37,7 @@ export function PromptLine({
   open: boolean
   close(): void
   /** The field, which / puts the keys back in while the line is open. */
-  field: RefObject<HTMLInputElement | null>
+  field: RefObject<HTMLTextAreaElement | null>
 }) {
   const agent = useStore(store, (s) => s.agent)
   const prompts = useStore(store, (s) => s.agentPrompts)
@@ -48,7 +48,7 @@ export function PromptLine({
   if (open && !shown) setShown(true)
   const gone = useCallback(() => setShown(false), [])
   const [at, setAt] = useState(-1)
-  const [draft, setDraft] = useState('')
+  const draft = useStore(store, (s) => s.agentDraft)
   const running = agent?.running.find((t) => t.client === client)
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
@@ -69,31 +69,31 @@ export function PromptLine({
     })
   }, [agent, running, doc, sent, store])
 
-  // Words on their way to the kernel: Enter again before it answers would send them twice.
-  const [sending, setSending] = useState(false)
+  const sending = useStore(store, (s) => s.agentSending !== null)
   const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
-  /** Only the explicit draft button can send a proposal. Never clear the person's own field on that path. */
+  /** Only the explicit draft button can send a proposal. */
   const send = async (suggestion?: typeof proposal) => {
     const words = (suggestion?.text ?? text).trim()
-    if (!words || sending) return
-    setSending(true)
-    const isTaken = await act.askAgent(store, words)
-    setSending(false)
-    if (!isTaken) return
+    if (!words || !(await act.askAgent(store, words, !suggestion))) return
     if (suggestion) {
       if (store.state.agentDrafts[0] === suggestion) dismissDraft()
       return
     }
-    setDraft((now) => (now.trim() === words ? '' : now))
     setAt(-1)
   }
-  const keys = (e: KeyboardEvent<HTMLInputElement>) => {
+  const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // An input method's keys pick its candidates.
-    if (e.nativeEvent.isComposing) return
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.shiftKey) return
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const { selectionStart, selectionEnd } = e.currentTarget
+      const up = e.key === 'ArrowUp'
+      if (selectionStart !== selectionEnd || (up ? text.slice(0, selectionStart) : text.slice(selectionEnd)).includes('\n')) return
       e.preventDefault()
-      setAt(walk(at, e.key === 'ArrowUp' ? 1 : -1, prompts.length))
-    } else if (isEnter(e)) void send()
+      setAt(walk(at, up ? 1 : -1, prompts.length))
+    } else if (isEnter(e)) {
+      e.preventDefault()
+      if (!e.repeat) void send()
+    }
   }
 
   if (!shown) return null
@@ -139,17 +139,18 @@ export function PromptLine({
           </button>
         </p>
       ) : (
-        <input
+        <textarea
           ref={field}
+          rows={1}
           className="agent-field"
           value={text}
-          placeholder={running ? '补充一句，Agent 会接着做…' : '一句话告诉 Agent 要做什么…'}
+          placeholder={running ? '补充一句，小派会接着做…' : '告诉小派你想做什么…'}
           aria-label="让 Agent 做"
           autoComplete="off"
           spellCheck={false}
           onChange={(e) => {
             setAt(-1)
-            setDraft(e.target.value)
+            store.set({ agentDraft: e.target.value })
           }}
           onKeyDown={keys}
         />
@@ -202,7 +203,7 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
       ],
       { ...GROW, duration: duration('unfold', GROW.duration), fill: 'both' },
     )
-    el.querySelector<HTMLElement>('textarea, input, button')?.focus({ preventScroll: true })
+    el.querySelector<HTMLElement>('textarea, button')?.focus({ preventScroll: true })
   }, [])
   useLayoutEffect(() => {
     const animation = growing.current
@@ -220,7 +221,7 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
       inert={closing}
       onKeyDown={(e) => {
         // Escape while an input method composes takes back what it composes.
-        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
         // Only the line folds: on the canvas, Escape would also let go of the selection.
         e.stopPropagation()
         onEscape()

@@ -1,5 +1,15 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { Eye, Headphones, Link, Lock, Sound } from '../icons'
 import { cutProblems, type EditAction } from '@picreation/kernel/shared/editCut'
 import {
@@ -89,6 +99,109 @@ export const timelineMoveIndex = (cut: Cut, clipId: string, desiredStart: number
 }
 const time = (frame: number, fps: number) =>
   `${String(Math.floor(frame / fps / 60)).padStart(2, '0')}:${String(Math.floor(frame / fps) % 60).padStart(2, '0')}:${String(frame % fps).padStart(2, '0')}`
+
+/** Every tick lands on a frame and every second starts a fresh group. */
+function tickFrames(fps: number, scale: number, minPixels: number, unit = 1) {
+  let step = unit
+  while (step < fps && (step * scale < minPixels || fps % step !== 0)) step += unit
+  return step
+}
+
+/** Only the clock needs to render as the pointer crosses frames. The line follows the pointer, not the magnetic seek target. */
+function FrameReadout({
+  scroll,
+  guide,
+  scale,
+  end,
+  frame,
+  fps,
+}: {
+  scroll: RefObject<HTMLDivElement | null>
+  guide: RefObject<HTMLSpanElement | null>
+  scale: number
+  end: number
+  frame: number
+  fps: number
+}) {
+  const space = useRef<HTMLSpanElement>(null)
+  const pointer = useRef<globalThis.PointerEvent | null>(null)
+  const [at, setAt] = useState<number>()
+  useEffect(() => {
+    const viewport = scroll.current!
+    const line = guide.current!
+    const slot = space.current!
+    let pending: number | undefined
+    const hide = () => {
+      line.hidden = true
+      setAt(undefined)
+    }
+    const leave = () => {
+      pointer.current = null
+      hide()
+    }
+    const draw = () => {
+      pending = undefined
+      if (!pointer.current) return
+      const { clientX, clientY } = pointer.current
+      const box = viewport.getBoundingClientRect()
+      const x = clientX - box.left
+      const y = clientY - box.top
+      const position = x + viewport.scrollLeft
+      const offset = position - LABEL
+      if (x < LABEL || x >= viewport.clientWidth || y < 0 || y >= viewport.clientHeight || offset > Math.round(end * scale)) {
+        hide()
+        return
+      }
+      const anchor = clientX - slot.getBoundingClientRect().left
+      line.style.transform = `translateX(${position}px)`
+      line.hidden = false
+      slot.style.setProperty('--pia-pointer', `${anchor}px`)
+      setAt(Math.min(end, Math.round(offset / scale)))
+    }
+    const schedule = () => {
+      if (pointer.current && pending === undefined) pending = requestAnimationFrame(draw)
+    }
+    const move = (event: globalThis.PointerEvent) => {
+      if (event.buttons || event.pointerType === 'touch') return leave()
+      pointer.current = event
+      schedule()
+    }
+    const resize = new ResizeObserver(schedule)
+    resize.observe(viewport)
+    resize.observe(slot)
+    viewport.addEventListener('pointermove', move)
+    viewport.addEventListener('pointerdown', leave, true)
+    viewport.addEventListener('pointerleave', leave)
+    viewport.addEventListener('pointercancel', leave)
+    viewport.addEventListener('scroll', schedule)
+    window.addEventListener('blur', leave)
+    schedule()
+    return () => {
+      if (pending !== undefined) cancelAnimationFrame(pending)
+      resize.disconnect()
+      viewport.removeEventListener('pointermove', move)
+      viewport.removeEventListener('pointerdown', leave, true)
+      viewport.removeEventListener('pointerleave', leave)
+      viewport.removeEventListener('pointercancel', leave)
+      viewport.removeEventListener('scroll', schedule)
+      window.removeEventListener('blur', leave)
+    }
+  }, [scroll, guide, scale, end])
+  const delta = at === undefined ? 0 : at - frame
+  return (
+    <span className="film-spacer" ref={space}>
+      {at !== undefined && (
+        <span className="pia-readout">
+          指针<span className="pia-timecode">{time(at, fps)}</span>
+          <span className="pia-delta">
+            {delta > 0 ? '+' : ''}
+            {delta} 帧
+          </span>
+        </span>
+      )}
+    </span>
+  )
+}
 
 type DecodedWave = { sampleRate: number; values: Float32Array }
 /** The largest file read for a waveform, as the page holds all of it: a video's sound comes with its pictures. */
@@ -289,6 +402,7 @@ export function Timeline({
   const [showEmpty, setShowEmpty] = useState(false)
   const [drag, setDrag] = useState<Drag>(null)
   const trackRef = useRef<HTMLDivElement>(null)
+  const guideRef = useRef<HTMLSpanElement>(null)
   const selectedRef = useRef<HTMLButtonElement>(null)
   const pressed = useRef<string | undefined>(undefined)
   const suppressClick = useRef<string | undefined>(undefined)
@@ -300,6 +414,8 @@ export function Timeline({
   const pixels = LABEL + Math.max(width - LABEL, end * scale + 36)
   const editPoints = () => [0, frame, ...[...clips.values(), ...shown].flatMap((item) => [item.start, item.start + item.frames])]
   const x = (at: number) => at * scale
+  const minor = tickFrames(cut.fps, scale, 6)
+  const major = tickFrames(cut.fps, scale, 20, minor)
   const fromPointer = (event: PointerEvent<HTMLElement>) => {
     const box = trackRef.current?.getBoundingClientRect()
     return snapToTimeline(
@@ -420,11 +536,11 @@ export function Timeline({
     )
   }
   return (
-    <section className="film-timeline" aria-label="时间线">
+    <section className="film-timeline" aria-label="时间线" style={{ '--film-gutter': `${LABEL}px` } as CSSProperties}>
       <header className="film-timeline-bar">
         <strong>时间线</strong>
         {tools && <span className="film-timeline-tools">{tools}</span>}
-        <span className="film-spacer" />
+        <FrameReadout scroll={trackRef} guide={guideRef} scale={scale} end={end} frame={frame} fps={cut.fps} />
         {(['ambience', 'effects', 'music'] as const).some((track) => !cut.sounds.some((s) => s.track === track)) && (
           <button type="button" className="film-show-empty" aria-pressed={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>
             {showEmpty ? '隐藏空音轨' : '显示其他音轨'}
@@ -463,7 +579,7 @@ export function Timeline({
       </header>
       <div className="film-timeline-scroll" ref={trackRef}>
         <div
-          className="film-ruler"
+          className={`film-ruler${x(cut.fps) < 22 ? ' pia-tight' : ''}`}
           style={{ width: pixels - LABEL }}
           onPointerDown={(event) => onSeek(fromPointer(event))}
           role="slider"
@@ -484,6 +600,18 @@ export function Timeline({
           ))}
         </div>
         <div className="film-tracks" style={{ width: pixels }}>
+          <span
+            className="pia-graduations"
+            aria-hidden="true"
+            style={
+              {
+                width: x(end),
+                '--pia-second': `${x(cut.fps)}px`,
+                '--pia-major': `${x(major)}px`,
+                '--pia-minor': `${x(minor)}px`,
+              } as CSSProperties
+            }
+          />
           <i className="film-playhead" style={{ left: LABEL + x(frame) }} />
           <div className="film-track film-picture">
             <div className="film-track-head">
@@ -604,9 +732,11 @@ export function Timeline({
                 </div>
               )
             })}
+          <span className="pia-guide" ref={guideRef} aria-hidden="true" hidden />
         </div>
       </div>
       <footer className="film-timeline-foot">
+        <span className="pia-step">每格 {minor} 帧</span>
         <button type="button" onClick={() => setScale((value) => Math.max(1, value - 1))} aria-label="缩小时间线">
           −
         </button>

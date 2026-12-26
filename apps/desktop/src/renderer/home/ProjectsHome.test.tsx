@@ -186,19 +186,86 @@ it('does not go into a project by a click on its star, in its menu or in its nam
 })
 
 it.each([
-  ['keeps the second click of a double-click from the canvas there by then', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
-  ['leaves the canvas a double-click of its own', ['click 1', 'click 2', 'dblclick 2'], ['click 1', 'click 2', 'dblclick 2']],
-])('going into the open project %s', async (_, clicks, reaching) => {
+  ['stops a double-click on a card at the project page', 'home-card', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
+  ['stops a double-click on a shortcut at the project page', '图片生成', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
+  ['leaves the canvas a double-click of its own', 'home-card', ['click 1', 'click 2', 'dblclick 2'], ['click 1', 'click 2', 'dblclick 2']],
+] as const)('%s', async (_, part, clicks, reaching) => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
   const page = mount(<ProjectsHome store={homeStore()} />)
   await page.settle()
 
-  await page.fire('click', 'home-card')
+  await page.fire('click', part)
   const reached = clicks.filter((click) => {
     const [type = '', count] = click.split(' ')
     return window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { detail: Number(count) }))
   })
   expect(reached).toEqual(reaching)
+})
+
+it('keeps the open project within reach when the gallery is filtered to another one', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true }), harbor])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.type('搜索项目', '雾港')
+  expect(page.headings()).toEqual(['项目', '雾港'])
+
+  await page.click('继续创作')
+  expect(page.focused()).toBe('继续创作「海边灯塔」')
+  await page.click('继续创作「海边灯塔」')
+  expect([store.state.home, store.state.project.name]).toEqual([false, '海边灯塔'])
+})
+
+it('keeps an unsent idea through IME confirmation, a newline, Escape and a return to the studio', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const send = vi.spyOn(api, 'agentPrompt')
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.click('问小派')
+  expect(page.focused()).toBe('问小派')
+  await page.enter('问小派', '小巷')
+  await page.fire('keydown', '问小派', { key: 'Enter', isComposing: true })
+  await page.fire('keydown', '问小派', { key: 'Enter', shiftKey: true })
+  await page.type('问小派', '小巷\n雾港')
+  await page.press('问小派', 'Escape')
+  expect([store.state.home, page.focused()]).toEqual([true, undefined])
+
+  page.show(null)
+  page.show(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.click('跟画室里的小派说话')
+  expect([page.focused(), page.valueOf('问小派')]).toEqual(['问小派', '小巷\n雾港'])
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('hides the idea and blocks creation shortcuts when edit access is lost, but still opens the timeline', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.type('问小派', '海上的灯塔')
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'own'] } }))
+  expect(page.tagged('textarea')).toEqual([])
+  expect(page.said()).not.toContain('问小派')
+  await page.click('图片生成')
+  expect([store.state.home, store.state.agentDraft]).toEqual([true, '海上的灯塔'])
+  await page.click('做剪辑')
+  expect([store.state.home, store.state.workspace]).toEqual([false, 'edit'])
+})
+
+it('remembers when the studio was paused while the project was open', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.click('暂停动效')
+  page.show(null)
+  page.show(<ProjectsHome store={store} />)
+  await page.settle()
+  expect(page.said()).toContain('开启动效')
+  await page.click('开启动效')
+  expect(page.said()).toContain('暂停动效')
 })
 
 it('filters projects by search query and lets the user clear an empty search', async () => {
@@ -216,7 +283,7 @@ it('filters projects by search query and lets the user clear an empty search', a
   expect(page.text()).toContain('雾港')
 })
 
-it('lists the open project once it holds something or has a name, and until then 新建项目 goes into it', async () => {
+it.each(['新建项目', '新建画布'])('%s reuses the open empty project until it holds something or has a name', async (start) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined }),
@@ -228,11 +295,11 @@ it('lists the open project once it holds something or has a name, and until then
   await page.settle()
   expect(page.headings()).toEqual(['项目', '雾港'])
 
-  await page.click('新建项目')
+  await page.click(start)
   expect([store.state.home, create.mock.calls.length]).toEqual([false, 0])
   await page.settle(() => store.set({ project: { ...empty, name: '海边灯塔' } }))
   expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
-  await page.click('新建项目')
+  await page.click(start)
   expect(create).toHaveBeenCalledOnce()
 })
 
@@ -255,14 +322,15 @@ it.each<[string, (store: Store) => void]>([
   expect(create).toHaveBeenCalledOnce()
 })
 
-it('offers only a new project and the sample while there is no project', async () => {
+it('offers one new project button and the sample instead of gallery filters while there is no project', async () => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])
   const sample = vi.spyOn(act.projects, 'openSampleBoard').mockResolvedValue(undefined)
   const page = mount(<ProjectsHome store={homeStore({ project: empty })} />)
   await page.settle()
 
-  expect(page.said().filter((name) => name !== '协作')).toEqual(['打开', '新建项目', '打开示例'])
+  expect(page.tagged('article')).toEqual([])
+  expect(page.said().filter((name) => ['打开', '新建项目', '打开示例', '排序'].includes(name))).toEqual(['打开', '新建项目', '打开示例'])
   await page.click('打开示例')
   expect(sample).toHaveBeenCalledOnce()
 })
@@ -723,4 +791,22 @@ it.each([
   await page.click('外部 Agent')
   await page.click('接入与管理')
   expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
+})
+
+it('offers the running task and its activity from home even without permission to manage agents', async () => {
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const store = homeStore({ agents: [{ id: 'external:a', actor: 'external:a', name: 'Claude Code', colour: 0, runs: 1 }] })
+  const page = mount(
+    <AgentsFrame store={store}>
+      <ProjectsHome store={store} />
+    </AgentsFrame>,
+  )
+  await page.settle()
+
+  expect(page.said()).toContain('停止「Claude Code」')
+  await page.click('Agent：Claude Code')
+  expect(page.said()).not.toContain('接入与管理')
+  await page.click('全部活动')
+  expect(store.state.place).toMatchObject({ place: 'activity' })
 })

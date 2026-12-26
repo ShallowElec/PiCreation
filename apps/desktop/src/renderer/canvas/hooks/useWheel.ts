@@ -48,17 +48,16 @@ export function useWheel({ view, store, rootRef, focusStep, local }: Wheel): voi
       }
       last = e.timeStamp
       if (e.target instanceof Element && e.target.closest(OWN_WHEEL)) return
-      // What an empty canvas starts with, taller than a small window has room for, scrolls under the wheel to what it
-      // holds below; a pinch still zooms the canvas, as it would zoom the page.
-      const start = e.target instanceof Element ? e.target.closest('.starters') : null
-      if (start && start.scrollHeight > start.clientHeight && !e.ctrlKey && !e.metaKey) return
-      // So do the words of a first picture that run past their field, and of the text selected past its card. Any other
-      // card's leave the wheel to the canvas, so moving round the canvas never stops at a card the pointer happens to cross.
-      const words =
-        e.target instanceof Element
-          ? e.target.closest('.start-words, .card2d.text.selected .card2d-words > *, .prompt-full-preview, .said-text')
-          : null
-      if (words && words.scrollHeight > words.clientHeight && !e.ctrlKey && !e.metaKey) return
+      // Scroll long words or the short window's whole editor. A pinch still zooms the canvas, and crossing a
+      // field that already shows everything must not interrupt a pan.
+      if (e.target instanceof Element && !e.ctrlKey && !e.metaKey) {
+        const panel = e.target.closest('.starters, .card2d-body[data-prompt="docked"]')
+        if (panel && panel.scrollHeight > panel.clientHeight) return
+        const words = e.target.closest(
+          '.start-words, .card2d-line .card2d-field, .card2d.text.selected .card2d-words > *, .prompt-full-preview, .said-text',
+        )
+        if (words && words.scrollHeight > words.clientHeight) return
+      }
       // Comparing zooms the compared pictures, and reviewing covers the canvas: either way the canvas behind stays where it was.
       if (e.target instanceof Element && e.target.closest('.compare, .review')) {
         e.preventDefault()

@@ -122,7 +122,57 @@ it('the tabs count the plugins installed and those the catalog offers, and the i
     storeFor([plugin()], { catalog: { plugins: [entry({ id: 'acme.new' }), entry({ id: 'acme.other' })] } }),
     INSTALLED,
   )
-  expect(shown.said().slice(0, 3)).toEqual(['已安装1', '插件目录2', '印章'])
+  expect(shown.said().slice(0, 2)).toEqual(['已安装1', '插件目录2'])
+  expect(shown.said().filter((name) => name === '印章')).toEqual(['印章'])
+})
+
+it('groups installed plugins in reading order by what they declare, even while off, counting each plugin only once', async () => {
+  const local = plugin({ id: 'acme.engine', name: '引擎', enabled: false, state: 'off' })
+  const service = plugin({ id: 'picreation.comfyui', name: '工作流', enabled: false, state: 'off' })
+  const cloud = plugin({
+    id: 'acme.cloud',
+    name: '平台',
+    enabled: false,
+    state: 'off',
+    credentials: [
+      { plugin: 'acme.cloud', key: 'key', title: '密钥', type: 'secret', saved: false, getKeyUrl: 'https://acme.example/keys' },
+    ],
+  })
+  const site = plugin({ id: 'acme.site', name: '模型站' })
+  const remote = plugin({ id: 'acme.remote', name: '云服务' })
+  const other = plugin({ id: 'acme.other', name: '扩展' })
+  const declares = (p: PluginInfo, kind: Contribution['kind']) => ({
+    ...contribution(kind, p.id, {}),
+    plugin: p.id,
+    enabled: p.enabled,
+  })
+  const store = storeFor([other, remote, site, cloud, service, plugin(), local], {
+    entries: [
+      declares(local, 'modelFamilies'),
+      declares(local, 'backends'),
+      declares(service, 'backends'),
+      declares(cloud, 'backends'),
+      declares(remote, 'backends'),
+      declares(site, 'sites'),
+      contribution('editSteps', 'stamp', {}),
+    ],
+    backend: { backends: [{ id: 'remote', plugin: remote.id, name: '云服务', cloud: true, ready: true, offers: {} }] },
+  })
+  const shown = await place(store, INSTALLED)
+  expect(shown.headings()).toEqual(['本地引擎', '推理服务', '云端平台', '模型与下载', '创作工具', '系统与扩展'])
+  expect(shown.said().filter((name) => name.startsWith('启用「'))).toEqual([
+    '启用「引擎」',
+    '启用「工作流」',
+    '启用「云服务」',
+    '启用「平台」',
+    '启用「模型站」',
+    '启用「印章」',
+    '启用「扩展」',
+  ])
+  expect(shown.text()).toContain('全部7本地引擎1推理服务1云端平台2模型与下载1创作工具1系统与扩展1')
+  await shown.click('云端平台')
+  expect(shown.headings()).toEqual(['云端平台'])
+  expect(shown.said().filter((name) => name.startsWith('启用「'))).toEqual(['启用「云服务」', '启用「平台」'])
 })
 
 it.each<[string, Partial<PluginInfo>, string[]]>([
@@ -442,13 +492,19 @@ it.each<[string, string, string[]]>([
   ['by name', '印章', ['印章']],
   ['by what it does, case aside', 'WATERMARK', ['水印']],
   ['by its id', 'acme.stamp', ['印章']],
+  ['in more than one category', ' ACME. ', ['印章', '水印']],
   ['to nothing, which it says', '没有这个', []],
-])('the installed list narrows as its search is typed in, %s', async (_, query, rows) => {
+])('search reaches across categories %s and clearing it restores the chosen one', async (_, query, rows) => {
   const plugins = [plugin(), plugin({ id: 'acme.mark', name: '水印', description: 'Adds a watermark' })]
-  const shown = await place(storeFor(plugins), INSTALLED)
+  const shown = await place(storeFor(plugins, { entries: [contribution('editSteps', 'stamp', {})] }), INSTALLED)
+  await shown.click('创作工具')
+  const names = () => shown.said().filter((name) => name === '印章' || name === '水印')
+  expect(names()).toEqual(['印章'])
   await shown.type('搜索插件', query)
-  expect(shown.said().filter((name) => name === '印章' || name === '水印')).toEqual(rows)
+  expect(names()).toEqual(rows)
   expect(shown.text().includes('没有找到插件')).toBe(rows.length === 0)
+  await shown.type('搜索插件', '')
+  expect(names()).toEqual(['印章'])
 })
 
 it('turning a plugin off says which of the project’s cards it stops, and 撤销 turns it on again', async () => {

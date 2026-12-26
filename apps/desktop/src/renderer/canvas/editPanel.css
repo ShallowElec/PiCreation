@@ -136,30 +136,6 @@
   font-weight: 400;
 }
 
-.side-body .step-words textarea,
-.side-body .prompt-field textarea {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 118px;
-  max-height: 40vh;
-  padding: 9px 11px;
-  border: none;
-  border-radius: 7px;
-  background: var(--sr-s2);
-  color: var(--sr-t1);
-  outline: none;
-  resize: none;
-  font: inherit;
-  font-size: 14px;
-  line-height: 22px;
-}
-
-.side-body .step-words textarea:focus-visible,
-.side-body .prompt-field textarea:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--sr-field);
-}
-
 .step-model {
   display: flex;
   gap: 8px;

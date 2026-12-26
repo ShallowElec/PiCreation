@@ -3,7 +3,7 @@
  * plugin. A plugin's page says where it stands, its settings with the
  * sections it declares, what it brings, the programs it runs, and its version.
  */
-import { useEffect, useState } from 'react'
+import { use, useEffect, useMemo, useState } from 'react'
 import {
   STRUCK_REASON,
   type BackendSummary,
@@ -25,7 +25,7 @@ import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, Trash } f
 import { dateTime } from '../../labels'
 import { jump, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
-import { useBackTo, useStepIn } from '../../places/stepIn'
+import { PlaceScrollContext, useBackTo, useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
 import { Said } from '../../said'
 import { useStore, type State, type Store } from '../../store'
@@ -82,10 +82,30 @@ const BAD = new Set<PluginInfo['state']>(['failed', 'crashed', 'struck', 'blocke
 
 const troubled = (p: PluginInfo) => p.repair !== undefined || BAD.has(p.state)
 
-/** Whether a row whose words are `words` is one the search `query` asks for: one of them holds it, case aside. */
-const matches = (query: string, ...words: (string | undefined)[]) => {
-  const q = query.trim().toLowerCase()
-  return !q || words.some((w) => w?.toLowerCase().includes(q))
+const CATEGORIES = ['本地引擎', '推理服务', '云端平台', '模型与下载', '创作工具', '系统与扩展'] as const
+const FILTERS = ['全部', ...CATEGORIES] as const
+type Category = (typeof FILTERS)[number]
+
+interface PluginFilter {
+  category: Category
+  query: string
+  /** A search spans all categories until narrowed, without changing where clearing it goes back to. */
+  within?: Category
+}
+
+// These engines can connect to an inference service rather than running the model themselves.
+const SERVICES = new Set(['picreation.a1111', 'picreation.comfyui', 'picreation.diffusion-servers'])
+
+function categoryOf(p: PluginInfo, entries: readonly Contribution[], backends: readonly BackendSummary[]): (typeof CATEGORIES)[number] {
+  if (SERVICES.has(p.id)) return '推理服务'
+  // Declarations and the provider's key link survive a disabled plugin; its live backend does not.
+  if (entries.some((e) => e.kind === 'backends')) {
+    if (p.credentials.some((c) => c.getKeyUrl) || backends.some((b) => b.plugin === p.id && b.cloud && ownMachine(b))) return '云端平台'
+    return '本地引擎'
+  }
+  if (entries.some((e) => e.kind === 'sites' || e.kind === 'mirrors' || e.kind === 'modelFamilies')) return '模型与下载'
+  if (entries.some((e) => e.kind === 'editSteps' || e.kind === 'exporters')) return '创作工具'
+  return '系统与扩展'
 }
 
 /** Where an installed plugin stands, as its state pill says it. */
@@ -213,6 +233,8 @@ function RiskNotice({ store }: { store: Store }) {
 export function PluginsPlace({ store, where, sections }: { store: Store; where: Where; sections: readonly SectionDef[] }) {
   const info = useStore(store, (s) => s.plugins)
   const read = useCatalog(info)
+  // The list unmounts when a plugin's page slides in. Returning to its row needs the same list.
+  const [filter, setFilter] = useState<PluginFilter>({ category: '全部', query: '' })
   const { updates, installable } = catalogRows(read.catalog ?? { plugins: [] })
   const needsRiskNotice = useStore(store, () => act.needsPluginRiskNotice(store))
   const unread = needsRiskNotice && (info.allowsUnlisted || info.plugins.some((p) => !p.builtIn) || installable.some((e) => !e.blocked))
@@ -250,7 +272,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
                 {t === 'catalog' ? (
                   <CatalogTab store={store} read={read} installable={installable} />
                 ) : (
-                  <InstalledTab store={store} info={info} updates={updates} />
+                  <InstalledTab store={store} info={info} updates={updates} filter={filter} onFilter={setFilter} />
                 )}
               </div>
             )}
@@ -288,12 +310,37 @@ const useBackToList = (onBack: () => void) => useBackTo('plugin-page', useStepIn
  * 已安装: each plugin on this machine, a row each that opens its page, with its state and its switch; the folders that
  * look like plugins but cannot be read; and, for a kernel that allows it, installing from a folder or an archive.
  */
-function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; updates: Map<string, CatalogPlugin> }) {
+function InstalledTab({
+  store,
+  info,
+  updates,
+  filter,
+  onFilter,
+}: {
+  store: Store
+  info: Plugins
+  updates: Map<string, CatalogPlugin>
+  filter: PluginFilter
+  onFilter(filter: PluginFilter): void
+}) {
   const { plugins, problems, allowsUnlisted } = info
-  const [query, setQuery] = useState('')
-  const listed = plugins.filter((p) => matches(query, p.name, p.description, p.id))
+  const scroll = use(PlaceScrollContext)
+  const entries = useStore(store, (s) => s.contributions.entries)
+  const byPlugin = useMemo(() => Map.groupBy(entries, (e) => e.plugin), [entries])
   const backends = useStore(store, (s) => s.backend.backends)
   const envs = useStore(store, (s) => s.envs)
+  const q = filter.query.trim().toLowerCase()
+  const listed = q
+    ? plugins.filter((p) => p.name.toLowerCase().includes(q) || p.description?.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
+    : plugins
+  const groups = Object.groupBy(listed, (p) => categoryOf(p, byPlugin.get(p.id) ?? [], backends))
+  const selected = q ? (filter.within ?? '全部') : filter.category
+  const shown = selected === '全部' || groups[selected] ? selected : '全部'
+  const choose = (category: Category) => {
+    if (category === shown) return
+    onFilter(q ? { ...filter, within: category } : { ...filter, category })
+    scroll.to(0)
+  }
   // A server's worker installs no plugin from a path of its own, only an archive sent from here.
   const onServer = useStore(store, (s) => s.serverState !== undefined)
   // A plugin's page goes back to its `from`, else to the list: a list a link opened is that `from`, which keeps its 返回.
@@ -303,36 +350,76 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
   }
   const install = (kind: 'folder' | 'archive') =>
     void act.installPlugin(kind, onServer).then((name) => name && toast(`已安装「${name}」`), act.failed)
+  const row = (p: PluginInfo) => {
+    const why = whyText(p)
+    const update = updates.get(p.id)
+    return (
+      <li key={p.id} className={`library-item plugin${p.enabled ? '' : ' off'}`}>
+        <button className="plugin-open" aria-label={p.name} onClick={() => open(placeAt('plugins', p.id))}>
+          <span className="library-name">
+            {p.name}
+            <Chip>{p.builtIn ? '内置' : `v${p.version}`}</Chip>
+          </span>
+          {/* Where it stands matters more than what it does while it does not run as it should. */}
+          {why ? <small className={troubled(p) ? 'bad' : ''}>{why}</small> : p.description && <small>{p.description}</small>}
+        </button>
+        <span className="plugin-tags">
+          {update && <Chip tone="info">{`可更新到 v${update.version}`}</Chip>}
+          <PluginActions store={store} plugin={p} />
+          <StatePill p={p} backends={backends} envs={envs} />
+        </span>
+        <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => act.enablePlugin(store, p, on)} />
+      </li>
+    )
+  }
   return (
     <>
-      <SearchField label="搜索插件" placeholder="名称、说明、标识" value={query} onChange={setQuery} />
-      <Group>
-        <ul className="library">
-          {listed.map((p) => {
-            const why = whyText(p)
-            const update = updates.get(p.id)
+      <div className="installed-plugins">
+        <SearchField
+          label="搜索插件"
+          placeholder="名称、说明、标识"
+          value={filter.query}
+          onChange={(query) => onFilter({ category: filter.category, query })}
+        />
+        <nav className="plugin-nav" aria-label="插件分类">
+          {FILTERS.map((name) => {
+            const count = name === '全部' ? listed.length : (groups[name]?.length ?? 0)
             return (
-              <li key={p.id} className={`library-item plugin${p.enabled ? '' : ' off'}`}>
-                <button className="plugin-open" aria-label={p.name} onClick={() => open(placeAt('plugins', p.id))}>
-                  <span className="library-name">
-                    {p.name}
-                    <Chip>{p.builtIn ? '内置' : `v${p.version}`}</Chip>
-                  </span>
-                  {/* Where it stands matters more than what it does while it does not run as it should. */}
-                  {why ? <small className={troubled(p) ? 'bad' : ''}>{why}</small> : p.description && <small>{p.description}</small>}
-                </button>
-                <span className="plugin-tags">
-                  {update && <Chip tone="info">{`可更新到 v${update.version}`}</Chip>}
-                  <PluginActions store={store} plugin={p} />
-                  <StatePill p={p} backends={backends} envs={envs} />
-                </span>
-                <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => act.enablePlugin(store, p, on)} />
-              </li>
+              <button
+                key={name}
+                type="button"
+                aria-label={name}
+                aria-description={`${count} 个插件`}
+                aria-pressed={shown === name}
+                disabled={name !== '全部' && !count}
+                onClick={() => choose(name)}
+              >
+                {name}
+                <span>{count}</span>
+              </button>
             )
           })}
-        </ul>
-        {query.trim() && listed.length === 0 && <Row label="没有找到插件" note="换个名称或标识再试。" />}
-      </Group>
+        </nav>
+        <div className="plugin-groups">
+          {CATEGORIES.map((name) => {
+            const rows = groups[name]
+            if (!rows || (shown !== '全部' && shown !== name)) return null
+            return (
+              <section className="plugin-group" key={name}>
+                <header>
+                  <h2>{name}</h2>
+                  <span>状态</span>
+                  <span>启用</span>
+                </header>
+                <ul className="library" aria-label={name}>
+                  {rows.map(row)}
+                </ul>
+              </section>
+            )
+          })}
+          {!listed.length && (q ? <Row label="没有找到插件" note="换个名称或标识再试。" /> : <Row label="尚未安装插件" />)}
+        </div>
+      </div>
       {problems.length > 0 && (
         <Group title="无法加载的插件" note="以下文件夹的结构类似插件，但无法读取其清单。">
           <ul className="library">

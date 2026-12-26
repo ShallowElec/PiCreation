@@ -9,7 +9,7 @@ import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
 import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
-import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type Ref } from 'react'
 import { AgentMark } from '../agent/AgentMark'
 import { filmPiece } from '../agent/marks'
 import { Flyout } from '../chrome/Flyout'
@@ -24,6 +24,7 @@ import { ScriptPeople } from '../film/ScriptPeople'
 import { lacksPicture, withCurrent, withLatest } from '@picreation/kernel/shared/settingPictures'
 import { givePicture } from '../film/settingPictures'
 import * as icon from '../icons'
+import { closesOnEscape } from '../modal'
 import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
@@ -31,6 +32,7 @@ import { ImportSummary } from './ImportSummary'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
 import { resolveShotMedia, ShotThumbImage, stillUrl, type ShotRefStatus } from './StoryEditor'
 import { ShotState } from './ShotState'
+import { ShotSteps } from './ShotSteps'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
 export type BoardFilter = 'all' | 'missing' | 'linked'
@@ -43,7 +45,17 @@ const CAM_MOVES = ['固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍',
  * How long a shot runs in a cut somebody has edited. Another length trims its clip there, so it is taken once it is entered
  * and not with every key. For several clips there is no one length to set.
  */
-function CutLength({ runs: { seconds, clips }, readOnly, onSet }: { runs: ShotRuns; readOnly: boolean; onSet(text: string): void }) {
+function CutLength({
+  runs: { seconds, clips },
+  inputRef,
+  readOnly,
+  onSet,
+}: {
+  runs: ShotRuns
+  inputRef: Ref<HTMLInputElement>
+  readOnly: boolean
+  onSet(text: string): void
+}) {
   const [typed, setTyped] = useState<string>()
   const severalId = useId()
   const shown = lengthText(seconds)
@@ -51,6 +63,7 @@ function CutLength({ runs: { seconds, clips }, readOnly, onSet }: { runs: ShotRu
   return (
     <>
       <input
+        ref={inputRef}
         aria-label="时长"
         aria-describedby={several ? severalId : undefined}
         readOnly={readOnly || several}
@@ -87,8 +100,8 @@ export function BoardWorkspace({
   detailOpen,
   firstShotId,
   rulerOpen,
-  importOpen,
-  importedText,
+  entry,
+  entryText,
   linked,
   lengthOf,
   onChangeLayout,
@@ -98,9 +111,9 @@ export function BoardWorkspace({
   onSelectDetail,
   onDetail,
   onToggleRuler,
-  onToggleImport,
-  onChangeImported,
-  onImportTable,
+  onEntry,
+  onChangeEntry,
+  onSubmitEntry,
   onAddShot,
   onUpdateShot,
   onSetLength,
@@ -138,8 +151,8 @@ export function BoardWorkspace({
   /** The empty shot the board was begun with: its words take the keys as it comes. */
   firstShotId?: string | undefined
   rulerOpen: boolean
-  importOpen: boolean
-  importedText: string
+  entry: 'table' | 'lines' | null
+  entryText: string
   linked(shotId: string): string | undefined
   lengthOf(shot: StoryShot): ShotLength & ShotRuns
   onChangeLayout(layout: BoardLayout): void
@@ -149,9 +162,9 @@ export function BoardWorkspace({
   onSelectDetail(shotId: string): void
   onDetail(open: boolean): void
   onToggleRuler(): void
-  onToggleImport(): void
-  onChangeImported(value: string): void
-  onImportTable(): void
+  onEntry(next: 'table' | 'lines' | null): void
+  onChangeEntry(value: string): void
+  onSubmitEntry(): void
   onAddShot(afterIndex?: number): void
   onUpdateShot(id: string, patch: Partial<StoryShot>): void
   /** `text` as typed; none has the shot be as long as its words again. */
@@ -169,6 +182,8 @@ export function BoardWorkspace({
   onBackToScript(): void
 }) {
   const importId = useId()
+  const appending = entry === 'lines'
+  const entryLabel = appending ? '拆分分镜' : '粘贴分镜表'
   const sizesId = useId()
   const movesId = useId()
   const unreadId = useId()
@@ -178,9 +193,20 @@ export function BoardWorkspace({
   const [draggedShotId, setDraggedShotId] = useState<string | null>(null)
   const [dropShotId, setDropShotId] = useState<string | null>(null)
   const selectedRef = useRef<HTMLElement>(null)
+  const duration = useRef<HTMLInputElement>(null)
+  const requestedTime = useRef<string | null>(null)
+  const focusTime = () => {
+    const field = duration.current
+    field?.focus()
+    if (field && !field.readOnly) field.select()
+  }
+  useLayoutEffect(() => {
+    if (detailOpen && detailShotId && requestedTime.current === detailShotId) focusTime()
+    requestedTime.current = null
+  }, [detailOpen, detailShotId])
   useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [detailShotId])
+    if (!appending) selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [detailShotId, appending])
   const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
   const closeShotMenu = useCallback(() => setMenuShotId(null), [])
 
@@ -238,7 +264,7 @@ export function BoardWorkspace({
     if (by === 'linked') return Boolean(linked(shot.id))
     return true
   }
-  const filtered = plan.shots.filter((shot) => passes(shot, filter))
+  const filtered = filter === 'all' ? plan.shots : plan.shots.filter((shot) => passes(shot, filter))
 
   const detailIndex = detailShotId ? plan.shots.findIndex((shot) => shot.id === detailShotId) : -1
   const detailShot = detailIndex >= 0 ? (plan.shots[detailIndex] ?? null) : null
@@ -520,6 +546,8 @@ export function BoardWorkspace({
   const renderReadRow = (shot: StoryShot, index: number) => {
     const num = shotDisplayNumber(shot, index)
     const selected = detailShot?.id === shot.id
+    const { seconds, clips } = lengthOf(shot)
+    const label = `${editable && clips <= 1 ? '编辑' : '查看'}镜头 ${num} 时长`
     return (
       <article
         key={shot.id}
@@ -577,7 +605,27 @@ export function BoardWorkspace({
             {renderShotNotes(shot)}
           </div>
           <div className="board-row-end">
-            <span className="sec-quiet mono">{lengthText(lengthOf(shot).seconds)}</span>
+            <button
+              type="button"
+              className="sec-quiet mono"
+              aria-label={label}
+              data-tip={label}
+              onMouseDown={(event) => {
+                if (event.button !== 0) return
+                // Don't start a row drag, but do commit a duration being typed in the cut.
+                event.preventDefault()
+                event.currentTarget.focus({ preventScroll: true })
+              }}
+              onClick={(event) => {
+                event.stopPropagation()
+                if (selected && detailOpen) return focusTime()
+                requestedTime.current = shot.id
+                showDetail(shot.id)
+              }}
+            >
+              <icon.Clock />
+              {lengthText(seconds)}
+            </button>
             {renderDetailButton(shot)}
             {renderShotMenu(shot, index)}
           </div>
@@ -718,8 +766,14 @@ export function BoardWorkspace({
     const refStatus = refOf(detailShot)
 
     return (
-      <SidePanel label="镜头详情" name={`镜头 ${num}`} close={closeDetail}>
+      <SidePanel
+        label="镜头详情"
+        name={`镜头 ${num}`}
+        icon={<ShotSteps board shots={filtered} index={filtered.indexOf(detailShot)} onStep={(shot) => onSelectDetail(shot.id)} />}
+        close={closeDetail}
+      >
         <div className="detail-grid-2">
+          <h3 className="detail-group">拍摄参数</h3>
           <label className="detail-field">
             <span>镜号</span>
             <input
@@ -733,9 +787,16 @@ export function BoardWorkspace({
           <label className="detail-field">
             <span>时长</span>
             {length.inCut ? (
-              <CutLength key={detailShot.id} runs={length} readOnly={!mayEdit} onSet={(text) => onSetLength(detailShot.id, text)} />
+              <CutLength
+                key={detailShot.id}
+                inputRef={duration}
+                runs={length}
+                readOnly={!mayEdit}
+                onSet={(text) => onSetLength(detailShot.id, text)}
+              />
             ) : (
               <input
+                ref={duration}
                 aria-label="时长"
                 aria-invalid={length.unread || undefined}
                 aria-describedby={length.unread ? unreadId : undefined}
@@ -779,6 +840,7 @@ export function BoardWorkspace({
               ))}
             </datalist>
           </label>
+          <h3 className="detail-group">画面与声音</h3>
           <label className="detail-field">
             <span>角色</span>
             <input
@@ -809,6 +871,7 @@ export function BoardWorkspace({
               onChange={(event) => onUpdateShot(detailShot.id, { sound: event.target.value })}
             />
           </label>
+          <h3 className="detail-group">参考素材</h3>
           <label className="detail-field full">
             <span>参考说明</span>
             <input
@@ -1064,7 +1127,7 @@ export function BoardWorkspace({
               </div>
 
               {mayEdit && (
-                <PanelButton className="story-btn sm" open={importOpen} set={onToggleImport}>
+                <PanelButton className="story-btn sm" open={entry !== null} set={(open) => onEntry(open ? 'table' : null)}>
                   <icon.Import />
                   <span>导入分镜</span>
                 </PanelButton>
@@ -1110,26 +1173,31 @@ export function BoardWorkspace({
             </>
           )}
 
-          {importOpen && mayEdit && (
-            <section className="story-import-panel" aria-label="粘贴分镜表">
+          {entry && mayEdit && (
+            <section className="story-import-panel" aria-label={entryLabel} tabIndex={-1} onKeyDown={closesOnEscape(() => onEntry(null))}>
               <div className="story-import-head">
-                <label htmlFor={importId}>粘贴分镜表</label>
-                <span className="story-import-help">支持 Markdown 表格或从表格软件复制的内容</span>
+                <label htmlFor={importId}>{entryLabel}</label>
+                <span className="story-import-help">{appending ? '每行追加一个镜头' : '支持 Markdown 表格或从表格软件复制的内容'}</span>
+                <button type="button" className="story-btn sm quiet" onClick={() => onEntry(appending ? 'table' : 'lines')}>
+                  {appending ? '粘贴分镜表' : '拆分分镜'}
+                </button>
               </div>
               <textarea
+                key={entry}
                 id={importId}
-                aria-label="粘贴分镜表"
-                value={importedText}
-                placeholder="支持 Markdown 表格或从表格软件复制的内容"
-                onChange={(event) => onChangeImported(event.target.value)}
+                aria-label={entryLabel}
+                autoFocus
+                value={entryText}
+                placeholder={appending ? '输入或粘贴画面描述' : '支持 Markdown 表格或从表格软件复制的内容'}
+                onChange={(event) => onChangeEntry(event.target.value)}
               />
               <div className="story-import-actions">
-                <ImportSummary text={importedText} />
-                <button type="button" className="story-btn sm" onClick={onToggleImport}>
+                {!appending && <ImportSummary text={entryText} />}
+                <button type="button" className="story-btn sm" onClick={() => onEntry(null)}>
                   取消
                 </button>
-                <button type="button" className="story-btn sm primary" disabled={!importedText.trim()} onClick={onImportTable}>
-                  确认导入
+                <button type="button" className="story-btn sm primary" disabled={!entryText.trim()} onClick={onSubmitEntry}>
+                  {appending ? '追加到分镜' : '确认导入'}
                 </button>
               </div>
             </section>
