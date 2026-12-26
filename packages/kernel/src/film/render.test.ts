@@ -9,6 +9,8 @@ import { playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { fakeFfmpeg } from './fakeFfmpeg'
 import { preflightCut, renderCut, renderedFrames, srtOf, type FilmRuntime } from './render'
 
+vi.mock(import('node:os'), async (original) => ({ ...(await original()), availableParallelism: () => 32 }))
+
 const media = (ext: 'mp4' | 'wav', letter: string) => letter.repeat(64) + '.' + ext
 const video = (asset: string): FilmSource => ({ asset, kind: 'video', duration: 1, name: '画面' })
 const sound = (asset: string): FilmSource => ({ asset, kind: 'audio', duration: 2, name: '录音' })
@@ -297,6 +299,30 @@ describe('film render', () => {
     const film = { cut: value, resolve: () => '/approved/media', dir: join(folder, 'disk'), format: 'mp4', captions: 'none' } as const
     await expect(renderCut({ ...film, runtime })).rejects.toThrow('磁盘空间不足，腾出空间后重试')
     expect(encoded()).toHaveLength(1)
+  })
+
+  it.each([
+    ['libx264', /-threads:v [1-8] /],
+    ['libsvtav1', /-svtav1-params lp=[1-3] /],
+  ] as const)('bounds filter and %s parallelism in the HD trial and the export on a many-core host', async (encoder, limit) => {
+    const source = video(media('mp4', 'c'))
+    const value = { ...cut(source, source, sound(media('wav', 'd'))), width: 1920, height: 1080 }
+    const { runtime, runs } = fakeFfmpeg(value, [encoder, 'aac'])
+    await renderCut({
+      cut: value,
+      runtime,
+      resolve: () => '/approved/media',
+      dir: join(folder, `hd-${encoder}`),
+      format: 'mp4',
+      captions: 'none',
+    })
+    const pictures = runs.filter((args) => args.includes(encoder))
+    expect(pictures.map((args) => args.at(-1))).toEqual(['-', 'part-0.mp4'])
+    for (const args of pictures) {
+      const output = args.slice(args.lastIndexOf('-i') + 1).join(' ')
+      expect(output).toMatch(/-filter_complex_threads [1-8] /)
+      expect(output).toMatch(limit)
+    }
   })
 
   it('shares a WebM out among the cores, which libvpx leaves to be asked for', async () => {
