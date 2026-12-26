@@ -24,6 +24,7 @@ import type { BackendInfo, BackendSummary, Offers } from './api'
 import { creativePlan, drawingAdapter, type CreativeSource } from './creativePlan'
 import { drawingSchema } from './drawing'
 import { creationSchema } from './regions'
+import { layersSchema, trackingSchema, studioSize, studioSchema, studioOutput, studioProblem, type Studio } from './studio'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { kindOf, mediaAssetSchema, mediaKinds } from './media'
@@ -80,13 +81,14 @@ const makers: Record<MediaKind, Capability[]> = {
  * What a recipe is fitted to and checked against: one backend's catalog, or the page's view of them all (`BackendInfo`),
  * where each model says the backend it is listed for and what it can do, and each backend what it offers.
  */
-export type Offering = (Pick<BackendCatalog, 'capabilities'> & Offers & { models: (ModelChoice & { backend?: string })[] }) | AllOffered
+export type Offering =
+  (Pick<BackendCatalog, 'capabilities' | 'local' | 'cloud'> & Offers & { models: (ModelChoice & { backend?: string })[] }) | AllOffered
 
 /** Every backend's models, each with the backend it is listed for and what it can do, and what each backend offers. */
 type AllOffered = {
   models: (ModelChoice & { backend: string; capabilities: Capability[] })[]
   /** A backend of a remote machine says which, by id, and a cloud platform's that it is one. */
-  backends: { id: string; name?: string; offers: Offers; machine?: string; cloud?: boolean }[]
+  backends: { id: string; name?: string; offers: Offers; machine?: string; cloud?: boolean; local?: true }[]
 }
 
 /**
@@ -383,6 +385,8 @@ export type GenerationRecord = z.infer<typeof generationRecordSchema>
 
 /** A card's use of a file. The flat shape is also the project and recovery journal format. */
 export const resultSchema = mediaAssetSchema.extend({
+  layers: layersSchema.optional(),
+  tracking: trackingSchema.optional(),
   /** The source of this particular control map, not of a replacement or an edited version. */
   drawing: drawingSchema.optional(),
   made: generationRecordSchema.optional(),
@@ -730,7 +734,8 @@ export function ownCast(
  * prompt takes none, and so needs none to run.
  */
 export const wordsTaken = (doc: ProjectDocument, node: string, recipe: Recipe, info: Offering): boolean =>
-  takes(info, recipe).prompt || promptSource(doc, node) !== null
+  (recipe.creation?.studio ? ['reference', 'move'].includes(recipe.creation.studio.spec.kind) : takes(info, recipe).prompt) ||
+  promptSource(doc, node) !== null
 
 /**
  * `stale-recipe`: the description or parameters changed since; `stale-inputs`: an input picture did; `stale-both`: both
@@ -952,6 +957,7 @@ export function blockerButWords(doc: ProjectDocument, node: string, info: Offeri
   const sent = sendable(doc, inputs)
   if (typeof sent === 'string') return sent
   if (!info.models.some((m) => m.id === recipe.model)) return null
+  if (recipe.creation?.studio) return creativePlan(info, recipe, creativeInputs(doc, node, recipe, info)).problem ?? null
   const reason = inputIssue(info, recipe.model, output, runSockets(doc, node, recipe, info))
   if (reason || (!recipe.creation && !inputs.some((i) => i.role === 'control'))) return reason
   return creativePlan(info, recipe, creativeInputs(doc, node, recipe, info)).problem ?? null
@@ -1177,6 +1183,28 @@ export function defaultRecipe(
   }
 }
 
+/** A derived card is independent of its source's model, private plugin options and graph connections. */
+export function studioRecipe(base: Recipe, model: string, input: Studio, prompt: string, info: Offering): Recipe {
+  const selected = info.models.find((m) => m.id === model && m.creative?.studio?.kind === input.spec.kind)
+  const tool = selected?.creative?.studio
+  if (!tool || !selected) throw new Error('请选择支持这项工具的本机模型')
+  const output = studioOutput(input)
+  const problem = studioProblem(input, tool, output)
+  if (problem) throw new Error(problem)
+  const studio = studioSchema.parse(input)
+  const { spec } = studio
+  if ((spec.kind === 'move' || spec.kind === 'reference') && !prompt.trim()) throw new Error('请填写全局提示词')
+  const size = studioSize(studio)
+  const same = base.creation?.studio?.spec.kind === spec.kind && base.model === model
+  const tier = selected.tiers.includes(base.tier) ? base.tier : (selected.tiers[0] ?? '')
+  const fresh = same ? base : defaultRecipe({ model, tier, ...size, count: 1 }, info)
+  const steps =
+    spec.kind === 'move' ? spec.steps : same ? base.steps : spec.kind === 'layered' ? 50 : spec.kind === 'relight' ? 25 : fresh.steps
+  const recipe = { ...fresh, ...size, output, model, tier, prompt, steps, creation: { ...fresh.creation, studio } }
+  const plan = creativePlan(info, recipe, [], selected.backend)
+  if (plan.problem) throw new Error(plan.problem)
+  return recipe
+}
 /** Whether a backend can run now: it is ready and has every credential it needs, and its platform did not refuse the key. */
 const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean => b.ready && !b.missing && b.key?.state !== 'invalid'
 
@@ -1187,16 +1215,25 @@ const MAKING = new Set<Capability>(Object.values(makers).flat())
  * The models of `info` that can make something now: the backend that runs each can, its machine can run the model
  * (`ModelChoice.unfit`), and it lists nothing the model still lacks (`ModelChoice.lacking`), such as a workflow's node
  * pack, nor holds it back for its server's owner (`approval`). One that only works on a picture there is, such as SAM
- * selecting an object, is none of them: with that alone nothing can be generated.
+ * selecting an object, is none of them: with that alone nothing can be generated. Studio-only models need frozen
+ * inputs, so include them for studio discovery and execution, never as defaults for ordinary pictures.
  */
 export const runnableModels = <
-  M extends { backend: string; capabilities: readonly Capability[]; lacking?: readonly string[]; approval?: string; unfit?: string },
+  M extends {
+    backend: string
+    capabilities: readonly Capability[]
+    lacking?: readonly string[]
+    approval?: string
+    unfit?: string
+    creative?: ModelChoice['creative']
+  },
 >(
   info: { models: M[] } & Pick<BackendInfo, 'backends'>,
+  includeStudio = false,
 ): M[] =>
   info.models.filter(
     (m) =>
-      m.capabilities.some((c) => MAKING.has(c)) &&
+      (m.capabilities.some((c) => MAKING.has(c)) || (includeStudio && !!m.creative?.studio)) &&
       m.unfit === undefined &&
       !m.lacking?.length &&
       !m.approval &&
@@ -1318,6 +1355,7 @@ export const USUAL_SIZES = [
  * family, is dropped (an SDXL LoRA on a Flux model), and nothing brings it back when the model changes back.
  */
 export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model): Recipe {
+  if (recipe.creation?.studio) return recipe
   const able = catalog.models.filter((m) => canMake(catalog, m.id, recipe.output))
   const model = able.find((m) => m.id === recipe.model) ?? able[0]
   if (!model) return recipe

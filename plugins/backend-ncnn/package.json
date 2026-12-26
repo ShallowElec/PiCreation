@@ -1,6 +1,6 @@
 {
   "name": "@picreation/plugin-backend-ncnn",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Local image and video generation, interpolation and super-resolution with portable ncnn programs.",
   "type": "module",

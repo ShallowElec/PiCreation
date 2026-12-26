@@ -13,6 +13,7 @@ import { Chip, MenuItem } from './controls'
 import { ControlStudio } from './ControlStudio'
 import { LayoutButton } from './LayoutEditor'
 import { MotionButton } from './MotionEditor'
+import { StudioButton } from './studio/Studio'
 import { Transparent } from './Transparent'
 
 interface Props {
@@ -22,6 +23,7 @@ interface Props {
   edit: RecipeEdit
   planned: ReturnType<typeof planForCard>
   asset?: string | undefined
+  hasResult?: boolean
   words: string
   from: string | undefined
   mode: TextMode | undefined
@@ -42,15 +44,18 @@ export function planForCard(backend: Offering, recipe: Recipe, inputs: (LinkedIn
 }
 
 /** Each editor is independent. The same catalog and plan drive a draft and a saved card. */
-export function ModelTools({ target, planned, asset, ...props }: Props) {
+export function ModelTools({ target, planned, asset, hasResult, ...props }: Props) {
   const { recipe, edit, store } = props
+  const studio = typeof target === 'string' && (hasResult || recipe.creation?.studio) && <StudioButton store={store} id={target} />
+  if (recipe.creation?.studio) return studio || null
   const { plan, sources, frame, control } = planned
   const { tools, adapter, problem, inactive } = plan
-  if (!Object.keys(tools).length && !problem && !inactive.length) return null
+  if (!studio && !Object.keys(tools).length && !problem && !inactive.length) return null
   const mode = sources.some((s) => s.role === 'init') ? '底图重绘' : plan.references ? '参考图编辑' : '当前模式'
   const why = inactive.length ? `当前模型在${mode}下不使用${inactive.join('、')}，设置已保留。` : ''
   return (
     <span className="creative-tools" role="group" aria-label="创作工具">
+      {studio}
       {tools.layout && <LayoutButton {...props} tool={tools.layout} />}
       {tools.background && <Background recipe={recipe} edit={edit} plan={plan} />}
       {tools.drawing && adapter && (

@@ -42,7 +42,8 @@ export function workload(r: Recipe, inputs: readonly { role: string }[]): Worklo
     .map((i) => i.role)
     .sort()
     .join(',')
-  const extra = !!(r.loras.length || r.vae || mode.includes('control') || (r.plugins && Object.keys(r.plugins).length))
+  const studio = r.creation?.studio
+  const extra = !!(studio || r.loras.length || r.vae || mode.includes('control') || (r.plugins && Object.keys(r.plugins).length))
   const key = JSON.stringify([
     r.sampler,
     r.scheduler,
@@ -53,6 +54,14 @@ export function workload(r: Recipe, inputs: readonly { role: string }[]): Worklo
     r.plugins,
     mode.includes('control') && r.control,
     mode.includes('init') && r.strength,
+    ...(studio
+      ? [
+          studio.spec.kind,
+          'layers' in studio.spec && studio.spec.layers,
+          'resolution' in studio.spec && studio.spec.resolution,
+          studio.media.map((m) => [m.kind, m.width, m.height, m.fps, m.duration]),
+        ]
+      : []),
   ])
   let hash = 0
   for (let i = 0; i < key.length; i++) hash = Math.imul(hash, 31) + key.charCodeAt(i)
@@ -63,7 +72,7 @@ export function workload(r: Recipe, inputs: readonly { role: string }[]): Worklo
     steps: r.steps,
     tier: r.tier,
     ...(r.output === 'image' ? {} : { frames: Math.round(r.fps * r.duration), fps: r.fps }),
-    inputs: inputs.length,
+    inputs: studio?.media.length ?? inputs.length,
     mode,
     settings: `${extra ? 'custom:' : ''}${hash | 0}`,
   }

@@ -73,6 +73,32 @@ describe('the files a copied picture brings along', () => {
       [file('a'), file('b')],
     ],
     [
+      'every frozen input, hidden layer, tracking mask and poster, including a different design from history',
+      {
+        recipe: { creation: { studio: { media: [{ asset: file('1') }, { asset: file('2', 'wav') }] } } },
+        results: [
+          { asset: file('3'), layers: [{ asset: file('4'), visible: false }, { asset: file('5') }] },
+          {
+            asset: file('6', 'mp4'),
+            made: { recipe: { creation: { studio: { media: [{ asset: file('7', 'mp4'), poster: file('8') }] } } } },
+            tracking: { mask: { asset: file('9', 'webm'), poster: file('a') } },
+          },
+        ],
+      },
+      [
+        file('1'),
+        file('2', 'wav'),
+        file('3'),
+        file('4'),
+        file('5'),
+        file('6', 'mp4'),
+        file('7', 'mp4'),
+        file('8'),
+        file('9', 'webm'),
+        file('a'),
+      ],
+    ],
+    [
       'the workflow file its recipe came from',
       { recipe: { source: { model: 'workflow:b', plugin: 'flows', asset: file('b', 'json') } } },
       [file('b', 'json')],

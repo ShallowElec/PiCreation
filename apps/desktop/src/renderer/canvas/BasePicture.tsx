@@ -17,6 +17,7 @@ import { PictureResults } from './PictureResults'
 import { useDetailBodies } from './RecipeDetails'
 import { Estimate, runsFree, useServerRate } from './RecipeBar'
 import { isBusy } from './stepState'
+import { StudioButton } from './studio/Studio'
 
 /** Why the last run of the picture itself failed; that of an edit step is said where the step is. */
 const failureOf = ({ run }: EditPage): string | undefined => (run?.state === 'failed' && run.kind === 'generate' ? run.message : undefined)
@@ -65,6 +66,7 @@ export function OriginalPanel({ store, page, recipe }: { store: Store; page: Edi
       })}
     >
       <PictureResults store={store} page={page} mayEdit={mayEdit} />
+      {mayEdit && p.results.length > 0 && !recipe.creation?.studio && <StudioButton store={store} id={node} />}
       {p.current < p.results.length - 1 && (
         <OlderSettings key={p.results[p.current]?.asset} store={store} id={node} p={p} recipe={recipe} mayEdit={mayEdit} />
       )}
@@ -129,6 +131,7 @@ export function ImportedPanel({ store, page }: { store: Store; page: EditPage })
       })}
     >
       <PictureResults store={store} page={page} mayEdit={mayEdit} />
+      {mayEdit && file && <StudioButton store={store} id={node} />}
       <div className="inspector-stats">
         <Stat label="文件">{doc.name || '未命名'}</Stat>
         {file && (

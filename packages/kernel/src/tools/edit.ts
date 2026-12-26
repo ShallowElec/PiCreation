@@ -11,7 +11,9 @@ import { z } from 'zod'
 import { OWNER } from '../auth'
 import { chooseModel, computeRefusal, matchesCompute, selectedOffering } from '../computeTarget'
 import { nameIn } from '../plain'
+import type { PreparedDownloads } from '../routes/delivery'
 import type { BackendInfo, Contribution } from '../shared/api'
+import { studioSummary, studioTitle, type StudioMedia } from '../shared/studio'
 import { FRAME, readFrame } from '../shared/frame'
 import {
   cardRects,
@@ -76,6 +78,8 @@ import { asked, type Words } from './asked'
 import { creationFields, creationNote, splitCreation, withCreation } from './creation'
 import { alreadyDrawn, controlDraft, drawingStillCurrent, drawInput, renderControl } from './drawControl'
 import { handle } from './handles'
+import { exportLayers, layerCards, layerImage, layersInput } from './layers'
+import { studioDraft, studioFacts, studioInput, studioSelection, studioTargets } from './studio'
 import { sendView } from './pageActions'
 import { JOINED, nodeHandle, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
@@ -85,6 +89,8 @@ type Catalog = Offering & Partial<Pick<BackendInfo, 'runsOn'>>
 
 export interface EditToolsOptions {
   views: Pick<Views, 'of' | 'active' | 'command'>
+  prepared: Pick<PreparedDownloads, 'add'>
+  mediaInfo(session: ToolContext['session'], asset: string): Promise<StudioMedia>
   /** What the backends offer `account`: a recipe is fitted to it and a line is checked against it, as on their page. */
   catalog(account: string): Catalog
   /** The recipe a new picture with `prompt` starts from: `account`'s defaults where the backend offers them. */
@@ -689,7 +695,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
     const base = original ? { ...original, ...(prompt !== undefined && { prompt }), seed: null } : newRecipe(prompt ?? '', personOf(ctx))
     const patch = given(fields)
-    if (ctx.compute) {
+    if (ctx.compute && !base.creation?.studio) {
       const lines = inputs ?? (variantOf === undefined ? [] : inputEdges(ctx.session.bus.document, variantOf))
       const wanted = { output: fields.output ?? base.output, model: fields.model }
       patch.model = chooseModel(
@@ -702,7 +708,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     }
     const recipe = original ? changedRecipe(base, patch, offering) : fitted(base, patch, offering)
     checkSelection(offering, recipe, runsOn, fields.duration)
-    return withCreation(recipe, changes)
+    return withCreation(recipe, changes, ctx)
   }
 
   function atPlace(picture: NewPicture, backend: string, available: Offering, ctx: ToolContext) {
@@ -719,7 +725,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
-    targets: ({ beside }) => beside ?? [],
+    targets: ({ beside, pictures }) => [
+      ...(beside ?? []),
+      ...pictures.flatMap(({ motion }) => (typeof motion?.points === 'string' ? [motion.points] : [])),
+    ],
     acts: ({ pictures: wanted }, ctx) => {
       const acts: Act[] = [{ does: 'canvas.paste' }]
       if (!wanted.some((p) => p.runsOn)) return acts
@@ -857,7 +866,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const use = made.flatMap(({ inUse }, i) => (inUse ? [`new-${i}`] : []))
       // The pictures that feed the new ones are read too, as the lines were chosen on what they showed, and so are the
       // originals of variants.
-      const sources = [...new Set([...edges.map((e) => e.from), ...wanted.flatMap((p) => p.variantOf ?? [])])]
+      const sources = [
+        ...new Set([
+          ...edges.map((e) => e.from),
+          ...wanted.flatMap((p) => p.variantOf ?? []),
+          ...wanted.flatMap(({ motion }) => (typeof motion?.points === 'string' ? [motion.points] : [])),
+        ]),
+      ]
       // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card.
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges, use }, sources, { lines: [] }) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus)
@@ -907,6 +922,91 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     })
   }
 
+  /** Studio cards snapshot their media, so they never add edges or take over a shot. */
+  function derived(
+    ctx: ToolContext,
+    name: string,
+    source: { recipe: Recipe } | { result: ImageParams['results'][number] },
+    read: string[],
+  ) {
+    const recipe = 'recipe' in source ? source.recipe : null
+    const { width, height } = 'result' in source ? source.result : source.recipe
+    const position = place(ctx, [{ w: NODE_SIZE, h: (NODE_SIZE * height) / width }], read.length ? [read[0]!] : undefined)[0]!
+    const params: ImageParams = {
+      name,
+      recipe,
+      current: 0,
+      results: 'result' in source ? [source.result] : [],
+      steps: [],
+      outputs: {},
+      size: NODE_SIZE,
+    }
+    const nodes = [{ key: 'derived', type: IMAGE, position, params }]
+    const { ids } = write(
+      ctx,
+      'canvas.paste',
+      { nodes, edges: [] },
+      read.filter((id) => ctx.handles.seen(id)),
+      { lines: [] },
+    ) as { ids: string[] }
+    ctx.handles.saw(ids, ctx.session.bus)
+    return ids[0]!
+  }
+
+  const editStudio: ToolDef<z.infer<typeof studioInput>> = {
+    name: 'edit_studio',
+    title: '设置创作工具',
+    source: 'builtin',
+    effect: 'edit',
+    input: studioInput,
+    description:
+      'Prepare or edit one local studio recipe using the creative.studio.kind in find_models. Read p cards with inspect_item, or get media and exact shot or setting text via read_film full:true. Omitted fields keep the saved recipe. Inputs are frozen without lines. Call generate on the returned p handle, then wait_for_run. Never substitutes generic generation.',
+    does: ['canvas.paste', 'image.setRecipe', 'runOn'],
+    words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
+    targets: studioTargets,
+    acts(args, ctx) {
+      const available = catalog(personOf(ctx))
+      const { model } = studioSelection(ctx, args, available)
+      const edit: Act = { does: args.item ? 'image.setRecipe' : 'canvas.paste', known: [{ facts: studioFacts(args, ctx) }] }
+      return args.runsOn ? [edit, ...movesTo(ctx, available, [{ model, backend: args.runsOn }])] : [edit]
+    },
+    async run(args, ctx) {
+      const { recipe, studio, cards, available } = await studioDraft(ctx, args, options)
+      stillApproved(ctx)
+      const { item, name, runsOn } = args
+      const move = runsOn && needsMove(ctx, available, recipe.model, runsOn) ? runsOn : undefined
+      if (item)
+        write(ctx, 'image.setRecipe', { id: item, recipe: { plugins: {}, modelFields: {}, ...recipe }, ...(name && { name }) }, [item])
+      const id = item ?? derived(ctx, name ?? studioTitle[studio.spec.kind], { recipe }, cards)
+      const handle = handleOf(ctx, id)
+      const placed = move ? await runOn(new Map([[recipe.model, move]]), ctx) : ''
+      return {
+        text: `${item ? 'Updated' : 'Added'} ${handle}: ${studioSummary(studio)} (${recipe.model}, ${recipe.width}×${recipe.height}). Saved ${studio.media.length} frozen inputs. Not run yet. Call generate with items: ["${handle}"].${placed}`,
+      }
+    },
+  }
+
+  const editLayers: ToolDef<z.infer<typeof layersInput>> = {
+    name: 'edit_layers',
+    title: '编辑并合成图层',
+    source: 'builtin',
+    effect: 'edit',
+    input: layersInput,
+    description:
+      'Compose the layers shown by inspect_item on a new card, without changing the original or running a model. Adjust, reorder, hide or replace layers, extract one or flatten. Use export_layers to prepare a file.',
+    does: ['canvas.paste'],
+    targets: layerCards,
+    acts: () => [{ does: 'canvas.paste', known: [{ facts: ['将图层合成到新卡片，不修改原结果，不运行模型'] }] }],
+    async run(args, ctx) {
+      const { name, result } = await layerImage(args, ctx)
+      stillApproved(ctx)
+      const id = derived(ctx, name, { result }, layerCards(args, ctx))
+      return {
+        text: `Added ${handleOf(ctx, id)} (${result.width}×${result.height}${result.layers ? `, ${result.layers.length} editable layers` : ''}). The original stack is unchanged.`,
+      }
+    },
+  }
+
   const editRecipes: ToolDef<z.infer<typeof editInput>> = {
     name: 'edit_recipes',
     title: '修改参数',
@@ -917,7 +1017,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     does: ['image.setRecipe', 'image.setRecipes', 'image.setCast', 'image.takeSettingOff', 'runOn'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
-    targets: ({ items }) => items,
+    targets: ({ items, motion }) => (typeof motion?.points === 'string' ? [...items, motion.points] : items),
     acts: ({ runsOn, model, items, output, width, height }, ctx) => {
       const edit: Act = { does: 'image.setRecipes' }
       if (!runsOn) return [edit]
@@ -992,7 +1092,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     if (compute) {
       for (const id of items) {
         const { recipe } = pictureOf(ctx, id)
-        if (!recipe) continue
+        if (!recipe || recipe.creation?.studio) continue
         const roles = inputEdges(ctx.session.bus.document, id).map((l) => l.role)
         const wanted = { output: fields.output ?? recipe.output, model: fields.model ?? (runsOn ? recipe.model : undefined) }
         const model = chooseModel(offering, compute, wanted, recipe.model, roles)
@@ -1013,7 +1113,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (compute && current) chooseModel(current, compute, fit)
       checkSelection(offering, fit, runsOn, fields.duration)
       const fielded = own ? withFields(fit, own, offering) : fit
-      const next = carrying(withCreation(fielded, changes), kept?.get(fit.model))
+      const next = carrying(withCreation(fielded, changes, ctx), kept?.get(fit.model))
       const cast = settings && castFor(ctx, id, p, settings)
       let doc = ctx.session.bus.document
       if (cast && next.creation) {
@@ -1517,5 +1617,19 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     },
   }
 
-  return [createPictures, editRecipes, drawControl, connect, editTexts, arrange, setLiked, editSteps, deleteItems, show]
+  return [
+    createPictures,
+    editRecipes,
+    editStudio,
+    editLayers,
+    exportLayers(options),
+    drawControl,
+    connect,
+    editTexts,
+    arrange,
+    setLiked,
+    editSteps,
+    deleteItems,
+    show,
+  ]
 }

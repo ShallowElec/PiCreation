@@ -11,6 +11,7 @@ import {
   type ImageParams,
   type ownCast,
   type Recipe,
+  type Result,
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
@@ -334,29 +335,31 @@ export async function undoStep(store: Store, rev: number): Promise<void> {
   }
 }
 /**
- * The results each page has on their way out, by picture and file, until its copy no longer shows them: a removal
+ * The results each page has on their way out, by picture, file and run, until its copy no longer shows them: a removal
  * before then leaves them out, as a second click on a ×, or a second Delete, which the kernel would refuse as a result
  * no longer there.
  */
 const removing = new WeakMap<Store, Set<string>>()
 
 /**
- * Removes the results of picture `id` made as files `assets` as one undo step, and says with 撤销 what `said` makes of
- * the files it sent, which leave out those already on their way out, as 撤销 brings back only the ones sent. 撤销 takes
+ * Removes the chosen results of picture `id` as one undo step, and says with 撤销 what `said` makes of
+ * the results it sent, which leave out those already on their way out, as 撤销 brings back only the ones sent. 撤销 takes
  * the step back while it is still the person's newest (`undoNotice`).
  */
-async function removeResults(store: Store, id: string, assets: string[], said: (sent: string[]) => string): Promise<void> {
+async function removeResults(store: Store, id: string, p: ImageParams, results: Result[], said: (sent: Result[]) => string): Promise<void> {
   const pending = removing.get(store) ?? new Set<string>()
   removing.set(store, pending)
-  const key = (asset: string) => `${id} ${asset}`
-  const sent = assets.filter((asset) => !pending.has(key(asset)))
+  const key = (r: Result) => `${id} ${r.asset} ${r.made?.at ?? ''}`
+  const sent = results.filter((r) => !pending.has(key(r)))
   if (!sent.length) return
-  for (const asset of sent) pending.add(key(asset))
+  for (const r of sent) pending.add(key(r))
   const gone = () => {
-    for (const asset of sent) pending.delete(key(asset))
+    for (const r of sent) pending.delete(key(r))
   }
+  const timed = p.results.some((r) => r.made?.at !== undefined)
+  const assets = sent.map((r) => (timed ? { asset: r.asset, at: r.made?.at ?? null } : r.asset))
   const { current } = store.operation()
-  const outcome = await send('image.removeResults', { id, assets: sent }, { store })
+  const outcome = await send('image.removeResults', { id, assets }, { store })
   if (!current() || !outcome.ok) {
     gone()
     return
@@ -399,12 +402,13 @@ export const removable = (p: ImageParams, index: number): boolean => !!p.results
 
 /**
  * Removes picture `id`'s result made as file `asset` (删除这张, or 这段 for a video), as one undo step with a notice
- * offering 撤销. By its file, not its place: a menu names the result it opened on, and its place can hold another by the
+ * offering 撤销. By its file and run, not its place: a menu names the result it opened on, and its place can hold another by the
  * time it is picked; one the page's copy no longer has is gone already, and nothing is removed in its stead.
  */
-export async function removeResult(store: Store, id: string, asset: string): Promise<void> {
-  const r = readImage(store.state.doc.nodes[id])?.results.find((x) => x.asset === asset)
-  if (r) await removeResults(store, id, [r.asset], () => `已删除这${r.kind === 'video' ? '段' : '张'}结果`)
+export async function removeResult(store: Store, id: string, asset: string, at?: number): Promise<void> {
+  const p = readImage(store.state.doc.nodes[id])
+  const r = p?.results.find((x) => x.asset === asset && x.made?.at === at)
+  if (p && r) await removeResults(store, id, p, [r], () => `已删除这${r.kind === 'video' ? '段' : '张'}结果`)
 }
 
 /**
@@ -421,8 +425,8 @@ export function keepLikedBlocker(p: ImageParams): string | null {
 export async function keepLiked(store: Store, id: string): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   if (!p || keepLikedBlocker(p)) return
-  const unliked = p.results.flatMap((r) => (r.liked ? [] : [r.asset]))
-  await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
+  const unliked = p.results.filter((r) => !r.liked)
+  await removeResults(store, id, p, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
 }
 
 /** Replaces picture `id`'s edit steps: adding, moving, turning on or off and removing one all come here. Drafts stay. */
@@ -538,7 +542,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   })
   if (missing === null) return []
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
-  if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
+  if (pictures) toast(`原项目缺少 ${pictures} 份素材，引用它们的预览或创作工具可能无法使用`)
   const { doc, backend, contributions } = store.state
   const there = settledIn(placed(withoutSources(copied, missing), at, allRects(store), view), doc)
   const nodes = namedHere(there, backend, stepFieldsOf(contributions.entries))

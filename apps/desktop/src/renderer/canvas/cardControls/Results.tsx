@@ -103,7 +103,7 @@ export function ResultsStrip({
                 className="card2d-thumb-remove"
                 aria-label={`删除第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}`}
                 data-tip={`删除这${r.kind === 'video' ? '段' : '张'}`}
-                onClick={() => void act.removeResult(store, id, r.asset)}
+                onClick={() => void act.removeResult(store, id, r.asset, r.made?.at)}
               >
                 <Close />
               </button>

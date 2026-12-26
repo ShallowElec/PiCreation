@@ -13,6 +13,8 @@ export interface NodeInfo {
   output?: unknown[]
   /** Where the server loaded the class from: `custom_nodes.<folder>` for a node pack's. */
   python_module?: string
+  /** A partner API node, rather than an operation on the instance. */
+  api_node?: boolean
   /** It is an output of a workflow, such as SaveImage, which the server runs a workflow for. */
   output_node?: boolean
 }

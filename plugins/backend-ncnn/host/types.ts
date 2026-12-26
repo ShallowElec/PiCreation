@@ -12,7 +12,18 @@ export type Pack =
   | 'h3image'
   | 'h3'
   | 'h3-ref'
+  | 'h3-direct-audio'
+  | 'h3-ref-audio'
+  | 'h3-ref-video'
 export type Available = ReadonlySet<Pack>
+
+export interface H3Features {
+  direct: boolean
+  reference: boolean
+  audio: boolean
+  video: boolean
+  problem?: string
+}
 
 export interface Execution {
   ctx: PluginContext

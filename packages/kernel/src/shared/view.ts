@@ -70,6 +70,8 @@ export type ViewTarget =
   | { kind: 'reveal' }
   | { kind: 'importRecipes' }
   | { kind: 'shares' }
+  /** A prepared file of this project. Only a press by the person opens the download. */
+  | { kind: 'layerDownload'; id: string }
   | { kind: 'agent'; draft: string }
   | { kind: 'external'; url: string }
 

@@ -323,6 +323,17 @@ export function cardActions(
         bar: true,
         run: one.verbs.edit,
       },
+    one &&
+      mayEdit &&
+      first !== undefined &&
+      (shown || one.p.recipe?.creation?.studio) && {
+        id: 'studio',
+        label: '创作工具箱',
+        group: 'make',
+        about: '用本地模型处理素材或修改创作配方',
+        icon: <icon.Spark />,
+        run: () => store.set({ studio: { id: first } }),
+      },
     one?.verbs.compare &&
       one.p.results.length > 1 && {
         id: 'compare',
@@ -399,6 +410,7 @@ export function cardActions(
       mayEdit &&
       holds(store.state, 'run') &&
       !!one.p.recipe &&
+      !one.p.recipe.creation?.studio &&
       first !== undefined && {
         id: 'sweep',
         label: '参数网格…',
@@ -527,7 +539,7 @@ export function cardActions(
         about: '只删除显示的结果，保留卡片',
         icon: <icon.Trash />,
         // The file shown as the menu opens: the copy can change while it is open, and the place then holds another.
-        run: () => void act.removeResult(store, first, result.asset),
+        run: () => void act.removeResult(store, first, result.asset, result.made?.at),
       },
     one &&
       mayEdit &&

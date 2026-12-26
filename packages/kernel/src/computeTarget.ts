@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { BackendInfo, BackendSummary } from './shared/api'
+import type { BackendInfo, BackendModel, BackendSummary } from './shared/api'
 import type { ComputeTarget, CreationBrief } from './shared/creation'
+import { creativePlan } from './shared/creativePlan'
 import { canMake, inputIssue, placeOf, runnableModels, type Offering, type Recipe, type Role } from './shared/image'
+import { costsNothing } from './shared/models'
 import { KernelError } from './shared/rpc'
 
 /** The built-in agent can be steered while a tool awaits a price, an approval or a place in the queue. */
@@ -22,9 +24,13 @@ export function matchesCompute(
   return target === 'owned' || target === (backend.machine === undefined ? 'local' : 'remote')
 }
 
+export const localStudio = (model: BackendModel, backend: BackendSummary | undefined) =>
+  backend?.local && !backend.machine && costsNothing(backend, model) ? model.creative?.studio : undefined
+
 export function computeModels(info: BackendInfo, target: ComputeTarget): BackendInfo['models'] {
-  return runnableModels(info).filter((model) => {
+  return runnableModels(info, true).filter((model) => {
     const backend = info.backends.find((b) => b.id === model.backend)
+    if (model.capabilities.some((c) => c === 'studio-image' || c === 'studio-video') && !localStudio(model, backend)) return false
     return !backend?.machineOffline && matchesCompute(backend, target)
   })
 }
@@ -53,10 +59,17 @@ export function selectedOffering(
 export function chooseModel(
   info: Offering,
   target: ComputeTarget,
-  { output, model: explicit }: Pick<Recipe, 'output'> & { model?: string | undefined },
+  requested: Recipe | (Pick<Recipe, 'output'> & { model?: string | undefined }),
   preferred?: string,
   inputs?: readonly Role[],
 ): string {
+  // A studio recipe uses its frozen sources, never a generic model chosen by output type.
+  if ('creation' in requested && requested.creation?.studio) {
+    const { problem } = creativePlan(info, requested, [])
+    if (problem) throw new KernelError('refused', problem)
+    return requested.model
+  }
+  const { output, model: explicit } = requested
   const works = (id: string) => canMake(info, id, output) && (!inputs || !inputIssue(info, id, output, inputs))
   const first = explicit ?? preferred
   if (first !== undefined && info.models.some((m) => m.id === first) && works(first)) return first

@@ -45,17 +45,19 @@ async function generate(input: Partial<GenerateRequest>, bytes = png(7, 5)) {
 }
 
 it('offers each complete model without requiring an unused sibling transformer or an unrelated adapter', () => {
-  const { models, controls } = imageChoices(new Set(['z-image', 'qwenimage21-turbo', 'qwen-control', 'z-image-control']))
+  const { models, controls } = imageChoices(new Set(['z-image', 'qwenimage21-turbo', 'qwen-control', 'z-image-control']), false)
   expect(models.map((m) => m.id)).toEqual(['z-image', 'qwenimage21-turbo'])
   expect(models[0]?.capabilities).not.toContain('control')
   expect(models[1]?.capabilities).toContain('control')
   expect(models[1]?.takes).not.toContain('steps')
   expect(controls.map((c) => c.id)).toEqual(['qwen-control'])
-  expect(imageChoices(new Set(['z-image-turbo'])).models[0]?.capabilities).not.toContain('control')
+  expect(models[1]?.creative?.studio).toBeUndefined()
+  expect(imageChoices(new Set(['z-image-turbo']), true).models[0]?.capabilities).not.toContain('control')
 })
 
 it('offers native transparency only on Qwen and the drawing studio only with a matching non-Tile adapter', () => {
-  const { models, controls } = imageChoices(installed)
+  const { models, controls } = imageChoices(installed, true)
+  expect(models.filter((m) => m.creative?.studio?.kind === 'annotate').map((m) => m.id)).toEqual(['qwenimage21', 'qwenimage21-turbo'])
   expect(models.filter((m) => m.creative?.transparent).map((m) => m.id)).toEqual(['qwenimage21', 'qwenimage21-turbo'])
   expect(models.filter((m) => m.creative?.drawing).map((m) => m.id)).toEqual(['z-image-turbo', 'qwenimage21', 'qwenimage21-turbo'])
   expect(models.every((m) => !m.creative?.motion)).toBe(true)
@@ -69,10 +71,10 @@ it('offers native transparency only on Qwen and the drawing studio only with a m
   })
   expect(controls.filter((a) => a.matchSize).map((a) => a.id)).toEqual(['z-image-control'])
   expect(controls.every((a) => a.fullRange)).toBe(true)
-  const limited = imageChoices(new Set(['z-image-turbo', 'z-image-control-tile', 'qwenimage21']))
+  const limited = imageChoices(new Set(['z-image-turbo', 'z-image-control-tile', 'qwenimage21']), true)
   expect(limited.models[0]?.capabilities).toContain('control')
   expect(limited.models[0]?.creative).toBeUndefined()
-  expect(limited.models[1]?.creative).toEqual({ transparent: true })
+  expect(limited.models[1]?.creative).toEqual({ transparent: true, studio: { kind: 'annotate', maxInputs: 10 } })
 })
 
 it.each([
@@ -85,8 +87,37 @@ it.each([
     'This is an RGBA image with transparency. 一只玻璃瓶. The image has alpha channel and the background is transparent.',
   )
   expect(request.prompt).toBe(prompt)
-  expect(imageChoices(installed).models.find((m) => m.id === model)?.plainInputs).toBe(false)
+  expect(imageChoices(installed, true).models.find((m) => m.id === model)?.plainInputs).toBe(false)
   expect(decodePng(await readFile(made.outputs[0]!.file)).rgba[3]).toBe(200)
+})
+
+it.each(['qwenimage21', 'qwenimage21-turbo'])('uses the approved annotated raster and caption, in native order on %s', async (model) => {
+  const mark = {
+    shape: 'circle' as const,
+    points: [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ],
+    diameter: 0.01,
+    text: '换成参考图的杯子',
+    color: '#aaff00',
+    reference: 1,
+  }
+  const creation = { studio: { kind: 'annotate' as const, mode: 'guide' as const, marks: [mark] } }
+  const input = { model, prompt: '图 1 绿色圈内换成图 2 的杯子。', media: ['marked original.png', 'cup.webp'], creation }
+  const { args, value } = await generate(input)
+  expect(args.filter((_, i) => args[i - 1] === '-i')).toEqual(input.media)
+  expect(value('-p')).toBe(input.prompt)
+  expect(args).not.toContain('-k')
+  for (const change of [
+    { media: ['marked.png'] },
+    { media: ['marked.png', 'voice.wav'] },
+    { model: 'h3image' },
+    { references: ['unmarked.png'] },
+    { control: qwen },
+  ]) {
+    expect(imageProblem(await image({ ...input, ...change }), installed)).toBeTruthy()
+  }
 })
 
 it.each(['h3image', 'z-image-turbo'])('does not ask %s for Qwen transparency', async (model) => {

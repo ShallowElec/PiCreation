@@ -98,6 +98,8 @@ interface Probe {
   duration: number
   /** Where its picture ends, in seconds; its sound may go on. 0 when the file does not say, as WebM never does for certain. */
   pictureEnd: number
+  /** The decoder presents this video with width and height exchanged. */
+  quarterTurn: boolean
   width: number
   height: number
   frames: number
@@ -454,7 +456,8 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
       avg_frame_rate?: string
       channels?: number
       color_space?: string
-      tags?: { DURATION?: string }
+      tags?: { DURATION?: string; rotate?: string }
+      side_data_list?: { rotation?: number }[]
     }[]
   }
   const video = value.streams?.find((stream) => stream.codec_type === 'video')
@@ -462,10 +465,12 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
   const duration = Number(value.format?.duration ?? video?.duration)
   if (!(duration > 0)) return
   const frames = Number(video?.nb_read_frames)
+  const rotation = video?.side_data_list?.find((entry) => entry.rotation !== undefined)?.rotation ?? Number(video?.tags?.rotate ?? 0)
   const [rateNumerator, rateDenominator] = (video?.avg_frame_rate ?? '').split('/').map(Number)
   return {
     duration,
     pictureEnd: Number(video?.duration ?? 0),
+    quarterTurn: Math.abs(rotation % 180) === 90,
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     frames: Number.isFinite(frames) ? frames : 0,

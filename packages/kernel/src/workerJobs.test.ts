@@ -377,6 +377,16 @@ it('restarts an older queued order with its visible boxes and plugin parameters,
   expect((await events(jobs, id))[0]).toEqual({ ...first, request: expected })
 })
 
+it('does not turn a local-only studio entry in a worker journal into a remote order on restart', async () => {
+  const request = { ...REQUEST, creation: { studio: { kind: 'layerd', layers: 2 } } }
+  const first = { seq: 0, at: clock, type: 'queued', n: 0, client: C.client, account: ALICE, backend: 'b', request }
+  await mkdir(join(dir, 'jobs'))
+  await writeFile(join(dir, 'jobs', 'j-0123456789abcdef.jsonl'), `${JSON.stringify(first)}\n`)
+  const jobs = await start()
+  expect(jobs.list(C).jobs).toEqual([])
+  expect(asked).toEqual([])
+})
+
 it('runs the jobs that were queued when the worker stopped, in the order they came', async () => {
   const jobs = await start()
   await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)

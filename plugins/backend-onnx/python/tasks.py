@@ -2,9 +2,9 @@
 What the server does to a picture, a function per task in the table `TASKS` at the end: a new model gets a function here
 and a row in host/models.ts.
 
-A function is given the request's `Run`, which runs the files of the task's model, and its params: `media`, the pictures
-it works on, `output`, the PNG to write, and what else the app asks of the task. It answers with that PNG's width and
-height.
+A function is given the request's `Run`, which runs the files of the task's model, and its params: `media`, the local
+inputs, `output`, the file to write, and what else the app asks of the task. It answers with a PNG's size or a video's
+metadata, including the subject's path for a tracking job.
 """
 
 import hashlib
@@ -28,6 +28,10 @@ class BadModel(Exception):
 
 class Cancelled(Exception):
     pass
+
+
+class StudioProblem(Exception):
+    """A remedy for the user, without paths or model diagnostics."""
 
 
 def short_of_memory(error):
@@ -58,10 +62,14 @@ class Run:
         self.files = files
         self.cancelled = False
         self.options = onnxruntime.RunOptions()
+        self.children = set()
 
     def cancel(self):
         self.cancelled = True
         self.options.terminate = True
+        # A pipe can block while the server is between inference calls.
+        for child in tuple(self.children):
+            child.kill()
 
     def __call__(self, part, inputs, outputs=None):
         """What `part` of the model makes of `inputs`, by name: all its outputs in order, or those named."""
@@ -322,4 +330,32 @@ def depth(run, p):
     return write(((near - near.min()) / max(span, 1e-6) * 255).round().astype(numpy.uint8), p["output"])
 
 
-TASKS = {"segment": segment, "remove-background": remove_background, "erase": erase, "depth": depth}
+def track(run, p):
+    from tracking import Tracker
+    from video import render
+
+    tracker = Tracker(run, p["spec"])
+    result = render(run, p, tracker)
+    result["trajectory"] = tracker.trajectory()
+    return result
+
+
+def portrait(run, p):
+    from portrait import Portrait
+
+    run.progress(0, "分析人脸")
+    picture = read(p["media"][0])
+    picture.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
+    perform = Portrait(run, picture, p["spec"])
+    if len(p["media"]) == 1:
+        made = perform(None)
+        run.go_on()
+        made.save(p["output"], "PNG", compress_level=1)
+        return made.size
+
+    from video import render
+
+    return render(run, p, perform, picture.size)
+
+
+TASKS = {"segment": segment, "remove-background": remove_background, "erase": erase, "depth": depth, "track": track, "portrait": portrait}

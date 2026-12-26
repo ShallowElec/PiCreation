@@ -4,6 +4,7 @@ import { stillOf } from '@picreation/kernel/shared/media'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
 import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { api, uploadPluginArchive } from '../bridge'
 import { recipesTransfer } from '../canvas/clipboard'
 import { stepFieldsOf } from '../registry'
@@ -74,9 +75,15 @@ export function download(url: string, name = ''): void {
 /** The recipe file of the pictures among `ids`, or null, said in a toast, when all are imported and have no recipe. */
 function recipesOf(store: Store, ids: string[]) {
   const { doc, backend, contributions } = store.state
-  const file = recipeFile(doc, ids, backend.models, stepFieldsOf(contributions.entries))
-  if (!file) toast('所选图片均为导入，没有生成参数')
-  return file
+  try {
+    const file = recipeFile(doc, ids, backend.models, stepFieldsOf(contributions.entries))
+    if (!file) toast('所选图片均为导入，没有生成参数')
+    return file
+  } catch (error) {
+    if (!(error instanceof KernelError)) throw error
+    toast(error.message)
+    return null
+  }
 }
 
 /**

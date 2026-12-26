@@ -5,6 +5,11 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { accountOf, namedAccount, requireScope } from '../auth'
+import { pictureSize } from '../codec'
+import { SOUND_STRIP } from '../mediaFiles'
+import { mediaTiming } from '../mediaLength'
+import { isPictureAsset, mediaKindOf } from '../shared/mediaId'
+import type { StudioMedia } from '../shared/studio'
 import { belowFloor } from '../diskFloor'
 import { workUnderWay } from '../downloadWork'
 import { NoFfmpeg } from '../film/ffmpeg'
@@ -176,6 +181,26 @@ export function filmRoutes(
       process: rendering(processes, owner),
     }
   }
+  async function studioMediaInfo(s: Session, asset: string, inspect = true): Promise<StudioMedia> {
+    const path = await resolveAsset(s, inspect)(asset)
+    if (!path) throw new KernelError('not-found', '找不到创作素材，请重新导入')
+    if (isPictureAsset(asset)) return { kind: 'image', asset, ...(await pictureSize(path)) }
+    const timing = await mediaTiming(path)
+    if ((timing.trackKind ?? mediaKindOf(asset)) === 'audio' && timing.duration)
+      return { kind: 'audio', asset, ...SOUND_STRIP, duration: timing.duration }
+    const tools = await runtime(undefined, false).catch((error: unknown) => {
+      if (error instanceof NoFfmpeg && error.state === 'uninstalled')
+        throw new KernelError('unavailable', '请先在「引擎与平台」安装 FFmpeg，再读取视频信息')
+      throw error
+    })
+    const found = await probe(tools, path)
+    if (!found) throw new KernelError('invalid', '无法读取素材的时长，请检查文件')
+    const { width, height, fps, duration, pictureEnd } = found
+    if (!width && found.audio) return { kind: 'audio', asset, ...SOUND_STRIP, duration }
+    if (!width || !height || !fps) throw new KernelError('invalid', '无法读取视频尺寸或帧率，请先转为标准帧率视频')
+    const size = found.quarterTurn ? { width: height, height: width } : { width, height }
+    return { kind: 'video', asset, ...size, fps, duration: pictureEnd > 0 ? pictureEnd : duration }
+  }
   /** Has `work` done in a folder of its own, which goes after; one that cannot go does as the kernel starts next. */
   const inFolder = async <T>(name: string, work: (dir: string) => Promise<T>): Promise<T> => {
     const dir = await mkdtemp(join(temp, `picreation-${name}`))
@@ -231,6 +256,7 @@ export function filmRoutes(
         signal,
       )
     },
+    studioMediaInfo: (asset, ctx) => studioMediaInfo(current(), asset, !!ctx.agent),
     async filmHasSound(asset, fetch = false, ctx: Caller) {
       return explained(
         CHECK_MEDIA,
@@ -357,6 +383,7 @@ export function filmRoutes(
   }
 
   const render = {
+    studioMediaInfo,
     async missing(signal?: AbortSignal) {
       try {
         await untilStopped(() => ffmpeg(false), signal)

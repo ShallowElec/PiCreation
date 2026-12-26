@@ -378,6 +378,8 @@ export interface Cost {
 export interface Made {
   /** At least one. */
   outputs: Output[]
+  /** Normalized center samples accompanying the effect and mask of a tracked clip. */
+  trajectory?: { x: number; y: number; t: number }[]
   /** The seed used, when the backend has one. */
   seed?: number
   /** What the run cost. Left out by `resume` when the provider does not say it: the app goes by what the job was sent at. */

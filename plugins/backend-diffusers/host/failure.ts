@@ -82,6 +82,7 @@ const BY_CODE: Record<string, Known> = {
 
 /** The failure the server told as `code` and `said`, with its `data`, when it was asked for `params`. */
 function explain(code: string, said: string, data: Record<string, unknown>, params: Record<string, unknown>): Known {
+  if (code === 'studio') return engine(said)
   if (code === 'too_large') {
     // To the nearest GB, halves up, as the server's placement.gb says them in its own message.
     const gb = (bytes: unknown) => Math.floor(Number(bytes) / 2 ** 30 + 0.5)

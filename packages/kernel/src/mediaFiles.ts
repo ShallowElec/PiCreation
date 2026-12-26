@@ -10,7 +10,7 @@ type StepFile = StepMade['outputs'][number]
 type MediaFile = Output | StepFile
 
 /** Sound has no picture; it shows as a strip of this size. */
-const SOUND_STRIP = { width: 1024, height: 256 }
+export const SOUND_STRIP = { width: 1024, height: 256 }
 
 /** Paid step inputs need only the files. A card also keeps their timing and AI label. */
 export async function storeFiles(

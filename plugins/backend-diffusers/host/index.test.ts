@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import { localGpu, localProcesses, modelOffers } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { activate } from './index.ts'
@@ -135,9 +135,21 @@ async function backend(env: Env, library: ModelEntry[] = [MODEL]): Promise<Backe
       register: () => Promise.resolve(),
       classify: () => {},
       header: async () => null,
-      offers: () => {
-        throw new Error('not used here')
-      },
+      offers: (list) =>
+        modelOffers(
+          {
+            models: context.models!,
+            dataDir: context.dataDir!,
+            log: context.log!,
+            downloads: {
+              list: () => [],
+              onProgress: () => () => {},
+              enqueue: () => Promise.reject(new Error('unexpected download')),
+              cancel: () => {},
+            },
+          },
+          list,
+        ),
     },
     process: processes,
     gpu,
@@ -204,6 +216,29 @@ const offered = (b: Backend, id: string) =>
 const noted = async () => (await readFile(notes, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
 
 describe('the diffusers backend', () => {
+  it('offers offline pipelines without advertising a partial import or downloading anything to plan a job', async () => {
+    const incomplete: ModelEntry = { ...MODEL, architecture: 'qwen-image-layered', format: 'folder', path: dir }
+    const b = await backend(installed(), [incomplete])
+    expect(b.catalog().models).toEqual([])
+    expect(b.library!.state().items).toEqual([
+      expect.objectContaining({ name: 'Qwen-Image-Layered', state: 'available', licence: { name: 'Apache-2.0', commercial: true } }),
+      expect.objectContaining({ name: 'IC-Light FC', state: 'available', licence: { name: 'CreativeML OpenRAIL-M', commercial: true } }),
+      expect.objectContaining({ name: 'IC-Light FBC', state: 'available', licence: { name: 'CreativeML OpenRAIL-M', commercial: true } }),
+    ])
+    const qwen = b.library!.state().items.find((item) => item.id === 'qwen-image-layered')!
+    expect(qwen.problem).toContain('LayerD')
+    expect(qwen.size).toBeGreaterThan(50e9)
+    expect(() => b.library!.download(qwen.id)).toThrow('NVIDIA')
+    const plan: GenerateRequest = {
+      ...request(''),
+      model: dir,
+      planning: true,
+      media: ['source'],
+      creation: { studio: { kind: 'layered', layers: 3, resolution: 640 } },
+    }
+    expect(await b.check!(plan, {})).toMatchObject({ ok: false, reason: expect.stringContaining('模型库') })
+    expect(await noted()).toEqual([])
+  })
   it('starts the server at the first run and keeps it for the next', async () => {
     const b = await backend(installed())
     expect(b.catalog().ready).toBe(true)

@@ -7,7 +7,7 @@ import { videoShape } from './video.ts'
 
 /** A request to the server: its method and params. */
 export interface ServerCall {
-  method: 'generate' | 'generate_video' | 'remove_background' | 'segment'
+  method: 'generate' | 'generate_video' | 'remove_background' | 'segment' | 'layered' | 'relight'
   params: Record<string, unknown>
 }
 

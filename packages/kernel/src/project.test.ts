@@ -293,7 +293,7 @@ describe('Project', () => {
     expect(await Project.downgradeLoss(dir, 6)).toEqual(loss)
     expect(await readFile(file, 'utf8')).toBe(saved)
     expect(await Project.downgrade(dir, 6)).toEqual(loss)
-    expect(await readFile(join(dir, 'project.v7.json'), 'utf8')).toBe(saved)
+    expect(await readFile(join(dir, `project.v${FORMAT}.json`), 'utf8')).toBe(saved)
     const older = JSON.parse(await readFile(file, 'utf8')) as { version: number; document: ProjectDocument }
     expect(older.version).toBe(6)
     expect(older.document.nodes['n']?.params).toEqual({
@@ -317,6 +317,53 @@ describe('Project', () => {
     const backups = (await readdir(dir)).filter((name) => name.startsWith('project.v'))
     const originals = await Promise.all(backups.map((name) => readFile(join(dir, name), 'utf8')))
     expect(originals.sort()).toEqual([before, edited, returned, reopened].sort())
+  })
+
+  it('previews a rollback to format 7 and keeps the composite, video and ordinary settings, with both originals backed up', async () => {
+    const file = join(dir, 'project.json')
+    const base = defaultRecipe({ model: 'm', tier: 'high', width: 512, height: 512, count: 1 }, NOTHING_OFFERED, '渡船')
+    const recipe = { ...base, creation: { transparent: true } }
+    const image = { kind: 'image' as const, asset: `${'1'.repeat(64)}.png`, width: 512, height: 512 }
+    const video = { ...image, kind: 'video' as const, asset: `${'2'.repeat(64)}.mp4`, duration: 2, fps: 24, poster: image.asset }
+    const oldParams = { name: '渡船', recipe, current: 0, size: 240, results: [image] }
+    const old = JSON.stringify({ version: 7, name: '海边', document: { nodes: { n: { ...node, params: oldParams } }, edges: {} } })
+    await writeFile(file, old)
+    const project = await Project.open(dir, 'p', '1.0.0')
+    expect(await readFile(join(dir, 'project.v7.json'), 'utf8')).toBe(old)
+    expect(project.document.nodes['n']!.params).toEqual(oldParams)
+    const studio = { spec: { kind: 'layerd' as const, layers: 2 }, media: [{ ...image, asset: `${'3'.repeat(64)}.png` }] }
+    const next = { ...recipe, creation: { ...recipe.creation, studio } }
+    const made = { recipe: { ...base, creation: { studio } }, inputs: [], seed: 5, at: 20 }
+    const layers = [{ asset: `${'4'.repeat(64)}.png`, name: '船', x: 0, y: 0, scale: 1, opacity: 1, visible: false }]
+    const tracking = {
+      mask: { ...video, asset: `${'5'.repeat(64)}.mp4` },
+      points: [
+        { x: 0, y: 0, t: 0 },
+        { x: 1, y: 0, t: 1 },
+      ],
+    }
+    const params = {
+      ...oldParams,
+      recipe: next,
+      results: [
+        { ...image, made, layers },
+        { ...video, tracking },
+      ],
+    }
+    await project.save({ nodes: { n: { ...node, params } }, edges: {} })
+    const saved = await readFile(file, 'utf8')
+    const loss = await Project.downgradeLoss(dir, 7)
+    expect(loss).toEqual([
+      '2 组创作工具参数和输入素材（旧版只能按普通参数重跑）',
+      '1 组可编辑图层（保留合成图）',
+      '1 组追踪蒙版和轨迹（保留结果视频）',
+    ])
+    expect(await readFile(file, 'utf8')).toBe(saved)
+    expect(await Project.downgrade(dir, 7)).toEqual(loss)
+    expect(await readFile(join(dir, 'project.v8.json'), 'utf8')).toBe(saved)
+    const older = JSON.parse(await readFile(file, 'utf8')) as { version: number; document: ProjectDocument }
+    expect(older.version).toBe(7)
+    expect(older.document.nodes['n']!.params).toEqual({ ...oldParams, results: [{ ...image, made: { ...made, recipe: base } }, video] })
   })
 
   it('keeps a backup of the newer file when downgrading', async () => {

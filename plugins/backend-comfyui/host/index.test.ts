@@ -8,8 +8,10 @@ import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadRequest, JobContext, JobState, ModelEntry, PluginContext, Progress } from '@picreation/plugin-api'
 import { inputPicture, mp4, png, requestFor } from '@picreation/provider-kit/testing'
 import { fakeComfy, playsOut, type FakeComfy, type Queued } from '../test/fakeComfy.ts'
+import type { ObjectInfo } from './editor.ts'
 import { ComfyBackend, type Runner } from './index.ts'
 import type { Listed, NodePack, PackRef } from './nodes.ts'
+import { MOVE } from './wanMove.ts'
 import type { Graph } from './workflows.ts'
 
 type Question = Parameters<PluginContext['ask']>[0]
@@ -1106,6 +1108,214 @@ describe('a workflow that saves a video', () => {
     await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
     expect(fake.received.filter((r) => r.path === '/upload/image')).toEqual([])
     expect(fake.queued).toEqual([])
+  })
+})
+
+describe('local Wan-Move trajectory conditioning', () => {
+  const weight = 'Wan21-WanMove_fp8_scaled_e4m3fn_KJ.safetensors'
+  const setup = (installed = true) => {
+    const info = fixture('editor/object_info') as ObjectInfo
+    const list = (name: string) => [installed ? [name] : []]
+    info['UNETLoader']!.input!.required!['unet_name'] = list(`WanMove/${weight}`)
+    info['CLIPLoader']!.input!.required!['clip_name'] = list('umt5_xxl_fp8_e4m3fn_scaled.safetensors')
+    info['VAELoader']!.input!.required!['vae_name'] = list('wan_2.1_vae.safetensors')
+    const python_module = 'comfy_extras.nodes_wanmove'
+    fake.nodes = {
+      ...fake.nodes,
+      ...info,
+      CLIPVisionLoader: { python_module: 'nodes', input: { required: { clip_name: list('clip_vision_h.safetensors') } } },
+      CLIPVisionEncode: { python_module: 'nodes' },
+      ImageScale: { python_module: 'nodes' },
+      WanMoveTracksFromCoords: { python_module, input: { optional: { track_coords: ['STRING'] } }, output: ['TRACKS', 'INT'] },
+      WanMoveTrackToVideo: {
+        python_module,
+        input: { required: { start_image: ['IMAGE'], strength: ['FLOAT'] }, optional: { tracks: ['TRACKS'] } },
+        output: ['CONDITIONING', 'CONDITIONING', 'LATENT'],
+      },
+    }
+    fake.stats = { system: { ram_total: 64e9 }, devices: [{ type: 'cuda', vram_total: 24e9, torch_vram_total: 0 }] }
+  }
+  const first = {
+    name: 'right',
+    radius: 0.05,
+    points: [
+      { x: 0.5, y: 0.25, t: 0 },
+      { x: 1, y: 0.25, t: 0.25 },
+      { x: 0.5, y: 0.75, t: 1 },
+    ],
+  }
+  const second = {
+    name: 'up',
+    radius: 0,
+    points: [
+      { x: 0, y: 1, t: 0 },
+      { x: 0, y: 0, t: 1 },
+    ],
+  }
+  const move = async (tracks = [first, second]) =>
+    requestFor({
+      model: MOVE,
+      kind: 'video',
+      width: 480,
+      height: 832,
+      fps: 16,
+      duration: 81 / 16,
+      media: [await inputPicture()],
+      steps: 13,
+      creation: { studio: { kind: 'move', steps: 13, tracks } },
+    })
+
+  it('uses the actual local catalog and sends timed pixel trajectories into the conditioning, not into the caption', async () => {
+    setup()
+    fake.files['clip.mp4'] = mp4()
+    fake.play = playsOut(fake, { '235': { images: [{ filename: 'clip.mp4', subfolder: 'video', type: 'output' }] } })
+    const backend = await backendOn(fake.url)
+    expect(backend.catalog().local).toBe(true)
+    expect(backend.catalog().models.find((m) => m.id === MOVE)).toMatchObject({
+      capabilities: ['studio-video'],
+      creative: { studio: { kind: 'move' } },
+    })
+    const request = await move()
+    expect(await backend.check(request)).toEqual({ ok: true })
+    const described = (await backend.describe(request)).body as Graph
+    expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+    const run = job()
+    expect(await backend.generate(request, run.context)).toMatchObject({
+      seed: 7,
+      outputs: [{ kind: 'video', mime: 'video/mp4', width: 480, height: 832, duration: 81 / 16, fps: 16 }],
+    })
+    const upload = fake.received.find((r) => r.path === '/upload/image')!.form!
+    expect(upload.get('type')).toBe('temp')
+    const graph = fake.queued[0]!.graph
+    const upstream = (node: Graph[string], input: string, type: string, slot = 0) => {
+      const link = node.inputs[input] as [string, number]
+      const source = graph[link[0]]!
+      expect([source.class_type, link[1]]).toEqual([type, slot])
+      return source
+    }
+    const video = upstream(nodes(graph, 'SaveVideo')[0]!, 'video', 'CreateVideo')
+    expect(video.inputs['fps']).toBe(16)
+    const decode = upstream(video, 'images', 'VAEDecode')
+    const sampler = upstream(decode, 'samples', 'KSampler')
+    expect(sampler.inputs).toMatchObject({ seed: 7, steps: 13 })
+    const model = upstream(upstream(sampler, 'model', 'ModelSamplingSD3'), 'model', 'UNETLoader')
+    expect(model.inputs['unet_name']).toBe(`WanMove/${weight}`)
+    const conditioned = upstream(sampler, 'positive', 'WanMoveTrackToVideo')
+    expect(upstream(sampler, 'negative', 'WanMoveTrackToVideo', 1)).toBe(conditioned)
+    expect(upstream(sampler, 'latent_image', 'WanMoveTrackToVideo', 2)).toBe(conditioned)
+    expect(conditioned.inputs).toMatchObject({ width: 480, height: 832, length: 81, strength: 1 })
+    expect(upstream(conditioned, 'positive', 'CLIPTextEncode').inputs['text']).toBe(request.prompt)
+    const crop = upstream(conditioned, 'start_image', 'ImageScale')
+    expect(crop.inputs).toMatchObject({ width: 480, height: 832, crop: 'center' })
+    expect(upstream(crop, 'image', 'LoadImage').inputs['image']).toBe(`picreation/${(upload.get('image') as File).name} [temp]`)
+    expect(upstream(upstream(conditioned, 'clip_vision_output', 'CLIPVisionEncode'), 'image', 'ImageScale')).toBe(crop)
+    const coords = upstream(upstream(conditioned, 'tracks', 'WanMoveTracksFromCoords'), 'track_coords', 'PrimitiveStringMultiline')
+    expect(coords.inputs).toEqual(nodes(described, 'PrimitiveStringMultiline')[0]!.inputs)
+    const paths = JSON.parse(String(coords.inputs['value'])) as { x: number; y: number }[][]
+    expect(paths.every((path) => path.length === 81)).toBe(true)
+    expect(paths[0]![10]).toEqual({ x: 359, y: 208 })
+    expect(paths[0]![20]).toEqual({ x: 479, y: 208 })
+    expect(paths[0]![80]).toEqual({ x: 240, y: 623 })
+    const edge = paths.find((path) => path[0]!.x === 264 && path[0]!.y === 208)!
+    expect(edge[20]).toEqual({ x: -1, y: -1 })
+    expect(edge[80]).toEqual({ x: 264, y: 623 })
+    expect(paths.at(-1)![0]).toEqual({ x: 0, y: 831 })
+    expect(paths.at(-1)![80]).toEqual({ x: 0, y: 0 })
+    await backend.resume(request, run.submitted[0]!, job().context)
+    expect(fake.queued).toHaveLength(1)
+  })
+
+  it('lists only the four active weights, downloads on request with pinned digests and picks up the local files', async () => {
+    setup(false)
+    const backend = await backendOn(undefined, [], ownComfy().managed)
+    const request = await move()
+    const items = () => backend.library!.state().items.filter((i) => i.id.startsWith('file:'))
+    expect(
+      items()
+        .map((i) => i.name)
+        .sort(),
+    ).toEqual([weight, 'clip_vision_h.safetensors', 'umt5_xxl_fp8_e4m3fn_scaled.safetensors', 'wan_2.1_vae.safetensors'])
+    expect(await backend.check(request)).toMatchObject({ ok: false, reason: expect.stringContaining(`diffusion_models/${weight}`) })
+    expect(enqueued).toEqual([])
+    for (const item of items()) backend.library!.download(item.id)
+    expect(enqueued).toHaveLength(4)
+    for (const req of enqueued) {
+      expect(req.sha256).toMatch(/^[a-f0-9]{64}$/)
+      expect(req.urls[0]).toMatch(/^https:\/\/huggingface\.co\/(?:Kijai|Comfy-Org)\/[^/]+\/resolve\/[a-f0-9]{40}\//)
+    }
+    expect(enqueued.find((r) => r.name === weight)).toMatchObject({
+      size: 16402832658,
+      into: 'models',
+      model: { kind: 'video' },
+      sha256: '88aa449ce87dae29f3e6c1ec1c6107ba1a2d5057e6547ac1720d75c71eac32e9',
+    })
+    expect(enqueued.find((r) => r.name === 'clip_vision_h.safetensors')).toMatchObject({
+      into: 'data',
+      file: 'work/models/clip_vision/clip_vision_h.safetensors',
+    })
+    setup()
+    await backend.refresh()
+    expect(items()).toEqual([])
+    expect(await backend.check(request)).toEqual({ ok: true })
+  })
+
+  it('rejects missing nodes, a small card, partner APIs and changed custom nodes before any upload', async () => {
+    setup()
+    delete fake.nodes['WanMoveTracksFromCoords']
+    const backend = await backendOn(fake.url)
+    const request = await move()
+    expect(await backend.check(request)).toMatchObject({ ok: false, reason: expect.stringContaining('WanMoveTracksFromCoords') })
+    setup()
+    fake.stats['devices'] = [{ type: 'cuda', vram_total: 8e9, torch_vram_total: 24e9 }]
+    await backend.refresh()
+    expect(await backend.check(request)).toMatchObject({ ok: false, reason: expect.stringContaining('显存') })
+    setup()
+    await backend.refresh()
+    expect(await backend.check(request)).toEqual({ ok: true })
+    fake.nodes['SaveVideo'] = { python_module: 'comfy_extras.nodes_video', api_node: true }
+    await expect(backend.generate(request, job().context)).rejects.toThrow('SaveVideo')
+    setup()
+    fake.nodes['WanMoveTrackToVideo'] = { python_module: 'custom_nodes.wan' }
+    await expect(backend.generate(request, job().context)).rejects.toThrow('WanMoveTrackToVideo')
+    setup(false)
+    await expect(backend.generate(request, job().context)).rejects.toThrow('缺少 Wan-Move 模型文件')
+    expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+  })
+
+  it('refuses a proxy path, stale or remote credentials and a resumed id from another server', async () => {
+    setup()
+    const proxy = await backendOn(`${fake.url}/api`)
+    expect(proxy.catalog().models.some((m) => m.creative?.studio)).toBe(false)
+    const backend = await backendOn(fake.url)
+    const request = await move()
+    const remote = 'https://example.invalid'
+    await expect(backend.generate(request, { ...job().context, credentials: { url: remote } })).rejects.toThrow('只在本机运行')
+    await expect(
+      backend.resume(request, { client: 'c', prompt: 'p', managed: false, server: remote, seed: 1 }, job().context),
+    ).rejects.toThrow('只在本机运行')
+    expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+  })
+
+  it('validates the complete track and the actual input, even when a plan name is reused at submission', async () => {
+    setup()
+    const backend = await backendOn(fake.url)
+    const request = await move()
+    const plan = { ...request, media: ['future.png'], planning: true as const }
+    expect(await backend.check(plan)).toEqual({ ok: true })
+    await expect(backend.generate(plan, job().context)).rejects.toThrow('起始图片')
+    for (const bad of [
+      await move([]),
+      await move([{ ...first, radius: 0.26 }]),
+      await move([{ ...first, points: [first.points[0]!, { x: 0.5, y: 0.5, t: 0 }, first.points[2]!] }]),
+      { ...request, prompt: ' ' },
+      { ...request, duration: 5 },
+      { ...request, media: [await inputPicture(1, 1, mp4())] },
+      { ...request, firstFrame: request.media![0] },
+      { ...request, model: 'template:other' },
+      { ...request, creation: undefined },
+    ])
+      expect((await backend.check(bad)).ok).toBe(false)
+    expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
   })
 })
 

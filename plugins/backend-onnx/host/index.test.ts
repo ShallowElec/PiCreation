@@ -1,11 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os, { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { localProcesses } from '@picreation/kernel/testing'
-import type { Backend, GenerateRequest, ModelEntry, PluginContext } from '@picreation/plugin-api'
+import type { Backend, GenerateRequest, ModelEntry, PluginContext, StudioSpec } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activate } from './index.ts'
 import { MODELS } from './models.ts'
+import { verify } from './studio.ts'
 
 /**
  * The environment's Python, as a fake server: it notes in notes.txt each start, with its environment, and each task's
@@ -51,7 +53,8 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const [sam, birefnet, lama, depth] = MODELS.map((m) => ({
+const ffmpeg = process.env.PICREATION_FFMPEG ?? 'ffmpeg'
+const [sam, birefnet, lama, depth, edge, live] = MODELS.map((m) => ({
   architecture: m.id,
   path: `/models/${m.id}`,
   card: { name: m.name, licence: m.licence },
@@ -74,6 +77,7 @@ async function backend(env: Env, library: Partial<ModelEntry>[] = [sam!]) {
     models: { dir, list: () => library, onChange: () => () => {}, register, classify: () => {} },
     downloads: { list: () => [], onProgress: () => () => {} },
     process: processes,
+    components: { need: () => Promise.resolve(ffmpeg) },
     python: {
       ready: () => (env.python instanceof Error ? Promise.reject(env.python) : Promise.resolve(env.python)),
       onChange: (_: string, listener: () => void) => {
@@ -218,6 +222,162 @@ it('offers each model for its one task, at the lowest quality level', async () =
     ],
   })
 })
+
+it('offers each studio model only for the compatible local tools and output types', async () => {
+  const { b } = await backend(installed(), [edge!, live!])
+  expect(b.catalog()).toMatchObject({
+    local: true,
+    models: [
+      { name: 'EdgeTAM', tiers: [], takes: [], capabilities: ['studio-video'], creative: { studio: { kind: 'track', maxInputs: 1 } } },
+      {
+        name: 'LivePortrait',
+        tiers: [],
+        takes: [],
+        capabilities: ['studio-image', 'studio-video'],
+        creative: { studio: { kind: 'portrait', video: true, maxInputs: 2 } },
+      },
+    ],
+  })
+})
+
+const track: Extract<StudioSpec, { kind: 'track' }> = {
+  kind: 'track',
+  points: [{ frame: 0, x: 0.25, y: 0.5, positive: true }],
+  effect: 'cutout',
+  amount: 0.7,
+}
+const perform: Extract<StudioSpec, { kind: 'portrait' }> = {
+  kind: 'portrait',
+  face: [0.2, 0.1, 0.8, 0.8],
+  eyes: 0,
+  mouth: 0,
+  smile: 0,
+  pitch: 0,
+  yaw: 0,
+  roll: 0,
+  motion: 1,
+}
+const studio = (spec: StudioSpec, change: Partial<GenerateRequest> = {}) =>
+  ({
+    model: edge!.path,
+    kind: 'video',
+    creation: { studio: spec },
+    media: [join(dir, 'clip.webm')],
+    width: 192,
+    height: 128,
+    duration: 1,
+    fps: 3,
+    dir,
+    ...change,
+  }) as GenerateRequest
+
+it('refuses an incompatible model, missing foreground, invalid face, conflicting inputs and absent weights before running', async () => {
+  const { b } = await backend(installed(), [edge!, live!, sam!])
+  for (const [request, reason] of [
+    [studio(track, { model: sam!.path }), '匹配'],
+    [studio({ ...track, effect: 'caption', caption: '   ' }), '跟随文字'],
+    [studio({ ...track, effect: 'caption', caption: 'x\ny' }), '跟随文字'],
+    [studio({ ...track, caption: 'not active' }), '文字跟随'],
+    [studio({ ...track, effect: 'tintSubject', color: '#abc' }), '颜色'],
+    [studio({ ...perform, gazeY: -1.2 }, { model: live!.path, kind: 'image' }), '表情'],
+    [studio({ ...track, points: [{ frame: 0, x: 0, y: 0, positive: false }, ...track.points] }), '第一帧'],
+    [studio({ ...track, points: [{ frame: 1, x: 0.5, y: 0.5, positive: true }, ...track.points] }), '第一帧'],
+    [studio(perform, { model: live!.path, media: ['a', 'b'] }), '框选'],
+    [studio({ ...perform, face: [1, 0, 1, 1] }, { model: live!.path, kind: 'image' }), '框选'],
+    [studio(track, { references: ['other.png'] }), '已确认'],
+    [studio(track), '重新导入'],
+    [studio(track, { planning: true }), '模型库'],
+  ] as const) {
+    expect(await b.check!(request, {})).toMatchObject({ ok: false, reason: expect.stringContaining(reason) })
+  }
+  await expect(
+    b.generate(studio(track, { planning: true }), {
+      signal: new AbortController().signal,
+      credentials: {},
+      progress: () => {},
+      submitted: () => {},
+    }),
+  ).rejects.toThrow('已确认')
+})
+
+it('does not trust a same-sized substitution for a verified model file', async () => {
+  const model = {
+    ...MODELS[0]!,
+    files: [{ path: 'part', name: 'part', size: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }],
+  }
+  const held = new Map<string, string>()
+  const path = join(dir, 'part')
+  await writeFile(path, 'abc')
+  await verify(model, dir, held)
+  await writeFile(`${path}.new`, 'abd')
+  await rename(`${path}.new`, path)
+  await expect(verify(model, dir, held)).rejects.toThrow('校验失败')
+})
+
+// Set PICREATION_EDGETAM to the downloaded model folder and PICREATION_ONNX_PYTHON to the locked environment's Python.
+// No fixture, environment or weight is downloaded by this test.
+const weights = process.env.PICREATION_EDGETAM
+const python = process.env.PICREATION_ONNX_PYTHON
+it.skipIf(!weights || !python)(
+  'tracks a moving subject on the CPU, with synchronized alpha, mask, sound and reusable trajectory',
+  async () => {
+    const { b } = await backend({ python: python!, change: () => {} }, [{ ...edge!, path: weights! }])
+    const req = studio(
+      {
+        ...track,
+        points: [...track.points, { x: 0.39, y: 0.5, frame: 2, positive: true }, { x: 0.85, y: 0.1, frame: 2, positive: false }],
+      },
+      { model: weights! },
+    )
+    execFileSync(ffmpeg, [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=white:s=192x128:r=3',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=48x48:r=3',
+      '-f',
+      'lavfi',
+      '-i',
+      'anullsrc=r=48000:cl=mono',
+      '-filter_complex',
+      '[0:v][1:v]overlay=x=12+12*n:y=40',
+      '-map',
+      '2:a',
+      '-t',
+      '1',
+      '-c:v',
+      'libvpx-vp9',
+      '-c:a',
+      'libopus',
+      req.media![0]!,
+    ])
+    expect(await b.check!(req, {})).toMatchObject({ ok: true })
+    const progress = vi.fn()
+    const made = await b.generate(req, { signal: new AbortController().signal, credentials: {}, progress, submitted: () => {} })
+    const video = { kind: 'video', width: 192, height: 128, fps: 3, duration: 1, mime: 'video/webm' }
+    expect(made.outputs).toMatchObject([video, video])
+    const [effect, mask] = made.outputs
+    const decode = (path: string, filter: string) =>
+      execFileSync(ffmpeg, ['-v', 'error', '-c:v', 'libvpx-vp9', '-i', path, '-vf', filter, '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'])
+    const alpha = decode(effect!.file, 'alphaextract')
+    const plane = decode(mask!.file, 'format=gray')
+    expect(alpha.length).toBe(192 * 128 * 3)
+    expect(alpha.every((value, i) => value > 128 === plane[i]! > 128)).toBe(true)
+    expect(alpha[64 * 192 + 48]).toBe(255)
+    expect(alpha[0]).toBe(0)
+    const sound = execFileSync(ffmpeg, ['-v', 'error', '-i', effect!.file, '-map', '0:a', '-f', 's16le', 'pipe:1'])
+    expect(sound.length).toBeGreaterThan(48_000)
+    expect(made.trajectory?.map((p) => p.t)).toEqual([0, 0.5, 1])
+    expect(made.trajectory![2]!.x - made.trajectory![0]!.x).toBeGreaterThan(0.05)
+    expect(progress).toHaveBeenCalledWith(expect.objectContaining({ phase: '追踪主体 · 第 2 帧' }))
+  },
+  120_000,
+)
 
 it('gives a model’s folder its name and licence, once', async () => {
   const { register } = await backend(installed(), [{ ...sam!, card: { name: 'sam2.1-hiera-small' } }, birefnet!])
