@@ -393,7 +393,8 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
           if (info.backend && info.backend !== model.backend) throw new PluginApiError('refused', '这个运行环境不属于所选引擎')
         }
         const api = s.projectApi
-        if (!api) throw new PluginApiError('refused', '请由管理员在应用内确认模型许可')
+        const unavailable = model.download ? '请由管理员在应用内确认模型许可' : '请用当前账号在应用内确认模型许可'
+        if (!api) throw new PluginApiError('refused', unavailable)
         const session = licences.get(id) ?? new ModelLicences()
         licences.set(id, session)
         const answer = await session.confirm(model, offer, s.name(id), account, signal, (request, until) => {
@@ -405,7 +406,7 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
             answer === 'decline'
               ? '未同意模型许可'
               : answer === 'unavailable'
-                ? '请由管理员在应用内确认模型许可'
+                ? unavailable
                 : answer === 'timeout'
                   ? '确认模型许可已超时'
                   : '已取消确认模型许可'

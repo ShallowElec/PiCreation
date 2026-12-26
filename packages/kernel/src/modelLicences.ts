@@ -48,7 +48,7 @@ export class ModelLicences {
       const restriction = licence.commercial ? '' : licence.terms ? '商用有限制，请核对以下条款。' : '仅限非商业用途。'
       const question: AskRequest = {
         origin: { kind: 'plugin', label: plugin },
-        scope: 'admin',
+        scope: download ? 'admin' : 'run',
         ...(account === undefined ? {} : { account }),
         danger: true,
         title: `确认${download ? '安装' : '使用'}「${name}」的许可`,

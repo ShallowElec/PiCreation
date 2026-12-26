@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { filmId } from '../shared/film'
 import { currentResult, readImage, type ImageParams } from '../shared/image'
+import { inWords } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { MAX_LAYERS, studioMedia, type StudioMedia, type TimedPoint } from '../shared/studio'
 import { pinTrajectory } from '../shared/studioReuse'
@@ -129,8 +130,9 @@ export function trackedPoints(ctx: ToolContext, ref: z.infer<typeof trackField>,
     try {
       return pinTrajectory(frames, ref.pin - 1, ref.firstFrame ?? 0, ref.lastFrame ?? frames.length - 1, limit)
     } catch (error) {
-      if (!(error instanceof Error)) throw error
-      throw new KernelError('invalid', `${error.message}。请用 inspect_item 查看可见区间。`)
+      const reason = error instanceof Error ? inWords(error) : undefined
+      if (!reason) throw error
+      throw new KernelError('invalid', `${reason}。请用 inspect_item 查看可见区间。`, { cause: error })
     }
   }
   const { points } = trackedPath(ctx, ref)

@@ -3065,7 +3065,15 @@ body:has(.deliver-card, .add-panel) .starters {
   color: var(--sr-t3);
 }
 
+.start-heading {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  column-gap: 12px;
+  justify-items: end;
+}
+
 .starters h2 {
+  grid-column: 2;
   margin: 0 0 6px;
   font-size: 23px;
   line-height: 32px;
@@ -3563,6 +3571,12 @@ p.start-words {
 @media (width < 640px) {
   .start-room {
     inset-inline: 56px;
+  }
+
+  .start-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
   }
 
   .start-row,

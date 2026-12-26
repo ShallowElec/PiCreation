@@ -920,7 +920,16 @@ export function activate(context) {
   })
 
   describe('model licences', () => {
-    const person: Principal = { id: 'p', kind: 'person', name: 'P', scopes: ['admin'], createdAt: 0, expiresAt: null, account: 'ann' }
+    const person: Principal = {
+      id: 'p',
+      kind: 'person',
+      name: 'P',
+      scopes: ['admin', 'run'],
+      createdAt: 0,
+      expiresAt: null,
+      account: 'ann',
+    }
+    const member: Principal = { ...person, id: 'b', account: 'bob', scopes: ['run'] }
 
     async function shelf(online = true, install: (signal: AbortSignal) => Promise<void> = async () => {}) {
       const source = `export function activate(ctx) {
@@ -946,7 +955,7 @@ export function activate(context) {
       clients.connect('agent', { ...person, kind: 'agent' })
       if (online) {
         clients.connect('page', person)
-        clients.connect('other', { ...person, account: 'bob' })
+        clients.connect('other', member)
       }
       const asks = new Ask({ present: clients.present.bind(clients), emit: () => {} })
       const actions: string[] = []
@@ -1034,7 +1043,8 @@ export function activate(context) {
       const other = expect(run('m', 'bob')).rejects.toThrow('未同意')
       const prompt = await question()
       expect(prompt.account).toBe('bob')
-      asks.answer(prompt.id, { action: 'decline' }, 'page', { ...person, account: 'bob' })
+      expect(shownTo([prompt], person, 'page')).toEqual([])
+      asks.answer(prompt.id, { action: 'decline' }, 'other', member)
       await other
       host.settings({ terms: '仅限课堂教学' })
       const changed = expect(run()).rejects.toThrow('未同意')
@@ -1042,6 +1052,18 @@ export function activate(context) {
       expect(updated.details).toContainEqual(expect.objectContaining({ text: '仅限课堂教学' }))
       asks.answer(updated.id, { action: 'decline' }, 'page', person)
       await changed
+    })
+
+    it('lets a member accept the terms for running a model but not for installing it', async () => {
+      const { run, question, asks, call, actions } = await shelf()
+      const running = run('m', 'bob')
+      const prompt = await question()
+      expect(shownTo([prompt], { ...member, kind: 'agent' }, 'other')).toEqual([])
+      expect(shownTo([prompt], { ...member, scopes: ['view'] }, 'other')).toEqual([])
+      asks.answer(prompt.id, { action: 'accept', values: {} }, 'other', member)
+      expect(await running).toBe('ran')
+      await expect(call('download', member)).rejects.toMatchObject({ code: 'forbidden' })
+      expect(actions).toEqual([])
     })
 
     it('checks imported weights without asking, but asks on use even for commercial licences with restrictions', async () => {
@@ -1095,7 +1117,7 @@ export function activate(context) {
       await expect(call('download', { ...person, scopes: ['own'] })).rejects.toMatchObject({ code: 'forbidden' })
       await expect(host.invoke('library:shelf', 'download', ['m'])).rejects.toThrow('只有管理员')
       await expect(call('download')).rejects.toThrow('管理员')
-      await expect(run()).rejects.toThrow('管理员')
+      await expect(run()).rejects.toThrow('请用当前账号在应用内确认模型许可')
       expect(actions).toEqual([])
     })
 

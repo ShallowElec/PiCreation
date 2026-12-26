@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Download } from '../routes/delivery'
 import type { Session } from '../session'
 import { cleanName } from '../shared/delivery'
+import { inWords } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { studioFile } from '../shared/studioFiles'
 import { asked } from './asked'
@@ -61,8 +62,9 @@ export function exportStudio(options: EditToolsOptions): ToolDef<z.infer<typeof 
       try {
         output = studioFile(file.studioData, format)
       } catch (error) {
-        if (!(error instanceof Error)) throw error
-        throw new KernelError('invalid', error.message)
+        const reason = error instanceof Error ? inWords(error) : undefined
+        if (!reason) throw error
+        throw new KernelError('invalid', `${reason}。请用 inspect_item 核对结果和导出格式。`, { cause: error })
       }
       const type = format.toUpperCase()
       return offerDownload(ctx, options, download(ctx.session, name, output), type, `下载创作结果（${type}）`)

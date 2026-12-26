@@ -1,11 +1,6 @@
 .studio-trigger {
   color: var(--pia-sun);
 }
-.studio-voice-start {
-  align-self: center;
-  min-height: 32px;
-  padding-inline: 14px;
-}
 :is(.review-actions, .inspector-fields, .edit-panel) .studio-trigger {
   min-height: 32px;
   padding: 0 12px;
