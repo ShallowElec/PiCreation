@@ -1972,14 +1972,17 @@ test('far out, pictures become blocks and a frame name shrinks to the room above
     await window.getByRole('button', { name: /^编组/ }).click()
     await window.keyboard.press('Escape')
     await expect(window.locator('.node.selected')).toHaveCount(0)
+    // Fitting a draft in a short window can leave the camera below 100%.
+    await window.keyboard.press('Control+0')
+    await expect.poll(async () => (await stillCamera(window)).z).toBe(1)
     const name = window.locator('.frame-name')
     const height = async () => (await name.boundingBox())?.height ?? 0
     const close = await height()
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) / 2)
-    // Each notch zooms out by about half: three take the camera to about a tenth.
+    // Two steps leave a 320 px picture compact at 123 px; three put it well inside the block tier at 76 px.
     await window.keyboard.down('Control')
-    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 100)
+    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 40)
     await window.keyboard.up('Control')
     await expect(window.locator('.node[data-tier="block"]')).toHaveCount(2)
     await expect(window.locator('.canvas.moving')).toHaveCount(0)
@@ -1990,7 +1993,7 @@ test('far out, pictures become blocks and a frame name shrinks to the room above
     }, CARD_GAP + CARD_CHROME.top)
     expect(await height()).toBeLessThan(close)
     expect(await height()).toBeLessThanOrEqual(room + 0.5)
-    // A heart is wider than a block this far out, so a liked block is outlined instead.
+    // A liked block keeps its mark without drawing the full card's heart.
     await expect(window.locator('.node[data-tier="block"].is-liked')).toHaveCount(1)
     await expect(window.locator('.node[data-tier="block"] .card2d-liked')).toHaveCount(0)
   } finally {

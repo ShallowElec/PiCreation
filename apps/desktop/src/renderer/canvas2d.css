@@ -728,17 +728,26 @@ body,
   min-width: min(264px, 100vw - 64px);
 }
 
+/*
+ * With an input row and two control rows, keep all three prompt lines clear of the next title. Of the 160 world px
+ * below the media (CARD_CHROME.bottom + CONTROL_ROW + CARD_GAP), the borders and peeking results take 10.
+ */
+.node .card2d-body:has(> .card2d-inputs):has(.card2d-row + .card2d-row) {
+  --card-spacing: 2px;
+  --card-run-height: 26px;
+}
+
 /* Leave the padding outside the selected picture's three whole lines: a textarea scrolls its own padding. */
 .card2d-body:has(> .card2d-line textarea.card2d-field) {
-  padding: 5px 9px;
-  gap: 4px;
+  padding: var(--card-spacing, 5px) 9px;
+  gap: var(--card-spacing, 4px);
 
   & .card2d-controls {
-    gap: 4px;
+    gap: var(--card-spacing, 4px);
   }
 
   & .card2d-go {
-    height: 28px;
+    height: var(--card-run-height, 28px);
   }
 
   & .card2d-line {
@@ -750,7 +759,7 @@ body,
 
   & .prompt-field.one-line {
     position: relative;
-    padding: 4px 8px;
+    padding: var(--card-spacing, 4px) 8px;
     background: var(--ui-inset);
     border-radius: 6px;
     box-shadow: inset 0 0 0 1px var(--ui-hair);
