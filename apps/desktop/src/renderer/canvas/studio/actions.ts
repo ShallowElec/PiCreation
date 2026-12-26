@@ -62,6 +62,8 @@ export function studioChoices(info: BackendInfo, envs: EnvInfo[]): Choice[] {
 
 export type Request = NonNullable<State['studio']>
 
+export const is3d = (kind: StudioTool['kind']) => kind === 'model3d' || kind === 'scene3d'
+
 /** Freeze both the displayed result and the card recipe. Neither is necessarily the other's source. */
 export function startStudio(store: Store, request: Request) {
   if (!holds(store.state, 'edit')) return null
@@ -72,6 +74,7 @@ export function startStudio(store: Store, request: Request) {
   if (!picture) return null
   const index = request.result ?? picture.current
   const result = picture.results[index]
+  if (request.result !== undefined && !result && picture.results.length) return null
   const shown = index === picture.current ? shownResult(picture) : result
   return {
     id,
@@ -122,7 +125,9 @@ export function planStudio(base: Recipe, draft: Draft, choice: Choice | undefine
   if (spec.kind === 'fusion' && spec.roles.some((role) => !role.trim())) return { problem: '请分别填写每张参考图的用途' }
   if (spec.kind === 'remake' && !spec.frames.length) return { problem: '请选择关键帧并添加修改后的图片' }
   try {
-    const recipe = studioRecipe(base, choice.model.id, studio, prompt, info)
+    // A remote copy may precede the selected local model under the same id.
+    const catalog = is3d(spec.kind) ? { models: [choice.model], backends: [choice.engine] } : info
+    const recipe = studioRecipe(base, choice.model.id, studio, prompt, catalog)
     if (spec.kind === 'annotate' && recipe.creation) {
       if (transparent && choice.model.creative?.transparent) recipe.creation.transparent = true
       else delete recipe.creation.transparent
@@ -143,6 +148,12 @@ export function updateProblem(state: State, start: Start): string | undefined {
   if (busy(state.runs.get(id)) || state.starting.has(id) || lostJob(state, id)) return '当前卡有未结束的任务，可另存为新卡'
 }
 
+/** A replacement can have the same preview, but a different model and generation recipe. */
+export function sourceProblem(start: StudioStart, current: ImageParams | null, checkResult = true) {
+  if (start.id !== null && !current) return '原卡片已移除，请重新选择素材'
+  if (checkResult && start.result && !equal(current?.results[start.index], start.result)) return '原结果已更改，请重新打开创作工具箱'
+}
+
 function assertAccess(start: StudioStart) {
   const { store, here } = start.visit
   if (!here() || store.cuts !== start.cuts || !store.state.online || !holds(store.state, 'edit'))
@@ -152,19 +163,20 @@ function assertAccess(start: StudioStart) {
 type Save = { recipe: Recipe; choice: Choice; update: boolean; generate: boolean } | { media: StudioMedia; name: string; lineart?: boolean }
 
 /** The existing command and queue paths own undo, revision checks, billing and cancellation. */
-export async function saveStudio(start: StudioStart, save: Save, requestId: string): Promise<void> {
+export async function saveStudio(start: StudioStart, save: Save, requestId: string, stillOpen: () => boolean): Promise<void> {
   const { id, visit } = start
   const { store } = visit
   const update = start.id !== null && 'recipe' in save && save.update ? start : undefined
   const generate = 'recipe' in save && save.generate
   if (update) await cardsSaved(store, [update.id])
+  if (!stillOpen()) return
   assertAccess(start)
   const state = store.state
   const node = id !== null ? state.doc.nodes[id] : undefined
   const source = readImage(node)
-  if (id !== null && (!node || !source)) throw new Error('原卡片已移除，请重新选择素材')
-  if ('media' in save && start.result && !equal(source?.results[start.index], start.result))
-    throw new Error('原结果已更改，请重新打开创作工具箱')
+  const three = 'recipe' in save && is3d(save.choice.tool.kind)
+  const stale = sourceProblem(start, source, three || 'media' in save)
+  if (stale) throw new Error(stale)
   const canRun = (choice: Choice) => {
     const current = studioChoices(store.state.backend, store.state.envs).find((c) => c.key === choice.key)
     return (
@@ -228,7 +240,7 @@ export async function saveStudio(start: StudioStart, save: Save, requestId: stri
       : await add()
     if (!outcome.ok) throw new Error(problem ?? (outcome.code === 'stale' ? '项目刚有变化，请确认配方后再保存' : '未保存配方，请检查连接'))
     target = update ? update.id : createdId(outcome)!
-    if (!(await store.received(operation.documentId, outcome.rev)) || !visit.here()) return
+    if (!(await store.received(operation.documentId, outcome.rev)) || !visit.here() || !stillOpen()) return
   }
   const saved = readImage(store.state.doc.nodes[target])
   if (!saved) {
@@ -240,6 +252,8 @@ export async function saveStudio(start: StudioStart, save: Save, requestId: stri
     if (
       store.cuts !== start.cuts ||
       !store.state.online ||
+      !holds(store.state, 'edit') ||
+      (three && id !== null && sourceProblem(start, readImage(store.state.doc.nodes[id]))) ||
       !canRun(save.choice) ||
       !equal(saved.recipe, recipe) ||
       busy(store.state.runs.get(target)) ||

@@ -9,7 +9,7 @@
  * changed once its marker (picreation.json) is written: a directory without one is an install that did not finish.
  * envs/<plugin>/<id>.json names the active one and the one before it, kept for rollback; older ones are deleted.
  * Every uv call shares one cache (uv links from it, so a second environment with PyTorch costs little disk) and the
- * app's one Python, and reads none of the user's uv settings.
+ * interpreter for its declared Python minor, and reads none of the user's uv settings.
  *
  * A plugin can derive an environment from one of its own with more requirements, such as ComfyUI's node packs: a
  * project of the base's exact pins and the requirements is locked into <base>+<name>/ and built like any other, so the
@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { GpuDevice } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
-import { followInstall, workUnderWay } from './downloadWork'
+import { followInstall, WorkCancelled, workUnderWay } from './downloadWork'
 import { untilStopped } from './film/jobs'
 import { torchBuild } from './gpu/torch'
 import { installFailure, UvError } from './installFailure'
@@ -58,7 +58,7 @@ export interface EnvDeps {
   /** uv's cache, shared by every environment and on the same disk as `root`, so uv links files instead of copying. */
   cache: string
   /** The app's Python (the `python` component) for a major and minor version such as '3.12', and its full version. */
-  python(minor: string): Promise<{ path: string; version: string }>
+  python(minor: string, signal: AbortSignal): Promise<{ path: string; version: string }>
   /** The `uv` component. */
   uv(): Promise<string>
   net: {
@@ -98,7 +98,7 @@ interface Job {
   /** The directory being built, once known. */
   dir?: string
   child: ChildProcess | null
-  /** Aborted once the install is cancelled, which ends a wait for uv or Python too: those go on for others who want them. */
+  /** Cancelling ends a wait for uv or Python too, leaving shared downloads to run for the other callers. */
   stop: AbortController
   fraction: number
   phase: string
@@ -809,7 +809,7 @@ export class PythonEnvs {
         (): Outcome => 'ready',
         async (error: unknown): Promise<Outcome> => {
           if (job.dir) await rm(join(this.#folder(env), job.dir), { recursive: true, force: true })
-          if (job.stop.signal.aborted) return 'cancelled'
+          if (job.stop.signal.aborted || error instanceof WorkCancelled) return 'cancelled'
           env.problem = this.#failure(env, error)
           return 'failed'
         },
@@ -833,7 +833,7 @@ export class PythonEnvs {
     const lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
     env.lock = sha256(lock)
     const extra = spec.torch ? await this.#torchExtra(env) : null
-    const found = await untilStopped(() => this.#deps.python(spec.python), job.stop.signal)
+    const found = await untilStopped(() => this.#deps.python(spec.python, job.stop.signal), job.stop.signal)
     const version = /^\d+\.\d+/.exec(found.version)?.[0]
     if (version !== spec.python) throw new Error(`${spec.name}需要 Python ${spec.python}，应用找到的是 Python ${found.version}`)
     // The file itself, not a link such as python3 that an upgrade points at another version: that upgrade removes the

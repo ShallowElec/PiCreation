@@ -89,7 +89,7 @@ import { SpendGate } from './spend'
 import { CALLS, type LostTasks, type Preferences, type Settings } from './shared/api'
 import { filmUnderWay } from './shared/filmExport'
 import { runnableModels } from './shared/image'
-import { isPictureAsset } from './shared/mediaId'
+import { isPictureAsset, SOURCE_ID } from './shared/mediaId'
 import { statusProblem } from './shared/http'
 import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
@@ -307,15 +307,19 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     (error) =>
       logs.add('kernel', 'warn', `could not tell how the library stands: ${error instanceof Error ? error.message : String(error)}`),
   )
-  /** Plugins and agents see upright pictures, but only an edit may restore the source from the trash. */
-  const handed = (path: string | null | undefined) => (path ? upright(path) : Promise.resolve(null))
+  /** Only an edit may restore media from the trash. GLBs stay local to the scene tools and project view. */
+  const handed = async (id: string, purpose: 'read' | 'edit') => {
+    if (!SOURCE_ID.test(id)) return null
+    const path = purpose === 'edit' ? session?.project.assetPath(id) : session?.project.peekAsset(id)
+    return path ? upright(path) : null
+  }
   // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
   const steps = new EditSteps({
     contributions,
     invoke: (plugin, step, method, args, options) => plugins.invoke(plugin, `editStep:${step}`, method, args, options),
     backends,
     codec,
-    assetPath: (id) => handed(session?.project.assetPath(id)),
+    assetPath: (id) => handed(id, 'edit'),
     requests,
     spend: { run: (request, allowance) => spend.run(request, allowance) },
     failure: (error) =>
@@ -646,7 +650,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     dispatcher,
     client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
-    assetPath: (id) => handed(session?.project.peekAsset(id)),
+    assetPath: (id) => handed(id, 'read'),
     activity: (account, limit) => current().activityFor(account, { limit }),
     skills,
     warn: (message) => logs.add('kernel', 'warn', message),

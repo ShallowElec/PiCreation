@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
-import { newerStudio, type RawProject } from './formats'
+import { FORMAT, newerStudio, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
@@ -859,6 +859,7 @@ export class Projects {
    * when it is taken down: its next save, an edit or a run that finishes, would write the newer format again.
    */
   async downgrade(to: number, force: boolean, dataDir: string): Promise<{ dir: string; name: string; lost: string[] }[]> {
+    if (to >= FORMAT) return []
     // Only project.json goes down. An older app would omit a design or quarantine the entire run, partial results included.
     const incompatible = (job: Job | undefined, request?: PaidRequest['request']) =>
       (to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)) ||
@@ -868,10 +869,13 @@ export class Projects {
       (to < 7 && (r.drawing !== undefined || r.made?.recipe.creation !== undefined)) ||
       (to < 8 && (r.layers !== undefined || r.tracking !== undefined)) ||
       (to < 9 && r.extras !== undefined) ||
+      (to < 11 && r.mesh !== undefined) ||
       newerStudio(to, r.made?.recipe.creation?.studio?.spec.kind, r.studioData)
     const checkRuns = async ({ dir, name }: Pick<ProjectSummary, 'dir' | 'name'>) => {
       const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, dir), (cause) => {
-        throw new KernelError('refused', `「${name}」的任务记录无法读取：请先打开项目核对队列，再回退版本`, { cause })
+        this.#o.warn('回退前发现无法读取的任务记录')
+        const message = `「${name}」的任务记录无法读取：请先打开项目核对队列，恢复生成结果并完成或取消待处理的任务后再回退。`
+        throw new KernelError('refused', message, { cause })
       })
       const finished = kept.finished()
       if (finished.length) {
@@ -888,10 +892,15 @@ export class Projects {
           return incompatible(of?.kind === 'generate' ? of.job : undefined, request)
         })
       )
-        throw new KernelError('refused', `「${name}」有旧版无法继续的生成任务：请先打开项目，完成或取消待处理的任务并保存结果，再回退版本`)
+        throw new KernelError(
+          'refused',
+          `「${name}」有旧版无法继续的生成任务：请先打开项目恢复生成结果，完成或取消待处理的任务并保存，再回退版本`,
+        )
     }
-    const above = (await this.list(OWNER)).filter((s) => !s.missing && s.problem === undefined && s.format > to)
-    await Promise.all(above.map(checkRuns))
+    // Restoring an older project.json does not restore the independent journal in the data folder.
+    const readable = (await this.list(OWNER)).filter((s) => !s.missing && s.problem === undefined)
+    await Promise.all(readable.map(checkRuns))
+    const above = readable.filter((s) => s.format > to)
     const plan = await Promise.all(above.map(async ({ dir, name }) => ({ dir, name, lost: await Project.downgradeLoss(dir, to) })))
     if (!force && plan.some((p) => p.lost.length > 0)) return plan
     const open = this.#open()

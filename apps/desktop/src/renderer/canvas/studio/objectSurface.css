@@ -1,0 +1,86 @@
+.scene-joint {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+.scene-vector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ui-dim);
+
+  & > div {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex: 1 1 242px;
+    gap: 4px;
+  }
+
+  & label {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    padding-left: 4px;
+    font-size: 11px;
+    border-radius: 7px;
+    border: 1px solid var(--ui-hair);
+    background: var(--ui-inset);
+    cursor: text;
+  }
+
+  & input[type='number'] {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 3px;
+    border: 0;
+    background: none;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    appearance: textfield;
+  }
+
+  & input::-webkit-inner-spin-button,
+  & input::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+}
+
+.scene-texture img,
+.scene-motion video {
+  display: block;
+  border-radius: 7px;
+  background: var(--ui-ground);
+  object-fit: contain;
+}
+
+.scene-texture img {
+  width: 42px;
+  height: 42px;
+}
+
+.scene-motion {
+  & video {
+    width: 100%;
+    height: clamp(128px, 20dvh, 192px);
+  }
+
+  & label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+}
+
+@media (pointer: coarse) {
+  .scene-vector input[type='number'],
+  .scene-motion label {
+    min-height: 38px;
+  }
+}

@@ -779,6 +779,13 @@ describe('recipe files', () => {
     expect((await kernel.pictureInfo(await kernel.importImage(file))).recipe).toBeNull()
   })
 
+  it('does not export a plain recipe in place of a detached model preview', () => {
+    const result = { asset: `${'1'.repeat(64)}.png`, width: 768, height: 768, mesh: `${'2'.repeat(64)}.glb` }
+    const params = { name: '船', recipe: recipe('海面', 1), size: 200, current: 0, results: [result] }
+    const node = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }
+    expect(() => recipeFile({ nodes: { a: node }, edges: {} }, ['a'], [], maskOnly)).toThrow('复制整张卡片或导出项目')
+  })
+
   it('keeps recognized text and project-only settings out of standalone exports even after a change to a plain recipe', async () => {
     const id = await picture('校对图', recipe('普通配方', 5))
     const p = readImage((await kernel.session()).document.nodes[id])!

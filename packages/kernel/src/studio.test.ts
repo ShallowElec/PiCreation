@@ -5,6 +5,7 @@ import { creativePlan } from './shared/creativePlan'
 import { letteringOf } from './shared/regions'
 import { defaultRecipe, NOTHING_OFFERED, recipeSchema, studioRecipe } from './shared/image'
 import { studioDefault, studioOutput, studioProblem, type Studio, type StudioMedia } from './shared/studio'
+import { newScene, sceneObject, defaultRig, autoJoints } from './shared/scene3d'
 
 const picture = (n: string): StudioMedia => ({ kind: 'image', asset: n.repeat(64) + '.png', width: 800, height: 480 })
 const first = picture('1'),
@@ -38,6 +39,53 @@ const motion = [
 const mark = { shape: 'brush' as const, color: '#fa0304', text: '移除', diameter: 0.2, points: [{ x: 0.4, y: 0.6 }] }
 
 describe('a local studio run', () => {
+  const model = { ...first, mesh: 'a'.repeat(64) + '.glb' }
+  const secondModel = { ...video, mesh: 'b'.repeat(64) + '.glb' }
+  it('sends the scene objects in order without disclosing file identities in the controls', () => {
+    const spec = newScene()
+    const a = spec.objects[0]!
+    a.material.texture = 2
+    a.rig = { ...defaultRig(), joints: autoJoints(2, 1.5), motion: 3 }
+    spec.objects.push(sceneObject('道具'))
+    spec.output = 'video'
+    spec.camera.orbit = 90
+    spec.seconds = 2
+    const request = asked(spec, [model, secondModel, second, video])
+    expect(request).toMatchObject({
+      kind: 'video',
+      meshes: ['/media/' + model.mesh, '/media/' + secondModel.mesh],
+      width: 768,
+      height: 768,
+      fps: 12,
+      duration: 2,
+      creation: { studio: spec },
+    })
+    expect(request.media).toEqual([model, secondModel, second, video].map((m) => '/media/' + m.asset))
+    expect(JSON.stringify(request.creation)).not.toContain('.glb')
+    expect(() => asked(spec, [model, secondModel, video, second])).toThrow('材质')
+    expect(() => asked(spec, [model, first, second, video])).toThrow('三维模型')
+    expect(() => asked(spec, [model, secondModel, second, video, first])).toThrow('没有使用')
+  })
+  it('reuses the rendered picture in an unrelated tool without carrying its model', () => {
+    const request = asked({ kind: 'ink', style: 0 }, [model])
+    expect(request.media).toEqual(['/media/' + first.asset])
+    expect(request.meshes).toBeUndefined()
+    const info = catalog({ kind: 'ink' })
+    const recipe = studioRecipe(source, 'tool', studioDefault('ink', model), '', info)
+    expect(recipe.creation?.studio?.media).toEqual([first])
+  })
+  it('can render a single motion frame without asking for a movie', () => {
+    const spec = newScene()
+    spec.objects[0]!.rig = { ...defaultRig(), motion: 1 }
+    spec.frame = 35
+    const request = asked(spec, [model, video])
+    expect(request.kind).toBe('image')
+    expect(request.creation?.studio).toMatchObject({ frame: 35 })
+    expect(request.duration).toBeUndefined()
+    expect(() => asked({ ...spec, frame: 36 }, [model, video])).toThrow()
+    expect(() => asked(spec, [model, { ...video, duration: 60.1 }])).toThrow('60 秒')
+    expect(() => asked({ ...spec, camera: { ...spec.camera, position: [0, 5, 0] } }, [model, video])).toThrow()
+  })
   it('voices only the script and explicit design, never a picture that happened to be selected', () => {
     const spec = { kind: 'voice' as const, description: '温暖、慢速的旁白', language: 'zh' as const }
     const r = asked(spec, [], '第一场，雨夜。')

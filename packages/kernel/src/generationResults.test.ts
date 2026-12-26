@@ -8,6 +8,8 @@ import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
 import { unused } from './fixtures/dispatching'
 import { filmTools } from './fixtures/filmTools'
 import { GenerationResults } from './generationResults'
+import { triangle } from './fakeMesh'
+import { newScene } from './shared/scene3d'
 import { defaultRecipe, NOTHING_OFFERED, resultSchema } from './shared/image'
 import { studioOutput, type StudioMedia } from './shared/studio'
 
@@ -53,6 +55,31 @@ async function setup() {
   }
   return { store, dir, picture, project }
 }
+
+it('stores the editable model next to the rendered result, not as another picture', async () => {
+  const { store, dir, project } = await setup()
+  const spec = newScene()
+  spec.width = 128
+  spec.height = 128
+  const mesh = join(dir, 'scene.glb')
+  const file = join(dir, 'render.png')
+  await sharp({ create: { width: 128, height: 128, channels: 4, background: '#404040' } })
+    .png()
+    .toFile(file)
+  const media = [{ ...first, mesh: 'a'.repeat(64) + '.glb' }]
+  const outputs = [{ kind: 'image' as const, width: 128, height: 128, file, mime: 'image/png' }]
+  await expect(store(spec, { outputs }, media)).rejects.toThrow('GLB')
+  await writeFile(mesh, triangle())
+  await expect(store(spec, { outputs: [{ ...outputs[0]!, width: 130 }], mesh }, media)).rejects.toThrow('渲染')
+  await expect(store({ kind: 'ink', style: 0 }, { outputs, mesh })).rejects.toThrow('模型附件')
+  const result = await store(spec, { outputs, mesh }, media)
+  expect(result).toHaveLength(1)
+  const stored = resultSchema.parse(result[0])
+  expect(stored.asset).toMatch(/\.png$/)
+  expect(stored.mesh).toMatch(/\.glb$/)
+  expect(project.assetPath(stored.mesh!)).toEqual(join(project.dir, 'assets', stored.mesh!))
+  expect(stored.made?.recipe.creation?.studio?.media[0]?.mesh).toEqual(media[0]!.mesh)
+})
 
 it('keeps manga annotations with their own pages and does not count the reference bank as another output', async () => {
   const { store, picture } = await setup()

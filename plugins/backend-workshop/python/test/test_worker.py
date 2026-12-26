@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -16,9 +17,22 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from clips import encode, encode_many, frames, probe
-from worker import verified
+from worker import _result, picture, verified
 
 FFMPEG = shutil.which('ffmpeg')
+
+
+def triangle(path):
+    vertices = struct.pack('<9f', -1, 0, 0, 1, 0, 0, 0, 2, 0)
+    doc = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0}],
+           'meshes': [{'primitives': [{'attributes': {'POSITION': 0}}]}],
+           'buffers': [{'byteLength': 36}], 'bufferViews': [{'buffer': 0, 'byteLength': 36}],
+           'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3',
+                          'min': [-1, 0, 0], 'max': [1, 2, 0]}]}
+    metadata = json.dumps(doc).encode()
+    metadata += b' ' * (-len(metadata) % 4)
+    path.write_bytes(struct.pack('<4sIII4s', b'glTF', 2, 28 + len(metadata) + len(vertices), len(metadata), b'JSON')
+                     + metadata + struct.pack('<I4s', len(vertices), b'BIN\0') + vertices)
 
 
 class Workshop(unittest.TestCase):
@@ -96,6 +110,64 @@ class Workshop(unittest.TestCase):
         self.invoke(3)
         self.p.update(width=12, height=10, files={'weights': str(source)})
         self.invoke(5)
+
+    def test_motion_still_decodes_without_an_output_clock_and_requires_one_local_mesh_per_preview(self):
+        adapter = self.base / 'python' / 'scene3d'
+        adapter.mkdir()
+        shutil.copy(Path(__file__).with_name('adapter.py'), adapter / 'inference.py')
+        clip = self.video()
+        del self.p['fps'], self.p['duration']
+        mesh = self.base / 'subject.glb'
+        triangle(mesh)
+        # The current video preview can also be the donor, but is never the output clock.
+        spec = {'kind': 'scene3d', 'objects': [{'rig': {'motion': 1}}], 'width': 128, 'height': 128,
+                'output': 'image', 'fps': 3, 'seconds': 1, 'frame': 1}
+        self.p.update(kind='scene3d', spec=spec, check=True, media=[clip, clip], meshes=[str(mesh)],
+                      width=128, height=128)
+        self.assertEqual(self.invoke(), b'progress 0.125000\n')
+        valid = self.p
+        for change, code in [({'ffmpeg': ''}, 7), ({'fps': 3, 'duration': 1}, 3), ({'meshes': []}, 4),
+                             ({'meshes': [clip]}, 2), ({'meshes': ['subject.glb']}, 2),
+                             ({'meshes': ['//remote/subject.glb']}, 2)]:
+            with self.subTest(change=change):
+                self.p = {**valid, **change}
+                self.invoke(code)
+        self.p = valid
+        with mesh.open('r+b') as file:
+            file.seek(-40, os.SEEK_END)
+            file.write(b'JSON')
+        self.invoke(2)
+
+    def test_non_scene_worker_never_gets_mesh_inputs_or_publishes_an_unknown_mesh(self):
+        self.still()
+        mesh = self.base / 'source.glb'
+        triangle(mesh)
+        self.p['meshes'] = [str(mesh)]
+        self.invoke(4)
+        del self.p['meshes']
+        shutil.copy(mesh, self.out / 'scene.glb')
+        shutil.copy(self.p['media'][0], self.out / 'preview.png')
+        with self.assertRaises(SystemExit) as caught:
+            _result(self.p, {'outputs': [picture('preview.png', 12, 10)], 'mesh': 'scene.glb'})
+        self.assertEqual(caught.exception.code, 9)
+
+    def test_model_result_requires_a_single_matching_preview_and_a_contained_complete_glb(self):
+        self.p.update(kind='model3d', width=768, height=768)
+        Image.new('RGB', (768, 768), 'navy').save(self.out / 'preview.png')
+        preview = picture('preview.png', 768, 768)
+        mesh = self.out / 'scene.glb'
+        triangle(mesh)
+        result = {'outputs': [preview], 'mesh': mesh.name}
+        self.assertEqual(json.loads(_result(self.p, result)), result)
+        for bad in [{'outputs': [preview]}, {**result, 'mesh': '../scene.glb'}, {**result, 'studioData': {}},
+                    {**result, 'outputs': [preview, preview]}, {**result, 'outputs': [{**preview, 'width': 128}]}]:
+            with self.subTest(bad=bad), self.assertRaises(SystemExit) as caught:
+                _result(self.p, bad)
+            self.assertEqual(caught.exception.code, 9)
+        mesh.write_bytes(mesh.read_bytes()[:-4])
+        with self.assertRaises(SystemExit) as caught:
+            _result(self.p, result)
+        self.assertEqual(caught.exception.code, 9)
 
     def test_verified_stream_starts_at_byte_zero_and_rejects_substituted_assets(self):
         path = self.still()

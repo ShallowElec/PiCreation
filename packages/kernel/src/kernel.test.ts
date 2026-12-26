@@ -10,9 +10,12 @@ import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
 import { encodePng } from '../../provider-kit/test/fake.ts'
+import { triangle } from './fakeMesh'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
+import { Components } from './components'
+import { thisMachine } from './runtimes'
 import { KeptRuns, type KeptRun } from './keptRuns'
 import { OWNER } from './auth'
 import { Ledger } from './ledger'
@@ -32,6 +35,7 @@ import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
+import { studioDefault } from './shared/studio'
 import { Unfinished } from './unfinished'
 import { patched, type Person } from './workspace'
 
@@ -59,6 +63,42 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
     expect(proxyChanged.mock.calls).toEqual([[''], ['http://127.0.0.1:7890'], ['']])
   } finally {
     await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('reports and drains a pending Python probe before releasing the data folder, without starting an update check', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const dataDir = join(dir, 'data')
+  const uv = join(dataDir, 'components', 'uv', '0.9.7', process.platform === 'win32' ? 'uv.exe' : 'uv')
+  await mkdir(dirname(uv), { recursive: true })
+  await writeFile(uv, '')
+  const probing = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const written = Promise.withResolvers<void>()
+  vi.spyOn(thisMachine, 'run').mockImplementation(async (command, args, options) => {
+    if (command !== uv || args[1] !== 'find') return null
+    probing.resolve()
+    await release.promise
+    try {
+      await mkdir(options!.env!['UV_CACHE_DIR']!, { recursive: true })
+    } finally {
+      written.resolve()
+    }
+    return null
+  })
+  const updates = vi.spyOn(Components.prototype, 'check').mockResolvedValue()
+  const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    await probing.promise
+    await kernel.close((part) => {
+      if (part.includes('component')) release.resolve()
+    })
+    expect(existsSync(join(dataDir, 'components', 'uv-cache'))).toBe(true)
+    expect(updates).not.toHaveBeenCalled()
+  } finally {
+    release.resolve()
+    await written.promise
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -2107,6 +2147,77 @@ describe('unused files', () => {
     await writeFile(join(dir, 'projects', 'clips', 'assets', asset), bytes)
     expect(await kernel.adoptAssets([asset])).toEqual([])
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
+  })
+
+  it('copies only the requested, validated model from a pasted card, never a renamed or malformed file', async () => {
+    const other = join(dir, 'projects', 'models', 'assets')
+    await mkdir(other, { recursive: true })
+    const id = (bytes: Uint8Array) => `${createHash('sha256').update(bytes).digest('hex')}.glb`
+    const model = triangle()
+    const good = id(model),
+      changed = id(triangle(2)),
+      invalid = id(png(1))
+    await writeFile(join(other, good), model)
+    await writeFile(join(other, changed), triangle(3))
+    await writeFile(join(other, invalid), png(1))
+    expect(await kernel.adoptAssets([good, changed, invalid])).toEqual([changed, invalid])
+    const stored = kernel.assetPath(good)!
+    expect(await readFile(stored)).toEqual(model)
+    expect(await readdir(dirname(stored))).toEqual([good])
+    await writeFile(stored, triangle(4))
+    expect(await kernel.adoptAssets([good])).toEqual([])
+    expect(await readFile(stored)).toEqual(model)
+  })
+
+  it('does not make a project model available as a picture to an agent', async () => {
+    const model = triangle()
+    const id = `${createHash('sha256').update(model).digest('hex')}.glb`
+    await writeFile(kernel.assetPath(id)!, model)
+    await expect(kernel.pictureInfo(id)).rejects.toMatchObject({ code: 'not-found' })
+    const { body } = await modern({ fetch: kernel.mcp }, agent(['view']), 'resources/read', { uri: `picreation://asset/${id}` })
+    expect(body.error?.message).toContain('no file of the open project')
+  })
+
+  it('checks model links when committing a group paste, including those only a prior scene used', async () => {
+    const bytes = triangle()
+    const mesh = `${createHash('sha256').update(bytes).digest('hex')}.glb`
+    const path = kernel.assetPath(mesh)!
+    await writeFile(path, bytes)
+    expect(await kernel.adoptAssets([mesh])).toEqual([])
+    await rm(path)
+    const preview = { kind: 'image' as const, asset: await kernel.importImage(png(1)), width: 768, height: 768 }
+    const model = { ...preview, mesh }
+    const base = defaultRecipe({ model: 'm', width: 768, height: 768, tier: 'high', count: 1 }, { models: [], backends: [] })
+    const recipe = { ...base, creation: { studio: studioDefault('scene3d', model) } }
+    const params = { name: '船', size: 256, current: 0, recipe: null, results: [preview] }
+    const first = { key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }
+    const paste = (change: object) =>
+      kernel.execute({
+        command: 'canvas.paste',
+        args: { nodes: [first, { ...first, key: 'b', params: { ...params, ...change } }], edges: [] },
+      })
+    const rendered = triangle(2)
+    const output = `${createHash('sha256').update(rendered).digest('hex')}.glb`
+    await writeFile(kernel.assetPath(output)!, rendered)
+    const historical = { ...preview, mesh: output, made: { recipe, inputs: [], at: 1 } }
+    const before = (await kernel.session()).document
+    for (const change of [{ results: [model] }, { recipe }, { results: [historical] }]) {
+      expect(await paste(change)).toMatchObject({ ok: false, message: expect.stringContaining('缺少 3D 模型') })
+    }
+    expect((await kernel.session()).document).toEqual(before)
+    await writeFile(path, bytes)
+    await kernel.cleanUnused()
+    const outcome = await paste({ recipe, results: [model] })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const id = (outcome.result as { ids: string[] }).ids[1]!
+    expect(await readFile(kernel.assetPath(mesh)!)).toEqual(bytes)
+    await rm(path)
+    expect(await kernel.execute({ command: 'image.setRecipe', args: { id, recipe: { seed: 5 } } })).toMatchObject({ ok: true })
+    const studio = studioDefault('scene3d', { ...model, mesh: `${'e'.repeat(64)}.glb` })
+    expect(await kernel.execute({ command: 'image.setRecipe', args: { id, recipe: { creation: { studio } } } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('缺少 3D 模型'),
+    })
   })
 
   it('a pasted card brings its workflow source', async () => {

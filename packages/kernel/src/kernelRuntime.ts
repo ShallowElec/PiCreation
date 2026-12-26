@@ -289,12 +289,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
     const envs = new PythonEnvs({
       root: join(dataDir, 'envs'),
       cache: join(dataDir, 'components', 'uv-cache'),
-      // A system Python of another version than the lock is made for cannot build it, so the app's own is used then.
-      python: async (minor) => {
-        const { path, version } = await components.found('python', (found) => !!found.version?.startsWith(`${minor}.`))
-        if (!version) throw new Error(`无法确认 Python 的版本（${path}）`)
-        return { path, version }
-      },
+      python: (minor, signal) => components.python(minor, signal),
       uv: () => components.need('uv'),
       // The indexes are named on each install from `mirrors`, so the mirrors' own variables are left out.
       net: { env: () => network.env([]), mirrors: (index) => network.mirrors(index) },
@@ -457,6 +452,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
     return notice
   }
   let checking: NodeJS.Timeout | undefined
+  let detecting: Promise<void> | undefined
   async function discover() {
     applyNet(services)
     // The block list applies from the first look, offline too.
@@ -475,9 +471,11 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
       // The GPU and the runtimes a kernel on a server runs with are its worker's.
       if (compute) {
         compute.gpuMonitor.start()
-        void components.detect().then(() => components.check())
+        checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS).unref()
+        detecting = components.detect().then(() => {
+          if (checking) void components.check()
+        })
       }
-      checking = compute && setInterval(() => void components.check(), COMPONENT_CHECK_MS).unref()
       if (options.pluginCatalog) catalog.start()
       found
         .then(() => plugins.start())
@@ -489,6 +487,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
   }
   function stopMonitoring() {
     clearInterval(checking)
+    checking = undefined
     catalog.close()
     compute?.gpuMonitor.close()
   }
@@ -508,6 +507,8 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
       await part('the model library', library.close())
       if (materialsClosed) await part('the library of materials', materialsClosed)
       if (compute) await part('the Python environments', compute.envs.close())
+      // Even `uv python find` can write to the data folder. Drain local discovery, not the network update check.
+      if (detecting) await part('the component scan', detecting)
       await part('the plugins’ calls', requests.close())
       await part('the tokens', principals.close())
       await part('the log', logs.close())

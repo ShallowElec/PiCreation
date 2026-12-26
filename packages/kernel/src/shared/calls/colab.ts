@@ -1,7 +1,7 @@
 /** Personal Colab. Only an explicit reservation or a confirmed picture can request a GPU. */
 import { z } from 'zod'
 import type { RunLane } from '../api'
-import { ASSET_ID } from '../mediaId'
+import { PICTURE_ID } from '../mediaId'
 import type { Worded } from '../reason'
 import { call, nodeId, type CallTable } from '../rpc'
 
@@ -153,7 +153,7 @@ export const colabCalls = {
     undo: { by: 'colabRelease' },
     note: '分配后开始消耗额度，空闲 10 分钟或累计 60 分钟释放',
   }),
-  colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID), plan.optional()).returns<ColabPreview>({
+  colabPreview: call('admin', nodeId, z.string().regex(PICTURE_ID), plan.optional()).returns<ColabPreview>({
     plumbing: 'Shows what would be sent before the person agrees to it',
     of: 'colabGenerate',
   }),

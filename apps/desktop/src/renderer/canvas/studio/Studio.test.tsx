@@ -1,6 +1,7 @@
 import { builtinCommands } from '@picreation/core'
-import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { assetUrl, type BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, studioRecipe, type ImageParams, type Result } from '@picreation/kernel/shared/image'
+import { newScene } from '@picreation/kernel/shared/scene3d'
 import { studioDefault, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
 import type { StudioKind } from '@picreation/plugin-api'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { openProject } from '../../fakeProject'
 import { Starters } from '../Starters'
+import { MediaPicker } from './fields'
 import { StudioButton, StudioShell } from './Studio'
 
 vi.hoisted(() => {
@@ -129,6 +131,165 @@ it('reuses the selected historical result’s original inputs, not its composite
   expect(page.valueOf('全局提示词')).toBe('傍晚')
   await page.click('另存为新卡')
   expect(added()?.recipe?.creation?.studio?.media).toEqual([first])
+})
+
+const models3d: BackendInfo = {
+  ...backend,
+  models: [
+    ...backend.models,
+    ...tools(['model3d'], 'studio-image'),
+    { ...tools(['scene3d'], 'studio-image')[0]!, capabilities: ['studio-image', 'studio-video'] },
+  ],
+}
+const model = { ...image('3'), width: 768, height: 768, mesh: `${'c'.repeat(64)}.glb` }
+const movie = { ...video, asset: `${'d'.repeat(64)}.webm`, width: 768, height: 768, duration: 3, fps: 12 }
+const assembled = { ...movie, poster: image('e').asset, mesh: `${'d'.repeat(64)}.glb` }
+
+function stage() {
+  const spec = newScene()
+  spec.output = 'video'
+  spec.camera.orbit = 130
+  spec.objects[0]!.name = '木船'
+  spec.objects[0]!.material.texture = 1
+  const studio = { spec, media: [model, first] }
+  const previous = studioRecipe(base, 'scene3d', studio, '', models3d)
+  const current = studioRecipe(base, 'model3d', studioDefault('model3d', second), '', models3d)
+  const results = [
+    { ...assembled, made: { recipe: previous, inputs: [] } },
+    { ...model, made: { recipe: current, inputs: [] } },
+  ]
+  return { studio, picture: { ...imported, recipe: current, results, current: 1 } }
+}
+
+it('offers modeling, not a scene, on an ordinary image and keeps the original picture in the recipe', async () => {
+  const { page, added } = await toolbox(imported, undefined, models3d)
+  expect(page.said()).not.toContain('三维场景')
+  await page.click('图片建模')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind: 'model3d' }, media: [first] })
+})
+
+it.each(['编辑原场景', '用模型新建场景'])('uses the selected historical movie for %s, not the current model or recipe', async (action) => {
+  const { studio, picture } = stage()
+  const { page, added } = await toolbox(picture, 0, models3d)
+  expect(page.said()).toContain('三维场景')
+  expect(page.said()).not.toContain('图片建模')
+  await page.click('查看 3D 模型')
+  await page.click(action)
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toEqual(action === '编辑原场景' ? studio : { spec: newScene(), media: [assembled] })
+})
+
+it('reopens a historical model on its source photo rather than the mesh preview', async () => {
+  const { picture } = stage()
+  const { page, added } = await toolbox({ ...picture, recipe: picture.results[0]!.made.recipe, current: 0 }, 1, models3d)
+  await page.click('查看 3D 模型')
+  await page.click('重新建模')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind: 'model3d' }, media: [second] })
+})
+
+it('uses the active local engine for a model even when a cloud copy comes first in the catalog', async () => {
+  const cloud = { ...models3d.models.find((m) => m.id === 'scene3d')!, backend: 'away' }
+  const info = { ...models3d, models: [cloud, ...models3d.models], runsOn: { scene3d: 'here' } }
+  const { page, added } = await toolbox(stage().picture, 1, info)
+  await page.click('三维场景')
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind: 'scene3d' }, media: [model] })
+})
+
+it('resets the draft when another history entry opens the same editor on this visit', async () => {
+  const { studio, picture } = stage()
+  const { page, store, added } = await toolbox(picture, 1, models3d)
+  await page.click('三维场景')
+  await page.settle(() => store.set({ studio: { id: 'source', result: 0, reuse: true } }))
+  await page.click('另存为新卡')
+  expect(added()?.recipe?.creation?.studio).toEqual(studio)
+})
+
+it('exports the historical GLB and keeps its video, poster and model together on an independent card', async () => {
+  const download = vi.spyOn(files, 'download').mockImplementation(() => undefined)
+  const { page, added } = await toolbox(stage().picture, 0, models3d)
+  await page.click('查看 3D 模型')
+  await page.click('导出 GLB')
+  expect(download).toHaveBeenCalledExactlyOnceWith(assetUrl(assembled.mesh), expect.stringMatching(/\.glb$/))
+  await page.click('模型另存为新卡')
+  expect(added()?.recipe).toBeNull()
+  expect(added()?.results).toEqual([assembled])
+})
+
+it('does not save a scene if the model is replaced underneath an identical preview', async () => {
+  const { page, store, saves } = await toolbox({ ...imported, results: [model] }, undefined, models3d)
+  await page.click('三维场景')
+  const { doc } = store.state
+  const params = { ...imported, results: [{ ...model, mesh: assembled.mesh }] }
+  await page.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, source: { ...doc.nodes.source!, params } } } }))
+  expect(page.text()).toContain('原结果已更改')
+  await page.click('另存为新卡')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it.each(['断线重连', '只读', '切换页面'])('blocks export and reuse after %s while inspecting a model', async (reason) => {
+  const download = vi.spyOn(files, 'download').mockImplementation(() => undefined)
+  const { page, store, saves } = await toolbox(stage().picture, 0, models3d)
+  await page.click('查看 3D 模型')
+  expect(page.said()).toContain('导出 GLB')
+  await page.settle(() => {
+    if (reason === '只读') store.set({ principal: { ...store.state.principal, scopes: ['view'] } })
+    else if (reason === '切换页面') store.set({ workspace: 'board' })
+    else {
+      store.set({ online: false })
+      store.set({ online: true })
+    }
+  })
+  await page.click('导出 GLB')
+  await page.click('模型另存为新卡')
+  expect(download).not.toHaveBeenCalled()
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('picks only canvas model results, including a video whose metadata needs probing, never files or recipe inputs', async () => {
+  const input = { ...image('7'), mesh: `${'7'.repeat(64)}.glb` }
+  const recipe = studioRecipe(base, 'scene3d', studioDefault('scene3d', input), '', models3d)
+  const params = {
+    ...imported,
+    recipe,
+    results: [model, { ...model, mesh: `${'f'.repeat(64)}.glb` }, { ...assembled, duration: undefined }, first],
+    current: 3,
+  }
+  const card = { id: 'card', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const { store } = openProject([], { nodes: { card }, edges: {} }, { principal: { scopes: ['view', 'edit'] } })
+  const pick = vi.fn()
+  vi.spyOn(api, 'studioMediaInfo').mockResolvedValue(movie)
+  const page = mount(<MediaPicker store={store} meshOnly kinds={['image', 'video']} label="选择模型" onPick={pick} />)
+  await page.click('选择模型')
+  expect(page.said().filter((name) => name.startsWith('选择素材：'))).toEqual([
+    '选择素材：窗户 · 结果 1',
+    '选择素材：窗户 · 结果 2',
+    '选择素材：窗户 · 结果 3',
+  ])
+  expect(page.said()).not.toContain('从本地导入')
+  expect(page.tagged('input').some((input) => input.type === 'file')).toBe(false)
+  await page.click('选择素材：窗户 · 结果 3')
+  expect(pick).toHaveBeenCalledExactlyOnceWith(assembled)
+})
+
+it('rejects a model replaced while the picker was reading its video metadata', async () => {
+  const card = { id: 'card', type: IMAGE, position: { x: 0, y: 0 }, params: { ...imported, results: [{ ...assembled, fps: undefined }] } }
+  const { store } = openProject([], { nodes: { card }, edges: {} }, { principal: { scopes: ['view', 'edit'] } })
+  const pick = vi.fn()
+  const metadata = Promise.withResolvers<StudioMedia>()
+  vi.spyOn(api, 'studioMediaInfo').mockReturnValue(metadata.promise)
+  const page = mount(<MediaPicker store={store} meshOnly kinds={['image', 'video']} label="选择模型" onPick={pick} />)
+  await page.click('选择模型')
+  await page.click('选择素材：窗户')
+  await page.settle(() => {
+    const params = { ...imported, results: [{ ...assembled, mesh: model.mesh }] }
+    store.set({ doc: { nodes: { card: { ...card, params } }, edges: {} } })
+    metadata.resolve(movie)
+  })
+  expect(page.text()).toContain('原模型已更改')
+  expect(pick).not.toHaveBeenCalled()
 })
 
 it('does not overwrite a recipe before edits, after undo, or after another editor changes it', async () => {

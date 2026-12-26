@@ -599,6 +599,70 @@ describe('find_models', () => {
     expect(await selected('scribble')).toContain('No model matches')
   })
 
+  it('finds uninstalled local 3D tools by offer and gives the approved setup call only for compatible hardware', async () => {
+    const reconstruction: BackendModel = {
+      ...model('local-reconstruction', 'build', ['studio-image']),
+      creative: { studio: { kind: 'model3d' } },
+      offer: 'triposr-v1',
+      lacking: ['TripoSR'],
+    }
+    const stage: BackendModel = {
+      ...model('stage-pose-v1', 'stage', ['studio-image', 'studio-video']),
+      creative: { studio: { kind: 'scene3d' } },
+      unfit: '内存不足',
+    }
+    const library = (id: string) => ({
+      items: [
+        {
+          id,
+          name: id,
+          kind: 'model' as const,
+          state: 'available' as const,
+          setup: { python: 'studio' },
+          licence: { name: 'Local terms', commercial: false },
+        },
+      ],
+    })
+    const catalog: BackendInfo = {
+      runsOn: {},
+      models: [reconstruction, stage, { ...stage, backend: 'remote', id: 'remote-stage' }],
+      backends: [
+        {
+          id: 'build',
+          name: 'Build',
+          plugin: 'studio',
+          local: true,
+          ready: false,
+          offers,
+          problem: '请安装运行环境',
+          library: library('triposr-v1'),
+        },
+        { id: 'stage', name: 'Stage', plugin: 'studio', local: true, ready: false, offers, library: library(stage.id) },
+        { id: 'remote', name: 'Remote', plugin: 'studio', local: true, ready: true, offers, machine: 'm-demo' },
+      ],
+    }
+    const call = tools(undefined, catalog)
+    const all = (await call('find_models', { capability: '3d' })).text
+    expect(all).toContain('needs TripoSR')
+    expect(all).toContain('请安装运行环境')
+    expect(all).toContain('only the person')
+    expect(all).toContain('内存不足')
+    expect(all).toContain('FFmpeg')
+    expect(all).not.toContain('remote-stage')
+    expect(all).not.toContain('["download",["stage-pose-v1"]')
+    const install = (await call('find_models', { text: 'triposr-v1', ready: false })).text
+    expect(install).toContain('local-reconstruction')
+    expect(install).toContain('libraryCall args ["download",["triposr-v1"],"build"]')
+    expect((await call('find_models', { capability: '3d', ready: true })).text).toContain('No model matches')
+    const local = tools(undefined, catalog, undefined, 'local')
+    const scoped = (await local('find_models', { text: 'TRIPOSR-V1' })).text
+    expect(scoped).toContain('No runnable model matches on local compute')
+    expect(scoped).toContain('libraryCall args ["download",["triposr-v1"],"build"]')
+    expect((await local('find_models', { capability: '3d', ready: true })).text).not.toContain('libraryCall')
+    const remote = tools(undefined, catalog, undefined, 'remote')
+    expect((await remote('find_models', { capability: '3d' })).text).not.toContain('libraryCall')
+  })
+
   it('distinguishes the video lengths a model makes from its price per second and time per run', async () => {
     const video: BackendModel = {
       ...model('fake-video', 'moss', ['text-to-video']),

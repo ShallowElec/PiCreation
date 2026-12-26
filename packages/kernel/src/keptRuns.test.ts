@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KeptRuns, lacks } from './keptRuns'
 import { defaultRecipe } from './shared/image'
+import { studioDefault } from './shared/studio'
 
 /** Which writes, and which renames from one path to another, fail as on a full disk, or as the app is killed before them. */
 const disk = vi.hoisted((): { refuses?: ((path: string, to?: string) => boolean) | undefined } => ({}))
@@ -209,11 +210,62 @@ describe('KeptRuns.open', () => {
     expect(lacks(doc, { ...finished, results: [{ ...result, extras: [video('4'), video('3')] }] })).toBe(true)
   })
 
-  it('quarantines oversized recognition and extra lists rather than restoring just the preview', async () => {
+  it('recovers frozen models and unwritten results twice, even when only the mesh differs from a saved preview', async () => {
+    const file = join(dir, 'runs.json')
+    const model = { kind: 'image' as const, asset: `${'a'.repeat(64)}.png`, width: 768, height: 768, mesh: `${'b'.repeat(64)}.glb` }
+    const source = { ...recipe, creation: { studio: studioDefault('scene3d', model) } }
+    const unsent = { job: { ...job, recipe: source }, results: [], index: 0 }
+    const result = { ...model, mesh: `${'c'.repeat(64)}.glb`, made: { recipe: source, inputs: [], at: 3 } }
+    const finished = { node: 'b', results: [result], shown: 1 }
+    await writeFile(file, JSON.stringify([unsent, { finished }]))
+    for (let i = 0; i < 2; i++) {
+      const kept = await KeptRuns.open(file, (error) => {
+        throw error
+      })
+      expect(kept.list()).toEqual([unsent])
+      expect(kept.finished()).toEqual([finished])
+      await kept.save()
+    }
+    const params = { name: '船', recipe: source, current: 0, size: 200, results: [result] }
+    const doc = { nodes: { b: { id: 'b', type: 'image', position: { x: 0, y: 0 }, params } }, edges: {} }
+    expect(lacks(doc, finished)).toBe(false)
+    expect(lacks(doc, { ...finished, results: [{ ...result, mesh: model.mesh }] })).toBe(true)
+  })
+
+  it('quarantines 3D platform orders without losing unrelated paid requests or the original journal', async () => {
+    const file = join(dir, 'runs.json')
+    const valid = { ...paid, status: 'sent', state: run.state }
+    const model = { kind: 'image' as const, asset: `${'a'.repeat(64)}.png`, width: 768, height: 768, mesh: `${'b'.repeat(64)}.glb` }
+    const studio = studioDefault('scene3d', model)
+    const scene = { ...job, recipe: { ...recipe, creation: { studio } } }
+    const invalid = [
+      { request: { meshes: [model.mesh] } },
+      { request: { creation: { studio: studio.spec } } },
+      { of: { ...paid.of, job: scene } },
+      { made: { outputs: [], mesh: model.mesh } },
+    ]
+    const orders = invalid.map((item, i) => ({ paid: { ...valid, ...item, id: `bad${i}` } }))
+    const original = JSON.stringify([{ paid: valid }, ...orders, { ...run, job: scene, lookup }])
+    await writeFile(file, original)
+    const warnings: unknown[] = []
+    const kept = await KeptRuns.open(file, (error) => warnings.push(error))
+    expect(kept.paid()).toEqual([valid])
+    expect(kept.lost?.mayBill).toBe(true)
+    expect(warnings).toHaveLength(invalid.length + 1)
+    const aside = (await readdir(dir)).find((name) => name.startsWith('runs.json.damaged-'))
+    expect(await readFile(join(dir, aside!), 'utf8')).toBe(original)
+  })
+
+  it('quarantines invalid models and oversized analysis or attachments rather than restoring just the preview', async () => {
     const file = join(dir, 'runs.json')
     const image = { kind: 'image', asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }
     const line = { text: '船', box: [0, 0, 1, 1], score: 1 }
-    const entries = [{ studioData: { lines: Array(257).fill(line) } }, { extras: Array(13).fill(image) }].map((data) => ({
+    const entries = [
+      { studioData: { lines: Array(257).fill(line) } },
+      { extras: Array(13).fill(image) },
+      { mesh: '../other.glb' },
+      { kind: 'audio', asset: `${'a'.repeat(64)}.wav`, mesh: `${'b'.repeat(64)}.glb` },
+    ].map((data) => ({
       finished: { node: 'a', results: [{ ...image, ...data }], shown: 1 },
     }))
     const original = JSON.stringify(entries)
@@ -221,7 +273,7 @@ describe('KeptRuns.open', () => {
     const warnings: unknown[] = []
     const kept = await KeptRuns.open(file, (error) => warnings.push(error))
     expect(kept.finished()).toEqual([])
-    expect(warnings).toHaveLength(2)
+    expect(warnings).toHaveLength(entries.length)
     const aside = (await readdir(dir)).find((name) => name.startsWith('runs.json.damaged-'))
     expect(await readFile(join(dir, aside!), 'utf8')).toBe(original)
   })

@@ -114,6 +114,8 @@ it.each<[StudioKind, StudioMedia | null]>([
   ['manga', image],
   ['tween', image],
   ['keyer', video],
+  ['model3d', image],
+  ['scene3d', { ...video, mesh: `${'a'.repeat(64)}.glb` }],
 ])('installs %s from the toolbox through one model request even with its engine absent', async (kind, media) => {
   const { store, item, backend } = source(kind)
   const env = vi.spyOn(api, 'envInstall')

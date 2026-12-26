@@ -18,7 +18,7 @@ import { studioTitle } from './shared/studio'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 10
+export const FORMAT = 11
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -108,6 +108,8 @@ const steps: Record<number, (file: Json) => Json> = {
   8: (file) => ({ ...file, version: 9 }),
   // Format 10 adds local studio operations and their editable drawings, colours, tracks, timings and pages.
   9: (file) => ({ ...file, version: 10 }),
+  // Format 11 keeps a reusable model beside a rendered image or video, and freezes it in a scene's inputs.
+  10: (file) => ({ ...file, version: 11 }),
 }
 
 /** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
@@ -437,12 +439,23 @@ const analysisIn10 = [
   ['pages', '份漫画分格与对白'],
 ] as const
 
+const addedIn11 = ['model3d', 'scene3d'] as const
+
 /** The runs journal keeps both project recipes and submitted specs, and cannot be flattened like a saved card. */
 export function newerStudio(to: number, kind: unknown, data?: Result['studioData']): boolean {
   if (kind === undefined && data === undefined) return false
   if (to < 8) return true
   if (to < 9 && (data !== undefined || addedIn9.some((k) => k === kind))) return true
+  if (to < 11 && addedIn11.some((k) => k === kind)) return true
   return to < 10 && (addedIn10.some((k) => k === kind) || (data !== undefined && analysisIn10.some(([k]) => data[k] !== undefined)))
+}
+
+/** The preview and any ordinary attachments remain usable, even on a result detached from its recipe. */
+function resultTo10(result: Json, lose: (what: string) => void): Json {
+  if (result['mesh'] === undefined) return result
+  lose('份可复用的 3D 模型引用（保留渲染成品，恢复备份前请勿清理未使用的文件）')
+  const { mesh: _mesh, ...rest } = result
+  return rest
 }
 
 /** Format 9 still holds all the ordered attachments and its own analysis, even without a generation record. */
@@ -477,14 +490,19 @@ function resultTo8(result: Json, lose: (what: string) => void): Json {
   return rest
 }
 
+const studioFormats = {
+  8: { added: addedIn9, keep: resultTo8 },
+  9: { added: addedIn10, keep: resultTo9 },
+  10: { added: addedIn11, keep: resultTo10 },
+}
+
 /**
  * A model may also accept ordinary prompts. Neither running the card nor taking back a result's settings may
  * silently start that different job. Keep the media as imported and remove only settings unknown to the older app.
  */
-function studioTo(file: Json, version: 8 | 9): { file: Json; lost: string[] } {
+function studioTo(file: Json, version: keyof typeof studioFormats): { file: Json; lost: string[] } {
   const { lose, lost } = tally()
-  const added = version === 9 ? addedIn10 : addedIn9
-  const keep = version === 9 ? resultTo9 : resultTo8
+  const { added, keep } = studioFormats[version]
   const toolOf = (recipe: unknown) => {
     const creation = isObject(recipe) && recipe['creation']
     const studio = isObject(creation) && creation['studio']
@@ -523,6 +541,7 @@ function studioTo(file: Json, version: 8 | 9): { file: Json; lost: string[] } {
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
 const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = {
+  10: (file) => studioTo(file, 10),
   9: (file) => studioTo(file, 9),
   8: (file) => studioTo(file, 8),
   7: to7,

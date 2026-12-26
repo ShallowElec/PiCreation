@@ -397,6 +397,18 @@ it('reports a page cancellation to an agent following the same install', async (
   expect(state(envs)).toBe('absent')
 })
 
+it('treats removing the Python component during an environment install as cancellation, not a broken environment', async () => {
+  const { envs, declare } = make({
+    brings: async (what) => {
+      if (what === 'python') throw new WorkCancelled()
+    },
+  })
+  await declare()
+  await envs.install(PLUGIN, 'diffusers')
+  expect(state(envs)).toBe('absent')
+  expect(envs.list()[0]).not.toHaveProperty('problem')
+})
+
 it('leaves no environment behind when an install is cancelled', async () => {
   let started!: () => void
   const downloading = new Promise<void>((resolve) => (started = resolve))

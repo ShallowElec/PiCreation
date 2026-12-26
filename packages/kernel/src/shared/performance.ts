@@ -71,6 +71,15 @@ export function workload(r: Recipe, inputs: readonly { role: string }[]): Worklo
           ...(studio.spec.kind === 'grade' ? [!!studio.spec.lut] : []),
           ...(studio.spec.kind === 'vector' ? [!!studio.spec.art] : []),
           ...(studio.spec.kind === 'manga' ? [studio.spec.ocr, studio.spec.names.length] : []),
+          ...(studio.spec.kind === 'model3d' ? [studio.spec.resolution, studio.spec.texture, studio.spec.background] : []),
+          ...(studio.spec.kind === 'scene3d'
+            ? [
+                studio.spec.objects.length,
+                studio.spec.lights.length,
+                studio.spec.objects.some((o) => o.rig),
+                studio.spec.objects.some((o) => o.rig?.motion !== undefined),
+              ]
+            : []),
           ...(studio.spec.kind === 'voice' ? [studio.spec.language, r.prompt.length] : []),
           studio.media.map((m) => [m.kind, m.width, m.height, m.fps, m.duration]),
         ]

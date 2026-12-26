@@ -84,6 +84,8 @@ it.each([
   ['台词对齐', '', 'queryModels'],
   ['声音设计', '', 'queryModels'],
   ['export_studio cube', '', 'queryModels'],
+  ['export_studio glb', '', 'queryModels'],
+  ['3D 骨骼绑定', '', 'queryModels'],
   ['import_manga', '', 'shot.importManga'],
   ['Codex 移除', '设置', 'shell.removeAgent'],
   ['Claude Code 断开', '设置', 'shell.disconnectAgent'],

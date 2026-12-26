@@ -11,6 +11,8 @@ import math
 import os
 import re
 import signal
+import stat
+import struct
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, Never, NotRequired, TypedDict
@@ -35,9 +37,13 @@ class Movie(TypedDict):
 class Report(TypedDict):
     outputs: list[Picture | Movie]
     studioData: NotRequired[dict]
+    mesh: NotRequired[str]
 
 
-KINDS = ('ink', 'pins', 'vector', 'grade', 'tryon', 'matte', 'clean', 'manga', 'tween', 'keyer')
+_MESH_TOOLS = ('model3d', 'scene3d')
+_STILLS = {'.png', '.webp', '.jpeg', '.jpg'}
+_CLIPS = {'.webm', '.mp4'}
+KINDS = ('ink', 'pins', 'vector', 'grade', 'tryon', 'matte', 'clean', 'manga', 'tween', 'keyer', *_MESH_TOOLS)
 _events = sys.stdout
 
 
@@ -94,6 +100,71 @@ def _clock(item):
             and type(item.get('duration')) in (float, int) and 0 < item['duration'] <= 60)
 
 
+def _local(path):
+    return isinstance(path, str) and not re.match(r'[/\\]{2}', path) and Path(path).is_absolute()
+
+
+def _mesh(path: Path, code: int):
+    """Only a regular binary glTF 2 file with a JSON chunk and an embedded BIN chunk."""
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or (code == 9 and info.st_nlink != 1)
+                or not 36 <= info.st_size <= 96 * 1024**2 or info.st_size % 4):
+            fail(code)
+        with path.open('rb') as stream:
+            magic, version, size, length, kind = struct.unpack('<4sIII4s', stream.read(20))
+            if (magic != b'glTF' or version != 2 or size != info.st_size or kind != b'JSON'
+                    or not 4 <= length <= size - 32 or length % 4):
+                fail(code)
+            stream.seek(20 + length)
+            if struct.unpack('<I4s', stream.read(8)) != (size - 28 - length, b'BIN\0'):
+                fail(code)
+    except (OSError, struct.error):
+        fail(code)
+
+
+def _mesh_inputs(p):
+    spec = p['spec']
+    video = motion = False
+    previews = 0
+    if p['kind'] == 'model3d':
+        if len(p['media']) != 1 or (p['width'], p['height']) != (768, 768):
+            fail(4)
+    else:
+        objects, meshes = spec['objects'], p.get('meshes')
+        if not (p['device'] == 'cpu' and isinstance(objects, list) and 1 <= len(objects) <= 6
+                and isinstance(meshes, list) and len(meshes) == len(objects)
+                and len(objects) <= len(p['media']) <= 2 * len(objects) + 1
+                and spec['output'] in ('image', 'video')):
+            fail(4)
+        previews = len(objects)
+        for item, path in zip(objects, meshes):
+            if not isinstance(item, dict):
+                fail(4)
+            if not _local(path) or Path(path).suffix.lower() != '.glb':
+                fail(2)
+            _mesh(Path(path), 2)
+            if 'motion' in item.get('rig', {}):
+                motion = True
+        video = spec['output'] == 'video'
+        if ((p['width'], p['height']) != (spec['width'], spec['height'])
+                or (video and (p.get('fps'), p.get('duration')) != (spec['fps'], spec['seconds']))):
+            fail(3)
+    for i, path in enumerate(p['media']):
+        ext = Path(path).suffix.lower()
+        if i < previews:
+            if ext not in _STILLS and ext not in _CLIPS:
+                fail(2)
+        elif ext not in (_CLIPS if motion and i == len(p['media']) - 1 else _STILLS):
+            fail(2)
+    # A motion donor requires a decoder even when rendering just one still, not an output clock.
+    if bool(p['ffmpeg']) != (video or motion):
+        fail(7)
+    if not video and ('fps' in p or 'duration' in p):
+        fail(3)
+    return video
+
+
 def _request(job):
     try:
         p = json.loads(job.read_text('utf-8'))
@@ -104,29 +175,37 @@ def _request(job):
             fail(4)
         if not _size(p, 4096 if p['ffmpeg'] else 8192) or p['width'] * p['height'] > 4096**2:
             fail(3)
-        if not all(Path(path).is_absolute() and Path(path).is_file() for path in p['media']):
+        if not all(_local(path) and Path(path).is_file() for path in p['media']):
             fail(2)
+        if p['kind'] != 'scene3d' and 'meshes' in p:
+            fail(4)
         if not isinstance(p['files'], dict) or (p['check'] and p['files']) or not all(
                 Path(path).is_absolute() and Path(path).is_file() for path in p['files'].values()):
             fail(5)
         out = Path(p['dir'])
         if out.parent != job.parent or out.is_symlink() or not out.is_dir():
             fail(4)
-        if p['ffmpeg']:
-            if not Path(p['ffmpeg']).is_absolute() or not Path(p['ffmpeg']).is_file():
-                fail(7)
-            if not _clock(p):
-                fail(3)
+        video = _mesh_inputs(p) if p['kind'] in _MESH_TOOLS else bool(p['ffmpeg'])
+        if p['ffmpeg'] and (not _local(p['ffmpeg']) or not Path(p['ffmpeg']).is_file()):
+            fail(7)
+        if video and not _clock(p):
+            fail(3)
     except (KeyError, OSError, TypeError, ValueError):
         fail(4)
     return p
 
 
 def _result(p, report: Report) -> bytes:
-    if not (isinstance(report, dict) and report.keys() <= {'outputs', 'studioData'}
+    mesh = p['kind'] in _MESH_TOOLS
+    fields = {'outputs', 'mesh'} if mesh else {'outputs', 'studioData'}
+    if not (isinstance(report, dict) and report.keys() <= fields
             and isinstance(report.get('outputs'), list) and 1 <= len(report['outputs']) <= 13
             and isinstance(report.get('studioData', {}), dict)):
         fail(9)
+    if mesh:
+        if report.get('mesh') != 'scene.glb' or len(report['outputs']) != 1:
+            fail(9)
+        _mesh(output_path(p['dir'], report['mesh'], 'glb'), 9)
     names = set()
     for item in report['outputs']:
         if not isinstance(item, dict) or item.get('kind') not in ('image', 'video'):
@@ -136,6 +215,9 @@ def _result(p, report: Report) -> bytes:
         if video:
             fields.update(('fps', 'duration'))
         if item.keys() != fields or not _size(item, 4096 if video else 8192) or (video and not _clock(item)):
+            fail(9)
+        if mesh and (video != ('fps' in p) or (item['width'], item['height']) != (p['width'], p['height'])
+                     or (video and (item['fps'], item['duration']) != (p['fps'], p['duration']))):
             fail(9)
         path = output_path(p['dir'], item['file'], 'webm' if video else 'png')
         if path.name.lower() in names or not path.is_file() or not path.stat().st_size:
@@ -193,6 +275,17 @@ def _main(job):
                 'NO_ALBUMENTATIONS_UPDATE', 'DO_NOT_TRACK', 'TORCH_FORCE_WEIGHTS_ONLY_LOAD'):
         os.environ[key] = '1'
     os.environ.pop('FFREPORT', None)
+    if p['kind'] == 'scene3d':
+        # Do not let user startup scripts, plug-ins or a custom colour configuration alter an offline job.
+        from tempfile import mkdtemp
+        for key in tuple(os.environ):
+            if key.startswith('BLENDER_') or key == 'OCIO':
+                del os.environ[key]
+        resources = Path(mkdtemp(prefix='blender-', dir=job.parent))
+        scripts = resources / 'scripts'
+        scripts.mkdir()
+        os.environ.update(BLENDER_USER_RESOURCES=str(resources), BLENDER_USER_SCRIPTS=str(scripts),
+                          MPLBACKEND='Agg', MPLCONFIGDIR=str(job.parent))
     sys.addaudithook(_offline)
     import inference
     inference.inspect(p)

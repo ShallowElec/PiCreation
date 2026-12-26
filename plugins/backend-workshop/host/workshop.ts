@@ -22,12 +22,12 @@ export interface Part {
   file: string
   size: number
   sha256: string
-  /** Private sidecars, not standalone models in the shared library. */
+  /** Managed privately, including model formats the shared library cannot index. */
   data?: boolean
 }
 
 export interface Tool {
-  kind: 'ink' | 'pins' | 'vector' | 'grade' | 'tryon' | 'matte' | 'clean' | 'manga' | 'tween' | 'keyer'
+  kind: 'ink' | 'pins' | 'vector' | 'grade' | 'tryon' | 'matte' | 'clean' | 'manga' | 'tween' | 'keyer' | 'model3d' | 'scene3d'
   name: string
   model: string
   output: 'image' | 'video' | 'both'
@@ -48,6 +48,7 @@ export interface Tool {
 type Spec = Extract<StudioSpec, { kind: Tool['kind'] }>
 type Files = Record<string, string>
 const GiB = 1024 ** 3
+const makesMesh = (kind: Tool['kind']) => kind === 'model3d' || kind === 'scene3d'
 const worker = fileURLToPath(new URL('../python/worker.py', import.meta.url))
 const errors: Record<number, string> = {
   2: '无法读取素材，请重新导入本机 PNG、JPEG、WebP 图片或 MP4、WebM 视频',
@@ -77,6 +78,8 @@ async function device(tool: Tool, probe: () => Promise<GpuDevice[]>, vram = tool
   const { platform, arch } = process
   const desktop = (platform === 'win32' || platform === 'linux') && arch === 'x64'
   const mac = platform === 'darwin' && arch === 'arm64' && parseInt(release()) >= 23
+  if (makesMesh(tool.kind) && !desktop && !mac)
+    return { unsupported: `${tool.name} 需要 Windows 或 Linux x64，或配备 Apple 芯片的 macOS 14 及以上版本` }
   if (!desktop && (tool.hardware === 'cuda' || (!mac && !(platform === 'linux' && arch === 'arm64'))))
     return { unsupported: `${tool.name} 不支持当前系统，请使用 Windows 或 Linux x64` }
   // Firmware and drivers reserve part of the advertised RAM and VRAM.
@@ -103,7 +106,8 @@ async function device(tool: Tool, probe: () => Promise<GpuDevice[]>, vram = tool
  * data must stay together. The library's folder id counts the .onnx graphs, not the .onnx.data sidecar. */
 function inventory(context: PluginContext, tool: Tool) {
   const weights = tool.files.filter((part) => !part.data)
-  const primary = weights[0]!
+  // A MediaPipe .task is a complete private model. Its real hash identifies the release, not a library entry.
+  const primary = weights[0] ?? tool.files[0]!
   const graphs = weights.filter((p) => p.file.endsWith('.onnx'))
   const folder = graphs.length > 0
   if (folder) context.models.classify({ kind: 'other', architecture: tool.model, folder: weights.map((p) => p.file) })
@@ -128,7 +132,7 @@ function inventory(context: PluginContext, tool: Tool) {
   }
   function locate() {
     const files: Files = {}
-    const entries = context.models.list()
+    const entries = weights.length ? context.models.list() : []
     const find = (sha: string, match: (path: string) => boolean) => {
       const entry = entries.find((e) => e.sha256 === sha)
       if (entry) return match(entry.path) ? entry.path : entry.copies.find(match)
@@ -211,7 +215,26 @@ function roles(spec: Spec, n: number, video: boolean): string {
     case 'manga':
       return n > spec.names.length && n - spec.names.length <= 12 ? 'i'.repeat(n) : ''
     case 'vector':
+    case 'model3d':
       return 'i'
+    case 'scene3d': {
+      // The previews are never textures. Indices address the entire media list, not just the suffix.
+      if (!Array.isArray(spec.objects) || !spec.objects.length || spec.objects.length > 6) return ''
+      let order = 'm'.repeat(spec.objects.length)
+      let rig: (typeof spec.objects)[number]['rig']
+      for (const object of spec.objects) {
+        if (object.material.texture !== undefined) {
+          if (object.material.texture !== order.length) return ''
+          order += 'i'
+        }
+        if (object.rig) {
+          if (rig) return ''
+          rig = object.rig
+        }
+      }
+      if (rig?.motion === undefined) return order
+      return rig.motion === order.length ? order + 'v' : ''
+    }
     case 'grade':
       return (video ? 'v' : 'i') + (spec.lut ? '' : 'i')
     case 'tryon':
@@ -229,6 +252,7 @@ function roles(spec: Spec, n: number, video: boolean): string {
 }
 
 const accepts = (tool: Tool, spec?: StudioSpec): spec is Spec => spec?.kind === tool.kind
+const localPath = (path: string) => typeof path === 'string' && isAbsolute(path) && !/^[/\\]{2}/.test(path)
 
 async function inputs(tool: Tool, r: GenerateRequest, executing: boolean) {
   const spec = r.creation?.studio
@@ -252,7 +276,9 @@ async function inputs(tool: Tool, r: GenerateRequest, executing: boolean) {
   const video = r.kind === 'video'
   const media = r.media
   if (
-    !media?.length ||
+    !Array.isArray(media) ||
+    !media.length ||
+    (spec.kind !== 'scene3d' && r.meshes !== undefined) ||
     media.length > tool.maxInputs ||
     (r.seed !== null && (!Number.isInteger(r.seed) || r.seed < 0 || r.seed >= 2 ** 32))
   )
@@ -262,19 +288,75 @@ async function inputs(tool: Tool, r: GenerateRequest, executing: boolean) {
   if (spec.kind === 'tween' && (r.fps !== spec.fps || r.duration !== (spec.count + 2) / spec.fps)) throw failure(3)
   const positions = roles(spec, media.length, video)
   if (positions.length !== media.length) throw failure(4)
+  if (makesMesh(spec.kind) && !video && (r.fps !== undefined || r.duration !== undefined)) throw failure(3)
+  if (spec.kind === 'scene3d') {
+    if (!Array.isArray(r.meshes) || r.meshes.length !== spec.objects.length) throw new Failure('每个场景物体都需要一个本机 3D 模型')
+    if (
+      spec.output !== r.kind ||
+      r.width !== spec.width ||
+      r.height !== spec.height ||
+      [r.width, r.height].some((side) => side < 128 || side > 1920 || side % 2) ||
+      !Number.isInteger(spec.fps) ||
+      spec.fps < 1 ||
+      spec.fps > 30 ||
+      !Number.isInteger(spec.seconds) ||
+      spec.seconds < 1 ||
+      spec.seconds > 12 ||
+      !Number.isInteger(spec.frame) ||
+      spec.frame < 0 ||
+      spec.frame >= spec.seconds * spec.fps ||
+      (video && (r.fps !== spec.fps || r.duration !== spec.seconds))
+    )
+      throw new Failure('请检查 3D 场景的渲染尺寸、帧率、时长和当前帧')
+  }
   const problem = tool.validate?.(r)
   if (problem) throw new Failure(problem)
   if (!r.planning) {
     for (const [i, path] of media.entries()) {
       const image = /\.(png|webp|jpe?g)$/i.test(path)
       const movie = /\.(webm|mp4)$/i.test(path)
-      if (!isAbsolute(path) || /^[/\\]{2}/.test(path) || !((image && positions[i] !== 'v') || (movie && positions[i] !== 'i')))
-        throw failure(2)
+      if (!localPath(path) || !((image && positions[i] !== 'v') || (movie && positions[i] !== 'i'))) throw failure(2)
       const info = await stat(path).catch(() => undefined)
       if (!info?.isFile() || !info.size) throw failure(2)
     }
+    if (r.meshes) {
+      for (const path of r.meshes) {
+        if (!localPath(path) || !/\.glb$/i.test(path) || !(await meshHeader(path, false).catch(() => false)))
+          throw new Failure('找不到有效的本机 3D 模型，请从画布重新添加')
+      }
+    }
   }
-  return { spec, media }
+  return { spec, media, needsFfmpeg: video || (spec.kind === 'scene3d' && positions.endsWith('v')) }
+}
+
+/** Check the binary envelope before passing an input to Python or publishing a result.
+ * The kernel validates the glTF document and its embedded resources. */
+async function meshHeader(path: string, output: boolean) {
+  const info = await lstat(path)
+  if (!info.isFile() || (output && info.nlink !== 1) || info.size < 36 || info.size > 96 * 1024 ** 2 || info.size % 4) return false
+  const file = await open(path, 'r')
+  try {
+    const bytes = Buffer.alloc(20)
+    if ((await file.read(bytes)).bytesRead !== bytes.length) return false
+    const json = bytes.readUInt32LE(12)
+    if (
+      bytes.toString('latin1', 0, 4) !== 'glTF' ||
+      bytes.readUInt32LE(4) !== 2 ||
+      bytes.readUInt32LE(8) !== info.size ||
+      json < 4 ||
+      json % 4 ||
+      json > info.size - 32 ||
+      bytes.toString('latin1', 16, 20) !== 'JSON'
+    )
+      return false
+    return (
+      (await file.read(bytes, 0, 8, 20 + json)).bytesRead === 8 &&
+      bytes.readUInt32LE(0) === info.size - 28 - json &&
+      bytes.toString('latin1', 4, 8) === 'BIN\0'
+    )
+  } finally {
+    await file.close()
+  }
 }
 
 async function header(path: string, video: boolean, width: number, height: number) {
@@ -305,7 +387,8 @@ async function results(root: string, run: string, spec: Spec, r: GenerateRequest
   const info = await lstat(report)
   const out = join(run, 'out')
   if (!info.isFile() || info.nlink !== 1 || info.size > 4 * 1024 ** 2 || !(await lstat(out)).isDirectory()) throw failure(9)
-  const { outputs, studioData } = JSON.parse(await readFile(report, 'utf8')) as Made
+  const { outputs, studioData, mesh } = JSON.parse(await readFile(report, 'utf8')) as Made
+  if (makesMesh(spec.kind) ? mesh !== 'scene.glb' : mesh !== undefined) throw failure(9)
   const batch = spec.kind === 'ink' || spec.kind === 'manga'
   const count = batch
     ? r.media!.length - (spec.kind === 'manga' ? spec.names.length : 0)
@@ -358,6 +441,12 @@ async function results(root: string, run: string, spec: Spec, r: GenerateRequest
       made.outputs.push({ kind: 'video', file, width, height, duration, fps, mime: 'video/webm' })
     } else made.outputs.push({ kind: 'image', file, width, height, mime: 'image/png' })
     await rename(from, file)
+  }
+  if (mesh) {
+    const from = join(out, mesh)
+    if (!(await meshHeader(from, true))) throw failure(9)
+    made.mesh = join(root, mesh)
+    await rename(from, made.mesh)
   }
   return made
 }
@@ -457,7 +546,7 @@ function register(context: PluginContext, tool: Tool, probe: () => Promise<GpuDe
   async function execute(r: GenerateRequest, job?: JobContext): Promise<Made> {
     const signal = job?.signal
     cancelled(signal)
-    const { spec, media } = await inputs(tool, r, !!job)
+    const { spec, media, needsFfmpeg } = await inputs(tool, r, !!job)
     const vram = tool.vramFor?.(r) ?? tool.vram
     const { cuda, unsupported } = await device(tool, probe, vram)
     if (unsupported) throw new Failure(unsupported)
@@ -469,14 +558,13 @@ function register(context: PluginContext, tool: Tool, probe: () => Promise<GpuDe
     const python = await runtime()
     if (!python) throw new Failure(`请安装或修复「${tool.name}」运行环境`)
     // need('ffmpeg') may download it. Probe clips only inside the confirmed job, before loading any model.
-    if (r.planning || (!job && r.kind === 'video')) return { outputs: [] }
+    if (r.planning || (!job && needsFfmpeg)) return { outputs: [] }
     cancelled(signal)
-    const ffmpeg =
-      r.kind === 'video'
-        ? await context.components.need('ffmpeg').catch(() => {
-            throw failure(7)
-          })
-        : ''
+    const ffmpeg = needsFfmpeg
+      ? await context.components.need('ffmpeg').catch(() => {
+          throw failure(7)
+        })
+      : ''
     if (job) {
       job.progress({ phase: '校验本机模型', fraction: 0 })
       await verify(tool, local.files, job, (file) => {
@@ -496,6 +584,7 @@ function register(context: PluginContext, tool: Tool, probe: () => Promise<GpuDe
         check: !job,
         spec,
         media,
+        ...(spec.kind === 'scene3d' && { meshes: r.meshes }),
         dir,
         ffmpeg,
         device: cuda ? 'cuda' : 'cpu',

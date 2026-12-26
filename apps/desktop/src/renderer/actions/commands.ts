@@ -15,7 +15,7 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
-import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
+import { MEDIA_ID, MESH_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Settings } from '@picreation/kernel/shared/api'
 import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
@@ -542,6 +542,10 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
     return null
   })
   if (missing === null || !current()) return []
+  if (missing.some((id) => MESH_ID.test(id))) {
+    toast('无法粘贴：缺少 3D 模型，请在原项目恢复模型文件或重新生成后再复制')
+    return []
+  }
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`原项目缺少 ${pictures} 份素材，引用它们的预览或创作工具可能无法使用`)
   const { doc, backend, contributions } = store.state

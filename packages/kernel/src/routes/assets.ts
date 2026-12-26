@@ -14,7 +14,7 @@ import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe, readImage, type Recipe } from '../shared/image'
 import { mediaOf } from '../shared/media'
-import { assetType } from '../shared/mediaId'
+import { assetType, MESH_ID, PICTURE_ID } from '../shared/mediaId'
 import { isFull, messageOf } from '../shared/reason'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
@@ -70,6 +70,7 @@ export function assetsRoutes({
   return {
     importUrl: async (url) => current().project.putAsset(await asBroughtIn(await fetchPicture(url))),
     async pictureInfo(asset, ctx) {
+      if (!PICTURE_ID.test(asset)) throw new KernelError('not-found', '找不到图片')
       const { project } = current()
       const path = ctx.agent ? project.peekAsset(asset) : project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -86,7 +87,7 @@ export function assetsRoutes({
         : refusal(ctx.principal, 'edit') === null
           ? { account: namedAccount(ctx.principal) }
           : {}
-      const found = await embeddedRecipe(formats, path, type.startsWith('image/') ? type : '', asset, base, listed(ctx), options)
+      const found = await embeddedRecipe(formats, path, type, asset, base, listed(ctx), options)
       if (!found) return { width, height, recipe: null }
       if (!ctx.agent && found.recipe.source) await brought(found.recipe.source, path, ctx)
       return { width, height, ...found, recipe: applyRefs(found.recipe, backends.info(accountOf(ctx.principal)), library.list()) }
@@ -137,13 +138,15 @@ export function assetsRoutes({
     async adoptAssets(assets, ctx) {
       const s = current()
       const here = await Project.assetsIn(s.project.dir)
-      let left = [...new Set(assets)].filter((id) => !here.has(id))
-      if (!left.length) return []
       const warn = (message: string) => logs.add('kernel', 'warn', message)
       /** Whether `file` is asset `id`, copied into the open project; one a link leads outside the person's folders is not. */
       const adopt = async (file: string, id: string) => {
         try {
           const at = await jailed(ctx.principal, file, true)
+          if (MESH_ID.test(id)) {
+            await s.project.putMesh(at, id)
+            return true
+          }
           // A workflow's JSON has no first bytes that tell its type, as a picture's do, so it is checked as one instead.
           const put = id.endsWith('.json') ? s.project.putSource(await readFile(at, 'utf8')) : s.project.putFile(at)
           return (await put) === id
@@ -151,10 +154,18 @@ export function assetsRoutes({
           // No copy fits on a full disk, and the file is there all the same.
           if (isFull(error)) throw error
           // Another project may hold a good copy; the id is missing only when none does.
-          warn(`could not take ${file} for a pasted picture: ${messageOf(error)}`)
+          if (MESH_ID.test(id)) warn('could not verify a model for a pasted picture')
+          else warn(`could not take ${file} for a pasted picture: ${messageOf(error)}`)
           return false
         }
       }
+      // Check a local model too: a file under the right name may have been replaced since the preview was made.
+      let left: string[] = []
+      for (const id of new Set(assets)) {
+        const file = here.get(id)
+        if (file === undefined || (MESH_ID.test(id) && !(await adopt(file, id)))) left.push(id)
+      }
+      if (!left.length) return []
       for (const dir of await projects.folders(accountOf(ctx.principal))) {
         if (!left.length) break
         if (dir === resolve(s.project.dir)) continue

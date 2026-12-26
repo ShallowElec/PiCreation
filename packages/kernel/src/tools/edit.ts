@@ -959,7 +959,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: studioInput,
     description:
-      'Use find_models and inspect_item to prepare a local edit. Reuse a recipe or replace ordered inputs via {card,input}, {card,extra} or {card,mask:true}. Voice design takes no media. For shot and setting text use read_film full:true. Call generate, wait_for_run, then inspect_item. To save an extra as a card without running, give only extract and optionally name. Use export_studio for structured results. Only the person may confirm a model licence.',
+      'Use find_models and inspect_item to prepare a local edit. Reuse a recipe or replace ordered inputs via {card,input}, {card,extra} or {card,mask:true}. Voice design takes no media. For shot and setting text use read_film full:true. model3d builds a GLB from one still. For scene3d use GLB cards or {card,result} first, not files; reuse a scene recipe to edit its parts. Call generate, wait_for_run, then inspect_item. To save an extra as a card without running, give only extract and optionally name. Use export_studio for GLB or structured results. Only the person may confirm a model licence.',
     does: ['canvas.paste', 'image.setRecipe', 'runOn'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
     targets: studioTargets,
@@ -990,11 +990,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const { width, height, duration, fps } = studioNativeSize(studio)
       const timing = `${duration === undefined ? '' : `, ${duration}s`}${fps === undefined ? '' : `, ${fps} fps`}`
       return {
-        text: [
-          `${item ? 'Updated' : 'Added'} ${handle}: ${studioSummary(studio)} (${recipe.model}, ${width}×${height}${timing}). Saved ${studio.media.length} frozen inputs. Not run yet.`,
-          ...warnings,
-          `Call generate with items: ["${handle}"].${placed}`,
-        ].join(' '),
+        text:
+          [
+            `${item ? 'Updated' : 'Added'} ${handle}: ${studioSummary(studio)} (${recipe.model}, ${width}×${height}${timing}). Saved ${studio.media.length} frozen inputs. Not run yet.`,
+            ...warnings,
+            `Call generate with items: ["${handle}"].`,
+            ...(studio.spec.kind === 'model3d' || studio.spec.kind === 'scene3d'
+              ? ['After wait_for_run, use inspect_item for the rendered preview and reusable GLB.']
+              : []),
+          ].join(' ') + placed,
       }
     },
   }

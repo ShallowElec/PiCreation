@@ -61,6 +61,7 @@ import {
   type Recipe,
 } from './shared/image'
 import { isPictureAsset } from './shared/mediaId'
+import { projectMesh } from './project'
 import {
   autoV2,
   costsNothing,
@@ -556,6 +557,7 @@ function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[
       'matte',
       'clean',
       'keyer',
+      'scene3d',
     ].includes(kind)
   )
     return false
@@ -586,9 +588,11 @@ function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[
     case 'track':
     case 'move':
       return allowed.includes('studio-video')
+    case 'scene3d':
     case 'grade':
     case 'portrait':
       return allowed.includes('studio-image') && allowed.includes('studio-video')
+    case 'model3d':
     case 'ink':
     case 'vector':
     case 'tryon':
@@ -658,6 +662,14 @@ export function requestFor(
     prompt: plan.prompt,
     ...(plan.creation && { creation: plan.creation }),
     ...(active && { media: active.media.map(path) }),
+    ...(active &&
+      studio?.kind === 'scene3d' && {
+        meshes: studio.objects.map((_, i) => {
+          const file = assetPath(active.media[i]!.mesh!)
+          if (!file) throw new Error('找不到场景的三维模型，请重新选择带模型的成品')
+          return file
+        }),
+      }),
     seed: r.seed === null ? null : (r.seed + index) % 2 ** 32,
     width: geometry.width,
     height: geometry.height,
@@ -861,7 +873,7 @@ export function estimated(p: Progress, elapsedSeconds: number, typicalSeconds: n
 function validOutputs(made: Made, dir: string): Made {
   if (!made.outputs.length) throw new Error('引擎没有返回结果')
   const inside = (file: string | undefined) => file === undefined || resolve(file).startsWith(resolve(dir) + sep)
-  if (!made.outputs.every((o: Output) => inside(o.file) && inside(o.kind === 'video' ? o.poster : undefined))) {
+  if (!inside(made.mesh) || !made.outputs.every((o: Output) => inside(o.file) && inside(o.kind === 'video' ? o.poster : undefined))) {
     throw new Error('引擎返回的结果位置不对')
   }
   return made
@@ -3190,6 +3202,13 @@ export class Backends {
         if (spec) {
           if (!catalog.local || catalog.cloud || this.#proxies.has(backend)) throw new Error('请使用本机创作模型')
           signal.throwIfAborted()
+        }
+        if (spec?.kind === 'scene3d') {
+          // Check the bytes once per distinct model, not on every preview edit or for each copy in the scene.
+          for (const file of new Set(request.meshes)) {
+            signal.throwIfAborted()
+            await projectMesh(file, basename(file))
+          }
         }
         const restore = spec?.kind === 'annotate' ? await annotate(request, spec) : undefined
         const started = Date.now()

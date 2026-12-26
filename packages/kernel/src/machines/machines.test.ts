@@ -1985,6 +1985,19 @@ it('hands on what a picture made on a machine did not follow of its request', as
   }
 })
 
+it('never fetches a worker’s model file as picture output', async () => {
+  const c = await client()
+  const liar = await lyingWorker([{ kind: 'image', mime: 'model/gltf-binary', width: 64, height: 64, index: 0 }])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    await expect(generate(c, job(1)).done).rejects.toThrow('远程机器发来的消息不对')
+    expect(liar.fetched).toEqual([])
+  } finally {
+    await liar.close()
+  }
+})
+
 it('refuses what a worker made under a path of its own, writing nothing anywhere', async () => {
   const c = await client()
   const escaped = join(c.folder, 'escaped')

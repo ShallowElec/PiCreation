@@ -62,8 +62,8 @@ const DOWNLOAD = /^\/p\/[0-9a-f]{16}\/export\/[0-9a-f-]{36}\/([^/]+)$/
  * it: the consoles, and the ports numbered 0 to 9 or with a superscript ¹, ² or ³.
  */
 const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i
-/** The types of file an export makes: a picture, a video or a sound alone, a zip of several, and text. */
-const EXPORTED = /\.(png|jpe?g|webp|gif|mp4|webm|wav|mp3|zip|json|txt)$/i
+/** The file types a prepared export makes, including a self-contained model but not an external-resource glTF. */
+const EXPORTED = /\.(png|jpe?g|webp|gif|mp4|webm|wav|mp3|glb|zip|json|txt)$/i
 /**
  * How long after a click or key press a save may still open the save dialog with it, once: time for a slow server to
  * ready the download, and no click of long ago opens one later.

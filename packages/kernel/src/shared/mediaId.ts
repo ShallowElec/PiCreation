@@ -8,13 +8,15 @@ const visual = `${pictures}|${videos}`
 const media = `${visual}|${sounds}`
 const id = (formats: string) => new RegExp(`^[0-9a-f]{64}\\.(${formats})$`)
 
-/** The SHA-256 of the file's bytes followed by its format. Only a workflow may name a non-media asset. */
-export const ASSET_ID = id(`${media}|json`)
+/** A mesh is a project asset, never playable media or a file that can supply a workflow. */
+export const ASSET_ID = id(`${media}|json|glb`)
+export const SOURCE_ID = id(`${media}|json`)
+export const MESH_ID = id('glb')
 export const MEDIA_ID = id(media)
 export const VISUAL_ID = id(visual)
 export const PICTURE_ID = id(pictures)
 
-export const ASSET_TYPES = {
+export const MEDIA_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
@@ -22,7 +24,12 @@ export const ASSET_TYPES = {
   '.webm': 'video/webm',
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
+} as const
+
+export const ASSET_TYPES = {
+  ...MEDIA_TYPES,
   '.json': 'application/json',
+  '.glb': 'model/gltf-binary',
 } as const
 
 /** The format of a stored file, not a check that a caller may open it. */

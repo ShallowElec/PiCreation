@@ -2,7 +2,7 @@ import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
 import { freshness, IMAGE, NOTHING_OFFERED, PROMPT, readImage, runBlocker, runRecipe, stepChain, type Recipe } from './shared/image'
-import type { Studio, StudioMedia } from './shared/studio'
+import { studioDefault, studioTitle, type Studio, type StudioMedia } from './shared/studio'
 import { NOTE, TEXT, TEXT_OUT, type TextMode } from './shared/text'
 
 const asset = (n: number, ext = 'png') => `${n.toString(16).padStart(64, '0')}.${ext}`
@@ -146,6 +146,53 @@ describe('designs in format 6', () => {
       regions: [{ ...box, palette: palette.slice(0, 5) }],
     })
   })
+})
+
+it('keeps 3D previews and compatible attachments in format 10 but removes models and every way of rerunning their recipes', () => {
+  const image = { kind: 'image' as const, ...picture(1) }
+  const modelRecipe = { ...recipe, creation: { studio: studioDefault('model3d', image) } }
+  const preview = { ...image, asset: asset(2) }
+  const model = { ...preview, mesh: asset(3, 'glb') }
+  const studio = studioDefault('scene3d', model)
+  const sceneRecipe = { ...recipe, output: 'video', creation: { studio: { ...studio, spec: { ...studio.spec, output: 'video' } } } }
+  const video = {
+    kind: 'video',
+    asset: asset(4, 'webm'),
+    poster: asset(5),
+    width: 768,
+    height: 768,
+    fps: 12,
+    duration: 3,
+    liked: true,
+    extras: [image, preview],
+    studioData: { words: [{ text: '船', start: 0, end: 1 }] },
+  }
+  const earlier = picture(7, { recipe, inputs: [], at: 1 })
+  const results = [
+    earlier,
+    { ...model, made: { recipe: modelRecipe, inputs: [], at: 2 } },
+    { ...video, mesh: asset(6, 'glb'), made: { recipe: sceneRecipe, inputs: [], at: 3 } },
+    { ...preview, mesh: asset(8, 'glb') },
+  ]
+  const a = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '船', size: 200, current: 2, recipe: sceneRecipe, results } }
+  const draft = { ...a, id: 'draft', params: { ...a.params, current: 0, recipe: modelRecipe, results: [] } }
+  const original = { ...plain, document: { nodes: { a, draft }, edges: {} } }
+  const { file, lost } = downgrade(original, 10)
+  expect(lost).toEqual([
+    `1 张「${studioTitle.scene3d}」卡片的参数和输入素材（旧版无法重跑）`,
+    `1 条「${studioTitle.model3d}」生成记录（保留成品，无法复用参数）`,
+    '3 份可复用的 3D 模型引用（保留渲染成品，恢复备份前请勿清理未使用的文件）',
+    `1 条「${studioTitle.scene3d}」生成记录（保留成品，无法复用参数）`,
+    `1 份「${studioTitle.model3d}」草稿（旧版只能保留空卡片）`,
+  ])
+  const doc = file['document'] as ProjectDocument
+  expect(doc.nodes['a']?.params).toEqual({ ...a.params, recipe: null, results: [earlier, preview, video, preview] })
+  expect(readImage(doc.nodes['draft'])).toMatchObject({ recipe: null, results: [] })
+  expect(pictureOf(migrate(file))?.results[2]).toEqual(video)
+  const older = downgrade(original, 6)
+  expect(older.lost).toEqual([...lost, '1 份台词时码', '2 份附加素材引用（恢复备份前请勿清理未使用的文件）'])
+  const { studioData: _data, extras: _extras, ...render } = video
+  expect(pictureOf(migrate(older.file))?.results).toEqual([earlier, preview, render, preview])
 })
 
 describe('local studio operations in format 10', () => {

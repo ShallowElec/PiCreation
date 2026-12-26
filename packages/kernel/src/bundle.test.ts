@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import { Backends, type BackendCalls } from './backend'
 import { hasModel, neededModels, saveBundle, type BundleManifest } from './bundle'
+import { triangle } from './fakeMesh'
 import { FORMAT } from './formats'
 import { serve } from './http'
 import { KeptRuns } from './keptRuns'
@@ -21,6 +22,7 @@ import { ROLES, type Principal } from './shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recipe } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
 import { readiness } from './shared/readiness'
+import { newScene } from './shared/scene3d'
 import type { StoryDraft } from './shared/story'
 import { emptyEpisode, filmEdit, readFilm } from './shared/film'
 import { ZipWriter } from './zip'
@@ -54,6 +56,17 @@ const recipe = (prompt: string): Recipe => ({
   ),
   prompt,
   seed: 7,
+})
+
+function model(width: number) {
+  const data = triangle(width)
+  return { id: `${sha(data)}.glb`, data }
+}
+
+const preview = { kind: 'image' as const, width: 768, height: 768, asset: `${sha(png(1))}.png` }
+const sceneRecipe = (mesh: string): Recipe => ({
+  ...recipe(''),
+  creation: { studio: { spec: newScene(), media: [{ ...preview, mesh }] } },
 })
 
 const story = {
@@ -123,7 +136,15 @@ async function bundleOf(entries: { name: string; data: Uint8Array | string }[]):
 
 /** The entries of a small, valid bundle of one picture, or of the workflow's JSON `source`, with `change` applied. */
 function entries(
-  change: { manifest?: object; project?: object; asset?: Uint8Array; bytes?: number; extra?: string; source?: string } = {},
+  change: {
+    manifest?: object
+    project?: object
+    asset?: Uint8Array
+    bytes?: number
+    extra?: string
+    source?: string
+    model?: { id: string; data: Uint8Array }
+  } = {},
 ) {
   const bytes = change.source === undefined ? png(1) : Buffer.from(change.source)
   const asset = `${sha(bytes)}.${change.source === undefined ? 'png' : 'json'}`
@@ -134,7 +155,10 @@ function entries(
     format: FORMAT,
     name: '带来的',
     exportedAt: 0,
-    assets: [{ id: asset, bytes: change.bytes ?? bytes.length }],
+    assets: [
+      { id: asset, bytes: change.bytes ?? bytes.length },
+      ...(change.model ? [{ id: change.model.id, bytes: change.model.data.length }] : []),
+    ],
     models: [],
     plugins: [],
   }
@@ -142,6 +166,7 @@ function entries(
     { name: 'picreation-project.json', data: JSON.stringify({ ...manifest, ...change.manifest }) },
     { name: 'project.json', data: JSON.stringify({ version: FORMAT, app: '1.0.0', name: '带来的', document, ...change.project }) },
     { name: `assets/${asset}`, data: change.asset ?? bytes },
+    ...(change.model ? [{ name: `assets/${change.model.id}`, data: change.model.data }] : []),
     ...(change.extra ? [{ name: change.extra, data: 'x' }] : []),
   ]
 }
@@ -201,6 +226,51 @@ describe('a project bundle', () => {
     expect(restored?.results[0]).toMatchObject({ asset: composite, made, layers })
     for (const [index, asset] of [current, previous, composite, hidden].entries())
       expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(Buffer.from(png(index + 1)))
+  })
+
+  it('restores the assembled model and the distinct sources of both current and historical scenes', async () => {
+    const current = model(1),
+      prior = model(2),
+      made = model(3),
+      unrelated = model(4)
+    await kernel.importImage(png(1))
+    for (const file of [current, prior, made, unrelated]) await writeFile(kernel.assetPath(file.id)!, file.data)
+    const source = { ...sceneRecipe(current.id), prompt: unrelated.id }
+    const result = { ...preview, mesh: made.id, made: { recipe: sceneRecipe(prior.id), inputs: [], at: 1 } }
+    const id = await picture({ recipe: source, results: [result] })
+    expect(await kernel.cleanUnused()).toMatchObject({ count: 1 })
+    const report = await kernel.importProject({ path: await exported() })
+    const restored = readImage((await kernel.session()).document.nodes[id])
+    expect(restored).toMatchObject({ recipe: source, results: [result] })
+    for (const file of [current, prior, made]) expect(await readFile(join(report.dir, 'assets', file.id))).toEqual(file.data)
+    expect(existsSync(join(report.dir, 'assets', unrelated.id))).toBe(false)
+    const { key } = (await kernel.listProjects()).find((p) => p.dir === report.dir)!
+    expect(await kernel.projectMedia(key)).toEqual([{ ...preview, name: '图' }])
+  })
+
+  it('does not export a different model saved over the one named by the preview', async () => {
+    const original = model(1)
+    await kernel.importImage(png(1))
+    const path = kernel.assetPath(original.id)!
+    await writeFile(path, original.data)
+    await picture({ recipe: null, results: [{ ...preview, mesh: original.id }] })
+    await writeFile(path, triangle(2))
+    await expect(exported()).rejects.toThrow('内容和名字对不上')
+    expect(await readdir(join(dir, 'out'))).toEqual([])
+  })
+
+  it.each([
+    ['an absent frozen model', model(1).id, /清单缺少/],
+    ['a malformed frozen model id', `../${model(1).id}`, /三维素材记录损坏/],
+  ] as const)('rejects a scene history with %s even when the output model is present', async (_, mesh, why) => {
+    const output = model(2)
+    const result = { ...preview, mesh: output.id, made: { recipe: sceneRecipe(mesh), inputs: [], at: 1 } }
+    const params = { name: '场景', size: 200, recipe: null, current: 0, results: [result] }
+    const a = { type: IMAGE, id: 'a', position: { x: 0, y: 0 }, params }
+    const path = await bundleOf(entries({ model: output, project: { document: { nodes: { a }, edges: {} } } }))
+    const before = await openDir()
+    await expect(kernel.importProject({ path })).rejects.toThrow(why)
+    expect(await openDir()).toBe(before)
   })
 
   it('retains masks, analysis and their order in an earlier result through cleanup and a project transfer', async () => {
@@ -445,6 +515,19 @@ describe('a project bundle', () => {
     ['an asset whose size is not the one listed', () => bundleOf(entries({ bytes: 1 })), /大小和清单上的不一样/],
     ['a project of a newer format', () => bundleOf(entries({ project: { version: FORMAT + 1 } })), /更新应用后再打开/],
     ['a workflow file that is no JSON object', () => bundleOf(entries({ source: '["节点"]' })), /不是 JSON 对象/],
+    ['a model with a different hash', () => bundleOf(entries({ model: { ...model(1), data: triangle(2) } })), /内容和名字对不上/],
+    ['a non-model with its own hash', () => bundleOf(entries({ model: { id: `${sha(png(2))}.glb`, data: png(2) } })), /三维模型/],
+    [
+      'a model masquerading as media',
+      () => bundleOf(entries({ model: { id: `${sha(triangle())}.png`, data: triangle() } })),
+      /不能当作图片/,
+    ],
+    ['a model with no preview', () => bundleOf(entries({ model: model(1) })), /没有对应的项目预览/],
+    [
+      'a model over 96 MiB',
+      () => bundleOf(entries({ manifest: { assets: [{ id: model(1).id, bytes: 96 * 1024 ** 2 + 1 }] } })),
+      /超过 96 MB/,
+    ],
     [
       'a workflow file over 16 MiB',
       () => bundleOf(entries({ source: JSON.stringify({ prompt: 'x'.repeat(SOURCE_BYTES) }) })),

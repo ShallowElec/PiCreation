@@ -5,6 +5,7 @@ import { isSecret } from '../activityChanges'
 import { withoutSecrets } from '../said'
 import type { Session } from '../shared/api'
 import type { CatalogueEntry } from '../shared/catalogue'
+import { MESH_ID } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
 import { actions } from './actionIndex'
 import { MAX_TEXT } from './dispatcher'
@@ -24,6 +25,7 @@ function hidden(id: string, parent: Record<string, unknown>, key: string): boole
   const value = parent[key]
   if (typeof value === 'boolean' || value === null || value === undefined) return false
   if (key === 'invite' || key === 'last4' || key === 'lastFour') return true
+  if (key === 'mesh' && typeof value === 'string' && MESH_ID.test(value)) return true
   if (key === 'code' && ['pair.start', 'devices.pairStart', 'members.reinvite', 'peerAccept', 'peerHost'].includes(id)) return true
   if (key === 'path' && id === 'members.reinvite') return true
   if (key === 'login' && id === 'agentState') return true

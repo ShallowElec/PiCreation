@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { model3dSchema, scene3dSchema } from './scene3d'
 
 /** Tools that operate on an ordered set of local media snapshots. No asset IDs or paths in the parameters. */
 export const studioToolSchema = z.strictObject({
@@ -35,6 +36,8 @@ export const studioToolSchema = z.strictObject({
     'manga',
     'tween',
     'keyer',
+    'model3d',
+    'scene3d',
   ]),
   audio: z.literal(true).optional(),
   video: z.literal(true).optional(),
@@ -226,6 +229,8 @@ export const studioDataSchema = z.strictObject({
 export type StudioData = z.infer<typeof studioDataSchema>
 
 export const studioSpecSchema = z.discriminatedUnion('kind', [
+  model3dSchema,
+  scene3dSchema,
   z.strictObject({ kind: z.literal('ink'), style: z.union([z.literal(0), z.literal(1)]) }),
   z.strictObject({
     kind: z.literal('pins'),

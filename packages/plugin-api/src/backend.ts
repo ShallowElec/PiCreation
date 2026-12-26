@@ -307,6 +307,8 @@ export interface GenerateRequest {
   task?: Capability
   /** The files a task works on, such as the picture to cut out or the video to interpolate. */
   media?: string[]
+  /** Local binary glTF inputs in scene-object order, separate from their ordinary previews in `media`. */
+  meshes?: string[]
   /** What a task takes beyond the fields here, such as `segment`'s points or how many frames to add between two. */
   params?: Record<string, JobState>
   /**
@@ -385,6 +387,8 @@ export interface Made {
   trajectory?: { x: number; y: number; t: number }[]
   /** Structured evidence for the requested local editing operation, attached to its first output. */
   studioData?: StudioData
+  /** Self-contained GLB file in the job folder, accompanying a single 3D studio render. */
+  mesh?: string
   /** The seed used, when the backend has one. */
   seed?: number
   /** What the run cost. Left out by `resume` when the provider does not say it: the app goes by what the job was sent at. */

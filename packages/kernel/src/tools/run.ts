@@ -71,6 +71,11 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
           ...(studio && {
             studio: [
               `inspect_item with result:${index + 1}`,
+              ...(r.mesh
+                ? [
+                    `GLB available for scene3d or export_studio glb; ${kindOf(r)} preview${r.duration ? ` ${r.duration}s` : ''}${r.fps ? ` ${r.fps} fps` : ''}`,
+                  ]
+                : []),
               ...(r.layers ? [`${plural(r.layers.length, 'layer')}; edit_layers or export_layers`] : []),
               ...(r.tracking ? ['mask and trajectory; reuse with edit_studio or motion'] : []),
               ...(r.extras ? [plural(r.extras.length, 'extra')] : []),
@@ -151,11 +156,16 @@ const STANDS: Record<JobStatus, (at: string) => string> = {
   unknown: (at) => `${at} does not say how it stands. Call recover_run again later, or ask the person to look there.`,
 }
 
-/** What a run of `nodes` would install first: FFmpeg, which everything that makes or edits a video on this machine needs. */
+/** Motion transfer decodes a video even when the scene renders only one frame. */
 export async function missingFor({ session, missing }: ToolContext, nodes: string[], document = session.bus.document) {
   const video = nodes.some((node) => {
     const p = readImage(document.nodes[node])
-    return p?.recipe?.output === 'video' || p?.results.some((r) => kindOf(r) === 'video')
+    const spec = p?.recipe?.creation?.studio?.spec
+    return (
+      p?.recipe?.output === 'video' ||
+      (spec?.kind === 'scene3d' && spec.objects.some((o) => o.rig?.motion !== undefined)) ||
+      p?.results.some((r) => kindOf(r) === 'video')
+    )
   })
   return video ? missing('ffmpeg') : null
 }

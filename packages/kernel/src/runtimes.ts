@@ -31,7 +31,14 @@ export interface Machine {
   run(
     command: string,
     args: string[],
-    options?: { env?: Record<string, string>; timeout?: number; timedOut?: string; failed?(stderr: string): void },
+    options?: {
+      env?: Record<string, string>
+      inherit?: boolean
+      signal?: AbortSignal
+      timeout?: number
+      timedOut?: string
+      failed?(stderr: string): void
+    },
   ): Promise<string | null>
   exists(path: string): Promise<boolean>
   /** Whether the file holds these bytes (as text), e.g. a library naming another it loads; false when unreadable. */
@@ -46,7 +53,8 @@ export const thisMachine: Machine = {
   env: process.env,
   run: (command, args, options = {}) => {
     const timeout = options.timeout ?? 15_000
-    const ran = exec(command, args, { timeout, env: { ...process.env, ...options.env }, windowsHide: true }).then(
+    const env = options.inherit === false ? options.env : { ...process.env, ...options.env }
+    const ran = exec(command, args, { timeout, env, signal: options.signal, windowsHide: true }).then(
       (r) => r.stdout,
       (error: { killed?: boolean; stderr?: string }) => {
         if (error.killed && options.timedOut) throw new Error(options.timedOut)
@@ -108,13 +116,13 @@ interface Job {
 /** One of the app's runtimes; its name and purpose are the app manifest's `components`. */
 export interface Runtime {
   id: ComponentId
-  /** Found on the machine, not downloaded by the app. */
-  system(): Promise<Found | null>
+  /** Found on the machine, not downloaded by the app. Only a locked Python environment asks for a specific minor. */
+  system(minor?: string): Promise<Found | null>
   /** The app's own: come with it (`bundled`), or downloaded by it earlier. */
-  ours(): Promise<Found | null>
+  ours(minor?: string): Promise<Found | null>
   /** The newest version there is and its download size, when that can be known. */
   latest?(): Promise<{ version: string; size: number } | null>
-  install(job: Job): Promise<void>
+  install(job: Job, minor?: string): Promise<void>
   /** Where its downloads live; removing it deletes this folder. */
   dir: string
   /** Why it cannot be used on this machine at all (e.g. no NVIDIA driver, or one too old), or null when it can. */
@@ -212,42 +220,72 @@ function uv(m: Machine, root: string, net: RuntimeNet): Runtime {
 
 /** The oldest Python the app takes, as major and minor. */
 export const MIN_PYTHON = [3, 10]
+/** The component's own install and the version shown when several are installed. */
+export const DEFAULT_PYTHON = '3.12'
 const pythonVersion = (text: string | null) => /Python (\d+)\.(\d+)\.(\d+)/.exec(text ?? '')
 const recentEnough = (v: RegExpExecArray | null) =>
   !!v && (Number(v[1]) > MIN_PYTHON[0]! || (Number(v[1]) === MIN_PYTHON[0] && Number(v[2]) >= MIN_PYTHON[1]!))
 
 function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<Found | null>): Runtime {
   const dir = join(root, 'python')
-  const check = async (path: string): Promise<Found | null> => {
+  // A user's uv settings must not redirect a build, override a mirror or put the cache outside the app.
+  const vars = () => ({
+    ...Object.fromEntries(Object.entries(m.env).filter(([key, value]) => value !== undefined && !key.startsWith('UV_'))),
+    UV_NO_CONFIG: '1',
+    UV_CACHE_DIR: join(root, 'uv-cache'),
+  })
+  const check = async (path: string, minor?: string): Promise<Found | null> => {
     // A virtual environment belongs to some project; plugins get a Python of their own instead.
     if (await m.exists(join(dirname(dirname(path)), 'pyvenv.cfg'))) return null
     const v = pythonVersion(await m.run(path, ['--version']))
-    return recentEnough(v) ? { path, version: `${v![1]}.${v![2]}.${v![3]}` } : null
+    if (!v || !recentEnough(v) || (minor && `${v[1]}.${v[2]}` !== minor)) return null
+    return { path, version: `${v[1]}.${v[2]}.${v[3]}` }
+  }
+  const ours = async (minor?: string): Promise<Found | null> => {
+    const prefix = minor ? `cpython-${minor}.` : 'cpython-'
+    const names = (await readdir(dir).catch(() => [])).filter((name) => name.startsWith(prefix))
+    const preferred = `cpython-${DEFAULT_PYTHON}.`
+    if (!minor) names.sort((a, b) => Number(b.startsWith(preferred)) - Number(a.startsWith(preferred)))
+    for (const name of names) {
+      const path = m.platform === 'win32' ? join(dir, name, 'python.exe') : join(dir, name, 'bin', 'python3')
+      const found = (await m.exists(path)) && (await check(path, minor))
+      if (found) return found
+    }
+    return null
   }
   return {
     id: 'python',
     dir,
-    async system() {
+    async system(minor) {
       // uv knows the Pythons it and the system installed; the plain names on PATH are the next best guess.
       const tool = await uvOf()
-      const managed = tool && (await m.run(tool.path, ['python', 'find', '--system', `>=${MIN_PYTHON.join('.')}`]))?.trim()
-      for (const path of [managed, await onPath(m, 'python3'), await onPath(m, 'python')]) {
-        const found = path ? await check(path) : null
+      if (tool) {
+        const managed = (
+          await m.run(tool.path, ['python', 'find', '--system', minor ?? `>=${MIN_PYTHON.join('.')}`], {
+            inherit: false,
+            env: { ...vars(), UV_PYTHON_DOWNLOADS: 'never' },
+          })
+        )?.trim()
+        const found = managed && (await check(managed, minor))
+        if (found) return found
+      }
+      for (const name of minor ? [`python${minor}`, 'python3', 'python'] : ['python3', 'python']) {
+        const path = await onPath(m, name)
+        const found = path && (await check(path, minor))
         if (found) return found
       }
       return null
     },
-    async ours() {
-      for (const name of await readdir(dir).catch(() => [])) {
-        const path = m.platform === 'win32' ? join(dir, name, 'python.exe') : join(dir, name, 'bin', 'python3')
-        if (name.startsWith('cpython-') && (await m.exists(path))) return check(path)
-      }
-      return null
-    },
-    async install(job) {
+    ours,
+    async install(job, minor = DEFAULT_PYTHON) {
+      // A concurrent request may have finished between discovery and this install's turn.
+      if (await ours(minor)) return
+      job.signal.throwIfAborted()
       const tool = await job.need('uv')
-      // Kept to its own folder: no python3.12 in ~/.local/bin and no Windows registry entry, so removing it is clean.
-      const args = ['python', 'install', '3.12', '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
+      job.signal.throwIfAborted()
+      const inherited = vars()
+      // Kept to its own folder: no executables in ~/.local/bin and no Windows registry entry, so removing it is clean.
+      const args = ['python', 'install', minor, '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
       // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it. A
       // mirror may lack the build this uv asks for, which only asking tells, so the sources are tried in turn.
       let failure = new Error('没有可用的下载源')
@@ -255,13 +293,21 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
         // A removal waits for the install, which need not go on to the next source.
         job.signal.throwIfAborted()
         let said = ''
-        if ((await m.run(tool, args, { env, timeout: 15 * 60_000, failed: (stderr) => (said = stderr) })) !== null) {
+        const result = await m.run(tool, args, {
+          inherit: false,
+          env: { ...inherited, ...env },
+          signal: job.signal,
+          timeout: 15 * 60_000,
+          failed: (stderr) => (said = stderr),
+        })
+        job.signal.throwIfAborted()
+        if (result !== null) {
           // Which source served it tells a slow or failing mirror apart when a user sends the log.
-          console.log(`[components] python: uv installed Python 3.12 from ${source.name}`)
+          console.log(`[components] python: uv installed Python ${minor} from ${source.name}`)
           return
         }
         const lines = said.split('\n').flatMap((line) => line.trim() || [])
-        const { message, detail } = installFailure(new UvError('python install', lines, null), '安装 Python 3.12 时出错：重试')
+        const { message, detail } = installFailure(new UvError(`python install ${minor}`, lines, null), `安装 Python ${minor} 时出错：重试`)
         failure = new Error(message, { cause: `「${source.name}」\n${detail}` })
       }
       throw failure

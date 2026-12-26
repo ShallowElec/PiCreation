@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-workshop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
-  "name": "本机图像与视频工坊",
-  "description": "提线、追踪、矢量化、调色、试衣、抠像、消除、漫画拆解与补间，均在本机运行。每项工具可单独安装，部分模型限制商用，请先确认许可。",
+  "name": "本机图像、视频与 3D 工坊",
+  "description": "在本机提线、追踪、矢量化、调色、试衣、抠像、消除、拆解漫画、补间，或用图片建模、编辑 3D 场景并渲染图片和视频。每项工具可单独安装，部分模型限制商用，请先确认许可。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-workshop",
-  "engines": { "@picreation/plugin-api": "^0.7.10" },
+  "engines": { "@picreation/plugin-api": "^0.7.11" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [
@@ -161,6 +161,37 @@
             "offer": "corridorkey-2-0"
           }
         ]
+      },
+      {
+        "id": "workshop-model3d",
+        "name": "TripoSR 图片建模",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "stabilityai/TripoSR@5b521936b01fbe1890f6f9baed0254ab6351c04a",
+            "name": "TripoSR",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee",
+            "offer": "triposr-v1"
+          }
+        ]
+      },
+      {
+        "id": "workshop-scene3d",
+        "name": "3D 场景与动作迁移",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "google/mediapipe/pose_landmarker_lite/float16@1",
+            "name": "MediaPipe Pose Landmarker Lite v1",
+            "precision": "FP16",
+            "format": "MediaPipe Tasks",
+            "sha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+            "offer": "stage-pose-v1",
+            "note": "动作迁移使用姿态模型。场景渲染和骨骼绑定在本机处理器上运行。"
+          }
+        ]
       }
     ],
     "pythonEnvs": [
@@ -263,6 +294,26 @@
         "project": "python/keyer/",
         "python": "3.12",
         "torch": true
+      },
+      {
+        "id": "workshop-model3d",
+        "backend": "workshop-model3d",
+        "name": "TripoSR 图片建模环境",
+        "note": "PyTorch、前景分离和网格贴图工具，可用处理器或 NVIDIA 显卡。",
+        "bytes": 4000000000,
+        "project": "python/model3d/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-scene3d",
+        "backend": "workshop-scene3d",
+        "name": "3D 场景与动作迁移环境",
+        "note": "Blender 后台渲染与 MediaPipe 姿态检测，无需独立显卡。",
+        "bytes": 700000000,
+        "project": "python/scene3d/",
+        "python": "3.11",
+        "torch": false
       }
     ]
   }

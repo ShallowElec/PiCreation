@@ -3,7 +3,7 @@
  * type and formats yet to come are covered. Studio text is not permission to include a file in an export.
  */
 import { studioDataSchema } from '@picreation/plugin-api'
-import { ASSET_ID } from './shared/mediaId'
+import { ASSET_ID, MESH_ID, SOURCE_ID } from './shared/mediaId'
 import { studioSchema } from './shared/studio'
 
 /** A file of a project's assets/ folder. */
@@ -24,8 +24,10 @@ export function referencedAssets(values: unknown[]): Set<string> {
   while (stack.length) {
     const value = stack.pop()
     if (typeof value === 'string') {
-      if (ASSET_ID.test(value)) found.add(value)
+      if (SOURCE_ID.test(value)) found.add(value)
     } else if (typeof value === 'object' && value !== null) {
+      // Only previews link models. Keep a recognizable link even when its card is damaged, never a name or prompt.
+      if ('asset' in value && 'mesh' in value && typeof value.mesh === 'string' && MESH_ID.test(value.mesh)) found.add(value.mesh)
       if ('studioData' in value && studioDataSchema.safeParse(value.studioData).success) {
         for (const [key, v] of Object.entries(value)) if (key !== 'studioData') stack.push(v)
         continue

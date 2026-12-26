@@ -84,8 +84,10 @@ export class Handles {
    */
   id(kind: HandleKind, value: string, at: string): string {
     const shape = SHAPE.exec(value)
-    if (!shape)
-      throw new KernelError('invalid', `${at}: "${value}" is not a handle. Use the short handles tools return, such as ${kind}12.`)
+    if (!shape) {
+      const label = /^[\w-]{1,64}$/.test(value) ? `"${value}"` : 'This value'
+      throw new KernelError('invalid', `${at}: ${label} is not a handle. Use the short handles tools return, such as ${kind}12.`)
+    }
     const given = shape[1] as string
     if (given !== kind) {
       const what = given in KINDS ? `a ${KINDS[given as HandleKind]}` : 'no kind of record'
