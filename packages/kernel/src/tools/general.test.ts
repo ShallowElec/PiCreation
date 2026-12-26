@@ -162,6 +162,22 @@ it('asks once for independent risky lines while applying what does not wait', as
   expect(session.questions!.pending().map((q) => q.lines.map((l) => l.title))).toEqual([['更改偏好设置', '给 example.platform 存一个密钥']])
 })
 
+it('does not let an agent consent to sending a project picture for layout planning', async () => {
+  const { call } = await setup()
+  const request = {
+    id: 'a'.repeat(32),
+    provider: 'faux',
+    model: 'vision',
+    width: 1024,
+    height: 768,
+    prompt: '',
+    asset: '1'.repeat(64) + '.png',
+  }
+  const result = await call([{ id: 'agentLayout', args: [request] }], {}, 'bypass')
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('Only the person')
+})
+
 it('executes only the lines the person approved and never lets the tool answer its own question', async () => {
   const { call } = await setup()
   const lines = [note('要'), note('不要')]

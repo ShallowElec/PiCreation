@@ -26,6 +26,14 @@ it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], s
     'uninstalled',
     false,
   ],
+  ['a disconnected service whose model store is unreachable', { ready: false, library: { items: [] } }, [], 'uninstalled', false],
+  [
+    'an engine with no build for this machine',
+    { ready: false, library: { items: [], unsupported: '需要 AVX2' } },
+    [],
+    'uninstalled',
+    false,
+  ],
   ['a platform that refused its key', { cloud: true, key: { state: 'invalid', reason: '401' } }, [], 'key', false],
   ['a platform the last check did not reach', { cloud: true, key: { state: 'unknown', offline: true } }, [], undefined, true],
 ])('a model on %s stands as its engine or platform does', (_, backend, envs, state, away) => {

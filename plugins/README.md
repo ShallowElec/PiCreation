@@ -15,6 +15,12 @@ Each folder here is one plugin, built in with the app. A new plugin is a pull re
 
 Merging to `main` publishes each plugin's archive and the signed catalog the app installs from (`.github/workflows/plugins-publish.yml`). A published version never changes, so bump `version` with every change to what the archive holds (all but tests, `node_modules`, `package.json` and `tsconfig.json`), or publishing fails. [blocked.json](blocked.json) lists the versions the app stops, each `{ "id", "versions", "reason" }`: `versions` is `*`, one version or a caret range, and `reason` is in Chinese, for the user.
 
+### Local engine measurements
+
+Set `BackendCatalog.local` only for an engine running on this computer, and `profile` when a configuration such as offload changes its performance. In `contributes.backends[].variants`, identify the exact model revision, precision, format and weight hash (or service model id), and the library `offer` for downloading it. Only equivalent releases share a revision; never group by family or file name.
+
+For each `benchmarks` entry, cite the test over HTTPS and report only the conditions it gives. `standard` means a controlled PiCreation test, `upstream` a published result. Use `total` only for a whole request, with time in seconds and measured peaks in bytes. Label loads, warm or cold runs, steps and denoising passes separately. Leave undisclosed values out, including the date. Describe quality tradeoffs and unusual test conditions in Chinese.
+
 ## Trust
 
 A plugin runs with the app's rights: it declares no permissions, and the app asks nothing when it is installed or updated. Users are kept safe by review and the block list instead: every change to a plugin here is a pull request its owner and the maintainer review, the catalog the app installs from is signed, and [blocked.json](blocked.json) stops a version that turns out harmful. The app ignores the `capabilities` field that older manifests have.

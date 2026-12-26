@@ -267,12 +267,15 @@ it('goes back for good to the build before one just installed that ends as it st
   const gone = { runs: ['cpu'], says: 'Vulkan 版引擎无法启动，已改回 CPU 版' }
   const first = await setUp('vulkan', [SDXL], { vulkan: 'crashes' }, [], 'cpu')
   expect(first.backend.catalog()).toMatchObject({ ready: true, engine: { version: TAG } })
+  expect(first.backend.catalog()).toMatchObject({ local: true, models: [{ processorOnly: true }] })
   expect(standing(first, 'vulkan')).toEqual(gone)
   await writeFile(join(first.work, 'fake.json'), '{}')
   const again = await open([SDXL])
   expect(standing(again, 'vulkan')).toEqual(gone)
   await again.backend.library!.use!('engine:vulkan')
   expect(standing(again, 'vulkan')).toEqual({ runs: ['vulkan'], says: undefined })
+  expect(again.backend.catalog().local).toBe(true)
+  expect(again.backend.catalog().models[0]?.processorOnly).toBeUndefined()
 })
 
 it('keeps a build the person chose by hand in use though it does not start, and says why it does not run', async () => {

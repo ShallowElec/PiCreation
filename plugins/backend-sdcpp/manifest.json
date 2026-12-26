@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-sdcpp",
-  "version": "0.1.7",
+  "version": "0.1.9",
   "license": "Apache-2.0",
   "name": "stable-diffusion.cpp",
   "description": "在本机运行 GGUF 和 safetensors 模型，没有 NVIDIA 显卡、显存较小或用 AMD、Intel 显卡和 Apple 芯片时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-sdcpp",
   "engines": {
-    "@picreation/plugin-api": "^0.7.2"
+    "@picreation/plugin-api": "^0.7.4"
   },
   "host": "host/index.ts",
   "contributes": {
@@ -16,7 +16,48 @@
       {
         "id": "sdcpp",
         "name": "stable-diffusion.cpp",
-        "components": ["cuda-12", "cudart-12", "ffmpeg"]
+        "components": ["cuda-12", "cudart-12", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "qwen-image-edit-2511",
+            "name": "Qwen-Image-Edit-2511",
+            "precision": "Q4_K_M",
+            "format": "GGUF",
+            "sha256": "07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8",
+            "offer": "model:qwen-image-edit-2511",
+            "note": "需 8 GB 显存，使用四步 Lightning LoRA",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/ShallowElec/PiCreation/blob/fe1b94cd60aa243283ed51841398f7973e6b4d0d/plugins/backend-sdcpp/README.md#models-and-runs",
+                "os": "Linux",
+                "output": "image",
+                "inputs": 3,
+                "steps": 4,
+                "phase": "total",
+                "seconds": 43,
+                "note": "PiCreation 项目使用 CUDA 测试，显存余量为 7.0、7.2 或 11.1 GiB。未公布具体显卡型号、尺寸和加载时间。"
+              }
+            ]
+          },
+          {
+            "revision": "flux-2-klein-4b",
+            "name": "FLUX.2 klein 4B",
+            "precision": "Q4_0",
+            "format": "GGUF",
+            "sha256": "d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4",
+            "offer": "model:flux2-klein-4b"
+          },
+          {
+            "revision": "stable-diffusion-v1-5-pruned-emaonly",
+            "name": "Stable Diffusion 1.5",
+            "precision": "Q8_0",
+            "format": "GGUF",
+            "sha256": "d0555243938c62faeefb4ac93f6c7a053ad373a4290c5256bce229aeb193bf94",
+            "offer": "model:sd15-q8",
+            "note": "可只用 CPU 运行"
+          }
+        ]
       }
     ]
   }

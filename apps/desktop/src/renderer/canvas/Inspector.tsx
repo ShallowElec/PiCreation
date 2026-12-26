@@ -694,7 +694,7 @@ export function RecipeSections({
               {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
             </Chip>,
           )}
-        {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} shown={choosingModel} />)}
+        {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} node={id} shown={choosingModel} />)}
         {field(
           '运行于',
           hasPlace(backend, recipe.model) ? (

@@ -306,6 +306,7 @@ export function AddPanel({
             tier={store.state.settings.tier}
             ask
             places={requested.places}
+            close={close}
             choose={(where) => void select(where).catch(failed)}
             onKeys={(plugin) => {
               close()
@@ -472,7 +473,7 @@ function AboutCard({ row, left }: { row: AddRow; left: number }) {
             <Stat label="价格">{about.cost}</Stat>
           ) : (
             about.seconds !== undefined && (
-              <Stat label="时间" mono>
+              <Stat label="模型估算" mono>
                 约 {Math.max(1, Math.round(about.seconds))} 秒
               </Stat>
             )

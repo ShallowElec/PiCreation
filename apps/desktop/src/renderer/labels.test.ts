@@ -1,22 +1,9 @@
 import type { Capability, Choice } from '@picreation/plugin-api'
-import type { BackendModel } from '@picreation/kernel/shared/api'
 import type { NodeRecord } from '@picreation/core'
-import { defaultRecipe, IMAGE, type Result } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import {
-  byFamily,
-  capabilityTags,
-  dateTime,
-  howMany,
-  modelName,
-  modelTitle,
-  needsText,
-  pasteText,
-  priceText,
-  runSeconds,
-  shownPath,
-} from './labels'
+import { byFamily, capabilityTags, dateTime, howMany, modelName, modelTitle, needsText, pasteText, priceText, shownPath } from './labels'
 
 describe('priceText', () => {
   it.each([
@@ -80,43 +67,7 @@ describe('pasteText', () => {
   })
 })
 
-describe('runSeconds', () => {
-  const model = (id: string, backend: string, capabilities: Capability[], seconds?: number): BackendModel => ({
-    id,
-    name: id,
-    tiers: ['standard'],
-    backend,
-    capabilities,
-    ...(seconds === undefined ? {} : { seconds }),
-  })
-  const recipe = defaultRecipe(
-    { model: '', tier: '', width: 512, height: 512, count: 1 },
-    { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
-  )
-  const provenance = (backend: string) => ({ app: '0.1.0', backend: { id: backend, plugin: 'p', version: '1.0.0' }, models: [] })
-  const run = (of: string, ms?: number, on?: string): Result => ({
-    asset: `${'0'.repeat(64)}.png`,
-    width: 512,
-    height: 512,
-    made: {
-      recipe: { ...recipe, model: of },
-      inputs: [],
-      seed: 0,
-      ...(ms === undefined ? {} : { ms }),
-      ...(on === undefined ? {} : { provenance: provenance(on) }),
-    },
-  })
-  const runs = [run('sdxl', 4000), run('sdxl', 60000), run('sdxl', 6400), run('flux', 90000), run('sdxl'), run('sdxl', 1000, 'fal')]
-
-  it.each<[string, BackendModel, number | undefined]>([
-    ['the speed its backend declares over the measured one', model('sdxl', 'diffusers', ['text-to-image'], 2.4), 2.4],
-    ['the median of its own measured runs on its backend', model('sdxl', 'diffusers', ['text-to-image']), 6.4],
-    ['only the runs on its backend, once results say where they were made', model('sdxl', 'fal', ['text-to-image']), 5.2],
-    ['nothing with neither', model('sd15', 'diffusers', ['text-to-image']), undefined],
-  ])('tells %s', (_, m, seconds) => {
-    expect(runSeconds(m, runs)).toBe(seconds)
-  })
-
+describe('capabilityTags', () => {
   it('tags what a model can do in a fixed order', () => {
     const can: Capability[] = ['last-frame', 'image-to-video', 'control', 'references', 'inpaint', 'image-to-image']
     expect(capabilityTags(can)).toEqual(['图生图', '局部重绘', '参考图', '构图', '图生视频', '首尾帧'])

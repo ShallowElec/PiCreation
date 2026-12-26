@@ -1,6 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, CredentialInfo, EnvInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
@@ -164,6 +165,84 @@ function placeStore(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo
 
 const place = (...args: Parameters<typeof placeStore>) => mount(<Engines store={placeStore(...args)} />)
 
+it('performance keeps measured runs, published stages and measurements from other cards distinct', async () => {
+  const totalBytes = 16 * 2 ** 30
+  const gpu = 'RTX 4080'
+  const url = 'https://example.com/report'
+  const store = placeStore(
+    {
+      ready: true,
+      local: true,
+      variants: [
+        {
+          model: 'film',
+          revision: 'film-v2',
+          name: '电影模型',
+          precision: 'INT8',
+          format: 'GGUF',
+          note: '需 8 GB 显存',
+          benchmarks: [
+            { source: 'upstream', url, gpu, phase: 'step', output: 'video', seconds: 0.2, vramGiB: 16, ramGiB: 32 },
+            { source: 'standard', url: 'https://example.com/standard', gpu: 'RTX 4090', phase: 'total', output: 'video', seconds: 7 },
+          ],
+        },
+      ],
+      history: [
+        {
+          at: 12000,
+          name: '影片',
+          model: 'film',
+          build: `旧版 2.7 · ${'a'.repeat(64)}`,
+          gpu,
+          totalBytes,
+          seconds: 13.00977,
+          peakBytes: 5 * 2 ** 30,
+          work: {
+            output: 'video',
+            width: 960,
+            height: 544,
+            frames: 48,
+            fps: 24,
+            steps: 20,
+            inputs: 1,
+            mode: 'first',
+            tier: 'high',
+            settings: '123456',
+          },
+        },
+      ],
+    },
+    [],
+  )
+  store.set({ gpu: { devices: [{ name: gpu, totalBytes, index: 0 }], others: [], holders: [], pressure: 'ok' } })
+  const shown = mount(<Engines store={store} />)
+  expect(shown.text()).toContain('本机实测 1 次')
+  expect(shown.text()).not.toContain('影片')
+  await shown.click('性能详情')
+  for (const fact of [
+    '影片',
+    '旧版 2.7',
+    '总用时13.01 秒',
+    '采样峰值显存5.0 GB',
+    '配方步数20',
+    '目标帧数48',
+    '首帧',
+    'INT8',
+    '需 8 GB 显存',
+    '单步用时0.2 秒',
+    '内存容量32 GB',
+  ])
+    expect(shown.text()).toContain(fact)
+  expect(shown.text()).not.toContain('a'.repeat(64))
+  expect(shown.text()).not.toContain('RTX 4090')
+  expect(shown.links()).toContainEqual({ name: '上游测试', href: url })
+  await shown.click('其他硬件记录1')
+  expect(shown.text()).toContain('RTX 4090')
+  expect(shown.links()).toContainEqual({ name: 'PiCreation 标准测试', href: 'https://example.com/standard' })
+  await shown.click('收起性能详情')
+  expect(shown.text()).not.toContain('RTX 4090')
+})
+
 it('an engine’s address and login, which its plugin keeps as credentials, are set on its card', async () => {
   const shown = place({ problem: '无法连接到 WebUI' }, [
     { key: 'url', type: 'text', title: 'WebUI 地址', optional: true, saved: false },
@@ -172,6 +251,37 @@ it('an engine’s address and login, which its plugin keeps as credentials, are 
   await shown.click('版本与设置')
   expect(shown.text()).toContain('WebUI 地址')
   expect(shown.text()).toContain('API 登录')
+})
+
+it('engines from one plugin show only their own description, connection action and credentials', async () => {
+  const store = placeStore({ library: build('available') }, [
+    { key: 'other', type: 'text', title: '其他地址', saved: true },
+    { key: 'url', type: 'text', title: '服务地址', saved: false },
+    { key: 'token', type: 'secret', title: '服务密钥', saved: false },
+  ])
+  const backend = store.state.backend
+  const service = { ...backend.backends[0]!, id: 'service', name: '服务', library: undefined, problem: '服务不可达' }
+  const entry = { plugin: 'acme.engine', version: '1', enabled: true, builtIn: true, kind: 'backends' } as const
+  store.set({
+    backend: { ...backend, backends: [...backend.backends, service] },
+    contributions: {
+      entries: [
+        { ...entry, id: 'service', data: { name: '服务', description: '使用自建服务', credentialKeys: ['url', 'token'] } },
+        { ...entry, id: 'e', data: { name: '引擎', description: '离线运行', credentialKeys: [] } },
+      ],
+    },
+  })
+  const shown = mount(<Engines store={store} />)
+  expect(shown.text()).toContain('离线运行')
+  expect(shown.text()).toContain('使用自建服务')
+  expect(shown.text()).not.toContain('服务不可达')
+  expect(shown.said().filter((name) => name === '安装' || name === '连接')).toEqual(['安装', '连接'])
+  await shown.click('版本与设置')
+  expect(shown.headings()).not.toContain('连接')
+  await shown.click('连接')
+  expect(shown.text()).toContain('服务地址')
+  expect(shown.text()).toContain('服务密钥')
+  expect(shown.text()).not.toContain('其他地址')
 })
 
 it('opened for an engine’s plugin, as from 插件, its card shows its address unfolded', () => {
@@ -216,6 +326,29 @@ it('a pasted key is saved, and the card shows the check the kernel then makes, a
   expect(saved).toHaveBeenCalledWith('acme.engine', 'apiKey', 'sk-pasted-0123456789')
   expect(shown.text()).toContain('检查中')
   expect(checked).not.toHaveBeenCalled()
+})
+
+it('安装 shows the recommended build’s size and starts just that download without configuring a service', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const items: LibraryItem[] = [
+    { id: 'engine:cpu', kind: 'engine', name: 'CPU', state: 'available', size: 11e6 },
+    { id: 'engine:cuda', kind: 'engine', name: 'CUDA', state: 'available', size: 51e6, recommended: true },
+  ]
+  const shown = place({ library: { items } }, [{ key: 'url', type: 'text', title: '服务地址', optional: true, saved: false }])
+  await shown.click('安装51 MB')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['engine:cuda'], 'e')
+})
+
+it('a failed install says why even if another build runs, and 重试 downloads the failed build again', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const items: LibraryItem[] = [
+    { id: 'engine:cpu', kind: 'engine', name: 'CPU', state: 'installed', active: true },
+    { id: 'engine:cuda', kind: 'engine', name: 'CUDA', state: 'failed', problem: '安装包校验失败' },
+  ]
+  const shown = place({ ready: true, library: { items } }, [])
+  expect(shown.text()).toContain('安装包校验失败')
+  await shown.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['engine:cuda'], 'e')
 })
 
 it('an engine being installed says how much of its build has come, and offers no update choice until it is there', () => {
@@ -420,6 +553,18 @@ it('an installed engine with no model says so on hover and leads to the model li
   expect(shown.tagged('span').some((a) => a['data-tip'] === '未安装：还没有模型')).toBe(true)
   await shown.click('打开模型库')
   expect(store.state.place).toEqual({ ...placeAt('models'), from: CANVAS })
+})
+
+it('a newly installed engine with no weights opens 获取模型 at its own downloadable model', async () => {
+  const items: LibraryItem[] = [
+    { id: 'engine:cpu', kind: 'engine', name: 'CPU', state: 'installed', active: true },
+    { id: 'qwen:q4_k', kind: 'model', name: 'Qwen · Q4_K', state: 'available' },
+  ]
+  const store = placeStore({ noModels: true, library: { items } }, [])
+  const shown = mount(<Engines store={store} />)
+  expect(shown.text()).toContain('缺少模型')
+  await shown.click('获取模型')
+  expect(store.state.place).toEqual({ ...placeAt('sites'), setting: itemOffered('e', 'qwen:q4_k'), from: CANVAS })
 })
 
 it('an installed engine that fails to start shows 未启动 and why, though it lists no model', () => {
@@ -979,6 +1124,16 @@ it('a key check that cannot reach the platform says so, though the card still sh
   const shown = platformWith({ name: '甲平台', key: { state: 'invalid', reason: 'API 密钥无效' } })
   await shown.click('检查密钥')
   expect([vi.mocked(toast).mock.calls, shown.text().includes('密钥无效')]).toEqual([[['连不上「甲平台」，没能重新检查密钥']], true])
+})
+
+it('a service without any build for this machine explains why 安装 is unavailable and still offers 连接', async () => {
+  const shown = place({ library: { items: [], unsupported: '需要 AVX2' } }, [
+    { key: 'url', type: 'text', title: '服务地址', optional: true, saved: false },
+  ])
+  const install = shown.tagged('button').find((a) => a['aria-label'] === '安装')
+  expect([install?.['aria-disabled'], install?.['aria-description']]).toEqual(['true', '不支持：需要 AVX2'])
+  await shown.click('连接')
+  expect(shown.text()).toContain('服务地址')
 })
 
 it('an engine no build of which runs on this machine greys 安装 in place with 不支持 and why, and still lists its builds', async () => {

@@ -768,6 +768,7 @@ export class PluginManager {
       name: data.name,
       plugin,
       version,
+      ...(data.variants ? { variants: data.variants } : {}),
       recipeFields: recipeFields.filter((f) => f.plugin === plugin).map((f) => f.id),
       ...(this.#found.some((p) => p.manifest.id === plugin && p.manifest.meta) ? { generated: true } : {}),
     }))

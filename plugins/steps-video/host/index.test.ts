@@ -165,9 +165,78 @@ describe('the steps on an engine', () => {
     ['延长', 'extend', { prompt: '', seconds: 5 }],
     ['音效', 'soundtrack', sound],
     ['配音', 'voiceover', voice],
+    ['提取人声', 'isolate-speech', { model: '' }],
+    ['修复音频', 'restore-audio', { model: '' }],
+    ['自动字幕', 'caption', { model: '', language: 'auto' }],
   ])('%s needs the task it plans', async (_, step, settings) => {
     const plan = await plugin().runner(step).plan(call(settings))
     expect((await needs()).get(step)).toEqual(plan.calls.map((c) => c.task))
+  })
+
+  it.each([
+    ['upscale', { factor: 4 }],
+    ['soundtrack', { ...sound, keep: false }],
+    ['voiceover', voice],
+  ] as const)('%s keeps version 1 settings and leaves model selection to the app', async (step, settings) => {
+    const { runner, videos } = plugin()
+    const r = runner(step)
+    const migrated = r.migrate!(settings, 1)
+    expect(migrated).toEqual({ ...settings, model: '' })
+    const { ctx, asked } = context(videos, step === 'upscale' ? { kind: 'video', video: SOURCE } : { kind: 'audio' })
+    const plan = await r.plan(call(migrated))
+    await r.run(call(migrated), ctx)
+    expect(plan.calls[0]).not.toHaveProperty('model')
+    expect(asked[0]![1]).not.toHaveProperty('model')
+  })
+
+  it.each([
+    ['upscale', 'video-upscale', { factor: 2 }, 'realcugan', { media: [INPUT], params: { factor: 2 }, width: 2560, height: 1440 }],
+    ['upscale', 'video-upscale', { factor: 4 }, 'realesrgan', { media: [INPUT], params: { factor: 4 }, width: 5120, height: 2880 }],
+    ['soundtrack', 'video-to-audio', sound, 'controlfoley', { media: [INPUT], prompt: sound.prompt }],
+    ['voiceover', 'text-to-speech', voice, 'kokoro', { prompt: voice.text }],
+    ['voiceover', 'text-to-speech', voice, 'qwen3-tts', { prompt: voice.text }],
+    ['voiceover', 'text-to-speech', voice, 'kokoro:q8_0', { prompt: voice.text }],
+  ] as const)('%s uses the selected model for both pricing and execution', async (step, task, settings, model, request) => {
+    const { runner, videos } = plugin()
+    const { ctx, asked } = context(videos, step === 'upscale' ? { kind: 'video', video: SOURCE } : { kind: 'audio' })
+    const input = call({ ...settings, model })
+    const plan = await runner(step).plan(input)
+    await runner(step).run(input, ctx)
+    expect(plan.calls).toMatchObject([{ task, model }])
+    expect(asked).toMatchObject([[task, { ...request, model }]])
+  })
+
+  it.each([
+    ['isolate-speech', 'dbs-tiger'],
+    ['restore-audio', 'overtone'],
+  ])('%s replaces the original sound without changing the length of the picture', async (step, model) => {
+    const { runner, videos, ran } = plugin()
+    const { ctx, asked } = context(videos, { kind: 'audio' })
+    const input = call({ model })
+    const { output, calls } = await runner(step).plan(input)
+    const { outputs } = await runner(step).run(input, ctx)
+    expect(calls).toEqual([{ task: step, model, width: 1280, height: 720, duration: 4 }])
+    expect(asked).toEqual([[step, { model, media: [INPUT], width: 1280, height: 720, duration: 4 }]])
+    const mux = ran.find((args) => args.at(-1) === outputs[0]?.path)!
+    expect(mux.filter((_, i) => mux[i - 1] === '-i')).toEqual([INPUT, '/run/engine/answer-1.wav'])
+    expect(mux.filter((_, i) => mux[i - 1] === '-map')).toEqual(['0:v:0', '1:a:0'])
+    expect(mux[mux.indexOf('-t') + 1]).toBe('4')
+    expect(outputs[0]).toMatchObject({ ...output, kind: 'video', duration: 4 })
+  })
+
+  it.each(['auto', 'zh', 'en'])('自动字幕 sends the video and %s language to the caption model and returns its copy', async (language) => {
+    const { runner, videos } = plugin()
+    const { ctx, asked } = context(videos, { kind: 'video', video: SOURCE })
+    const model = language === 'auto' ? '' : 'asr'
+    const input = call({ language, model })
+    const { output, calls } = await runner('caption').plan(input)
+    const { outputs } = await runner('caption').run(input, ctx)
+    const size = { width: 1280, height: 720, duration: 4 }
+    const selected = model ? { model } : {}
+    expect(output).toEqual(size)
+    expect(calls).toEqual([{ task: 'video-caption', ...size, ...selected }])
+    expect(asked).toEqual([['video-caption', { ...size, ...selected, media: [INPUT], params: { language } }]])
+    expect(outputs[0]).toMatchObject({ ...size, kind: 'video', path: '/run/engine/answer-1.mp4' })
   })
 
   it('配音 without a text to read is blocked before it asks an engine', async () => {

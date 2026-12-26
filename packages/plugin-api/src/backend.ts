@@ -30,7 +30,8 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * up from what is round it: the app puts back only that, so the rest need not come back exact; `depth` answers with a
  * picture of the same size in grays, each pixel the lighter the nearer it is, as a depth `control` takes it;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
- * video sound that fits it; `text-to-speech` speaks the prompt; `camera-angle` shows what is in a picture from where
+ * video sound that fits it; `text-to-speech` speaks the prompt. `isolate-speech` and `restore-audio` return the dialogue
+ * and the restored soundtrack respectively; `video-caption` returns a copy with captions. `camera-angle` shows what is in a picture from where
  * `params` says the camera stands: `azimuth`, degrees round it from its front by way of its right side (90),
  * `elevation`, degrees above its eye level (−30 to 60), and `distance`, 1 for a medium shot, 0.6 for a close-up and 1.8
  * for a wide one; the pictures in `references` show what that picture hides. It makes a picture of the proportions
@@ -59,6 +60,9 @@ export type KnownCapability =
   | 'video-upscale'
   | 'video-to-audio'
   | 'text-to-speech'
+  | 'isolate-speech'
+  | 'restore-audio'
+  | 'video-caption'
 
 /**
  * What a backend or a model can be asked to do: a known task, or one a step plugin and a backend plugin agree on by
@@ -160,6 +164,8 @@ export interface ModelChoice extends Choice {
   levels?: Record<string, QualityLevel>
   /** What it can do; left out, what the backend's catalog says. */
   capabilities?: Capability[]
+  /** Overrides the backend's `plainInputs` for this model, e.g. an upscaler that keeps transparency. */
+  plainInputs?: boolean
   /**
    * For a model that takes no mask but edits a picture as words say (`instruct-edit`), how it is shown what to paint anew
    * (`redraw`), what to take out (`erase`) and the margins of a picture made wider (`extend`). With `redraw` it counts as
@@ -246,6 +252,10 @@ export interface BackendCatalog {
   busy?: string
   /** One sentence on what this backend is, for the models panel. */
   note?: string
+  /** The engine runs on this computer. Omit for an external service, even one that does not bill for runs. */
+  local?: true
+  /** A local runtime setting such as an offload mode that makes measurements incomparable when changed. */
+  profile?: string
   /** It runs at a provider over the network: runs cost money and need the plugin's credentials. */
   cloud?: boolean
   /** The provider's own page of what the user's account asked it for, for a job the app cannot learn the end of. */

@@ -28,6 +28,9 @@ const VERBS: Record<KnownCapability, string> = {
   'video-upscale': '放大视频',
   'video-to-audio': '给视频配音效',
   'text-to-speech': '朗读文字',
+  'isolate-speech': '提取人声',
+  'restore-audio': '修复音频',
+  'video-caption': '生成视频字幕',
 }
 
 /** What `capability` does, in words for the user; a task the app does not know is named as it is. */

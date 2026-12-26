@@ -3,7 +3,6 @@
  * frame rate, what it makes and what must not appear, 对比 for other models, whether the recipe can run here and what a
  * run takes and costs. Each menu offers only what the model takes.
  */
-import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
 import {
@@ -34,7 +33,6 @@ import {
   stepChain,
   sumCosts,
   type Recipe,
-  type Result,
   type Role,
   type Socket,
   unfitWords,
@@ -50,11 +48,12 @@ import { useMachines } from '../chrome/settings/Machines'
 import { OFFERED } from '../chrome/settings/Models'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { Engine, Text } from '../icons'
-import { modelName, pickTier, priceText as modelPriceText, runSeconds, tierName } from '../labels'
+import { modelName, pickTier, priceText as modelPriceText, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { blockedTip, FETCHES_AGAIN, Stat, StateBadge, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
+import { engineTime, planOf } from './engineTime'
 import { type ModelCheck } from './hooks/useCheck'
 import type { SaidCosts } from './prices'
 import { CatalogInstall } from './MissingNode'
@@ -981,11 +980,14 @@ function placesIn(state: State): Map<string, QueuePlace> {
     placed.plugins !== plugins ||
     placed.answers !== answers
   ) {
-    const time = timer(backend, doc)
     // A whole run: its pictures, all of them, and the edit steps it comes to after, as their last check times them.
     const took = (r: RunState) => {
       const p = readImage(doc.nodes[r.node])
-      const picture = p?.recipe ? time(p.recipe) : undefined
+      const recipe = p?.recipe
+      const picture = () =>
+        recipe && !runBlocker(backend, recipe.model)
+          ? times(engineTime(state, recipe.model, () => planOf(doc, backend, r.node, recipe)).seconds, recipe.count)
+          : undefined
       const links = p ? stepChain(p) : []
       const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, state)) : undefined
       const same = !!p && remakesSame(doc, r.node)
@@ -993,10 +995,10 @@ function placesIn(state: State): Map<string, QueuePlace> {
         return (
           runStepOf(links, r, UNNAMED, checks ?? new Map<string, StepCheck>(), same)?.etaSeconds ??
           r.etaSeconds ??
-          times(picture, 1 - r.progress)
+          times(picture(), 1 - r.progress)
         )
       if (r.state !== 'queued') return undefined
-      const made = r.kind === 'steps' ? 0 : picture
+      const made = r.kind === 'steps' ? 0 : picture()
       const steps = stepsSeconds(links, r.kind, same, checks)
       return made === undefined || steps === undefined ? undefined : made + steps
     }
@@ -1031,6 +1033,8 @@ export function staleWhy(fresh: Freshness): string | null {
 /** About how long a run takes and what it costs. */
 export interface Estimated {
   seconds?: number
+  /** Engine and evidence for the generation time, only when the run uses a single model. */
+  timing?: string
   costs: Cost[]
   /** Part of it is at a price nobody knows, which `costs` leaves out. */
   unpriced?: boolean
@@ -1052,6 +1056,7 @@ export function checked(checks: readonly Pick<ModelCheck, 'result'>[], counts: r
   const timed = fine.flatMap(({ seconds, count }) => (seconds === undefined ? [] : [seconds * count]))
   return {
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    ...(checks.length === 1 && fine[0]?.timing && { timing: fine[0].timing }),
     costs: sumCosts(fine.flatMap(({ cost, count }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
   }
 }
@@ -1119,7 +1124,9 @@ export function Estimate({ estimate, free, rate = null }: { estimate: Estimated 
     <span className="run-estimate">
       {seconds !== undefined && (
         <Stat label="预计用时" mono>
-          {aboutSeconds(seconds)}
+          <span data-tip={estimate.timing} aria-description={estimate.timing}>
+            {aboutSeconds(seconds)}
+          </span>
         </Stat>
       )}
       {costs.length > 0 ? (
@@ -1220,28 +1227,4 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pi
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`
-}
-
-/**
- * How long a run of `recipe` takes on the backend its model runs on, as that backend declares it, or as the runs of it in
- * `doc` took. Unknown while it cannot run.
- */
-export const usualSeconds = (info: BackendInfo, doc: ProjectDocument, recipe: Recipe): number | undefined =>
-  runBlocker(info, recipe.model) ? undefined : timer(info, doc)(recipe)
-
-/**
- * How long a run of a recipe takes, as `usualSeconds` says, for many recipes at once: the project's results are gathered
- * once, and each model's usual time worked out once.
- */
-function timer(info: BackendInfo, doc: ProjectDocument): (recipe: Recipe) => number | undefined {
-  let results: Result[] | undefined
-  const each = new Map<string, number | undefined>()
-  return (recipe) => {
-    if (!each.has(recipe.model)) {
-      const model = info.models.find((m) => m.id === recipe.model)
-      results ??= Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
-      each.set(recipe.model, model && !runBlocker(info, recipe.model) ? runSeconds(model, results) : undefined)
-    }
-    return times(each.get(recipe.model), recipe.count)
-  }
 }

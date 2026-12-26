@@ -55,6 +55,8 @@ export class GpuMonitor {
   readonly #timers: Timers
   #devices: GpuDevice[] = []
   #processes: GpuProcess[] = []
+  /** A plugin's processes cannot be attributed to one request while two of its requests overlap. */
+  readonly #peaks = new Map<string, { active: number; bytes: number | undefined }>()
   #sent: GpuState | undefined
   #timer: unknown
   /** The wait of the look scheduled, so a turn that starts brings it forward. */
@@ -79,6 +81,8 @@ export class GpuMonitor {
 
   /** Looks at the GPU now, tells the pages when what they show moved, and says what is free on device 0 and who holds what. */
   async measure(): Promise<Measure> {
+    // A look already under way when a request starts may belong to the preceding request.
+    const watching = this.#peaks.size ? [...this.#peaks] : undefined
     try {
       const devices = await this.#deps.devices()
       // Only nvidia-smi attributes memory to processes; without an NVIDIA GPU there is nobody to ask.
@@ -96,7 +100,31 @@ export class GpuMonitor {
     this.changed()
     const device = this.#devices[0]
     const free = device?.usedBytes === undefined ? undefined : device.totalBytes - device.usedBytes
-    return { ...(free !== undefined ? { free } : {}), held: this.#held() }
+    const held = this.#held()
+    if (
+      watching &&
+      device &&
+      this.#devices.length === 1 &&
+      !this.#processes.some((p) => device.uuid && p.device && p.device !== device.uuid)
+    ) {
+      for (const [plugin, peak] of watching) {
+        const bytes = held.get(plugin)
+        if (peak.bytes !== undefined && bytes !== undefined && bytes > peak.bytes && bytes <= device.totalBytes) peak.bytes = bytes
+      }
+    }
+    return { ...(free !== undefined ? { free } : {}), held }
+  }
+
+  /** Stops counting when called, returning only what the driver attributed to this plugin during the request. */
+  track(plugin: string): () => number | undefined {
+    const peak = this.#peaks.get(plugin) ?? { active: 0, bytes: 0 }
+    if (peak.active > 0) peak.bytes = undefined
+    peak.active++
+    this.#peaks.set(plugin, peak)
+    return () => {
+      if (--peak.active === 0) this.#peaks.delete(plugin)
+      return peak.bytes || undefined
+    }
   }
 
   /** The holders or a turn changed: tells the pages if that shows, and looks more often while a turn is held. */
@@ -108,12 +136,12 @@ export class GpuMonitor {
     this.#deps.emit(state)
   }
 
-  /** As the last look found it, with the holders as they are now. */
   /** The devices of the last look as the probe reports them, with their vendor and whether their memory is the system's. */
   devices(): readonly GpuDevice[] {
     return this.#devices
   }
 
+  /** As the last look found it, with the holders as they are now. */
   state(): GpuState {
     const held = this.#held()
     const own = new Map(this.#deps.holders().map((h) => [h.plugin, h]))

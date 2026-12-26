@@ -49,6 +49,19 @@ const answer: FauxResponseStep = (context, options) => {
   // The faux provider sees the signal stopped as the answer comes and ends the turn as stopped.
   if (prompt.includes(HOLD) && signal)
     return new Promise((resolve) => signal.addEventListener('abort', () => resolve(fauxAssistantMessage('停了。')), { once: true }))
+  // Layout requests have no tools; a vision answer requires the actual image part in the request.
+  if (!context.messages.some((m) => m.role === 'system' && m.toolsAdded?.length)) {
+    const picture = typeof last.content !== 'string' && last.content.some((c) => c.type === 'image')
+    return fauxAssistantMessage(
+      JSON.stringify({
+        prompt: picture ? '从图中提取的构图' : '灯塔海报',
+        regions: [
+          { label: 'object', caption: '白色灯塔', bbox: [0.2, 0.3, 0.7, 0.9] },
+          { label: 'text', caption: '手写标题', text: '归航', bbox: [0.1, 0.05, 0.9, 0.25] },
+        ],
+      }),
+    )
+  }
   return fauxAssistantMessage(fauxToolCall('create_pictures', { pictures: [{ prompt }] }))
 }
 

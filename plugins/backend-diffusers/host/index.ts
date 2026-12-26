@@ -51,6 +51,7 @@ export function activate(context: PluginContext): void {
   context.backends.register(backend)
   for (const rule of RULES) context.models.classify(rule)
   context.models.onChange(() => backend.find())
+  context.settings.onChange(() => backend.changed())
   context.python.onChange(ENV, () => void backend.envChanged())
   context.gpu.onReclaim(() => backend.free())
   backend.find()
@@ -86,7 +87,7 @@ class DiffusersBackend implements Backend {
     const unready = await this.#context.python.ready(ENV).then(() => undefined, messageOf)
     if (look !== this.#looks) return
     this.#unready = unready
-    this.#changed()
+    this.changed()
   }
 
   /**
@@ -119,7 +120,7 @@ class DiffusersBackend implements Backend {
 
   #show(entries: ReturnType<PluginContext['models']['list']>): void {
     this.#found = choicesFrom(entries, new Map([...this.#videos].map(([path, { row }]) => [path, row])))
-    this.#changed()
+    this.changed()
   }
 
   #problem(): string | undefined {
@@ -134,6 +135,8 @@ class DiffusersBackend implements Backend {
     const problem = this.#problem()
     return {
       ready: !problem,
+      local: true,
+      profile: vramMode(this.#context.settings.get('vram')),
       ...(problem ? { problem } : {}),
       ...(problem === NO_MODELS ? { noModels: true } : {}),
       note: '使用本机显卡通过 Hugging Face diffusers 生成图片和视频，也能抠图、选择物体和指令编辑。',
@@ -152,7 +155,7 @@ class DiffusersBackend implements Backend {
     return () => this.#listeners.delete(listener)
   }
 
-  #changed(): void {
+  changed(): void {
     for (const listener of this.#listeners) listener()
   }
 

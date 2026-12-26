@@ -72,12 +72,15 @@ const typed = dirs.filter((dir) => {
 })
 if (typed.length) run('Types', 'pnpm', [...typed.flatMap((dir) => ['--filter', `./${dir}`]), 'typecheck'])
 if (dirs.length) {
-  run('Lint', process.execPath, [
-    '--max-old-space-size=4096',
-    'node_modules/eslint/bin/eslint.js',
-    '--no-error-on-unmatched-pattern',
-    ...dirs,
-  ])
+  // As in pnpm lint, release each TypeScript project before loading the next one.
+  for (const dir of dirs) {
+    run(`Lint ${dir}`, process.execPath, [
+      '--max-old-space-size=4096',
+      'node_modules/eslint/bin/eslint.js',
+      '--no-error-on-unmatched-pattern',
+      dir,
+    ])
+  }
   run('Unit tests', 'pnpm', ['exec', 'vitest', 'run', '--passWithNoTests', ...dirs.map((dir) => `${dir}/`)])
   // The contract test names each plugin's case after its folder first.
   run('Contract', 'pnpm', ['exec', 'vitest', 'run', 'packages/kernel/src/pluginContract.test.ts', '-t', `^(${names.join('|')}) `])

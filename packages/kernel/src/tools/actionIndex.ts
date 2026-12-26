@@ -23,6 +23,8 @@ export const personOnly: Readonly<Record<string, string>> = {
   answerQuestion: 'Only the person can approve or refuse an agent’s work.',
   stopAgent: 'Only the person can stop an agent.',
   resumeAgent: 'Only the person can resume a stopped agent.',
+  agentLayout: 'Only the person can consent to sending a prompt or picture to the selected model.',
+  agentLayoutAbort: 'Only the page that requested a layout can cancel it.',
   agentNew: 'Starting over discards the person’s conversation and decisions.',
   'pair.start': 'The person pairs their own device.',
   'devices.pairStart': 'The person pairs their own device.',

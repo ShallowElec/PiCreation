@@ -330,8 +330,11 @@ export class WebUiBackend implements Backend {
 
   catalog(): BackendCatalog {
     const listed = this.#listed
+    const server = URL.parse(this.#base)
+    const local = server && ['127.0.0.1', 'localhost', '[::1]'].includes(server.hostname)
     return {
       ready: !this.#problem && !!listed?.models.length,
+      ...(local ? { local: true as const, profile: server.port } : {}),
       ...(this.#problem ? { problem: this.#problem } : listed?.models.length ? {} : { problem: 'WebUI 里没有模型' }),
       note: `使用 ${this.#base} 上的 AUTOMATIC1111 或 Forge WebUI 生成图片。`,
       models: listed?.models ?? [],

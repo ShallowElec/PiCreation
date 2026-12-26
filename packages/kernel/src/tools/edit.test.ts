@@ -76,6 +76,7 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'local' },
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
+    { id: 'layout', name: 'Layout', tiers: ['high'], capabilities: ['text-to-image', 'moss-layout'] },
     { id: 'clip', name: 'Clip', tiers: ['high'], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
     ...[
       { backend: 'local', durations: [2, 4] },
@@ -667,6 +668,21 @@ describe('edit tools', () => {
     const [first] = pictureIds()
     expect(Object.values(doc().edges).flatMap((e) => (e.to.node === first ? [e.to.port] : []))).toEqual(ports)
     expect(Object.values(doc().edges).some((e) => e.to.node !== first)).toBe(!('disconnect' in links[0]!))
+  })
+
+  it('lets the agent place and revise lettering without baking coordinates into the picture description', async () => {
+    const { call } = await setup()
+    const title = { label: 'text', caption: '白色标题', text: '海上', bbox: [0.1, 0.2, 0.9, 0.4] }
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'layout', regions: [title] }] })
+    const [first] = pictureIds()
+    const region = () => picture(first!)?.recipe?.plugins?.['picreation.backend-moss']?.['regions']
+    expect(region()).toEqual([title])
+    const moved = { ...title, bbox: [0.1, 0.6, 0.9, 0.9] }
+    await call('edit_recipes', { items: ['p1'], regions: [moved] })
+    const refused = await call('edit_recipes', { items: ['p1'], model: 'plain', regions: [title] })
+    expect([refused.isError, picture(first!)?.recipe?.prompt, region()]).toEqual([true, '灯塔', [moved]])
+    await call('edit_recipes', { items: ['p1'], regions: [] })
+    expect(region()).toBeUndefined()
   })
 
   it('the agent can set a model field', async () => {

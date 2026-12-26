@@ -2,6 +2,7 @@ import { thumbUrl, type EnvInfo, type OpenRequest, type PluginInfo, type RunStat
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { workload } from '@picreation/kernel/shared/performance'
 import type { JobCheck, NamedPlace, Offer } from '@picreation/kernel/shared/places'
 import { callOf, type StepCheck } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
@@ -479,6 +480,31 @@ it.each([
   expect(page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))).toEqual(rows)
 })
 
+it('a card times the copies on the chosen engine, and drops the measured estimate when its history is cleared', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const device = { index: 0, name: 'GPU A', totalBytes: 8 * 2 ** 30 }
+  const work = workload(recipe, [])
+  const sample = { at: 1, model: 'm', name: 'SDXL', build: 'build', gpu: device.name, totalBytes: device.totalBytes, work, seconds: 7 }
+  const engine = { ...backend.backends[0], name: '引擎 A', local: true, build: sample.build }
+  const info = { ...backend, backends: [{ ...engine, history: [sample] }] }
+  const store = storeWith(picture({ recipe: { ...recipe, count: 2 } }), [], undefined, info)
+  store.set({ gpu: { ...store.state.gpu, devices: [device] } })
+  vi.spyOn(api, 'check').mockResolvedValueOnce({ ok: true, seconds: 7 }).mockResolvedValue({ ok: true, seconds: 30 })
+  const page = mount(soloCard(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const tip = () => page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip']
+  expect(page.text()).toContain('约 14 秒')
+  expect(tip()).toContain('引擎 A · 本机实测 · 1 次')
+  const current = store.state.backend.backends[0]!
+  await page.settle(() => store.set({ backend: { ...store.state.backend, backends: [{ ...current, history: [] }] } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(tip()).toContain('约 60 秒')
+  expect(page.text()).not.toContain('约 14 秒')
+})
+
 it.each([
   [240, 'card2d-row tight', false],
   [300, 'card2d-row tight', true],
@@ -552,7 +578,7 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   const two = {
     ...backend,
     models: [...backend.models, { ...backend.models[0], backend: 'c' }],
-    backends: [...backend.backends, { id: 'c', name: '机房', ready: true, offers: { controls: [] } }],
+    backends: [...backend.backends, { ...backend.backends[0], id: 'c', name: '机房' }],
   }
   const page = mount(soloCard(storeWith(picture(), runs, undefined, two)))
   await page.settle()

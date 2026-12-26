@@ -30,6 +30,7 @@ export type {
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'
 export { loginProviderSchema, modelPattern, type LoginProvider } from './contributions/agentProviders'
 export type { AgentToolContext, AgentToolHandler, AgentToolResult } from './contributions/agentTools'
+export type { EngineBenchmark, EngineVariant } from './contributions/backends'
 export {
   assetFields,
   editStepContributionSchema,

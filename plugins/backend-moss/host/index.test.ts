@@ -1,10 +1,11 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, constants, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext, ProcessService, Supervised } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activate } from './index.ts'
+import { fromLibrary } from './models.ts'
 
 /**
  * A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`; asked to
@@ -25,6 +26,8 @@ const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
 if (fs.existsSync(path.join(__dirname, 'dead'))) process.exit(1)
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
+  if (has('record-prompts') && (method === 'check' || method === 'generate'))
+    note(JSON.stringify([method, method === 'check' ? params.generate.prompt : params.prompt]))
   if (method === 'hello') {
     const capabilities = { release: fs.existsSync(path.join(__dirname, 'release')), check: !fs.existsSync(path.join(__dirname, 'no-check')) }
     send({ id, result: { protocol_version: 2, version: 'test', capabilities, values: {}, probe: { devices: held('probe') } } })
@@ -246,7 +249,12 @@ describe('the moss backend', () => {
   it('runs with nothing but a model that lacks a part, which it lists with what it lacks', async () => {
     const { backend: b } = backend([file('lone.safetensors')])
     await vi.waitFor(() => expect(b.catalog().models).toMatchObject([{ note: expect.stringContaining('缺少模型包') }]))
-    expect(b.catalog()).toMatchObject({ ready: true, models: [{ lacking: ['模型包（分词器和配置）'] }] })
+    expect(b.catalog()).toMatchObject({
+      ready: true,
+      local: true,
+      engine: { version: 'test' },
+      models: [{ lacking: ['模型包（分词器和配置）'] }],
+    })
   })
 
   it('logs why its engine cannot start once, not again at each rescan that runs into it', async () => {
@@ -308,6 +316,38 @@ describe('the moss backend', () => {
     ).toMatchObject({ seed: 3 })
     expect(during).toEqual([true])
     expect(gpu.leased()).toBe(false)
+  })
+
+  it('offers layout and sends the same compiled prompt to both checks and the run', async () => {
+    await holds('record-prompts', true)
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    expect(b.catalog().capabilities).toContain('moss-layout')
+    const regions = [{ label: 'object', caption: '灯塔', bbox: [0.25, 0, 0.75, 1] }]
+    const r = { ...request(), plugins: { 'picreation.backend-moss': { regions } } }
+    expect(await b.check!(r, {})).toEqual({ ok: true })
+    await b.generate(r, job())
+    const prompts = (await noted()).filter((line) => line.startsWith('[')).map((line) => JSON.parse(line) as [string, string])
+    const prompt = prompts[0]![1]
+    expect(JSON.parse(prompt)).toMatchObject({ items: [{ bbox: [-256, -128, 256, 128] }] })
+    expect(prompts).toEqual([
+      ['check', prompt],
+      ['check', prompt],
+      ['generate', prompt],
+    ])
+  })
+
+  it('rejects an incomplete text box before sending the prompt, even without engine checks', async () => {
+    await holds('no-check', true)
+    const { backend: b, logged } = backend([await bundle()])
+    await ready(b)
+    const regions = [{ label: 'text', caption: '私密样式', bbox: [0, 0, 1, 1] }]
+    const r = { ...request(), plugins: { 'picreation.backend-moss': { regions } } }
+    const message = '请填写文字区域 1 要显示的文字'
+    expect(await b.check!(r, {})).toEqual({ ok: false, reason: message })
+    await expect(b.generate(r, job())).rejects.toMatchObject({ message })
+    expect(await noted()).toEqual([])
+    expect(logged.join('')).not.toContain('私密样式')
   })
 
   it('refuses at check and before loading alike what the engine refuses, in one sentence, with its own words beside it and in the log', async () => {
@@ -462,3 +502,43 @@ describe('the moss backend', () => {
     expect(await noted()).toEqual(methods)
   })
 })
+
+const server = process.env['MOSS_SERVER']
+const weights = process.env['PICREATION_MOSS_BUNDLE']
+it.skipIf(!server || !weights)(
+  'checks a layout and writes its PNG with an installed moss-server and a complete MOSS-Image bundle',
+  { timeout: 180_000 },
+  async ({ skip, signal }) => {
+    const engine = resolve(server!)
+    const path = resolve(weights!)
+    const model: ModelEntry = { ...file('MOSS-Image'), path, kind: 'model', architecture: 'moss-image', format: 'folder' }
+    const available = await Promise.all([
+      stat(engine),
+      access(engine, constants.X_OK),
+      access(join(path, 'tokenizer/tokenizer.json')),
+    ]).then(
+      ([info]) => info.isFile(),
+      () => false,
+    )
+    skip(!available || !(await fromLibrary([model])).bundles[0]?.complete, 'The server or full model bundle is not available')
+    const { backend: b } = backend([model], engine)
+    await vi.waitFor(() => expect(b.catalog().ready, b.catalog().problem).toBe(true), { timeout: 30_000 })
+    const regions = [{ label: 'object', caption: 'a white lighthouse', bbox: [0.25, 0, 0.75, 1] }]
+    const r = {
+      ...request(),
+      model: path,
+      tier: 'reference',
+      scheduler: 'moss',
+      width: 256,
+      height: 256,
+      steps: 2,
+      seed: 7,
+      plugins: { 'picreation.backend-moss': { regions } },
+    }
+    expect(await b.check!(r, {})).toMatchObject({ ok: true })
+    const made = await b.generate(r, { ...job(), signal })
+    const png = await readFile(made.outputs[0]!.file)
+    expect(png.toString('hex', 0, 8)).toBe('89504e470d0a1a0a')
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([r.width, r.height])
+  },
+)

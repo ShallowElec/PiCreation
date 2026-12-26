@@ -368,8 +368,11 @@ export class ComfyBackend implements Backend {
       }),
     ]
     const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在「插件」中添加「工作流文件夹」'
+    const server = URL.parse(this.#base)
+    const local = this.#managed || (server && ['127.0.0.1', 'localhost', '[::1]'].includes(server.hostname))
     return {
       ready: !this.#problem && models.length > 0,
+      ...(local ? { local: true as const, profile: this.#managed ? 'managed' : server?.port } : {}),
       ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty, noModels: true }),
       note: `使用 ${this.#base} 上的 ComfyUI 生成图片和视频。`,
       models,

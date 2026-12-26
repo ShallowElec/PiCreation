@@ -10,6 +10,7 @@ import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, t
 import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import { MESSAGES } from '@picreation/provider-kit'
+import { layoutInput, parseLayout } from './agentLayout'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import { agentKey } from './agentModes'
@@ -21,6 +22,7 @@ import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type Recei
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
+import type { LayoutRequest } from './shared/calls/agent'
 import { messageOf, worded } from './shared/reason'
 import { modeNow, type ModeSet } from './shared/agentMode'
 import { KernelError, type CallContext } from './shared/rpc'
@@ -50,6 +52,8 @@ const LABEL_LENGTH = 20
 const THINKING = '思考中'
 const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
 const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
+const CHANGED_MODEL = 'Agent 的提供商或模型已变更，请重新确认后再试'
+const CANCELLED_LAYOUT = '已取消布局规划'
 const CAPPED = '这一轮的花费到了上限，已经停下。已经开始的生成会继续完成。'
 /** The questions a turn puts to its page, which go with the turn when it stops. */
 const TURN_ASKS = new Set<AskOrigin['kind']>(['agent'])
@@ -161,11 +165,30 @@ interface Choice {
   effort: AgentPreferences['effort']
 }
 
+type ModelTurn = Pick<Running, 'session' | 'turn' | 'actor' | 'account' | 'modelCap'>
+
+function recordUsage(running: ModelTurn, title: string, cost: Cost, billing: NonNullable<LoginProvider['billing']>): Promise<void> {
+  return running.session.ledger.add({
+    at: Date.now(),
+    actor: running.actor,
+    turn: running.turn,
+    account: running.account,
+    kind: 'llm',
+    title,
+    // A plan's requests are paid by the person's subscription; pi prices them by its list all the same.
+    cost: [billing === 'plan' ? { ...cost, amount: 0 } : cost],
+    estimated: true,
+    billing,
+  })
+}
+
 /**
  * A page's conversation, by who asks and from which page: a client id is the caller's own word, so it never reaches
  * another principal's conversation (ruling 31).
  */
 const keyOf = (caller: CallContext) => JSON.stringify([caller.principal?.id ?? null, caller.client ?? null])
+const layoutKey = (caller: CallContext, id: string) =>
+  JSON.stringify([accountOf(caller.principal), caller.principal?.id, caller.client, id])
 const isOf = (running: Running, caller: CallContext) => running.client === caller.client && running.owner === caller.principal?.id
 
 /**
@@ -277,6 +300,7 @@ export class AgentService {
   /** The conversations of each open project, by principal and page; a project opened again starts them afresh. */
   readonly #conversations = new WeakMap<Session, Map<string, Conversation>>()
   readonly #turns = new Map<string, Running>()
+  readonly #layouts = new Map<string, { account: string; provider: string; stop: AbortController }>()
   /** The turns that ended in each project, newest first. */
   readonly #ended = new WeakMap<Session, Ended[]>()
   readonly #listened = new WeakSet<Session>()
@@ -347,7 +371,7 @@ export class AgentService {
     const conversation = this.#conversation(session, caller)
     if (conversation.running) return this.#steer(conversation.running, text)
     const account = accountOf(caller.principal)
-    const choice = await this.#choose(account)
+    const { choice } = await this.#choose(account)
     // Another prompt of the page may have started a turn while the logins were looked at.
     if (conversation.running) return this.#steer(conversation.running, text)
     if ([...this.#turns.values()].some((r) => r.client === caller.client && !isOf(r, caller))) throw new KernelError('conflict', TAKEN)
@@ -410,8 +434,80 @@ export class AgentService {
     for (const running of this.#turns.values()) if (isOf(running, caller)) this.#stop(running)
   }
 
+  /** A page supplies a cancellation id, never a ledger turn id or the credentials to use. */
+  async layout(request: LayoutRequest, caller: CallContext = {}) {
+    const session = this.#open()
+    const { actor, account } = agentOf(caller.principal)
+    const key = layoutKey(caller, request.id)
+    if (this.#layouts.has(key)) throw new KernelError('conflict', '这次布局规划已在进行中')
+    return session.alongside(async (ending) => {
+      const stop = new AbortController()
+      const signal = AbortSignal.any([ending, stop.signal])
+      const check = () => {
+        if (signal.aborted || session !== this.#o.open()) throw new KernelError('refused', CANCELLED_LAYOUT)
+      }
+      this.#layouts.set(key, { account, provider: request.provider, stop })
+      try {
+        const person = this.#person(account)
+        if (person.logins.has(request.provider)) throw new KernelError('conflict', 'Agent 正在登录，请稍后再试')
+        const { models } = person
+        const { choice, chosen, prefs } = await this.#choose(account)
+        check()
+        if (choice.provider !== request.provider || (choice.model ?? chosen.latest) !== request.model)
+          throw new KernelError('conflict', CHANGED_MODEL)
+        const model = await models.resolve(choice.provider, choice.model)
+        if (model.id !== request.model) throw new KernelError('conflict', CHANGED_MODEL)
+        if (request.asset && !model.input.includes('image'))
+          throw new KernelError('refused', '当前 Agent 模型不支持看图，请在「设置 › Agent」换用支持图片的模型，或改用文字规划')
+        check()
+        const input = await layoutInput(request, session.project, caller.principal)
+        check()
+        const billing = await models.billing(choice.provider)
+        check()
+        // Reading a large image can outlive a project, login or settings change. Never redirect the consent to a new model.
+        const now = this.#o.preferences(account)
+        if (person.models !== models || chosen.billing !== billing || now.provider !== prefs.provider || now.model !== prefs.model)
+          throw new KernelError('conflict', CHANGED_MODEL)
+        const running = { actor, account, session, turn: this.#o.newId(), modelCap: prefs.turnCap }
+        const reply = await BuiltInAgent.once(models, model, { ...input, effort: choice.effort, signal })
+        // Even a late or malformed answer can cost money. Record it before deciding whether the page may use it.
+        await recordUsage(running, '布局规划', reply.cost, billing).catch(() => {
+          throw new KernelError('unavailable', '这次布局规划的费用记录未能保存，请检查项目所在磁盘，不要重复发送')
+        })
+        check()
+        if (reply.stopReason === 'aborted') throw new KernelError('refused', CANCELLED_LAYOUT)
+        if (this.#reached(running)) throw new KernelError('refused', '布局规划已达到每轮模型花费上限，请在「设置 › Agent」调整上限')
+        if (reply.failure) {
+          if (reply.failure === 'key') {
+            person.refused.add(chosen.id)
+            this.#changed()
+          }
+          throw new KernelError('refused', failedText(reply, chosen.name, chosen.loggedIn === 'oauth'))
+        }
+        if (reply.stopReason === 'error') throw new KernelError('unavailable', 'Agent 请求失败，请检查模型设置后重试')
+        return parseLayout(reply.text)
+      } catch (error) {
+        check()
+        if (error instanceof KernelError) throw error
+        // Provider and parser errors can quote the request, including the picture.
+        throw new KernelError('unavailable', '布局规划失败，请检查 Agent 设置后重试')
+      } finally {
+        this.#layouts.delete(key)
+      }
+    })
+  }
+
+  abortLayout(id: string, caller: CallContext = {}): void {
+    this.#layouts.get(layoutKey(caller, id))?.stop.abort()
+  }
+
+  #stopLayouts(account: string, provider?: string): void {
+    for (const job of this.#layouts.values()) if (job.account === account && (!provider || job.provider === provider)) job.stop.abort()
+  }
+
   /** Stops the turns of `account`'s agent, with the questions they put, as for a person the server's owner disabled. */
   stopAccount(account: string): void {
+    this.#stopLayouts(account)
     for (const running of this.#turns.values()) if (running.account === account) this.#stop(running)
   }
 
@@ -477,6 +573,7 @@ export class AgentService {
         this.#changed()
       },
     }
+    this.#stopLayouts(account, id)
     logins.set(id, '等待登录')
     this.#changed()
     try {
@@ -497,6 +594,7 @@ export class AgentService {
     const { models, refused } = this.#person(account)
     const provider = (await models.status()).find((p) => p.id === id)
     if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
+    this.#stopLayouts(account, id)
     await models.logout(id)
     refused.delete(id)
     this.#changed()
@@ -556,14 +654,14 @@ export class AgentService {
   }
 
   /** The provider, model and effort `account` chose, among the providers they logged in to. */
-  async #choose(account: string): Promise<Choice> {
+  async #choose(account: string) {
     const prefs = this.#o.preferences(account)
     const status = await this.#person(account).models.status()
     const chosen = status.find((p) => p.loggedIn !== null && (prefs.provider === null || p.id === prefs.provider))
     if (!chosen) throw new KernelError('refused', NO_PROVIDER)
     // A model is one of the provider's; with no provider chosen, it is that provider's newest.
     const model = prefs.provider !== null && prefs.model !== null ? { model: prefs.model } : {}
-    return { provider: chosen.id, ...model, effort: prefs.effort }
+    return { choice: { provider: chosen.id, ...model, effort: prefs.effort }, chosen, prefs }
   }
 
   #conversation(session: Session, caller: CallContext): Conversation {
@@ -600,20 +698,9 @@ export class AgentService {
         onUsage: ({ cost, billing }) => {
           const running = conversation.running
           if (!running) return
-          running.session.ledger
-            .add({
-              at: Date.now(),
-              actor: running.actor,
-              turn: running.turn,
-              account: running.account,
-              kind: 'llm',
-              title: '模型对话',
-              // A plan's requests are paid by the person's subscription; pi prices them by its list all the same.
-              cost: [billing === 'plan' ? { ...cost, amount: 0 } : cost],
-              estimated: true,
-              billing,
-            })
-            .catch((error: unknown) => this.#o.error(`could not record a model call of the agent in the ledger: ${messageOf(error)}`))
+          recordUsage(running, '模型对话', cost, billing).catch((error: unknown) =>
+            this.#o.error(`could not record a model call of the agent in the ledger: ${messageOf(error)}`),
+          )
         },
       }),
     }
@@ -792,7 +879,7 @@ export class AgentService {
    * Whether the model calls of `running` reached their cap. What else it spends is asked about before it is spent
    * (`tools/consent.ts`), so it stops no turn.
    */
-  #reached(running: Running): boolean {
+  #reached(running: ModelTurn): boolean {
     const { actor, account, session } = running
     if ((modeNow(session.modes?.of(agentKey({ actor, account }))) ?? modeNow(this.#o.mode(account))) === 'bypass') return false
     const llm = session.ledger.turn(running.turn).entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))

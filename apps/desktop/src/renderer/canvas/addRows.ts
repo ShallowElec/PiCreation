@@ -24,7 +24,7 @@ import {
 import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
 import { videoBlocker } from '@picreation/kernel/shared/standing'
-import { capabilityTags, pricesText, runSeconds } from '../labels'
+import { capabilityTags, pricesText } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
 import { availability } from './EditLayer'
 import { search } from './search'
@@ -315,16 +315,14 @@ function nodeRows(s: AddSources): AddRow[] {
 
 /**
  * What a row that starts a picture with model `m` shows of it: where it runs, as an icon, and on the card what it can
- * do, where it runs, and its price or about how long a run takes, from the project's own runs when its backend does
- * not say.
+ * do, where it runs, and its price or declared time. There is no recipe to match measurements against yet.
  */
 function modelFacts(s: Project, m: BackendModel, at = placeOf(s.backend, m.id)): Pick<AddRow, 'runsOn'> & { about: AddRow['about'] } {
-  const { backend, doc } = s
-  const results = Object.values(doc.nodes).flatMap((n) => readImage(n)?.results ?? [])
+  const { backend } = s
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
   const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
   const prices = where ? (here.prices ?? []) : []
-  const seconds = runSeconds(here, results)
+  const seconds = where && here.seconds
   return {
     // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
     ...(where ? { runsOn: where.machine ? 'machine' : where.cloud ? 'cloud' : 'local' } : {}),

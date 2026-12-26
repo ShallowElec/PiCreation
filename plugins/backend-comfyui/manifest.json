@@ -1,16 +1,47 @@
 {
   "schemaVersion": 2,
   "id": "picreation.comfyui",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "license": "Apache-2.0",
   "name": "ComfyUI",
   "description": "运行 ComfyUI 工作流，可以连接已在运行的 ComfyUI 或由 PiCreation 安装一份，要用 ComfyUI 的节点和工作流时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-comfyui",
-  "engines": { "@picreation/plugin-api": "^0.7.3" },
+  "engines": { "@picreation/plugin-api": "^0.7.4" },
   "host": "host/index.ts",
   "contributes": {
-    "backends": [{ "id": "comfyui", "name": "ComfyUI", "components": ["uv", "python", "ffmpeg"] }],
+    "backends": [
+      {
+        "id": "comfyui",
+        "name": "ComfyUI",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "minimax-h3-image",
+            "name": "MiniMax-H3-Image",
+            "precision": "INT8 ConvRot",
+            "format": "safetensors",
+            "sha256": "83eb140f1ff95c068f8a6886e6d3f3d0d4ab2e07bb2fe6d2ef992a51146ee622",
+            "benchmarks": [
+              {
+                "source": "upstream",
+                "url": "https://github.com/sfumato-ai/tela/blob/e3f49f06acc6681842a96b9282229fd348361acb/docs/assets/fig_speedup_vs_comfyui.png",
+                "version": "0.45",
+                "gpu": "RTX 4090",
+                "output": "image",
+                "width": 3552,
+                "height": 4736,
+                "steps": 6,
+                "phase": "warm",
+                "seconds": 26.8,
+                "peakBytes": 25125558682,
+                "note": "Tela 发布的对照测试，400 W、SageAttention 稠密模式；4 次单参考图、1 次文生图，5 次热运行均值。"
+              }
+            ]
+          }
+        ]
+      }
+    ],
     "importers": [
       {
         "id": "comfyui-workflow",

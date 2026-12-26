@@ -6,7 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
 import { oomKills } from './oomKills'
 import { jsonLines } from './plugin-host/process'
-import { pluginEnvironment, ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
+import {
+  pluginEnvironment,
+  processSpecSchema,
+  ProcessSupervisor,
+  stderrLevel,
+  unlockedInstall,
+  type ProcessDeps,
+  type SupervisedProcess,
+} from './processes'
 
 vi.mock('./oomKills', { spy: true })
 
@@ -368,6 +376,27 @@ describe('ProcessSupervisor', () => {
     program.write('(go)')
     await ready
     expect(program.state()).toBe('ready')
+  })
+
+  it('a plugin can hear an echoed multiline prompt without it reaching the log or the failure message', async () => {
+    const logged: string[] = []
+    const heard: string[] = []
+    const spec = processSpecSchema.parse({
+      name: 'echo',
+      command: process.execPath,
+      args: ['-e', 'console.error(process.argv[1]); process.exitCode = 1', 'prompt: private first line\nprivate second line'],
+      ready: { line: 'never' },
+      log: { skip: true },
+    })
+    const program = start({ log: (_, __, message) => logged.push(message) }).supervise(A, 'h', spec)
+    program.onLine((stream, line) => stream === 'stderr' && heard.push(line))
+    await expect(program.ready()).rejects.toThrow(/^echo 已退出（代码 1）$/)
+    expect(heard).toEqual(['prompt: private first line', 'private second line'])
+    expect(logged).toEqual(['echo 已退出（代码 1）'])
+  })
+
+  it('true cannot stand in for a readiness line', () => {
+    expect(processSpecSchema.safeParse(lines({ ready: { line: true } })).success).toBe(false)
   })
 
   it('a pattern that backtracks without end is only text to skip', async () => {

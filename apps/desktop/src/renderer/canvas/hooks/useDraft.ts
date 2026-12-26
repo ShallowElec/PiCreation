@@ -16,6 +16,7 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { regionsOf } from '@picreation/kernel/shared/regions'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
@@ -69,8 +70,9 @@ export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
   return { nodes: { ...doc.nodes, [DRAFT]: node }, edges: { ...doc.edges, ...Object.fromEntries(edges.map((e) => [e.id, e])) } }
 }
 
-/** Whether draft `d` holds more than its place: words, or a line. */
-const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.length > 0 || d.feeds !== undefined
+/** A layout can be drawn before the picture has words. It stays even with no lines attached. */
+const drawn = (d: act.Draft): boolean => regionsOf(d.recipe).length > 0
+const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.length > 0 || d.feeds !== undefined || drawn(d)
 
 /**
  * The new pictures the kernel is asked for (`State.drafts`), by its answer: the picture made, or null. One left while
@@ -257,7 +259,7 @@ export interface DraftState {
    */
   cancelDraft(): void
   /**
-   * Leaves the draft by Escape: one with words typed into it stays as a picture not run, as a press away keeps it, so
+   * Leaves the draft by Escape: one with words or a layout stays as a picture not run, as a press away keeps it, so
    * Escape loses nothing typed, which undo takes away, and nothing is selected after. One without, whose words if any
    * are a text's, goes with its lines, as Escape always took a draft back. One whose model takes no words, which has no
    * field to type them into, is left as a press away leaves it, with nothing selected after.
@@ -280,9 +282,9 @@ export interface DraftState {
     exact?: boolean,
   ): void
   /**
-   * Makes the drafted picture. Leaving a draft with words or lines in it, for another view or project too, keeps it as
+   * Makes the drafted picture. Leaving a draft with words, a layout or lines, for another view or project too, keeps it as
    * a picture not run yet, which then waits on the start the draft waited on (`awaitingStart`) and runs once something
-   * can; one with neither goes, and the start with it. Words typed for another model before one that takes none was
+   * can; an empty one goes, and the start with it. Words typed for another model before one that takes none was
    * picked stay out of the picture and come back in the next draft, as a closed draft's do. One the kernel does not make,
    * as with the connection lost, is a draft again as it was, its start with it unless it was to run, in the place of one
    * begun meanwhile with nothing in it yet; once that has something, it comes after that one. Where it was made after
@@ -638,9 +640,8 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
           } else toast('先输入提示词')
           return
         }
-        // Left with nothing wired to it, it goes; one fed or feeding stays as a picture not run, keeping its lines, which
-        // undo takes away.
-        if (!start && !d.inputs.length && !d.feeds) {
+        // Lines and drawn regions keep a wordless picture on the canvas without running it.
+        if (!start && !d.inputs.length && !d.feeds && !drawn(d)) {
           const hidden = act.hiddenWords(store.state, d)
           if (hidden) kept.current = hidden
           setDraft(null)
@@ -826,7 +827,7 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       // place of.
       const prompted = takes(store.state.backend, d.recipe).prompt
       const typed = prompted && ownWordsShown(store, d) && !!d.recipe.prompt.trim()
-      if (prompted && !typed) {
+      if (prompted && !typed && !drawn(d)) {
         setDraft(null)
         dropStart()
         return

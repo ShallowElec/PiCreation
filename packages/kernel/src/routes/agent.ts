@@ -41,6 +41,8 @@ export function agentRoutes(
       const title = await agent.logout(provider, accountOf(ctx.principal))
       await ownActivity.record(ctx.principal, [{ field: `agentLogin.${provider}`, title, secret: 'removed' }], '退出登录')
     },
+    agentLayout: (request, ctx) => agent.layout(request, ctx),
+    agentLayoutAbort: (id, ctx) => agent.abortLayout(id, ctx),
     agentNew: (ctx) => agent.reset(ctx),
     agentPrompt: (text, ctx) => agent.prompt(text, ctx),
     agentState: (ctx) => agent.state(accountOf(ctx.principal)),

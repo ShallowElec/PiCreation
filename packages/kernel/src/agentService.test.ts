@@ -4,6 +4,7 @@ import type { Kind } from '@picreation/plugin-api'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Activity } from './activity'
@@ -12,11 +13,13 @@ import { Ask } from './ask'
 import { questionsIn, replying } from './fixtures/decided'
 import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
-import { Ledger } from './ledger'
+import { Ledger, type LedgerEntry } from './ledger'
 import { NodeTypes } from './nodeTypes'
 import { askerOf } from './questions'
 import { Grants } from './permissions'
 import { Project } from './project'
+import { bindCalls } from './routes'
+import { agentRoutes } from './routes/agent'
 import { Session, type SessionBackends } from './session'
 import type { Receipt } from './shared/agent'
 import { defaultRecipe, IMAGE } from './shared/image'
@@ -24,6 +27,7 @@ import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
 import type { AgentMode } from './shared/agentMode'
 import type { AskReply, PendingAsk } from './shared/ask'
+import { agentCalls } from './shared/calls/agent'
 import type { AgentQuestion } from './shared/question'
 import { Dispatcher } from './tools/dispatcher'
 import { ToolRegistry } from './tools/registry'
@@ -320,6 +324,168 @@ async function setup(
   }
   return { agent, session: opened, asks, asked, receipt, release, use, grants }
 }
+
+describe('agentLayout', () => {
+  const request = { id: 'a'.repeat(32), provider: 'faux', model: 'faux-opus', width: 1024, height: 768, prompt: '做一张灯塔海报' }
+  const region = { label: 'text', caption: '白色手写标题', text: '海岸\n灯塔', bbox: [0.15, 0.1, 0.9, 0.3] }
+  const draft = { prompt: '明亮的灯塔海报', regions: [region] }
+  const caller = { client: 'tab', principal: { ...holder('ann-token'), account: 'ann' } }
+  const api = (agent: AgentService) => bindCalls(agentCalls, agentRoutes(agent, {} as Parameters<typeof agentRoutes>[1], unused, unused))
+
+  it('sends neither the conversation, the canvas nor tools, and keeps the draft out of the next turn', async () => {
+    const sent: Parameters<AgentModels['stream']>[1]['messages'] = []
+    const models = fauxAgentModels([
+      fauxAssistantMessage('之前的回复'),
+      ({ messages }) => {
+        sent.push(...messages)
+        return fauxAssistantMessage('```json\n' + JSON.stringify(draft) + '\n```')
+      },
+      replySeeing(request.prompt),
+    ])
+    const { agent, receipt } = await setup({ models })
+    await receipt((await agent.prompt(PROMPT, caller)).turn, 'ann')
+    expect(await api(agent).dispatch('agentLayout', [request], caller)).toEqual(draft)
+    expect(sent).toMatchObject([{ role: 'system' }, { role: 'user', content: expect.stringContaining(request.prompt) }])
+    expect(sent.some((m) => m.role === 'system' && m.toolsAdded?.length)).toBe(false)
+    expect(JSON.stringify(sent)).not.toMatch(/<canvas>|之前的回复/)
+    expect((await agent.state('ann')).receipts).toHaveLength(1)
+    expect((await receipt((await agent.prompt('继续', caller)).turn, 'ann')).reply).toBe('好')
+  })
+
+  it('sends only the named project image, as a small WebP without its file id, and returns source-relative boxes', async () => {
+    const sent: Parameters<AgentModels['stream']>[1]['messages'] = []
+    const models = fauxAgentModels([
+      ({ messages }) => {
+        sent.push(...messages)
+        return fauxAssistantMessage(JSON.stringify(draft))
+      },
+    ])
+    const { agent, session } = await setup({ models })
+    const asset = await session.project.putAsset(
+      await sharp({ create: { width: 2048, height: 1024, channels: 3, background: '#806040' } })
+        .png()
+        .toBuffer(),
+    )
+    expect(await api(agent).calls.agentLayout({ ...request, prompt: '', asset })).toEqual(draft)
+    const parts = sent.flatMap((m) => (m.role === 'user' && Array.isArray(m.content) ? m.content : []))
+    expect(parts).toMatchObject([{ type: 'text' }, { type: 'image', mimeType: 'image/webp' }])
+    const image = parts.find((part) => part.type === 'image')!
+    expect(await sharp(Buffer.from(image.data, 'base64')).metadata()).toMatchObject({ format: 'webp', width: 1024, height: 512 })
+    expect(JSON.stringify(sent)).not.toContain(asset)
+  })
+
+  it.each(['metered', 'plan'] as const)('records a %s call for the right account even when a tool call is refused', async (billing) => {
+    const models = fauxAgentModels([calls(['add_note', { name: '不要写入' }]), fauxAssistantMessage(JSON.stringify(draft))], {
+      billing,
+      cost: 0.05,
+    })
+    const { agent, session } = await setup({ models })
+    const entries: LedgerEntry[] = []
+    session.ledger.listen((entry) => entries.push(entry))
+    await expect(api(agent).dispatch('agentLayout', [request], caller)).rejects.toThrow('有效的布局')
+    expect(entries).toMatchObject([
+      { kind: 'llm', actor: 'agent:ann', account: 'ann', billing, cost: [{ amount: billing === 'plan' ? 0 : 0.05, currency: 'USD' }] },
+    ])
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('applies the model turn cap to the draft without starting another request', async () => {
+    const { agent, session } = await setup({ models: fauxAgentModels([fauxAssistantMessage(JSON.stringify(draft))], { cost: 1.2 }) })
+    await expect(api(agent).calls.agentLayout(request)).rejects.toThrow('花费上限')
+    expect(session.ledger.spentBy(OWNER)).toEqual([{ amount: 1.2, currency: 'USD' }])
+  })
+
+  it.each([
+    ['not JSON', '私密的模型回复'],
+    ['empty layout', JSON.stringify({ ...draft, regions: [] })],
+    ['hidden layout', JSON.stringify({ ...draft, regions: [{ ...region, hidden: true }] })],
+    ['missing lettering', JSON.stringify({ ...draft, regions: [{ ...region, text: ' ' }] })],
+    ['inverted box', JSON.stringify({ ...draft, regions: [{ ...region, bbox: [0.3, 0, 0.1, 1] }] })],
+  ])('rejects %s without exposing the response', async (_, response) => {
+    const { agent } = await setup({ models: fauxAgentModels([fauxAssistantMessage(response)]) })
+    await expect(api(agent).calls.agentLayout(request)).rejects.toMatchObject({
+      code: 'refused',
+      message: expect.stringMatching(/^小派没有返回有效的布局.*重试/),
+      detail: undefined,
+    })
+  })
+
+  it('refuses a viewer, invalid input and a missing image before asking the provider', async () => {
+    const models = fauxAgentModels([])
+    const sent = vi.spyOn(models, 'stream')
+    const { agent } = await setup({ models })
+    const { calls, dispatch } = api(agent)
+    const viewer: Principal = { ...holder('viewer'), scopes: ['view'] }
+    await expect(dispatch('agentLayout', [request], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(calls.agentLayout({ ...request, prompt: ' ' })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(calls.agentLayout({ ...request, asset: '../other.png' })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(calls.agentLayout({ ...request, asset: '0'.repeat(64) + '.png' })).rejects.toThrow('重新选择')
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('never redirects a request to another provider, a different latest model or a text-only model', async () => {
+    const models = fauxAgentModels([])
+    const sent = vi.spyOn(models, 'stream')
+    const model = await models.resolve('faux')
+    const { agent } = await setup({ models })
+    const { agentLayout } = api(agent).calls
+    await expect(agentLayout({ ...request, provider: 'other' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(agentLayout({ ...request, model: 'other' })).rejects.toMatchObject({ code: 'conflict' })
+    models.resolve = async () => ({ ...model, id: 'new-latest' })
+    await expect(agentLayout(request)).rejects.toMatchObject({ code: 'conflict' })
+    models.resolve = async () => ({ ...model, input: ['text'] })
+    await expect(agentLayout({ ...request, asset: '0'.repeat(64) + '.png' })).rejects.toThrow('不支持看图')
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing if the page cancels while the model is being resolved', async () => {
+    const models = fauxAgentModels([])
+    const sent = vi.spyOn(models, 'stream')
+    const model = await models.resolve('faux')
+    const started = Promise.withResolvers<void>()
+    const resolving = Promise.withResolvers<typeof model>()
+    models.resolve = () => {
+      started.resolve()
+      return resolving.promise
+    }
+    const { agent } = await setup({ models })
+    const { agentLayout, agentLayoutAbort } = api(agent).calls
+    const pending = agentLayout(request)
+    await started.promise
+    await agentLayoutAbort(request.id)
+    resolving.resolve(model)
+    await expect(pending).rejects.toThrow('已取消')
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it.each(['abort', 'disable account', 'close project'])('cancels an in-flight draft on %s, not another page’s request', async (how) => {
+    const started = Promise.withResolvers<AbortSignal>()
+    const models = fauxAgentModels([
+      (_, options) => {
+        const signal = options!.signal!
+        started.resolve(signal)
+        return new Promise((resolve) => signal.addEventListener('abort', () => resolve(fauxAssistantMessage('取消'))))
+      },
+    ])
+    const { agent, session } = await setup({ models })
+    const { dispatch } = api(agent)
+    const running = dispatch('agentLayout', [request], caller)
+    const signal = await started.promise
+    await expect(dispatch('agentLayout', [request], caller)).rejects.toMatchObject({ code: 'conflict' })
+    await dispatch('agentLayoutAbort', [request.id], { ...caller, client: 'other' })
+    await dispatch('agentLayoutAbort', [request.id], { ...caller, principal: { ...caller.principal, id: 'other' } })
+    await dispatch('agentLayoutAbort', ['b'.repeat(32)], caller)
+    agent.abort(caller)
+    agent.stopAccount('someone-else')
+    expect(signal.aborted).toBe(false)
+    const cancelled = expect(running).rejects.toThrow('已取消')
+    if (how === 'abort') await dispatch('agentLayoutAbort', [request.id], caller)
+    else if (how === 'disable account') agent.stopAccount('ann')
+    else await session.close()
+    await cancelled
+    expect(signal.aborted).toBe(true)
+  })
+})
 
 describe('AgentService', () => {
   it('runs a prompt from a page as one turn whose writes undo as one step named after the prompt', async () => {

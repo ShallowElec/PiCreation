@@ -18,6 +18,7 @@ import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
 import { RuleFiles } from './net/rules'
 import { Net } from './net/service'
+import { RunHistory } from './performance'
 import { GatewayPersons, PrefsPersons } from './person'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { PluginManager } from './pluginManager'
@@ -133,6 +134,16 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
+  const runHistory: RunHistory | undefined =
+    worker || gateway || restricted || options.principalHeader
+      ? undefined
+      : new RunHistory({
+          file: join(dataDir, 'performance.json'),
+          monitor: () => compute!.gpuMonitor,
+          // A new timing changes neither the catalog nor which plugins can run.
+          changed: () => emit('backend', backends.info(OWNER, true)),
+          warn: (message) => logs.add('kernel', 'warn', message),
+        })
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
@@ -149,6 +160,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
     // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
     project?.upright,
     shown,
+    runHistory,
   )
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
@@ -432,6 +444,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
       )
     await principals.load()
     await prefs.load()
+    await runHistory?.load()
   }
   async function load() {
     await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
@@ -511,6 +524,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
     shown,
     discovered,
     launched,
+    runHistory,
     renameDefaultModel,
     prepare,
     load,

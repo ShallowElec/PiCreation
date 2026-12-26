@@ -31,6 +31,7 @@ export type PersonChannel = { [C in Channel]: (typeof EVENTS)[C]['kind'] extends
 export interface Hearer {
   principal: Principal | undefined
   client: string | undefined
+  remote?: boolean
 }
 
 export const isPersonChannel = (channel: Channel): channel is PersonChannel => EVENTS[channel].kind === 'person'
@@ -155,9 +156,18 @@ export function personalViews(of: PersonViews) {
   return <C extends PersonChannel>(channel: C, payload: Events[C], hearer: Hearer): Events[C] => {
     const account = accountOf(hearer.principal)
     // A token paired with the owner's own kernel is of the owner's account, and may still not run the machine.
-    if (account === OWNER && channel !== 'asks' && channel !== 'questions' && (channel !== 'plugins' || runsMachine(hearer.principal)))
-      return payload
-    return (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
+    const own =
+      account === OWNER && channel !== 'asks' && channel !== 'questions' && (channel !== 'plugins' || runsMachine(hearer.principal))
+    const shown = own
+      ? payload
+      : (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
+    // A device paired with the desktop may act for the owner, but its page is not the desktop.
+    if (channel === 'backend' && (hearer.remote || (hearer.principal && hearer.principal.kind !== 'owner'))) {
+      const info = shown as BackendInfo
+      if (info.backends.some((b) => b.history))
+        return { ...info, backends: info.backends.map(({ history: _history, ...b }) => b) } as Events[C]
+    }
+    return shown
   }
 }
 

@@ -181,6 +181,18 @@ it.each<[string, act.Draft['inputs'], string[]]>([
   expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
 })
 
+it('keeps a picture when the person laid out a subject before writing the overall description', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = storeOf({})
+  const plugins = { 'picreation.backend-moss': { regions: [{ label: 'object', caption: '灯塔', bbox: [0.1, 0.1, 0.4, 0.7] }] } }
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), plugins }))
+  await react(() => seen.drafting.leaveDraft())
+  expect(execute.mock.calls.map(([r]) => r)).toMatchObject([{ command: 'node.create', args: { params: { recipe: { plugins } } } }])
+})
+
 it.each<[string, (drafting: DraftState) => unknown]>([
   ['closed', (drafting) => drafting.cancelDraft()],
   ['the kernel refused, as for an input just deleted by someone else', (drafting) => drafting.finishDraft(true)],

@@ -9,7 +9,7 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../../ui/labels'
 import { pressCost, useCheck, useStepsCost, type useNewCost } from '../hooks/useCheck'
 import { useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
-import { amounts, runLabel, useServerRate, usualSeconds, waitLabel, waitTip, type Estimated, type RunCost } from '../RecipeBar'
+import { aboutSeconds, amounts, runLabel, useServerRate, waitLabel, waitTip, type Estimated, type RunCost } from '../RecipeBar'
 import { remadeLinks } from '../stepState'
 import { awayStop, cardInputIssue, placeStop, unsupported } from './run'
 
@@ -21,6 +21,7 @@ import { awayStop, cardInputIssue, placeStop, unsupported } from './run'
 export interface RunText {
   word: string
   estimate: string | null
+  timing?: string
   badge?: string
 }
 
@@ -33,8 +34,11 @@ function costText(costs: readonly Cost[], unknown: boolean): string {
 /** The estimate on the run button: what a run costs where it is priced, 价格未知 for what is unpriced and not free, else time. */
 export function estimateText(e: Estimated | null, unknownCost = false): string | null {
   if (e?.costs.length || unknownCost) return costText(e?.costs ?? [], unknownCost)
-  return e?.seconds === undefined ? null : `约 ${Math.max(1, Math.round(e.seconds))} 秒`
+  return e?.seconds === undefined ? null : aboutSeconds(e.seconds)
 }
+
+/** An edit step might be priced even when the local generation is free. Its price isn't a measured time. */
+const timed = (e: Estimated | null) => (e?.timing && !e.unpriced && !e.costs.length ? { timing: e.timing } : {})
 
 /**
  * The estimate as the run button's tip says it after its word, time and cost both where known, with the `rate` of the
@@ -42,7 +46,7 @@ export function estimateText(e: Estimated | null, unknownCost = false): string |
  */
 export function estimateTip(e: Estimated | null, unknownCost: boolean, rate: Cost | null): string {
   const parts = [
-    ...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]),
+    ...(e?.seconds === undefined ? [] : [`${aboutSeconds(e.seconds)}${e.timing ? `（生成：${e.timing}）` : ''}`]),
     ...(e?.costs.length || unknownCost ? [costText(e?.costs ?? [], unknownCost)] : []),
     ...(e && rate ? [`${money(rate)}/显卡小时`] : []),
   ]
@@ -135,13 +139,9 @@ export function useRunCheck(store: Store, id: string, recipe: Recipe, made: Prov
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
   // costs both, and says neither until both are known.
   const answered = blocked || needs || input || refusal || !steps ? null : pressCost(recipe, left, others, check, steps, backend)
-  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
-  const usual = useStore(store, (s) => usualSeconds(s.backend, s.doc, recipe))
-  const seconds = answered?.seconds ?? usual
   const estimated: RunCost | null = answered && {
-    ...(seconds === undefined ? {} : { seconds: seconds + (steps?.seconds ?? 0) }),
-    costs: answered.costs,
-    unpriced: answered.unpriced,
+    ...answered,
+    ...(answered.seconds === undefined ? {} : { seconds: answered.seconds + (steps?.seconds ?? 0) }),
     said: { [id]: answered.said },
   }
   const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
@@ -174,7 +174,7 @@ export function useRunGo(
     ? blockedText(label, blocked)
     : inputLabel
       ? { word: inputLabel, estimate: null }
-      : { word: label, estimate, ...(badge && { badge }) }
+      : { word: label, estimate, ...timed(estimated), ...(badge && { badge }) }
   const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'generate'
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
@@ -184,30 +184,9 @@ export function useRunGo(
   return { ...check, label, about, estimate, inputLabel, text }
 }
 
-/**
- * What a new picture of `recipe` takes, as its backend declares it, and costs with its copies on the other models picked,
- * as `cost` says, for its button: neither until the cost is known.
- */
-export function newEstimate(
-  store: Store,
-  recipe: Recipe,
-  cost: ReturnType<typeof useNewCost>,
-): { estimated: Estimated | null; unknownCost: boolean } {
-  const { backend, doc } = store.state
-  const seconds = usualSeconds(backend, doc, recipe)
-  return {
-    estimated: cost && { ...(seconds === undefined ? {} : { seconds }), costs: cost.costs, unpriced: cost.unpriced },
-    unknownCost: !!cost?.unpriced,
-  }
-}
-
-/** What DraftGo's button shows: 生成 with what the picture takes and costs (`newEstimate`), or what fixes `blocked`. */
-export function draftText(
-  { estimated, unknownCost }: ReturnType<typeof newEstimate>,
-  blocked: PlaceBlocker | null,
-  issue?: string | null,
-): RunText {
+/** What DraftGo's button shows: 生成 with what the picture takes and costs, or what fixes `blocked`. */
+export function draftText(cost: ReturnType<typeof useNewCost>, blocked: PlaceBlocker | null, issue?: string | null): RunText {
   if (blocked) return blockedText('生成', blocked)
   if (issue) return { word: inputShortLabel(issue), estimate: null }
-  return { word: '生成', estimate: estimateText(estimated, unknownCost) }
+  return { word: '生成', estimate: estimateText(cost, cost?.unpriced), ...timed(cost) }
 }

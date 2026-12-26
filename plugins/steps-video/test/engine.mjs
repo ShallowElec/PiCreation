@@ -1,4 +1,4 @@
-// What 延长 and 配音 do with FFmpeg to what an engine gave, against the FFmpeg on PATH, with a stand-in engine that
+// What the video steps do with FFmpeg to what an engine gave, against the FFmpeg on PATH, with a stand-in engine that
 // answers with files made by ffmpeg. Run with `pnpm --filter @picreation/plugin-steps-video test:integration`; without
 // ffmpeg on PATH every test here is reported as skipped, with why.
 import assert from 'node:assert/strict'
@@ -28,6 +28,25 @@ test('a continuation is joined after the input', { skip }, async () => {
   assert.deepEqual([video.width, video.height, video.fps], [320, 240, FPS])
   assert.ok(loudness(video.path) > -40, 'the input’s tone is still there')
 })
+
+for (const [step, settings, keep] of [
+  ['soundtrack', { prompt: '', keep: true }, true],
+  ['soundtrack', { prompt: '', keep: false }, false],
+  ['isolate-speech', {}, false],
+  ['restore-audio', {}, false],
+]) {
+  test(`${step} cuts long audio to the picture and ${keep ? 'mixes' : 'replaces'} the original`, { skip }, async () => {
+    const source = fixture()
+    const silent = made('long.wav', ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '6'])
+    const { ctx } = await context(answering('audio', silent))
+    const { outputs } = await runner(step).run(call(source, { ...settings, model: '' }), ctx)
+    const [video] = outputs
+    assert.ok(Math.abs(video.duration - 4) <= 2 / FPS, `lasts ${video.duration} s`)
+    const level = loudness(video.path)
+    if (keep) assert.ok(Math.abs(level - (loudness(source) - 6)) < 1, `the tone at ${level} dB`)
+    else assert.ok(level < -80, `sound at ${level} dB`)
+  })
+}
 
 for (const [name, keep, heard] of [
   ['mixes a voice-over onto the existing sound when 保留原声 is on', true, true],

@@ -4,6 +4,9 @@ import type { ActivityNews } from './shared/activity'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
 import { ROLES, type Principal } from './shared/auth'
+import { defaultRecipe, NOTHING_OFFERED } from './shared/image'
+import { workload } from './shared/performance'
+import { defaultSettings } from './shared/prefs'
 import type { QuestionOver } from './shared/question'
 
 const of = (account?: string): Principal => ({
@@ -120,6 +123,33 @@ it.each([
   ['someone it is only shared with does not', { ...of('b'), projectOwner: 'a' }, false],
 ])("a project's share links, whose ids open them: %s", (_, principal, hears) => {
   expect(isFor('shares', [], principal)).toBe(hears)
+})
+
+it('keeps engine history on the local owner’s page, even with the same owner token over the network', () => {
+  const history = [
+    {
+      at: 1234,
+      model: 'local-model',
+      name: 'My model',
+      build: '1',
+      gpu: 'RTX 4090',
+      totalBytes: 24 * 2 ** 30,
+      work: workload(defaultRecipe(defaultSettings([]), NOTHING_OFFERED), []),
+      seconds: 5,
+    },
+  ]
+  const engine = {
+    id: 'local',
+    name: 'Local',
+    plugin: 'picreation.local',
+    ready: true,
+    offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
+  }
+  const info = { ...backendOf('owner'), backends: [{ ...engine, history }] }
+  const owner = { principal: { ...of(), kind: 'owner' as const }, client: 'page' }
+  expect(personal('backend', info, { ...owner, remote: true }).backends).toEqual([engine])
+  expect(personal('backend', info, { principal: { ...of(), kind: 'device' }, client: 'page' }).backends).toEqual([engine])
+  expect(personal('backend', info, owner).backends[0]?.history).toEqual(history)
 })
 
 const machine = {

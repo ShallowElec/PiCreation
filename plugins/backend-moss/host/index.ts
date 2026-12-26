@@ -23,7 +23,7 @@ import { Engine, EngineError, type EngineEvent } from './engine.ts'
 import { explain, REFUSED, told, unsupportedCard } from './failure.ts'
 import { MossLibrary } from './library.ts'
 import { BUNDLE, choicesFrom, fromLibrary, type Found, type Inspected } from './models.ts'
-import { engineParams, phaseName, type EngineParams } from './request.ts'
+import { engineParams, LayoutError, phaseName, type EngineParams } from './request.ts'
 
 /** The protocol this plugin speaks (MossInfer's docs/server-protocol.md). */
 const PROTOCOL = 2
@@ -195,6 +195,8 @@ class MossBackend implements Backend {
     const busy = this.#phase ?? this.#busy
     return {
       ready: !this.#problem && !this.#phase && !noModels && offers,
+      local: true,
+      ...(this.#hello ? { engine: { name: 'moss-server', version: this.#hello.version } } : {}),
       ...(this.#problem
         ? { problem: this.#problem }
         : noModels
@@ -205,6 +207,7 @@ class MossBackend implements Backend {
       models: f.models,
       capabilities: [
         'text-to-image',
+        'moss-layout',
         ...(caps['image_input'] ? (['image-to-image', 'inpaint'] satisfies Capability[]) : []),
         ...(caps['references'] && f.edits.length > 0 ? (['references'] satisfies Capability[]) : []),
         ...(caps['control'] && f.controls.length > 0 ? (['control'] satisfies Capability[]) : []),
@@ -425,7 +428,13 @@ class MossBackend implements Backend {
 
   async check(r: GenerateRequest): Promise<CheckResult> {
     const engine = await this.#ready()
-    const params = this.#params(r)
+    let params: EngineParams
+    try {
+      params = this.#params(r)
+    } catch (error) {
+      if (error instanceof LayoutError) return { ok: false, reason: error.message }
+      throw error
+    }
     // Older protocol-compatible engines do not provide a dry run. They retain their own validation at load/generate.
     if (!this.#hello?.capabilities['check']) return { ok: true }
     // The engine checks one request at a time; a check asked while another runs waits its turn.

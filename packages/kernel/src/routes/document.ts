@@ -77,7 +77,7 @@ export function documentRoutes(
       // What a channel carries is left out of the session for whoever may not hear that channel, as the stream leaves it
       // out, and a person channel's part is the caller's own, as their stream has it.
       const hears = (channel: Channel) => scopes.includes(EVENTS[channel].scope)
-      const hearer = { principal: ctx.principal, client: ctx.client }
+      const hearer = { principal: ctx.principal, client: ctx.client, remote: !!ctx.remote }
       const server = parts.machines.server()
       return {
         // The project's folder is a path on the kernel's machine, so only whoever may edit the project is told it.

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.a1111",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "Apache-2.0",
   "name": "AUTOMATIC1111 / Forge",
   "description": "连接以 --api 启动的 AUTOMATIC1111 或 Forge WebUI，已经在用 WebUI 时选它，安装和启动由 WebUI 自己负责。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-a1111",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.4" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "a1111", "name": "AUTOMATIC1111 / Forge" }],

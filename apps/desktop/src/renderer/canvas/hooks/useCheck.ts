@@ -1,6 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
+  castAmong,
   currentInputs,
   fitChange,
   inputEdges,
@@ -11,6 +12,7 @@ import {
   readsDepth,
   remakesSame,
   runRecipe,
+  runSockets,
   settingsFor,
   shownAsset,
   stepChain,
@@ -18,6 +20,7 @@ import {
   type ImageParams,
   type Input,
   type Recipe,
+  type Socket,
 } from '@picreation/kernel/shared/image'
 import { priceOf, stepsShown, type JobCheck } from '@picreation/kernel/shared/places'
 import { goesByFilm, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
@@ -32,6 +35,7 @@ import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
 import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
+import { engineTime } from '../engineTime'
 import { offered, useDrawn, variantOf, type SaidCost } from '../prices'
 import { checked, mayCharge, unpricedRun, type RunCost } from '../RecipeBar'
 import {
@@ -51,7 +55,7 @@ import {
 export interface ModelCheck {
   pick: act.ModelPick
   model: string
-  result: JobCheck
+  result: JobCheck & { timing?: string }
   /** The call failed before the backend could give a verdict; the result's reason says why where that is in words. */
   unavailable?: true
 }
@@ -66,7 +70,8 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
     const at = placeOf(info, model)
     const b = info.backends.find((x) => x.id === at)
     const prices = info.models.find((m) => m.id === model && m.backend === at)?.prices
-    return [at ?? null, b?.ready ?? false, b?.missing ?? null, prices ?? null]
+    // A check may carry the local median. Never keep it after a change of runtime or deletion of the history.
+    return [at ?? null, b?.ready ?? false, b?.missing ?? null, prices ?? null, b?.build, b?.history?.at(-1)?.at]
   })
 }
 
@@ -100,6 +105,13 @@ const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: R
         ),
       ]
     : []
+
+/** The first GPU reading can arrive after the backend catalog. Its continually changing free memory is not a change of device. */
+const useDeviceKey = (store: Store) =>
+  useStore(store, ({ gpu }) => {
+    const device = gpu?.devices.length === 1 && gpu.devices[0]
+    return device ? `${device.name}:${device.totalBytes}` : ''
+  })
 
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
 const CHECK_AFTER_MS = 400
@@ -163,6 +175,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const stopped = useStore(store, (s) => offered(s.runs.get(id)))
   // As it runs, with the words of its shot or of a text: a check of another model is sent the whole recipe.
   const recipe = own && runRecipe(doc, id, own)
+  const device = useDeviceKey(store)
   const key = recipe
     ? JSON.stringify([
         id,
@@ -170,6 +183,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         others,
         fedBy(doc, id, own),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
+        device,
         depthKey(doc, backend, id, recipe),
         stopped,
       ])
@@ -187,14 +201,22 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     return answers.map((s, i): ModelCheck => {
       const pick = picks[i]!
       const model = modelName(backend, library, { ...pick, refs: recipe.refs })
-      if (s.status === 'fulfilled') return { pick, model, result: s.value }
+      if (s.status === 'fulfilled') {
+        if (!s.value.ok) return { pick, model, result: s.value }
+        const plan = () => {
+          const sent = i ? fitChange(recipe, pick, backend) : recipe
+          return { recipe: sent, sockets: runSockets(doc, id, sent, backend) }
+        }
+        const time = engineTime(store.state, pick.model, plan, s.value.seconds)
+        return { pick, model, result: { ...s.value, ...time } }
+      }
       // Only the kernel's own words tell more than that it could not be asked, which its button says with what to do.
       const said = s.reason instanceof Error && /\p{Script=Han}/u.test(s.reason.message)
       const why = said ? { reason: wordsOf(s.reason).message } : {}
       return { pick, model, result: { ok: false, ...why }, unavailable: true }
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the answers are of the picks as they are now
-  }, [answers])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the answers are of the picks as they are now; a new sample changes the estimate
+  }, [answers, backend])
 }
 
 /** What another picture of `recipe` with none of its edit steps, as 变体 makes, costs by `check`; null while that says none. */
@@ -274,7 +296,8 @@ export function useNewCost(
   others: readonly act.ModelPick[],
   inputs: readonly Omit<Input, 'asset'>[],
   of: Pick<ImageParams, 'shotId' | 'cast' | 'castOut'>,
-): (Pick<RunCost, 'costs' | 'unpriced'> & { said: SaidCost }) | null {
+  sent?: readonly Socket[],
+): (Omit<RunCost, 'said'> & { said: SaidCost }) | null {
   const backend = useStore(store, (s) => s.backend)
   const recipes = [recipe, ...others.map((pick) => fitChange(recipe, pick, backend))]
   const models = recipes.map((r) => r.model)
@@ -283,7 +306,8 @@ export function useNewCost(
   const shown = useStore(store, (s) => JSON.stringify(inputs.map((i) => shownAsset(s.doc, i.node))))
   const cast = useStore(store, (s) => JSON.stringify(picturesOf(act.newSettings(s.doc, of, recipe))))
   const asks = paid.includes(true)
-  const key = asks ? JSON.stringify([recipes.map(butWords), inputs, shown, cast, placesKey(backend, models)]) : ''
+  const device = useDeviceKey(store)
+  const key = asks ? JSON.stringify([recipes.map(butWords), inputs, shown, cast, placesKey(backend, models), device]) : ''
   const answers = useAnswers(key, wordsIn(recipe), () =>
     recipes.map((r, i) =>
       paid[i] ? cardsSaved(store, [], goesByFilm(of)).then(() => api.checkNew(r, [...inputs], of)) : Promise.resolve({ ok: true }),
@@ -298,7 +322,21 @@ export function useNewCost(
     recipe,
     recipe.count,
     others,
-    checks.map((c) => ({ result: c })),
+    checks.map((c, i) => {
+      const r = recipes[i]!
+      const plan = () => {
+        if (!i && sent) return { recipe: r, sockets: sent }
+        // Copies on other models may accept a different number of pictures from the shot.
+        const { doc } = store.state
+        const lines = inputs.map(({ role, node }) => ({ role, asset: shownAsset(doc, node) }))
+        const members = castAmong(act.newSettings(doc, of, r), lines, r, backend)
+        const sockets = lines.map(({ role }) => role)
+        for (const { adds } of members) for (let j = 0; j < adds.length; j++) sockets.push('reference')
+        return { recipe: r, sockets }
+      }
+      const time = engineTime(store.state, r.model, plan, c.seconds)
+      return { result: { ...c, ...time } }
+    }),
     NO_STEPS,
     backend,
   )
@@ -323,9 +361,11 @@ export function useEstimate(store: Store, ids: readonly string[], whole = false)
   const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
   const left = useStore(store, (s) => recipes.map(({ id, recipe }) => (whole ? recipe.count : leftOf(s.runs.get(id), recipe.count))).join())
   const stopped = useStore(store, (s) => recipes.map(({ id }) => offered(s.runs.get(id))).join('\n'))
+  const device = useDeviceKey(store)
   const key = JSON.stringify([
     left,
     stopped,
+    device,
     recipes.map(({ id, recipe }) => [
       id,
       recipe,

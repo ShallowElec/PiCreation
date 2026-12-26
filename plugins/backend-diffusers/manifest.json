@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-diffusers",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "Apache-2.0",
   "name": "Diffusers 本地引擎",
   "description": "在本机运行 SD、SDXL 和 FLUX 等常见模型，有 NVIDIA 显卡并想用社区模型时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-diffusers",
   "engines": {
-    "@picreation/plugin-api": "^0.7.0"
+    "@picreation/plugin-api": "^0.7.4"
   },
   "host": "host/index.ts",
   "contributes": {
