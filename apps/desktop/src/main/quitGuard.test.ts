@@ -44,7 +44,7 @@ const LATE = new DOMException('The operation was aborted due to timeout', 'Timeo
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
  * (`load`), or first about the project, `unsaved` for that reason, the cut `exporting`, or
  * the tasks `generating`; what was asked, shut down
- * and said. The kernel has `answered` before. With `gpu`, the answer about them, one task of Google Colab holds the GPU `held` and another left one held,
+ * and said. The kernel has `answered` before. With `gpu`, one task of Google Colab holds `held` and, if `pending`, another left one held,
  * `late` only once the person was asked something; `release` gives one back, which the person waits for unless `confirmed`
  * is given, and `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server instead.
  */
@@ -61,6 +61,7 @@ async function quit(
     generating = { runs: 0, billed: false },
     gpu,
     held = { id: 'job-1', releasing: true },
+    pending = true,
     late = false,
     release = async () => {},
     unread,
@@ -74,6 +75,7 @@ async function quit(
     generating?: Ended | Error
     gpu?: QuitAnswer
     held?: ColabHeld
+    pending?: boolean
     late?: boolean
     release?: () => Promise<void>
     unread?: Worded
@@ -82,6 +84,7 @@ async function quit(
 ) {
   const asked: string[] = []
   const confirms: string[] = []
+  const choices: string[][] = []
   const shut: string[] = []
   const freed: string[] = []
   const failed: string[] = []
@@ -107,7 +110,7 @@ async function quit(
     colab: async () => {
       if (machines instanceof Error) throw machines
       const there = gpu && (!late || asked.length > 0)
-      return there ? { held: [held], pending: [{ id: 'job-2' }] } : { held: [], pending: [], unread }
+      return there ? { held: [held], pending: pending ? [{ id: 'job-2' }] : [] } : { held: [], pending: [], unread }
     },
     ask: async ({ message, detail = message }) => {
       asked.push(detail)
@@ -117,9 +120,13 @@ async function quit(
       if (load instanceof Error) throw load
       return load
     },
-    confirm: async ({ message, detail = message, signal }) => {
+    confirm: async ({ message, detail = message, signal, buttons = [] }) => {
       confirms.push(detail)
-      if (signal && confirmed === undefined) await new Promise((closed) => signal.addEventListener('abort', closed))
+      choices.push(buttons)
+      if (signal && (confirmed === undefined || buttons.length === 1)) {
+        await new Promise((closed) => signal.addEventListener('abort', closed))
+        return false
+      }
       return confirmed ?? false
     },
     shutdown: async (id) => {
@@ -133,7 +140,7 @@ async function quit(
     failed: (message) => failed.push(message),
     log: (message) => logs.push(message),
   })
-  return { quits, asked, confirms, shut, freed, failed, logs }
+  return { quits, asked, confirms, choices, shut, freed, failed, logs }
 }
 
 it.each<[string, MachineInfo[] | Error]>([
@@ -337,6 +344,61 @@ it.each<[string, string, ColabHeld, typeof mayQuit]>([
   ['no longer runs', 'Google Colab 的 GPU 仍在占用', { id: 'job-1', releasing: true }, mayQuit],
 ])('of a task that %s, the question about the GPUs says 「%s」', async (_, said, held, may) => {
   expect((await quit([], 'cancel', undefined, { gpu: 'cancel', held, may })).asked).toEqual([said])
+})
+
+it.each<[string, typeof mayQuit, ColabHeld, string, string]>([
+  ['quitting with a plan', mayQuit, { id: 'plan', waiting: true }, 'Google Colab 的 GPU 申请尚未完成', '取消申请并退出'],
+  [
+    'quitting during cancellation',
+    mayQuit,
+    { id: 'plan', waiting: true, releasing: true },
+    'Google Colab 的 GPU 申请尚未完成',
+    '取消申请并退出',
+  ],
+  ['moving during release', mayMove, { id: 'vm', reserved: true, releasing: true }, 'Google Colab 的 GPU 仍在占用', '释放并继续'],
+  ['moving with a plan', mayMove, { id: 'plan', waiting: true }, 'Google Colab 的 GPU 申请尚未完成', '取消申请并继续'],
+  ['quitting with an idle GPU', mayQuit, { id: 'vm', reserved: true }, 'Google Colab 的 GPU 仍在占用', '释放并退出'],
+  ['moving while generating', mayMove, { id: 'vm', reserved: true, running: true }, '释放后，正在生成的任务会中断', '释放并继续'],
+])('requires cleanup before %s, with no shortcut while it runs', async (_, may, held, warning, action) => {
+  const { quits, choices, confirms, freed } = await quit([], 'cancel', undefined, {
+    gpu: 'quit',
+    pending: false,
+    confirmed: true,
+    held,
+    may,
+  })
+  const stay = may === mayQuit ? '暂不退出' : '留在本机'
+  expect({ quits, freed, warning: confirms[0] }).toEqual({ quits: true, freed: [held.id], warning })
+  expect(choices).toEqual([[stay, action], [stay]])
+})
+
+it.each<[QuitAnswer, boolean, string[]]>([
+  ['cancel', false, []],
+  ['quit', true, ['plan']],
+  ['shutdown', true, ['plan', 'job-2']],
+])('keeps recovery choice 「%s」 separate from cancelling a scheduled plan', async (gpu, quits, freed) => {
+  const held: ColabHeld = { id: 'plan', waiting: true }
+  expect(await quit([], 'cancel', undefined, { gpu, held, confirmed: true, may: mayMove })).toMatchObject({ quits, freed })
+})
+
+it('leaves the plan and the machines alone when the person decides to stay', async () => {
+  const held: ColabHeld = { id: 'plan', waiting: true }
+  const result = await quit([BILLING], 'shutdown', undefined, { gpu: 'quit', pending: false, confirmed: false, held })
+  expect(result).toMatchObject({ quits: false, freed: [], shut: [] })
+})
+
+it('stays on this machine if cancelling a plan fails', async () => {
+  const release = () => Promise.reject(new Error('连接中断'))
+  const held: ColabHeld = { id: 'plan', waiting: true }
+  const result = await quit([], 'cancel', undefined, { gpu: 'quit', pending: false, confirmed: true, held, may: mayMove, release })
+  expect(result).toMatchObject({ quits: false, failed: ['取消 GPU 申请失败：连接中断'] })
+})
+
+it('does not hide a possible scheduled plan on a kernel that timed out', async () => {
+  expect(await quit(LATE, 'cancel', undefined, { may: mayMove })).toMatchObject({
+    quits: false,
+    failed: ['无法确认 Google Colab 是否还有申请，请稍后再试'],
+  })
 })
 
 it('lets the window go to a server without asking while no task of Google Colab holds a GPU', async () => {

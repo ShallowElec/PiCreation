@@ -3,6 +3,7 @@
  * of 0.8.1, taken from its sources, and an image to send.
  */
 import { readFile, writeFile } from 'node:fs/promises'
+import type { ColabGpu } from '../shared/calls/colab'
 import type { ColabCommand, ColabCommandResult } from './cli'
 import { colabSd15Recipe } from './recipe'
 
@@ -76,7 +77,7 @@ const wrote = (path: string, content: string | Uint8Array) =>
     () => false,
   )
 
-const ACTIONS = ['version', 'whoami', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'] as const
+const ACTIONS = ['version', 'whoami', 'new', 'upload', 'exec', 'download', 'stop', 'sessions', 'status', 'usage'] as const
 type Action = (typeof ACTIONS)[number]
 
 /** A runtime Colab runs for `account`. */
@@ -84,6 +85,10 @@ interface Runtime {
   endpoint: string
   account: string
   variant: 'GPU' | 'DEFAULT'
+  /** Only the default store knows this name. A private store knows only sessions it created. */
+  name?: string
+  gpu?: ColabGpu
+  busy?: boolean
 }
 
 /** The CLI and the Colab behind it, doing as a test tells them. */
@@ -122,9 +127,12 @@ export class Commands implements ColabCommand {
     const action = actionOf(args)
     if (signal?.aborted || (this.takes[action] ?? 0) * 60_000 > timeoutMs) return KILLED
     const killed = Promise.withResolvers<ColabCommandResult>()
-    signal?.addEventListener('abort', () => killed.resolve(KILLED), { once: true })
+    const abort = () => killed.resolve(KILLED)
+    signal?.addEventListener('abort', abort, { once: true })
     const go = () => this.#answer(action, args)
-    const { code, stdout, stderr } = await Promise.race([killed.promise, this.on[action]?.(go) ?? go()])
+    const { code, stdout, stderr } = await Promise.race([killed.promise, this.on[action]?.(go) ?? go()]).finally(() =>
+      signal?.removeEventListener('abort', abort),
+    )
     // `version` reads no sign-in, and neither it nor `whoami` tells of a newer CLI.
     return {
       code,
@@ -136,18 +144,22 @@ export class Commands implements ColabCommand {
   async #answer(action: Action, args: readonly string[]): Promise<ColabCommandResult> {
     const option = (name: string) => args[args.indexOf(name) + 1]!
     const session = option('--session')
-    const config = option('--config')
+    const config = args.includes('--config') ? option('--config') : ''
     const names = this.#stores.get(config) ?? new Map<string, string>()
     this.#stores.set(config, names)
+    const nameOf = ({ name, endpoint }: Runtime) => (config ? [...names].find(([, taken]) => taken === endpoint)?.[0] : name)
     if (this.offline && action !== 'version') return failed((args.includes('--logtostderr') ? SAID.unrenewed : '') + SAID.signIn)
+    if (['upload', 'exec', 'download'].includes(action) && !this.running.some((runtime) => nameOf(runtime) === session))
+      return failed(`[colab] Session '${session}' not found.\n`)
     switch (action) {
       case 'version':
         return ok('Version: 0.8.1\n')
       case 'whoami':
         return ok(`Auth provider: oauth2\nEmail:         ${this.account}\nAudience:      someone.apps.googleusercontent.com\n`)
       case 'new': {
-        const endpoint = `gpu-t4-s-${this.running.length + 1}`
-        this.running.push({ endpoint, account: this.account, variant: 'GPU' })
+        const gpu = option('--gpu') as ColabGpu
+        const endpoint = `gpu-${gpu.toLowerCase()}-s-${this.running.length + 1}`
+        this.running.push({ endpoint, account: this.account, variant: 'GPU', gpu })
         this.configs.push(config)
         if (!(await wrote(config, 'session token'))) return failed(SAID.diskFull)
         names.set(session, endpoint)
@@ -162,15 +174,22 @@ export class Commands implements ColabCommand {
         names.delete(session)
         return ok(`[colab] Stopping session '${session}'...\n[colab] Session terminated.\n`)
       }
+      case 'usage':
+        return ok('Current balance: 102.50 compute units\nUsage rate: 1.25/hr\nActive assignments: 1\n')
+      case 'status':
       case 'sessions': {
         const own = this.running.filter(({ account }) => account === this.account)
         // As the CLI does whoever is signed in: a session whose runtime the account does not have goes from its store.
         for (const [name, endpoint] of names) if (!own.some((runtime) => runtime.endpoint === endpoint)) names.delete(name)
-        const lines = own.map(({ endpoint, variant }) => {
-          const name = [...names].find(([, taken]) => taken === endpoint)?.[0] ?? '?'
-          return `[${name}] ${endpoint} | Hardware: ${variant === 'GPU' ? 'T4' : 'CPU'} | Shape: Standard | Variant: ${variant}\n`
+        const status = action === 'status'
+        const lines = own.map((runtime) => {
+          const name = nameOf(runtime)
+          if (status && !name) return ''
+          const { endpoint, variant, gpu = 'T4', busy } = runtime
+          const state = status ? ` | Status: ${busy ? 'BUSY (exec(other.py))' : 'IDLE'}` : ''
+          return `[${name ?? '?'}] ${endpoint} | Hardware: ${variant === 'GPU' ? gpu : 'CPU'} | Shape: Standard | Variant: ${variant}${state}\n`
         })
-        return ok(lines.join('') || '[colab] No active sessions found on server.\n')
+        return ok(lines.join('') || (status ? '[colab] No active sessions.\n' : '[colab] No active sessions found on server.\n'))
       }
       case 'upload':
         if (args.at(-1)!.endsWith(`/${colabSd15Recipe.input}`)) this.#image = await readFile(args.at(-2)!)
@@ -184,4 +203,4 @@ export class Commands implements ColabCommand {
   }
 }
 
-const actionOf = (args: readonly string[]): Action => ACTIONS.find((action) => args.includes(action))!
+const actionOf = (args: readonly string[]): Action => args.find((word): word is Action => ACTIONS.some((action) => word === action))!

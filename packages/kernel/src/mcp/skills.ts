@@ -21,13 +21,35 @@ export interface Skills {
   file(path: string): Promise<Uint8Array | null>
 }
 
+interface SkillPage {
+  name: string
+  description: string
+  path: string
+}
+
+const REFERENCES: SkillPage[] = [
+  { name: 'domain', description: 'Canvas edits, film, compute and approvals in PiCreation.', path: 'picreation/references/domain.md' },
+  { name: 'tools', description: 'Which PiCreation tools fit a task, with examples.', path: 'picreation/references/tools.md' },
+]
+
+/** The built-in agent shares the creative skills, but needs only the references from the MCP client guide. */
+function pagesOf({ entries }: SkillCatalog): SkillPage[] {
+  return entries.flatMap(({ frontmatter: { name, description }, uri, resources }) => {
+    if (resources === 'dynamic') return []
+    if (name === 'picreation') return REFERENCES.filter(({ path }) => resources.some((r) => r.uri === SCHEME + path))
+    return [{ name, description, path: uri.slice(SCHEME.length) }]
+  })
+}
+
 /** The skills in the folders under `root`; `warn` hears a file the catalog leaves out and why. */
-export function skillsIn(root: string, warn: (message: string) => void): Skills {
+export function skillsIn(root: string, warn: (message: string) => void): Skills & { pages(): Promise<readonly SkillPage[]> } {
   let catalog: Promise<SkillCatalog> | undefined
+  let pages: Promise<SkillPage[]> | undefined
   // Read on first use, so a kernel no agent talks to never reads them, and then kept: the files only change with the app.
   const loaded = () => (catalog ??= loadSkills(root, { onWarning: ({ path, message }) => warn(`MCP skills: ${path}: ${message}`) }))
   const files = nodeSkillFiles(root)
   return {
+    pages: () => (pages ??= loaded().then(pagesOf)),
     async attach(mcp) {
       ;(await loaded()).attach(mcp)
     },

@@ -109,6 +109,7 @@ import { PluginTools } from './tools/pluginTools'
 import { Drafts, providerTools } from './tools/provider'
 import { providerTrialTools } from './tools/providerTrial'
 import { registerReadTools } from './tools/read'
+import { readSkill } from './tools/readSkill'
 import { registerFilmTools } from './tools/film'
 import { registerComputeTools, reserveSiteDownload } from './tools/compute'
 import { registerRunTools } from './tools/run'
@@ -640,6 +641,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }))
     tools.register(tool)
   const skills = skillsIn(SKILLS_DIR, (message) => logs.add('kernel', 'warn', message))
+  tools.register(readSkill(skills))
   const mcp = mcpHandler({
     version,
     registry: tools,
@@ -997,6 +999,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
       setAgentMode,
+      colab.move,
       options.mcpLaunch,
     ),
   )
@@ -1093,6 +1096,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       stopRevocations()
       stopQuestions?.()
       serverAdmin?.stop()
+      colab.closing()
       stopWatchingComponents()
       await part('the collaboration', collaboration.close())
       await part('remote access', remote.close())
@@ -1132,6 +1136,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
 
   // A person's own state changed, on a server perhaps at another kernel, or was first read here.
   const stopPersonNews = persons.on((account) => {
+    colab.preferencesChanged()
     if (gateway) {
       backends.reread(account)
       runtime.renameDefaultModel()

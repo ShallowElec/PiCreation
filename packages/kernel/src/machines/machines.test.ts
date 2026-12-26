@@ -2002,6 +2002,44 @@ it('refuses what a worker made under a path of its own, writing nothing anywhere
   }
 })
 
+it('publishes a refreshed catalogue before events arrive without rolling back a newer hash from the stream', async () => {
+  const c = await client()
+  const source = await lyingWorker([])
+  relay = await startRelay(Number(new URL(source.url).port))
+  try {
+    const machine = await added(c)
+    const here = `fake@${machine.id}`
+    const listed = () => c.backends.info(OWNER).models.filter((m) => m.backend === here)
+    const state = source.answers['/rpc/workerState'] as { backend: BackendInfo }
+    source.answers['/rpc/rescanModels'] = null
+    source.answers['/rpc/workerState'] = { ...state, backend: { ...state.backend, models: [], revision: 2 } }
+    const refresh = () => c.machines.machine(machine.id).refreshModels([], new AbortController().signal)
+    await refresh()
+    expect(listed()).toEqual([])
+    const id = `sha256:${'a'.repeat(64)}`
+    source.send('backend', { ...state.backend, models: [{ ...state.backend.models[0], id }], revision: 3 })
+    await vi.waitFor(() => expect(listed()).toMatchObject([{ id }]), WAIT)
+    await refresh()
+    expect(listed()).toMatchObject([{ id }])
+  } finally {
+    await source.close()
+  }
+})
+
+it('ends a catalogue wait when the worker disconnects instead of following another connection', async () => {
+  const c = await client()
+  const source = await lyingWorker([])
+  relay = await startRelay(Number(new URL(source.url).port))
+  try {
+    const machine = c.machines.machine((await added(c)).id)
+    const waiting = expect(machine.catalogueChanged(new AbortController().signal)).rejects.toThrow(/断开/)
+    await machine.stop()
+    await waiting
+  } finally {
+    await source.close()
+  }
+})
+
 it('offers no backend of a worker whose plugin id is a path', async () => {
   const c = await client()
   const liar = await lyingWorker([])

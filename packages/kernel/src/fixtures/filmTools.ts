@@ -32,7 +32,6 @@ const offered: Offering = {
 interface Options {
   tier?: Tier
   compute?: ComputeTarget
-  sceneTitle?: string
   actor?: Actor
   mode?: AgentMode
   own?: boolean
@@ -90,7 +89,6 @@ export async function filmTools(catalog: Offering = offered) {
         turn,
         progress: unused,
         ...(options.compute && { compute: options.compute }),
-        ...(options.sceneTitle && { sceneTitle: options.sceneTitle }),
       },
       { audience: actor.startsWith('external:') ? 'mcp' : 'builtin', tier, mode, principal },
     )

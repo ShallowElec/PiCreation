@@ -4,6 +4,7 @@ import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picr
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import type { JobCheck } from '@picreation/kernel/shared/places'
+import { COLAB_LANE, type ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -112,21 +113,12 @@ it('shows the source recording length instead of the strip dimensions in a sound
   expect(page.said()).toContain('创作工具箱')
 })
 
-it('shows the Colab confirmation before it sends the selected project image', async () => {
+function colabPicture(status: Partial<ColabStatus> = {}) {
   const node = picture('n1')
   const asset = readImage(node)?.results[0]?.asset
   if (!asset) throw new Error('picture needs an asset')
   const store = storeWith([node])
-  store.set({
-    principal: {
-      id: 'owner',
-      kind: 'owner',
-      name: '我',
-      account: undefined,
-      root: undefined,
-      scopes: ['view', 'edit', 'run', 'own', 'admin'],
-    },
-  })
+  store.set({ principal: { ...store.state.principal, kind: 'owner', scopes: ['view', 'edit', 'run', 'own', 'admin'] } })
   vi.spyOn(api, 'colabStatus').mockResolvedValue({
     available: true,
     added: true,
@@ -135,20 +127,119 @@ it('shows the Colab confirmation before it sends the selected project image', as
     pending: [],
     held: [],
     busy: false,
+    ...status,
   })
-  const preview = vi
-    .spyOn(api, 'colabPreview')
-    .mockResolvedValue({ id: '00000000-0000-4000-8000-000000000000', node: 'n1', asset, prompt: '海边的灯塔', seed: 7 })
-  const generated = vi.spyOn(api, 'colabGenerate').mockResolvedValue(undefined)
+  const preview = vi.spyOn(api, 'colabPreview').mockClear()
+  const generated = vi.spyOn(api, 'colabGenerate').mockClear().mockResolvedValue(undefined)
+  const job = { id: '00000000-0000-4000-8000-000000000000', node: node.id, asset, prompt: '海边的灯塔', seed: 7 }
+  return { store, preview, generated, job }
+}
+
+it('shows the Colab confirmation before it sends the selected project image', async () => {
+  const { store, preview, generated, job } = colabPicture()
+  preview.mockResolvedValue({ ...job, plan: { gpu: 'T4' } })
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.click('用 Google Colab 生成')
-  expect(preview).toHaveBeenCalledExactlyOnceWith('n1', asset)
+  expect(preview).toHaveBeenCalledExactlyOnceWith('n1', job.asset, { gpu: 'T4' })
   expect(page.text()).toContain('Hugging Face · Stable Diffusion 1.5')
   expect(page.text()).toContain('DPM++ 2M · 20 步 · 强度 0.6 · CFG 7.5')
+  expect(page.text()).toContain('立即申请 T4，任务结束即释放')
+  expect(page.text()).toContain('5 秒后重试')
+  expect(page.text()).toContain('最多等待 24 小时')
+  expect(page.text()).toContain('发送底图和提示词')
   expect(generated).not.toHaveBeenCalled()
   await page.click('确认并生成')
-  expect(generated).toHaveBeenCalledExactlyOnceWith('00000000-0000-4000-8000-000000000000')
+  expect(generated).toHaveBeenCalledExactlyOnceWith(job.id)
+})
+
+it('restores automatic retries only when the picture’s retry interval is cleared', async () => {
+  const { store, preview, job } = colabPicture()
+  preview.mockResolvedValue({ ...job, plan: { gpu: 'T4' } })
+  const page = mount(inspector(store, { kind: 'picture', id: job.node }))
+  await page.settle()
+  for (const value of ['4', '5.5', '1e2', ' ']) {
+    await page.type('Colab 重试间隔（秒）', value)
+    await page.click('用 Google Colab 生成')
+    expect(preview).not.toHaveBeenCalled()
+    expect(page.text()).toContain('不小于 5 的整数')
+  }
+  await page.type('Colab 重试间隔（秒）', '')
+  await page.click('用 Google Colab 生成')
+  expect(preview).toHaveBeenCalledExactlyOnceWith(job.node, job.asset, { gpu: 'T4' })
+  expect(page.text()).toContain('5 秒后重试，间隔逐步延长至 5 分钟')
+})
+
+it('never substitutes an immediate run for an empty, past or distant local schedule', async () => {
+  vi.setSystemTime(new Date('2028-01-12T23:00'))
+  const { store, preview, generated, job } = colabPicture()
+  const plan = { gpu: 'A100', startAt: new Date('2028-01-13T01:20').getTime(), retrySeconds: 5 } as const
+  preview.mockResolvedValue({ ...job, plan })
+  const page = mount(inspector(store, { kind: 'picture', id: job.node }))
+  await page.settle()
+  await page.fire('change', 'Colab 显卡', {}, { value: plan.gpu })
+  await page.fire('change', 'Colab 申请方式', {}, { value: 'later' })
+  await page.type('Colab 重试间隔（秒）', '5')
+  for (const when of ['', '2028-01-12T22:59', '2028-01-13T23:01']) {
+    await page.type('Colab 开始时间', when)
+    await page.click('用 Google Colab 生成')
+  }
+  expect(preview).not.toHaveBeenCalled()
+  await page.type('Colab 开始时间', '2028-01-13T01:20')
+  await page.click('用 Google Colab 生成')
+  expect(preview).toHaveBeenCalledExactlyOnceWith(job.node, job.asset, plan)
+  expect(page.text()).toContain('01:20')
+  expect(page.text()).toContain('申请 A100')
+  expect(page.text()).toContain('每 5 秒重试一次')
+  expect(page.text()).not.toContain('间隔逐步延长')
+  expect(page.text()).toContain('最多等待 24 小时')
+  await page.click('返回')
+  expect(page.valueOf('Colab 开始时间')).toBe('2028-01-13T01:20')
+  expect(page.valueOf('Colab 重试间隔（秒）')).toBe('5')
+  expect(generated).not.toHaveBeenCalled()
+})
+
+it('confirms the bound VM by name and GPU without requesting a fresh GPU', async () => {
+  const vm = { id: 'studio', name: '海边', gpu: 'L4', owned: false } as const
+  const { store, preview, generated, job } = colabPicture({ vm })
+  preview.mockResolvedValue({ ...job, vm })
+  const page = mount(inspector(store, { kind: 'picture', id: job.node }))
+  await page.settle()
+  expect(page.text()).toContain('海边（L4）')
+  expect(page.text()).not.toContain('定时申请')
+  expect(page.text()).not.toContain('重试间隔')
+  await page.click('用 Google Colab 生成')
+  expect(preview).toHaveBeenCalledExactlyOnceWith(job.node, job.asset)
+  expect(page.text()).toContain('海边（L4）')
+  expect(page.text()).toContain('不会关机')
+  expect(page.text()).not.toContain('申请 T4')
+  await page.click('确认并生成')
+  expect(generated).toHaveBeenCalledExactlyOnceWith(job.id)
+})
+
+it('refuses a preview captured for a different VM even when the GPU and name match', async () => {
+  const vm = { id: 'studio', name: '海边', gpu: 'L4', owned: false } as const
+  const { store, preview, generated, job } = colabPicture({ vm })
+  preview.mockResolvedValue({ ...job, vm: { ...vm, id: 'replaced' } })
+  const page = mount(inspector(store, { kind: 'picture', id: job.node }))
+  await page.settle()
+  await page.click('用 Google Colab 生成')
+  expect(page.text()).toContain('绑定的虚拟机已变化')
+  await page.click('确认并生成')
+  expect(generated).not.toHaveBeenCalled()
+})
+
+it('shows a waiting picture as waiting, and cancels the picture’s own task', async () => {
+  const waiting = { kind: 'task', id: 'job-1', gpu: 'L4', attempt: 3, nextAt: Date.now() + 60_000, until: Date.now() + 600_000 } as const
+  const { store, job } = colabPicture({ busy: true, waiting, held: [{ id: waiting.id, waiting: true }] })
+  store.set({ runs: new Map([[job.node, { node: job.node, state: 'queued', kind: 'generate', lane: COLAB_LANE }]]) })
+  const cancel = vi.spyOn(api, 'cancel').mockClear().mockResolvedValue(undefined)
+  const page = mount(inspector(store, { kind: 'picture', id: job.node }))
+  await page.settle()
+  expect(page.text()).toContain('已尝试 3 次')
+  await page.click('取消')
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(job.node)
+  expect(page.text()).toContain('正在取消')
 })
 
 it.each<[string, { blocked?: true }, number]>([

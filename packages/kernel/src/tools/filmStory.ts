@@ -43,16 +43,11 @@ const script = z.strictObject({
 type Script = z.infer<typeof script>
 
 /** Only an independently named scene can identify a heading. An isolated quote alone can be dialogue. */
-function separateHeadings(args: Script, existing: Episode['story'] | undefined, requested?: string): void {
+function separateHeadings(args: Script, existing: Episode['story'] | undefined): void {
   for (const change of args.operations) {
-    if (change.op !== 'put' || change.keepHeading) continue
-    const name = change.title || requested
-    if (!name || (!change.title && existing?.title && existing.title !== name)) continue
+    if (change.op !== 'put' || !change.title || change.keepHeading) continue
     const heading = /^([^\r\n]+)\r?\n[ \t]*\r?\n(?=\s*\S)/.exec(change.text)
-    if (!heading || existing?.script.startsWith(heading[0])) continue
-    if (heading[1] !== name && !(requested === name && heading[1] === `「${name}」`)) continue
-    change.title = name
-    change.text = change.text.slice(heading[0].length)
+    if (heading?.[1] === change.title && !existing?.script.startsWith(heading[0])) change.text = change.text.slice(heading[0].length)
   }
 }
 
@@ -116,7 +111,7 @@ export function registerFilmStory(registry: ToolRegistry, options: FilmToolsOpti
     targets(args, ctx) {
       const episode = args.newEpisode ? undefined : filmAt(ctx, options, args).episode
       // Resolve on the dispatcher's parsed copy before both direct calls and plans bind approval to these fields.
-      separateHeadings(args, episode?.story, ctx.sceneTitle)
+      separateHeadings(args, episode?.story)
       return episode ? [filmId('story', episode.id)] : []
     },
     would(args, ctx) {

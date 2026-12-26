@@ -72,21 +72,20 @@ it.each([
   expect(episode(session).history.at(-1)?.story).toEqual(before.story)
 })
 
-it.each([
-  [{ title: '雨停之前' }, '雨停之前\n\n', {}],
-  [{}, '「雨停之前」\n\n', { sceneTitle: '雨停之前' }],
-  [{ title: '' }, '「雨停之前」\r\n\r\n', { sceneTitle: '雨停之前' }],
-] as const)('keeps the scene name out of the ordered shots when given %j and %j', async (fields, heading, context) => {
-  const { call, session } = await filmTools()
-  const lines = ['末班车驶离。', '红伞收起。', '车票对折。', '纸船落下。', '水洼泛起涟漪。', '倒影散开。', '路灯熄灭。', '天光亮起。']
-  const script = lines.join('\n')
-  await call('write_script', { operations: [{ op: 'put', ...fields, text: heading + script }] }, context)
-  expect(episode(session).story).toEqual({ title: '雨停之前', script, shots: [] })
-  await call('edit_shots', { operations: [{ op: 'replace', script: true }] })
-  const { story } = episode(session)
-  expect(story.shots.map((shot) => shot.action)).toEqual(lines)
-  expect(story).toMatchObject({ title: '雨停之前', script })
-})
+it.each(['雨停之前\n\n', '雨停之前\r\n\r\n', ''])(
+  'keeps an explicit scene name out of the ordered shots with heading %j',
+  async (heading) => {
+    const { call, session } = await filmTools()
+    const lines = ['末班车驶离。', '红伞收起。', '车票对折。', '纸船落下。', '水洼泛起涟漪。', '倒影散开。', '路灯熄灭。', '天光亮起。']
+    const script = lines.join('\n')
+    await call('write_script', { operations: [{ op: 'put', title: '雨停之前', text: heading + script }] })
+    expect(episode(session).story).toEqual({ title: '雨停之前', script, shots: [] })
+    await call('edit_shots', { operations: [{ op: 'replace', script: true }] })
+    const { story } = episode(session)
+    expect(story.shots.map((shot) => shot.action)).toEqual(lines)
+    expect(story).toMatchObject({ title: '雨停之前', script })
+  },
+)
 
 it.each([
   { text: '「别走」\n\n她回过头。' },
@@ -122,8 +121,8 @@ it('keeps a person’s opening paragraph and shot correction through a rewrite a
 it('shows the separated scene name and body and does not apply that approval to a literal opening', async () => {
   const { call, session } = await filmTools()
   const before = session.bus.document
-  const args = put('「归航」\n\n船离开港口。')
-  await call('write_script', args, { mode: 'review', sceneTitle: '归航' })
+  const text = '归航\n\n船离开港口。'
+  await call('write_script', { operations: [{ op: 'put', title: '归航', text }] }, { mode: 'review' })
   const [waiting] = session.questions!.pending()
   expect(waiting!.lines[0]!.gives).toEqual(
     expect.arrayContaining([
@@ -132,7 +131,7 @@ it('shows the separated scene name and body and does not apply that approval to 
     ]),
   )
   await session.questions!.answer(waiting!.id, replying(waiting!.lines, true), { account: waiting!.account, admin: true })
-  expect((await call('write_script', args, { mode: 'review' })).text).toMatch(/q\d+/)
+  expect((await call('write_script', put(text), { mode: 'review' })).text).toMatch(/q\d+/)
   expect(session.bus.document).toBe(before)
 })
 

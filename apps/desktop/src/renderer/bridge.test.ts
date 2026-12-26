@@ -306,6 +306,7 @@ it.each<[string, (page: typeof api) => Promise<unknown>, string]>([
   ['重试 with a fix', (api) => api.applyFix('p', 0), '未连接，未生成'],
   ['继续', (api) => api.continueRuns(['p']), '未连接，未生成'],
   ['a run on Colab', (api) => api.colabGenerate('preview'), '未连接，未生成'],
+  ['an appointment for a Colab GPU', (api) => api.colabReserve({ gpu: 'L4' }), '未连接，未运行'],
   ['运行', (api) => api.runSteps('p'), '未连接，未运行'],
   ['a plugin’s command', (api) => api.runPluginCommand('a.b'), '未连接，未运行'],
   ['words to the agent', (api) => api.agentPrompt('画灯塔'), '未连接，未发送'],

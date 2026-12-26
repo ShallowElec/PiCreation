@@ -41,15 +41,27 @@ const weights: LibraryItem = { id: 'weight', name: '照片', kind: 'model', stat
 
 async function setup(
   info: BackendInfo,
-  options: { machines?: MachineInfo[]; disabled?: boolean; missing?: boolean; env?: EnvInfo; scan?: () => Promise<void> } = {},
+  options: {
+    machines?: MachineInfo[]
+    disabled?: boolean
+    missing?: boolean
+    env?: EnvInfo
+    scan?: (engines: string[], signal: AbortSignal) => Promise<void>
+    hashing?: () => string[]
+    catalogueChanged?: (signal: AbortSignal) => Promise<void>
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-compute-'))
   const { dispatcher, registry, session, stop } = await dispatching(dir)
   onTestFinished(async () => {
-    await session.close()
+    if (!session.closed) await session.close()
     await rm(dir, { recursive: true, force: true })
   })
-  const index = { call: options.scan ?? unused }
+  const index = {
+    refreshModels: options.scan ?? unused,
+    hashingModels: options.hashing ?? (() => []),
+    catalogueChanged: options.catalogueChanged ?? unused,
+  }
   const machines = { list: () => options.machines ?? [worker], machine: unused, reachable: () => index }
   const parts = {
     backends: { info: () => info },
@@ -93,7 +105,7 @@ async function setup(
         mode: 'bypass',
       },
     )
-  return { call, starts }
+  return { call, starts, session, stop }
 }
 
 it('keeps location, capability, billing and readiness separate, even for the same model at several places', async () => {
@@ -128,6 +140,26 @@ it('keeps location, capability, billing and readiness separate, even for the sam
   expect(member.text).not.toMatch(/RTX|totalBytes|machines|private/)
 })
 
+it('refreshes only the requested machine on a miss, even when a ready catalogue has no index warning', async () => {
+  const other = { ...worker, id: 'm-klmnopqrst' }
+  const otherEngine = { ...remote, id: `draw@${other.id}`, machine: other.id, noModels: true as const, ready: false }
+  const selected = { ...remote, library: { items: [] } }
+  const info: BackendInfo = {
+    runsOn: {},
+    backends: [otherEngine, selected],
+    models: [{ ...image, backend: remote.id }],
+  }
+  const scan = vi.fn(async () => {
+    info.models.push({ ...image, backend: remote.id, id: 'new' })
+  })
+  const { call } = await setup(info, { machines: [other, worker], scan })
+  const inspect = (model: string) => call('prepare_compute', { machine, model, capability: 'image' }, { compute: 'remote' })
+  expect((await inspect(image.id)).computeReport?.ready).toBe(true)
+  expect(scan).not.toHaveBeenCalled()
+  expect(JSON.parse((await inspect('new')).text).ready).toMatchObject([{ model: 'new', runsOn: remote.id }])
+  expect(scan).toHaveBeenCalledExactlyOnceWith([remote.id], expect.any(AbortSignal))
+})
+
 it('refreshes a connected worker only once per turn and never treats its unindexed files or incomplete templates as ready', async () => {
   const scan = vi.fn(async () => undefined)
   const template = { ...image, backend: remote.id, id: 'template:scene', opensInEngine: true as const, lacking: ['模型文件 scene'] }
@@ -137,7 +169,7 @@ it('refreshes a connected worker only once per turn and never treats its unindex
   await check('member', agent([...ROLES.member]))
   await call('prepare_compute', { capability: 'image' }, { compute: 'local' })
   expect(scan).not.toHaveBeenCalled()
-  const result = await check('first')
+  const [result] = await Promise.all([check('first'), check('first')])
   expect(result.computeReport).toEqual({
     ready: false,
     reason: expect.stringMatching(/模板.*未索引.*SHA-256/),
@@ -146,14 +178,101 @@ it('refreshes a connected worker only once per turn and never treats its unindex
   expect(JSON.parse(result.text)).toMatchObject({ ready: [], missing: ['image'], guidance: result.computeReport?.next })
   expect(JSON.parse(result.text)).not.toHaveProperty('next')
   await check('first')
-  expect(scan).toHaveBeenCalledExactlyOnceWith('rescanModels', [], expect.any(AbortSignal))
+  expect(scan).toHaveBeenCalledTimes(1)
   await check('second')
   expect(scan).toHaveBeenCalledTimes(2)
 })
 
+it('does not propose another download on a worker still verifying its model', async () => {
+  const { call } = await setup(
+    { runsOn: {}, backends: [{ ...remote, unindexed: 1, library: { items: [weights] } }], models: [] },
+    { scan: async () => undefined, hashing: () => [remote.id] },
+  )
+  const result = await call('prepare_compute', { machine, capability: 'image' })
+  expect(result.computeReport).toMatchObject({ ready: false, next: expect.stringMatching(/等待.*SHA-256/) })
+  expect(JSON.parse(result.text)).not.toHaveProperty('next')
+})
+
+const wait = { machine, model: 'still', capability: 'image', waitForHash: true }
+
+it.each([{ model: undefined }, { machine: undefined }, { machine: 'local' }, { capability: undefined }])(
+  'refuses a hash wait without an exact remote target (%j)',
+  async (missing) => {
+    const { call } = await setup({ runsOn: {}, backends: [remote], models: [] })
+    const result = await call('prepare_compute', { ...wait, ...missing })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('waitForHash') })
+  },
+)
+
+async function verifying() {
+  const info: BackendInfo = { runsOn: {}, models: [], backends: [{ ...remote, unindexed: 1 }] }
+  const begun = Promise.withResolvers<void>()
+  const changed = Promise.withResolvers<void>()
+  const scan = vi.fn(async () => undefined)
+  const tools = await setup(info, {
+    scan,
+    hashing: () => (info.models.length ? [] : [remote.id]),
+    catalogueChanged: (signal) =>
+      new Promise<void>((resolve) => {
+        begun.resolve()
+        signal.addEventListener('abort', () => resolve(), { once: true })
+        void changed.promise.then(resolve)
+      }),
+  })
+  const limits: { compute: 'remote' | 'local'; downloadLimit: number } = { compute: 'remote', downloadLimit: 100 }
+  const answer = tools.call('prepare_compute', wait, { limits, progress: vi.fn() })
+  await begun.promise
+  return {
+    ...tools,
+    answer,
+    limits,
+    scan,
+    ready() {
+      info.models.push({ ...image, backend: remote.id })
+      changed.resolve()
+    },
+  }
+}
+
+it.each(['stop', 'close'] as const)('ends a pending model wait on %s, without another scan or any setup', async (how) => {
+  const { stop, session, answer, scan, starts } = await verifying()
+  if (how === 'stop') stop.abort()
+  else await session.close()
+  expect((await answer).isError).toBe(true)
+  expect(scan).toHaveBeenCalledTimes(1)
+  expect(starts).toEqual([])
+})
+
+it('times out a hash wait without suggesting another download or rescan', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const { answer, scan } = await verifying()
+  await vi.advanceTimersByTimeAsync(60_000)
+  const result = await answer
+  expect(result.computeReport).toMatchObject({ ready: false, reason: expect.stringMatching(/SHA-256.*超时/) })
+  expect(JSON.parse(result.text)).not.toHaveProperty('next')
+  expect(scan).toHaveBeenCalledTimes(1)
+})
+
+it('does not return a newly verified remote model after a local-only steer', async () => {
+  const { answer, limits, ready } = await verifying()
+  limits.compute = 'local'
+  ready()
+  expect(await answer).toMatchObject({ isError: true, text: expect.stringContaining('仅允许在本机') })
+})
+
+it('reports the current download allowance after verification', async () => {
+  const { answer, limits, ready } = await verifying()
+  limits.downloadLimit = 0
+  ready()
+  expect(JSON.parse((await answer).text)).toMatchObject({ ready: [{ model: 'still', runsOn: remote.id }], downloadLimit: 0 })
+})
+
 it('distinguishes an uninstalled remote engine from a running engine offering only incomplete templates', async () => {
   const template = { ...image, backend: remote.id, opensInEngine: true as const, lacking: ['节点包 A'] }
-  const { call } = await setup({ runsOn: {}, backends: [remote], models: [template] })
+  const { call } = await setup({ runsOn: {}, backends: [remote], models: [template] }, { scan: async () => undefined })
   const inspect = { machine, capability: 'image', model: 'missing' }
   const result = await call('prepare_compute', inspect, { compute: 'remote' })
   expect(result.computeReport).toMatchObject({
@@ -242,7 +361,10 @@ it('does not install a sibling backend’s Python environment for a model of the
 
 it('fits a remote setup to the entire allowance and verifies only on the requested machine', async () => {
   const items = [{ ...weights, id: 'other', size: 500e6 }, { ...weights, id: 'editing', capabilities: ['instruct-edit'] }, weights]
-  const { call } = await setup({ runsOn: {}, backends: [local, { ...remote, library: { items } }], models: [image] })
+  const { call } = await setup(
+    { runsOn: {}, backends: [local, { ...remote, library: { items } }], models: [image] },
+    { scan: async () => undefined },
+  )
   const result = await call('prepare_compute', { machine, capability: 'image' }, { compute: 'owned', downloadLimit: 20e6 })
   expect(JSON.parse(result.text)).toMatchObject({
     ready: [],

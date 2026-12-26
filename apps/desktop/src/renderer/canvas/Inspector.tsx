@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
-import { onColab } from '@picreation/kernel/shared/calls/colab'
+import { onColab, type ColabPreview } from '@picreation/kernel/shared/calls/colab'
 import {
   fitChange,
   freshness,
@@ -48,9 +48,18 @@ import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { ModelPick } from '../actions'
-import { ColabLeft, Problem, useColab } from '../chrome/settings/Machines'
+import {
+  ColabLeft,
+  colabRetries,
+  ColabTarget,
+  ColabWaiting,
+  Problem,
+  REMOTE_MACHINES,
+  useColab,
+  useColabPlan,
+} from '../chrome/settings/Machines'
 import { ChevronDown, Close, Copy, Film, Frame, Headphones, Models, Picture, Plugin } from '../icons'
-import { bestTier, lacksTier, modelTitle, toTier, vaeName } from '../labels'
+import { bestTier, dateTime, lacksTier, modelTitle, toTier, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -417,9 +426,10 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
 function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnType<Store['state']['runs']['get']> }) {
   const doc = useStore(store, (s) => s.doc)
   const localOwner = useStore(store, (s) => s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
-  const { colab, setColab } = useColab(store)
+  const { colab, setColab, error: unread } = useColab(store)
+  const stopping = useStore(store, (s) => s.stopped.has(id))
   const [asset, setAsset] = useState<string | null>(null)
-  const [preview, setPreview] = useState<{ id: string; asset: string; prompt: string; seed: number } | null>(null)
+  const [preview, setPreview] = useState<ColabPreview | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<Worded | null>(null)
   const choices = useMemo(() => {
@@ -434,13 +444,17 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
     setAsset((chosen) => (chosen && choices.includes(chosen) ? chosen : (choices[0] ?? null)))
   }, [choices])
   const active = run !== undefined && run.state !== 'failed' && onColab(run)
-  if (!localOwner) return null
+  const vm = colab?.vm
+  const login = colab?.cli === 'login'
+  const available = !!colab?.available && colab.added && !colab.busy && !colab.blocked && !login
+  const { fields, plan } = useColabPlan(available && !vm && !preview && !active, sending)
+  if (!localOwner || (!active && !preview && !colab?.added && !colab?.pending.length)) return null
   const request = () => {
-    if (!asset) return
+    if (!asset || (!vm && !plan)) return
     setSending(true)
     setError(null)
-    void api
-      .colabPreview(id, asset)
+    const reply = plan ? api.colabPreview(id, asset, plan) : api.colabPreview(id, asset)
+    void reply
       .then(
         (next) => setPreview(next),
         (reason: unknown) => setError(act.wordsOf(reason)),
@@ -464,18 +478,23 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
       )
       .finally(() => setSending(false))
   }
-  const available = colab?.available && colab.added && !colab.busy && !colab.blocked
-  if (!active && !preview && !colab?.added && !colab?.pending.length) return null
+  const changed = preview?.vm?.id !== vm?.id
   return (
     <Section store={store} name="Google Colab">
       {active && run ? (
         <div className="inspector-stats">
-          <Stat label={run.state === 'queued' ? '排队中' : '生成中'}>
-            {run.state === 'running' ? `${Math.round(run.progress * 100)}%` : '等待中'}
-          </Stat>
-          {run.state === 'running' && run.phase && <Stat label="状态">{run.phase}</Stat>}
-          <button className="link" onClick={() => act.stopRun(store, id)}>
-            取消
+          {colab?.waiting?.kind === 'task' ? (
+            <ColabWaiting wait={colab.waiting} />
+          ) : (
+            <>
+              <Stat label={run.state === 'queued' ? '排队中' : '生成中'}>
+                {run.state === 'running' ? `${Math.round(run.progress * 100)}%` : '等待中'}
+              </Stat>
+              {run.state === 'running' && run.phase && <Stat label="状态">{run.phase}</Stat>}
+            </>
+          )}
+          <button className="link" disabled={stopping} onClick={() => act.stopRun(store, id)}>
+            {stopping ? '正在取消…' : '取消'}
           </button>
         </div>
       ) : preview ? (
@@ -483,7 +502,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
           <img className="result-thumb" src={thumbUrl(preview.asset)} alt="底图预览" />
           <div className="inspector-stats">
             <Stat label="模型">Hugging Face · Stable Diffusion 1.5</Stat>
-            <Stat label="算力">T4 · 512 × 512</Stat>
+            <Stat label="尺寸">512 × 512</Stat>
             <Stat label="底图">1 张</Stat>
           </div>
           <Stat label="提示词">{preview.prompt}</Stat>
@@ -493,13 +512,22 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
             </Stat>
             <Stat label="采样">DPM++ 2M · 20 步 · 强度 0.6 · CFG 7.5</Stat>
           </div>
-          <p className="quiet">确认后申请 T4，可能消耗计算单元。</p>
+          {preview.vm ? (
+            <ColabTarget vm={preview.vm} />
+          ) : (
+            <p className="quiet">
+              {preview.plan?.startAt ? `${dateTime(preview.plan.startAt)} ` : '立即'}申请 {preview.plan?.gpu ?? 'T4'}，任务结束即释放。
+              {preview.plan && colabRetries(preview.plan)}
+            </p>
+          )}
+          <p className="quiet">确认后将向个人 Colab 发送底图和提示词，可能消耗计算单元。</p>
+          {changed && <Problem why="绑定的虚拟机已变化，请返回重新确认。" />}
           <div className="machine-remove">
             <button className="link" disabled={sending} onClick={() => setPreview(null)}>
               返回
             </button>
-            <button className="pill primary" disabled={sending} onClick={generate}>
-              确认并生成
+            <button className="pill primary" disabled={sending || !available || changed} onClick={generate}>
+              {sending ? '正在提交…' : '确认并生成'}
             </button>
           </div>
         </div>
@@ -516,15 +544,27 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
             </select>
           ) : null}
           {!asset && <p className="quiet">先在项目中选择一张图片。</p>}
-          <Problem why={error} />
+          {vm ? <ColabTarget vm={vm} /> : fields}
+          <Problem why={error ?? unread} />
           <Problem why={colab?.unread} />
           {colab?.pending.map((gpu) => (
             <ColabLeft key={gpu.id} gpu={gpu} onStatus={setColab} />
           ))}
-          <button className="link" disabled={!asset || !available || sending} onClick={request}>
-            {error ? '重试' : '用 Google Colab 生成'}
+          <button className="link" disabled={!asset || !available || sending || (!vm && !plan)} onClick={request}>
+            {sending ? '正在准备…' : error ? '重试' : '用 Google Colab 生成'}
           </button>
-          {!available && !colab?.blocked && <p className="quiet">请先在「远程机器」添加 Colab，或等待当前任务结束。</p>}
+          {!available && !colab?.blocked && (
+            <div className="machine-remove">
+              {colab?.waiting ? (
+                <ColabWaiting wait={colab.waiting} />
+              ) : (
+                <p>{login ? '请先登录 Google。' : '请检查 Colab 设置，或等待当前任务结束。'}</p>
+              )}
+              <button className="link" onClick={() => jump(store, { ...placeAt('engine'), setting: REMOTE_MACHINES })}>
+                查看远程机器
+              </button>
+            </div>
+          )}
         </div>
       )}
     </Section>

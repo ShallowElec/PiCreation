@@ -177,6 +177,7 @@ export const ADMIN_CALLS = {
    * shown once, such as the notice of a project that would not open at start.
    */
   work: call('admin').returns<Work>({ plumbing: 'What the shell weighs before it quits' }),
+  colabMove: call('admin', z.uuid(), z.boolean()).returns({ plumbing: 'Pause new Colab requests while the shell moves to a server' }),
   /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   'projects.downgrade': call('admin', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]

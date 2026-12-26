@@ -1,9 +1,13 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- desktop typecheck reaches this source through project references.
 /// <reference path="../raw.d.ts" />
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import requirements from './sd15.requirements.txt?raw'
+import { COLAB_GPUS, type ColabGpu } from '../shared/calls/colab'
+import cu130 from './sd15.cu130.requirements.txt?raw'
+import cu126 from './sd15.requirements.txt?raw'
+
+export const COLAB_GPU_MISMATCH = 'Google Colab 的 GPU 或驱动不符合所选配置'
 
 /** The only model recipe the initial Colab integration is allowed to run. */
 export const colabSd15Recipe = {
@@ -34,18 +38,30 @@ const requestSchema = z.object({
 
 /** A checked task whose script takes only `task.json` and `input.png` from the task folder. */
 export interface ColabSd15Task {
-  recipe: typeof colabSd15Recipe
+  recipe: Omit<typeof colabSd15Recipe, 'accelerator' | 'remoteDir'> & { accelerator: ColabGpu; remoteDir: string }
   script: string
   requirements: string
   task: string
+  prepare?: string
+  cleanup?: string
 }
 
-export function colabSd15Task(request: z.input<typeof requestSchema>): ColabSd15Task {
+export function colabSd15Task(
+  request: z.input<typeof requestSchema>,
+  gpu: ColabGpu = colabSd15Recipe.accelerator,
+  workspace?: string,
+): ColabSd15Task {
   const parsed = requestSchema.parse(request)
-  const recipe = colabSd15Recipe
+  const accelerator = z.enum(COLAB_GPUS).parse(gpu)
+  const remoteDir = workspace === undefined ? colabSd15Recipe.remoteDir : `/content/picreation-${z.uuid().parse(workspace)}`
+  const recipe = { ...colabSd15Recipe, accelerator, remoteDir }
+  // G4 uses RTX PRO 6000 Blackwell Server Edition; the cu126 build ends at Hopper.
+  const requirements = accelerator === 'G4' ? cu130 : cu126
+  const marker = workspace === undefined ? '' : `.picreation-${randomUUID()}`
+  const script = sd15Img2ImgScript(recipe, requirements, marker)
   return {
     recipe,
-    script: sd15Img2ImgScript,
+    ...(marker ? notebookTask(recipe, script, marker) : { script }),
     requirements,
     task: `${JSON.stringify(
       {
@@ -66,18 +82,44 @@ export function colabSd15Task(request: z.input<typeof requestSchema>): ColabSd15
   }
 }
 
-/**
- * This runs in Colab's fixed /content directory. It deliberately has no arguments that could choose a model, path,
- * code, output name, or accelerator: the host writes the fixed files from `colabSd15Recipe` before calling it.
- */
-const requirementsSha256 = createHash('sha256').update(requirements).digest('hex')
+/** The CLI executes each file in the user's notebook namespace. Keep even imports and future flags local. */
+function notebookTask(recipe: ColabSd15Task['recipe'], script: string, marker: string) {
+  const { remoteDir, input, task, requirements, output } = recipe
+  // A failed mkdir (or a late cleanup for a reused path) must never remove someone else's workspace.
+  const paths = `from pathlib import Path
+root = Path("${remoteDir}")
+if root.resolve() != root:
+    raise ValueError("invalid task directory")
+marker = root / "${marker}"
+`
+  return {
+    prepare: `exec(r'''${paths}root.mkdir(mode=0o700)
+marker.touch(exist_ok=False)
+''', {})`,
+    cleanup: `exec(r'''${paths}import shutil
+if marker.is_file() and not marker.is_symlink():
+    for name in ("${input}", "${task}", "${requirements}", "${recipe.script}", "${output}"):
+        (root / name).unlink(missing_ok=True)
+    venv = root / ".picreation-sd15-venv"
+    if venv.exists():
+        shutil.rmtree(venv)
+    marker.unlink()
+    root.rmdir()
+''', {})`,
+    script: `exec(r'''${script}''', {"__name__": "__main__", "__file__": globals().get("__file__")})`,
+  }
+}
 
-const sd15Img2ImgScript = String.raw`from __future__ import annotations
+/** Only host-approved settings and a validated workspace enter the script; the prompt stays in task.json. */
+function sd15Img2ImgScript(recipe: ColabSd15Task['recipe'], requirements: string, marker: string) {
+  const requirementsSha256 = createHash('sha256').update(requirements).digest('hex')
+  const entry = `${recipe.remoteDir}/${recipe.script}`
+  return String.raw`from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import shutil
+import re
 import struct
 import subprocess
 import sys
@@ -93,15 +135,25 @@ GUIDANCE_SCALE = 7.5
 SCHEDULER = "DPMSolverMultistepScheduler"
 INPUT_LIMIT = 10 * 1024 * 1024
 OUTPUT_LIMIT = 2 * 1024 * 1024
-ROOT = Path("/content")
+GPU = "${recipe.accelerator}"
+ROOT = Path("${recipe.remoteDir}")
 REQUIREMENTS = ROOT / "sd15.requirements.txt"
 VENV = ROOT / ".picreation-sd15-venv"
 EXPECTED_REQUIREMENTS_SHA256 = "${requirementsSha256}"
-STATIC_BODY = "import runpy, sys; sys.argv = ['/content/sd15_img2img.py', '--prepared']; runpy.run_path('/content/sd15_img2img.py', run_name='__main__')"
+STATIC_BODY = "import runpy, sys; sys.argv = ['${entry}', '--prepared']; runpy.run_path('${entry}', run_name='__main__')"
+STANDALONE = str(globals().get("__file__")).endswith("${recipe.script}")
+GPU_ERROR = "${COLAB_GPU_MISMATCH}：" + GPU
+GPU_EXIT = 42
+WORKSPACE_MARKER = "${marker}"
 
 
 def fail(message: str) -> None:
     raise ValueError(message)
+
+
+def check_workspace() -> None:
+    if WORKSPACE_MARKER and (ROOT.resolve() != ROOT or not (ROOT / WORKSPACE_MARKER).is_file()):
+        fail("the task workspace changed")
 
 
 def task(root: Path) -> dict[str, object]:
@@ -148,10 +200,10 @@ def prepared_python() -> Path:
 
     python = VENV / "bin" / "python"
     marker = VENV / ".picreation-sd15-requirements-sha256"
-    if python.is_file() and marker.is_file() and marker.read_text(encoding="ascii").strip() == requirements_sha256:
+    if not WORKSPACE_MARKER and python.is_file() and marker.is_file() and marker.read_text(encoding="ascii").strip() == requirements_sha256:
         return python
-    if VENV.exists():
-        shutil.rmtree(VENV)
+    if VENV.exists() or VENV.is_symlink():
+        fail("the isolated environment is already in use")
     # The notebook image provides pip but may omit ensurepip. Install only into the isolated interpreter.
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(VENV)], check=True)
     subprocess.run(
@@ -184,17 +236,27 @@ def main() -> None:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--check-root")
     # An IPython cell inherits the notebook server's argv. Only the separate script runs with explicit flags.
-    args = parser.parse_args(None if "__file__" in globals() else [])
+    args = parser.parse_args(None if STANDALONE else [])
     if args.check_root and not args.check:
         fail("--check-root only works with --check")
     root = Path(args.check_root).resolve() if args.check_root else ROOT
+    if not args.check:
+        check_workspace()
     values = task(root)
     input_png(root)
     if args.check:
         print("validated SD 1.5 task")
         return
+    output_file = root / "result.png"
+    if output_file.exists() or output_file.is_symlink():
+        fail("result.png already exists")
     if not args.prepared:
-        subprocess.run([str(prepared_python()), "-I", "-c", STATIC_BODY], check=True)
+        try:
+            subprocess.run([str(prepared_python()), "-I", "-c", STATIC_BODY], check=True)
+        except subprocess.CalledProcessError as error:
+            if error.returncode == GPU_EXIT:
+                fail(GPU_ERROR)
+            raise
         return
 
     try:
@@ -204,14 +266,18 @@ def main() -> None:
     except ImportError as error:
         fail("the locked Diffusers environment is not installed: " + str(error))
 
-    if not torch.cuda.is_available():
-        fail("a CUDA T4 runtime is required")
-    device_name = torch.cuda.get_device_name(0)
-    if "T4" not in device_name.upper() or torch.cuda.get_device_properties(0).total_memory < 14 * 1024**3:
-        fail("this task requires an NVIDIA T4 runtime")
+    expected = "RTX PRO 6000 BLACKWELL SERVER EDITION" if GPU == "G4" else GPU
+    try:
+        name = torch.cuda.get_device_name(0).upper() if torch.cuda.is_available() else ""
+        matches = re.match(r"^(?:NVIDIA |TESLA )?" + expected + r"(?:[ -]|$)", name)
+        usable = matches and torch.cuda.get_device_properties(0).total_memory >= 14 * 1024**3
+    except RuntimeError:
+        usable = False
+    if not usable:
+        print(GPU_ERROR, file=sys.stderr)
+        raise SystemExit(GPU_EXIT)
 
     input_file = root / "input.png"
-    output_file = root / "result.png"
     image = Image.open(input_file)
     image.load()
     if image.format != "PNG" or image.mode != "RGB" or image.size != (WIDTH, HEIGHT):
@@ -236,9 +302,10 @@ def main() -> None:
     )
     if generated.nsfw_content_detected and any(generated.nsfw_content_detected):
         fail("the safety checker rejected this image")
-    generated.images[0].convert("RGB").save(output_file, format="PNG", optimize=True)
+    check_workspace()
+    with output_file.open("xb") as result:
+        generated.images[0].convert("RGB").save(result, format="PNG", optimize=True)
     if output_file.stat().st_size > OUTPUT_LIMIT:
-        output_file.unlink()
         fail("result.png is too large")
     header = output_file.read_bytes()[:24]
     if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
@@ -252,8 +319,9 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        if "__file__" not in globals():
+        if not STANDALONE:
             raise
         print(str(error), file=sys.stderr)
         raise SystemExit(1)
 `
+}

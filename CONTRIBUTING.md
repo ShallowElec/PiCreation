@@ -26,7 +26,11 @@ You need Node (the version in `.nvmrc`; the kernel needs at least that), pnpm, a
 
 ### Evaluating creation
 
-After `pnpm build`, `pnpm eval:creation:replay` runs the built desktop with scripted agent actions, a fresh project per scenario, no image generator and a real FFmpeg export. It tests the workbench, not model ability. `pnpm eval:creation` instead sends the briefs and test project context to DeepSeek and **can cost money**. Supply `PICREATION_EVAL_KEY` in the environment; `PICREATION_EVAL_PROVIDER` and `PICREATION_EVAL_MODEL` select another API-key provider and pin a model. No approvals are granted by the runner.
+After `pnpm build`, `pnpm eval:creation:replay` runs the built desktop with scripted agent actions, a fresh project per scenario, no image generator and a real FFmpeg export. It tests the workbench, not model ability.
+
+`pnpm eval:creation` sends the briefs and test project context to a real model and **can cost money**. Without a key, sign in once in the evaluation window under Settings → Agent. The run starts on successful login. For example, `PICREATION_EVAL_PROVIDER=openai-codex pnpm eval:creation` opens Codex account login. `PICREATION_EVAL_AUTH` selects `oauth` or `api_key` where offered; `PICREATION_EVAL_MODEL` pins the model instead of using the provider's latest match.
+
+For unattended, single-field API key login, supply `PICREATION_EVAL_KEY` in the environment (DeepSeek unless `PICREATION_EVAL_PROVIDER` is set). Unset it for OAuth and multi-step forms. Each scenario has a fresh project; the worker reuses only its temporary app profile, not a personal login. The runner grants no approvals and stops on cancellation or the first failure.
 
 Use `--grep "off-screen"` for one scenario or `--repeat-each=3` for independent attempts. Compare like models and caps. `apps/desktop/playwright-report/creation/<run>/summary.json` links to each attempt's timings, tool outcomes, window states, checks and adjacent screenshots or movie. A blocked preflight is not a delivered movie. Review the images without the tool log: can you tell what changed, where, and what is waiting? Judge story continuity and legibility separately from the automatic checks.
 

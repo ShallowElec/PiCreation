@@ -4,7 +4,7 @@
  * windows (`browser.ts`). The window can move to a server instead (`servers.ts`), with a narrower shell (`senders.ts`).
  */
 import { execFile, fork, spawn, type ChildProcess } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join } from 'node:path'
@@ -466,18 +466,33 @@ async function choose(id: string | null): Promise<boolean> {
     const { page, origin } = theWindow.shown
     return id === null ? page === 'local' : page === 'server' && origin === servers.list.get(id)?.url
   }
-  const others = async () => id === null || (await mayMove(beforeMove))
-  if (!(await (isThere() ? others() : mayLeave(beforeLeaving, '继续', others)))) return false
-  await servers.choose(id)
-  // A window already there stays, as 断开 is asked from 本机 after a server was not shown, and a move under way to
-  // elsewhere is dropped: the window goes where it was asked to last.
-  if (isThere()) theWindow.stay()
-  else
-    // Not awaited: the page that asked is replaced before the new one loads. What is typed until then is saved too.
-    void openWindow(id === null ? null : servers.list.get(id)!, () => savePage(beforeLeaving)).catch((error: unknown) =>
-      console.error('[window] could not move the window:', error),
-    )
-  return true
+  // The local page stays interactive while the server connects. Close admission before checking its outstanding GPUs.
+  const local = kernel
+  const move = id !== null && local && theWindow.shown.page === 'local' ? randomUUID() : undefined
+  let opening: Promise<void> | undefined
+  try {
+    if (move) await admin('colabMove', move, true)
+    const others = async () => id === null || (await mayMove(beforeMove))
+    if (!(await (isThere() ? others() : mayLeave(beforeLeaving, '继续', others)))) return false
+    await servers.choose(id)
+    // A window already there stays, as 断开 is asked from 本机 after a server was not shown, and a move under way to
+    // elsewhere is dropped: the window goes where it was asked to last.
+    if (isThere()) theWindow.stay()
+    else
+      // Not awaited: the page that asked is replaced before the new one loads. What is typed until then is saved too.
+      opening = openWindow(id === null ? null : servers.list.get(id)!, () => savePage(beforeLeaving)).catch((error: unknown) =>
+        console.error('[window] could not move the window:', error),
+      )
+    return true
+  } finally {
+    if (move) {
+      const resume = async () => {
+        if (kernel === local) await admin('colabMove', move, false)
+      }
+      if (opening) void opening.then(resume).catch((error: unknown) => console.error('[window] could not resume Colab:', error))
+      else await resume()
+    }
+  }
 }
 
 function handleShellRequests(): void {

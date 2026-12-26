@@ -5,7 +5,7 @@ import type { Job } from '../backend'
 import { loadSharp } from '../loadSharp'
 import type { Session } from '../session'
 import { aiLabel, APP, labelledPicture } from '../shared/aiLabel'
-import type { ColabPreview } from '../shared/calls/colab'
+import type { ColabGpu, ColabPreview } from '../shared/calls/colab'
 import { promptOf, readImage, runRecipe, shownAsset, type Result } from '../shared/image'
 import { isPictureAsset } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
@@ -92,7 +92,14 @@ export async function colabInput(session: Session, asset: string): Promise<Uint8
 }
 
 /** Decode before importing: the bytes returned by a notebook are untrusted. */
-export async function colabResult(session: Session, job: Job, image: Uint8Array, version: string, started: number): Promise<Result> {
+export async function colabResult(
+  session: Session,
+  job: Job,
+  image: Uint8Array,
+  version: string,
+  started: number,
+  gpu: ColabGpu = sd.accelerator,
+): Promise<Result> {
   const invalid = () => new KernelError('invalid', 'Google Colab 返回的图片无效')
   // Of a picture cut short, sharp tells which of its bytes are wrong, which is nothing to show.
   const undecodable = () => {
@@ -122,7 +129,7 @@ export async function colabResult(session: Session, job: Job, image: Uint8Array,
       provenance: {
         app: version,
         backend: { id: 'colab', plugin: 'colab', version: sd.revision },
-        engine: { name: 'Google Colab · T4', version: '0.8.1' },
+        engine: { name: `Google Colab · ${gpu}`, version: '0.8.1' },
         models: [{ kind: 'model', id: sd.model, name: 'Stable Diffusion 1.5' }],
       },
     },

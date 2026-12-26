@@ -16,7 +16,7 @@ import { client } from '../bridge'
 import { Choice } from '../canvas/controls'
 import { nodeRect } from '../canvas/geometry'
 import type { Navigation } from '../canvas/navigation'
-import { isTyping } from '../keys'
+import { isPressable, isTyping } from '../keys'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
@@ -127,10 +127,11 @@ export function AskCard({
   )
 }
 
-const focusSafe = (card: HTMLElement | null, danger = false) =>
-  card
-    ?.querySelector<HTMLElement>(danger ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]')
-    ?.focus({ preventScroll: true })
+const focusSafe = (card: HTMLElement | null, safe: Answer | null) => {
+  const selector = safe === 'decline' ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]'
+  const target = safe === null ? card : card?.querySelector<HTMLElement>(selector)
+  target?.focus({ preventScroll: true })
+}
 
 function Card({
   ask,
@@ -181,15 +182,15 @@ function Card({
     // field. Someone typing elsewhere keeps their field, or the rest of what they type, and its Enter, would answer.
     const before = document.activeElement
     if (isTyping(before)) return
-    focusSafe(el, ask.danger)
+    focusSafe(el, safe)
     return () => {
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
     }
-  }, [ask.danger, inline])
+  }, [safe, inline])
 
   useEffect(() => {
-    if (sought) focusSafe(card.current, ask.danger)
-  }, [sought, ask.danger])
+    if (sought) focusSafe(card.current, safe)
+  }, [sought, safe])
 
   useLayoutEffect(() => {
     if (!closing) return
@@ -236,7 +237,8 @@ function Card({
       const target = e.target instanceof HTMLElement ? e.target : null
       const choice = target?.closest('[data-choice]')?.getAttribute('data-choice')
       const result = keyAnswer(ask, e, {
-        elsewhere: isTyping(target) && !card.current?.contains(target),
+        elsewhere: !card.current?.contains(target) && (isTyping(target) || (inline && e.key === 'Enter' && isPressable(target))),
+        link: target?.matches('a[href], button.ask-copy') ?? false,
         choice: choice === 'accept' || choice === 'decline' ? choice : null,
         radio: target?.getAttribute('role') === 'radio',
       })
@@ -252,17 +254,26 @@ function Card({
   })
 
   const left = secondsLeft(ask, now)
+  const caption = ask.origin.label === ask.title ? null : ask.origin.label
   return (
-    <div ref={card} className={inline ? 'flyout ask inline' : 'flyout ask'} role="alertdialog" aria-label={ask.title} inert={closing}>
-      <header className="ask-head">
-        {/* A login's question is titled as what asks it, 「登录 OpenAI」, which is said once. The span stays, so a count sits right. */}
-        <span className="quiet">{ask.origin.label === ask.title ? null : ask.origin.label}</span>
-        {waiting > 1 && (
-          <span data-tip={`${waiting} 个询问等待回答`}>
-            <CountBadge count={waiting} />
-          </span>
-        )}
-      </header>
+    <div
+      ref={card}
+      className={inline ? 'flyout ask inline' : 'flyout ask'}
+      role="alertdialog"
+      aria-label={ask.title}
+      tabIndex={safe === null ? -1 : undefined}
+      inert={closing}
+    >
+      {(caption || waiting > 1) && (
+        <header className="ask-head">
+          <span className="quiet">{caption}</span>
+          {waiting > 1 && (
+            <span data-tip={`${waiting} 个询问等待回答`}>
+              <CountBadge count={waiting} />
+            </span>
+          )}
+        </header>
+      )}
       <h3>{ask.title}</h3>
       {ask.message && <p className="ask-text">{ask.message}</p>}
       <Details details={ask.details ?? []} />

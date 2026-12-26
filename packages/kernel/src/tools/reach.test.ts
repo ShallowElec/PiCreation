@@ -31,10 +31,10 @@ it("has the owner's page reach every action of the worker's, and no other call o
   expect(worker.filter((id) => !(SERVER_WORKER_CALLS as readonly string[]).includes(id))).toEqual([])
 })
 
-it('offers an external agent every tool the built-in one has but reading web pages, which it does itself', () => {
+it('leaves external agents to read web pages themselves and use MCP resources for skills', () => {
   const theirs = new Set(tools.list('mcp'))
   const without = tools.list('builtin').filter((tool) => !theirs.has(tool))
-  expect(without.map((tool) => tool.name)).toEqual(['read_docs'])
+  expect(without.map((tool) => tool.name)).toEqual(['read_docs', 'read_skill'])
 })
 
 it('has every field of a tool that does anything named in the app’s language, for the question about it', () => {
