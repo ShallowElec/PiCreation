@@ -48,6 +48,7 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
     page.set.now({ [tool.key]: await invertMask(mask, picture.width, picture.height) }, { [tool.key]: mask })
   }
   const open = page.at.marks === 'ways'
+  const brushSize = `${Math.round(size * 100)}%`
   return (
     <div className="edit-marks" role="toolbar" aria-label="选区" inert={open && page.at.pointer === 'arrow'}>
       {!('required' in c.data.settings[tool.key]!) && (
@@ -138,12 +139,14 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
                 <input
                   type="range"
                   aria-label="大小"
+                  aria-valuetext={brushSize}
                   min={BRUSH.min}
                   max={BRUSH.max}
                   step={BRUSH.step}
                   value={size}
                   onChange={(e) => sizeBrush(Number(e.target.value))}
                 />
+                <span aria-hidden="true">{brushSize}</span>
               </label>
             </>
           )}

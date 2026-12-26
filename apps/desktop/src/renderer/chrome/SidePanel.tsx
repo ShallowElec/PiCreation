@@ -15,6 +15,8 @@ interface Props {
   label: string
   icon?: ReactNode
   name: ReactNode
+  /** Beside the title when open, left out of the folded bar. */
+  context?: ReactNode
   /** What its ⋯ lists; without it there is no ⋯. */
   menu?: ((close: () => void) => ReactNode) | undefined
   /**
@@ -31,7 +33,7 @@ interface Props {
   children: ReactNode
 }
 
-export function SidePanel({ label, icon, name, menu, fold, close, foot, action, children }: Props) {
+export function SidePanel({ label, icon, name, context, menu, fold, close, foot, action, children }: Props) {
   if (fold?.folded)
     return (
       <aside className="side-bar" aria-label={label}>
@@ -53,6 +55,7 @@ export function SidePanel({ label, icon, name, menu, fold, close, foot, action, 
       <header>
         {icon}
         <h2>{name}</h2>
+        {context}
         {menu && (
           <IconMenu label="更多" icon={<More />}>
             {menu}

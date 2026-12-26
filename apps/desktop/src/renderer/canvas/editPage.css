@@ -1,6 +1,9 @@
 /* The page that edits one picture: what stands round the picture, which keeps the room editPage.ts `editArea` gives it. */
 .edit-page {
   --page-left: 0px;
+  --edit-surface: #191919;
+  --edit-line: inset 0 0 0 1px var(--ui-hair);
+  --edit-edge: var(--edit-line), 0 3px 10px #0003;
 
   position: absolute;
   inset: 48px 0 0 var(--page-left);
@@ -46,6 +49,22 @@
   max-width: 248px;
 }
 
+.edit-page :is(.edit-back, .edit-view, .edit-marks, .edit-rail, .edit-zoom, .side-unfold, .mark-status) {
+  background: #202020;
+  color: var(--ui-ink);
+  box-shadow: var(--edit-edge);
+}
+
+.edit-page :is(.edit-back, .side-unfold) {
+  justify-content: center;
+  padding-inline: 11px;
+  font-weight: 500;
+}
+
+.edit-page :is(.edit-back, .side-unfold):hover {
+  background: var(--pia-paper);
+}
+
 .edit-page .side-unfold {
   min-width: 0;
 }
@@ -56,7 +75,7 @@
 }
 
 .edit-page :is(.edit-back, .edit-view > button, .edit-rail button, .edit-marks > button, .states button, .edit-zoom button):focus-visible {
-  outline: 2px solid var(--sr-star);
+  outline: 2px solid var(--pia-sun);
   outline-offset: 1px;
 }
 
@@ -79,13 +98,20 @@
 
 .edit-back {
   justify-self: start;
+  min-width: 72px;
+  height: 36px;
+  border-radius: 8px;
 }
 
 .edit-view {
   grid-column: 3;
   justify-self: end;
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding-inline: 3px;
+  border-radius: 10px;
 }
 
 .edit-page.folded .edit-head {
@@ -96,30 +122,45 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 8px;
-  background: var(--sr-s2);
-  color: var(--sr-t1);
   white-space: nowrap;
 }
 
-:is(.edit-back, .edit-view > button:not(:disabled, [aria-pressed='true'])):hover {
-  background: var(--sr-s3);
-}
-
-/* As the tools of the rail: quiet at rest, so that one pressed stands out, under the pointer that presses it too. */
 .edit-view > button {
-  color: var(--sr-t2);
+  position: relative;
+  height: 30px;
+  padding-inline: 11px;
+  border-radius: 7px;
 }
 
-.edit-view > button[aria-pressed='true'] {
-  background: var(--sr-s4);
-  color: var(--sr-t1);
+.edit-view > button + button::before,
+.edit-zoom > button:last-child::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  width: 1px;
+  height: 15px;
+  background: var(--ui-hair);
+  pointer-events: none;
 }
 
-.edit-view > button:disabled {
-  color: var(--sr-t4);
+.edit-view > button:enabled:not([aria-pressed='true']):hover,
+.edit-marks > button:enabled:not([aria-disabled], .on):hover,
+.edit-rail button:enabled:not(.on):hover,
+.edit-zoom > button:enabled:hover {
+  background: #ffffff0e;
+  color: var(--ui-ink);
+}
+
+.edit-view > button[aria-pressed='true'],
+.edit-marks > button.on {
+  background: var(--pia-paper);
+  color: var(--pia-sun);
+  box-shadow: var(--edit-line);
+}
+
+:is(.edit-view, .edit-rail, .edit-marks, .edit-zoom) button:is(:disabled, [aria-disabled='true']) {
+  color: var(--ui-quiet);
+  opacity: 1;
 }
 
 .edit-head svg {
@@ -136,8 +177,9 @@
   top: max(var(--y) + 12px, 60px);
   padding: 4px 10px;
   border-radius: 8px;
-  background: oklch(0.16 0.01 85 / 0.82);
-  color: var(--sr-t1);
+  background: #181818;
+  color: var(--pia-sun);
+  box-shadow: var(--edit-edge);
   font-size: 12px;
   pointer-events: none;
 }
@@ -155,8 +197,7 @@
   box-sizing: border-box;
   width: 72px;
   padding: 6px 5px;
-  border-radius: 14px;
-  background: var(--sr-s2);
+  border-radius: 12px;
 }
 
 .edit-rail > div {
@@ -166,13 +207,14 @@
 
 .edit-rail > div + div::before {
   content: '';
-  width: 44px;
+  width: 46px;
   height: 1px;
   margin: 3px auto 2px;
-  background: var(--sr-field);
+  background: var(--ui-hair);
 }
 
 .edit-rail > :not(.edit-rail-foot) button {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -180,8 +222,8 @@
   gap: 4px;
   width: 100%;
   height: 49px;
-  border-radius: 9px;
-  color: var(--sr-t2);
+  border-radius: 8px;
+  color: #d5d5d1;
   font-size: 12px;
   line-height: 14px;
   white-space: nowrap;
@@ -192,13 +234,27 @@
   height: 19px;
 }
 
-.edit-rail button:hover {
-  background: var(--sr-s3);
-}
-
 .edit-rail button.on {
-  background: var(--sr-s4);
-  color: var(--sr-t1);
+  background: var(--pia-paper);
+  color: var(--ui-ink);
+  font-weight: 600;
+
+  & > svg {
+    color: var(--pia-sun);
+  }
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    translate: 0 -50%;
+    width: 3px;
+    height: 16px;
+    border-radius: 3px;
+    background: var(--pia-sun);
+    pointer-events: none;
+  }
 }
 
 .edit-rail > .edit-rail-foot {
@@ -207,6 +263,16 @@
 
 .edit-rail-foot::before {
   grid-column: 1 / -1;
+}
+
+:is(.edit-rail-foot, .edit-zoom) > .icon-button {
+  border-radius: 6px;
+  color: inherit;
+}
+
+/* Adjacent buttons must not take presses meant for their neighbours. */
+:is(.edit-rail-foot, .edit-zoom) > .icon-button::before {
+  inset-inline: 0;
 }
 
 .edit-rail-foot > .icon-button {
@@ -255,7 +321,6 @@
   height: 36px;
   padding: 0 5px;
   border-radius: 10px;
-  background: var(--sr-s2);
   transition: opacity var(--sr-quick);
 }
 
@@ -271,8 +336,11 @@
   height: 28px;
   padding: 0 9px;
   border-radius: 7px;
-  color: var(--sr-t2);
   white-space: nowrap;
+}
+
+.edit-marks > button:not(.on, :disabled, [aria-disabled]) {
+  color: #dddeda;
 }
 
 .edit-marks > button.square {
@@ -284,27 +352,14 @@
   padding: 0 7px;
 }
 
-.edit-marks > button:is(:disabled, [aria-disabled]) {
-  opacity: 0.35;
-}
-
-.edit-marks > button:not(:disabled, [aria-disabled]):hover {
-  background: var(--sr-s3);
-}
-
-.edit-marks > button.on {
-  background: var(--sr-s4);
-  color: var(--sr-t1);
-}
-
 .edit-marks > i {
   width: 1px;
   height: 18px;
   margin: 0 6px;
-  background: var(--sr-s4);
+  background: #ffffff26;
 }
 
-/* The brush's size, between a small dot and a large one. */
+/* Where the percentage won't fit, the two dots still show which end is larger. */
 .edit-size {
   display: flex;
   align-items: center;
@@ -328,7 +383,25 @@
 
 .edit-size > input {
   width: 92px;
-  accent-color: var(--sr-star);
+  accent-color: var(--pia-sun);
+}
+
+.edit-size > span {
+  display: none;
+}
+
+@container edit-head (width > 1040px) {
+  .edit-size::after {
+    content: none;
+  }
+
+  .edit-size > span {
+    display: inline;
+    width: 29px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
 }
 
 /* What a click is told, and what 选择对象 still needs. */
@@ -350,8 +423,6 @@
   gap: 4px 10px;
   padding: 8px 12px;
   border-radius: 10px;
-  background: var(--sr-s2);
-  color: var(--sr-t1);
   font-size: 12px;
 }
 
@@ -396,6 +467,10 @@
     padding: 0 6px;
   }
 
+  .edit-marks > button[aria-expanded='false'] > span {
+    display: inline;
+  }
+
   .edit-marks > i {
     margin: 0 3px;
   }
@@ -414,17 +489,25 @@
   }
 
   .edit-view > button {
-    padding: 0 10px;
+    padding-inline: 9px;
   }
 }
 
 /* No room beside the way back and the view: the marks stand under them, clear of the tools. */
 @container edit-head (width <= 612px) {
-  .marks-place {
+  .marks-place,
+  .marks-place:has(> .edit-marks > [aria-expanded]) {
     grid-row: 2;
     grid-column: 1 / -1;
-    justify-self: start;
+    min-width: 0;
     margin-left: 84px;
+  }
+
+  .edit-marks {
+    max-width: 100%;
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 4px;
   }
 }
 
@@ -438,17 +521,31 @@
 
 /* Clear of the zoom on both sides, so it keeps to the middle. Without a width of its own it would end at half the page. */
 .edit-page .states {
+  --step-gap: 22px;
+  --states-clearance: 350px;
+  --draft-width: 76px;
+  --draft-extension: 0px;
+
   position: absolute;
   z-index: 3;
   bottom: 14px;
   left: 50%;
   box-sizing: border-box;
   width: max-content;
-  max-width: calc(100% - 350px);
-  padding: 5px 7px 3px;
-  border-radius: 13px;
-  background: var(--sr-s2);
+  max-width: calc(100% - var(--states-clearance) - 2 * var(--draft-extension));
+  padding: 6px 8px 4px;
+  color: var(--ui-ink);
   translate: -50%;
+
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 calc(-1 * var(--draft-extension)) 0 0;
+    border-radius: 12px;
+    background: var(--edit-surface);
+    box-shadow: var(--edit-edge);
+  }
 }
 
 /* How much of the row's ends fades: some on a side where there is more, none at its end or where all of it shows. */
@@ -483,7 +580,7 @@
   min-width: 0;
   display: flex;
   align-items: flex-start;
-  gap: 16px;
+  gap: var(--step-gap, 16px);
   overflow: auto hidden;
   padding: 4px;
   scrollbar-width: none;
@@ -500,17 +597,51 @@
 .state-card {
   position: relative;
   flex: none;
-  width: 84px;
+  width: 92px;
 }
 
-.state-card:not(:first-child)::before {
-  content: '';
-  position: absolute;
-  top: 23px;
-  right: 100%;
-  width: 16px;
-  height: 2px;
-  background: var(--sr-s5);
+.edit-page .states-cards {
+  counter-reset: edit-step;
+}
+
+.edit-page .state-card[data-step] {
+  counter-increment: edit-step;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    right: calc(100% + 5px);
+    pointer-events: none;
+  }
+
+  &::before {
+    top: 23px;
+    width: calc(var(--step-gap) - 10px);
+    height: 1px;
+    background: #858585;
+  }
+
+  &::after {
+    top: 21px;
+    width: 4px;
+    height: 4px;
+    border: solid #858585;
+    border-width: 1px 1px 0 0;
+    rotate: 45deg;
+  }
+
+  & .state-name::before {
+    content: counter(edit-step, decimal-leading-zero);
+    color: var(--ui-dim);
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &.on .state-name::before {
+    color: var(--pia-sun);
+  }
 }
 
 .state-open {
@@ -525,11 +656,11 @@
 .state-face {
   position: relative;
   display: block;
-  height: 47px;
+  height: 48px;
   margin-bottom: 5px;
   overflow: hidden;
   border-radius: 6px;
-  background: var(--sr-s3);
+  background: var(--ui-lift);
 }
 
 .state-face > img {
@@ -551,14 +682,28 @@
   border-radius: 6px;
 }
 
-.state-card.on {
-  .state-open {
-    color: var(--sr-t1);
+.edit-page .state-open {
+  color: var(--ui-dim);
+}
+
+.edit-page .state-open:enabled:hover,
+.edit-page .state-card.on .state-open {
+  color: var(--ui-ink);
+}
+
+.edit-page .state-card:not(.on) .state-open:enabled:hover .state-face {
+  outline: 1px solid #ffffff65;
+  outline-offset: 1px;
+}
+
+.edit-page .state-card.on {
+  & .state-open {
+    font-weight: 600;
   }
 
-  .state-face {
-    outline: 2px solid var(--sr-star);
-    outline-offset: 1.5px;
+  & .state-face {
+    outline: 2px solid var(--pia-sun);
+    outline-offset: 1px;
   }
 }
 
@@ -654,6 +799,44 @@
   transition: none;
 }
 
+/* Extend only the surface for the draft so putting a tool away leaves the cards under the pointer. */
+@container edit-stage (width >= 560px) {
+  .edit-page .states:has(> .state-draft:last-child) {
+    --draft-extension: calc(var(--draft-width) + 8px);
+
+    & > .state-draft {
+      position: absolute;
+      left: 100%;
+      margin-left: 0;
+    }
+  }
+}
+
+.state-draft {
+  flex: none;
+  align-self: center;
+  display: grid;
+  gap: 2px;
+  box-sizing: border-box;
+  width: var(--draft-width);
+  margin-left: 8px;
+  border-left: 1px dashed #ffffff36;
+  line-height: 20px;
+  text-align: center;
+
+  & > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  & > small {
+    color: var(--ui-dim);
+    font-size: 12px;
+  }
+}
+
 .states-update {
   flex: none;
   display: flex;
@@ -669,6 +852,11 @@
   white-space: nowrap;
 }
 
+.edit-page .states-update {
+  background: var(--pia-paper);
+  color: var(--ui-ink);
+}
+
 .states-update:not([aria-disabled]):hover {
   background: var(--sr-s5);
 }
@@ -676,6 +864,10 @@
 .states-update[aria-disabled] {
   color: var(--sr-t3);
   cursor: default;
+}
+
+.edit-page .states-update[aria-disabled] {
+  color: var(--ui-quiet);
 }
 
 .states-update > svg {
@@ -699,10 +891,17 @@
 
 .inspector .state-face {
   height: 40px;
+  background: var(--sr-s3);
 }
 
 .inspector .state-card:not(:first-child)::before {
+  content: '';
+  position: absolute;
   top: 19px;
+  right: 100%;
+  width: 16px;
+  height: 2px;
+  background: var(--sr-s5);
 }
 
 .inspector .states-update > .spare {
@@ -722,7 +921,6 @@
   height: 36px;
   padding: 0 4px;
   border-radius: 10px;
-  background: var(--sr-s2);
 }
 
 .edit-zoom > .icon-button {
@@ -730,29 +928,81 @@
   height: 28px;
 }
 
+.edit-zoom > button:last-child {
+  margin-left: 6px;
+}
+
+.edit-zoom > button:last-child::after {
+  left: -4px;
+}
+
 .edit-percent {
   width: 44px;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
-/* From here on the zoom is its percentage alone, and the row stands clear of the rail on both sides. */
 @container edit-stage (width <= 744px) {
+  .edit-page .states {
+    --step-gap: 18px;
+    --states-clearance: 196px;
+    --draft-width: 70px;
+  }
+
+  .edit-page .state-card {
+    width: 86px;
+  }
+
+  .state-draft:has(+ .states-update),
+  .edit-page .states-update > .spare {
+    display: none;
+  }
+
+  /* Keep a whole card and its focus ring in view, even when the price needs a second line. */
+  .edit-page .states-update {
+    max-width: calc(100% - 100px);
+    flex-wrap: wrap;
+    justify-content: center;
+    height: auto;
+    min-height: 28px;
+    padding: 4px;
+    margin-inline: 6px 0;
+  }
+
+  .edit-page .states-update > small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@container edit-stage (560px <= width <= 744px) {
+  .edit-zoom {
+    right: 14px;
+    padding-inline: 3px;
+  }
+
+  .edit-zoom > button:last-child {
+    margin-left: 4px;
+  }
+
+  /* Centre the cards between the assistant (85px) and zoom (165px). Mirroring the zoom's width on the left
+     would push the original off the strip when the next tool is in hand. */
+  .edit-page:not([data-depth='true']) .states {
+    --states-clearance: 250px;
+    left: calc(50% - 40px);
+  }
+}
+
+@container edit-stage (width < 560px) {
+  .state-draft,
   .edit-zoom > .icon-button {
     display: none;
   }
 
   .edit-zoom {
-    padding: 0 2px;
-  }
-
-  .edit-page .states {
-    max-width: calc(100% - 196px);
-  }
-
-  .edit-page .states-update > .spare {
-    display: none;
+    padding-inline: 2px;
   }
 }
 
@@ -803,4 +1053,10 @@
 
 :root[data-motion='off'] :is(.states-cards.dragging .state-card, .state-card > .icon-menu, .edit-marks) {
   transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edit-page :is(.state-card > .icon-menu, .edit-marks, .icon-button) {
+    transition: none;
+  }
 }

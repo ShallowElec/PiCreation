@@ -9,7 +9,6 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, remakesSame, type ImageParams } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
-import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { failedStep, staleSteps, stepsOf, type Size, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
@@ -21,9 +20,10 @@ import { useStopped } from './CardControls'
 import { IconMenu, MenuAction } from './controls'
 import { cropRatio, turnOf, turns, type Crop } from './CropTool'
 import { changedSince, recipeFieldOf } from './differences'
-import { frames, inputSize, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
+import { frames, inputSize, useStepChecks, type FrameLink, type StepChecks, type StepKinds } from './EditLayer'
 import type { StepDef } from './editPage'
 import { stepIcon } from './EditRail'
+import type { EditPage } from './hooks/useEditPage'
 import { aboutSeconds, priceText, priceTip, useStepsPrice, WaitAgain } from './RecipeBar'
 import { padRatio, type Sides } from './StepForm'
 import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
@@ -202,6 +202,19 @@ function called(name: string, { data }: StepDef, { settings }: Step, size: Size 
   return { name: [name, amounts.find(Boolean)].filter(Boolean).join(' ') }
 }
 
+/** The draft follows the last enabled step before it. Its number counts the cards, including disabled ones. */
+export function stepContext(page: EditPage, links: FrameLink[], kinds: StepKinds): string {
+  const at = links.findIndex((l) => l.step.id === page.link?.step.id)
+  if (page.own) return `第 ${at + 1} 步`
+  let i = at - 1
+  while (i >= 0 && !links[i]!.step.on) i--
+  if (i < 0) return '基于原图'
+  const { step } = links[i]!
+  const c = kinds.get(step.kind)
+  const name = c ? called(c.data.name, c, step, inputSize(links, page.checks.checks, step.id)).name : stepName(kinds, step.kind)
+  return `基于 ${String(i + 1).padStart(2, '0')} · ${name}`
+}
+
 export function StateRow({
   store,
   id,
@@ -209,18 +222,18 @@ export function StateRow({
 }: {
   store: Store
   id: string
-  /** The state the page shows: a step, or null for the picture as made; none on the canvas. */
-  chosen?: string | null
-  open: ((step: string | null) => void) | undefined
-  /** Does what 全部更新 does at the price `shown`; without it that runs the steps at once. */
-  update?: (shown: ShownPlaces | undefined) => Promise<void>
+  /** On the canvas a press opens the picture. On its page it selects a step and leaves the tool in hand. */
+  open?: ((step: string | null) => void) | undefined
+  page?: EditPage
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = readImage(node)
   return p ? <States store={store} id={id} p={p} {...props} /> : null
 }
 
-function States({ store, id, p, chosen, open, update }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
+function States({ store, id, p, page, open = page?.do.look }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
+  const chosen = page?.at.card
+  const draft = page && !page.own && page.c?.data.name
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   // That the recipe or an input changed is said of 原图 alone, which 重新生成 makes again: its steps stand as they did.
@@ -307,7 +320,13 @@ function States({ store, id, p, chosen, open, update }: Parameters<typeof StateR
           )
         })}
       </div>
-      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} update={update} />
+      {draft && (
+        <div className="state-draft">
+          <span>{draft}</span>
+          <small>草稿</small>
+        </div>
+      )}
+      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} update={page?.do.update} />
     </div>
   )
 }
@@ -443,7 +462,7 @@ function UpdateAll({
   links: FrameLink[]
   checks: StepChecks['checks']
   run: RunState | undefined
-  update: Parameters<typeof StateRow>[0]['update']
+  update: EditPage['do']['update'] | undefined
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const stopped = useStopped(store, id)

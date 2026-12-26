@@ -186,7 +186,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
           {page.held !== null && <HeldName view={view} at={() => null} name={page.held} />}
           <MarkStrip store={store} page={page} />
           <EditPanel store={store} page={page} kinds={kinds} />
-          <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} update={page.do.update} />
+          <StateRow store={store} id="p" page={page} />
         </div>
       )
     )
@@ -415,6 +415,26 @@ it.each([
   await page.settle(() => store.set({ online: true }))
   await end()
   expect([kernel.step().settings['mask'], kernel.run.mock.calls, told().length]).toEqual([asset('d'), [], 1])
+})
+
+it('distinguishes another pass of the same tool from editing its existing step', async () => {
+  const { page, at } = await open({ hand: true })
+  expect(page.text()).toContain('第 1 步')
+  expect(page.text()).not.toContain('草稿')
+  await page.settle(() => at()!.do.take(KIND))
+  expect(page.text()).toContain('基于 01 · 局部重绘')
+  expect(page.text()).toContain('局部重绘草稿')
+  await page.settle(() => at()!.do.look(null))
+  expect(page.text()).not.toContain('草稿')
+})
+
+it.each([
+  [[], '基于原图'],
+  [[paint({ text: '金色' }, 'first')], '基于 01 · 局部重绘'],
+] as const)('skips a disabled step when naming the source of a draft after %j', async (before, source) => {
+  const { page, at } = await open({ steps: [...before, { ...paint(), on: false }] })
+  await page.settle(() => at()!.do.take(KIND))
+  expect(page.text()).toContain(source)
 })
 
 it('makes no step of a tool whose button is pressed without a connection, and says so', async () => {

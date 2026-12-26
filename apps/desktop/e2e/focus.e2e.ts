@@ -417,6 +417,10 @@ test('in a 1024×640 window the panel folds without losing the selected state, w
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     await editedWith(window, ['放大', '裁剪', '抠图', '扩图'])
+    // With the panel open, the draft still leaves room for both the original and the crop it is based on.
+    await expect(panelOf(window).getByText('基于 01 · 裁剪 1:1')).toBeVisible()
+    const cards = pageOf(window).getByRole('list', { name: '编辑步骤' })
+    expect(await cards.evaluate((row) => row.scrollWidth > row.clientWidth)).toBe(false)
     // The fold is the panel's only way out in the editor: no × beside it doing the same.
     await expect(panelOf(window).getByRole('button', { name: '关闭' })).toHaveCount(0)
     await panelOf(window)
@@ -432,7 +436,7 @@ test('in a 1024×640 window the panel folds without losing the selected state, w
       return box ? Math.abs(box.x + box.width / 2 - 512) : Infinity
     }
     await expect.poll(off).toBeLessThanOrEqual(2)
-    expect(await row.locator('.states-cards').evaluate((cards) => cards.scrollWidth > cards.clientWidth)).toBe(false)
+    expect(await cards.evaluate((row) => row.scrollWidth > row.clientWidth)).toBe(false)
   } finally {
     await app.close()
   }

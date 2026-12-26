@@ -34,6 +34,7 @@ import { MissingStep } from './MissingNode'
 import { OBJECT_TASK } from './objectPlace'
 import { PictureResults } from './PictureResults'
 import { awayTip, costless, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
+import { stepContext } from './StateRow'
 import { StepSettings, type Sides } from './StepForm'
 import { blockerWords, isBusy, offerOf, stepName } from './stepState'
 
@@ -270,6 +271,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       page={page}
       {...(c && { icon: stepIcon(c) })}
       name={stepName(kinds, step.kind)}
+      context={<span className="edit-context">{stepContext(page, links, kinds)}</span>}
       menu={menu}
       {...(shown && { foot, action })}
     >

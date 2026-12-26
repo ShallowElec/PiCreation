@@ -4369,6 +4369,7 @@ p.start-words {
  * cards leave the scene meanwhile, so none stands in front of the older results.
  */
 .focus-scene {
+  --depth-px: calc(1px * var(--control));
   position: absolute;
   left: 0;
   top: 0;
@@ -4416,7 +4417,14 @@ p.start-words {
 
 .focus-wires path {
   fill: none;
-  stroke: oklch(var(--sr-line-lit) var(--hue));
+  stroke: var(--ui-quiet);
+  stroke-width: calc(1.25 * var(--depth-px));
+  stroke-linecap: round;
+}
+
+.focus-wires path.chosen,
+.focus-scene:has(> :is(.input, .text):hover) .focus-wires path:only-child {
+  stroke: var(--pia-sun);
 }
 
 .focus-card {
@@ -4425,11 +4433,28 @@ p.start-words {
   top: 0;
   box-sizing: border-box;
   padding: 0;
-  border: 1px solid var(--sr-field);
-  border-radius: 12px;
-  background: var(--sr-card);
-  color: var(--sr-t2);
+  border-radius: calc(10 * var(--depth-px));
+  background: var(--ui-lift);
+  color: var(--ui-ink);
   cursor: pointer;
+  /* A spread, unlike a border, can be less than one world pixel. */
+  box-shadow: 0 0 0 var(--depth-px) #ffffff38;
+
+  &:hover {
+    box-shadow: 0 0 0 calc(1.5 * var(--depth-px)) #ffffffa3;
+  }
+
+  &.chosen {
+    box-shadow:
+      0 0 0 calc(2 * var(--depth-px)) var(--ui-pane),
+      0 0 0 calc(3.5 * var(--depth-px)) var(--pia-sun),
+      0 calc(7 * var(--depth-px)) calc(22 * var(--depth-px)) #0006;
+  }
+
+  &:focus-visible {
+    outline: calc(2 * var(--depth-px)) dashed var(--pia-sun);
+    outline-offset: calc(5 * var(--depth-px));
+  }
 }
 
 .focus-card > img {
@@ -4437,7 +4462,7 @@ p.start-words {
   place-items: center;
   width: 100%;
   height: 100%;
-  border-radius: 11px;
+  border-radius: inherit;
   object-fit: cover;
 }
 
@@ -4451,15 +4476,55 @@ p.start-words {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: 11px;
-  background: var(--sr-canvas);
-  opacity: var(--faded, 0);
+  border-radius: inherit;
+  background: var(--ui-ground);
+  opacity: var(--faded);
+  pointer-events: none;
+}
+
+.focus-card.result:not(:hover, .chosen)::before {
+  opacity: calc(0.14 + var(--faded));
 }
 
 /* The picture's media, with its run's state over it as on its card, and a clip's scrubber showing. */
 .focus-card.main > .card2d-media {
   height: 100%;
-  border-radius: 11px;
+  border-radius: inherit;
+}
+
+.focus-card:is(.main, .result)::after {
+  position: absolute;
+  zoom: var(--control);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ui-dim);
+}
+
+.focus-card.main:has(img, video)::after {
+  content: attr(aria-label) / '';
+  top: calc(100% + 9px);
+  left: 0;
+}
+
+/* A key can end a preview while the pointer is still over the same thumbnail. A held comparison has its own label. */
+.canvas:has(.edit-results[data-peeking='true']) .focus-card.main::after {
+  content: '备选预览' / '';
+}
+
+.canvas:has(.edit-held) .focus-card.main::after {
+  content: none;
+}
+
+/* Only the far edge of the fan has room for a caption, or for the count of the remaining results. */
+.focus-scene:not(:has(> .more)) > :nth-last-child(1 of .result:not(.chosen))::after {
+  content: '备选' / '';
+  bottom: calc(100% + 6px);
+  right: 0;
 }
 
 .focus-card.main .scrub {
@@ -4476,45 +4541,64 @@ p.start-words {
   background: #0e0c09c8;
 }
 
-/* Tabs keep at least their size at 100 % on screen (FocusScene.tsx sets --ui). */
-.focus-tab,
-.focus-corner {
-  zoom: var(--ui, 1);
-}
-
-.focus-corner .focus-tab {
-  zoom: 1;
-}
-
-.focus-card:hover {
-  border-color: var(--sr-line-hi);
-}
-
-.focus-card.chosen {
-  outline: 2px solid var(--sr-star);
-  outline-offset: 3px;
-}
-
-/* A tab on a card's top edge: an input's role in its colour, a plugin card's title, a chosen older result's number. */
 .focus-tab {
-  position: absolute;
-  left: 10px;
-  bottom: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
   height: 22px;
-  padding: 0 9px;
-  border-radius: 7px 7px 0 0;
-  background: var(--sr-star);
-  color: var(--sr-ink);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
 }
 
-.focus-card:is(.input, .text) .focus-tab {
-  background: oklch(var(--sr-line-lit) var(--hue));
+.focus-card > .focus-tab {
+  position: absolute;
+  zoom: var(--control);
+}
+
+.focus-card:is(.input, .text) {
+  & > .focus-tab {
+    left: 0;
+    bottom: calc(100% + 7px);
+    height: 24px;
+    padding: 0 8px;
+    gap: 7px;
+    border-radius: 6px;
+    background: var(--ui-lift);
+    box-shadow: inset 0 0 0 1px var(--ui-hair);
+
+    &::before {
+      content: '输入' / '';
+      padding-inline-end: 7px;
+      border-inline-end: 1px solid #ffffff38;
+      line-height: 12px;
+      color: var(--ui-dim);
+    }
+
+    @media (height <= 720px), (width <= 1100px) {
+      height: 21px;
+      padding-inline: 6px;
+      bottom: calc(100% + 5px);
+    }
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 100%;
+    translate: -50% -50%;
+    width: calc(7 * var(--depth-px));
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--ui-dim);
+    box-shadow: 0 0 0 calc(1.5 * var(--depth-px)) var(--ui-pane);
+    pointer-events: none;
+  }
+
+  &:is(.chosen, :hover)::after {
+    background: var(--pia-sun);
+  }
 }
 
 /* A text's words fill its card, as on the canvas. */
@@ -4532,23 +4616,44 @@ p.start-words {
 }
 
 /*
- * The chosen older result's top right corner: the chips for what it was made with differently, each with its icon and
- * name, 设为当前, then its number. As wide as they are, past a narrow card's left edge: held to a portrait card's width, the
- * chips were squeezed to a character a line.
+ * The preview and its actions can reach past a portrait card's left edge. Held to the card's width, the chips were
+ * squeezed to a character a line. The same chips in the comparison and recipe views keep their own spacing.
  */
 .focus-corner {
   position: absolute;
-  right: 12px;
-  bottom: 100%;
+  zoom: var(--control);
+  right: 0;
+  bottom: calc(100% + 8px);
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
   width: max-content;
   white-space: nowrap;
-}
 
-.focus-corner .focus-tab {
-  position: static;
+  & .focus-tab {
+    color: var(--ui-dim);
+  }
+
+  & .focus-tab b {
+    color: var(--ui-ink);
+    font-weight: 600;
+  }
+
+  & .focus-diffs {
+    margin: 0;
+    gap: 4px;
+  }
+
+  & .focus-diff {
+    height: 23px;
+    background: var(--pia-paper);
+    color: var(--ui-ink);
+  }
+
+  @media (height <= 720px), (width <= 1100px) {
+    gap: 6px;
+    bottom: calc(100% + 6px);
+  }
 }
 
 .focus-diffs {
@@ -4561,14 +4666,23 @@ p.start-words {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
-  margin-bottom: 2px;
-  padding: 0 9px;
+  height: 29px;
+  padding: 0 10px;
   border-radius: 7px;
-  background: var(--sr-t1);
-  color: var(--sr-ink);
+  background: var(--pia-sun);
+  color: var(--pia-sun-ink);
   font-size: 12px;
   font-weight: 600;
+
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--pia-sun);
+    outline-offset: 2px;
+  }
 }
 
 .focus-use svg {
@@ -4598,13 +4712,18 @@ p.start-words {
   height: 13px;
 }
 
-.focus-card.plugin .focus-tab {
+.focus-card.plugin > .focus-tab {
+  left: 10px;
+  bottom: 100%;
+  padding: 0 9px;
+  border-radius: 7px 7px 0 0;
   background: var(--sr-chip);
   color: var(--sr-t2);
+  font-weight: 600;
 }
 
 .focus-value {
-  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   opacity: 0.7;
 }
 
@@ -4630,6 +4749,186 @@ p.start-words {
 
 .focus-plugin {
   height: 100%;
+}
+
+/* Only original results can let a caption stand outside the tile. A step's mask needs the tile to clip its image. */
+.edit-page[data-depth='true'] {
+  & .edit-results[data-original] {
+    & > .label {
+      color: var(--ui-ink);
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 600;
+    }
+
+    & > [role='radiogroup'] {
+      padding-bottom: 26px;
+    }
+
+    &.pair > [role='radiogroup'] {
+      gap: 10px;
+    }
+
+    & [role='radio'] {
+      min-width: 0;
+      min-height: 0;
+      overflow: visible;
+      background: var(--ui-lift);
+
+      & img {
+        border-radius: inherit;
+      }
+
+      &::after {
+        content: '备选' / '';
+        position: absolute;
+        inset: 100% 0 auto;
+        padding-top: 7px;
+        color: var(--ui-dim);
+        text-align: start;
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      &[aria-checked='true'] {
+        outline: 1.5px solid var(--pia-sun);
+        outline-offset: 2px;
+
+        &::after {
+          content: '当前' / '';
+          padding-inline-start: 17px;
+          color: var(--pia-sun);
+          font-weight: 600;
+        }
+
+        &::before {
+          content: '';
+          position: absolute;
+          top: calc(100% + 10px);
+          left: 4px;
+          width: 5px;
+          height: 9px;
+          rotate: 45deg;
+          border: solid var(--pia-sun);
+          border-width: 0 1.5px 1.5px 0;
+        }
+      }
+
+      &:focus-visible {
+        outline: 2px dashed var(--pia-sun);
+        outline-offset: 2px;
+      }
+    }
+
+    & [role='radiogroup']:not([aria-disabled]) [aria-checked='false']:hover {
+      outline: 1px solid var(--ui-dim);
+      outline-offset: 2px;
+
+      &::after {
+        content: '设为当前' / '';
+        color: var(--ui-ink);
+      }
+    }
+  }
+
+  & .side-body > :is(.inspector-section, .step-more):not(:first-child) {
+    margin-top: -5px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ui-hair);
+  }
+
+  & :is(.inspector-section-name, .side-body > .step-more > summary) {
+    min-height: 26px;
+    color: var(--ui-dim);
+
+    & > svg {
+      margin-inline-start: auto;
+      color: var(--ui-dim);
+    }
+
+    &[aria-expanded='true'] {
+      color: var(--ui-ink);
+      font-size: 14px;
+    }
+
+    &:is(:hover, :focus-visible) {
+      color: var(--pia-sun);
+    }
+  }
+
+  & .inspector-fields {
+    --ui-inset: #181818;
+
+    & .inspector-made.differs {
+      background: var(--pia-paper);
+
+      & .ui-stat-label {
+        color: var(--pia-sun);
+      }
+    }
+
+    & .chip:not(.warn, .unavailable):is(:hover, [aria-expanded='true']) {
+      background: var(--pia-paper);
+    }
+
+    & .need-ways .link {
+      color: var(--ui-ink);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+
+  @media (height <= 720px) {
+    & .inspector-fields {
+      gap: 9px;
+    }
+
+    & .inspector-fields .prompt-field {
+      --prompt-lines: 3;
+    }
+
+    & .side-body > :is(.inspector-section, .step-more):not(:first-child) {
+      margin-top: -8px;
+      padding-top: 9px;
+    }
+  }
+
+  /* The grey run button still opens its fix, and the needs menu beside it remains a separate action. */
+  & .edit-generate {
+    & .card2d-run {
+      background: var(--pia-sun);
+      color: var(--pia-sun-ink);
+    }
+
+    & .card2d-go:is(.blocked, :has(.card2d-warn)) .card2d-run,
+    & .readiness .chip {
+      background: var(--ui-lift);
+      color: var(--ui-dim);
+      box-shadow: inset 0 0 0 1px var(--ui-hair);
+
+      &:enabled:hover {
+        background: var(--pia-paper);
+        color: var(--ui-ink);
+      }
+    }
+
+    & .card2d-warn {
+      background: #383838;
+      color: var(--ui-ink);
+      border-radius: 5px;
+    }
+
+    & .readiness .chip {
+      height: 30px;
+      border-radius: 7px;
+      color: var(--ui-ink);
+    }
+
+    & :focus-visible {
+      outline: 2px solid var(--pia-sun);
+      outline-offset: 2px;
+    }
+  }
 }
 
 /* An older result's recipe, to read: a field it was made with differently is marked, its values then and now on hover. */

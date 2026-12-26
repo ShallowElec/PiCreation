@@ -31,6 +31,7 @@ export function PagePanel({
   page: EditPage
   icon?: ReactNode
   name: string
+  context?: ReactNode
   menu?: ((close: () => void) => ReactNode) | undefined
   foot?: ReactNode
   action?: ReactNode
