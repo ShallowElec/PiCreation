@@ -328,14 +328,11 @@ function downloadsFor(plugin: string): DownloadQueue {
 
 const need = async (id: ComponentId) => (await request('components.need', id)) as string
 
-async function confirmModel(backend: Backend, id: string, download: boolean, signal: AbortSignal) {
-  const terms = termsFor(backend, id, download)
-  if (!terms) return
+async function confirmModel(backend: Backend, terms: Permission, download: boolean, signal: AbortSignal) {
   signal.throwIfAborted()
   if ((await request('models.confirm', terms)) !== true) throw new Error('尚未确认模型许可')
   signal.throwIfAborted()
-  if (JSON.stringify(termsFor(backend, id, download)) !== JSON.stringify(terms)) throw new Error('模型许可已变更，请重新确认')
-  return terms
+  if (JSON.stringify(termsFor(backend, terms.id, download)) !== JSON.stringify(terms)) throw new Error('模型许可已变更，请重新确认')
 }
 
 /** See PluginServices.components.env. */
@@ -384,7 +381,9 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
       if (backend.catalog().cloud) throw new Error('当前插件无法恢复已提交的任务。请先到平台查看原任务，避免重复计费。')
     }
     if (method === 'generate' || method === 'resume') {
-      await confirmModel(backend, request.model, false, signal)
+      // Without a question, register the backend's listeners before a queued abort or models update can arrive.
+      const terms = termsFor(backend, request.model, false)
+      if (terms) await confirmModel(backend, terms, false, signal)
       return backend.generate(request, job)
     }
     throw unsupported(target, method)
@@ -402,7 +401,8 @@ function libraryTarget(target: string, backend: Backend, library: Library): Targ
       const own = before?.state !== 'downloading'
       const startHere = own || before?.paused
       if (!startHere && method === 'download') return null
-      const terms = startHere ? await confirmModel(backend, id, true, signal) : undefined
+      const terms = startHere ? termsFor(backend, id, true) : undefined
+      if (terms) await confirmModel(backend, terms, true, signal)
       const start = (): unknown => {
         const approval: DownloadApproval = { terms }
         const started: unknown = approved.run(approval, () => library.download(id))
