@@ -144,6 +144,7 @@ class Engines implements EngineLibrary {
   #item(build: EngineBuild): LibraryItem {
     const { item, installed, files } = build
     const transfer = this.#transfers.get(item.id)
+    if (this.#uses.has(item.id) && (this.#failures.has(item.id) || item.problem)) return { ...item, state: 'downloading' }
     const failure = transfer?.failure
     if (transfer && !failure) return { ...item, state: 'downloading', ...transfer.progress() }
     const problem = failure ? this.#issue(new Error(failure.problem ?? '下载失败，请重试'), failure.detail) : this.#failures.get(item.id)
@@ -301,7 +302,10 @@ class Engines implements EngineLibrary {
       } catch (error) {
         throw this.#fail(id, error)
       }
-    }, id).finally(() => this.#uses.delete(id))
+    }, id).finally(() => {
+      this.#uses.delete(id)
+      this.#changed()
+    })
     this.#uses.set(id, use)
     return use
   }

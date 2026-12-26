@@ -419,6 +419,35 @@ it('sends an early cancellation only after the kernel accepts the request and ne
   expect(f.change).not.toHaveBeenCalled()
 })
 
+it('replaces stale failures immediately when retrying a split build and its activation', async () => {
+  const f = await setup()
+  const id = 'engine:rocm'
+  f.engines.download(id)
+  const first = await f.next()
+  const second = await f.next()
+  f.update(first, { state: 'failed', problem: '首段下载失败' })
+  f.update(second, { state: 'failed', problem: '末段下载失败' })
+  expect(item(f.engines, id).state).toBe('failed')
+
+  const seen: string[] = []
+  const off = f.engines.onChange(() => seen.push(item(f.engines, id).state))
+  f.engines.download(id)
+  expect(item(f.engines, id).state).toBe('downloading')
+  const a = await f.next()
+  const b = await f.next()
+  off()
+  expect(seen).not.toContain('failed')
+
+  f.change.mockRejectedValueOnce(new Error('新引擎无法启动'))
+  await f.deliver(a)
+  await f.deliver(b)
+  expect((await until(f.engines, id, 'installed')).problem).toContain('无法启动')
+  f.engines.download(id)
+  expect(item(f.engines, id).state).toBe('downloading')
+  expect(await until(f.engines, id, 'installed')).toMatchObject({ active: true })
+  expect(f.enqueue).toHaveBeenCalledTimes(4)
+})
+
 it('honours a retry from the download manager and does not queue a second copy', async () => {
   const f = await setup()
   const id = 'engine:cpu'

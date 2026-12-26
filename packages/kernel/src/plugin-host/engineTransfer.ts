@@ -22,6 +22,7 @@ interface Part {
   path: string
   id?: string
   info?: DownloadInfo
+  retry?: boolean
   /** Already complete before we attached to the queue. The file may have changed in the meantime. */
   verify: boolean
   verified?: boolean
@@ -88,7 +89,6 @@ export class EngineTransfer {
   readonly #pending: string
   readonly #stop = new AbortController()
   readonly #changed: () => void
-  #resume = false
   #wake?: () => void
   #detached = false
   #closing = false
@@ -127,7 +127,7 @@ export class EngineTransfer {
   }
 
   get failure() {
-    return this.#parts.find((p) => p.info?.state === 'failed')?.info
+    return this.#parts.find((p) => !p.retry && p.info?.state === 'failed')?.info
   }
 
   progress(): Pick<LibraryItem, 'size' | 'progress' | 'paused'> {
@@ -139,7 +139,7 @@ export class EngineTransfer {
       size += part.request.size
       bytes += done(part) ? part.request.size : Math.min(part.info?.bytes ?? 0, part.request.size)
       if (part.info?.state === 'running') speed += part.info.bytesPerSecond ?? 0
-      if (part.info?.state === 'paused') paused = true
+      if (!part.retry && part.info?.state === 'paused') paused = true
     }
     return {
       size,
@@ -152,15 +152,23 @@ export class EngineTransfer {
     const part = this.#parts.find((p) => p.path === info.file && (p.id === info.id || info.group === this.#group))
     if (!part) return false
     part.info = info
+    if (!retryable(info)) delete part.retry
     if (!this.#closing && info.state === 'cancelled') this.stop()
     this.#wake?.()
     return true
   }
 
   resume() {
-    if (!this.#parts.some((p) => retryable(p.info))) return
-    this.#resume = true
+    // Tracked installs read state immediately, before the fetch loop can requeue any failed part.
+    let changed = false
+    for (const part of this.#parts) {
+      if (part.retry || !retryable(part.info)) continue
+      part.retry = true
+      changed = true
+    }
+    if (!changed) return
     this.#wake?.()
+    this.#changed()
   }
 
   stop(detach = false) {
@@ -183,22 +191,25 @@ export class EngineTransfer {
         this.signal.throwIfAborted()
       }
       if (this.#parts.every(done)) break
-      const resume = this.#resume
-      this.#resume = false
-      if (resume || !this.#parts.some((p) => retryable(p.info))) {
+      if (this.#parts.some((p) => p.retry) || !this.#parts.some((p) => retryable(p.info))) {
         for (const part of this.#parts) {
-          if (done(part) || (part.id && !(resume && retryable(part.info)))) continue
+          const retry = part.retry
+          if (done(part) || (part.id && !retry)) continue
           this.signal.throwIfAborted()
           const { file, urls, name, sha256, size } = part.request
           part.id = await downloads.enqueue({ file, urls, name, sha256, size, into: 'data', group })
           const row = downloads.list().find((d) => d.id === part.id)
           if (row) part.info = row
           else if (part.info?.id !== part.id) delete part.info
+          if (retry && part.retry) {
+            delete part.retry
+            this.#changed()
+          }
           this.signal.throwIfAborted()
           if (row?.state === 'cancelled') break
         }
       }
-      if (this.#resume || this.#parts.every(done) || this.#parts.some((p) => p.info?.state === 'cancelled')) continue
+      if (this.#parts.every(done) || this.#parts.some((p) => p.retry || p.info?.state === 'cancelled')) continue
       await new Promise<void>((resolve) => {
         this.#wake = resolve
       })
