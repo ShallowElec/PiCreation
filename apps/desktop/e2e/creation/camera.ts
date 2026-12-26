@@ -142,10 +142,8 @@ export async function watchCamera(page: Page, mode: 'live' | 'replay') {
   }
   const capture = await page.locator('.world').evaluateHandle(record, mode === 'replay' ? 16 : null)
   return async () => {
-    try {
-      return measureCamera(await capture.evaluate((finish) => finish()))
-    } finally {
-      await capture.dispose()
-    }
+    const trace = await capture.evaluate((finish) => finish())
+    await capture.dispose()
+    return measureCamera(trace)
   }
 }

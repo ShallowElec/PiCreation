@@ -109,6 +109,7 @@ import { PluginTools } from './tools/pluginTools'
 import { Drafts, providerTools } from './tools/provider'
 import { providerTrialTools } from './tools/providerTrial'
 import { registerReadTools } from './tools/read'
+import { readSkill } from './tools/readSkill'
 import { registerFilmTools } from './tools/film'
 import { registerComputeTools, reserveSiteDownload } from './tools/compute'
 import { registerRunTools } from './tools/run'
@@ -640,6 +641,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }))
     tools.register(tool)
   const skills = skillsIn(SKILLS_DIR, (message) => logs.add('kernel', 'warn', message))
+  tools.register(readSkill(skills))
   const mcp = mcpHandler({
     version,
     registry: tools,

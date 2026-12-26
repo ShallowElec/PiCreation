@@ -237,9 +237,10 @@ const WAYLAND = ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM
  */
 export const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog.json')
 
-async function appEnv(home: string) {
+async function appEnv(home: string, interactive = false) {
   const base = { ...process.env }
-  if (process.platform === 'linux') {
+  delete base['PICREATION_EVAL_KEY']
+  if (process.platform === 'linux' && !interactive) {
     for (const name of WAYLAND) delete base[name]
     base['DISPLAY'] = await display()
   }
@@ -256,8 +257,21 @@ async function appEnv(home: string) {
  * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
  * It records no trace, so scripts outside a test can use it too; tests use `launch`.
  */
-export async function start(home = newHome(), env: Record<string, string> = {}) {
-  return electron.launch({ args: [appDir], env: { ...(await appEnv(home)), ...env } })
+export async function start(home = newHome(), env: Record<string, string> = {}, interactive = false) {
+  return electron.launch({ args: [appDir], env: { ...(await appEnv(home, interactive)), ...env } })
+}
+
+/** Keep the timeout fixtures for creation trials without tracing login or copying the app's output. */
+export function trackUntraced(app: ElectronApplication, closing: () => void) {
+  open.add(app)
+  const child = app.process()
+  track(child, () => `Electron pid ${child.pid}, context closed: ${app.context().isClosed()}, windows: ${app.windows().length}`)
+  const close = app.close.bind(app)
+  app.close = async () => {
+    if (!open.delete(app)) return
+    closing()
+    await close()
+  }
 }
 
 /**

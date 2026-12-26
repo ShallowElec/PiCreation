@@ -29,6 +29,8 @@ Match references to what is visible in each shot. Keep offscreen speakers in the
 
 The table is an editable proposal. Do not create media, alter a PiCreation project or make style choices while returning it. PiCreation also accepts a vertical Markdown or tab-separated table with `镜号`, `画面`, `角色`, `场景`, `声音`, `时长`, `参考图` and `来源` headers.
 
+## External agents only
+
 When connected to PiCreation through MCP, call `read_story` with no arguments first. It lists episodes with their scene name and script length. Use the one the writer named or the one marked `open`, or ask which. Then call it with the exact episode, scene identity and source range. Keep its returned source text unchanged. Its `references` are the only reusable picture node IDs; `referenceAssets` maps each one to a `picreation://asset/<asset>` resource when you need to inspect it. Do not use a picture or text outside that response. To save a proposal for review, call `suggest_storyboard` with that same episode, range and source text, your proposed shots and concise notes. It creates a separate suggestion: it does not replace the live shot list, generate media or apply a visual style. If the source no longer matches, read the scene again instead of guessing where it moved.
 
 `length_s` is how long each shot runs in the film now, by its cut, its video or its lines. `duration` is what its cell says, and `held: true` means that the writer set it. Keep a held length. Propose another only in `notes`. Leave `duration` empty where nothing but the lines decides it. A proposed one is an estimate that longer lines or a finished video overrule.
@@ -38,6 +40,8 @@ The `settings` list identifies the visual references pinned to each selected sho
 When the writer asks for an assigned breakdown, look in that list for the episode with a `request`. If there is none, tell the writer and stop. Read the assigned `request.anchor` in that episode and scene. If the result contains `chunk`, repeat the same read using its `rev` and `offset` set to `nextOffset`. Concatenate the chunks in order, including the last one without a next offset, and parse the result as JSON. Start again from the index if the revision changes.
 
 Submit the reviewed range with `requestId` set to `request.id` in `suggest_storyboard`. A successful submission closes that request. If the request changed or was withdrawn, stop. Never resubmit a refused assignment as a separate proposal.
+
+## Review
 
 On a split, retain the existing ID on the part with the original opening. Give only new shots fresh IDs using the writer's convention, or an unused letter suffix. Preserve later numbers and manual edits. Show any conflict with the changed script and recheck both neighboring cuts.
 

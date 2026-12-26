@@ -45,11 +45,24 @@ export async function filmEdits(t: Trial) {
     '天光漫过屋顶，她收起伞。',
   ].join('\n')
   await expect(page.locator('.canvas')).toBeVisible()
-  await t.turn(
+  const draft = { name: 'picreation-scene-draft' }
+  const calls = await t.turn(
     'script',
     `在当前剧集写一场无对白的戏，场景名叫「${title}」。阿禾错过了车，用旧票折船等雨停。正文只写八行，一行一句动作，依次用到这八个原词：${beats.join('、')}。先只写剧本，不做分镜。`,
-    [['write_script', { operations: [{ op: 'put', text: `「${title}」\n\n${text}` }] }]],
+    [
+      ['read_skill', {}],
+      ['read_skill', draft],
+      ['write_script', { operations: [{ op: 'put', title, text }] }],
+    ],
   )
+  if (!t.live) {
+    const skills = calls.filter((c) => c.tool === 'read_skill' && c.effect === 'read' && c.outcome === 'done').map((c) => c.args)
+    t.evidence['skills'] = skills
+    t.check(
+      'Replay listed skills and read the scene draft',
+      skills.some((args) => isDeepStrictEqual(args, {})) && skills.some((args) => isDeepStrictEqual(args, draft)),
+    )
+  }
   const { story } = (await snapshot(t)).episode
   const lines = story.script
     .split(/\r?\n/)

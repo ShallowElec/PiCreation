@@ -11,6 +11,7 @@ import { writeAtomic } from './project'
 import type { BackendInfo, BackendModel } from './shared/api'
 import { KernelError } from './shared/rpc'
 import { notApproved } from './shared/standing'
+import type { WorkerCatalogue } from './worker'
 
 const carriedSchema = z.object({
   accounts: z.array(z.string()),
@@ -203,7 +204,7 @@ const withoutDefault = ({ field: { default: _default, ...field }, ...rest }: Mod
  * none pending, in its models, its backends' library rows and their counts; and their fields without defaults, as the
  * defaults are the values in the first one's file.
  */
-export function carriedTo(info: BackendInfo, carried: Pick<CarriedModels, 'of' | 'pending'>, viewer: Viewer): BackendInfo {
+export function carriedTo(info: WorkerCatalogue, carried: Pick<CarriedModels, 'of' | 'pending'>, viewer: Viewer): BackendInfo {
   if (viewer.admin) {
     const models = info.models.map((m): BackendModel => {
       const record = carried.of(m.backend, m.id)
@@ -233,5 +234,7 @@ export function carriedTo(info: BackendInfo, carried: Pick<CarriedModels, 'of' |
       ...(b.library ? { library: { ...b.library, items: b.library.items.filter((item) => shown(item.id)) } } : {}),
     }
   })
-  return { ...info, backends, models }
+  // Only the admin may test a name against files that have not been listed yet.
+  const { hashTargets: _targets, ...publicInfo } = info
+  return { ...publicInfo, backends, models }
 }

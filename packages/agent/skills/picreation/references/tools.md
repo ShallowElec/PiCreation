@@ -1,6 +1,6 @@
 # PiCreation tools
 
-Which tool fits which need. Each tool's schema is in the tool list; this page says when to reach for it. Items are named by handles (`p12` pictures, `f3` frames, `x4` texts, `n2` notes, `r7` runs, `t2` tasks). Results are short; a long list ends with how to ask for the next page.
+Which tool fits which need. Each tool's schema is in the tool list; this page says when to reach for it. Items are named by handles (`p12` pictures, `f3` frames, `x4` texts, `n2` notes, `r7` runs). Results are short; a long list ends with how to ask for the next page.
 
 ## Looking
 
@@ -45,7 +45,7 @@ Examples:
 
 ## Making a film
 
-Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look. For a proposal the person will review instead of live edits, use `read_story` and `suggest_storyboard`.
+Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look.
 
 Check the clip lengths in `find_models` before timing shots. `edit_shots` turns passages into shots and adds their cards. A shot's `seconds` sets its length in the cut; the video its card asks for may be shorter or longer. Check the returned seconds of video before spending, or change `duration` with `edit_recipes`. Pass the cards' `p` handles to `generate`, then `wait_for_run`.
 
@@ -58,8 +58,10 @@ Check the clip lengths in `find_models` before timing shots. `edit_shots` turns 
 | `propose_plan` | Put the calls you mean to make to the person, who says yes or no to each, where every change is asked about or you want them to choose. |
 | `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                                          |
 | `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                                         |
-| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.                             |
+| `wait_for_run` | Wait up to a minute for runs. Get status, links and previews, or just status and links with `images: false`.                            |
 | `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another.                           |
+
+For `edit_studio` results, `wait_for_run` gives a result number instead of a file link or preview. Use `inspect_item` with that number to check the result, then `edit_layers` or `export_layers` for layered pictures.
 
 Each yes to a line of a plan lets that one call through, with those arguments and up to that price; make it as the plan has it, with the handle of what line 1 made in place of `$1`. A no to a line is to that very call: find another way that serves the request, or ask. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
 
@@ -77,11 +79,13 @@ For a connection that reaches the app itself. Write a provider definition from t
 
 ## External agents only
 
-| Tool             | Use it to                                                                                               |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `start_task`     | Name the request first; pass its handle as `task` in every later call, so all of it undoes as one step. |
-| `finish_task`    | Say in one sentence what came of the task, once all it started has ended; pass its handle as `task`.    |
-| `check_question` | Wait up to 45 seconds for the person to answer a question a call of yours ended with, such as q3.       |
+For a proposal the person will review instead of live edits, use `read_story` and `suggest_storyboard`.
+
+| Tool             | Use it to                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `start_task`     | Name the request first; pass its handle (e.g. `t2`) as `task` in later calls to undo them as one step. |
+| `finish_task`    | Say in one sentence what came of the task, once all it started has ended; pass its handle as `task`.   |
+| `check_question` | Wait up to 45 seconds for the person to answer a question a call of yours ended with, such as q3.      |
 
 ## When a call fails
 

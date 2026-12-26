@@ -9,31 +9,17 @@ import { currentResult, readImage, shownResult, type Result } from './shared/ima
 import { stillOf, type MediaAsset } from './shared/media'
 import type { ToolResult } from './tools/registry'
 
-const LOOKUPS = new Set(['find_models', 'prepare_compute', 'find_action', 'read_app'])
-const MAX_LOOKUPS = 8
+const LOOKUPS = new Set(['find_models', 'prepare_compute', 'find_action', 'read_app', 'read_skill'])
 
-/** Reading the next page of a large catalogue is not another attempt at discovering a way forward. */
-function paged(args: unknown): boolean {
-  if (!args || typeof args !== 'object') return false
-  if ('reads' in args && Array.isArray(args.reads)) return args.reads.length > 0 && args.reads.every(paged)
-  return (
-    ('offset' in args && typeof args.offset === 'number' && args.offset > 0) ||
-    ('chunk' in args && typeof args.chunk === 'number' && args.chunk > 0) ||
-    ('args' in args && paged(args.args))
-  )
-}
-
-/** Bound catalogue exploration, not the number of shots the person can ask to inspect, edit or wait for. */
+/** Stop unchanged loops, not a search that explores new options or sees a changing catalogue. */
 export class Inspections {
   count = 0
-  #lookups = 0
   #revision: number | undefined
   #blocker: ToolResult['computeReport']
-  #seen = new Map<string, number>()
+  #seen = new Map<string, { text: string; times: number }>()
 
   reset(): void {
     this.count = 0
-    this.#lookups = 0
     this.#blocker = undefined
     this.#seen.clear()
   }
@@ -44,24 +30,21 @@ export class Inspections {
       this.reset()
       this.#revision = revision
     }
-    if (!LOOKUPS.has(name) || paged(args)) return
-    if (this.#lookups < MAX_LOOKUPS && (this.#seen.get(JSON.stringify([name, args])) ?? 0) < 3) return
+    if (!LOOKUPS.has(name) || (this.#seen.get(JSON.stringify([name, args]))?.times ?? 0) < 3) return
     const { reason, next } = this.#blocker ?? {}
     return ['反复检查未取得进展，已停止查找', reason, next ? `下一步：${next}` : '请核对目标或补充要求后继续'].filter(Boolean).join('。')
   }
 
-  after(name: string, args: unknown, result: ToolResult): string | undefined {
+  after(name: string, args: unknown, result: ToolResult): void {
     this.count++
-    if (!LOOKUPS.has(name) || paged(args)) return
+    if (!LOOKUPS.has(name)) return
     if (result.computeReport) {
       if (result.computeReport.ready && this.#blocker) this.reset()
       this.#blocker = result.computeReport.ready ? undefined : result.computeReport
     }
     const key = JSON.stringify([name, args])
-    const attempts = (this.#seen.get(key) ?? 0) + 1
-    this.#seen.set(key, attempts)
-    if (++this.#lookups === MAX_LOOKUPS / 2 || attempts === 2)
-      return 'Use the information already found. If blocked, report the reason and next step instead of repeating lookups.'
+    const prior = this.#seen.get(key)
+    this.#seen.set(key, { text: result.text, times: prior?.text === result.text ? prior.times + 1 : 1 })
   }
 }
 
@@ -144,7 +127,9 @@ export class PictureReview {
     const size = sizes.size === 1 ? `（${[...sizes][0]}）` : ''
     const facts = count ? `已生成 ${count} 个结果${size}。` : '编辑步骤已结束。'
     const review =
-      reviewed && text ? `\n画面检查（模型判断）：${text}` : `${this.vision ? '未逐一查看成图' : '当前模型不支持看图'}，画面内容尚未核验。`
+      reviewed && text
+        ? `\n模型回复（已收到预览）：${text}`
+        : `${this.vision ? '未逐一查看成图' : '当前模型不支持看图'}，画面内容尚未核验。`
     return { outcome: 'done', reply: facts + review }
   }
 }

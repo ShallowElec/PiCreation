@@ -776,8 +776,11 @@ it.each([
 async function pathsWorker(
   data: string,
   failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
-  flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly' | 'fileName'> = { id: `workflow:${data}/flows/a.json` },
+  flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly' | 'fileName' | 'opensInEngine' | 'lacking'> = {
+    id: `workflow:${data}/flows/a.json`,
+  },
   state: { ready: boolean; busy?: string } = { ready: true },
+  engineFile?: string,
 ): Promise<{ kernel: WorkerKernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
   await mkdir(join(plugins, 'paths'), { recursive: true })
@@ -794,13 +797,24 @@ async function pathsWorker(
   await writeFile(join(plugins, 'paths', 'manifest.json'), JSON.stringify(manifest))
   await writeFile(
     join(plugins, 'paths', 'host.mjs'),
-    `import { writeFile } from 'node:fs/promises'
+    `import { readFile, writeFile } from 'node:fs/promises'
     export function activate(context) {
+      const initial = { ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }
+      const engine = ${JSON.stringify(engineFile)}
+      const listeners = new Set()
+      let models = [initial]
       context.backends.register({
         id: 'paths',
-        catalog: () => ({ ...${JSON.stringify(state)}, models: [{ ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }],
+        catalog: () => ({ ...${JSON.stringify(state)}, models,
           capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
-        onCatalog: () => () => {},
+        onCatalog: f => { listeners.add(f); return () => listeners.delete(f) },
+        library: engine && {
+          state: () => ({ items: [] }), onChange: () => () => {},
+          async refresh() {
+            models = [initial, JSON.parse(await readFile(engine, 'utf8'))]
+            for (const f of listeners) f()
+          },
+        },
         check: async () => ({ ok: false, reason: ${said} }),
         edit: async () => {
           await writeFile(${JSON.stringify(join(data, 'edited.json'))}, '{}')
@@ -832,10 +846,13 @@ async function pathsWorker(
   return { kernel, flow: listed.models.find((m) => m.backend === 'paths')?.id ?? '' }
 }
 
-it('discovers a file added to a running worker’s configured model library on compute preflight, only after hashing it', async () => {
+it('refreshes a template-only remote engine on the first preflight and offers its new file only once the worker hashes it', async () => {
   const data = join(dir, 'index-worker')
   const fileName = 'a.safetensors'
-  const { kernel: remote } = await pathsWorker(data, undefined, { id: `private/${fileName}`, fileName })
+  const engine = join(data, 'engine.json')
+  const template = { id: 'template:scene', opensInEngine: true as const, lacking: ['模型文件 scene'] }
+  const { kernel: remote } = await pathsWorker(data, undefined, template, undefined, engine)
+  const publish = Promise.withResolvers<void>()
   const endpoint = await serve(remote, { host: '127.0.0.1', port: 0 })
   const local = await createKernel({ dataDir: join(dir, 'index-client'), projectsDir: join(dir, 'index-projects'), version: '1.2.3' })
   try {
@@ -848,27 +865,73 @@ it('discovers a file added to a running worker’s configured model library on c
     })
     const id = `paths@${machine.id}`
     const offered = async () => (await local.session()).backend
-    await vi.waitFor(async () => expect((await offered()).backends.find((b) => b.id === id)).toMatchObject({ unindexed: 1, modelCount: 0 }))
-    expect((await offered()).models.filter((m) => m.backend === id)).toEqual([])
-    const bytes = weights('late arrival')
-    await writeFile(join(folder, fileName), bytes)
+    await vi.waitFor(async () =>
+      expect((await offered()).backends.find((b) => b.id === id)).toMatchObject({ ready: true, modelCount: 1, library: { items: [] } }),
+    )
+    expect((await offered()).backends.find((b) => b.id === id)?.unindexed).toBeUndefined()
+    await writeFile(engine, JSON.stringify({ id: `private/${fileName}`, name: 'a', fileName, tiers: ['standard'] }))
     const call = async (name: string, args: object) => {
       const { body } = await modern({ fetch: local.mcp }, agent([...ROLES.owner]), 'tools/call', { name, arguments: args })
       return (body.result?.['content'] as { text: string }[])[0]!.text
     }
-    const inspect = (model: string) => call('prepare_compute', { machine: machine.id, capability: 'image', model })
-    await inspect(fileName)
+    const inspect = (model: string, task?: string) => call('prepare_compute', { machine: machine.id, capability: 'image', model, task })
+    expect(JSON.parse(await inspect(fileName))).toMatchObject({
+      ready: [],
+      blockers: [expect.stringMatching(/模板.*1 个文件.*未索引/)],
+      guidance: expect.stringContaining('Worker 的模型库'),
+    })
+    expect((await offered()).backends.find((b) => b.id === id)).toMatchObject({ unindexed: 1, modelCount: 1 })
+    const bytes = weights('late arrival')
     const hash = createHash('sha256').update(bytes).digest('hex')
+    // Hold publication of the hash, not the scan or the engine's reply. Preflight must not wait for a multi-GB file.
+    fs.writeFile = async (write, path, content, options) => {
+      if (String(path).startsWith(join(data, 'library.json.')) && String(content).includes(hash)) await publish.promise
+      await write(path, content, options)
+    }
+    await writeFile(join(folder, fileName), bytes)
+    const task = /\bt\d+\b/.exec(await call('start_task', { title: '复查远程模型' }))?.[0]
+    expect(task).toBeDefined()
+    const target = { machine: machine.id, capability: 'image', model: fileName, waitForHash: true }
+    expect(JSON.parse(await inspect(fileName, task))).toMatchObject({
+      ready: [],
+      guidance: expect.stringMatching(/等待.*SHA-256.*重新检查/),
+      wait: { tool: 'prepare_compute', args: target },
+    })
+    const pending = ((await remote.dispatch('workerState', [], {})) as WorkerState).backend
+    expect(JSON.stringify(pending)).not.toContain(fileName)
+    expect(remote.personal('backend', pending, { principal: agent([...ROLES.member]), client: undefined })).not.toHaveProperty(
+      'hashTargets',
+    )
+    const waiting = modern({ fetch: local.mcp }, agent([...ROLES.owner]), 'tools/call', {
+      name: 'prepare_compute',
+      arguments: { ...target, task },
+      _meta: { progressToken: 'verify' },
+    })
+    for (const other of [{ model: 'a.gguf' }, { model: 'missing' }, { capability: 'video' }]) {
+      const answer = JSON.parse(await call('prepare_compute', { ...target, task, ...other }))
+      expect(answer.ready).toEqual([])
+      expect(answer).not.toHaveProperty('wait')
+      expect(answer.guidance).not.toContain('无需重复添加')
+    }
+    publish.resolve()
+    const { notifications, body } = await waiting
+    expect(notifications).toContainEqual(
+      expect.objectContaining({ params: expect.objectContaining({ message: expect.stringMatching(/SHA-256/) }) }),
+    )
+    const result = (body.result?.['content'] as { text: string }[])[0]!.text
+    expect(JSON.parse(result)).toMatchObject({ ready: [{ runsOn: id, model: `sha256:${hash}` }] })
     await vi.waitFor(async () => {
       const info = await offered()
-      expect(info.models.filter((m) => m.backend === id)).toMatchObject([{ id: `sha256:${hash}`, sha256: hash }])
+      expect(info.models.filter((m) => m.backend === id && !m.lacking?.length)).toMatchObject([{ id: `sha256:${hash}`, sha256: hash }])
       expect(info.backends.find((b) => b.id === id)?.unindexed).toBeUndefined()
       expect(JSON.stringify(info)).not.toMatch(/private\/a\.safetensors|custom-library-/)
     })
-    expect(JSON.parse(await inspect(fileName))).toMatchObject({ ready: [{ runsOn: id, model: `sha256:${hash}` }] })
-    expect(JSON.parse(await inspect('a.gguf'))).toMatchObject({ ready: [] })
+    expect(JSON.parse(await inspect(fileName, task))).toMatchObject({ ready: [{ runsOn: id, model: `sha256:${hash}` }] })
+    expect(JSON.parse(await inspect('a.gguf', task))).toMatchObject({ ready: [] })
     expect(await call('find_models', { text: fileName, ready: true })).toContain(`sha256:${hash}`)
   } finally {
+    publish.resolve()
+    fs.writeFile = undefined
     await local.close()
     await endpoint.close()
     await remote.close()

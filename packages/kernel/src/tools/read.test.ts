@@ -1,11 +1,13 @@
+import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { Actor } from '@picreation/core'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
+import { skillsIn } from '../mcp/skills'
 import { NodeTypes } from '../nodeTypes'
 import { computeCatalog } from '../fixtures/computeCatalog'
 import { questionsIn } from '../fixtures/decided'
@@ -23,7 +25,8 @@ import { SpendGate } from '../spend'
 import { Views } from '../views'
 import { Dispatcher } from './dispatcher'
 import { registerReadTools } from './read'
-import { ToolRegistry } from './registry'
+import { readSkill } from './readSkill'
+import { type Audience, ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
 
 const unused = () => {
@@ -176,6 +179,7 @@ function tools(
   const views = new Views({ present: () => true, emit: unused })
   if (view) views.report('tab', view)
   const registry = new ToolRegistry()
+  registry.register(readSkill(skills))
   registerReadTools(registry, {
     views,
     backends: (of) => (typeof models === 'function' ? models(of) : models),
@@ -202,8 +206,8 @@ function tools(
     ...(account === undefined ? {} : { account }),
     ...(compute && { compute }),
   }
-  return async (name: string, args: unknown = {}) => {
-    const out = await dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'read' })
+  return async (name: string, args: unknown = {}, audience: Audience = 'builtin') => {
+    const out = await dispatcher.call(name, args, caller, { audience, tier: 'read' })
     if (out.isError) throw new Error(out.text)
     return out
   }
@@ -213,6 +217,50 @@ function tools(
 const listed = (text: string) => text.split('\n').flatMap((line) => /^p\d+ 「(.*?)」/.exec(line)?.[1] ?? [])
 
 const VIEW: ClientView = { viewport: { x: 0, y: 0, width: 1920, height: 1080, zoom: 1 }, selection: [], focused: true }
+
+const skills = skillsIn(SKILLS_DIR, (message) => expect.fail(message))
+
+describe('read_skill', () => {
+  it('lists the creative skills by their published descriptions, plus only the two platform references', async () => {
+    const { text } = await tools()('read_skill')
+    const lines = text.split('\n')
+    for (const name of ['picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity']) {
+      const source = await readFile(join(SKILLS_DIR, name, 'SKILL.md'), 'utf8')
+      expect(lines).toContain(`${name}: ${/^description: (.+)$/m.exec(source)?.[1]}`)
+    }
+    expect(lines).toHaveLength(5)
+    expect(text).toMatch(/^domain: .+/m)
+    expect(text).toMatch(/^tools: .+/m)
+  })
+
+  it.each([
+    ['picreation-scene-draft', '# Draft a scene', 'Check the last sentence against the requested ending.'],
+    ['picreation-shot-list', '# Break a script into shots', 'Preserve later numbers and manual edits.'],
+    ['picreation-continuity', '# Check continuity', "Track a prop's holder and condition separately."],
+    ['domain', '# PiCreation', 'A card is not footage.'],
+    ['tools', '# PiCreation tools', '## When a call fails'],
+  ])('reads just %s without its frontmatter or instructions for MCP clients', async (name, heading, passage) => {
+    const { text } = await tools()('read_skill', { name })
+    expect(text.match(/^# .+$/gm)).toEqual([heading])
+    expect(text).toContain(passage)
+    expect(text).not.toMatch(/^---|MCP|read_story|suggest_storyboard|start_task|finish_task|check_question/m)
+  })
+
+  it.each(['picreation', 'picreation.zip', 'picreation/references/domain.md', '../package.json', '%2e%2e', '/etc/passwd', 'https://a.b'])(
+    'refuses %j even if it names a published file rather than a skill',
+    async (name) => {
+      await expect(tools()('read_skill', { name })).rejects.toThrow(/No such skill/)
+    },
+  )
+
+  it('does not accept a path alongside a skill name', async () => {
+    await expect(tools()('read_skill', { name: 'tools', path: 'picreation/SKILL.md' })).rejects.toThrow(/Wrong arguments/)
+  })
+
+  it('refuses a direct MCP call even with a valid skill name', async () => {
+    await expect(tools()('read_skill', { name: 'domain' }, 'mcp')).rejects.toThrow(/There is no tool read_skill/)
+  })
+})
 
 describe('canvas_view', () => {
   it('lists the pictures in view one by one and groups the rest by where they are, with counts', async () => {

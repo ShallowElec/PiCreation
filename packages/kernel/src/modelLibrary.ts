@@ -375,6 +375,11 @@ export class ModelLibrary {
     return this.#whole
   }
 
+  /** An unreadable or incomplete file is not waiting for the hash queue. */
+  hashing(entry: ModelEntry): boolean {
+    return !entry.sha256 && !!this.#hashing && !this.#unhashable.has(entry.path) && !this.#incomplete.has(entry.path)
+  }
+
   /**
    * What remote machine `machine` holds, as its worker lists it; `null` once it is no longer offered. A model of the
    * same hash as one here is that entry; one only machines hold is an entry of its own, which goes with the last
@@ -858,11 +863,12 @@ export class ModelLibrary {
     } finally {
       this.#scanning = false
     }
-    this.#build()
     this.#hashing ??= this.#hashAll().finally(() => {
       this.#hashing = null
       this.#build()
     })
+    // The first catalogue publication must already know which files are waiting.
+    this.#build()
   }
 
   /**

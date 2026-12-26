@@ -581,6 +581,35 @@ describe('AgentService', () => {
     expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '查完了', counts: { created: 1 } })
   })
 
+  it('lets the model explore distinct capabilities and revisit a changing catalogue without a fixed lookup budget', async () => {
+    const search = (text: string) => calls(['find_models', { text }])
+    const models = fauxAgentModels([
+      ...Array.from({ length: 10 }, (_, index) => search(`model-${index}`)),
+      ...Array.from({ length: 4 }, () => search('正在导入')),
+      calls(['add_note', { name: '参考方案' }]),
+      fauxAssistantMessage('找到合适的模型。'),
+    ])
+    const { agent, registry, receipt } = await setup({ models })
+    let revision = 0
+    registry.register({
+      ...registry.get('canvas_view')!,
+      name: 'find_models',
+      input: z.object({ text: z.string() }),
+      run: async ({ text }) => ({ text: text === '正在导入' ? `Found ${++revision} models` : 'Not found' }),
+    })
+    const result = await receipt((await agent.prompt('比较可用的创作方法，把合适的方案记下来。')).turn)
+    expect(result).toMatchObject({ outcome: 'done', counts: { created: 1 } })
+  })
+
+  it('does not reinterpret an opening line as a heading based on words in the brief', async () => {
+    const text = '「归航」\n\n她把最后一张票夹进书里。'
+    const { agent, session, receipt } = await filmAgent(
+      fauxAgentModels([calls(['write_script', { operations: [{ op: 'put', text }] }]), fauxAssistantMessage('已保留原话。')]),
+    )
+    await receipt((await agent.prompt('有人提议场景名叫「归航」，我决定只让它作为第一句对白。')).turn)
+    expect(readFilm(session.bus.document.nodes).film.episodes[0]?.story).toMatchObject({ title: '', script: text })
+  })
+
   it('reads a long catalogue to the last page without treating successive offsets as a search loop', async () => {
     const models = fauxAgentModels([
       ...Array.from({ length: 12 }, (_, offset) =>
@@ -621,7 +650,11 @@ describe('AgentService', () => {
 
   it.each([
     ['用我接入的远程 GPU，不要使用云端平台。', 'remote'],
+    ['用远程服务器。先看看这台机器的显存。', 'remote'],
     ['AutoDL 还没接入，用这台电脑。如果需要下载或安装先告诉我。', 'local'],
+    ['AutoDL 还没接入，用这台机器。', 'local'],
+    ['之前用远程机器，现在改用这台机器。', 'local'],
+    ['之前用远程机器，先看这台机器。别用远程机器。', 'local'],
     ['不用云端平台。', 'owned'],
     ['只用远程机器，不要使用本机或云端平台。', 'remote'],
     ['别用远程机器或云端平台，只用本机。', 'local'],
@@ -673,6 +706,34 @@ describe('AgentService', () => {
     const card = Object.values(session.bus.document.nodes).find((node) => node.type === IMAGE)
     expect(card?.params).toMatchObject({ recipe: { model: 'local' } })
     expect(session.activity!.newest(1)[0]?.brief).toMatchObject({ title: '《归航》', compute: 'local', downloadLimit: 0 })
+  })
+
+  it('enforces an inspection-only brief outside a film and leaves later preparation up to the model', async () => {
+    const target = { machine: 'worker', model: 'brush', capability: 'image' }
+    const wait = ['prepare_compute', { ...target, waitForHash: true }] as const
+    const models = fauxAgentModels([
+      calls([...wait], ['add_note', { name: '不应出现' }]),
+      fauxAssistantMessage('检查完毕'),
+      calls(['prepare_compute', target], [...wait], ['add_note', { name: '草图' }]),
+      fauxAssistantMessage('已添加'),
+    ])
+    const { agent, session, receipt, registry } = await setup({ models, mode: 'bypass' })
+    const checks: unknown[] = []
+    registry.register({
+      ...registry.get('canvas_view')!,
+      name: 'prepare_compute',
+      input: z.object({ machine: z.string(), model: z.string(), capability: z.string(), waitForHash: z.boolean().default(false) }),
+      async run({ waitForHash }, { limits }) {
+        checks.push({ ...limits, waitForHash })
+        return { text: '模型正在索引' }
+      },
+    })
+    await receipt((await agent.prompt('我想用 AutoDL-Pi 画一幅水彩。先检查这台机器能否直接出图。只检查，不安装、不下载、不出图。')).turn)
+    expect(session.bus.document.nodes).toEqual({})
+    expect(checks).toEqual([{ compute: 'remote', downloadLimit: 0, waitForHash: false }])
+    const next = await agent.prompt('现在准备生成，检查是否就绪，添加便签。')
+    expect((await receipt(next.turn)).counts.created).toBe(1)
+    expect(checks.slice(1)).toMatchObject([{ waitForHash: false }, { waitForHash: true }])
   })
 
   it('keeps a running check read-only when the person changes only its compute constraints', async () => {
@@ -934,6 +995,26 @@ describe('AgentService', () => {
     const { entries } = session.ledger.turn(turn)
     expect(new Set(entries.map((e) => e.kind))).toEqual(new Set(['llm', 'tool']))
     expect(new Set(entries.map((e) => `${e.actor} ${e.account}`))).toEqual(new Set(['agent:ann ann']))
+  })
+
+  it('bills a truncated model request but resumes after its last completed edit only once', async () => {
+    const models = fauxAgentModels(
+      [
+        calls(['add_note', { name: '灯塔' }]),
+        fauxAssistantMessage('草稿', { stopReason: 'error', errorMessage: 'Stream ended without finish_reason' }),
+        fauxAssistantMessage('已加灯塔'),
+      ],
+      { cost: 0.02 },
+    )
+    const { agent, session, receipt } = await setup({ models })
+    const { turn } = await agent.prompt('加一张灯塔便签')
+    expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '已加灯塔', counts: { created: 1 } })
+    expect(
+      session.ledger
+        .turn(turn)
+        .entries.filter((entry) => entry.kind === 'llm')
+        .map((e) => e.cost[0]?.amount),
+    ).toEqual([0.02, 0.02, 0.02])
   })
 
   it('ends the turn on the bus, so a later write under its id is a step of its own', async () => {
@@ -1231,6 +1312,142 @@ describe('AgentService', () => {
       const { agent } = await setup({ models, reply: () => ({ action: 'decline' }) })
       await expect(agent.login('faux', 'api_key', { client: 'tab' })).rejects.toThrow('已取消登录')
       expect(got).toEqual({ stopped: true })
+    })
+
+    const url = 'https://login.example.test/authorize?state=private'
+    const browser = { type: 'auth_url', url } as const
+    const device = { type: 'device_code', verificationUri: url, userCode: 'TEST-CODE', expiresInSeconds: 30 } as const
+    const ann: Principal = { ...holder('ann'), account: 'ann', scopes: ['own', 'edit'] }
+    const caller = { client: 'tab', principal: ann }
+
+    /** Like a device-code poll or a browser-only callback, pi waits without ever asking for input. */
+    function waiting(event: typeof device | typeof browser) {
+      const started = Promise.withResolvers<AbortSignal>()
+      const complete = Promise.withResolvers<void>()
+      const models: AgentModels = {
+        ...fauxAgentModels([]),
+        login(_id, _type, interaction) {
+          const signal = interaction.signal!
+          signal.addEventListener('abort', () => complete.reject(signal.reason), { once: true })
+          interaction.notify(event)
+          interaction.notify({ type: 'progress', message: `Listening at ${url} for ${device.userCode}` })
+          started.resolve(signal)
+          return complete.promise
+        },
+      }
+      return { models, started: started.promise, complete }
+    }
+
+    it.each([device, browser])('shows $type only to the requesting page and withdraws it when pi finishes', async (event) => {
+      const { models, started, complete } = waiting(event)
+      const { agent, asks, asked } = await setup({ models })
+      const login = agent.login('faux', 'oauth', caller)
+      const signal = await started
+      const [card] = asks.pending()
+      expect(card).toMatchObject({
+        origin: { kind: 'login', provider: 'faux' },
+        client: 'tab',
+        account: 'ann',
+        scope: 'own',
+        accept: '取消登录',
+        decline: '取消登录',
+      })
+      expect(card?.fields).toBeUndefined()
+      expect(card?.details).toContainEqual(expect.objectContaining({ type: 'link', action: 'copy', url }))
+      const codes = card?.details?.flatMap((detail) => (detail.type === 'fact' ? [detail.value] : []))
+      expect(codes).toEqual(event.type === 'device_code' ? [event.userCode] : [])
+      const decline = (client: string, principal: Principal) => asks.answer(card!.id, { action: 'decline' }, client, principal)
+      expect(() => decline('other', ann)).toThrow('不是问这个页面的')
+      expect(() => decline('tab', { ...ann, account: 'bob' })).toThrow('不是问这个页面的')
+      expect(() => decline('tab', { ...ann, scopes: ['edit'] })).toThrow('不是问这个页面的')
+      const state = JSON.stringify(await agent.state('ann'))
+      expect(state).not.toContain(url)
+      expect(state).not.toContain(device.userCode)
+      complete.resolve()
+      await expect(login).resolves.toBe('Faux')
+      expect(signal.aborted).toBe(false)
+      expect(asked).toHaveLength(1)
+      expect(asks.pending()).toEqual([])
+      expect((await agent.state('ann')).providers[0]?.login).toBeUndefined()
+    })
+
+    it('does not broadcast sign-in details when there is no calling page', async () => {
+      const { agent, asked } = await setup({ models: waiting(browser).models })
+      await expect(agent.login('faux', 'oauth', { principal: ann })).rejects.toThrow('没有打开的页面')
+      expect(asked).toEqual([])
+    })
+
+    it.each([
+      ['decline', '已取消登录'],
+      ['accept', '已取消登录'],
+      ['disconnect', '登录的询问已取消'],
+      ['expiry', '登录超时'],
+    ])('stops pi on %s while waiting for authorization', async (how, message) => {
+      const { models, started } = waiting(device)
+      const { agent, asks } = await setup({ models })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const login = agent.login('faux', 'oauth', caller)
+        const signal = await started
+        const refused = expect(login).rejects.toThrow(message)
+        if (how === 'expiry') await vi.advanceTimersByTimeAsync(30_000)
+        else if (how === 'disconnect') asks.cancel((ask) => ask.client === 'tab')
+        else asks.answer(asks.pending()[0]!.id, how === 'accept' ? { action: 'accept', values: {} } : { action: 'decline' }, 'tab', ann)
+        await refused
+        expect(signal.aborted).toBe(true)
+        expect(asks.pending()).toEqual([])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('withdraws a failed authorization without passing a provider’s URL or code to RPC error logs', async () => {
+      const { models, started, complete } = waiting(device)
+      const { agent, asks } = await setup({ models })
+      const login = agent.login('faux', 'oauth', caller)
+      await started
+      complete.reject(new Error(`Failed at ${url} with ${device.userCode}`))
+      await expect(login).rejects.toMatchObject({ code: 'unavailable', message: '未能完成 Faux 的授权，请重试' })
+      expect(asks.pending()).toEqual([])
+    })
+
+    it.each(['callback', 'paste'])('merges the URL with manual entry and accepts the %s without repeating it', async (how) => {
+      const callback = Promise.withResolvers<string>()
+      const got: string[] = []
+      const models: AgentModels = {
+        ...fauxAgentModels([]),
+        async login(_id, _type, interaction) {
+          const manual = new AbortController()
+          interaction.notify(browser)
+          const paste = interaction.prompt({ type: 'manual_code', message: 'Redirect URL', signal: manual.signal })
+          got.push(await Promise.race([callback.promise, paste]))
+          manual.abort()
+          interaction.notify({ type: 'info', message: 'Choose a project', links: [{ url: 'https://example.org/docs', label: 'Docs' }] })
+          got.push(await interaction.prompt({ type: 'text', message: 'Project' }))
+          got.push(await interaction.prompt({ type: 'text', message: 'Region' }))
+        },
+      }
+      const { agent, asks, asked } = await setup({ models })
+      const login = agent.login('faux', 'oauth', caller)
+      const answer = (value: string) => asks.answer(asks.pending()[0]!.id, { action: 'accept', values: { value } }, 'tab', ann)
+      await expect.poll(() => asks.pending()[0]?.fields?.value?.title).toBe('跳转后的网址或授权码')
+      if (how === 'callback') callback.resolve('callback')
+      else answer('paste')
+      await expect.poll(() => asks.pending()[0]?.fields?.value?.title).toBe('Project')
+      answer('film')
+      await expect.poll(() => asks.pending()[0]?.fields?.value?.title).toBe('Region')
+      answer('us')
+      await expect(login).resolves.toBe('Faux')
+      expect(got).toEqual([how, 'film', 'us'])
+      expect(asked.map((ask) => ask.details)).toEqual([
+        [expect.objectContaining({ type: 'link', action: 'copy', url })],
+        [
+          { type: 'text', text: 'Choose a project' },
+          { type: 'link', url: 'https://example.org/docs', label: 'Docs' },
+        ],
+        undefined,
+      ])
+      expect(asks.pending()).toEqual([])
     })
   })
 })

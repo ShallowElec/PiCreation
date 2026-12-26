@@ -14,12 +14,12 @@ export function computeOf(text: string): ComputeTarget | undefined {
     /(?:别用|不要用|不要使用|不使用|不允许|不用|禁用|禁止|拒绝|\b(?:no|without|do not use)\b)[^，,。；;\n]*/gi,
     '',
   )
-  const local = /本机|本地|这台电脑|我的电脑|这台机器|\blocal(?:ly)?\b/i
+  const local = /本机|本地|这台电脑|我的电脑|(?:改用|换用|换成|切换到)\s*这台机器|\blocal(?:ly)?\b/i
   const remote = /远程(?:机器|算力|显卡|服务器|\s*GPU)|\bremote\b|AutoDL/i
   const noCloud = /(?:不|别|禁|拒绝)[^，。；\n]{0,10}(?:云端|云平台|云服务|上云)|\b(?:no|without) (?:paid )?cloud\b/i.test(text)
   let either = false
   for (const clause of allowed.split(/[，,。；;\n]/)) {
-    const here = local.test(clause)
+    const here = local.test(clause) || clause.includes('这台机器')
     const there = remote.test(clause)
     if (here && there && /或|都可以|均可|\bor\b/i.test(clause)) either = true
     else if (/只(?:用|允许|能用)|仅(?:用|限|允许)|\bonly\b/i.test(clause)) {
@@ -30,8 +30,16 @@ export function computeOf(text: string): ComputeTarget | undefined {
   if (either) return 'owned'
   if (noCloud && remote.test(text) && !remote.test(allowed)) return 'local'
   if (local.test(allowed)) return 'local'
-  if (remote.test(allowed) && !/(?:没|未|不|别).{0,4}(?:接入|接进|远程|AutoDL)|(?:AutoDL|远程机器).{0,5}(?:未|没|不可用)/i.test(allowed))
+  // “This machine” can refer to the remote named earlier in the same request.
+  const destination = allowed.search(remote)
+  const machine = allowed.indexOf('这台机器')
+  if (
+    destination >= 0 &&
+    (machine < 0 || destination < machine) &&
+    !/(?:没|未|不|别).{0,4}(?:接入|接进|远程|AutoDL)|(?:AutoDL|远程机器).{0,5}(?:未|没|不可用)/i.test(text)
+  )
     return 'remote'
+  if (machine >= 0) return 'local'
   if (noCloud || /我(?:的|这边的|自己的)\s*(?:显卡|GPU)/i.test(text)) return 'owned'
   if (/(?:改用|只用|允许使用|允许用)(?:云端|云平台)/.test(allowed)) return 'cloud'
 }
@@ -42,13 +50,13 @@ export function downloadOf(text: string): number | undefined {
     const bytes = Math.floor(Number(cap[1]) * (/g/i.test(cap[2]!) ? 1e9 : 1e6))
     return Number.isSafeInteger(bytes) ? bytes : 0
   }
-  if (/(?:不允许|不要|不许|禁止|别)下载/.test(text)) return 0
+  if (/(?:不允许|不要|不许|禁止|别|不)下载/.test(text)) return 0
 }
 
 const FILM = /短片|影片|成片|电影|剪辑成|导出视频|(?:制作|做一|生成).{0,16}视频|\b(?:mp4|webm|film|movie)\b/i
 const CONTINUE = /继续|接着|接上|上次|原要求|做到哪|还差|接入|接进|\b(?:resume|continue)\b/i
-const CHECK =
-  /只(?:需|用|要)?(?:检查|核对|查看|验收|汇报|回答)|(?:检查|核对|验收|查看).{0,30}(?:能否|能不能|是否|有没有)|\b(?:check only|just check)\b/i
+const CHECK = /(?:只|仅)(?:需|用|要)?(?:检查|核对|查看|验收|汇报|回答)|\b(?:check only|just check)\b/i
+const FEASIBILITY = /(?:检查|核对|验收|查看).{0,30}(?:能否|能不能|是否|有没有)/i
 
 /** A length for one shot is not the length to check against the entire cut. An explicit total takes precedence. */
 function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean): number | undefined {
@@ -91,7 +99,7 @@ export function briefOf(
   const fresh =
     film &&
     !CONTINUE.test(text) &&
-    !CHECK.test(text) &&
+    !checking(text) &&
     ((title && title !== previous?.title) || /新建|另做|另一|新片|重新制作|\bnew film\b/i.test(text))
   const last = fresh ? undefined : previous
   const goal: FilmGoal = { ...last?.goal }
@@ -132,14 +140,18 @@ export function briefOf(
   }
 }
 
-/** A read-only request never implicitly resumes production just because a film still needs work. */
-export const checking = (text: string) => CHECK.test(text) && !/(?:然后|接着|之后|再)(?:继续|生成|导出|制作)/.test(text)
+/** Only a later affirmative clause can resume production. “不要再生成” is not “再生成”. */
+export function checking(text: string, film = true): boolean {
+  // Keep a question like “检查一下，短片能否导出” together across punctuation.
+  const last = text.split(/[，,。；;\n]\s*(?:再|(?:然后|接着|之后)\s*再?)\s*(?:继续|生成|导出|制作)/).at(-1)!
+  return CHECK.test(last) || (film && FEASIBILITY.test(last))
+}
 export const continuing = (text: string) => CONTINUE.test(text) || FILM.test(text)
 
 export class CreationTask {
   readonly turn: string
   readonly brief: CreationBrief
-  readonly checksOnly: boolean
+  checksOnly: boolean
   reads = 0
   last = ''
   failure: string | undefined

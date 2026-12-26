@@ -39,9 +39,10 @@ async function canvas(t: Trial) {
     await expect(card).toBeInViewport({ ratio: 1 })
     await stillCamera(page)
   } finally {
-    motion = await stop()
+    motion = await t.collect('camera', stop)
     t.evidence['camera'] = motion
   }
+  if (!motion) return
   t.check('The camera travelled smoothly', motion.smooth)
   t.check('The flight was eased rather than linear', motion.nonlinear)
   await expect(card.locator('.card2d-words')).toHaveText(text)

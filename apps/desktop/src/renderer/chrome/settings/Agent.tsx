@@ -15,6 +15,7 @@ import { ModeSetting, useModeChanges, useModesHere } from '../../agent/ModeContr
 import { AskCard, useClaimAsks } from '../../ask/AskCard'
 import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
+import { isEnter } from '../../keys'
 import { jump, placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
@@ -58,14 +59,14 @@ export function loginButtons(p: AgentProvider): { type: AgentProvider['auth'][nu
 }
 
 /**
- * The providers the list shows for `query`, matched in name or id: those logged in first, as they are the ones in use,
- * then the rest, each part by name. One logging in stays, as its questions are asked under its row.
+ * The menu matches names and ids, putting the providers logged in first, each part by name. A login under way
+ * has its own row outside the menu so a search never hides the question or picks a provider that did not match.
  */
 export function listedProviders(providers: readonly AgentProvider[], query: string): AgentProvider[] {
   const words = query.trim().toLowerCase()
   return providers
-    .filter((p) => !words || p.login !== undefined || p.name.toLowerCase().includes(words) || p.id.includes(words))
-    .toSorted((a, b) => Number(b.loggedIn !== null) - Number(a.loggedIn !== null) || a.name.localeCompare(b.name))
+    .filter((p) => !words || p.name.toLowerCase().includes(words) || p.id.toLowerCase().includes(words))
+    .sort((a, b) => Number(b.loggedIn !== null) - Number(a.loggedIn !== null) || a.name.localeCompare(b.name))
 }
 
 /**
@@ -119,13 +120,116 @@ function OwnMode({ store }: { store: Store }) {
 /** A question of a login to a provider, which this page asks under that provider's row. */
 const providerLogin = (ask: PendingAsk) => ask.origin.kind === 'login' && ask.origin.provider !== undefined
 
+/** The query belongs to the open menu, not the provider or the question waiting on the page. */
+function ProviderMenu({ providers, picked, pick }: { providers: readonly AgentProvider[]; picked: string; pick(id: string): void }) {
+  const [query, setQuery] = useState('')
+  const listed = listedProviders(providers, query)
+  return (
+    <>
+      <div
+        onKeyDown={(e) => {
+          if (!isEnter(e) || !listed[0]) return
+          e.preventDefault()
+          e.stopPropagation()
+          pick(listed[0].id)
+        }}
+      >
+        <SearchField label="搜索提供商" placeholder="搜索提供商" value={query} onChange={setQuery} />
+      </div>
+      <div className="menu-group" role="menu" aria-label="登录提供商">
+        {listed.map((p) => {
+          const hint =
+            p.login !== undefined || p.loggedIn !== null
+              ? loginState(p).text
+              : p.auth.map((type) => (type === 'api_key' ? 'API 密钥' : '账号')).join(' / ')
+          return (
+            <button
+              key={p.id}
+              className="menu-item picker-row"
+              role="menuitemradio"
+              aria-checked={picked === p.id}
+              aria-label={p.name}
+              aria-description={hint}
+              data-provider-id={p.id}
+              onClick={() => pick(p.id)}
+            >
+              <span className="picker-main">{p.name}</span>
+              <span className="quiet-inline">{hint}</span>
+              <span className="menu-check" aria-hidden="true">
+                {picked === p.id && '✓'}
+              </span>
+            </button>
+          )
+        })}
+        {listed.length === 0 && (
+          <p className="picker-empty" role="status">
+            没有找到「{query.trim()}」
+          </p>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** Looking at a login must not change which provider or model a turn uses. */
+function ProviderLogins({ store, providers }: { store: Store; providers: readonly AgentProvider[] }) {
+  const [picked, setPicked] = useState<string>()
+  const p = providers.find((item) => item.id === picked) ?? providers.find((item) => item.loggedIn !== null) ?? providers[0]
+  if (!p) return <Row label="没有可用的提供商" note="提供登录的插件均已停用，可在「插件」中启用。" />
+  // Keep the same card and its draft when choosing another provider. The selected one's question goes first, under its controls.
+  const pending = providers.filter((item) => item.login !== undefined).sort((a, b) => Number(b === p) - Number(a === p))
+  return (
+    <>
+      <Row label="登录" className="provider-login">
+        <Chip name="选择登录提供商" label={p.name} title={p.name} menuClass="picker provider-menu">
+          {(close) => (
+            <ProviderMenu
+              providers={providers}
+              picked={p.id}
+              pick={(id) => {
+                setPicked(id)
+                close()
+              }}
+            />
+          )}
+        </Chip>
+        <span className="links" data-login-provider={p.id}>
+          {p.billing === 'plan' && <Tag>套餐</Tag>}
+          <LoginState p={p} />
+          {p.login === undefined &&
+            (p.loggedIn === null || p.refused) &&
+            loginButtons(p).map((b) => (
+              <button key={b.type} className="link" onClick={() => void api.agentLogin(p.id, b.type).catch(act.failed)}>
+                {b.label}
+              </button>
+            ))}
+          {p.login === undefined && p.loggedIn !== null && (
+            <button className="link quiet-link" onClick={() => void api.agentLogout(p.id).catch(act.failed)}>
+              退出
+            </button>
+          )}
+        </span>
+      </Row>
+      {pending.map((item) => (
+        <Fragment key={item.id}>
+          {item !== p && (
+            <Row label={item.name}>
+              <LoginState p={item} />
+            </Row>
+          )}
+          <AskCard store={store} only={(ask) => providerLogin(ask) && ask.origin.provider === item.id} />
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
 export function Agent({ store }: { store: Store }) {
   useClaimAsks(providerLogin)
   const [preferences, save] = usePreferences(store)
   const prefs = preferences.agent
   const saveAgent = (patch: Partial<AgentPreferences>) => save({ agent: { ...prefs, ...patch } })
   const [providers, setProviders] = useState<AgentProvider[] | null>(null)
-  const [query, setQuery] = useState('')
   useEffect(() => {
     const show = (state: AgentState) => setProviders(state.providers)
     const stop = api.on('agent', show)
@@ -138,7 +242,6 @@ export function Agent({ store }: { store: Store }) {
         <Row label="正在读取提供商…" />
       </Group>
     )
-  const listed = listedProviders(providers, query)
   const inUse = providerInUse(providers, prefs)
   return (
     <>
@@ -146,39 +249,7 @@ export function Agent({ store }: { store: Store }) {
         title="模型提供商"
         note="按提供商的价格计费，花费计入项目；标「套餐」的用你的套餐，不另收费。登录信息加密保存在本机的数据文件夹中，不写入项目和偏好设置。"
       >
-        {providers.length === 0 ? (
-          <Row label="没有可用的提供商" note="提供登录的插件均已停用，可在「插件」中启用。" />
-        ) : (
-          <>
-            <div className="provider-filter">
-              <SearchField label="搜索提供商" placeholder="搜索提供商" value={query} onChange={setQuery} />
-            </div>
-            {listed.length === 0 && <Row label={`没有找到「${query.trim()}」`} note="换个名称再搜，或清空搜索查看全部提供商。" />}
-            {listed.map((p) => (
-              <Fragment key={p.id}>
-                <Row label={p.name}>
-                  <span className="links">
-                    {p.billing === 'plan' && <Tag>套餐</Tag>}
-                    <LoginState p={p} />
-                    {p.login === undefined &&
-                      (p.loggedIn === null || p.refused) &&
-                      loginButtons(p).map((b) => (
-                        <button key={b.type} className="link" onClick={() => void api.agentLogin(p.id, b.type).catch(act.failed)}>
-                          {b.label}
-                        </button>
-                      ))}
-                    {p.login === undefined && p.loggedIn !== null && (
-                      <button className="link quiet-link" onClick={() => void api.agentLogout(p.id).catch(act.failed)}>
-                        退出
-                      </button>
-                    )}
-                  </span>
-                </Row>
-                {p.login !== undefined && <AskCard store={store} only={(ask) => providerLogin(ask) && ask.origin.provider === p.id} />}
-              </Fragment>
-            ))}
-          </>
-        )}
+        <ProviderLogins store={store} providers={providers} />
       </Group>
       <Group title="模式">
         <Setting store={store} id="agentMode">

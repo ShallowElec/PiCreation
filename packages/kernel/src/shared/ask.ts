@@ -15,7 +15,7 @@ export type AskField = Extract<Field, { type: 'text' | 'secret' | 'number' | 'bo
 export type AskDetail =
   | { type: 'text'; text: string }
   | { type: 'fact'; label: string; value: string }
-  | { type: 'link'; url: string; label: string }
+  | { type: 'link'; url: string; label: string; action?: 'copy' }
   | { type: 'steps'; steps: { text: string; effect: Effect; cost?: Cost[] }[] }
   /** `unpriced`: part of the row has a price nobody knows, which its `cost` and the `total` leave out. */
   | { type: 'costs'; rows: { label: string; cost: Cost[]; unpriced?: boolean }[]; total: Cost[] }

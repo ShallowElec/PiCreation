@@ -43,6 +43,21 @@ it('shows what an asker writes as words, never as markup', () => {
   expect(html).toContain('&lt;img')
 })
 
+it('still opens an ordinary HTTPS link in a separate tab', () => {
+  const html = render([{ type: 'link', url: 'https://example.org/docs', label: '文档' }])
+  expect(html).toContain('href="https://example.org/docs"')
+  expect(html).toContain('target="_blank"')
+  expect(html).toContain('rel="noreferrer"')
+})
+
+it('neither exposes an invalid authorization URL nor offers to copy it', () => {
+  const url = 'http://example.org/authorize?state=example'
+  const html = render([{ type: 'link', action: 'copy', url, label: '复制 OAuth 链接' }])
+  expect(html).toContain('链接无效')
+  expect(html).not.toContain(url)
+  expect(html).not.toContain('<button')
+})
+
 it('shows a link that would run script as words, not as a link', () => {
   const html = render([{ type: 'link', url: 'javascript:alert(1)', label: '文档' }])
   expect(html).not.toContain('href')

@@ -2425,6 +2425,44 @@ input.number {
   box-shadow: none;
 }
 
+/* Keep the last login question's bottom margin inside its group, aligned with the row above it. */
+.settings-group-body:has(> .provider-login) {
+  display: flow-root;
+}
+
+.provider-login ~ .flyout.ask.inline {
+  min-width: 0;
+  margin: 0 var(--pref-inset) var(--pref-inset);
+  padding: var(--pref-inset);
+  border-radius: 8px;
+  gap: 12px;
+}
+
+.provider-login ~ .ask .ask-field input {
+  min-width: 0;
+}
+
+.flyout .pill.ask-copy {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 7px;
+  color: var(--pia-sun-ink);
+  background: var(--pia-sun);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.flyout .pill.ask-copy:hover {
+  background: var(--pia-sun-hover);
+}
+
+.flyout .pill.ask-copy:active {
+  background: var(--pia-sun-pressed);
+}
+
 .flyout.ask h3 {
   margin: 0;
   color: var(--sr-t1);
@@ -3939,7 +3977,7 @@ input.number {
   width: 100%;
 }
 
-:is(.settings-finder, .keys-filter, .provider-filter) > .ui-search {
+:is(.settings-finder, .keys-filter) > .ui-search {
   box-sizing: border-box;
   min-width: 0;
   height: var(--nav-height);
@@ -3947,12 +3985,12 @@ input.number {
   color: var(--ui-dim);
 }
 
-:is(.settings-finder, .keys-filter, .provider-filter) > .ui-search input {
+:is(.settings-finder, .keys-filter) > .ui-search input {
   font-size: 14px;
   padding-block: 6px;
 }
 
-.place[data-place='settings'] :is(.settings-finder, .keys-filter, .provider-filter) > .ui-search,
+.place[data-place='settings'] :is(.settings-finder, .keys-filter) > .ui-search,
 .place[data-place='models'] :is(.models-search:not(.folded) .ui-search, .site-address, .credential input),
 .place[data-place='engines'] :is(.platform-key-field input, .machine-name-field, .engine-details .credential input) {
   border-radius: 7px;
@@ -3960,13 +3998,13 @@ input.number {
   box-shadow: inset 0 0 0 1px var(--ui-hair);
 }
 
-.place[data-place='settings'] :is(.settings-finder, .keys-filter, .provider-filter) > .ui-search:focus-within,
+.place[data-place='settings'] :is(.settings-finder, .keys-filter) > .ui-search:focus-within,
 .place[data-place='models'] :is(.models-search:not(.folded) .ui-search, .site-address, .credential input):focus-within,
 .place[data-place='engines'] .engines-part :is(.platform-key-field input, .credential input, .machine-name-field):focus {
   box-shadow: inset 0 0 0 1px var(--pia-sun);
 }
 
-:is(.settings-finder, .keys-filter, .provider-filter, .models-search, .site-finder, .platform-key-field) input::placeholder,
+:is(.settings-finder, .keys-filter, .models-search, .site-finder, .platform-key-field) input::placeholder,
 .place[data-place='models'] .credential input::placeholder,
 .place[data-place='servers'] .add-input ::placeholder {
   color: var(--ui-quiet);
@@ -4056,7 +4094,7 @@ input.number {
    nothing differs. */
 .only-modified .pref:not([data-modified]),
 .only-modified .settings-group:not(:has(.pref[data-modified])),
-.only-modified .settings-page :is(.keys-filter, .provider-filter, .library-foot, .settings-text) {
+.only-modified .settings-page :is(.keys-filter, .library-foot, .settings-text) {
   display: none;
 }
 
@@ -5106,14 +5144,36 @@ input.number {
   color: var(--sr-warn);
 }
 
-/* Over the Agent page's providers, inside their card: the search that narrows them, lined up with the rows under it. */
-.provider-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
-  padding: 14px var(--pref-inset) 4px;
+/* Keep search in reach while the provider names scroll, even above a chip near the window's foot. */
+.menu.provider-menu {
+  width: 340px;
+  overflow-wrap: anywhere;
+}
+
+.provider-menu .menu-group {
+  max-height: min(46dvh, 21rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.provider-menu .menu-item {
+  flex: none;
+  padding-block: 8px;
+  font-size: 13.5px;
+  outline-offset: -2px;
+}
+
+.provider-menu .quiet-inline {
+  white-space: nowrap;
+}
+
+.place[data-place='settings'] .pref.provider-login > .pref-label {
+  flex-basis: auto;
+}
+
+.provider-login .chip {
+  overflow-wrap: anywhere;
 }
 
 .place .pref-input,
@@ -9048,6 +9108,9 @@ p.offline button {
 
   /* A finger needs 44 px to hit what it aims at. */
   .menu.up .menu-item,
+  .provider-menu .menu-item,
+  .provider-login :is(.chip, .link),
+  .flyout .ask-copy,
   .place-nav button {
     min-height: 44px;
   }
@@ -9122,6 +9185,21 @@ p.offline button {
 
   .place[data-place='settings'] .pref-control:has(> .choice) {
     margin-left: 0;
+  }
+
+  .place[data-place='settings'] .provider-login .pref-control,
+  .place[data-place='settings'] .provider-login .pref-control .links {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+
+  .provider-login ~ .ask :is(.ask-foot, .ask-buttons) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .provider-login ~ .ask .ask-countdown:empty {
+    display: none;
   }
 
   .place[data-place='settings'] .choice {
