@@ -5720,6 +5720,31 @@ span.engine-action {
   gap: 8px;
 }
 
+.colab-plan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.colab-plan :is(select, input),
+.colab-retry input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ui-lift);
+  color: var(--ui-ink);
+}
+
+.colab-plan input {
+  flex-basis: 100%;
+}
+
+.colab-retry input {
+  flex-basis: 0;
+}
+
 .machine-label {
   display: inline-flex;
   align-items: center;

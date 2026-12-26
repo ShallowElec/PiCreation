@@ -7,6 +7,7 @@ import { mount } from '../fakeDom'
 import { saveBeforeLeaving } from '../leave'
 import { CANVAS } from '../places/places'
 import { Store } from '../store'
+import * as messages from '../toast'
 import { BillingPills } from './BillingPill'
 import { Header } from './Header'
 import { idleLook, sessionNow, type IdleLook } from './settings/MachineBilling'
@@ -173,6 +174,64 @@ it.each<[string, Partial<ColabStatus>, string[]]>([
   await shown.settle()
   for (const words of ['Google Colab', ...said]) expect(shown.said()[0]).toContain(words)
   expect(shown.said()).toContain('另有 1 台机器在计费')
+})
+
+it('turns the wait into one bound GPU pill on the allocation event, with the earlier release deadline', async () => {
+  const toast = vi.spyOn(messages, 'toast').mockReturnValue(0)
+  let tell: () => void = () => undefined
+  vi.spyOn(api, 'on').mockImplementation(((channel: string, listener: () => void) => {
+    if (channel === 'colab') tell = listener
+    return () => undefined
+  }) as typeof api.on)
+  const id = 'lease'
+  const { shown } = pills([], {
+    waiting: { kind: 'reserve', id, gpu: 'G4', attempt: 0, nextAt: NOW + MINUTE, until: NOW + 31 * MINUTE },
+    held: [{ id, waiting: true, since: NOW - MINUTE }],
+    busy: true,
+  })
+  await shown.settle()
+  expect(shown.text()).toContain('等待 G4')
+  expect(shown.text()).toContain('开始申请1 分')
+  expect(shown.text()).not.toContain('已运行')
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    ...COLAB,
+    vm: { id, gpu: 'G4', name: '灯塔', owned: true, idleAt: NOW + 10 * MINUTE, expiresAt: NOW + 60 * MINUTE },
+    held: [{ id, since: NOW, reserved: true }],
+  })
+  await shown.settle(tell)
+  expect(shown.said()).toHaveLength(1)
+  expect(shown.text()).toContain('已绑定 G4')
+  expect(shown.text()).toContain('自动释放10 分')
+  expect(shown.text()).not.toContain('等待')
+  await shown.settle(tell)
+  expect(toast).toHaveBeenCalledExactlyOnceWith('Colab 已分配 G4')
+})
+
+it('cancels a waiting picture from the header without calling it a billed GPU', async () => {
+  const id = 'job-1'
+  const cancel = vi.spyOn(api, 'colabRelease').mockResolvedValue(COLAB)
+  const { shown } = pills([], {
+    waiting: { kind: 'task', id, gpu: 'A100', attempt: 1, nextAt: NOW + 5_000, until: NOW + 24 * 60 * MINUTE },
+    held: [{ id, waiting: true }],
+    busy: true,
+  })
+  await shown.settle()
+  expect(shown.text()).toContain('下次尝试5 秒')
+  expect(shown.text()).not.toContain('占用中')
+  await shown.click('取消等待')
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(id)
+})
+
+it('keeps the hard release deadline visible while a reserved GPU is in use', async () => {
+  const { shown } = pills([], {
+    vm: { id: 'lease', name: '灯塔', gpu: 'A100', owned: true, expiresAt: NOW + 7 * MINUTE },
+    held: [{ id: 'lease', since: NOW, reserved: true, running: true }],
+    busy: true,
+  })
+  await shown.settle()
+  expect(shown.text()).toContain('生成中 A100')
+  expect(shown.text()).toContain('自动释放7 分')
+  expect(shown.said()).not.toContain('取消等待')
 })
 
 it('shows a GPU of Google Colab that was not given back also while remote machines are off', async () => {

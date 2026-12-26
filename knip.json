@@ -23,7 +23,8 @@
       "entry": ["**/*.test.ts"]
     },
     "packages/kernel": {
-      "entry": ["test/*.mjs", "test/fixtures/**/host.ts"]
+      "entry": ["test/*.mjs", "test/fixtures/**/host.ts"],
+      "ignoreBinaries": ["colab"]
     },
     "plugins/*": {
       "entry": ["host/index.ts", "test/*.mjs"],
