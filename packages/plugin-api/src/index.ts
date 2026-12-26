@@ -107,6 +107,15 @@ export type {
   PluginServices,
 } from './services'
 export type { SiteFileDraft, SiteHook, SiteOfferDraft, SitePageMatch } from './sites'
-export { studioSpecSchema, studioToolSchema, trajectorySchema, type StudioSpec, type StudioKind, type StudioTool } from './studio'
+export {
+  studioSpecSchema,
+  studioToolSchema,
+  studioDataSchema,
+  trajectorySchema,
+  type StudioData,
+  type StudioSpec,
+  type StudioKind,
+  type StudioTool,
+} from './studio'
 export type { PluginComponentProps, PluginUiApi } from './ui'
 export { when, type When, type WhenContext } from './when'

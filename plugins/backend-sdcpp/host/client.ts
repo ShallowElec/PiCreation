@@ -26,6 +26,7 @@ export interface Job {
 }
 
 export interface Capabilities {
+  features_by_mode?: { img_gen?: { ref_images?: boolean } }
   preview_modes?: string[]
   output_formats_by_mode?: Record<string, string[]>
 }

@@ -44,7 +44,7 @@ import {
 import { entryOf, MODEL_FORMATS, pathIn } from './shared/models'
 import { because, DISK_FULL, inWords, worded } from './shared/reason'
 import { KernelError, type CallContext, type Handlers, type WorkerCalls } from './shared/rpc'
-import { engineState } from './shared/standing'
+import { engineState, envsOf } from './shared/standing'
 import type { WorkerClients } from './workerClients'
 import { callerOf, type WorkerJobs } from './workerJobs'
 import { carriedTo, type CarriedModels, type Viewer } from './workerCarried'
@@ -502,16 +502,13 @@ export function serverViews({
   }
 }
 
-/** Where each engine of `backends` stands (`ServerView.engines`), its plugin's environments among `envs`. */
+/** Where each engine of `backends` stands (`ServerView.engines`) with its environments among `envs`. */
 const standing = ({ backends, envs }: { backends: BackendSummary[]; envs: EnvInfo[] }) =>
   backends
     .filter((b) => !b.cloud)
     .map((b) => ({
       id: b.id,
-      state: engineState(
-        b,
-        envs.filter((e) => e.plugin === b.plugin),
-      ),
+      state: engineState(b, envsOf(b, envs)),
     }))
 
 /**

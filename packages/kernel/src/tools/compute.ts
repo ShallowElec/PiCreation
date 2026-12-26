@@ -14,7 +14,7 @@ import { canMake, placeOf } from '../shared/image'
 import { costsNothing } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import { sizeText } from '../shared/size'
-import { engineBuilds, engineState, keyReason, localStart, notApproved } from '../shared/standing'
+import { engineBuilds, engineState, envsOf, keyReason, localStart, notApproved, runsOn } from '../shared/standing'
 import { matchPage } from '../sites/kit'
 import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
@@ -261,7 +261,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
         continue
       }
       if (b.cloud || b.machine === SERVER_MACHINE) continue
-      const own = b.machine ? [] : envs.filter((e) => e.plugin === b.plugin)
+      const own = b.machine ? [] : envsOf(b, envs)
       const state = engineState(b, own)
       if (state === 'installing' || state === 'starting') {
         reject(`${b.name}：${state === 'installing' ? '正在安装，请等待已有任务' : '正在启动'}`)
@@ -303,7 +303,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
         const key = `${plugin}/${id}`
         if (!selected({ id: key, name: data.name })) continue
         const b = here.find((b) => b.plugin === plugin && b.id === data.backend)
-        const env = envs.find((e) => e.plugin === plugin && e.id === data.env)
+        const env = b && envs.find((e) => e.id === data.env && runsOn(e.plugin, e.backend, b))
         if (!b || problems.get(b) || !env || b.starting) continue
         if (!card || !fits(data, card.totalBytes, ramBytes)) {
           reject(`${data.name} 需要 NVIDIA 独立显卡、${data.vramGb} GB 显存${data.ramGb ? `和 ${data.ramGb} GB 内存` : ''}`)

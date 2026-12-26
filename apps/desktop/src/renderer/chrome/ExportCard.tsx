@@ -25,7 +25,7 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { isVideo, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -133,10 +133,17 @@ const EDGE = 16
 
 const TITLES: Record<Exclude<DeliveryKind, 'members' | 'export'>, string> = { sheet: '拼图', share: '分享链接' }
 
-/** 导出 as it says what it hands out: 视频 or 图片 when `pictures` are all one kind, neither for some of each. */
-export function exportName(pictures: readonly (ImageParams | null)[]): string {
-  const videos = pictures.filter((p) => p && isVideo(p)).length
-  return !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
+/** A review may hand out an earlier result, not what the card currently shows. */
+export function exportName(pictures: readonly (ImageParams | null)[], picks?: readonly PicturePick[]): string {
+  let kind: MediaKind | undefined
+  for (const [i, picture] of pictures.entries()) {
+    const pick = picks?.[i]
+    const media = picture && (pick ? resolvePick(picture, pick)?.file : shownResult(picture))
+    const next = media ? kindOf(media) : (picture?.recipe?.output ?? 'image')
+    if (kind && kind !== next) return '导出'
+    kind = next
+  }
+  return kind === 'audio' ? '导出音频' : kind === 'video' ? '导出视频' : '导出图片'
 }
 
 /** Where a card goes: `left`, its top or its bottom (from the window's bottom edge), and how tall it may grow. */
@@ -290,7 +297,10 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     shown.kind === 'members'
       ? `共享「${project}」`
       : shown.kind === 'export'
-        ? exportName(shown.picks.map(({ node }) => readImage(store.state.doc.nodes[node])))
+        ? exportName(
+            shown.picks.map(({ node }) => readImage(store.state.doc.nodes[node])),
+            shown.picks,
+          )
         : TITLES[shown.kind]
   return (
     <div className="deliver">
@@ -300,8 +310,11 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
           <h2>{title}</h2>
           {count > 0 && (
             <p>
-              {shown.label ?? (shown.liked ? '全部喜欢的图片' : '所选图片')}
-              <Chip>{count} 张</Chip>
+              {shown.label ??
+                (title === '导出音频' ? (shown.liked ? '全部喜欢的音频' : '所选音频') : shown.liked ? '全部喜欢的图片' : '所选图片')}
+              <Chip>
+                {count} {title === '导出音频' ? '段' : '张'}
+              </Chip>
             </p>
           )}
           <span className="deliver-close">
@@ -473,7 +486,7 @@ function Exported({ store, picture, pick }: { store: Store; picture: ImageParams
     <Option label="内容">
       <Chip>{step ? stepName(kinds, step.kind) : ORIGINAL[kindOf(made)]}</Chip>
       <span className="ui-digits">
-        {made.width} × {made.height}
+        {made.kind === 'audio' ? made.duration && `${+made.duration.toFixed(2)} 秒` : `${made.width} × ${made.height}`}
       </span>
     </Option>
   )
@@ -510,6 +523,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [naming, setNaming] = useState(() => namingOf(o.naming))
   const first = picks[0] && readImage(store.state.doc.nodes[picks[0].node])
   let moving = false
+  let audio = 0
   let studio = 0
   for (const pick of picks) {
     const p = readImage(store.state.doc.nodes[pick.node])
@@ -517,10 +531,15 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
     const r = pick.state ? resolvePick(p, pick)?.from : p.results[pick.result ?? p.current]
     if (!r) continue
     if (kindOf(r) !== 'image') moving = true
+    if (r.kind === 'audio') audio++
     if (needsProjectMedia(r, r.made?.recipe ?? p.recipe)) studio++
   }
-  const options: ExportOptions = { ...o, metadata: studio < picks.length && o.metadata, mark, pictures: picks }
-  const example = `${fileName(o.naming, { name: first?.name ?? '', n: 1, total: picks.length, seed: first?.results[picks[0]?.result ?? first.current]?.made?.seed, date: new Date() })}.${extensionOf[o.format]}`
+  const audioOnly = audio > 0 && audio === picks.length
+  const options: ExportOptions = { ...o, metadata: !audioOnly && studio < picks.length && o.metadata, mark, pictures: picks }
+  const sample = first && picks[0] && resolvePick(first, picks[0])
+  const extension =
+    sample && kindOf(sample.file) !== 'image' ? sample.file.asset.slice(sample.file.asset.lastIndexOf('.') + 1) : extensionOf[o.format]
+  const example = `${fileName(o.naming, { name: first?.name ?? '', n: 1, total: picks.length, seed: sample?.from.made?.seed, date: new Date() })}.${extension}`
 
   const toFolder = async (given?: string) => {
     const folder = await folderFor(given)
@@ -575,45 +594,51 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
     <>
       <div className="deliver-body">
         {alone && first && <Exported store={store} picture={first} pick={picks[0]!} />}
-        <Option label="格式" note={moving ? '视频按原文件导出，不转换格式与尺寸。' : undefined}>
-          <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
-        </Option>
-        {o.format !== 'png' && (
-          <Option label="质量">
-            <Slider value={o.quality} min={40} max={100} step={1} onCommit={(quality) => set({ quality })} />
-          </Option>
+        {audioOnly ? (
+          <Option label="格式">按原音频文件导出，不转换格式。</Option>
+        ) : (
+          <>
+            <Option label="格式" note={moving ? '音视频按原文件导出，不转换格式与尺寸。' : undefined}>
+              <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
+            </Option>
+            {o.format !== 'png' && (
+              <Option label="质量">
+                <Slider value={o.quality} min={40} max={100} step={1} onCommit={(quality) => set({ quality })} />
+              </Option>
+            )}
+            <Option label="尺寸" note={o.size.kind === 'long' ? '小于该尺寸的图保持原样，不会放大。' : undefined}>
+              <Choice
+                value={o.size.kind}
+                options={[
+                  { value: 'original', label: '原始' },
+                  { value: 'long', label: '长边' },
+                  { value: 'scale', label: '倍数' },
+                ]}
+                onChange={(kind) =>
+                  set({ size: kind === 'long' ? { kind, px: 2048 } : kind === 'scale' ? { kind, factor: 0.5 } : { kind: 'original' } })
+                }
+              />
+              {o.size.kind === 'long' && (
+                <span className="deliver-unit">
+                  <NumberField value={o.size.px} min={16} max={16384} onCommit={(px) => set({ size: { kind: 'long', px } })} />
+                  像素
+                </span>
+              )}
+              {o.size.kind === 'scale' && (
+                <Choice
+                  value={String(o.size.factor)}
+                  options={[0.25, 0.5, 2].map((f) => ({ value: String(f), label: `×${f}` }))}
+                  onChange={(v) => set({ size: { kind: 'scale', factor: Number(v) } })}
+                />
+              )}
+            </Option>
+          </>
         )}
-        <Option label="尺寸" note={o.size.kind === 'long' ? '小于该尺寸的图保持原样，不会放大。' : undefined}>
-          <Choice
-            value={o.size.kind}
-            options={[
-              { value: 'original', label: '原始' },
-              { value: 'long', label: '长边' },
-              { value: 'scale', label: '倍数' },
-            ]}
-            onChange={(kind) =>
-              set({ size: kind === 'long' ? { kind, px: 2048 } : kind === 'scale' ? { kind, factor: 0.5 } : { kind: 'original' } })
-            }
-          />
-          {o.size.kind === 'long' && (
-            <span className="deliver-unit">
-              <NumberField value={o.size.px} min={16} max={16384} onCommit={(px) => set({ size: { kind: 'long', px } })} />
-              像素
-            </span>
-          )}
-          {o.size.kind === 'scale' && (
-            <Choice
-              value={String(o.size.factor)}
-              options={[0.25, 0.5, 2].map((f) => ({ value: String(f), label: `×${f}` }))}
-              onChange={(v) => set({ size: { kind: 'scale', factor: Number(v) } })}
-            />
-          )}
-        </Option>
         <Option label="命名" note={`例如：${example}`}>
           <Choice
             value={naming}
             options={[
-              { value: 'name', label: '图片名称' },
+              { value: 'name', label: audio ? '素材名称' : '图片名称' },
               { value: 'numbered', label: '序号与名称' },
               { value: 'custom', label: '自定义' },
             ]}
@@ -634,19 +659,23 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             />
           </Option>
         )}
-        <Option
-          label="包含生成参数"
-          note={studio ? '创作工具只导出成品。要保留生成参数、原始素材、图层和追踪数据，请导出项目。' : undefined}
-        >
-          <Switch
-            checked={options.metadata}
-            disabled={studio === picks.length}
-            label="包含生成参数"
-            tip="关闭后也不保留色彩配置文件"
-            onChange={(metadata) => set({ metadata })}
-          />
-        </Option>
-        <AiMark store={store} tip={moving ? '仅图片' : undefined} onChange={changed} />
+        {!audioOnly && (
+          <>
+            <Option
+              label="包含生成参数"
+              note={studio ? '创作工具只导出成品。要保留生成参数、原始素材、图层和追踪数据，请导出项目。' : undefined}
+            >
+              <Switch
+                checked={options.metadata}
+                disabled={studio === picks.length}
+                label="包含生成参数"
+                tip="关闭后也不保留色彩配置文件"
+                onChange={(metadata) => set({ metadata })}
+              />
+            </Option>
+            <AiMark store={store} tip={moving ? '仅图片' : undefined} onChange={changed} />
+          </>
+        )}
       </div>
       {started &&
         !state &&

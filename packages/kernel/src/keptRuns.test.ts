@@ -142,6 +142,53 @@ describe('KeptRuns.open', () => {
     expect(lacks(document, { ...finished, results: [{ ...result, made: { ...result.made, at: 4 } }] })).toBe(false)
   })
 
+  it('recovers analysis and all additional files through two starts, even when the preview and recipe have not changed', async () => {
+    const file = join(dir, 'runs.json')
+    const image = { kind: 'image' as const, asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }
+    const spec = { kind: 'concept' as const, query: 'boat', threshold: 0.4, limit: 2 }
+    const source = { ...recipe, creation: { studio: { spec, media: [image] } } }
+    const box: [number, number, number, number] = [0, 0, 1, 1]
+    const result = {
+      ...image,
+      made: { recipe: source, inputs: [], at: 1 },
+      studioData: { instances: [{ box, score: 0.9 }] },
+      extras: [{ ...image, asset: `${'b'.repeat(64)}.png` }],
+    }
+    const finished = { node: 'a', results: [result], shown: 1 }
+    const unsent = { job: { ...job, recipe: source }, results: [], index: 0 }
+    await writeFile(file, JSON.stringify([unsent, { finished }]))
+    for (let i = 0; i < 2; i++) {
+      const kept = await KeptRuns.open(file, (error) => {
+        throw error
+      })
+      expect(kept.list()).toEqual([unsent])
+      expect(kept.finished()).toEqual([finished])
+      await kept.save()
+    }
+    const params = { name: '船', recipe: source, current: 0, size: 200, results: [result] }
+    const doc = { nodes: { a: { id: 'a', type: 'image', position: { x: 0, y: 0 }, params } }, edges: {} }
+    expect(lacks(doc, finished)).toBe(false)
+    expect(lacks(doc, { ...finished, results: [{ ...result, extras: [image] }] })).toBe(true)
+    expect(lacks(doc, { ...finished, results: [{ ...result, studioData: { instances: [{ box, score: 0.8 }] } }] })).toBe(true)
+  })
+
+  it('quarantines oversized recognition and extra lists rather than restoring just the preview', async () => {
+    const file = join(dir, 'runs.json')
+    const image = { kind: 'image', asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }
+    const line = { text: '船', box: [0, 0, 1, 1], score: 1 }
+    const entries = [{ studioData: { lines: Array(257).fill(line) } }, { extras: Array(13).fill(image) }].map((data) => ({
+      finished: { node: 'a', results: [{ ...image, ...data }], shown: 1 },
+    }))
+    const original = JSON.stringify(entries)
+    await writeFile(file, original)
+    const warnings: unknown[] = []
+    const kept = await KeptRuns.open(file, (error) => warnings.push(error))
+    expect(kept.finished()).toEqual([])
+    expect(warnings).toHaveLength(2)
+    const aside = (await readdir(dir)).find((name) => name.startsWith('runs.json.damaged-'))
+    expect(await readFile(join(dir, aside!), 'utf8')).toBe(original)
+  })
+
   it('reads failures with and without a category from the same project', async () => {
     const file = join(dir, 'runs.json')
     const old = { node: 'a', kind: 'generate', message: '网络断开' }

@@ -663,7 +663,8 @@ test('an empty canvas that can make pictures makes the first of the words in its
   try {
     const window = await app.firstWindow()
     const start = startOf(window)
-    for (const name of ['写剧本', '做分镜', '导入图片或视频']) await expect(start.getByRole('button', { name, exact: true })).toBeVisible()
+    for (const name of ['写剧本', '做分镜', '导入图片、视频或音频'])
+      await expect(start.getByRole('button', { name, exact: true })).toBeVisible()
     await expect(start.getByRole('button', { name: '打开示例', exact: true })).toHaveCount(0)
     const run = start.getByRole('button', { name: '生成', exact: true })
     await expect(run).toBeDisabled()

@@ -1,6 +1,8 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, newHome, node, test, TWO_RUNS } from './app'
+import { draftAt, launch, newHome, node, PROBING, test, TWO_RUNS } from './app'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/backends', import.meta.url)) }
 const layout = (card: Locator) => card.getByRole('button', { name: /^布局 \d/ })
@@ -30,6 +32,9 @@ async function drag(page: Page, box: Locator, start: [number, number], end: [num
 
 test('MOSS boxes survive another engine, a run and a restart, and changing the layout is one undo step', async () => {
   const home = newHome()
+  // Only the demo and twin backends should compete for this model, on both launches.
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
   const app = await launch(home, env)
   try {
     const page = await app.firstWindow()

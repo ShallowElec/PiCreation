@@ -233,7 +233,7 @@ export function queryModels(
   query: ModelSearch,
   folders: ModelFolder[],
   info: Pick<BackendInfo, 'backends'>,
-  envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[],
+  envs: readonly Pick<EnvInfo, 'plugin' | 'backend' | 'state'>[],
 ): ModelsPage {
   const stands = new Map(models.map((m) => [m, modelStanding(m, info, envs).state]))
   const values = (m: LibraryModel, facet: Facet) => valuesOf(m, facet, stands.get(m) ?? m.state)

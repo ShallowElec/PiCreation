@@ -39,12 +39,15 @@ const picture = (id: string, made: boolean): NodeRecord => ({
 const text: NodeRecord = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: 'misty' } }
 
 it('a folded frame counts and shows every node it holds, a text and a picture not made yet among them', () => {
-  const { count, tiles } = foldedSummary([picture('a', true), text, picture('b', false)])
-  expect(count).toBe('3 项')
+  const sound = picture('c', false)
+  const audio = { ...sound, params: { ...sound.params, recipe: { ...recipe, output: 'audio' } } }
+  const { count, tiles } = foldedSummary([picture('a', true), text, picture('b', false), audio])
+  expect(count).toBe('4 项')
   expect(tiles).toEqual([
     { id: 'a', still: `${'a'.repeat(64)}.png`, kind: 'image' },
     { id: 't', kind: 'text' },
     { id: 'b', kind: 'image' },
+    { id: 'c', kind: 'audio' },
   ])
 })
 

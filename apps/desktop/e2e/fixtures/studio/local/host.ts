@@ -12,6 +12,17 @@ const tools: Record<StudioKind, string[]> = {
   relight: ['studio-image'],
   direct: ['text-to-video', 'image-to-video'],
   reference: ['text-to-video', 'references'],
+  ocr: ['studio-image'],
+  retype: ['studio-image'],
+  concept: ['studio-image'],
+  fusion: ['references'],
+  colorize: ['studio-image'],
+  spatial: ['studio-video'],
+  videoEdit: ['studio-video'],
+  remake: ['studio-video'],
+  retarget: ['studio-video'],
+  separate: ['studio-audio'],
+  lip: ['studio-video'],
 }
 
 export function activate(context: PluginContext) {
@@ -20,7 +31,7 @@ export function activate(context: PluginContext) {
     name: '本机 ' + kind,
     tiers: [],
     capabilities: tools[kind],
-    creative: { studio: { kind, ...(kind === 'reference' ? { audio: true, video: true } : {}) } },
+    creative: { studio: { kind, ...(['reference', 'lip', 'separate'].includes(kind) ? { audio: true, video: true } : {}) } },
   }))
   const backend: Backend = {
     id: 'studio',
@@ -43,12 +54,22 @@ export function activate(context: PluginContext) {
     async generate(r) {
       const source = r.media![0]!
       const spec = r.creation!.studio!
-      if (spec.kind === 'track') {
-        const clip = async (name: string) => {
-          const file = join(r.dir, name + '.mp4')
+      const clip = async (name: string, input = source) => {
+        const file = join(r.dir, name + '.mp4')
+        await copyFile(input, file)
+        return { kind: 'video' as const, file, mime: 'video/mp4', width: 144, height: 96, duration: 1, fps: 12 }
+      }
+      if (spec.kind === 'separate') {
+        const wav = async (name: string) => {
+          const file = join(r.dir, name + '.wav')
           await copyFile(source, file)
-          return { kind: 'video' as const, file, mime: 'video/mp4', width: 96, height: 64, duration: 1, fps: 12 }
+          return { kind: 'audio' as const, file, mime: 'audio/wav', duration: 1 }
         }
+        return { outputs: [await wav('target'), await wav('residual')] }
+      }
+      if (spec.kind === 'retarget') return { outputs: [await clip('performance', r.media![1]!)] }
+      if (spec.kind === 'lip' || spec.kind === 'videoEdit' || spec.kind === 'remake') return { outputs: [await clip('edit')] }
+      if (spec.kind === 'track') {
         return {
           outputs: [await clip('effect'), await clip('mask')],
           trajectory: [
@@ -57,12 +78,26 @@ export function activate(context: PluginContext) {
           ],
         }
       }
-      const image = async (name: string) => {
+      const image = async (name: string, input = source) => {
         const file = join(r.dir, name + '.png')
-        await copyFile(source, file)
+        await copyFile(input, file)
         const bytes = await readFile(file)
         return { kind: 'image' as const, file, mime: 'image/png', width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
       }
+      const box: [number, number, number, number] = [0.1, 0.2, 0.7, 0.52]
+      if (spec.kind === 'ocr') return { outputs: [await image('read')], studioData: { lines: [{ text: '海而', box, score: 0.8 }] } }
+      if (spec.kind === 'retype') {
+        const lines = spec.edits.map((e) => ({ ...e, score: 0.99 }))
+        return { outputs: [await image('fixed')], ...(spec.verify && { studioData: { lines, passes: 1 } }) }
+      }
+      if (spec.kind === 'concept')
+        return {
+          outputs: [await image('selection'), await image('subject'), await image('mask')],
+          studioData: { instances: [{ box, score: 0.93 }] },
+        }
+      if (spec.kind === 'fusion' && spec.roles.every((role, i) => r.prompt.includes(`Image ${i + 1}: ${role}`)))
+        return { outputs: [await image('fused')] }
+      if (spec.kind === 'colorize') return { outputs: await Promise.all(r.media!.slice(2).map((m, i) => image(`frame-${i}`, m))) }
       if (spec.kind === 'layerd' || spec.kind === 'layered')
         return { outputs: [await image('composite'), await image('bottom'), await image('top')] }
       if (spec.kind === 'annotate' && r.media?.length === 2 && r.prompt.includes('参考图 2')) return { outputs: [await image('marked')] }

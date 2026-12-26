@@ -21,7 +21,15 @@ import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
-import { engineBuilds, engineState, platformState, type EngineState, type PlatformState } from '@picreation/kernel/shared/standing'
+import {
+  engineBuilds,
+  engineState,
+  envsOf,
+  platformState,
+  runsOn,
+  type EngineState,
+  type PlatformState,
+} from '@picreation/kernel/shared/standing'
 import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -159,11 +167,7 @@ export function Engines({ store }: { store: Store }) {
   // canvas offers to start with leads, and keeps its place while it installs: the recommended start's (`localStart`), as
   // sd.cpp's without an NVIDIA GPU. A start without a model gives way to a starter plan that fits, as there: the plan's
   // engine leads then. Which plans fit is the kernel's to say (`firstRun`), so nothing leads until it has.
-  const state = (b: BackendSummary) =>
-    engineState(
-      b,
-      envs.filter((e) => e.plugin === b.plugin),
-    )
+  const state = (b: BackendSummary) => engineState(b, envsOf(b, envs))
   const own = useOwnEngines(store)
   const recommended = useOwnStart(store)
   const contributions = useStore(store, (s) => s.contributions.entries)
@@ -209,12 +213,12 @@ export function Engines({ store }: { store: Store }) {
             )}
             <div className="engine-grid">
               {local.map((b) => (
-                <div key={b.id} data-plugin={b.plugin} data-found={b.plugin === wanted || undefined}>
+                <div key={b.id} data-plugin={b.plugin} data-backend={b.id} data-found={b.plugin === wanted || undefined}>
                   <EngineCard
                     store={store}
                     b={b}
                     plugin={pluginOf(b)}
-                    envs={envs.filter((e) => e.plugin === b.plugin)}
+                    envs={envsOf(b, envs)}
                     wanted={b.plugin === wanted}
                     lead={b === lead}
                     recommended={b.id === start}
@@ -312,10 +316,6 @@ function ServerEngines({ store }: { store: Store }) {
     </>
   )
 }
-
-/** Whether `b` is plugin `plugin`'s backend `backend`; one on a machine is listed as `<id>@<machine>`. */
-const runsOn = (plugin: string, backend: string, b: BackendSummary) =>
-  plugin === b.plugin && b.id === (b.machine === undefined ? backend : `${backend}@${b.machine}`)
 
 /**
  * The starter plans that fit the machine, as the kernel weighs them for the ways to start, asked only while `wanted`:
@@ -445,14 +445,14 @@ function componentTip(c: ComponentInfo): string {
 
 /**
  * What 安装 fetches for engine `b`: the build offered for this machine, which asks for its environments as it installs,
- * or else the environments of `envs` its plugin lacks; with the bytes of those whose size is told, as a part whose
+ * or else the environments of `envs` that engine lacks; with the bytes of those whose size is told, as a part whose
  * plugin does not tell its size, such as ComfyUI's source beside its environment, is left out of the sum. Null with
  * nothing to fetch, or where no build of its engine runs on this machine.
  */
 export function engineInstall(b: BackendSummary, envs: readonly EnvInfo[]): { install(): void; bytes: number } | null {
   const builds = engineBuilds(b)
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
-  const absent = envs.filter((e) => e.state === 'absent')
+  const absent = envs.filter((e) => e.state === 'absent' && runsOn(e.plugin, e.backend, b))
   if (b.library?.unsupported || (!offered && absent.length === 0)) return null
   return {
     install: () => {

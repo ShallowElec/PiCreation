@@ -14,13 +14,15 @@ import type {
 } from '@picreation/plugin-api'
 import { captionProblem, captionVideo } from './audioCaptions.ts'
 import { audioProblem, generateAudio } from './audioRun.ts'
+import { checkSamRuntime, samChoices, samModel, samProblem, samSetup, samUpgrade } from './audioSam.ts'
+import { inspectRecording, separateAudio } from './audioSeparate.ts'
 import type { AudioId } from './audioTypes.ts'
 import { Engines } from './engines.ts'
 import { AUDIO_VERSION, audioChoices } from './release.ts'
 import { executable } from './unpack.ts'
 
 const missing = '请先在「引擎与平台」安装或选择 audio.cpp'
-const noModels = '请在「获取模型」下载配音、拟音、字幕或声音处理模型'
+const noModels = `请在「获取模型」下载配音、拟音、字幕或声音处理模型。${samSetup}`
 const page = 'https://huggingface.co/audio-cpp/audio.cpp-gguf'
 const revision = 'b0cc520b36ebcf0434a97184224a670677379895'
 const apache = { name: 'Apache-2.0', commercial: true }
@@ -164,6 +166,7 @@ export class AudioBackend implements Backend {
       },
       download: (id) => {
         if (!id.startsWith('engine:') && !engines.current()) throw new Error(missing)
+        if (samModel(id)) throw new Error(samSetup)
         source(id).download(id)
       },
       cancel: (id) => source(id).cancel(id),
@@ -223,13 +226,15 @@ export class AudioBackend implements Backend {
           ...(active.build.variant === 'cpu' ? { processorOnly: true } : {}),
         })
       }
+      choices.push(...samChoices(entries, this.#ctx.models.dir, active.build.device, active.version))
     }
+    const ready = choices.some((m) => !m.lacking?.length)
     return {
       local: true,
-      ready: choices.length > 0,
+      ready,
       models: choices,
-      ...(active ? { profile: active.build.note, engine: { name: 'audio.cpp', version: AUDIO_VERSION } } : { problem: missing }),
-      ...(active && !choices.length ? { noModels: true, problem: noModels } : {}),
+      ...(active ? { profile: active.build.note, engine: { name: 'audio.cpp', version: active.version } } : { problem: missing }),
+      ...(active && !ready ? { noModels: true, problem: active.version === AUDIO_VERSION ? noModels : samUpgrade } : {}),
       capabilities: [...new Set(choices.flatMap((m) => m.capabilities ?? []))],
       controls: [],
       vaes: [],
@@ -239,34 +244,42 @@ export class AudioBackend implements Backend {
     }
   }
 
-  #prepare(r: GenerateRequest) {
+  #prepare(r: GenerateRequest, planning = false) {
     if (this.#removing) return '正在移除 audio.cpp，请稍后重试'
     const active = this.#engines.current()
     if (!active) return missing
     const model = this.#catalog.models.find((m) => m.id === r.model)?.file
+    const attachments = r.init || r.mask || r.firstFrame || r.lastFrame || r.control || r.references?.length || r.vae || r.loras.length
+    const engine = { command: executable(active.dir, this.id), device: active.build.device }
+    if (samModel(r.model)) {
+      if (active.version !== AUDIO_VERSION) return samUpgrade
+      if (!model) return samSetup
+      if (attachments) return '声音选区只接收原始录音或视频和可选的画面蒙版，请移除其他输入和附加模型'
+      const problem = samProblem(r, planning)
+      return problem ?? { id: 'sam-audio' as const, model, ...engine }
+    }
     const spec = models.find((m) => m.id === r.model)
     if (!model || !spec) return noModels
-    if (
-      r.task !== spec.task ||
-      r.init ||
-      r.mask ||
-      r.firstFrame ||
-      r.lastFrame ||
-      r.control ||
-      r.references?.length ||
-      r.vae ||
-      r.loras.length
-    )
-      return `请使用「${spec.note}」并移除其他图像输入和附加模型`
+    if (r.task !== spec.task || r.creation?.studio || attachments) return `请使用「${spec.note}」并移除其他图像输入和附加模型`
     const id: AudioId | 'cohere-transcribe' = spec.id
     const problem = id === 'cohere-transcribe' ? captionProblem(r) : audioProblem(id, r)
     if (problem) return problem
-    return { id, model, command: executable(active.dir, this.id), device: active.build.device }
+    return { id, model, ...engine }
   }
 
   async check(r: GenerateRequest): Promise<CheckResult> {
-    const prepared = this.#prepare(r)
-    return typeof prepared === 'string' ? { ok: false, reason: prepared } : { ok: true }
+    const prepared = this.#prepare(r, !!r.planning)
+    if (typeof prepared === 'string') return { ok: false, reason: prepared }
+    if (prepared.id === 'sam-audio' && !r.planning) {
+      try {
+        const run = { ...prepared, ctx: this.#ctx, request: r }
+        await checkSamRuntime(run)
+        await inspectRecording(run)
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : '无法检查声音选区，请检查运行环境和输入素材' }
+      }
+    }
+    return { ok: true }
   }
 
   async generate(request: GenerateRequest, job: JobContext): Promise<Made> {
@@ -281,6 +294,7 @@ export class AudioBackend implements Backend {
       try {
         if (job.signal.aborted) throw job.signal.reason
         const run = { ...prepared, ctx, request, job }
+        if (id === 'sam-audio') return await separateAudio({ ...run, id })
         return await (id === 'cohere-transcribe' ? captionVideo({ ...run, id }) : generateAudio({ ...run, id }))
       } finally {
         lease?.release()

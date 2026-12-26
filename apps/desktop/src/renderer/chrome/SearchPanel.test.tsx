@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
@@ -44,6 +45,19 @@ it('the search closes after an arrow key chose a hit, and the page stays', async
   await shown.press(FIELD, 'ArrowDown')
   shown.show(<p>画布</p>)
   expect(shown.text()).toBe('画布')
+})
+
+it('shows a recording in the canvas search without requesting it as an image thumbnail', async () => {
+  const store = page()
+  const audio = { asset: `${'a'.repeat(64)}.wav`, kind: 'audio', width: 1024, height: 256, duration: 2 }
+  const params = { name: '脚步', recipe: null, results: [audio], size: 320, current: 0 }
+  const source = { id: 'sound', type: IMAGE, params, position: { x: 0, y: 0 } }
+  store.set({ doc: { nodes: { sound: source }, edges: {} } })
+  const shown = mount(<SearchPanel store={store} view={view()} close={() => undefined} label="搜索" field={{ current: null }} style={{}} />)
+  await shown.type(FIELD, '脚步')
+  expect(shown.text()).toContain('脚步')
+  expect(shown.tagged('span').some((s) => s['aria-label'] === '音频')).toBe(true)
+  expect(shown.tagged('img')).toEqual([])
 })
 
 it('the hit for golden marks golden in the words it was found by', () => {

@@ -105,7 +105,13 @@ async function open(credentials: Record<string, string> = {}, tela?: { vram: num
 it('keeps a managed Tela video on its private server for collection, never resubmits and ignores an incomplete model bundle', async () => {
   const { backend, calls, acquire, release, reclaim } = await open({ multimodalKey: 'other' }, { vram: 16384 })
   const clip = { model: 'movie.safetensors', kind: 'video' as const, fps: 24, duration: 4 }
-  expect(backend.catalog()).toMatchObject({ ready: true, models: [{ id: clip.model }], engine: { name: 'Tela', version: TELA_VERSION } })
+  expect(backend.catalog()).toMatchObject({ ready: true, local: true, engine: { name: 'Tela', version: TELA_VERSION } })
+  const { models } = backend.catalog()
+  expect(models.filter((m) => !m.lacking?.length).map((m) => m.id)).toEqual([clip.model])
+  expect(models.filter((m) => m.lacking?.length).map((m) => m.creative?.studio?.kind)).toEqual(['videoEdit', 'remake'])
+  const remake = models.find((m) => m.creative?.studio?.kind === 'remake')!
+  expect(remake.note).toMatch(/欧盟、英国、韩国和美国.*Viggle.*导入文件夹/)
+  expect(remake.lacking).toContain('viggle-remake-edit-int4.safetensors')
   const { submitted } = await runOn(backend, clip)
   const state = submitted[0]!
   expect(await backend.query(state, {})).toBe('completed')
@@ -131,6 +137,19 @@ it('a Tela key alone selects the default external port and does not start or rec
   await reclaim()
   expect(supervise).not.toHaveBeenCalled()
   expect(backend.catalog().ready).toBe(true)
+  expect(backend.catalog().models.some((m) => m.creative?.studio)).toBe(false)
+  await expect(
+    runOn(
+      backend,
+      {
+        model: 'movie.safetensors',
+        kind: 'video',
+        creation: { studio: { kind: 'remake', frames: [0] } },
+        media: ['private.mp4', 'pin.png'],
+      },
+      { credentials: { telaKey: 'external' } },
+    ),
+  ).rejects.toThrow('应用安装')
   expect(calls.map((c) => c.url)).toEqual(['http://127.0.0.1:8765/v1/models'])
   expect(calls[0]?.key).toBe('Bearer external')
   expect(backend.library?.state().items).toEqual([])

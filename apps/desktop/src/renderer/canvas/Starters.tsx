@@ -146,7 +146,7 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
           </span>
         </button>
         {able && shots}
-        <button className="start-picture" aria-label="导入图片或视频" onClick={add}>
+        <button className="start-picture" aria-label="导入图片、视频或音频" onClick={add}>
           <span className="start-files" aria-hidden="true">
             <i />
             <i />
@@ -154,7 +154,7 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
           </span>
           <span className="start-word">
             <icon.Import />
-            导入图片或视频
+            导入图片、视频或音频
           </span>
         </button>
         {/* Before anything can be made the sample shows what the app does; its place stays empty until it is known to be there. */}

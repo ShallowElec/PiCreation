@@ -232,7 +232,7 @@ export function deliveryRoutes(
       ownersOnly(ctx.principal, '创建分享链接')
       await jailed(ctx.principal, s.project.dir)
       const pictures = await picturesOf(picks)
-      if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只支持图片：取消选择视频')
+      if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只支持图片，请取消选择视频和音频')
       return shares.create(
         s.project.dir,
         title || s.project.name,

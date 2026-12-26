@@ -10,6 +10,7 @@ const source = mediaAssetSchema
   .strict()
   .refine((m) => mediaKindOf(m.asset) === m.kind || (m.kind === 'audio' && m.asset.endsWith('.mp4')), '素材格式与类型不符')
 export type StudioMedia = z.infer<typeof source>
+export const extrasSchema = z.array(source).min(1).max(12)
 export function studioMedia(m: MediaAsset): StudioMedia {
   const { asset, width, height, poster, duration, fps } = m
   return { kind: kindOf(m), asset, width, height, ...(poster && { poster }), ...(duration && { duration }), ...(fps && { fps }) }
@@ -49,12 +50,57 @@ export const studioTitle: Record<StudioKind, string> = {
   relight: '重新打光',
   portrait: '人像表演',
   move: '轨迹生成',
+  ocr: '文字校对',
+  retype: '精准改字',
+  concept: '语义选区',
+  videoEdit: '视频局部重绘',
+  remake: '关键帧改片',
+  separate: '声音选区',
+  colorize: '线稿上色',
+  fusion: '多图角色设定',
+  retarget: '全身动作迁移',
+  spatial: '多视角运镜',
+  lip: '配音对口型',
+}
+
+export const studioNeedsPrompt = (kind: StudioKind): boolean =>
+  ['reference', 'move', 'videoEdit', 'remake', 'separate', 'fusion'].includes(kind)
+
+/** A clip in the chooser can be either the visual subject or the recording a sound is taken from. */
+export function studioAccepts(tool: StudioTool, media: StudioMedia): boolean {
+  const { kind } = tool
+  if (kind === 'reference') return media.kind === 'image' || !!tool[media.kind]
+  if (kind === 'separate') return media.kind !== 'image' && !!tool[media.kind]
+  if (kind === 'track' || kind === 'videoEdit' || kind === 'remake' || kind === 'lip') return media.kind === 'video'
+  return media.kind === 'image'
 }
 
 /** Inputs can be incomplete while editing; the stored recipe is validated separately on apply. */
 export function studioDefault(kind: StudioKind, first: StudioMedia): Studio {
   const media = [first]
   switch (kind) {
+    case 'ocr':
+      return { media, spec: { kind } }
+    case 'retype':
+      return { media, spec: { kind, edits: [], verify: true, repairs: 1 } }
+    case 'concept':
+      return { media, spec: { kind, query: '', threshold: 0.5, limit: 8 } }
+    case 'videoEdit':
+      return { media, spec: { kind, mode: 'paint', invert: false, grow: 8, feather: 12, strength: 0.85 } }
+    case 'remake':
+      return { media, spec: { kind, frames: [] } }
+    case 'separate':
+      return { media, spec: { kind, anchors: [], visual: 'none' } }
+    case 'colorize':
+      return { media, spec: { kind, closeGaps: true, propagate: true, corrections: [] } }
+    case 'fusion':
+      return { media, spec: { kind, roles: ['人物外貌'] } }
+    case 'retarget':
+      return { media, spec: { kind, steps: 30 } }
+    case 'spatial':
+      return { media, spec: { kind, path: 'slide', amount: 0.3, seconds: 3 } }
+    case 'lip':
+      return { media, spec: { kind, face: [0.2, 0.1, 0.8, 0.9], offset: 0 } }
     case 'annotate':
       return { media, spec: { kind, mode: 'guide', marks: [] } }
     case 'direct':
@@ -87,8 +133,21 @@ export function studioDefault(kind: StudioKind, first: StudioMedia): Studio {
   }
 }
 
-export function studioOutput({ spec, media }: Studio): 'image' | 'video' {
+export function studioOutput({ spec, media }: Studio): 'image' | 'video' | 'audio' {
   switch (spec.kind) {
+    case 'separate':
+      return 'audio'
+    case 'ocr':
+    case 'retype':
+    case 'concept':
+    case 'colorize':
+    case 'fusion':
+      return 'image'
+    case 'videoEdit':
+    case 'remake':
+    case 'retarget':
+    case 'spatial':
+    case 'lip':
     case 'track':
     case 'move':
     case 'direct':
@@ -132,19 +191,83 @@ export function moveSize(media: Studio['media']) {
 
 export function studioSize({ spec, media }: Studio): { width: number; height: number; duration?: number; fps?: number } {
   if (spec.kind === 'move') return moveSize(media)
-  const first = firstVisual(media)
+  const first = (spec.kind === 'colorize' ? media[2] : undefined) ?? firstVisual(media)
   const width = first?.width ?? 832,
     height = first?.height ?? 480
+  const seconds = (m?: StudioMedia) => Math.max(1, Math.min(60, m?.duration ?? 1))
+  if (spec.kind === 'separate') return { width: 1024, height: 256, duration: seconds(media[0]) }
+  if (spec.kind === 'retarget')
+    return {
+      width: width >= height ? 832 : 480,
+      height: width >= height ? 480 : 832,
+      duration: Math.round(seconds(media[1]) * 16) / 16,
+      fps: 16,
+    }
   const clip = spec.kind === 'direct' || spec.kind === 'reference'
-  const step = clip || spec.kind === 'annotate' ? 32 : 1
-  const factor = Math.min(1, (clip ? 832 : 4096) / Math.max(width, height))
+  const step = clip || spec.kind === 'annotate' ? 32 : spec.kind === 'fusion' ? 16 : 1
+  const factor = Math.min(1, (clip ? 832 : spec.kind === 'fusion' ? 1024 : spec.kind === 'spatial' ? 960 : 4096) / Math.max(width, height))
   const side = (n: number) => Math.max(64, step * Math.round((n * factor) / step))
   const size = { width: side(width), height: side(height) }
   if (clip) return { ...size, fps: 24, duration: spec.kind === 'direct' ? Math.max(1, directorFrames(spec) / 24) : spec.seconds }
-  const video = spec.kind === 'track' ? first : spec.kind === 'portrait' ? media[1] : undefined
+  if (spec.kind === 'spatial') return { ...size, fps: 24, duration: spec.seconds }
+  if (spec.kind === 'videoEdit' || spec.kind === 'remake') return { ...size, fps: 24, duration: seconds(first) }
+  const video = spec.kind === 'track' || spec.kind === 'lip' ? first : spec.kind === 'portrait' ? media[1] : undefined
   return video
     ? { ...size, duration: Math.max(1, Math.min(60, video.duration ?? 1)), fps: Math.max(1, Math.min(60, Math.round(video.fps ?? 24))) }
     : size
+}
+
+function videoIssue(m: StudioMedia) {
+  if (m.kind !== 'video' || !m.duration || !m.fps) return '请选择时长和帧率已知的视频'
+  if (m.duration > 60 || m.fps > 60) return '请先裁到 60 秒内、每秒不超过 60 帧'
+  return null
+}
+
+function sameFrame(a: StudioMedia, b: StudioMedia) {
+  return a.width === b.width && a.height === b.height
+}
+
+function maskIssue(clip: StudioMedia, mask: StudioMedia) {
+  if (!sameFrame(clip, mask)) return '蒙版宽高应与视频一致'
+  if (mask.kind === 'image') return null
+  if (mask.kind !== 'video' || !mask.fps || !mask.duration || !clip.fps || !clip.duration) return '请选择静态图片或逐帧蒙版视频'
+  if (Math.abs(clip.fps - mask.fps) > 0.01 || Math.abs(clip.duration - mask.duration) > 0.5 / clip.fps) return '蒙版视频应与原片逐帧对齐'
+  return null
+}
+
+/** ffprobe reports seconds to six decimals. The end of a fractional frame still needs a mask. */
+export const editFrames = (duration: number, conform = false) =>
+  conform ? Math.ceil((duration - 0.000001) * 24) : Math.round(duration * 24)
+
+/** Native H3 uses a fixed temporal grid; changing a clip to fit it is an explicit choice. */
+function editIssue({ spec, media }: Studio) {
+  if (spec.kind !== 'videoEdit' && spec.kind !== 'remake') return null
+  const first = media[0]!
+  const invalid = videoIssue(first)
+  if (invalid) return invalid
+  const { width, height } = first
+  const seconds = first.duration!
+  const frames = editFrames(seconds, spec.conform)
+  if (Math.min(width, height) < 64 || Math.max(width, height) > 4096) return '视频宽高需在 64 到 4096 像素之间'
+  if (frames > 651 || frames < 1) return '请先裁到 27.125 秒以内，且至少保留一帧'
+  if (!spec.conform && (width % 32 || height % 32 || first.fps !== 24 || frames < 5 || (frames - 5) % 17 !== 0))
+    return '原片需要 24 帧/秒、宽高为 32 的倍数、总帧数为 17 的倍数加 5；可选择适配规格'
+  if (spec.kind === 'remake') {
+    if (media.length !== spec.frames.length + 1 || media.slice(1).some((m) => m.kind !== 'image' || !sameFrame(first, m)))
+      return '每个关键帧都需要一张与原片同尺寸的修改图'
+    if (spec.frames.some((n, i) => n >= frames || (i > 0 && n <= spec.frames[i - 1]!))) return '关键帧需按时间先后排列，不能重复或超出原片'
+    return null
+  }
+  if (spec.mode === 'dub') {
+    if (media.length !== 1) return '重建声音不使用蒙版，请移除蒙版'
+    const span = spec.lock
+    if (span && (span[0] >= span[1] || span[1] > seconds || span[1] - span[0] >= seconds))
+      return '请在原片中选取一段要保留的对白，不可锁定整段'
+    return null
+  }
+  if (spec.lock) return '只有重建声音时才能锁定对白'
+  if (media.length !== 2) return '请添加静态或逐帧蒙版'
+  return maskIssue(first, media[1]!)
 }
 
 /** Runs, approvals and the inspector use the same validation. A saved operation never falls through to text-only generation. */
@@ -157,8 +280,7 @@ export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' 
   if (!checked.success) return `请检查${studioTitle[spec.kind]}的素材、数量或参数范围`
   if (studioOutput(studio) !== output) return '输出类型与创作工具不符，请重新保存创作设置'
   const first = media[0]!
-  if (spec.kind !== 'reference' && first.kind !== (spec.kind === 'track' ? 'video' : 'image'))
-    return spec.kind === 'track' ? '请添加要追踪的视频' : '请先选择一张原图'
+  if (!studioAccepts(tool, first)) return spec.kind === 'track' ? '请添加要追踪的视频' : `「${studioTitle[spec.kind]}」不支持这种原始素材`
   for (const [i, m] of media.entries()) {
     if (m.kind !== 'image' && !m.duration) return `素材 ${i + 1} 缺少时长，请重新导入`
     if (m.kind === 'audio' && m.asset.endsWith('.mp4')) return '声音参考仅支持 WAV、MP3，请先转换音频格式'
@@ -167,6 +289,57 @@ export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' 
   }
   const images = media.filter((m) => m.kind === 'image').length
   switch (spec.kind) {
+    case 'videoEdit':
+    case 'remake':
+      return editIssue(studio)
+    case 'separate': {
+      const span = first.duration!
+      if (span > 60) return '请先将要分离的片段裁到 60 秒内'
+      if (spec.anchors.some((a) => a.start >= a.end || a.end > span)) return '每个声音标记都应在录音范围内且开始早于结束'
+      if (spec.visual === 'none') return media.length === 1 ? null : '未启用画面引导，请移除多余的素材'
+      if (first.kind !== 'video' || media.length !== 2 || media[1]!.kind !== spec.visual) return '画面引导需要原视频及对应的黑白蒙版'
+      return videoIssue(first) ?? maskIssue(first, media[1]!)
+    }
+    case 'colorize':
+      if (media.length < 3 || media.length > 14 || images !== media.length) return '需要上色参考、对应线稿和 1–12 张目标线稿'
+      if (!sameFrame(first, media[1]!)) return '参考图需要与它的线稿同尺寸'
+      if (media.some((m) => Math.max(m.width, m.height) > 8192 || m.width * m.height > 4096 ** 2))
+        return '每张图长边不能超过 8192 像素，总像素不能超过 4096 × 4096'
+      if (spec.corrections.some((c) => c.index >= media.length - 2)) return '修正点对应的线稿不存在'
+      break
+    case 'fusion':
+      if (images !== media.length || spec.roles.length !== images) return '每张参考图都需要指定用途，最多 4 张'
+      break
+    case 'spatial':
+      if (images !== media.length || images < 2 || images > 12) return '请添加同一场景的 2–12 张不同视角照片'
+      if (new Set(media.map((m) => m.asset)).size !== images) return '重复的照片不能提供额外视角'
+      if (media.some(({ width: w, height: h }) => Math.min(w, h) < 64 || Math.max(w, h) > 8192 || Math.max(w, h) > 4 * Math.min(w, h)))
+        return '照片宽高需在 64–8192 像素之间，长宽比不超过 4:1'
+      if (media.some((m) => Math.abs((m.width * first.height) / (m.height * first.width) - 1) > 0.02))
+        return '请使用宽高比相近的照片，差异不能超过 2%'
+      break
+    case 'retarget':
+      if (media.length !== 2 || media[1]!.kind !== 'video' || (media[1]!.duration ?? 0) < 1) return '请添加一段至少 1 秒的全身动作视频'
+      return videoIssue(media[1]!)
+    case 'lip':
+      if (media.length !== 2 || media[1]!.kind !== 'audio') return '请为视频添加一条配音音轨'
+      if (!first.fps || first.fps < 1) return '口型视频帧率需在 1–60 帧/秒之间'
+      if ((spec.face[2] - spec.face[0]) * first.width < 64 || (spec.face[3] - spec.face[1]) * first.height < 64)
+        return '人脸框的宽和高应至少为 64 像素'
+      if (Math.min(first.duration!, media[1]!.duration! + spec.offset) - Math.max(0, spec.offset) < 1 / first.fps)
+        return '偏移后需要至少一帧配音与视频重叠'
+      return videoIssue(first)
+    case 'retype':
+    case 'ocr':
+      if (spec.kind === 'retype' && !spec.verify && spec.repairs) return '关闭复检时请将自动修复次数设为 0'
+      if (media.length !== 1) return '此工具只接收一张原图'
+      if (Math.min(first.width, first.height) < 64 || Math.max(first.width, first.height) > 4096)
+        return '文字工具需要宽高在 64–4096 像素之间的原图'
+      break
+    case 'concept':
+      if (!/^[ -~]+$/u.test(spec.query) || !/[a-z]/iu.test(spec.query)) return '请使用简短的英文选区词，如 red car；也可交给小派翻译'
+      if (media.length !== 1) return '此工具只接收一张原图'
+      break
     case 'annotate': {
       if (media.length > 10 || media.length !== images) return '批注仅支持原图和最多 9 张参考图'
       const seen = new Set<string>()
@@ -235,6 +408,7 @@ export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' 
 
 /** Translate indexed controls once, before review and execution. No asset identity is put in prompts. */
 export function studioInstructions({ spec, media }: Studio, prompt: string): { spec: StudioSpec; prompt: string } {
+  if (spec.kind === 'fusion') return { spec, prompt: [...spec.roles.map((role, i) => `Image ${i + 1}: ${role}`), prompt].join('\n') }
   if (spec.kind === 'direct') {
     const segments = spec.segments.map((part) => {
       const words = [prompt.trim(), part.prompt].filter(Boolean).join('\n')
@@ -282,6 +456,28 @@ export function studioInstructions({ spec, media }: Studio, prompt: string): { s
 export function studioSummary({ spec, media }: Studio): string {
   const title = studioTitle[spec.kind]
   switch (spec.kind) {
+    case 'ocr':
+      return `${title} · ${spec.expected ? '比对原文' : '识别文字'}`
+    case 'retype':
+      return `${title} · ${spec.edits.length} 处 · ${spec.verify ? `复检，最多再修 ${spec.repairs} 次` : '不复检'}`
+    case 'concept':
+      return `${title} · 最多 ${spec.limit} 个对象`
+    case 'videoEdit':
+      return `${title} · ${{ paint: '蒙版重绘', repair: '局部修复', dub: '重建声音' }[spec.mode]}${spec.lock ? ' · 锁定对白' : ''}${spec.conform ? ' · 适配规格' : ''}`
+    case 'remake':
+      return `${title} · ${spec.frames.length} 张修改图${spec.conform ? ' · 适配规格' : ''}`
+    case 'separate':
+      return `${title} · ${spec.anchors.length} 段标记${spec.visual === 'none' ? '' : ' · 画面引导'}`
+    case 'colorize':
+      return `${title} · ${media.length - 2} 张目标线稿${spec.propagate ? ' · 逐张传色' : ''}`
+    case 'fusion':
+      return `${title} · ${spec.roles.length} 份参考`
+    case 'retarget':
+      return `${title} · ${spec.steps} 步`
+    case 'spatial':
+      return `${title} · ${media.length} 个视角 · ${spec.seconds} 秒`
+    case 'lip':
+      return `${title} · 配音偏移 ${spec.offset} 秒`
     case 'annotate':
       return `${title} · ${spec.marks.length} 处 · ${spec.mode === 'strict' ? '区域外保留原像素' : '标记引导'}`
     case 'direct':

@@ -108,6 +108,28 @@ describe('running the same picture here', () => {
     expect(rows.get('1')?.fastest).toBeUndefined()
   })
 
+  it('does not predict verified text repair times from a single unchecked pass or group by the words edited', () => {
+    const measured = (text: string, verify: boolean, repairs = 0) =>
+      workload(
+        {
+          ...recipe,
+          creation: {
+            studio: {
+              spec: { kind: 'retype', edits: [{ text, box: [0, 0.3, 1, 0.8] }], verify, repairs },
+              media: [{ kind: 'image', asset: 'a'.repeat(64) + '.png', width: 1024, height: 768 }],
+            },
+          },
+        },
+        [],
+      )
+    const info = setup({ history: [sample(7, { work: measured('初稿', true, 1) })] })
+    const time = (verify: boolean, repairs = 0) =>
+      compareEngines(info, model, [gpu], measured('另一行字', verify, repairs)).get('0')?.seconds
+    expect(time(true, 1)).toBe(7)
+    expect(time(false)).toBeUndefined()
+    expect(time(true, 2)).toBeUndefined()
+  })
+
   it('keeps request count and prompt out of each video time but separates clip lengths and frame rates', () => {
     const clip = { ...recipe, output: 'video' as const }
     const info = setup({ history: [sample(7, { work: workload(clip, []) })] })

@@ -1,13 +1,12 @@
 import { readImage } from '@picreation/kernel/shared/image'
 import type { StudioMedia } from '@picreation/kernel/shared/studio'
 import { useMemo, useState } from 'react'
-import { Hand, Trash } from '../../icons'
+import { Trash } from '../../icons'
 import { useStore } from '../../store'
-import type { Point } from '../camera'
 import { Field, Slider } from '../controls'
 import { MediaPicker, type EditorProps } from './fields'
-import type { SurfaceStart } from './PictureSurface'
-import { FrameBar, FrameSurface, unit } from './TrackEditor'
+import { FrameBar, FrameSurface } from './TrackEditor'
+import { useFaceBox } from './useFaceBox'
 
 type Props = EditorProps<'portrait'>
 type Portrait = Props['spec']
@@ -40,42 +39,10 @@ const controls = [...expressions, ...gaze, ...angles]
 const samePose = (a: Portrait | Pose, b: Portrait | Pose) => controls.every(([key]) => (a[key] ?? 0) === (b[key] ?? 0))
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
-function translate([l, t, r, b]: Box, dx: number, dy: number): Box {
-  const x = Math.max(-l, Math.min(1 - r, dx))
-  const y = Math.max(-t, Math.min(1 - b, dy))
-  return [l + x, t + y, r + x, b + y]
-}
-
 function FaceFrame({ source, spec, setBox }: { source: StudioMedia; spec: Portrait; setBox: (box: Box) => void }) {
-  const { width, height } = source
   const video = source.kind === 'video'
-  const box = video ? spec.driverFace : spec.face
   const [frame, seek] = useState(0)
-  const [preview, show] = useState<Box>()
-  const face = preview ?? box
-  const center = () => {
-    const d = Math.min(width, height) / 4
-    setBox([0.5 - d / width, 0.5 - d / height, 0.5 + d / width, 0.5 + d / height])
-  }
-  const start = ({ x, y, target, rect }: SurfaceStart) => {
-    const corner = target.dataset?.corner
-    const resize = (p: Point): Box | undefined => {
-      if (box && corner === 'move') return translate(box, p.x - x, p.y - y)
-      const a = box && corner ? box[corner.endsWith('w') ? 2 : 0] : x
-      const b = box && corner ? box[corner.startsWith('n') ? 3 : 1] : y
-      if (Math.abs(p.x - a) * rect.width < 3 || Math.abs(p.y - b) * rect.height < 3) return
-      return [Math.min(a, p.x), Math.min(b, p.y), Math.max(a, p.x), Math.max(b, p.y)]
-    }
-    return {
-      move: (p: Point) => show(resize(p)),
-      cancel: () => show(undefined),
-      end: (p: Point) => {
-        const next = resize(p)
-        show(undefined)
-        if (next && (p.x !== x || p.y !== y)) setBox(next)
-      },
-    }
-  }
+  const face = useFaceBox(source, video ? spec.driverFace : spec.face, setBox)
   return (
     <>
       <FrameSurface
@@ -83,43 +50,11 @@ function FaceFrame({ source, spec, setBox }: { source: StudioMedia; spec: Portra
         frame={frame}
         label={video ? '驱动人脸' : '原图人脸'}
         revision={spec}
-        description="拖框选脸，回车居中选框，方向键移动，按住 Shift 调整大小"
-        onStart={start}
-        onKeyDown={(e) => {
-          if (e.metaKey || e.ctrlKey || e.altKey) return
-          const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')
-          const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')
-          if (e.key === 'Enter') center()
-          else if (box && (dx || dy)) {
-            const [l, t, r, b] = box
-            if (e.shiftKey) {
-              const right = unit(r + dx / width),
-                bottom = unit(b + dy / height)
-              if (right > l && bottom > t) setBox([l, t, right, bottom])
-            } else setBox(translate(box, dx / width, dy / height))
-          } else return
-          e.preventDefault()
-        }}
+        description={face.description}
+        onStart={face.onStart}
+        onKeyDown={face.onKeyDown}
       >
-        {face && (
-          <div
-            aria-hidden="true"
-            className="layout-region active studio-face"
-            style={{
-              left: `${face[0] * 100}%`,
-              top: `${face[1] * 100}%`,
-              width: `${(face[2] - face[0]) * 100}%`,
-              height: `${(face[3] - face[1]) * 100}%`,
-            }}
-          >
-            <i data-corner="move" className="studio-face-grip">
-              <Hand />
-            </i>
-            {['nw', 'ne', 'sw', 'se'].map((corner) => (
-              <i key={corner} className="layout-handle" data-corner={corner} />
-            ))}
-          </div>
-        )}
+        {face.overlay}
       </FrameSurface>
       {video ? (
         <FrameBar source={source} frame={frame} seek={seek} />

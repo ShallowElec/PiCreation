@@ -47,6 +47,9 @@ jobs:
           echo "Plugins to check: ${plugins:-none}" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.changed.outputs.plugins != ''
         run: pnpm install --frozen-lockfile
+      - if: contains(steps.changed.outputs.plugins, 'backend-lipsync')
+        uses: ./.github/actions/ffmpeg
+        timeout-minutes: 5
       # The ONNX Runtime plugin's Python tests do its picture work, which takes these two. For the whole computer, as the
       # tests run isolated (-I), which leaves out what a user installed.
       - if: steps.changed.outputs.plugins != ''

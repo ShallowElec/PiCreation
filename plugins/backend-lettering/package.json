@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-backend-lettering",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Proofreads and edits lettering locally with PP-OCRv6 and PixText.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

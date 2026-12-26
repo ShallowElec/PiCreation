@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-retarget",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "One-to-All 全身动作迁移",
+  "description": "从单人视频提取姿态，让角色图中的人物跟着运动，保留视频原声。仅在本机运行，需支持 BF16 的 NVIDIA 显卡。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-retarget",
+  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "retarget",
+        "name": "One-to-All 全身动作迁移",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "MochunniaN1/One-to-All-1.3b_2@ca7559df87ca932818f704972b0b738a2e312a37+Wan-AI/Wan2.1-T2V-1.3B-Diffusers@0fad780a534b6463e45facd96134c9f345acfa5b+yzd-v/DWPose@1a7144101628d69ee7a3768d1ee3a094070dc388",
+            "name": "One-to-All Animation 1.3B-v2",
+            "precision": "BF16 + FP32",
+            "format": "safetensors + ONNX",
+            "sha256": "abaaf2855453c22bf58f7db7335f16263d2fd80422406a7a6c5e2b55d0179cfd",
+            "offer": "one-to-all-v2",
+            "note": "Windows 或 Linux x64，NVIDIA 计算能力 8.0 以上、显存至少 12 GB，建议 24 GB 以上内存。按每秒 16 帧生成 1 至 60 秒，长视频分段衔接。"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "retarget",
+        "name": "One-to-All 动作迁移运行环境",
+        "note": "CUDA 版 PyTorch、Diffusers、Transformers 和 ONNX Runtime。模型另需约 30.2 GB。",
+        "bytes": 2800000000,
+        "project": "python/",
+        "python": "3.12",
+        "torch": true
+      }
+    ]
+  }
+}

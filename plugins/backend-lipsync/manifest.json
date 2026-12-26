@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-lipsync",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "MuseTalk 配音对口型",
+  "description": "在本机按新配音修改固定人脸框内的嘴部，替换原声。仅使用获授权的人像与声音，商用前请向 HDTF 确认授权。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-lipsync",
+  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "lipsync",
+        "name": "MuseTalk 配音对口型",
+        "description": "请阅读 github.com/TMElyralab/MuseTalk/blob/main/NOTICE，商用先向 github.com/MRzzm/HDTF 确认。在模型库手动导入 Hugging Face 上 TMElyralab/MuseTalk 的 musetalkV15/unet.pth，再下载「MuseTalk 辅助模型」。",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "TMElyralab/MuseTalk@b32b9e5e6dcb70f4c9206ca35d094a6e9eec5975/musetalkV15",
+            "name": "MuseTalk 1.5",
+            "model": "musetalk-v15",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "7ebf6c98c181e20838e4c0054e96e944ac60d5d692cc01db42839fe11b787007",
+            "note": "主模型不随软件提供，仅识别官方 1.5 权重；商用须先向 HDTF 确认。"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "lipsync",
+        "name": "MuseTalk 运行环境",
+        "note": "PyTorch、Diffusers 和 Transformers。支持处理器和 NVIDIA 显卡，处理器推理较慢。",
+        "project": "python/",
+        "python": "3.12",
+        "torch": true
+      }
+    ]
+  }
+}

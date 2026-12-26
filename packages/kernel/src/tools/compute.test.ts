@@ -232,6 +232,14 @@ it('offers the declared environment for an existing video model, not a guessed e
   expect(capped.computeReport?.reason).toContain('无法确认')
 })
 
+it('does not install a sibling backend’s Python environment for a model of the same plugin', async () => {
+  const env: EnvInfo = { id: 'ocr', backend: 'scan', plugin: local.plugin, name: '文字识别', state: 'absent', previous: false }
+  const { call } = await setup({ runsOn: {}, backends: [{ ...local, ready: false }], models: [image] }, { env })
+  const result = await call('prepare_compute', { capability: 'image' }, { compute: 'local' })
+  expect(JSON.parse(result.text)).not.toHaveProperty('next')
+  expect(result.computeReport?.ready).toBe(false)
+})
+
 it('fits a remote setup to the entire allowance and verifies only on the requested machine', async () => {
   const items = [{ ...weights, id: 'other', size: 500e6 }, { ...weights, id: 'editing', capabilities: ['instruct-edit'] }, weights]
   const { call } = await setup({ runsOn: {}, backends: [local, { ...remote, library: { items } }], models: [image] })

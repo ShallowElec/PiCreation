@@ -20,6 +20,7 @@ import { holds, useStore, type Store } from '../store'
 import { Chip, KeyHints } from '../ui/labels'
 import type { Rect } from './camera'
 import { DiffChips } from './DiffChips'
+import { AudioStrip } from './studio/AudioStrip'
 import { lookGestures, lookTransform, WHOLE, type Look } from './look'
 
 /** How many pictures are compared at once. */
@@ -102,6 +103,7 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
             by,
             asset: r.asset,
             video: kindOf(r) === 'video',
+            audio: r.kind === 'audio' ? r : undefined,
             aspect: r.width / r.height,
             liked: !!p.results[index]?.liked,
             made: generated,
@@ -187,6 +189,7 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && (e.target as HTMLElement | null)?.tagName === 'AUDIO') return
       if (e.key === 'Escape') {
         e.stopPropagation()
         close()
@@ -201,8 +204,10 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
       } else if (e.key.toLowerCase() === 'l' && hovered && mayEdit) {
         const s = shown.find((x) => x.key === hovered)
         if (s) void act.likeResult(store, s.node, s.index, !s.liked)
-      } else if (e.key === 'Enter' && hovered) close(shown.find((x) => x.key === hovered)?.node)
-      else if (e.key === '0') setLook(WHOLE)
+      } else if (e.key === 'Enter' && hovered) {
+        const item = shown.find((x) => x.key === hovered)
+        if (item && !item.audio) close(item.node)
+      } else if (e.key === '0') setLook(WHOLE)
       else return
       e.preventDefault()
     }
@@ -229,9 +234,11 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
               }}
               className="compare-slot"
               style={style}
-              {...gestures}
+              {...(!s.audio && gestures)}
             >
-              {s.video ? (
+              {s.audio ? (
+                <AudioStrip key={s.asset} media={s.audio} name={s.name} />
+              ) : s.video ? (
                 <video
                   ref={(el) => {
                     if (el) videos.current.set(s.key, el)
@@ -256,7 +263,9 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
               <div className="compare-line">
                 <span className="compare-name">{s.name}</span>
                 {s.nth && (
-                  <Chip {...(s.nth.current && { icon: <Check /> })}>{s.nth.current ? `第 ${s.nth.n} 张，当前` : `第 ${s.nth.n} 张`}</Chip>
+                  <Chip
+                    {...(s.nth.current && { icon: <Check /> })}
+                  >{`第 ${s.nth.n} ${s.audio || s.video ? '段' : '张'}${s.nth.current ? '，当前' : ''}`}</Chip>
                 )}
                 {s.model && (
                   <Chip icon={<Models />} tip={s.model}>
@@ -274,10 +283,12 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
                     <Heart filled={s.liked} />
                   </IconButton>
                 )}
-                <button className="compare-focus" onClick={() => close(s.node)}>
-                  聚焦
-                  <kbd>↵</kbd>
-                </button>
+                {!s.audio && (
+                  <button className="compare-focus" onClick={() => close(s.node)}>
+                    聚焦
+                    <kbd>↵</kbd>
+                  </button>
+                )}
               </div>
               {/* The first's row is empty, and there, so every caption's facts and differences sit at one height. */}
               <div className="compare-diffs">{i > 0 && <DiffChips store={store} doc={doc} then={s.made} now={shown[0]?.made} />}</div>
@@ -324,12 +335,16 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
         )}
         <KeyHints
           keys={[
-            ['滚轮', '同步缩放'],
-            ['拖动', '同步平移'],
-            ['双击', '复原'],
+            ...(shown.some((s) => !s.audio)
+              ? ([
+                  ['滚轮', '同步缩放'],
+                  ['拖动', '同步平移'],
+                  ['双击', '复原'],
+                ] as const)
+              : []),
             ...(pages > 1 ? [['← →', '翻页'] as const] : []),
             ...(mayEdit ? [['L', '喜欢'] as const] : []),
-            ['↵', '聚焦'],
+            ...(shown.some((s) => !s.audio) ? [['↵', '聚焦'] as const] : []),
             ['Esc', '回到画布'],
           ]}
         />

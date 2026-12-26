@@ -2,6 +2,7 @@ import type { BackendCatalog, StudioSpec, StudioTool } from '@picreation/plugin-
 import { describe, expect, it } from 'vitest'
 import { requestFor } from './backend'
 import { creativePlan } from './shared/creativePlan'
+import { letteringOf } from './shared/regions'
 import { defaultRecipe, NOTHING_OFFERED, recipeSchema, studioRecipe } from './shared/image'
 import { studioDefault, studioOutput, studioProblem, type Studio, type StudioMedia } from './shared/studio'
 
@@ -37,6 +38,152 @@ const motion = [
 const mark = { shape: 'brush' as const, color: '#fa0304', text: '移除', diameter: 0.2, points: [{ x: 0.4, y: 0.6 }] }
 
 describe('a local studio run', () => {
+  it('reuses visible lettering boxes in reading order, without treating captions or hidden drafts as text', () => {
+    const captions = letteringOf({
+      ...source,
+      creation: {
+        regions: [
+          { label: 'text', caption: 'title', text: ' 海报 ', bbox: [0.6, 0.2, 1, 0.4] },
+          { label: 'text', caption: 'subtitle', text: '日期', bbox: [0, 0.8, 0.3, 1] },
+          { label: 'text', caption: 'logo', text: '品牌', bbox: [0, 0.2, 0.4, 0.4] },
+          { label: 'text', caption: 'hidden', text: '内部', hidden: true, bbox: [0, 0, 0.3, 0.1] },
+          { label: 'text', caption: 'draft', text: '作废', bbox: [0, 0, 0, 0.1] },
+          { label: 'character', caption: 'empty', bbox: [0.1, 0.5, 0.4, 0.7] },
+        ],
+      },
+    })
+    expect(captions.map((c) => c.text)).toEqual(['品牌', '海报', '日期'])
+    const result = asked({ kind: 'retype', edits: captions, verify: true, repairs: 2 }, [first])
+    expect(result.creation?.studio).toMatchObject({ edits: captions, repairs: 2 })
+    expect(result.prompt).toBe('')
+  })
+
+  it('keeps reference roles in source order and respects the installed device limit', () => {
+    const spec = { kind: 'fusion' as const, roles: ['coat', 'person', 'background'] }
+    const media = [second, first, third]
+    const r = asked(spec, media, 'harbour')
+    expect(r.media).toEqual(media.map((m) => '/media/' + m.asset))
+    expect(r.prompt).toBe('Image 1: coat\nImage 2: person\nImage 3: background\nharbour')
+    expect(studioProblem({ spec, media }, { kind: 'fusion', maxInputs: 2 }, 'image')).toContain('2')
+  })
+
+  it('does not stretch short recordings, round a lip performance to whole fps or pass retarget padding as visible frames', () => {
+    const recording = { ...video, duration: 22 / 24 }
+    expect(asked({ kind: 'remake', frames: [0, 21] }, [recording, first, second], 'snow')).toMatchObject({ duration: 22 / 24, fps: 24 })
+    expect(asked({ kind: 'lip', face: [0, 0, 1, 1], offset: -0.1 }, [{ ...recording, fps: 23.976 }, audio])).toMatchObject({
+      duration: 22 / 24,
+      fps: 23.976,
+    })
+    expect(asked({ kind: 'retarget', steps: 18 }, [first, { ...video, duration: 2.04 }])).toMatchObject({
+      steps: 18,
+      duration: 33 / 16,
+      fps: 16,
+    })
+    expect(asked({ kind: 'separate', visual: 'none', anchors: [] }, [{ ...audio, duration: 0.25 }], 'waves')).toMatchObject({
+      kind: 'audio',
+      duration: 0.25,
+    })
+  })
+
+  it('only adapts a non-native edit grid if explicitly requested, preserving a partially visible last frame', () => {
+    const media = [{ ...video, duration: 1.01, fps: 30 }, first]
+    const spec = { kind: 'remake' as const, frames: [24] }
+    expect(studioProblem({ media, spec }, { kind: 'remake' }, 'video')).toContain('适配')
+    expect(asked({ ...spec, conform: true }, media, 'night').duration).toBe(1.01)
+    expect(
+      studioProblem(
+        { media: [{ ...video, duration: 0.916667 }, first], spec: { ...spec, conform: true, frames: [22] } },
+        { kind: 'remake' },
+        'video',
+      ),
+    ).toContain('超出')
+  })
+
+  it('plans a colour sequence from the target size and a spatial clip from the first photo, not a fixed generation preset', () => {
+    const large = { ...third, width: 1600, height: 960 }
+    expect(
+      asked({ kind: 'colorize', closeGaps: true, propagate: true, corrections: [{ index: 0, x: 0.2, y: 0.3, color: '#cdef23' }] }, [
+        first,
+        second,
+        large,
+      ]),
+    ).toMatchObject({ width: 1600, height: 960 })
+    expect(asked({ kind: 'spatial', amount: 0.2, seconds: 3, path: 'push' }, [large, second])).toMatchObject({
+      width: 960,
+      height: 576,
+      fps: 24,
+      duration: 3,
+    })
+  })
+
+  it.each<[string, Studio]>([
+    [
+      'a visible text string exceeding the edit limit',
+      { media: [first], spec: { kind: 'retype', edits: [{ text: 'x'.repeat(121), box: [0, 0, 1, 1] }], verify: true, repairs: 1 } },
+    ],
+    [
+      'extra attempts without a verifier',
+      { media: [first], spec: { kind: 'retype', edits: [{ text: '鹿', box: [0, 0, 1, 1] }], verify: false, repairs: 1 } },
+    ],
+    ['a thumbnail too short for text detection', { media: [{ ...first, height: 63 }], spec: { kind: 'ocr' } }],
+    [
+      'an oversized poster for text correction',
+      {
+        media: [{ ...first, width: 4097 }],
+        spec: { kind: 'retype', edits: [{ text: '鹿', box: [0, 0, 1, 1] }], verify: false, repairs: 0 },
+      },
+    ],
+    ['an unsupported concept language', { media: [first], spec: { kind: 'concept', query: '自行车', threshold: 0.4, limit: 1 } }],
+    [
+      'an entire soundtrack selected as dialogue',
+      {
+        media: [video],
+        spec: { kind: 'videoEdit', mode: 'dub', conform: true, invert: false, grow: 0, feather: 0, strength: 1, lock: [0, 1.001] },
+      },
+    ],
+    [
+      'a short moving mask',
+      {
+        media: [video, { ...video, duration: 0.8 }],
+        spec: { kind: 'videoEdit', mode: 'paint', conform: true, invert: true, grow: 4, feather: 4, strength: 0.4 },
+      },
+    ],
+    ['a duplicate pinned frame', { media: [video, first, second], spec: { kind: 'remake', frames: [1, 1], conform: true } }],
+    [
+      'a time hint beyond the sound',
+      { media: [audio], spec: { kind: 'separate', anchors: [{ start: 1, end: 5, positive: true }], visual: 'none' } },
+    ],
+    ['a visual mask without a reference video', { media: [audio, first], spec: { kind: 'separate', anchors: [], visual: 'image' } }],
+    ['a reference without a role', { media: [first, second], spec: { kind: 'fusion', roles: ['person'] } }],
+    [
+      'a correction on a deleted frame',
+      {
+        media: [first, second, third],
+        spec: { kind: 'colorize', closeGaps: false, propagate: true, corrections: [{ index: 1, x: 0.1, y: 0.2, color: '#123456' }] },
+      },
+    ],
+    [
+      'an oversized drawing at the end of a sequence',
+      {
+        media: [first, second, third, { ...third, width: 4096, height: 4097 }],
+        spec: { kind: 'colorize', closeGaps: false, propagate: true, corrections: [] },
+      },
+    ],
+    [
+      'a timelapse with fewer than one frame per second',
+      { media: [{ ...video, duration: 3, fps: 0.5 }, audio], spec: { kind: 'lip', offset: 0, face: [0, 0, 1, 1] } },
+    ],
+    ['a motion donor shorter than one second', { media: [first, { ...video, duration: 0.3 }], spec: { kind: 'retarget', steps: 3 } }],
+    ['two copies of a single view', { media: [first, first], spec: { kind: 'spatial', seconds: 3, path: 'orbit', amount: 0.4 } }],
+    [
+      'misaligned view aspect ratios',
+      { media: [first, { ...second, height: 300 }], spec: { kind: 'spatial', seconds: 3, path: 'slide', amount: 0.4 } },
+    ],
+    ['a voice offset past the clip', { media: [video, audio], spec: { kind: 'lip', offset: 1, face: [0, 0, 0.8, 0.8] } }],
+  ])('will not send %s to a local engine', (_, studio) => {
+    const tool = { kind: studio.spec.kind, audio: true, video: true } as const
+    expect(studioProblem(studio, tool, studioOutput(studio))).toBeTruthy()
+  })
   it('counts shared frames once, even below one second for a single segment', () => {
     expect(asked({ kind: 'direct', segments: [segment] }, [first, second]).duration).toBe(22 / 24)
     const r = asked({ kind: 'direct', segments: [segment, { frames: 39, prompt: 'turn <Audio 1>' }], audio: true }, [

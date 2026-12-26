@@ -40,6 +40,10 @@ const TAKEN = 0.1
 /** The least free with which a run could follow four pictures. Three took nearly as much, 5.5 GiB, and two ran with 5.4. */
 const MANY_PICTURES = 5.75 * GIB
 
+/** Measured free memory for klein, including the reference latents for this run. */
+export const kleinFree = (pictures: number) =>
+  pictures >= 4 ? MANY_PICTURES : pictures === 3 ? FIVE : pictures === 2 ? Math.floor(5.4 * GIB) : 5 * GIB
+
 export const gib = (bytes: number) => `${(bytes / GIB).toFixed(1)} GB`
 
 /** `devices` as large as they may be, where a driver does not say how large: a model is not taken away on a guess. */
@@ -89,9 +93,11 @@ export function roomOn(devices: GpuDevice[], bytes: number): Room | undefined {
  * Whether a server still has its `room` now that `used` bytes are in use: what others took or gave back since its last
  * run is little, or leaves it the same limit.
  */
-export function holds({ bytes, free, limit, used: before }: Room, used: number): boolean {
+export function holds({ bytes, free, limit, used: before }: Room, used: number, minimum = 0): boolean {
   if (before === undefined) return false
   const freed = before - used
+  // A server started under a four-GiB limit cannot follow three pictures even if memory has since been freed.
+  if (minimum && (free + freed < minimum || (minimum >= FIVE && limit !== undefined && limit < 5))) return false
   return Math.abs(freed) <= SPARE || limitFor(bytes, free + freed) === limit
 }
 

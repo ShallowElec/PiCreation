@@ -27,7 +27,7 @@ import { billing, installs, locationTitle, takesFrom, type Act } from './acts'
 import { batchResults } from './batchResults'
 import { asked, ASKED_KEYWORD } from './asked'
 import { Waits } from './consent'
-import { commandArgs, documentAction, previewCommand, rollbackActions, withDocumentActions } from './documentActions'
+import { commandArgs, documentAction, previewCommand, rollbackActions, suppliesStudioFiles, withDocumentActions } from './documentActions'
 import { longWork } from './longWork'
 import { once } from './once'
 import { pageInputs } from './pageActions'
@@ -186,6 +186,8 @@ function invokePublic(invoke: Invoke, entry: CatalogueEntry, args: unknown, ctx:
 function validated(entry: CatalogueEntry, args: unknown, ctx: ToolContext): unknown {
   const { source, id } = entry
   if (source === 'command') return commandArgs(entry, args, ctx)
+  if (id === 'addMaterials' && Array.isArray(args) && Array.isArray(args[0]) && args[0].some(suppliesStudioFiles))
+    throw new KernelError('invalid', 'Use edit_studio with project handles, then add the generated result instead of raw studio files.')
   if (source === 'upload' || source === 'shell' || source === 'page') {
     const schema = source === 'upload' ? importArgs : pageInputs[id]
     const parsed = schema?.safeParse(args ?? {})

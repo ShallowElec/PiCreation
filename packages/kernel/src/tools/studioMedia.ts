@@ -12,19 +12,28 @@ import { handle } from './handles'
 import type { ToolContext } from './registry'
 
 export const layerNumber = z.int().min(1).max(MAX_LAYERS)
+export const resultFields = {
+  card: asked('来源卡片', handle('p')),
+  result: asked('第几个结果', z.int().positive().optional()),
+}
+const extra = asked('附加结果序号', z.int().positive())
+export const extraField = z.strictObject({ ...resultFields, extra })
 const selection = z
   .strictObject({
-    card: asked('来源卡片', handle('p')),
-    result: asked('第几个结果', z.int().positive().optional()),
+    ...resultFields,
     layer: asked('第几层', layerNumber.optional()),
     mask: asked('追踪蒙版', z.literal(true).optional()),
+    extra: extra.optional(),
     input: asked('冻结素材序号', z.int().min(0).max(14).optional()),
   })
-  .refine((s) => [s.layer, s.mask, s.input].filter((v) => v !== undefined).length <= 1, 'Choose only one of layer, mask and input.')
+  .refine(
+    (s) => [s.layer, s.mask, s.input, s.extra].filter((v) => v !== undefined).length <= 1,
+    'Choose only one of layer, mask, extra and input.',
+  )
 export const mediaField = z
   .union([sourceField, selection])
   .describe(
-    'Shown card p…, project media a… or material m… from read_film; or {card, result?} for a raw result (1-based, default current). Add layer (1-based back to front, original RGBA), mask:true, or input (zero-based saved studio input; omit result for the live recipe).',
+    'Shown card p…, media a… or material m… from read_film; or {card,result?} for a raw result (1-based, default current). Add layer (1-based RGBA, back to front), mask:true (tracking), extra (1-based mask, depth, residual or colorized frame), or input (zero-based frozen input; omit result for the live recipe).',
   )
 type Source = z.infer<typeof mediaField>
 
@@ -46,6 +55,13 @@ export function inspected(ctx: ToolContext, id: string, shown = false): ImagePar
   return card
 }
 
+export function extraOf(ctx: ToolContext, { card, result, extra }: z.infer<typeof extraField>) {
+  const p = inspected(ctx, card)
+  const file = (result === undefined ? currentResult(p) : p.results[result - 1])?.extras?.[extra - 1]
+  if (!file) throw new KernelError('invalid', 'No such extra. Check the selected result with inspect_item.')
+  return { file, name: `${p.name} · 附加结果 ${extra}` }
+}
+
 export function sourceOf(ctx: ToolContext, ref: Source): FilmSource {
   if (typeof ref === 'string') {
     if (sourceCard(ctx, ref)) inspected(ctx, ref, true)
@@ -58,6 +74,10 @@ export function sourceOf(ctx: ToolContext, ref: Source): FilmSource {
     return filmSource(ctx, ref)
   }
   const { card, result, layer, mask, input } = ref
+  if (ref.extra !== undefined) {
+    const { name, file } = extraOf(ctx, { card, result, extra: ref.extra })
+    return { name, ...file }
+  }
   const p = inspected(ctx, card)
   const file = result === undefined ? currentResult(p) : p.results[result - 1]
   if (input !== undefined) {

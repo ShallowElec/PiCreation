@@ -33,7 +33,7 @@ import { AgentMark } from '../agent/AgentMark'
 import { updateOnCard } from '../film/settingPictures'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
-import { Film, Generate, Picture } from '../icons'
+import { Film, Generate, Headphones, Picture } from '../icons'
 import { creationTitle } from '../labels'
 import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
@@ -72,6 +72,7 @@ import { runBlocker } from './ModelPicker'
 import { InputPorts } from './Ports'
 import { staleWhy } from './RecipeBar'
 import { runLook } from './runLook'
+import { AudioStrip } from './studio/AudioStrip'
 import { StudioButton } from './studio/Studio'
 import type { Pulse } from './view'
 import { readInputs } from './wires'
@@ -175,11 +176,15 @@ function JustMade({
           <button
             key={index}
             className={index === p.current ? 'current' : undefined}
-            aria-label={`第 ${index + 1} ${r?.kind === 'video' ? '段' : '张'}`}
+            aria-label={`第 ${index + 1} ${r?.kind === 'video' || r?.kind === 'audio' ? '段' : '张'}`}
             data-tip={mayEdit ? '设为当前' : undefined}
             onClick={() => pick(index)}
           >
-            {still && <img src={src(still)} alt={index === p.current ? p.name : ''} draggable={false} />}
+            {r?.kind === 'audio' ? (
+              <AudioStrip media={r} name={p.name} compact />
+            ) : (
+              still && <img src={src(still)} alt={index === p.current ? p.name : ''} draggable={false} />
+            )}
           </button>
         )
       })}
@@ -219,7 +224,8 @@ function PictureCardView(props: CardProps) {
   const words = useStore(store, (s) => (p ? promptOf(s.doc, id, p.recipe).text : ''))
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
-  const still = clip ? clip.poster : result?.asset
+  const audio = result?.kind === 'audio' ? result : undefined
+  const still = result ? stillOf(result) : undefined
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   // A dot shows no picture, so it loads none.
   const served = still && tier !== 'dot' ? src(still) : undefined
@@ -314,6 +320,7 @@ function PictureCardView(props: CardProps) {
   const stop = busy && mayRun ? <BusyRun store={store} id={id} run={run} actions={actions} /> : undefined
   const liked = !!p.results[p.current]?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
+  const sound = !!audio || (!result && p.recipe?.output === 'audio')
   const className =
     `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}` +
     `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}`
@@ -335,7 +342,9 @@ function PictureCardView(props: CardProps) {
     return (
       <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
         <div className="card2d-box" style={media}>
-          <div className="card2d-media">{shown && <img src={shown} alt={p.name} draggable={false} />}</div>
+          <div className="card2d-media">
+            {audio ? <AudioStrip media={audio} name={p.name} compact /> : shown && <img src={shown} alt={p.name} draggable={false} />}
+          </div>
           {liked && <span className="card2d-liked-dot" role="img" aria-label="喜欢" />}
           {ring}
           {mark}
@@ -391,13 +400,19 @@ function PictureCardView(props: CardProps) {
   const failed = tier === 'full' && run?.state === 'failed' && !run.interrupted ? run : undefined
   // A run of several's results two by two in its picture's place, which show them all, as the strip and the count would.
   const overview = justMade.length > 1 && (tier === 'full' || tier === 'compact')
-  const strip = controls && solo && older > 0 && !overview && stripFits(rect.h, !!clip, !!failed)
+  const strip = controls && solo && older > 0 && !overview && stripFits(rect.h, !!clip || !!audio, !!failed)
   const over = strip || !!failed
   // Status always shows: the count gives way only to the strip, whose 全部 says it; a failure's band carries it.
   const count = older > 0 && !strip && !overview && <span className="card2d-count">{p.results.length}</span>
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
-      <TitleRow icon={video ? <Film /> : <Picture />} name={title} rename={{ store, id }} renaming={renaming} titled={titled}>
+      <TitleRow
+        icon={sound ? <Headphones /> : video ? <Film /> : <Picture />}
+        name={title}
+        rename={{ store, id }}
+        renaming={renaming}
+        titled={titled}
+      >
         <SeenTag by={seenBy} />
         <Badges
           store={store}
@@ -431,6 +446,8 @@ function PictureCardView(props: CardProps) {
                   if (!selected) actions.select(id)
                 }}
               />
+            ) : audio ? (
+              <AudioStrip key={audio.asset} media={audio} name={p.name} compact={tier !== 'full'} />
             ) : clip ? (
               <Clip
                 key={clip.asset}
@@ -446,7 +463,12 @@ function PictureCardView(props: CardProps) {
             ) : (
               // A run's state takes the empty picture's place, and the prompt field below asks for a description; so does
               // the start it waits on, as it did on the new picture's card.
-              !busy && (awaited ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>)
+              !busy &&
+              (awaited ? (
+                <StartProgress store={store} />
+              ) : (
+                <span className="card2d-empty">{sound ? <Headphones /> : video ? <Film /> : <Picture />}</span>
+              ))
             )}
             <RunOverlay store={store} id={id} run={run} badge={!titled ? null : tier === 'full' ? 'words' : 'dot'} />
             {!failed && count}
@@ -532,7 +554,7 @@ function PictureCardView(props: CardProps) {
                   <ModelTools
                     key={id}
                     target={id}
-                    asset={!clip ? result?.asset : undefined}
+                    asset={!clip && !audio ? result?.asset : undefined}
                     hasResult={!!result}
                     planned={planForCard(backend, recipe, linkedInputs, cast)}
                     store={store}
@@ -612,14 +634,16 @@ function PictureCardView(props: CardProps) {
               drop={drop}
             />
           )}
-          <span
-            className={`card2d-out${feeds ? ' fed' : ''}`}
-            style={{ top: rect.h / 2 }}
-            data-port={id}
-            data-tip={video ? '拖出连线或新建视频' : '拖出连线或新建图片'}
-          >
-            {video ? <Film /> : <Picture />}
-          </span>
+          {(!sound || feeds) && (
+            <span
+              className={`card2d-out${feeds ? ' fed' : ''}`}
+              style={{ top: rect.h / 2 }}
+              data-port={id}
+              data-tip={video ? '拖出连线或新建视频' : '拖出连线或新建图片'}
+            >
+              {video ? <Film /> : <Picture />}
+            </span>
+          )}
           {ring}
         </div>
       </div>

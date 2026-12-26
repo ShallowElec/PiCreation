@@ -470,6 +470,24 @@ function index(plugins: { id: string; off?: boolean }[]): Contributions {
   return contributions
 }
 
+it('reports each environment’s declared backend and installs only the one requested', async () => {
+  const { envs } = make()
+  await envs.declare(
+    PLUGIN,
+    [
+      { ...SPEC, backend: 'paint' },
+      { ...SPEC, id: 'read', backend: 'scan' },
+    ],
+    join(home, 'plugin'),
+  )
+  await envs.install(PLUGIN, 'read')
+  expect(envs.list()).toMatchObject([
+    { id: 'diffusers', backend: 'paint', state: 'absent' },
+    { id: 'read', backend: 'scan', state: 'ready' },
+  ])
+  expect(envs.info(PLUGIN, 'read')?.backend).toBe('scan')
+})
+
 it('declares the environments of a plugin turned off too, so they can still be removed', async () => {
   const { envs } = make()
   await envs.read(index([{ id: PLUGIN, off: true }]))

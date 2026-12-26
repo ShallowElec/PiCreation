@@ -49,7 +49,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import type { ModelPick } from '../actions'
 import { ColabLeft, Problem, useColab } from '../chrome/settings/Machines'
-import { ChevronDown, Close, Copy, Film, Frame, Models, Picture, Plugin } from '../icons'
+import { ChevronDown, Close, Copy, Film, Frame, Headphones, Models, Picture, Plugin } from '../icons'
 import { bestTier, lacksTier, modelTitle, toTier, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
@@ -316,7 +316,8 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const go = () => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
-  const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
+  const output = recipe?.output ?? p.results[p.current]?.kind
+  const video = output === 'video'
   const made = p.results[p.current]?.made?.provenance
   // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one. The
   // foot says what a run takes and lacks either way.
@@ -348,7 +349,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   return (
     <Panel
       store={store}
-      icon={video ? <Film /> : <Picture />}
+      icon={output === 'audio' ? <Headphones /> : video ? <Film /> : <Picture />}
       name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => act.rename(store, id, name)} />}
       deselect={deselect}
       foot={foot}
@@ -651,7 +652,9 @@ export function RecipeSections({
       <Section store={store} name="创作配方" locked={locked}>
         <strong>{studioSummary(studio)}</strong>
         {field('模型', modelTitle(backend, library, recipe))}
-        {field('尺寸', recipe.width + ' × ' + recipe.height)}
+        {recipe.output === 'audio'
+          ? field('时长', `${+(studio.media[0]?.duration ?? recipe.duration).toFixed(2)} 秒`)
+          : field('尺寸', recipe.width + ' × ' + recipe.height)}
         {recipe.prompt && <FullWords label="全局提示词" text={recipe.prompt} />}
         {model && model.tiers.length > 1 && field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
         {taken.seed &&
@@ -661,7 +664,7 @@ export function RecipeSections({
               {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
             </Chip>,
           )}
-        {studio.spec.kind !== 'move' && taken.steps && bodies[1]}
+        {!('steps' in studio.spec) && taken.steps && bodies[1]}
         {!locked && <StudioButton store={store} id={id} />}
       </Section>
     )

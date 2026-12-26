@@ -2,7 +2,28 @@ import { z } from 'zod'
 
 /** Tools that operate on an ordered set of local media snapshots. No asset IDs or paths in the parameters. */
 export const studioToolSchema = z.strictObject({
-  kind: z.enum(['annotate', 'direct', 'reference', 'layerd', 'layered', 'track', 'relight', 'portrait', 'move']),
+  kind: z.enum([
+    'annotate',
+    'direct',
+    'reference',
+    'layerd',
+    'layered',
+    'track',
+    'relight',
+    'portrait',
+    'move',
+    'ocr',
+    'retype',
+    'concept',
+    'videoEdit',
+    'remake',
+    'separate',
+    'colorize',
+    'fusion',
+    'retarget',
+    'spatial',
+    'lip',
+  ]),
   audio: z.literal(true).optional(),
   video: z.literal(true).optional(),
   maxInputs: z.int().min(1).max(15).optional(),
@@ -54,7 +75,65 @@ const shot = z.strictObject({
   speaker: index.optional(),
   dialogue: text(500).optional(),
 })
+const line = (limit: number) => text(limit).regex(/^[^\p{Cc}]+$/u)
+const time = z.number().min(0).max(60)
+const pixelRadius = z.int().min(0).max(64)
+const target = z.strictObject({ box, text: line(120) })
+const anchor = z.strictObject({ start: time, end: time, positive: z.boolean() })
+const correction = point.extend({ index: z.int().min(0).max(11), color })
+
+/** Only structured values, never local paths. Ordered auxiliary images or sounds travel as additional outputs. */
+export const studioDataSchema = z.strictObject({
+  lines: z
+    .array(z.strictObject({ box, text: line(512), score: unit }))
+    .max(256)
+    .optional(),
+  passes: z.int().min(1).max(3).optional(),
+  instances: z
+    .array(z.strictObject({ box, score: unit }))
+    .min(1)
+    .max(12)
+    .optional(),
+  /** Row-major pixel intrinsics and world-to-camera extrinsics, one pair per source. */
+  cameras: z
+    .array(z.strictObject({ intrinsics: z.array(z.number()).length(9), extrinsics: z.array(z.number()).length(12) }))
+    .min(2)
+    .max(12)
+    .optional(),
+})
+export type StudioData = z.infer<typeof studioDataSchema>
+
 export const studioSpecSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('ocr'), expected: text(4096).optional() }),
+  z.strictObject({ kind: z.literal('retype'), edits: z.array(target).min(1).max(12), verify: z.boolean(), repairs: z.int().min(0).max(2) }),
+  z.strictObject({ kind: z.literal('concept'), query: line(120), threshold: unit, limit: z.int().min(1).max(12) }),
+  z.strictObject({
+    kind: z.literal('videoEdit'),
+    mode: z.enum(['paint', 'repair', 'dub']),
+    invert: z.boolean(),
+    grow: pixelRadius,
+    feather: pixelRadius,
+    strength: z.number().min(0.01).max(1),
+    lock: z.tuple([time, time]).optional(),
+    conform: z.boolean().optional(),
+  }),
+  z.strictObject({ kind: z.literal('remake'), frames: z.array(z.int().min(0).max(1439)).min(1).max(2), conform: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal('separate'), anchors: z.array(anchor).max(32), visual: z.enum(['none', 'image', 'video']) }),
+  z.strictObject({
+    kind: z.literal('colorize'),
+    closeGaps: z.boolean(),
+    propagate: z.boolean(),
+    corrections: z.array(correction).max(128),
+  }),
+  z.strictObject({ kind: z.literal('fusion'), roles: z.array(line(160)).min(1).max(4) }),
+  z.strictObject({ kind: z.literal('retarget'), steps: z.int().min(1).max(60) }),
+  z.strictObject({
+    kind: z.literal('spatial'),
+    path: z.enum(['push', 'orbit', 'slide']),
+    amount: z.number().min(0.01).max(1),
+    seconds: z.int().min(1).max(10),
+  }),
+  z.strictObject({ kind: z.literal('lip'), face: box, offset: z.number().min(-10).max(10) }),
   z.strictObject({ kind: z.literal('annotate'), mode: z.enum(['guide', 'strict']), marks: z.array(mark).min(1).max(12) }),
   z.strictObject({
     kind: z.literal('direct'),

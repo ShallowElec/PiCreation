@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-semantic",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "EfficientSAM3 语义选区",
+  "description": "用英文短语选出图中匹配的对象，逐个导出透明图层和黑白蒙版。在本机处理器上运行，需自行导入获授权的 EV-M 权重。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-semantic",
+  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "semantic",
+        "name": "EfficientSAM3 语义选区",
+        "description": "仅限已获授权的用途。请先核对 SAM 许可和 Apple MobileCLIP 模型条款（限非商业科研），再将 EV-M 完整微调版导入「模型库」。",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "Simon7108528/EfficientSAM3@85b05896928f974e308f889d7ccb2eefc069de98/efficientsam3_ft/efficientsam3_efficientvit.pt",
+            "name": "EfficientSAM3 EV-M",
+            "model": "efficientsam3-ev-m",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "086b04b2e7da7cc98aa4621b70c7291608aa9d187357b98d03bd4d6533ed5a17",
+            "note": "处理器版，需至少 6 GiB 内存。使用 EfficientViT-B1 和 MobileCLIP-S0，短语最多 14 个英文子词。"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "semantic",
+        "name": "EfficientSAM3 运行环境",
+        "note": "处理器版 PyTorch、Transformers、timm 和离线分词器，不含模型权重",
+        "bytes": 310000000,
+        "project": "python/",
+        "python": "3.12",
+        "torch": false
+      }
+    ]
+  }
+}

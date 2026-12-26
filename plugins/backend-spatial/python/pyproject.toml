@@ -1,0 +1,22 @@
+[project]
+name = "picreation-spatial"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "numpy>=2.3",
+  "opencv-python-headless>=4.12,<5",
+  "pillow>=12",
+  "safetensors>=0.8",
+  "torch==2.14.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

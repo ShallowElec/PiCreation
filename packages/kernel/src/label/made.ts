@@ -19,7 +19,7 @@ export function madeIn(
     const result = pictures
       .flatMap((p) => p.results)
       .filter(ran)
-      .find(isIt)
+      .find((r) => isIt(r) || r.extras?.some(isIt) || r.layers?.some(isIt) || (r.tracking && isIt(r.tracking.mask)))
     if (result) return { backend: result.made.provenance?.backend }
     // Any result a step has, not only the one in use: each says who made it, and of what.
     const output = pictures

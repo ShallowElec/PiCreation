@@ -1,6 +1,6 @@
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { readFilm } from '@picreation/kernel/shared/film'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, type Result } from '@picreation/kernel/shared/image'
 import { currentRevision } from '@picreation/kernel/shared/settingPictures'
 import { studioMedia, type StudioMedia } from '@picreation/kernel/shared/studio'
 import type { MediaKind, StudioKind, StudioSpec, StudioTool } from '@picreation/plugin-api'
@@ -20,6 +20,10 @@ export type EditorProps<K extends StudioKind> = {
   set: (spec: Extract<StudioSpec, { kind: K }>, media?: StudioMedia[], prompt?: string) => void
   prompt: string
   setPrompt: (text: string) => void
+  result?: Result
+  retype?: (edits: Extract<StudioSpec, { kind: 'retype' }>['edits']) => void
+  ocr?: () => void
+  createCard?: (media: StudioMedia, name: string) => Promise<void>
 }
 
 export const mediaUrl = assetUrl
@@ -96,12 +100,27 @@ interface Choice {
   media?: StudioMedia
 }
 
+/** Zero is the main output. Attachments retain the order of their source frames, views or layers. */
+export function outputLabel(result: Result, index: number): string {
+  const kind = result.made?.recipe.creation?.studio?.spec.kind
+  if (kind === 'separate') return index ? '剩余声音' : '目标声音'
+  if (kind === 'colorize') return `上色帧 ${index + 1}`
+  if (kind === 'concept') return index ? `主体蒙版 ${index}` : '主体合成图'
+  if (kind === 'spatial') return index ? `视角 ${index} 深度图` : '运镜视频'
+  return index ? `附件 ${index}` : '创作结果'
+}
+
+export function resolvedMedia(media: StudioMedia) {
+  return media.kind === 'image' || (media.duration && (media.kind === 'audio' || media.fps)) ? media : api.studioMediaInfo(media.asset)
+}
+
 /** Only scan the project while a picker is open. Prefer each card as seen, not the pre-edit version. */
 function projectMedia(nodes: State['doc']['nodes']): Choice[] {
   const choices: Choice[] = []
   const seen = new Set<string>()
-  function add(name: string, media: StudioMedia) {
-    if (seen.has(media.asset)) return
+  function add(name: string, media: StudioMedia, attachment = false) {
+    // A mask may be identical to a preview, or two frames to each other. Keep their searchable roles.
+    if (!attachment && seen.has(media.asset)) return
     seen.add(media.asset)
     choices.push({ name, asset: media.asset, kind: media.kind, poster: media.poster, media })
   }
@@ -112,7 +131,9 @@ function projectMedia(nodes: State['doc']['nodes']): Choice[] {
     if (shown) add(picture.name, studioMedia(shown))
     picture.results.forEach((result, i) => {
       if (i !== picture.current) add(`${picture.name} · 结果 ${i + 1}`, studioMedia(result))
-      if (result.tracking) add(`${picture.name} · 蒙版 ${i + 1}`, result.tracking.mask)
+      if (result.tracking) add(`${picture.name} · 蒙版 ${i + 1}`, result.tracking.mask, true)
+      const label = picture.results.length > 1 ? `${picture.name} · 结果 ${i + 1}` : picture.name
+      result.extras?.forEach((extra, index) => add(`${label} · ${outputLabel(result, index + 1)}`, extra, true))
     })
     picture.recipe?.creation?.studio?.media.forEach((m, i) => add(`${picture.name} · 输入 ${i + 1}`, m))
   }
@@ -171,7 +192,7 @@ function Picker({ store, kinds, onPick, label, close }: PickerProps & { close():
       let media: StudioMedia
       if ('asset' in source) {
         const m = source.media
-        media = m && (m.kind === 'image' || (m.duration && (m.kind === 'audio' || m.fps))) ? m : await api.studioMediaInfo(source.asset)
+        media = await (m ? resolvedMedia(m) : api.studioMediaInfo(source.asset))
       } else {
         const image = source.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(source.name)
         const bytes = image ? new Uint8Array(await source.arrayBuffer()) : undefined

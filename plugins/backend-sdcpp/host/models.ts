@@ -12,7 +12,7 @@
  */
 import { basename } from 'node:path'
 import type { Capability, GpuDevice, Limits, ModelChoice, ModelEntry, ModelHeader, ModelKind } from '@picreation/plugin-api'
-import { atMost, GIB, gib, picturesOn, tooSmall, type Least } from './memory.ts'
+import { atMost, GIB, gib, kleinFree, picturesOn, tooSmall, type Least } from './memory.ts'
 
 type Tensors = ModelHeader['tensors'] | undefined
 
@@ -346,7 +346,7 @@ const FAMILIES: Record<string, Family> = {
     parts: [QWEN3_4B, FLUX2_VAE],
     grid: 16,
     steps: 4,
-    least: { free: 5 * GIB, shared: 16 * GIB },
+    least: { free: kleinFree(1), shared: 16 * GIB },
     capabilities: ['text-to-image', 'references', 'instruct-edit'],
     // It takes away what is painted over and leaves what is only outlined. Asked to fill an area or a margin, it kept the
     // colour in 29 of 132 pictures; asked to replace a flat shape, in none. Without the natural colours, paper and snow
@@ -452,6 +452,8 @@ export interface Model {
   pixels?: number
   /** What it needs of the card's memory at least, when it is kept within what is free. */
   least?: Least
+  /** Number of ordered references this complete klein 4B can follow on the current machine. */
+  fusionInputs?: number
   /** The parts the library lacks, by name. */
   missing: string[]
   /** Why it does not run here whatever the library has: a variant this backend does not run, or cards too small for it. */
@@ -555,6 +557,8 @@ export function choicesFrom(
       : least && devices && unfitFor(least, devices, all ?? devices)
     const lacking = !unfit && missing.length > 0
     const taken = unfit ? undefined : family.taken?.(m, header)
+    const images = imageInputs && { ...imageInputs, maxImages: picturesOn(devices, imageInputs.maxImages) }
+    const fusionInputs = id === 'flux2' && !unfit && !lacking ? images?.maxImages : undefined
     if (id && !unsupported) found.has.add(id)
     found.models.push({
       id: m.path,
@@ -565,7 +569,8 @@ export function choicesFrom(
       file: m.path,
       ...(id ? { family: id } : {}),
       ...(unfit ? { unfit, capabilities: [] } : capabilities ? { capabilities } : {}),
-      ...(imageInputs ? { imageInputs: { ...imageInputs, maxImages: picturesOn(devices, imageInputs.maxImages) } } : {}),
+      ...(images ? { imageInputs: images } : {}),
+      ...(fusionInputs ? { creative: { studio: { kind: 'fusion', maxInputs: fusionInputs } } } : {}),
       ...(takes ? { takes } : {}),
       ...(selection ? { selection } : {}),
       ...(limits ? { limits } : {}),
@@ -573,7 +578,7 @@ export function choicesFrom(
     const run: Model = { name: m.card.name, kind: family.kind, args, bytes, grid: family.grid, distilled: !!family.distilled, missing }
     const sampled = { ...(steps ? { steps } : {}), ...(shift ? { shift } : {}), ...(loras.length ? { loras } : {}) }
     const own = { ...sampled, ...(limits?.pixels ? { pixels: limits.pixels.max } : {}), ...(least ? { least } : {}) }
-    found.runs.set(m.path, { ...run, ...own, ...(unfit ? { unfit } : {}) })
+    found.runs.set(m.path, { ...run, ...own, ...(fusionInputs ? { fusionInputs } : {}), ...(unfit ? { unfit } : {}) })
   }
   return found
 }

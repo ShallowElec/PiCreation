@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-spatial",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "Depth Anything 3 多视角运镜",
+  "description": "用本机处理器从多张照片估计相机和相对深度，重投影出推进、横移或环绕镜头。看不到的区域会补全，可能出现抖动或空洞。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-spatial",
+  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "spatial",
+        "name": "Depth Anything 3 多视角运镜",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "depth-anything/DA3-SMALL@e08cab65ca0ec38e7826075418411ab90cab4da3",
+            "name": "Depth Anything 3 Small",
+            "precision": "FP32",
+            "format": "safetensors",
+            "sha256": "364492e38a3a06d221ac75da7f6621ada3f2361cd24fde11ba79091e9f40efcf",
+            "offer": "da3-small",
+            "note": "Apache-2.0 · 处理器 · 相对深度与相机位姿，不使用高斯模型。"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "spatial",
+        "name": "多视角运镜运行环境",
+        "note": "处理器版 PyTorch 和图像处理库，安装后约占 1 GB",
+        "bytes": 300000000,
+        "project": "python/",
+        "python": "3.12",
+        "torch": false
+      }
+    ]
+  }
+}

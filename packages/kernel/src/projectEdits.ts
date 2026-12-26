@@ -22,6 +22,7 @@ import type { RunOrigin } from './runs'
 import type { SessionBackends } from './session'
 import type { History, Request, SaveState } from './shared/api'
 import type { Principal } from './shared/auth'
+import { sameGeneration } from './shared/delivery'
 import { choicesNamed } from './shared/exported'
 import { readImage, type GridAxis, type Offering, type Provenance, type Recipe } from './shared/image'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
@@ -41,12 +42,18 @@ const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() =
 
 /** A picture or edit result made after the card was created may already have been paid for. */
 function hasMadeSince(node: NodeRecord, made: NodeRecord | undefined): boolean {
-  const filesOf = (record: NodeRecord | undefined) => {
-    const p = readImage(record)
-    return p ? [...p.results, ...Object.values(p.outputs)].map((result) => result.asset) : []
+  const current = readImage(node)
+  if (!current) return false
+  const before = readImage(made)
+  const had = before?.results ?? []
+  // Recognition can leave the image unchanged. Compare the same result identities as crash recovery, not just files.
+  for (const [i, result] of current.results.entries()) {
+    const previous = had[i]
+    if (previous && sameGeneration(previous, result)) continue
+    if (!had.some((r) => sameGeneration(r, result))) return true
   }
-  const had = new Set(filesOf(made))
-  return filesOf(node).some((asset) => !had.has(asset))
+  const outputs = new Set(Object.values(before?.outputs ?? {}).map((r) => r.asset))
+  return Object.values(current.outputs).some((r) => !outputs.has(r.asset))
 }
 
 interface ProjectEditsOptions {

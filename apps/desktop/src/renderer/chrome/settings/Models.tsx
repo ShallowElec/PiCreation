@@ -46,6 +46,7 @@ import {
 import {
   engineBuilds,
   engineState,
+  envsOf,
   keyAction,
   localStart,
   modelStanding,
@@ -1321,8 +1322,9 @@ export function EngineForImported({ store }: { store: Store }) {
   const engines = new Set(info.backends.filter((b) => !b.cloud).map((b) => b.id))
   if (runnableModels(info).some((m) => engines.has(m.backend))) return null
   const offers = info.backends.flatMap((b) => {
-    const own = envs.filter((e) => e.plugin === b.plugin)
-    const fetch = !b.cloud && b.machine === undefined && engineState(b, own) === 'absent' ? engineInstall(b, own) : null
+    if (b.cloud || b.machine !== undefined) return []
+    const own = envsOf(b, envs)
+    const fetch = engineState(b, own) === 'absent' ? engineInstall(b, own) : null
     const count = info.models.filter((m) => m.backend === b.id && m.file !== undefined).length
     return fetch && count > 0 ? [{ b, fetch, count, first: recommends(b, own) }] : []
   })

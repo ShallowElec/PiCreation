@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
-import type { RawProject } from './formats'
+import { needsFormat9, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
@@ -861,7 +861,8 @@ export class Projects {
     // Only project.json goes down. An older app would silently omit the design when resuming a job from the journal.
     const incompatible = (job: Job | undefined, request?: PaidRequest['request']) =>
       (to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)) ||
-      (to < 8 && (job?.recipe.creation?.studio !== undefined || request?.creation?.studio !== undefined))
+      (to < 8 && (job?.recipe.creation?.studio !== undefined || request?.creation?.studio !== undefined)) ||
+      (to < 9 && (needsFormat9(job?.recipe.creation?.studio?.spec.kind) || needsFormat9(request?.creation?.studio?.kind)))
     const checkRuns = async ({ dir, name }: Pick<ProjectSummary, 'dir' | 'name'>) => {
       const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, dir), (cause) => {
         throw new KernelError('refused', `「${name}」的任务记录无法读取：请先打开项目核对队列，再回退版本`, { cause })

@@ -240,6 +240,17 @@ describe('connectBlocker', () => {
     expect(connectBlocker(media, from, to, role, catalog)).toBe(reason)
   })
 
+  it('refuses an unrendered sound as an image reference without dropping a usable previous still', () => {
+    const audio = { ...recipe, output: 'audio' as const }
+    const board = doc([
+      picture('empty', { recipe: audio, results: 0 }),
+      picture('still', { recipe: audio, made: recipe }),
+      picture('target'),
+    ])
+    expect(connectBlocker(board, 'empty', 'target', 'reference')).toBe('只有图片能作为参考')
+    expect(connectBlocker(board, 'still', 'target', 'reference')).toBeNull()
+  })
+
   it('lets a picture be a video’s first frame when its model can start from one', () => {
     expect(connectBlocker(media, 'a', 'v', 'first', catalog)).toBeNull()
   })

@@ -539,20 +539,32 @@ const carriersOf = (m: ModelChoice): readonly string[] | undefined =>
   'carriedBy' in m && Array.isArray(m.carriedBy) ? m.carriedBy.filter((a): a is string => typeof a === 'string') : undefined
 
 function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[]) {
-  if ((video && kind !== 'reference' && kind !== 'portrait' && kind !== 'track') || (audio && kind !== 'direct' && kind !== 'reference'))
-    return false
+  if (video && !['reference', 'portrait', 'track', 'videoEdit', 'remake', 'separate', 'retarget', 'lip'].includes(kind)) return false
+  if (audio && !['direct', 'reference', 'separate', 'lip', 'videoEdit', 'remake', 'retarget'].includes(kind)) return false
   switch (kind) {
+    case 'separate':
+      return !!audio && allowed.includes('studio-audio')
+    case 'fusion':
     case 'annotate':
       return allowed.includes('references')
     case 'direct':
       return allowed.includes('image-to-video')
     case 'reference':
       return allowed.includes('references') && allowed.includes('text-to-video')
+    case 'videoEdit':
+    case 'remake':
+    case 'spatial':
+    case 'retarget':
+    case 'lip':
     case 'track':
     case 'move':
       return allowed.includes('studio-video')
     case 'portrait':
       return allowed.includes('studio-image') && allowed.includes('studio-video')
+    case 'ocr':
+    case 'retype':
+    case 'concept':
+    case 'colorize':
     case 'layerd':
     case 'layered':
     case 'relight':
@@ -604,7 +616,10 @@ export function requestFor(
   const plan = creativePlan(info, r, job.inputs, on)
   const studio = plan.creation?.studio
   const active = studio && r.creation?.studio
-  const duration = studio?.kind === 'direct' ? directorFrames(studio) / 24 : r.duration
+  // Card timing has an integer frame rate and a one-second minimum. Never stretch or truncate an existing recording to it.
+  const recording = active && ['videoEdit', 'remake', 'lip', 'separate'].includes(active.spec.kind) ? active.media[0] : undefined
+  const duration = studio?.kind === 'direct' ? directorFrames(studio) / 24 : (recording?.duration ?? r.duration)
+  const fps = studio?.kind === 'lip' ? (recording?.fps ?? r.fps) : r.fps
   const adapter = control && (r.control.adapter || plan.control?.id || controlFor(info, r.model, catalog.controls, on, r.control.kind)?.id)
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
   const plugins = withoutLegacyDesign(currentValues(r))
@@ -618,7 +633,7 @@ export function requestFor(
     width: r.width,
     height: r.height,
     ...(r.output === 'image' ? {} : { duration }),
-    ...(r.output === 'video' ? { fps: r.fps } : {}),
+    ...(r.output === 'video' ? { fps } : {}),
     ...(init ? { init: { path: path(init), strength: r.strength } } : {}),
     ...(references.length ? { references: references.map(path) } : {}),
     ...(control && adapter
@@ -682,7 +697,8 @@ async function withPlainInputs(request: GenerateRequest): Promise<GenerateReques
   const written = new Map<string, string>()
   // One after another: each is in memory whole, and a request may follow several photos.
   for (const file of new Set(inputsOf(pictures).filter(isPictureAsset))) {
-    const plain = await plainPicture(file)
+    // The lightweight SD.cpp builds need not ship the optional WebP decoder.
+    const plain = await plainPicture(file, request.creation?.studio?.kind !== 'fusion')
     if (!plain) continue
     const to = join(request.dir, `plain-${written.size}.png`)
     await writeFile(to, plain)

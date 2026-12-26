@@ -36,6 +36,7 @@ import { KernelError } from './shared/rpc'
 export interface EnvSpec {
   /** Lower-case letters, digits and dashes; it names folders. */
   id: string
+  backend?: string
   name: string
   note?: string
   /** About how many bytes building it downloads, as its plugin declares. */
@@ -488,9 +489,11 @@ export class PythonEnvs {
 
   #info(env: Env): EnvInfo {
     const { plugin, spec, job, problem } = env
+    const { backend } = (env.base ?? env).spec
     const base = {
       plugin,
       id: spec.id,
+      ...(backend === undefined ? {} : { backend }),
       name: spec.name,
       ...(spec.note ? { note: spec.note } : {}),
       ...(spec.bytes ? { bytes: spec.bytes } : {}),

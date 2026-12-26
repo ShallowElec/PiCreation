@@ -95,6 +95,23 @@ const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) 
   <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
 )
 
+it('shows the source recording length instead of the strip dimensions in a sound recipe', () => {
+  const audio = { kind: 'audio' as const, asset: `${'b'.repeat(64)}.wav`, width: 1024, height: 256, duration: 2.25 }
+  const recipe = made({
+    output: 'audio',
+    width: 1024,
+    height: 256,
+    duration: 2.25,
+    creation: { studio: { spec: { kind: 'separate', anchors: [], visual: 'none' }, media: [audio] } },
+  })
+  const card = picture('sound', recipe)
+  const store = storeWith([{ ...card, params: { ...card.params, results: [audio] } }])
+  const page = mount(inspector(store, { kind: 'picture', id: 'sound' }))
+  expect(page.text()).toContain('2.25 秒')
+  expect(page.text()).not.toContain('1024 × 256')
+  expect(page.said()).toContain('创作工具箱')
+})
+
 it('shows the Colab confirmation before it sends the selected project image', async () => {
   const node = picture('n1')
   const asset = readImage(node)?.results[0]?.asset

@@ -28,8 +28,9 @@ import { explainIssues } from './issues'
  * individual models override the backend's handling of transparent inputs and each engine show its own connection fields.
  * 0.7.7 adds declarative creative tools, planned input checks and managed native engine installations.
  * 0.7.8 adds local studio operations with ordered media inputs and grouped outputs for layers and tracking.
+ * 0.7.9 adds text, semantic selections, multi-source audio and video edits, and camera and recognition results.
  */
-export const API_VERSION = '0.7.8'
+export const API_VERSION = '0.7.9'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

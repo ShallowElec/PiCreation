@@ -534,7 +534,7 @@ export function cardActions(
       result &&
       act.removable(one.p, one.p.current) && {
         id: 'removeResult',
-        label: result.kind === 'video' ? '删除这段' : '删除这张',
+        label: kindOf(result) === 'image' ? '删除这张' : '删除这段',
         group: 'remove',
         about: '只删除显示的结果，保留卡片',
         icon: <icon.Trash />,

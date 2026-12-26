@@ -31,6 +31,7 @@ const GAP = 8
 export const TILES: Record<AddRow['tile'], () => ReactNode> = {
   image: icon.Picture,
   video: icon.Film,
+  audio: icon.Headphones,
   text: icon.Text,
   note: icon.Note,
   frame: icon.Frame,

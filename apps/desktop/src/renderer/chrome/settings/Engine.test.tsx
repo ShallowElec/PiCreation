@@ -15,7 +15,17 @@ import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
 import { toast } from '../../toast'
 import { runtimeAt } from './Components'
-import { ENGINE_LOGS, Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
+import {
+  ENGINE_LOGS,
+  Engines,
+  engineInstall,
+  engineState,
+  monthSpent,
+  NodePacks,
+  platformState,
+  type EngineState,
+  type PlatformState,
+} from './Engine'
 import { bytes } from './primitives'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
@@ -632,6 +642,43 @@ it.each([
   const store = placeStore({ library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available', ...size }] } }, [])
   store.set({ envs: [{ plugin: 'acme.engine', id: 'torch', name: '运行环境', state: 'absent', bytes: 3e9, previous: false }] })
   expect(mount(<Engines store={store} />).text()).toContain(bytes(total))
+})
+
+it('installs only the selected backend’s environment even when its sibling has the same id as the backend', () => {
+  const install = vi.spyOn(api, 'envInstall').mockResolvedValue(undefined)
+  const b = placeStore({}, []).state.backend.backends[0]!
+  const cpu: EnvInfo = { plugin: b.plugin, id: 'cpu', backend: b.id, name: '识别环境', state: 'absent', bytes: 51e6, previous: false }
+  const envs = [{ ...cpu, id: b.id, backend: 'edit', bytes: 3e9 }, { ...cpu, plugin: 'other' }, cpu]
+  const fetch = engineInstall(b, envs)
+  expect(fetch?.bytes).toBe(cpu.bytes)
+  fetch?.install()
+  expect(install.mock.calls).toEqual([[b.plugin, cpu.id]])
+})
+
+it('shows each environment and its note only on engines using it, and installs their shared part once', async () => {
+  const install = vi.spyOn(api, 'envInstall').mockResolvedValue(undefined)
+  const store = placeStore({}, [])
+  const b = store.state.backend.backends[0]!
+  const shared: EnvInfo = { plugin: b.plugin, id: 'base', name: '共用环境', state: 'absent', bytes: 5e6, previous: false }
+  store.set({
+    backend: { ...store.state.backend, backends: [b, { ...b, id: 'edit', name: '编辑' }] },
+    envs: [
+      shared,
+      { ...shared, id: 'cpu', backend: b.id, name: '识别环境', note: '轻量识别', bytes: 51e6 },
+      { ...shared, id: 'cuda', backend: 'edit', name: '编辑环境', note: '需要显卡', bytes: 3e9 },
+    ],
+  })
+  const page = mount(<Engines store={store} />)
+  await page.click('安装56 MB')
+  expect(install.mock.calls).toEqual([
+    [b.plugin, 'base'],
+    [b.plugin, 'cpu'],
+  ])
+  await page.click('运行环境')
+  expect(page.text()).toContain('轻量识别')
+  expect(page.text()).not.toContain('需要显卡')
+  expect(page.text().split('编辑环境')).toHaveLength(2)
+  expect(page.text()).not.toContain('其他运行环境')
 })
 
 it.each<[string, EnvInfo['state'], string]>([

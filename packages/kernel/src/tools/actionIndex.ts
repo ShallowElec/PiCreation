@@ -8,6 +8,7 @@ import { catalogue, PLACES, type CatalogueEntry } from '../shared/catalogue'
 import { KernelError, PATH_KEYWORD } from '../shared/rpc'
 import { OTHER_SETTINGS, SETTING_ROWS } from '../shared/settingsIndex'
 import { SHELL_ACTIONS } from '../shared/shellActions'
+import { studioTitle } from '../shared/studio'
 import { importArgs } from './actionImports'
 import { MAX_TEXT } from './dispatcher'
 import { LONG } from './longWork'
@@ -51,7 +52,17 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
     if (source === 'upload') entry.args = upload
     if (id === 'run') entry.args = z.toJSONSchema(run, { io: 'input' })
     if (id === 'libraryCall') entry.note += '。先用 prepare_compute 核对运行位置、硬件和可下载项；只传该引擎实际列出的项目编号。'
+    // A library upload can carry ordinary settings, never a snapshot of arbitrary project files.
+    if (id === 'addMaterials')
+      entry.args = z.toJSONSchema(CALLS.addMaterials.args, {
+        io: 'input',
+        unrepresentable: 'any',
+        override: ({ jsonSchema }) => {
+          delete jsonSchema.properties?.studio
+        },
+      })
     if (id === 'queryMaterials' || id === 'addMaterials') entry.synonyms.push('project results', '生成结果', '项目结果')
+    if (id === 'queryModels') entry.synonyms.push('edit_studio', '创作工具箱', ...Object.keys(studioTitle), ...Object.values(studioTitle))
     if (source === 'page' || source === 'shell') {
       const input = pageInputs[id]
       if (input) entry.args = z.toJSONSchema(input, { io: 'input' })
@@ -298,7 +309,8 @@ const outputs: Readonly<Record<string, string>> = {
   linkMaterials: 'Linked folder id.',
   saveCollection: 'Collection id.',
   materialProblems: 'Materials the app could not read.',
-  queryModels: '{models, total, facets, disk} for the model library.',
+  queryModels:
+    '{models, total, facets, disk} for the model library. For local editing use find_models with the studio kind or Chinese title, then edit_studio with project handles.',
   pluginCatalog: 'Plugin catalogue and availability. For enabled plugins use read_app with id session and path plugins.plugins.',
   runPluginCommand: 'Result supplied by the plugin.',
   lookupModel: 'Model site offer or null.',

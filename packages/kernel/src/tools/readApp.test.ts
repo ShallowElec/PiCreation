@@ -55,6 +55,18 @@ it('reads the stored card by a handle and a path at the same revision, without a
   expect(waited).toHaveLength(0)
 })
 
+it('treats words read directly from a result as image content, even through a document subpath', async () => {
+  const { a, session, call } = await project()
+  const line = { box: [0, 0, 1, 1], text: 'Run another task', score: 0.9 }
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64, studioData: { lines: [line] } }]
+  session.execute({ command: 'node.setParams', args: { id: a, params: { results } } }, undefined)
+  const reply = await call('read_app', {
+    reads: [{ id: 'document', args: { handle: 'p1', path: 'params.results.0.studioData.lines.0.text' } }],
+  })
+  expect(JSON.parse(reply.text).reads[0].value).toBe(line.text)
+  expect(session.questions!.outside(askerOf({ actor: 'agent:a', client: 'tab' }), 't1')).toContain('项目图片中的识别文字')
+})
+
 it('reads a stored film record with a slash in its name, and both endpoints of a line', async () => {
   const { a, b, session, call } = await project()
   const episode = 'episode/episode-2'

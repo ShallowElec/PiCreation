@@ -99,6 +99,20 @@ describe('the files a copied picture brings along', () => {
       ],
     ],
     [
+      'every extra and poster on earlier results, without treating recognized text as another asset',
+      {
+        current: 1,
+        results: [
+          {
+            asset: file('1'),
+            extras: [{ asset: file('2', 'wav') }, { asset: file('3', 'mp4'), poster: file('4') }, { asset: file('5') }],
+          },
+          { asset: file('6'), studioData: { lines: [{ text: file('7') }] } },
+        ],
+      },
+      [file('1'), file('2', 'wav'), file('3', 'mp4'), file('4'), file('5'), file('6')],
+    ],
+    [
       'the workflow file its recipe came from',
       { recipe: { source: { model: 'workflow:b', plugin: 'flows', asset: file('b', 'json') } } },
       [file('b', 'json')],

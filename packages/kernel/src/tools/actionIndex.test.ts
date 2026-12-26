@@ -69,6 +69,8 @@ it.each([
   ['appearance', 'settings', 'setting.motion'],
   ['默认引擎', '', 'runOn'],
   ['runsOn', '', 'runOn'],
+  ['语义选区', '', 'queryModels'],
+  ['videoEdit', '', 'queryModels'],
   ['Codex 移除', '设置', 'shell.removeAgent'],
   ['Claude Code 断开', '设置', 'shell.disconnectAgent'],
   ['素材集', '素材库', 'saveCollection'],

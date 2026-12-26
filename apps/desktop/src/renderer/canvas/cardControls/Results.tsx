@@ -14,6 +14,7 @@ import { useDrawn } from '../prices'
 import { againWords, WaitAgain } from '../RecipeBar'
 import { useResultPeek } from '../ResultPeek'
 import { RunStatus } from '../RunStatus'
+import { AudioStrip } from '../studio/AudioStrip'
 import type { CardActions } from './run'
 
 /** The most results the strip shows, the newest; 全部 reviews them all. */
@@ -81,6 +82,7 @@ export function ResultsStrip({
       {shown.map((r, at) => {
         const i = at + start
         const still = stillOf(i === p.current && edited ? edited : r)
+        const unit = kindOf(r) === 'image' ? '张' : '段'
         return (
           <span key={r.asset + i} className="card2d-thumb">
             <button
@@ -89,20 +91,26 @@ export function ResultsStrip({
               className={i === p.current ? 'current' : i === peek.index ? 'peeking' : undefined}
               aria-current={(pair && i === p.current) || undefined}
               disabled={!mayEdit}
-              aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
+              aria-label={`第 ${i + 1} ${unit}${r.liked ? '，喜欢' : ''}`}
               onClick={() => {
                 peek.dismiss()
                 void act.setCurrent(store, id, i)
               }}
             >
-              {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
+              {r.kind === 'audio' ? (
+                <AudioStrip media={r} name={p.name} compact />
+              ) : still ? (
+                <img src={thumbUrl(still)} alt="" draggable={false} />
+              ) : (
+                <span className="thumb-empty" />
+              )}
               {r.liked && <Heart filled />}
             </button>
             {mayEdit && act.removable(p, i) && (
               <button
                 className="card2d-thumb-remove"
-                aria-label={`删除第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}`}
-                data-tip={`删除这${r.kind === 'video' ? '段' : '张'}`}
+                aria-label={`删除第 ${i + 1} ${unit}`}
+                data-tip={`删除这${unit}`}
                 onClick={() => void act.removeResult(store, id, r.asset, r.made?.at)}
               >
                 <Close />

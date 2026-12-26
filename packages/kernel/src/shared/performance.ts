@@ -59,6 +59,10 @@ export function workload(r: Recipe, inputs: readonly { role: string }[]): Worklo
           studio.spec.kind,
           'layers' in studio.spec && studio.spec.layers,
           'resolution' in studio.spec && studio.spec.resolution,
+          ...('mode' in studio.spec ? [studio.spec.mode] : []),
+          ...(studio.spec.kind === 'retype' ? [studio.spec.edits.length, studio.spec.verify, studio.spec.repairs] : []),
+          ...(studio.spec.kind === 'colorize' ? [studio.spec.closeGaps, studio.spec.propagate] : []),
+          ...(studio.spec.kind === 'separate' ? [studio.spec.visual] : []),
           studio.media.map((m) => [m.kind, m.width, m.height, m.fps, m.duration]),
         ]
       : []),

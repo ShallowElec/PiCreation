@@ -119,7 +119,7 @@ export interface Frame extends MediaAsset {
 /** Whether `p` opens in a page of its own: a picture and a video do, a sound has nothing to look at. */
 export function editable(p: ImageParams): boolean {
   const base = currentResult(p)
-  return !base || kindOf(base) !== 'audio'
+  return (base ? kindOf(base) : p.recipe?.output) !== 'audio'
 }
 
 type Tool = 'mask' | 'pad' | 'crop' | 'trim'

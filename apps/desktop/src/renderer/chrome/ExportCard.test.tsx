@@ -469,6 +469,20 @@ it('keeps the share card clear of where the inspector rests while the canvas sti
   expect(parseFloat(String(card.page.styleOf('deliver-card')?.maxHeight))).toBeGreaterThan(480)
 })
 
+it('offers the recording’s real format when review exports an older audio result from a picture stack', async () => {
+  const a = picture('a', '脚步', asset(1))
+  const sound = { kind: 'audio', asset: asset(2).replace('png', 'wav'), width: 1024, height: 256, duration: 1.75 }
+  const params = { ...a.params, results: [...a.params.results, sound] }
+  const { page, store } = await shareCard({ nodes: { a: { ...a, params } } })
+  const { openDelivery } = await import('./ExportCard')
+  await page.settle(() => openDelivery(store, 'export', { picks: [{ node: 'a', result: 1 }] }))
+  expect(page.text()).toContain('导出音频所选音频1 段')
+  expect(page.text()).toContain('原音频1.75 秒')
+  expect(page.text()).toContain('脚步.wav')
+  expect(page.text()).not.toContain('JPEG')
+  expect(page.said()).toContain('下载')
+})
+
 it.each([
   ['the picture as made', false, undefined, '导出图片所选图片1 张', '内容原图4 × 3'],
   ['what its step made of it', true, undefined, '导出图片所选图片1 张', '内容抠图8 × 6'],

@@ -121,10 +121,11 @@ export function creativePlan(
     if (
       size.width !== recipe.width ||
       size.height !== recipe.height ||
-      (size.fps !== undefined && (size.fps !== recipe.fps || size.duration !== recipe.duration))
+      (size.fps !== undefined && size.fps !== recipe.fps) ||
+      (size.duration !== undefined && size.duration !== recipe.duration)
     )
       plan.problem ??= '素材或镜头与卡片尺寸、时长不一致，请在创作工具箱中重新保存'
-    if (studio.spec.kind === 'move' && studio.spec.steps !== recipe.steps) plan.problem ??= '请在轨迹编辑器中设置采样步数'
+    if ('steps' in studio.spec && studio.spec.steps !== recipe.steps) plan.problem ??= '请在创作工具箱中设置采样步数'
     if (plan.problem) return plan
     const { spec, prompt } = studioInstructions(studio, recipe.prompt)
     plan.prompt = prompt
@@ -133,7 +134,7 @@ export function creativePlan(
     if (design.regions?.length || design.style || design.motion || design.snapback) inactive.push('其他创作设置')
     return plan
   }
-  if (model?.capabilities?.some((c) => c === 'studio-image' || c === 'studio-video')) {
+  if (model?.capabilities?.some((c) => c === 'studio-image' || c === 'studio-video' || c === 'studio-audio')) {
     plan.problem = '请用「创作工具箱」添加素材并设置参数'
     return plan
   }

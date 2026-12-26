@@ -11,6 +11,8 @@ export const pythonEnvs = defineKind({
       z.strictObject({
         /** It names folders, so it stays lower case letters, digits and dashes. */
         id: z.string().regex(/^[a-z0-9-]+$/, 'an environment id is lower case letters, digits and dashes'),
+        /** One of the plugin's own backends. Omit for an environment shared by all of them. */
+        backend: z.string().min(1).optional(),
         /** Chinese, shown in settings, e.g. Diffusers 运行环境. */
         name: z.string().min(1),
         /** What it holds and about how big it is, e.g. PyTorch 与 diffusers，约 5.5 GB. */
