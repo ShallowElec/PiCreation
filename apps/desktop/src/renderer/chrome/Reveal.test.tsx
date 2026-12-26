@@ -148,10 +148,11 @@ it.each([
     app: { name: 'PiCreation', version: '1.0.0' },
     project: { dir: '/projects/灯塔' },
     models: { models: [], folders: [], found: [] },
+    plugins: { plugins: [], problems: [], allowsUnlisted: false },
     server: { name: '机房', role: 'owner' },
   }
   const general = mount(<General store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await general.settle()
   expect(general.text()).toContain('软件更新')
-  expect(['本机连接', '允许其他设备访问', '生成配对码'].filter((shown) => general.text().includes(shown))).toEqual([])
+  expect(['本机连接', '允许其他设备访问', '生成配对码', '启用协作'].filter((shown) => general.text().includes(shown))).toEqual([])
 })
