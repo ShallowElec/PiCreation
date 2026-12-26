@@ -1,17 +1,18 @@
 /**
  * Small models that do one task on a picture, run by ONNX Runtime on the processor, so a computer without a graphics
  * card can do it too: SAM 2.1 selects an object, BiRefNet cuts out the subject, LaMa fills in where something was
- * erased, Depth Anything V2 tells how near each part is. The Python environment is the manifest's `onnx` one, which the
+ * erased, Depth Anything V2 tells how near each part is. EdgeTAM and LivePortrait also process video frame by frame.
+ * The Python environment is the manifest's `onnx` one, which the
  * kernel builds from python/uv.lock; the models come from the app's model library, which offers.ts downloads them into.
  * The server (python/server.py) starts with the first task and stops when it has had none for a while.
  */
+import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type {
   Backend,
   BackendCatalog,
-  CancelSignal,
   CheckResult,
   GenerateRequest,
   JobContext,
@@ -20,8 +21,9 @@ import type {
   PluginContext,
   Supervised,
 } from '@picreation/plugin-api'
-import { MODELS, RULES, type Model } from './models.ts'
+import { capabilities, MODELS, RULES, type Model } from './models.ts'
 import { Offers } from './offers.ts'
+import { studioInput, verify } from './studio.ts'
 
 /** The id of the Python environment the manifest declares. */
 const ENV = 'onnx'
@@ -62,6 +64,7 @@ class OnnxBackend implements Backend {
   readonly #unsupported = unsupported()
   readonly #context: PluginContext
   readonly #listeners = new Set<() => void>()
+  readonly #verified = new Map<string, string>()
   /** The models of the app's library this plugin runs, each with its row. */
   #found: { model: Model; path: string }[] = []
   /** Why the environment gives no Python, in the kernel's words, which say where to install it. */
@@ -97,6 +100,7 @@ class OnnxBackend implements Backend {
 
   /** Lists the library's models of the kinds in `MODELS`, one of each. */
   find(): void {
+    this.#verified.clear()
     const entries = this.#context.models.list()
     this.#found = MODELS.flatMap((model) => {
       const entry = entries.find((m) => m.architecture === model.id)
@@ -122,13 +126,20 @@ class OnnxBackend implements Backend {
       ready: !problem,
       ...(problem ? { problem } : {}),
       ...(noModels ? { noModels: true as const } : {}),
-      note: '用处理器选择对象、抠图、擦除和生成深度图，不需要显卡。',
+      local: true,
+      note: '本机处理图片、视频追踪和人像表演，不需要显卡。处理视频时若缺少 FFmpeg，首次会下载该组件。',
       models: this.#found.map(({ model, path }) => ({
         id: path,
         file: path,
         name: model.name,
-        tiers: ['turbo'],
-        capabilities: [model.task],
+        ...(model.task === 'track' || model.task === 'portrait'
+          ? {
+              tiers: [],
+              takes: [],
+              creative: { studio: { kind: model.task, video: true as const, maxInputs: model.task === 'track' ? 1 : 2 } },
+            }
+          : { tiers: ['turbo'] }),
+        capabilities: capabilities(model),
         seconds: model.seconds,
         processorOnly: true,
       })),
@@ -150,39 +161,82 @@ class OnnxBackend implements Backend {
     for (const listener of this.#listeners) listener()
   }
 
-  /** Says how long a task takes, which the page tells before it starts one. */
-  check(r: GenerateRequest): Promise<CheckResult> {
-    const seconds = this.#found.find((f) => f.path === r.model)?.model.seconds
-    return Promise.resolve({ ok: true, ...(seconds === undefined ? {} : { seconds }) })
-  }
-
-  async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
+  async #prepare(r: GenerateRequest, job?: JobContext) {
     const found = this.#found.find((f) => f.path === r.model)
     if (!found) throw new Error('未找到该模型的文件，请更换模型，或在「模型库」中重新导入')
     const { model, path } = found
+    const spec = await studioInput(r, model.task, !!job)
+    if (spec) {
+      const problem = this.#unsupported ?? this.#unready
+      if (problem) throw new Error(problem)
+      job?.progress({ phase: '校验本机模型', fraction: 0 })
+      await verify(model, path, this.#verified, job?.signal)
+    }
+    return { model, path, spec }
+  }
+
+  async check(r: GenerateRequest): Promise<CheckResult> {
+    try {
+      const { model, spec } = await this.#prepare(r)
+      const frames = spec && r.kind === 'video' ? Math.max(1, Math.round(r.duration! * r.fps!)) : 1
+      return { ok: true, seconds: model.seconds * frames }
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
+    const { model, path, spec } = await this.#prepare(r, job)
     const parts = Object.fromEntries(model.files.flatMap((f) => (f.part ? [[f.part, join(path, f.name)]] : [])))
-    const file = join(r.dir, PICTURE)
-    const size = await this.#ask<{ width: number; height: number }>(
-      model,
-      { ...r.params, media: r.media, model: parts, output: file },
-      job.signal,
-    )
-    return { outputs: [{ kind: 'image', file, mime: 'image/png', ...size }] }
+    const input = { ...(spec ? { spec } : r.params), media: r.media, model: parts }
+    if (!spec || r.kind === 'image') {
+      const file = join(r.dir, PICTURE)
+      const size = await this.#ask<{ width: number; height: number }>(model, { ...input, output: file }, job)
+      return { outputs: [{ kind: 'image', file, mime: 'image/png', ...size }] }
+    }
+    if (job.signal.aborted) throw job.signal.reason
+    job.progress({ phase: '准备 FFmpeg', fraction: 0 })
+    const ffmpeg = await this.#context.components.need('ffmpeg')
+    const output = join(r.dir, 'effect.webm')
+    const poster = join(r.dir, 'poster.png')
+    const mask = spec.kind === 'track' ? join(r.dir, 'mask.webm') : undefined
+    try {
+      const { trajectory, ...size } = await this.#ask<{
+        width: number
+        height: number
+        duration: number
+        fps: number
+        trajectory?: Made['trajectory']
+      }>(model, { ...input, output, mask, poster, ffmpeg }, job)
+      const video = { kind: 'video' as const, mime: 'video/webm', ...size }
+      const outputs: Made['outputs'] = [{ ...video, file: output, poster }]
+      if (mask) outputs.push({ ...video, file: mask })
+      return { outputs, ...(trajectory && { trajectory }) }
+    } catch (error) {
+      await Promise.all([output, poster, ...(mask ? [mask] : [])].map((file) => rm(file, { force: true })))
+      throw error
+    }
   }
 
   /** Has the server do `model`'s task, and stops it once it has had none for `IDLE_MS`. */
-  async #ask<T>(model: Model, params: Record<string, unknown>, signal: CancelSignal): Promise<T> {
+  async #ask<T>(model: Model, params: Record<string, unknown>, job: JobContext): Promise<T> {
+    const { signal } = job
     clearTimeout(this.#idle)
     this.#asked++
     try {
       const server = await this.#running()
       if (signal.aborted) throw signal.reason
       const lines = server.jsonLines()
-      const asked = lines.request<T>(model.task, params)
+      const asked = lines.request<T>(model.task, params, ({ event, fraction, phase }) => {
+        if (event === 'progress' && !signal.aborted && typeof fraction === 'number' && typeof phase === 'string')
+          job.progress({ fraction, phase })
+      })
       const cancel = () => void lines.request('cancel', { id: asked.id }).catch(() => undefined)
       signal.addEventListener('abort', cancel, { once: true })
       try {
-        return await asked
+        const result = await asked
+        if (signal.aborted) throw signal.reason
+        return result
       } catch (error) {
         if (signal.aborted) throw signal.reason
         throw inWords(error, model.name)

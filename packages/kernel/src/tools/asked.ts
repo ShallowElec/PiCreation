@@ -9,6 +9,7 @@ import type { z } from 'zod'
 import { atMost, branchesOf, changesOf, isSecret } from '../activityChanges'
 import { plain } from '../plain'
 import { digestOf, renamed, runDigest } from '../questions'
+import { ASSET_ID } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
 import type { QuestionLine } from '../shared/question'
 import type { Act } from './acts'
@@ -103,7 +104,13 @@ export function givenBy(schema: JsonSchema, args: unknown, document: ProjectDocu
     if (typeof value === 'boolean') return value ? '是' : '否'
     if (value === null) return '无'
     if (handle)
-      return /^\$\d+$/.test(text) ? `第 ${text.slice(1)} 步新建的卡片` : document.nodes[text] ? `「${cardName(document, text)}」` : text
+      return /^\$\d+$/.test(text)
+        ? `第 ${text.slice(1)} 步新建的卡片`
+        : document.nodes[text]
+          ? `「${cardName(document, text)}」`
+          : ASSET_ID.test(text)
+            ? '项目素材'
+            : text
     return (named && words(text)) || text
   }
   const visit = (value: unknown, subs: readonly Sub[], title: string) => {

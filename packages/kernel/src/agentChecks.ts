@@ -4,7 +4,8 @@ import type { Finished } from './keptRuns'
 import type { Session } from './session'
 import type { ActivityView } from './shared/activity'
 import type { Receipt } from './shared/agent'
-import { readImage, shownResult } from './shared/image'
+import { sameGeneration } from './shared/delivery'
+import { currentResult, readImage, shownResult, type Result } from './shared/image'
 import { stillOf, type MediaAsset } from './shared/media'
 import type { ToolResult } from './tools/registry'
 
@@ -70,19 +71,34 @@ export class PictureReview {
   readonly #runs = new Map<string, ActivityView>()
   readonly #shown = new Set<string>()
   readonly #files = new Map<string, MediaAsset>()
-  readonly #selected = new Map<string, string>()
+  readonly #parts = new Set<string>()
+  readonly #selected = new Map<string, { preview: string; source?: Result }>()
 
   added({ node, results, shown }: Finished): void {
-    for (const result of results) this.#files.set(result.asset, result)
-    if (shown && results[0]) this.#selected.set(node, stillOf(results[0]) ?? results[0].asset)
+    for (const result of results) {
+      this.#files.set(result.asset, result)
+      // Layers and tracking masks must survive delivery but are not separate generations.
+      if (result.layers) for (const layer of result.layers) this.#parts.add(layer.asset)
+      if (result.tracking) {
+        const { asset, poster } = result.tracking.mask
+        this.#parts.add(asset)
+        if (poster) this.#parts.add(poster)
+      }
+    }
+    const source = results[0]
+    if (shown && source) this.#selected.set(node, { preview: stillOf(source) ?? source.asset, source })
   }
 
   /** A completed edit step may replace the original preview. Only the last selection on each card must still be showing. */
   observe(entry: ActivityView): void {
     // A card runs one job at a time. A retry supersedes its failure, never another card's.
     for (const target of entry.targets ?? []) this.#runs.set(target.id, entry)
-    for (const { field, node, after } of entry.changes ?? [])
-      if (field === 'picture' && node && after && 'asset' in after) this.#selected.set(node, after.asset)
+    for (const { field, node, after } of entry.changes ?? []) {
+      if (field !== 'picture' || !node || !after || !('asset' in after)) continue
+      const selected = this.#selected.get(node)
+      if (selected) selected.preview = after.asset
+      else this.#selected.set(node, { preview: after.asset })
+    }
   }
 
   shown(images: NonNullable<ToolResult['images']>): void {
@@ -105,12 +121,22 @@ export class PictureReview {
       sizes.add(`${result.width}×${result.height}`)
       if (!this.#shown.has(asset)) reviewed = false
     }
-    for (const preview of this.#selected.values())
+    for (const asset of this.#parts) {
+      if (!this.#files.has(asset) && !(await assetAvailable(session, asset))) return failed(missing)
+      if (!this.#shown.has(asset)) reviewed = false
+    }
+    for (const { preview } of this.#selected.values())
       if (!this.#files.has(preview) && !(await assetAvailable(session, preview))) return failed(missing)
-    for (const [node, preview] of this.#selected) {
+    for (const [node, { preview, source }] of this.#selected) {
       const card = readImage(session.bus.document.nodes[node])
       const result = card && shownResult(card)
-      if (!result || (stillOf(result) ?? result.asset) !== preview) return failed('画布上的结果已更改，请重新检查当前版本。')
+      const current = card && currentResult(card)
+      if (
+        !result ||
+        (stillOf(result) ?? result.asset) !== preview ||
+        ((source?.layers || source?.tracking) && (!current || !sameGeneration(current, source)))
+      )
+        return failed('画布上的结果已更改，请重新检查当前版本。')
       if (!this.#shown.has(result.asset)) reviewed = false
     }
     const size = sizes.size === 1 ? `（${[...sizes][0]}）` : ''

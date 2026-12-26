@@ -8,7 +8,18 @@
  * by name (`choicesNamed`).
  */
 import { assetFields, type Choice, type EditStepContribution } from '@picreation/plugin-api'
-import { capabilitiesOf, offersFor, type GridAxis, type ImageParams, type Offering, type Provenance, type Recipe } from './image'
+import { needsProjectMedia } from './delivery'
+import {
+  capabilitiesOf,
+  offersFor,
+  type GridAxis,
+  type ImageParams,
+  type Offering,
+  type Provenance,
+  type Recipe,
+  type Result,
+} from './image'
+import { ASSET_ID } from './mediaId'
 import { pathFree, pathFreeRecipe, pathIn, type ChoiceKind, type FileFacts } from './models'
 import { namesOf } from './refs'
 import { mapCalls, withoutFiles, type Step, type StepCallRecord } from './steps'
@@ -38,10 +49,28 @@ function freeCall<C extends StepCallRecord>(call: C, fields: StepFields, p: File
   return settings === call.settings ? call : { ...call, settings }
 }
 
+/** A standalone file cannot supply a project asset, even when the step's plugin is missing when it is read or written. */
+export function withoutProjectFiles(step: Step): Step {
+  const keys = Object.keys(step.settings).filter((key) => {
+    const value = step.settings[key]
+    return typeof value === 'string' && ASSET_ID.test(value)
+  })
+  return withoutFiles(step, keys)
+}
+
+/** A studio recipe without its inputs would run a different task. Only project copies carry those inputs. */
+export function standaloneRecipe(recipe: Recipe, facts: FileFacts, result?: Result): Recipe | null {
+  if (needsProjectMedia(result, recipe)) return null
+  const written = pathFreeRecipe(recipe, facts)
+  if (!written.source) return written
+  const { source: _source, ...rest } = written
+  return rest
+}
+
 /** Step `step` of picture `p` as a recipe or a picture's file keeps it: no project file its settings name, and no path. */
 export function exportedStep(step: Step, fields: StepFields, p: FileFacts): Step {
   const declared = fields(step.kind)
-  return freeCall(withoutFiles(step, declared ? assetFields(declared) : []), fields, p)
+  return freeCall(declared ? withoutFiles(step, assetFields(declared)) : withoutProjectFiles(step), fields, p)
 }
 
 /** `models` of a result's provenance, of picture `p`, path-free; `models` itself when none holds a path. */
@@ -63,7 +92,7 @@ export function exportedMade<P extends Pick<Provenance, 'models'>>(
   facts: FileFacts = { recipe, results: recipe && provenance ? [{ made: { recipe, provenance } }] : [] },
 ): { recipe: Recipe | null; provenance?: P } {
   return {
-    recipe: recipe && pathFreeRecipe(recipe, facts),
+    recipe: recipe && standaloneRecipe(recipe, facts),
     ...(provenance ? { provenance: { ...provenance, models: freeModels(provenance.models, facts) } } : {}),
   }
 }

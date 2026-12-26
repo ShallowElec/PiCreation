@@ -212,6 +212,17 @@ async function exportCard() {
   return card
 }
 
+it('explains that only the composite is exported and offers no standalone recipe for a layer stack', async () => {
+  const a = picture('a', '灯塔')
+  const layers = [{ asset: asset(2), name: '灯塔', x: 0, y: 0, scale: 1, opacity: 1, visible: false }]
+  const params = { ...a.params, results: [{ ...a.params.results[0], layers }] }
+  const { page, store } = await shareCard({ nodes: { a: { ...a, params } } })
+  const { openDelivery } = await import('./ExportCard')
+  await page.settle(() => openDelivery(store, 'export', ['a']))
+  expect(page.text()).toContain('要保留生成参数、原始素材、图层和追踪数据，请导出项目')
+  expect(page.tagged('button').find((b) => b['aria-label'] === '包含生成参数')).toHaveProperty('disabled')
+})
+
 it('packs the zip once however often its button is pressed while it packs', async () => {
   const { page } = await exportCard()
   const { api } = await import('../bridge')

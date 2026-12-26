@@ -46,6 +46,7 @@ import { ScreenLayer } from './layers/ScreenLayer'
 import { Mount } from './Mount'
 import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
+import { StudioShell } from './studio/Studio'
 import { NavHint } from './NavHint'
 import { CardTools, MoreMenu, SelectionToolbar } from './SelectionToolbar'
 import { importRow, videoRow } from './addRows'
@@ -1000,6 +1001,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           ),
           document.body,
         )}
+      <StudioShell store={store} />
       <ScreenLayer
         store={store}
         view={view}

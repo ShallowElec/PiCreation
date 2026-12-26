@@ -43,7 +43,7 @@ export function motionAt(points: Path, t: number): Point {
 }
 
 /** Time by distance on the board, not pointer event frequency. Keep the biggest departures from that playback first. */
-export function traceMotion(stroke: readonly Point[], width: number, height: number): Path {
+export function traceMotion(stroke: readonly Point[], width: number, height: number, limit = LIMIT): Path {
   const distance = (a: Point, b: Point) => Math.hypot((a.x - b.x) * width, (a.y - b.y) * height)
   const path: Path = []
   for (const point of stroke) {
@@ -52,8 +52,14 @@ export function traceMotion(stroke: readonly Point[], width: number, height: num
     if (t !== last?.t) path.push({ ...point, t })
   }
   if (path.length < 2) return path
+  const length = path.at(-1)!.t
+  return simplify(path, limit, distance).map((point) => ({ ...point, t: point.t / length }))
+}
+
+/** Preserve measured pauses and changes of speed when fitting a track to the prompt editor. */
+function simplify(path: Path, limit: number, distance: (a: Point, b: Point) => number): Path {
   const keep = [0, path.length - 1]
-  while (keep.length < LIMIT) {
+  while (keep.length < limit) {
     let worst = 5
     let index = 0
     let slot = 0
@@ -73,8 +79,7 @@ export function traceMotion(stroke: readonly Point[], width: number, height: num
     if (!index) break
     keep.splice(slot, 0, index)
   }
-  const length = path.at(-1)!.t
-  return keep.map((i) => ({ ...path[i]!, t: path[i]!.t / length }))
+  return keep.map((i) => path[i]!)
 }
 
 /** Extending the path reserves one segment at the end, keeping the relative timing of all previous segments. */
@@ -110,10 +115,19 @@ function MotionSources({ store, card, onPick: onPick }: { store: Store; card: st
   const sources = useMemo(() => {
     const items = new Map<string, { name: string; motion: Motion }>()
     for (const node of Object.values(nodes)) {
-      if (node.id === card) continue
       const image = readImage(node)
-      const motion = image?.recipe?.creation?.motion
-      if (image && motion) items.set(node.id, { name: image.name, motion })
+      if (!image) continue
+      const motion = image.recipe?.creation?.motion
+      if (node.id !== card && motion) items.set(node.id, { name: image.name, motion })
+      const add = (key: string, name: string, subject: string, points: Path) => {
+        const fitted = points.length <= LIMIT ? points : simplify(points, LIMIT, (a, b) => Math.hypot(a.x - b.x, a.y - b.y) * 1024)
+        items.set(node.id + ':' + key, { name, motion: { subject, points: fitted } })
+      }
+      const spec = image.recipe?.creation?.studio?.spec
+      if (spec?.kind === 'move') spec.tracks.forEach((track, i) => add('path' + i, image.name, track.name, track.points))
+      image.results.forEach(({ tracking }, i) => {
+        if (tracking) add('track' + i, image.name + ' · 追踪 ' + (i + 1), '追踪主体', tracking.points)
+      })
     }
     return items
   }, [card, nodes])

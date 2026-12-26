@@ -38,7 +38,7 @@ export interface FilmToolsOptions {
   newRecipe(prompt: string, account: string): Recipe
   keptSource(model: string, account: string): Promise<Recipe['source']>
   routes: Handlers<typeof filmCalls>
-  render: ReturnType<typeof filmRoutes>['render']
+  render: Pick<ReturnType<typeof filmRoutes>['render'], 'missing' | 'preview' | 'export'>
 }
 
 export const filmFields = {

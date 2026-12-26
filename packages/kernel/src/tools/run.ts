@@ -46,6 +46,7 @@ interface Made {
   height: number
   seed?: number
   cost?: Cost
+  studio?: string
 }
 
 /** Whether a run will end without anyone doing anything: a held one waits for the person, however long a wait lasts. */
@@ -64,6 +65,11 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
           width: r.width,
           height: r.height,
           seed: r.made.seed,
+          ...(r.layers
+            ? { studio: `${plural(r.layers.length, 'layer')}; inspect_item, edit_layers or export_layers` }
+            : r.tracking
+              ? { studio: 'mask and trajectory; inspect_item to reuse with edit_studio or motion' }
+              : {}),
           ...(r.made.cost ? { cost: r.made.cost } : {}),
         },
       ]
@@ -249,7 +255,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     name: 'generate',
     title: '生成',
     description:
-      'Starts runs: making pictures from their recipes, then running their edit steps that are on (what: generate), or ' +
+      'Starts runs: making images, audio or video from recipes including edit_studio, then running enabled edit steps (what: generate), or ' +
       'running only their edit steps that are out of date (what: steps). Returns a run handle for each picture at once, with the estimate; the person sees the runs ' +
       'on the canvas. A paid run may have to wait for the person to say yes. Call wait_for_run ' +
       'only when your reply depends on the results.',
@@ -422,6 +428,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
             [
               `  ${assetUri(m.asset)}`,
               `${m.width}×${m.height}`,
+              ...(m.studio ? [m.studio] : []),
               ...(m.seed === undefined ? [] : [`seed ${m.seed}`]),
               ...(m.cost ? [`cost ${money(m.cost)}`] : []),
             ].join(' · '),

@@ -77,6 +77,8 @@ export interface Source {
   size: number
   /** A video folder's pipeline. */
   video?: VideoRow
+  /** Paths of the installed IC-Light delta models, keyed by the input they support. */
+  offsets?: Partial<Record<'light' | 'background', string>>
 }
 
 export interface Found {

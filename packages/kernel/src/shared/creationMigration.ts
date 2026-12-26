@@ -83,6 +83,12 @@ export function migrateSubmitted(request: unknown): unknown {
   const moved = move(request, true)
   if (!isObject(moved) || moved['creation'] === undefined) return moved
   const { creation, ...rest } = moved
+  // Studio requests carry the submitted spec, not the project's {spec, media} snapshot. Never drop the spec and
+  // reinterpret its inputs as an ordinary request, even when the journal is damaged.
+  if (isObject(creation) && creation['studio'] !== undefined) {
+    const input = creativeInputSchema.safeParse(creation)
+    return input.success ? { ...rest, creation: input.data } : null
+  }
   const read = creationSchema.safeParse(creation)
   if (!read.success) return rest
   const { regions, ...design } = read.data

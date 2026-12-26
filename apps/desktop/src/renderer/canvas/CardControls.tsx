@@ -308,6 +308,14 @@ export function ControlRow({
       {stop ?? lock(room.apart ? apart?.run : run)}
     </div>
   )
+  if (recipe.creation?.studio)
+    return (
+      <div className="card2d-row">
+        <span className="card2d-prompt">{model?.name ?? '本地模型未安装'}</span>
+        {typeof settings !== 'function' && settings}
+        {stop ?? lock(run)}
+      </div>
+    )
   if (one) return row
   const beside = !room.priced && !stop && shown.timing && shown.estimate
   return (

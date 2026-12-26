@@ -191,6 +191,8 @@ async function setup(answers: AskAnswer['action'][] = []) {
   const views = { of: unused, active: unused, command: unused }
   for (const tool of editTools({
     views,
+    prepared: { add: unused },
+    mediaInfo: unused,
     catalog: unused,
     newRecipe: unused,
     runOn: unused,

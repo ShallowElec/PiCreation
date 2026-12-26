@@ -341,7 +341,7 @@ it('a tidy of a board already tidy moves nothing and says so', async () => {
 
 it.each([
   ['only its workflow file is', ['json'], []],
-  ['its picture and its workflow file are', ['png', 'json'], [['有 1 张图在原来的项目里找不到了，粘贴过来会是空的']]],
+  ['its picture and its workflow file are', ['png', 'json'], [['原项目缺少 1 份素材，引用它们的预览或创作工具可能无法使用']]],
 ])('pasting a card when %s in no project warns of the missing pictures alone', async (_, missing, said) => {
   const file = (ext: string) => `${'a'.repeat(64)}.${ext}`
   vi.spyOn(api, 'adoptAssets').mockResolvedValue(missing.map(file))
@@ -363,6 +363,30 @@ it.each([
     },
   )
   expect(vi.mocked(toast).mock.calls).toEqual(said)
+})
+
+it('pastes a studio card with its composite still visible and the studio operation intact when its source is missing', async () => {
+  const asset = `${'a'.repeat(64)}.png`
+  const input = `${'b'.repeat(64)}.png`
+  const adopt = vi.spyOn(api, 'adoptAssets').mockResolvedValue([input])
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  store.set({ contributions: { entries: [] }, backend: { models: [], backends: [] } as unknown as BackendInfo })
+  const params = picture('灯塔').params as ImageParams
+  const studio = { spec: { kind: 'layerd', layers: 2 }, media: [{ kind: 'image', asset: input, width: 64, height: 64 }] }
+  const recipe = { ...params.recipe!, creation: { studio } }
+  const card = { ...params, recipe, results: [{ asset, width: 64, height: 64 }] }
+  await paste(
+    store,
+    { kind: 'picreation/pictures', nodes: [{ key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: card }], edges: [] },
+    { x: 0, y: 0 },
+  )
+  expect(adopt).toHaveBeenCalledWith(expect.arrayContaining([asset, input]))
+  expect(execute.mock.calls[0]?.[0]).toMatchObject({
+    command: 'canvas.paste',
+    args: { nodes: [{ params: { recipe, results: [{ asset }] } }] },
+  })
+  expect(vi.mocked(toast).mock.calls[0]?.[0]).toContain('创作工具')
 })
 
 it('pasted cards land clear of a card still being made there', async () => {
@@ -507,6 +531,17 @@ it('removing results before the page’s copy shows earlier ones gone leaves tho
     { command: 'image.removeResults', args: { id: 'p', assets: [`${'a'.repeat(64)}.png`] } },
     { command: 'image.removeResults', args: { id: 'p', assets: [`${'b'.repeat(64)}.png`] } },
   ])
+})
+
+it('keeps two runs with the same pixels distinct while removing unliked results', async () => {
+  const store = withResults('aa')
+  const p = store.state.doc.nodes['p']!
+  const { recipe, results } = p.params as ImageParams
+  const stacked = results.map((r, i) => ({ ...r, liked: i === 0, made: { recipe: recipe!, inputs: [], at: 10 + i } }))
+  store.set({ doc: { nodes: { p: { ...p, params: { ...p.params, results: stacked } } }, edges: {} } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  await keepLiked(store, 'p')
+  expect(execute.mock.calls[0]?.[0].args).toEqual({ id: 'p', assets: [{ asset: results[1]!.asset, at: 11 }] })
 })
 
 it('只保留喜欢的 right after a result’s × counts in its notice only the results it sends', async () => {

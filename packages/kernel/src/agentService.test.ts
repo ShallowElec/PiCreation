@@ -342,7 +342,14 @@ async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
     catalog: () => catalog,
     newRecipe: (prompt) => defaultRecipe({ model: 'cloud', tier: 'high', width: 320, height: 180, count: 1 }, catalog, prompt),
     keptSource: async () => undefined,
-    routes: { checkFilm: unused, cancelFilm: unused, exportFilm: unused, transcribeFilmSound: unused, filmHasSound: unused },
+    routes: {
+      checkFilm: unused,
+      cancelFilm: unused,
+      exportFilm: unused,
+      transcribeFilmSound: unused,
+      filmHasSound: unused,
+      studioMediaInfo: unused,
+    },
     render: { missing: unused, preview: unused, export: unused },
   })
   return service

@@ -192,8 +192,9 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
 }
 
 type Media = { asset?: unknown; poster?: unknown; drawing?: { base?: unknown } }
-/** A recipe as a copied card may hold it, naming the workflow file its model came from. */
-type Sourced = { source?: { asset?: unknown } }
+/** The files a copied recipe keeps independently of its lines on the canvas. */
+type Sourced = { source?: Media; creation?: { studio?: { media?: Media[] } } }
+type CopiedResult = Media & { made?: { recipe?: Sourced | null }; layers?: Media[]; tracking?: { mask?: Media } }
 /** An edit step's call as a copied card may hold it, whose settings may name files; and a result a step made with one. */
 type Called = { settings?: Record<string, unknown> }
 type Stepped = Media & { made?: { step?: Called } }
@@ -209,16 +210,20 @@ export function assetsOf(copied: Copied): string[] {
     // A plugin's node type keeps params nothing checks, and the kernel refuses a paste naming anything but asset ids.
     for (const v of [m.asset, m.poster, m.drawing?.base]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
+  const sources = (recipe: Sourced | null | undefined) => {
+    if (recipe?.source) add(recipe.source)
+    const media = recipe?.creation?.studio?.media
+    if (Array.isArray(media)) media.forEach(add)
+  }
   for (const n of copied.nodes) {
-    const { results = [], recipe } = n.params as {
-      results?: (Media & { made?: { recipe?: Sourced | null } })[]
-      recipe?: Sourced | null
-    }
+    const { results = [], recipe } = n.params as { results?: CopiedResult[]; recipe?: Sourced | null }
     for (const r of results) {
       add(r)
-      if (r.made?.recipe?.source) add(r.made.recipe.source)
+      sources(r.made?.recipe)
+      if (Array.isArray(r.layers)) r.layers.forEach(add)
+      if (r.tracking?.mask) add(r.tracking.mask)
     }
-    if (recipe?.source) add(recipe.source)
+    sources(recipe)
     // Edit steps keep files of their own: every result each step has, any of which can be chosen later, and those the
     // settings name, such as a painted mask: the step's own, and the ones each result was made with, which choosing it
     // brings back.

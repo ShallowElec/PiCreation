@@ -370,7 +370,7 @@ export function pickOf(node: string, p: ImageParams, step: string | null): Pictu
     return [{ node, state: { step: link.step.id, asset, ...(made.at !== undefined && { at: made.at }) } }]
   }
   const made = currentResult(p)
-  return made ? [{ node, state: { step: null, asset: made.asset } }] : []
+  return made ? [{ node, state: { step: null, asset: made.asset, ...(made.made?.at !== undefined && { at: made.made.at }) } }] : []
 }
 
 /** What opening a picture's page can ask for: a state to look at (null: the picture as made), and a tool by its kind. */

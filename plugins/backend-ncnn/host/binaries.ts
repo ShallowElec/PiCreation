@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs'
 import { chmod, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { EngineBuild, EngineInstall, EngineLibrary, Library, OfferedFile, PluginContext } from '@picreation/plugin-api'
-import type { Tool } from './types.ts'
+import type { H3Features, Tool } from './types.ts'
 
 type OS = 'linux' | 'macos' | 'windows'
 type Release = { tag: string } & Record<OS, [size: number, sha256: string]>
@@ -66,7 +66,7 @@ function platform(): OS | undefined {
   if (process.platform === 'win32') return 'windows'
 }
 
-type Host = Pick<PluginContext, 'dataDir' | 'engines'>
+type Host = Pick<PluginContext, 'dataDir' | 'engines'> & { process: Pick<PluginContext['process'], 'run'> }
 interface Asset {
   tool: Tool
   cli: string
@@ -175,12 +175,57 @@ async function installed(dir: string, files: Asset[]) {
   return { files: found, update }
 }
 
+const noDirector: H3Features = { direct: false, reference: false, audio: false, video: false }
+
+/** A previous install may still be callable without supporting the new workflows. Don't infer flags from its folder. */
+async function probe(ctx: Host, command: string, args: string[], signal: AbortSignal) {
+  const lines: string[] = []
+  const { code } = await ctx.process.run({
+    name: basename(command),
+    command,
+    args,
+    cwd: dirname(command),
+    signal,
+    timeoutMs: 3000,
+    log: { skip: true },
+    onLine: (_, line) => lines.push(line),
+  })
+  return code === null ? '' : lines.join('\n')
+}
+
+async function h3Features(ctx: Host, command: string, signal: AbortSignal): Promise<H3Features> {
+  const help = await probe(ctx, command, ['-h'], signal)
+  if (!help.includes('Usage: h3-ncnn-vulkan')) return { ...noDirector, problem: 'H3 无法启动，请更新或重新安装 NCNN 引擎' }
+  if (!help.includes('--estimate-memory')) return noDirector
+  // Even an integrated Vulkan GPU can be absent from gpu.devices(). This dry run reaches device selection
+  // before the tokenizer. Use the executable itself as -m so no model files can be opened or written.
+  const output = await probe(ctx, command, ['--estimate-memory', '-m', command, '-s', '32,32', '-f', '22', '-p', 'device'], signal)
+  const gpu = /^gpu-id = (\d+)$/m.exec(output)?.[1]
+  if (!gpu || !/^canvas 32x32, 22 frames at 24 fps$/m.test(output))
+    return { ...noDirector, problem: 'H3 未能启动 Vulkan 设备，请检查显卡驱动并刷新引擎' }
+  const device = output
+    .split('\n')
+    .filter((line) => line.startsWith(`[${gpu} `))
+    .join('\n')
+  if (/bf16-p\/s=0\/0|llvmpipe|lavapipe|swiftshader/i.test(device))
+    return { ...noDirector, problem: 'H3 需要支持 BF16 缓冲区的 Vulkan 显卡' }
+  return {
+    direct: help.includes('repeat per FL2VA segment'),
+    reference: help.includes('ref2va') && help.includes('--reference-short-edge'),
+    audio: help.includes('--reference-audio'),
+    video: help.includes('--reference-video ') && help.includes('--reference-video-short-edge'),
+  }
+}
+
 export class Binaries implements Library {
   readonly #library: EngineLibrary
   readonly #commands = new Map<Tool, { id: string; path: string }>()
   #disposed = false
+  readonly #stop = new AbortController()
+  annotation = false
+  h3 = noDirector
 
-  constructor(ctx: Host, busy: () => boolean) {
+  constructor(ctx: Host, busy: () => boolean, cpu: () => boolean) {
     const os = platform()
     const bundles: { build: EngineBuild; files: Asset[] }[] = []
     const add = (item: EngineBuild['item'], folder: string, ...tools: Tool[]) => {
@@ -245,6 +290,17 @@ export class Binaries implements Library {
           for (const f of files) this.#commands.delete(f.tool)
           for (const f of found?.files ?? []) this.#commands.set(f.tool, { id: build.item.id, path: join(build.dir, f.cli) })
         }
+        const { signal } = this.#stop
+        const qwen = this.#commands.get('qwenimage')
+        const h3 = this.#commands.get('h3')
+        const [help, features] = await Promise.all([
+          qwen ? probe(ctx, qwen.path, ['-h'], signal).catch(() => '') : '',
+          h3 && !cpu()
+            ? h3Features(ctx, h3.path, signal).catch(() => ({ ...noDirector, problem: 'H3 设备检测失败，请刷新或重新安装 NCNN 引擎' }))
+            : noDirector,
+        ])
+        this.annotation = /-i input-image\s+reference image for editing \(repeat 1 to 10 times\)/.test(help)
+        this.h3 = features
       },
     })
   }
@@ -264,6 +320,7 @@ export class Binaries implements Library {
   }
   dispose() {
     this.#disposed = true
+    this.#stop.abort()
     this.#library.dispose()
   }
   onChange(listener: () => void) {

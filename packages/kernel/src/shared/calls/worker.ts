@@ -253,7 +253,7 @@ const requestSchema = (input: z.ZodString) =>
       .record(z.string(), z.record(z.string(), json))
       .refine((values) => withoutLegacyDesign(values) === values, '创作参数需要更新客户端后再提交')
       .optional(),
-    creation: creativeInputSchema.optional(),
+    creation: creativeInputSchema.omit({ studio: true }).optional(),
     prompt: z.string(),
     negative: z.string(),
     model: z.string().min(1),

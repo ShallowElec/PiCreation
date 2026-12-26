@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-backend-layerd",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Decomposes raster designs into editable layers locally with LayerD.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

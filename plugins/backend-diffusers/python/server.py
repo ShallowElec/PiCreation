@@ -6,7 +6,7 @@ The protocol is one JSON object per line: requests `{id, method, params}` on std
 so whatever the libraries print goes to stderr, which the kernel writes to the app's log. The server exits when stdin
 closes, which the kernel does when it stops the server and when it is gone itself.
 
-Methods: `hello`; `generate`, `generate_video`, `remove_background` and `segment`, one at a time, each answered when its
+Methods: `hello`; `generate`, `generate_video`, `remove_background`, `segment`, `layered` and `relight`, one at a time, each answered when its
 picture or video is written with the GPU memory the process keeps (`reserved`, bytes); `unload`, which lets go of the
 model and its memory, answered once it is free, after the run going on if there is one; `cancel {id}`; `shutdown`. A
 `generate` with `init` redraws that picture, with `mask` too only where the mask is white; one with `reference` changes
@@ -61,6 +61,10 @@ from safetensors.torch import load_file  # noqa: E402
 
 # Progress shows in the app, not as bars in the log; deprecation notices are for whoever upgrades the lock, not the user.
 diffusers.utils.logging.disable_progress_bar()
+if os.getenv("HF_HUB_OFFLINE") == "1":
+    # Tokenizer truncation warnings may quote prompts. Studio runs should not put those in application logs.
+    diffusers.utils.logging.set_verbosity_error()
+    transformers.utils.logging.set_verbosity_error()
 warnings.filterwarnings("ignore", category=FutureWarning)
 # diffusers warns on every `to()` that these modules should stay in float32 even when it lists none, which SDXL's VAE
 # upcast does on every run.
@@ -226,7 +230,7 @@ def module_bytes(module):
     return sum(p.numel() * p.element_size() for p in module.parameters())
 
 
-def place(pipe, vram):
+def place(pipe, vram, headroom=HEADROOM):
     """
     Keeps the whole pipeline on the GPU when it fits beside what is in use; else each model in turn, else layer by layer.
     The user's `vram` setting rules out the faster ways: `low` keeps at most one model on the GPU, `lowest` one layer.
@@ -234,10 +238,10 @@ def place(pipe, vram):
     free, _ = torch.cuda.mem_get_info()
     sizes = [module_bytes(m) for m in pipe.components.values() if isinstance(m, torch.nn.Module)]
     # Set before the move, which can itself run out of memory.
-    if vram == "auto" and sum(sizes) + HEADROOM < free:
+    if vram == "auto" and sum(sizes) + headroom < free:
         loaded.placed, how = "gpu", "on the GPU"
         pipe.to("cuda")
-    elif vram != "lowest" and max(sizes) + HEADROOM < free:
+    elif vram != "lowest" and max(sizes) + headroom < free:
         loaded.placed, how = "model", "with model CPU offload"
         pipe.enable_model_cpu_offload()
     else:
@@ -836,8 +840,72 @@ def segment(rid, p):
     return {"width": width, "height": height}
 
 
+def studio(rid, p):
+    tools = vendored("studio")
+    model, vram = p["model"], p.get("vram", "auto")
+    layered = "layers" in p
+    key = (model["path"], model["architecture"], model.get("offset"), "background" in p, vram)
+
+    def check():
+        if running["cancel"]:
+            raise Cancelled()
+
+    def on_step(pipe, step, _timestep, _tensors):
+        check()
+        total = pipe.num_timesteps
+        send({"id": rid, "event": "progress", "phase": "decode" if step + 1 == total else "sample", "step": step + 1, "steps": total})
+        return {}
+
+    success = False
+    try:
+        if layered and not torch.cuda.is_bf16_supported(including_emulation=False):
+            raise tools.StudioError("生成式拆层需要原生支持 BF16 的 NVIDIA 显卡")
+        if torch.cuda.get_device_properties(0).total_memory < (7.5 if layered else 3.5) * 2**30:
+            raise tools.StudioError("生成式拆层至少需要 8 GB 显存，重新打光至少需要 4 GB 显存")
+        try:
+            pictures = tools.inputs(p)
+        except OSError as error:
+            raise tools.StudioError("无法读取输入图片，请重新选择") from error
+        check()
+        if loaded.key != key:
+            send({"id": rid, "event": "progress", "phase": "load"})
+            unload()
+            available = vendored("placement").system_memory(psutil.virtual_memory().available)
+            needed = 54 if layered else 4
+            if available < needed * 2**30:
+                raise tools.StudioError(f"模型分批加载需要约 {needed} GB 可用系统内存，请先释放内存")
+            try:
+                pipe = tools.load_layered(model["path"]) if layered else tools.load_relight(model["path"], model["offset"], "background" in p)
+                check()
+                place(pipe, vram, 8 * 2**30 if layered else HEADROOM)
+            except (torch.cuda.OutOfMemoryError, tools.StudioError):
+                raise
+            except (OSError, ValueError, KeyError, RuntimeError) as error:
+                raise Failure("model", vendored("said").said(error)) from error
+            loaded.pipe, loaded.key = pipe, key
+        seed = p["seed"] if isinstance(p.get("seed"), int) and p["seed"] >= 0 else random.randrange(2**32)
+        result = tools.render(loaded.pipe, pictures, p, seed, on_step, check)
+        success = True
+        return result
+    except tools.StudioError as error:
+        raise Failure("studio", str(error)) from error
+    finally:
+        if not success:
+            # A failed denoising pass can leave Accelerate hooks half way through moving a model.
+            if loaded.key == key:
+                unload()
+            for path in [p["output"], *p.get("files", [])]:
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+
+
 # The requests that use the GPU: one runs at a time, and each answers once its picture is written.
-RUNS = {"generate": generate, "generate_video": generate_video, "remove_background": remove_background, "segment": segment}
+RUNS = {
+    "generate": generate, "generate_video": generate_video, "remove_background": remove_background, "segment": segment,
+    "layered": studio, "relight": studio,
+}
 
 
 def hello():

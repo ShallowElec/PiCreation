@@ -84,7 +84,7 @@ export function useReview(
         const p = item && pictures(item.node)
         const shown = item && p?.results[item.result]
         if (!r || !item || !p || !shown || !act.removable(p, item.result)) return
-        void act.removeResult(store, item.node, shown.asset)
+        void act.removeResult(store, item.node, shown.asset, shown.made?.at)
         if (shownOf(r, pictures).length === 1) change(leave)
       },
       same: () => {

@@ -15,6 +15,7 @@ import {
   type Picture,
 } from '../delivery'
 import { jailed, ownersOnly } from '../jail'
+import { composeLayers, prepareLayers } from '../layers'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
 import { cleanName, day, extensionOf, type PicturePick } from '../shared/delivery'
@@ -27,6 +28,8 @@ import { KernelError, type Handlers } from '../shared/rpc'
 export interface Download {
   name: string
   type: string
+  /** A project-local download can expire before the link does, on switching projects. */
+  available?(): boolean
   /** Makes the file and writes it piece by piece; `write` resolves when it can take the next piece. */
   send(write: (chunk: Uint8Array) => Promise<void>): Promise<void>
 }
@@ -56,7 +59,7 @@ export class PreparedDownloads {
   /** The download `id`; null once it expired. */
   get(id: string): Download | null {
     const d = this.#ready.get(id)
-    return d && d.expires >= Date.now() ? d : null
+    return d && d.expires >= Date.now() && d.available?.() !== false ? d : null
   }
 }
 
@@ -119,6 +122,8 @@ export function deliveryRoutes(
   }
 
   return {
+    composeLayers: (edit) => composeLayers(current(), edit),
+    prepareLayers: async (edit, format) => prepared.add(await prepareLayers(current(), edit, format)),
     async exportPictures(options, given, job, ctx) {
       const folder = await jailed(ctx.principal, given)
       const pictures = await picturesOf(options.pictures, options.metadata ? accountOf(ctx.principal) : undefined)

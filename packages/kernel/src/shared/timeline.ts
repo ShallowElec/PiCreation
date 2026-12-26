@@ -12,13 +12,14 @@ const length = frame.positive()
 const offset = z.int().min(-10_000_000).max(10_000_000)
 const gain = z.number().min(0).max(4)
 const speed = z.number().min(0.1).max(8)
-const { asset, duration, poster, width, height } = mediaAssetSchema.shape
+const { asset, duration, fps, poster, width, height } = mediaAssetSchema.shape
 
 /** A source plays by asset even if its card is gone. A clip's timing and framing belong to the clip alone. */
 export const sourceSchema = z.strictObject({
   asset,
   kind: z.enum(mediaKinds),
   duration,
+  fps,
   poster,
   width: width.optional(),
   height: height.optional(),

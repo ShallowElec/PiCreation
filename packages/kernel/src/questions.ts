@@ -24,6 +24,7 @@ import { nameIn, plain } from './plain'
 import type { ActivityValue } from './shared/activity'
 import { AGENT_MODES, type AgentMode } from './shared/agentMode'
 import { creativePlan } from './shared/creativePlan'
+import { studioSummary } from './shared/studio'
 import {
   QUESTION,
   questionLineSchema,
@@ -269,6 +270,7 @@ function designFact({ job, offering, on }: NonNullable<Prepared>): string {
   if (!job.recipe.creation && !job.drawing) return ''
   const { creation, tools, inactive } = creativePlan(offering, job.recipe, job.inputs, on)
   const parts: string[] = []
+  if (creation?.studio && job.recipe.creation?.studio) parts.push(studioSummary(job.recipe.creation.studio))
   if (creation?.regions?.length) parts.push(`布局 ${creation.regions.length} 个区域`)
   if (creation?.style || creation?.regions?.some((r) => r.palette?.length)) parts.push('风格与配色')
   if (creation?.transparent) parts.push('透明背景')
@@ -375,6 +377,7 @@ function generation(document: ProjectDocument, id: string, recipe: Recipe, prepa
   // A draft can still lack its adapter. There is no request to compare until the model can run.
   if (layout && !recipe.control.adapter && !controls.length) return [prepared?.on, job]
   const skip = job.skip ?? 0
+  if (!prepared && recipe.creation?.studio) return [job, recipe.count - skip]
   const request = requestFor(job, skip, prepared ?? { controls }, (asset) => asset, '')
   // Queued inputs are read again by source, after upstream runs may have replaced the picture they show.
   const sources = job.inputs.flatMap(({ role, node }) => (isSettingNode(node) ? [] : [[role, node] as const]))

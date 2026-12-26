@@ -264,6 +264,7 @@ export class WorkerJobs {
     const first = events[0]
     if (first?.type !== 'queued') throw new Error(`job journal ${file} does not begin with its request`)
     // Queued jobs run from this request after a restart, without rebuilding it from the client's project.
+    if (first.request.creation && 'studio' in first.request.creation) throw new Error('创作工具只能在本机运行')
     first.request = migrateSubmitted(first.request) as JobRequest
     const job: Job = {
       id,

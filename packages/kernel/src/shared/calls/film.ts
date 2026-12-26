@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
 import type { FilmJob, FilmPreflight } from '../filmExport'
 import { storedCutSchema } from '../timeline'
+import { MEDIA_ID } from '../mediaId'
+import type { StudioMedia } from '../studio'
 
 const job = z.string().min(1).max(128)
 const saved = z.strictObject({
@@ -18,6 +20,10 @@ const output = saved.extend({
 const marked = output.extend({ mark: z.boolean() })
 
 export const filmCalls = {
+  studioMediaInfo: call('view', z.string().regex(MEDIA_ID)).returns<StudioMedia>({
+    plumbing: 'Reads a local source’s actual display size and timing without installing any component',
+    of: 'node.create',
+  }),
   checkFilm: call('own', output).returns<FilmPreflight>({ plumbing: 'Shows what an export would lack before it starts', of: 'exportFilm' }),
   /** Answers as the export starts; how it goes on is on `filmJob`, and its record is in the film once it is done. */
   exportFilm: call('own', marked).returns<FilmJob>({

@@ -393,8 +393,8 @@ it('keeps both card references and only playback metadata when an edit shows the
   }
   const store = storeOf({ state: { doc: { nodes, edges: {} } } })
   expect(canvasMedia(store)).toEqual([
-    { ...video, name: '渡轮', nodeId: 'first' },
-    { ...video, name: '截取', nodeId: 'edit' },
+    { ...video, fps: 24, name: '渡轮', nodeId: 'first' },
+    { ...video, fps: 24, name: '截取', nodeId: 'edit' },
   ])
 })
 it('adds an entity with a frozen initial revision', async () => {

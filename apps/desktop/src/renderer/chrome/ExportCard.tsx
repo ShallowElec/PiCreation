@@ -13,6 +13,7 @@ import {
   fileName,
   likedPicks,
   NAMING,
+  needsProjectMedia,
   resolvePick,
   selectionPicks,
   shareUrl,
@@ -505,15 +506,20 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   }
   const mark = useStore(store, (s) => s.preferences.aiMark)
   const busy = state !== null && !('files' in state)
-  const options: ExportOptions = { ...o, mark, pictures: picks }
   // Its own state rather than read from the pattern, so a rule typed as 自定义 stays one while it passes through 「{name}」.
   const [naming, setNaming] = useState(() => namingOf(o.naming))
   const first = picks[0] && readImage(store.state.doc.nodes[picks[0].node])
-  const moving = picks.some(({ node, result }) => {
-    const p = readImage(store.state.doc.nodes[node])
-    const r = p?.results[result ?? p.current]
-    return r && kindOf(r) !== 'image'
-  })
+  let moving = false
+  let studio = 0
+  for (const pick of picks) {
+    const p = readImage(store.state.doc.nodes[pick.node])
+    if (!p) continue
+    const r = pick.state ? resolvePick(p, pick)?.from : p.results[pick.result ?? p.current]
+    if (!r) continue
+    if (kindOf(r) !== 'image') moving = true
+    if (needsProjectMedia(r, r.made?.recipe ?? p.recipe)) studio++
+  }
+  const options: ExportOptions = { ...o, metadata: studio < picks.length && o.metadata, mark, pictures: picks }
   const example = `${fileName(o.naming, { name: first?.name ?? '', n: 1, total: picks.length, seed: first?.results[picks[0]?.result ?? first.current]?.made?.seed, date: new Date() })}.${extensionOf[o.format]}`
 
   const toFolder = async (given?: string) => {
@@ -628,8 +634,17 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             />
           </Option>
         )}
-        <Option label="包含生成参数">
-          <Switch checked={o.metadata} label="包含生成参数" tip="关闭后也不保留色彩配置文件" onChange={(metadata) => set({ metadata })} />
+        <Option
+          label="包含生成参数"
+          note={studio ? '创作工具只导出成品。要保留生成参数、原始素材、图层和追踪数据，请导出项目。' : undefined}
+        >
+          <Switch
+            checked={options.metadata}
+            disabled={studio === picks.length}
+            label="包含生成参数"
+            tip="关闭后也不保留色彩配置文件"
+            onChange={(metadata) => set({ metadata })}
+          />
         </Option>
         <AiMark store={store} tip={moving ? '仅图片' : undefined} onChange={changed} />
       </div>

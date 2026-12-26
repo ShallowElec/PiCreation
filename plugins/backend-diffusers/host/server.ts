@@ -45,7 +45,7 @@ export class Server {
    * Starts the server with `python`, the environment's, keeping in `dataDir` what diffusers fetches from Hugging Face;
    * resolves once it runs.
    */
-  static async start(processes: ProcessService, python: string, dataDir: string): Promise<Server> {
+  static async start(processes: ProcessService, python: string, dataDir: string, offline = false): Promise<Server> {
     const server = new Server(
       processes.supervise({
         name: 'diffusers',
@@ -57,11 +57,12 @@ export class Server {
           // Single checkpoint files need their pipeline's configs, which diffusers fetches once and keeps here.
           HF_HOME: join(dataDir, 'hf'),
           HF_HUB_DISABLE_PROGRESS_BARS: '1',
+          ...(offline ? { HF_HUB_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1' } : {}),
           // Fewer out-of-memory errors from fragmentation when models of different sizes load one after another.
           PYTORCH_CUDA_ALLOC_CONF: 'expandable_segments:True',
         },
         // Those config fetches go to the Hugging Face mirror the user chose, through the proxy.
-        net: ['huggingface'],
+        net: offline ? [] : ['huggingface'],
         log: { stderr: 'python' },
         stop: { line: SHUTDOWN },
         gpu: true,

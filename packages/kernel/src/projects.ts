@@ -860,7 +860,8 @@ export class Projects {
   async downgrade(to: number, force: boolean, dataDir: string): Promise<{ dir: string; name: string; lost: string[] }[]> {
     // Only project.json goes down. An older app would silently omit the design when resuming a job from the journal.
     const incompatible = (job: Job | undefined, request?: PaidRequest['request']) =>
-      to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)
+      (to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)) ||
+      (to < 8 && (job?.recipe.creation?.studio !== undefined || request?.creation?.studio !== undefined))
     const checkRuns = async ({ dir, name }: Pick<ProjectSummary, 'dir' | 'name'>) => {
       const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, dir), (cause) => {
         throw new KernelError('refused', `「${name}」的任务记录无法读取：请先打开项目核对队列，再回退版本`, { cause })

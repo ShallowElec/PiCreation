@@ -4,6 +4,13 @@ import { z } from 'zod'
 import type { BackendInfo, BackendModel } from './api'
 import type { Provenance, Recipe, RecipeRef } from './image'
 
+/**
+ * Whether what model `m` does on backend `b` costs nothing: not on a platform, which gets the picture too, nor on a
+ * machine paid for by the time, nor on a server whose owner has set a price for its GPU.
+ */
+export const costsNothing = (b: { cloud?: boolean; billed?: boolean }, m: Pick<BackendModel, 'prices'>): boolean =>
+  !b.cloud && !b.billed && !m.prices?.some((p) => p.amount > 0)
+
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
 export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
   '.safetensors': 'safetensors',
@@ -483,6 +490,7 @@ export function creativeTags(tools: CreativeTools): CreativeTag[] {
   if (tools.drawing) tags.push('creative:drawing')
   if (tools.transparent) tags.push('creative:transparent')
   if (tools.motion) tags.push('creative:motion')
+  if (tools.studio) tags.push('creative:studio')
   return tags
 }
 

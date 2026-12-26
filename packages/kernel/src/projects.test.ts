@@ -796,6 +796,17 @@ it.each<[string, object, RegExp]>([
   expect([open, await files()]).toEqual([a, before])
 })
 
+it('keeps a queued layer extraction from resuming as a plain generation on format 7', async () => {
+  const dir = await project(join(folder, 'A'), 'A', [picture(1, 256)])
+  const spec = { kind: 'layerd', layers: 2 }
+  const media = [{ kind: 'image', asset: asset(1), width: 512, height: 512 }]
+  const pending = { ...plain, recipe: { ...recipe, creation: { studio: { spec, media } } } }
+  const file = await journal(dir, [{ ...run, job: pending }])
+  const before = await readFile(file, 'utf8')
+  await expect(library.downgrade(7, true, root)).rejects.toThrow(/完成或取消/)
+  expect(await readFile(file, 'utf8')).toBe(before)
+})
+
 it('downgrades with a plain queued job, a settled order and a result already on its card without changing the journal', async () => {
   const card = picture(1, 256)
   const dir = await project(join(folder, 'A'), 'A', [card])

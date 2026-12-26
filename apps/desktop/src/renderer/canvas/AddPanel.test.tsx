@@ -144,10 +144,10 @@ it('最近 lists what the preferences kept as added last, as after a restart', (
 it('Tab completes the query to the row the arrows are on', async () => {
   const shown = panel()
   await shown.type(FIELD, '图')
-  expect(shown.said()).toEqual(expect.arrayContaining(['新建图片', '导入图片…']))
+  expect(shown.said()).toEqual(expect.arrayContaining(['新建图片', '导入图片或视频…']))
   await shown.press(FIELD, 'Tab')
   expect(shown.said()).toContain('新建图片')
-  expect(shown.said()).not.toContain('导入图片…')
+  expect(shown.said()).not.toContain('导入图片或视频…')
 })
 
 it('Escape clears the query, then leaves the chip, then closes the panel', async () => {

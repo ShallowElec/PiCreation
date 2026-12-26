@@ -1,0 +1,219 @@
+import { equal } from '@picreation/core'
+import type { BackendInfo, BackendModel, BackendSummary, EnvInfo } from '@picreation/kernel/shared/api'
+import { creativePlan } from '@picreation/kernel/shared/creativePlan'
+import {
+  connectedSockets,
+  IMAGE,
+  nameFromPrompt,
+  placeOf,
+  readImage,
+  shownResult,
+  studioRecipe,
+  type ImageParams,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
+import { costsNothing } from '@picreation/kernel/shared/models'
+import { placeBlocker } from '@picreation/kernel/shared/standing'
+import { stepsOf } from '@picreation/kernel/shared/steps'
+import { studioMedia, studioTitle, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
+import type { StudioTool } from '@picreation/plugin-api'
+import { NODE_SIZE, allRects, newRecipe, run, wordsOf } from '../../actions'
+import { createdId, send } from '../../actions/commands'
+import { cardsSaved } from '../../film/project'
+import { holds, lostJob, type State, type Store } from '../../store'
+import { toast } from '../../toast'
+import { besides, nodeRect } from '../geometry'
+import { busy } from '../cardControls/run'
+
+export interface Choice {
+  key: string
+  model: BackendModel
+  engine: BackendSummary
+  tool: StudioTool
+  blocked: string | undefined
+  choose: boolean
+}
+
+/** A tool is an offer by a particular local backend, not a property of every model with the same id. */
+export function studioChoices(info: BackendInfo, envs: EnvInfo[]): Choice[] {
+  const choices: Choice[] = []
+  for (const model of info.models) {
+    const tool = model.creative?.studio
+    if (!tool) continue
+    const engine = info.backends.find((b) => b.id === model.backend)
+    if (!engine?.local || engine.machine || !costsNothing(engine, model)) continue
+    const stop = placeBlocker(info, envs, model.id, model.backend)
+    const blocked =
+      model.unfit ??
+      (!engine.ready ? engine.problem : undefined) ??
+      stop?.why ??
+      (model.lacking?.length ? model.note || `缺少${model.lacking.join('、')}` : undefined)
+    choices.push({
+      model,
+      engine,
+      tool,
+      key: JSON.stringify([model.id, model.backend]),
+      blocked,
+      choose: placeOf(info, model.id) !== model.backend,
+    })
+  }
+  return choices.sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked) || Number(a.choose) - Number(b.choose))
+}
+
+export type Request = NonNullable<State['studio']>
+
+/** Freeze both the displayed result and the card recipe. Neither is necessarily the other's source. */
+export function startStudio(store: Store, request: Request) {
+  const { id } = request
+  const picture = readImage(store.state.doc.nodes[id])
+  if (!picture || !holds(store.state, 'edit')) return null
+  const index = request.result ?? picture.current
+  const result = picture.results[index]
+  const shown = index === picture.current ? shownResult(picture) : result
+  return {
+    id,
+    index,
+    result,
+    picture,
+    source: shown ? studioMedia(shown) : undefined,
+    base: picture.recipe ?? newRecipe(store),
+    visit: store.operation(),
+    cuts: store.cuts,
+  }
+}
+export type Start = NonNullable<ReturnType<typeof startStudio>>
+
+export interface Draft {
+  studio: Studio
+  key: string
+  prompt: string
+  transparent: boolean
+}
+
+export function planStudio(base: Recipe, draft: Draft, choice: Choice | undefined, info: BackendInfo) {
+  const { studio, prompt, transparent } = draft
+  const { spec } = studio
+  if (!choice) return { problem: '请选择支持此工具的本地模型' }
+  if ((spec.kind === 'move' || spec.kind === 'reference') && !prompt.trim()) return { problem: '请填写全局提示词' }
+  if (spec.kind === 'direct' && (!spec.segments.length || spec.segments.some((s) => !s.prompt.trim())))
+    return { problem: '请添加至少两张关键帧，并填写各段动作' }
+  if (spec.kind === 'annotate' && (!spec.marks.length || spec.marks.some((mark) => !mark.text.trim())))
+    return { problem: '请标记要修改的位置，并写下每处的要求' }
+  if (spec.kind === 'move' && !spec.tracks.length) return { problem: '请绘制一条轨迹或复用已有轨迹' }
+  if (spec.kind === 'track' && !spec.points.length) return { problem: '请在第一帧点选追踪目标' }
+  try {
+    const recipe = studioRecipe(base, choice.model.id, studio, prompt, info)
+    if (spec.kind === 'annotate' && recipe.creation) {
+      if (transparent && choice.model.creative?.transparent) recipe.creation.transparent = true
+      else delete recipe.creation.transparent
+    }
+    const plan = creativePlan(info, recipe, [], choice.engine.id)
+    if (plan.problem) return { problem: plan.problem }
+    return { recipe, plan }
+  } catch (error) {
+    return { problem: wordsOf(error, '请检查创作配方').message }
+  }
+}
+
+export function updateProblem(state: State, start: Start): string | undefined {
+  const { id, picture } = start
+  const current = readImage(state.doc.nodes[id])
+  if (!picture.recipe?.creation?.studio || !equal(current?.recipe, picture.recipe)) return '卡片已更改，请另存为新卡或重新打开'
+  if (connectedSockets(state.doc, id).length) return '当前卡有外部连线，请断开输入或另存为新卡'
+  if (busy(state.runs.get(id)) || state.starting.has(id) || lostJob(state, id)) return '当前卡有未结束的任务，可另存为新卡'
+}
+
+function assertAccess(start: Start) {
+  const { store, here } = start.visit
+  if (!here() || store.cuts !== start.cuts || !store.state.online || !holds(store.state, 'edit'))
+    throw new Error('页面、连接或编辑权限已更改，请重新打开创作工具箱')
+}
+
+type Save = { recipe: Recipe; choice: Choice; update: boolean; generate: boolean } | { mask: StudioMedia }
+
+/** The existing command and queue paths own undo, revision checks, billing and cancellation. */
+export async function saveStudio(start: Start, save: Save, requestId: string): Promise<void> {
+  const { id, visit, picture } = start
+  const { store } = visit
+  const update = 'recipe' in save && save.update
+  const generate = 'recipe' in save && save.generate
+  if (update) await cardsSaved(store, [id])
+  assertAccess(start)
+  const state = store.state
+  const node = state.doc.nodes[id]
+  const source = readImage(node)
+  if (!node || !source) throw new Error('原卡片已移除，请重新选择素材')
+  const canRun = (choice: Choice) => {
+    const current = studioChoices(store.state.backend, store.state.envs).find((c) => c.key === choice.key)
+    return current && !current.blocked && !current.choose && equal(current.tool, choice.tool) && holds(store.state, 'run')
+  }
+  if (update) {
+    const problem = updateProblem(state, start)
+    if (problem) throw new Error(problem)
+    if (generate && stepsOf(source).some((step) => step.on)) throw new Error('这张卡还有编辑步骤，请先更新配方，再从卡片确认运行')
+  }
+  if (generate && !canRun(save.choice)) throw new Error('运行权限或本地模型已更改，请重新预检')
+  const recipe = 'recipe' in save ? save.recipe : null
+  let problem: string | undefined
+  const operation = store.operation()
+  const options = {
+    ...operation,
+    id: requestId,
+    refused: (why: { message: string }) => {
+      problem = why.message
+    },
+  }
+  let target = id
+  if (!update || !equal(recipe, picture.recipe)) {
+    const add = () => {
+      const { width, height } = 'mask' in save ? save.mask : save.recipe
+      const position = besides(nodeRect(node, source), { w: NODE_SIZE, h: (NODE_SIZE * height) / width }, allRects(store))
+      const name = recipe
+        ? recipe.prompt.trim()
+          ? nameFromPrompt(recipe.prompt)
+          : studioTitle[recipe.creation!.studio!.spec.kind]
+        : '追踪蒙版'
+      const params: ImageParams = {
+        name,
+        recipe,
+        results: 'mask' in save ? [save.mask] : [],
+        current: 0,
+        steps: [],
+        outputs: {},
+        size: NODE_SIZE,
+      }
+      return send('node.create', { type: IMAGE, position, params }, options)
+    }
+    const outcome = update
+      ? await send(
+          'image.setRecipe',
+          { id, recipe: { ...recipe, plugins: recipe?.plugins ?? {}, modelFields: recipe?.modelFields ?? {} } },
+          options,
+        )
+      : await add()
+    if (!outcome.ok) throw new Error(problem ?? (outcome.code === 'stale' ? '项目刚有变化，请确认配方后再保存' : '未保存配方，请检查连接'))
+    if (!update) target = createdId(outcome)!
+    if (!(await store.received(operation.documentId, outcome.rev)) || !visit.here()) return
+  }
+  const saved = readImage(store.state.doc.nodes[target])
+  if (!saved) {
+    toast('卡片已移除，未运行')
+    return
+  }
+  store.set({ showNode: target })
+  if (generate) {
+    if (
+      store.cuts !== start.cuts ||
+      !store.state.online ||
+      !canRun(save.choice) ||
+      !equal(saved.recipe, recipe) ||
+      busy(store.state.runs.get(target)) ||
+      connectedSockets(store.state.doc, target).length ||
+      stepsOf(saved).some((step) => step.on)
+    ) {
+      toast('卡片、连接或运行条件已更改，未运行')
+      return
+    }
+    await run(store, [target], {})
+  }
+}

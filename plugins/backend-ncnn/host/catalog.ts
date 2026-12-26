@@ -7,6 +7,13 @@ const qwenimage = { repo: 'nihui-szyl/qwen-image-ncnn', revision: '86b205ef3d6ec
 const h3image = { repo: 'nihui-szyl/h3-image-ncnn', revision: '442cf189686d1d78e7d3fa912ea09a17dadd7f24' }
 const h3 = { repo: 'nihui-szyl/h3-ncnn', revision: '61c41b418728c618d89d8626f706f0144a2c3c4c' }
 
+// Either audio extension can own the encoder. The modality banks are specific to each transformer.
+// prettier-ignore
+const audioEncoder = [
+  { path: 'h3/audio_vae/encoder.ncnn.param', size: 7256, sha256: 'e452603421051c46e9bc6542d4a9cc2b0700052a8dc06d3768dbbc3a0dd567d5' },
+  { path: 'h3/audio_vae/encoder.ncnn.bin', size: 345540956, sha256: 'fdf7f876341d7a41f766ed43eb89f9da5fd121fd9229911d7d34b05a99e33a3a' },
+]
+
 // SHA-256 covers the bytes returned by /resolve, not the Git blob or LFS pointer.
 // prettier-ignore
 export const catalog: Record<Pack, { repo: string; revision: string; files: ModelFile[] }> = {
@@ -172,6 +179,28 @@ export const catalog: Record<Pack, { repo: string; revision: string; files: Mode
       { path: 'h3/transformer/ref2va/fixed-build/modulations.ncnn.param', size: 6061, sha256: '7f5dee88da14d3a03bf5c3191c4913c151a45c0442caed59070d72518fd10d64' },
       { path: 'h3/transformer/ref2va/fixed-build/modulations.ncnn.bin', size: 26142079912, sha256: 'f50ee8867105fce0804c7e39a9790ddad155eb3beff74565863587227893f9c8' },
       { path: 'h3/transformer/ref2va/fixed-modulations-bf16-steps50-video.bin', size: 1415953179, sha256: '634f28550c8b4d2cc278c7fe17d8aca24b2a574a059a6fc6927284bb95209741' },
+    ],
+  },
+  'h3-direct-audio': {
+    ...h3,
+    files: [
+      ...audioEncoder,
+      { path: 'h3/transformer/fl2va/fixed-modulations-bf16-steps50-both.bin', size: 1891170075, sha256: '42d01764915413abed040aaa6618a7d1bcf49769900531b97688e974730a82ad' },
+    ],
+  },
+  'h3-ref-audio': {
+    ...h3,
+    files: [
+      ...audioEncoder,
+      { path: 'h3/transformer/ref2va/fixed-modulations-bf16-steps50-both.bin', size: 1891170075, sha256: '9237fb20c2f511e1dcbfd38d0df4eb4e005e9f1a4f3f85a05a3c6f161bb7d4f5' },
+      { path: 'h3/transformer/ref2va/fixed-modulations-bf16-steps50-audio.bin', size: 1415953179, sha256: '98f4d3a9a56e718466ad62d1c22dde64046c908ae6eddc4b10abe2934de5097b' },
+    ],
+  },
+  'h3-ref-video': {
+    ...h3,
+    files: [
+      { path: 'h3/vae/encoder_temporal.ncnn.param', size: 19144, sha256: '345d7879c5885346ee8910f4a0752539fb4cefd7bc7d72dc939f8120bbc636f9' },
+      { path: 'h3/vae/encoder_temporal.ncnn.bin', size: 721351688, sha256: 'ec56cb25c77bf4b1ba933ab63fe0890e678a574f7bd91aa0f35e9c4620d21870' },
     ],
   },
 }

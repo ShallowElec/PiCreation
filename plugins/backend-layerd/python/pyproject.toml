@@ -1,0 +1,26 @@
+[project]
+name = "picreation-layerd"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "numpy>=2.3",
+  "onnxruntime>=1.32",
+  "opencv-python-headless>=4.12,<5",
+  "pillow>=12",
+  "safetensors>=0.8",
+  "torch==2.14.1",
+  "torchvision==0.29.1",
+]
+
+[tool.uv]
+package = false
+
+# This processor-only engine must be installable even with an old or missing NVIDIA driver.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

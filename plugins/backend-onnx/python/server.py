@@ -7,7 +7,8 @@ The protocol is one JSON object per line: requests `{id, method, params}` on std
 kernel writes to the app's log. The server exits when stdin closes, as it does when the kernel is gone.
 
 Methods: the tasks of tasks.py, whose `model` is the model's files by part and the rest what the task takes, each
-answered with the size of the picture it wrote; `cancel {id}`, which ends a task in the middle, or before it starts.
+answered with picture or video metadata; `cancel {id}`, which ends a task in the middle, or before it starts.
+For studio runs, `{id, event: "progress", fraction, phase}` reports the work on each frame before the final answer.
 """
 
 import json
@@ -56,14 +57,21 @@ waiting = queue.Queue()
 
 
 def answered(run, task, params):
-    """What a request is answered with: the size of the picture it made, or why it made none."""
+    """A picture's size, a video's metadata, or why neither was made."""
     try:
         if run.cancelled:
             raise tasks.Cancelled()
-        width, height = task(run, params)
+        result = task(run, params)
+        if run.cancelled:
+            raise tasks.Cancelled()
+        if isinstance(result, dict):
+            return {"result": result}
+        width, height = result
         return {"result": {"width": width, "height": height}}
     except tasks.Cancelled:
         return {"error": {"code": "cancelled", "message": "cancelled"}}
+    except tasks.StudioProblem as error:
+        return {"error": {"code": "studio", "message": str(error)}}
     except Exception as error:  # noqa: BLE001 - whatever failed, the caller is waiting for this request's answer
         # For the log: the person is told in words of the plugin's own.
         traceback.print_exc()
@@ -86,6 +94,7 @@ def main():
         rid, method, params = request["id"], request["method"], request["params"]
         if method in tasks.TASKS:
             run = open_runs[rid] = tasks.Run(params.pop("model"))
+            run.progress = lambda fraction, phase, rid=rid: send({"id": rid, "event": "progress", "fraction": fraction, "phase": phase})
             waiting.put((rid, run, tasks.TASKS[method], params))
         elif method == "cancel":
             run = open_runs.get(params["id"])
@@ -94,7 +103,9 @@ def main():
             send({"id": rid, "result": {}})
         else:
             send({"id": rid, "error": {"code": "method", "message": f"unknown method {method}"}})
-    # A task still running is abandoned with the process.
+    # FFmpeg may be blocked on a pipe to a task the kernel stopped watching.
+    for run in tuple(open_runs.values()):
+        run.cancel()
     os._exit(0)
 
 

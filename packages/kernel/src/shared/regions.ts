@@ -2,6 +2,7 @@
 import { creativeInputSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Recipe } from './image'
+import { studioSchema } from './studio'
 
 const input = creativeInputSchema.shape
 export const styleSchema = input.style.unwrap()
@@ -29,6 +30,7 @@ export const motionSchema = z.strictObject({
 export type Motion = z.infer<typeof motionSchema>
 
 export const creationSchema = z.strictObject({
+  studio: studioSchema.optional(),
   regions: z.array(draft).optional(),
   style: input.style,
   snapback: input.snapback,
@@ -65,6 +67,7 @@ export function creationPatch(recipe: Recipe, patch: Partial<Creation>): Pick<Re
   if (!creation.transparent) delete creation.transparent
   if (!creation.snapback) delete creation.snapback
   if (!creation.motion) delete creation.motion
+  if (!creation.studio) delete creation.studio
   return { creation }
 }
 

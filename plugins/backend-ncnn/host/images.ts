@@ -70,17 +70,26 @@ const adapters: (ControlChoice & { id: Pack })[] = [
 const isQwen = (model: string) => model === 'qwenimage21' || model === 'qwenimage21-turbo'
 const accepts = (model: string, adapter: string) => (adapter === 'qwen-control' ? isQwen(model) : model === 'z-image-turbo')
 
-export function imageChoices(available: Available): { models: ModelChoice[]; controls: ControlChoice[] } {
+export function imageChoices(available: Available, annotation: boolean): { models: ModelChoice[]; controls: ControlChoice[] } {
   const installed = pictures.filter((m) => available.has(m.id))
   const controls = adapters.filter((a) => available.has(a.id) && installed.some((m) => accepts(m.id, a.id)))
   const models = installed.map((m) => {
     const compatible = controls.filter((a) => accepts(m.id, a.id))
-    if (!compatible.length) return m
+    const annotate = annotation && isQwen(m.id)
+    if (!compatible.length && !annotate) return m
     const drawable = drawingKinds.filter((kind) => compatible.some((a) => a.kinds.includes(kind)))
     return {
       ...m,
-      capabilities: [...(m.capabilities ?? []), 'control'],
-      ...(drawable.length ? { creative: { ...m.creative, drawing: { kinds: drawable, fullRange: true } } } : {}),
+      ...(compatible.length ? { capabilities: [...(m.capabilities ?? []), 'control'] } : {}),
+      ...(drawable.length || annotate
+        ? {
+            creative: {
+              ...m.creative,
+              ...(annotate ? { studio: { kind: 'annotate' as const, maxInputs: MAX_REFERENCES } } : {}),
+              ...(drawable.length ? { drawing: { kinds: drawable, fullRange: true as const } } : {}),
+            },
+          }
+        : {}),
     }
   })
   return { models, controls }
@@ -91,9 +100,20 @@ export function imageProblem(r: GenerateRequest, available: Available): string |
   if (!model || !available.has(model.id)) return '请先下载所选 NCNN 图片模型'
   const { task, init, mask, control, width, height } = r
   if (r.kind !== 'image' || (task && task !== 'control' && !model.capabilities?.includes(task))) return '当前图片模型不支持这项操作'
-  if (r.firstFrame || r.lastFrame || r.media?.length || r.fps !== undefined || r.duration !== undefined)
+  const studio = r.creation?.studio
+  if (r.firstFrame || r.lastFrame || (!studio && r.media?.length) || r.fps !== undefined || r.duration !== undefined)
     return '生成图片不能使用视频或音频输入'
-  const refs = r.references?.length ?? 0
+  const references = studio ? r.media : r.references
+  const refs = references?.length ?? 0
+  if (studio) {
+    if (studio.kind !== 'annotate' || !isQwen(model.id)) return '批注改图请选择 Qwen-Image 2.1'
+    if (task || init || mask || control || r.references?.length) return '批注改图不能混用其他图片输入或构图'
+    if (!refs || !studio.marks.length || studio.marks.length > 12) return '批注改图需要原图和 1–12 条批注'
+    if (studio.marks.some((m) => m.reference !== undefined && (!Number.isInteger(m.reference) || m.reference < 1 || m.reference >= refs)))
+      return '批注引用的参考图不存在'
+    if (studio.mode === 'strict' && studio.marks.some((m) => m.shape === 'arrow')) return '严格保留区域外像素时不能使用箭头'
+    if (!r.prompt.trim() && !r.planning) return '请填写批注说明'
+  }
   if (refs && !model.imageInputs) return 'Z-Image 不支持参考图，请选择 Qwen-Image 2.1 或 H3-Image'
   if (refs > MAX_REFERENCES) return `最多使用 ${MAX_REFERENCES} 张参考图`
   if (!refs && (task === 'instruct-edit' || task === 'references')) return '请添加参考图'
@@ -126,7 +146,7 @@ export function imageProblem(r: GenerateRequest, available: Available): string |
     if (r.negative.trim() && r.cfg <= 1) return '使用反向提示词时，请将 CFG 设为大于 1 的值'
   }
   if (r.prompt.includes('\0') || r.negative.includes('\0')) return '提示词不能包含空字符'
-  const files = [init?.path, mask, control?.path, ...(r.references ?? [])]
+  const files = [init?.path, mask, control?.path, ...(references ?? [])]
   if (files.some((path) => path !== undefined && !/\.(?:png|jpe?g|webp)$/i.test(path))) return '请输入 PNG、JPEG 或 WebP 图片'
 }
 
@@ -189,7 +209,9 @@ export async function generateImage(e: Execution): Promise<Made> {
   } else if (r.model === 'z-image' && r.negative) args.push('-n', r.negative)
   if (r.model === 'h3image') args.push('--cache-size', '0')
   if (r.init && r.mask) args.push('-i', r.init.path, '-k', r.mask)
-  for (const path of r.references ?? []) args.push('-i', path)
+  // The approved caption and raster overlay are already composed by the kernel; image 1 is the marked original.
+  const references = r.creation?.studio?.kind === 'annotate' ? r.media : r.references
+  for (const path of references ?? []) args.push('-i', path)
   if (r.control) {
     args.push('-c', r.control.path, zImage ? '-w' : '--control-scale', String(r.control.strength))
     if (r.control.adapter === 'z-image-control-tile') args.push('-t')

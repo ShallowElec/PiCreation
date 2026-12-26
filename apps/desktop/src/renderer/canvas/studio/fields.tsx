@@ -1,0 +1,263 @@
+import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
+import { readFilm } from '@picreation/kernel/shared/film'
+import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { currentRevision } from '@picreation/kernel/shared/settingPictures'
+import { studioMedia, type StudioMedia } from '@picreation/kernel/shared/studio'
+import type { MediaKind, StudioKind, StudioSpec, StudioTool } from '@picreation/plugin-api'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { wordsOf } from '../../../shared/failure'
+import { api } from '../../bridge'
+import { Close, Film, Plus } from '../../icons'
+import { holdModal, ownsKeys } from '../../modal'
+import { holds, useStore, type State, type Store } from '../../store'
+
+export type EditorProps<K extends StudioKind> = {
+  store: Store
+  tool: StudioTool
+  spec: Extract<StudioSpec, { kind: K }>
+  media: StudioMedia[]
+  set: (spec: Extract<StudioSpec, { kind: K }>, media?: StudioMedia[], prompt?: string) => void
+  prompt: string
+  setPrompt: (text: string) => void
+}
+
+export const mediaUrl = assetUrl
+const stop = (event: SyntheticEvent) => event.stopPropagation()
+
+/** These portals are children of the canvas in React, including the second dialog opened to choose a file. */
+export function StudioDialog({
+  label,
+  close,
+  children,
+  picker = false,
+}: {
+  label: string
+  close(): void
+  children: ReactNode
+  picker?: boolean
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const name = picker ? 'studio-media' : 'studio'
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    const release = holdModal(name)
+    el.showModal()
+    return () => {
+      release()
+      el.close()
+    }
+  }, [name])
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className={picker ? 'studio-dialog studio-picker' : 'studio-dialog'}
+      aria-label={label}
+      aria-modal="true"
+      onCancel={(e) => {
+        stop(e)
+        e.preventDefault()
+        if (ownsKeys(name)) close()
+      }}
+      onKeyDown={stop}
+      onPointerDown={stop}
+      onPointerMove={stop}
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onMouseUp={stop}
+      onClick={stop}
+      onDoubleClick={stop}
+      onContextMenu={stop}
+      onWheel={stop}
+      onPaste={stop}
+      onDragStart={stop}
+      onDragEnter={stop}
+      onDragLeave={stop}
+      onDragOver={stop}
+      onDrop={(e) => {
+        stop(e)
+        if (e.dataTransfer.files.length) e.preventDefault()
+      }}
+    >
+      {children}
+    </dialog>,
+    document.body,
+  )
+}
+
+const formats = { image: '.jpg,.jpeg,.webp,.png', video: '.mp4,.webm', audio: '.wav,.mp3' }
+const typeName = { image: '图片', video: '视频', audio: '音频' }
+
+interface Choice {
+  name: string
+  kind: MediaKind
+  asset: string
+  poster?: string | undefined
+  media?: StudioMedia
+}
+
+/** Only scan the project while a picker is open. Prefer each card as seen, not the pre-edit version. */
+function projectMedia(nodes: State['doc']['nodes']): Choice[] {
+  const choices: Choice[] = []
+  const seen = new Set<string>()
+  function add(name: string, media: StudioMedia) {
+    if (seen.has(media.asset)) return
+    seen.add(media.asset)
+    choices.push({ name, asset: media.asset, kind: media.kind, poster: media.poster, media })
+  }
+  for (const node of Object.values(nodes)) {
+    const picture = readImage(node)
+    if (!picture) continue
+    const shown = shownResult(picture)
+    if (shown) add(picture.name, studioMedia(shown))
+    picture.results.forEach((result, i) => {
+      if (i !== picture.current) add(`${picture.name} · 结果 ${i + 1}`, studioMedia(result))
+      if (result.tracking) add(`${picture.name} · 蒙版 ${i + 1}`, result.tracking.mask)
+    })
+    picture.recipe?.creation?.studio?.media.forEach((m, i) => add(`${picture.name} · 输入 ${i + 1}`, m))
+  }
+  const { film } = readFilm(nodes)
+  for (const { source } of film.materials) if (!seen.has(source.asset)) choices.push(source)
+  for (const entity of film.entities) {
+    for (const source of currentRevision(entity).references) choices.push({ ...source, name: `${entity.name} · ${source.name}` })
+  }
+  return choices
+}
+
+interface PickerProps {
+  store: Store
+  kinds: MediaKind[]
+  label: string
+  onPick(media: StudioMedia): void
+}
+
+export function MediaPicker(props: PickerProps) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="btn studio-pick" aria-haspopup="dialog" aria-label={props.label} onClick={() => setOpen(true)}>
+        <Plus />
+        {props.label}
+      </button>
+      {open && <Picker {...props} close={() => setOpen(false)} />}
+    </>
+  )
+}
+
+function Picker({ store, kinds, onPick, label, close }: PickerProps & { close(): void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [visit] = useState(() => store.operation())
+  const nodes = useStore(store, (s) => s.doc.nodes)
+  const all = useMemo(() => projectMedia(nodes), [nodes])
+  const [filter, search] = useState('')
+  const query = filter.trim().toLowerCase()
+  const shown = all.filter((c) => kinds.includes(c.kind) && c.name.toLowerCase().includes(query))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const active = useRef(true)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  const pick = async (source: Choice | File) => {
+    if (busy) return
+    const live = () => active.current && visit.here() && holds(store.state, 'edit') && store.state.online
+    if (!live()) return setError('项目已断开或没有编辑权限')
+    setBusy(true)
+    setError('')
+    try {
+      let media: StudioMedia
+      if ('asset' in source) {
+        const m = source.media
+        media = m && (m.kind === 'image' || (m.duration && (m.kind === 'audio' || m.fps))) ? m : await api.studioMediaInfo(source.asset)
+      } else {
+        const image = source.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(source.name)
+        const bytes = image ? new Uint8Array(await source.arrayBuffer()) : undefined
+        if (!live()) return
+        const asset = bytes ? await api.importImage(bytes) : await api.importMedia(source)
+        if (!live()) return
+        media = await api.studioMediaInfo(asset)
+      }
+      if (!live()) return
+      if (!kinds.includes(media.kind)) throw new Error(`请选择${kinds.map((k) => typeName[k]).join('、')}`)
+      onPick(media)
+      close()
+    } catch (e) {
+      if (active.current) setError(wordsOf(e, '未能读取素材，请检查文件后重试').message)
+    } finally {
+      if (active.current) {
+        setBusy(false)
+        if (!live()) setError('项目或连接已更改，未添加素材')
+      }
+    }
+  }
+  return (
+    <StudioDialog picker label={label} close={close}>
+      <header className="studio-header">
+        <strong>{label}</strong>
+        <button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>
+          从本地导入
+        </button>
+        <input
+          type="file"
+          ref={input}
+          hidden
+          aria-label={`本地文件：${label}`}
+          accept={kinds.map((k) => formats[k]).join(',')}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file) void pick(file)
+          }}
+        />
+        <button type="button" className="btn" aria-label="取消选择素材" onClick={close}>
+          <Close />
+        </button>
+      </header>
+      <div className="studio-body">
+        <input
+          className="studio-search"
+          type="search"
+          autoFocus
+          aria-label="搜索项目素材"
+          placeholder="搜索卡片、素材或角色"
+          value={filter}
+          onChange={(e) => search(e.target.value)}
+        />
+        {busy && <p role="status">正在读取素材…</p>}
+        {error && <p role="alert">{error}</p>}
+        {!shown.length && (
+          <p className="quiet">{query ? '未找到匹配的素材' : `暂无${kinds.map((k) => typeName[k]).join('、')}，可从本地导入`}</p>
+        )}
+        <div className="studio-sources">
+          {shown.map((item, index) => {
+            const { kind, name, asset, poster } = item
+            const still = kind === 'image' ? asset : poster
+            return (
+              <button
+                type="button"
+                key={`${asset}:${index}`}
+                disabled={busy}
+                data-tip={name}
+                aria-label={`选择素材：${name}`}
+                onClick={() => void pick(item)}
+              >
+                {still ? (
+                  <img src={thumbUrl(still, 256)} alt="" loading="lazy" draggable={false} />
+                ) : kind === 'video' ? (
+                  <Film />
+                ) : (
+                  <span>音频</span>
+                )}
+                <span>{name}</span>
+                <small>{typeName[kind]}</small>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    </StudioDialog>
+  )
+}

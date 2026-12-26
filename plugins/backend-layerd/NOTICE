@@ -1,0 +1,9 @@
+LayerD - Layer Decomposition for Raster Graphic Designs
+Copyright 2025 Tomoyuki Suzuki
+https://github.com/CyberAgentAILab/LayerD/tree/21aef937a0371614adb4d961f52d02409cb8ecc7
+
+PiCreation adapts LayerD's low-level inference and refinement code for offline
+use. It does not bundle the upstream project's simple-lama-inpainting or
+cr-renderer packages. The BiRefNet and Swin Transformer licence and copyright
+notices are in python/birefnet.py. The separately downloaded LayerD BiRefNet
+and LaMa ONNX weights are not part of this distribution.

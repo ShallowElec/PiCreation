@@ -40,10 +40,11 @@ import {
 import { kindOf, stillOf } from '../shared/media'
 import { ASSET_ID } from '../shared/mediaId'
 import { OWNER } from '../auth'
-import { computeModels, matchesCompute } from '../computeTarget'
+import { computeModels, localStudio, matchesCompute } from '../computeTarget'
 import { KernelError } from '../shared/rpc'
 import { keyReason, notApproved } from '../shared/standing'
 import { runsOf } from '../shared/steps'
+import { studioSummary, studioTitle, type Studio } from '../shared/studio'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { Unpriced } from '../shared/steps'
@@ -55,6 +56,7 @@ import { MAX_TEXT } from './dispatcher'
 import { handle, type Handles } from './handles'
 import { composeView, downscale, sceneOf, type ScenePicture, type SceneText } from './picture'
 import type { ToolContext, ToolRegistry } from './registry'
+import { scenePage } from './storySuggestions'
 
 export interface ReadToolsOptions {
   views: Pick<Views, 'of' | 'active'>
@@ -228,6 +230,8 @@ function brief(
   const spent = spentOn(p)
   const inputs = inputsOf(doc, s.id, handles)
   const prompt = p.recipe && runRecipe(doc, s.id, p.recipe).prompt
+  const current = currentResult(p)
+  const studio = p.recipe?.creation?.studio
   const from = p.recipe ? promptFrom(doc, s.id, handles) : ''
   const own = followsShot(doc, s.id) ? " (its shot's words)" : ''
   const shot = shots.get(p.shotId ?? '')
@@ -237,6 +241,10 @@ function brief(
       ...(shot ? [shot] : []),
       p.recipe ? `${excerpt(p.recipe.model)} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
       state(doc, s.id, runs.get(s.id)),
+      ...(studio ? [studioSummary(studio)] : []),
+      ...(current && kindOf(current) !== 'image' ? [kindOf(current)] : []),
+      ...(current?.layers ? [plural(current.layers.length, 'layer')] : []),
+      ...(current?.tracking ? ['mask and trajectory'] : []),
       ...(p.results.some((r) => r.liked) ? ['liked'] : []),
       plural(p.results.length, 'result'),
       ...(spent.length ? [`cost ${excerpt(costText(spent))}`] : []),
@@ -305,6 +313,7 @@ function drawingText(handle: string, drawing: Drawing): string {
 
 function creativeCapability(tools: CreativeTools | undefined, name: string): boolean {
   if (!tools) return false
+  if (tools.studio && (name === 'studio' || name === tools.studio.kind || name === studioTitle[tools.studio.kind])) return true
   switch (name) {
     case 'regions':
     case 'layout':
@@ -325,6 +334,20 @@ function creativeCapability(tools: CreativeTools | undefined, name: string): boo
     default:
       return !!tools.drawing?.kinds.some((kind) => kind === name)
   }
+}
+
+/** Full brush strokes can span many pages. A small inspection still identifies every input and how to reuse it. */
+function studioView({ spec, media }: Studio) {
+  return { spec, media: media.map(({ asset: _asset, poster: _poster, ...file }, input) => ({ input, ...file })) }
+}
+
+function studioDetail(studio: Studio, handle: string, result?: number) {
+  const view = studioView(studio)
+  const saved = result === undefined ? '' : `, result: ${result}`
+  const data = JSON.stringify(view)
+  const detail =
+    data.length > 10_000 ? `Inputs: ${JSON.stringify(view.media)}. Call inspect_item with studioOffset: 0${saved} for the full spec.` : data
+  return `${studioSummary(studio)}. edit_studio reuse: "${handle}"${saved}. ${detail}`
 }
 
 export function registerReadTools(registry: ToolRegistry, options: ReadToolsOptions): void {
@@ -528,16 +551,28 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '查看卡片',
     description:
       'One picture in full: its saved recipe, effective creative tools and run plan, inactive settings, reusable control drawing, inputs, outputs, results and ' +
-      'edit steps. With images: true, also the picture it shows now, at most 1568 pixels on its longest side. Or one text ' +
+      'edit steps, frozen studio inputs, reusable tracking and editable layers. With images: true, also the picture it shows now or a chosen result or layer, at most 1568 pixels. Or one text ' +
       'or note in full: its name, the pictures a text feeds, and all its words.',
     effect: 'read',
     input: z.object({
       item: z.union([handle('p'), handle('x'), handle('n')]),
       images: z.boolean().default(false).describe('Also return the picture it shows now; costs more context than text'),
+      result: z
+        .int()
+        .positive()
+        .optional()
+        .describe('Also inspect this earlier raw result and any studio recipe, tracking or layers it saved. From 1.'),
+      layer: z.int().positive().optional().describe('With images:true, show this original RGBA layer instead. From 1 at back.'),
+      studioOffset: z
+        .int()
+        .nonnegative()
+        .optional()
+        .describe('Read only the full studio settings as JSON. Start at 0, then pass nextOffset with rev for subsequent chunks.'),
+      rev: z.int().nonnegative().optional(),
     }),
     source: 'builtin',
     does: [],
-    async run({ item, images }, ctx) {
+    async run({ item, images, result: nth, layer, studioOffset, rev: expected }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
       const { handles } = ctx
@@ -570,6 +605,19 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const { p } = s
       // Its prompt and settings are what its file says, which anyone may have written.
       if (p.results.some((r) => r.made && !ran(r))) await ctx.outside(`「${excerpt(p.name)}」的文件信息`)
+      const selected = nth === undefined ? currentResult(p) : p.results[nth - 1]
+      if (nth !== undefined && !selected)
+        throw new KernelError('invalid', `No result #${nth}. Inspect the card without result for the list.`)
+      const saved = selected?.made?.recipe.creation?.studio
+      if (studioOffset !== undefined) {
+        if (studioOffset > 0 && expected !== rev)
+          throw new KernelError('conflict', 'Use rev from the last chunk or start again at studioOffset: 0.')
+        const studio = nth === undefined ? p.recipe?.creation?.studio : saved
+        if (!studio) throw new KernelError('invalid', 'No studio recipe here. Inspect the card and choose a saved result.')
+        return { text: scenePage(JSON.stringify(studioView(studio)), rev, studioOffset).text }
+      }
+      const part = layer === undefined ? undefined : selected?.layers?.[layer - 1]
+      if (layer !== undefined && (!images || !part)) throw new KernelError('invalid', 'Use images:true and a layer listed by inspect_item.')
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const shot = shotNames(doc).get(p.shotId ?? '')
       const lines = [
@@ -581,6 +629,23 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(p.from !== undefined && readImage(doc.nodes[p.from]) ? [`variant of ${handles.of('p', p.from)}`] : []),
         ].join(' · '),
       ]
+      if (nth !== undefined && saved) lines.push(`Result #${nth}: ${studioDetail(saved, own, nth)}`)
+      if (selected?.layers) {
+        lines.push(
+          `Layers of #${nth ?? p.current + 1}, 1-based back to front (edit_layers or export_layers). Use {card:"${own}",layer:1} as studio media:`,
+        )
+        selected.layers.forEach(({ asset: _asset, ...part }, i) => lines.push(`${i + 1}. ${JSON.stringify(part)}`))
+      }
+      if (selected?.tracking) {
+        const { points } = selected.tracking
+        const route =
+          nth === undefined || nth === p.current + 1
+            ? `Set points: "${own}" in a move track (full) or motion (prompt guidance).`
+            : 'To use this older trajectory, supply its points explicitly.'
+        lines.push(
+          `Tracking #${nth ?? p.current + 1}: mask video via {card:"${own}",mask:true,result:${nth ?? p.current + 1}}. ${route} ${JSON.stringify(points)}`,
+        )
+      }
       const info = options.backends(ctx.account ?? OWNER)
       if (p.recipe) {
         const run = runRecipe(doc, item, p.recipe)
@@ -591,12 +656,22 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         lines.push(`Creative tools for these inputs: ${JSON.stringify(plan.tools)}.`)
         if (plan.problem) lines.push(`Cannot run: ${excerpt(plan.problem, 500)}.`)
         if (plan.inactive.length) lines.push(`Saved but inactive: ${plan.inactive.join(', ')}.`)
-        if (plan.creation) lines.push(`Active creative settings only: ${JSON.stringify(plan.creation)}`)
-        if (plan.prompt !== run.prompt) lines.push(`Prompt with motion guidance (not exact tracking): ${JSON.stringify(plan.prompt)}`)
+        const studio = recipe.creation?.studio
+        if (studio) lines.push(`Studio recipe: ${studioDetail(studio, own)}`)
+        if (plan.creation)
+          lines.push(
+            `Active creative settings only: ${JSON.stringify(plan.creation.studio ? { ...plan.creation, studio: plan.creation.studio.kind } : plan.creation)}`,
+          )
+        if (plan.prompt !== run.prompt)
+          lines.push(`${studio ? 'Studio prompt' : 'Prompt with motion guidance (not exact tracking)'}: ${JSON.stringify(plan.prompt)}`)
         if (plan.control) lines.push(`Connected control adapter: ${excerpt(plan.control.name)} (${excerpt(plan.control.id)}).`)
-        lines.push(`Recipe: ${JSON.stringify(refs.length ? run : recipe)}`)
-        const own = info.models.find((m) => m.id === run.model && m.backend === place)?.fields
-        if (own?.length) lines.push(`Its model's own fields, which edit_recipes sets by id in fields: ${own.map(fieldText).join('; ')}.`)
+        const displayed = refs.length ? run : recipe
+        lines.push(
+          `Recipe: ${JSON.stringify(studio ? { ...displayed, creation: { ...displayed.creation, studio: studio.spec.kind } } : displayed)}`,
+        )
+        const ownFields = info.models.find((m) => m.id === run.model && m.backend === place)?.fields
+        if (ownFields?.length)
+          lines.push(`Its model's own fields, which edit_recipes sets by id in fields: ${ownFields.map(fieldText).join('; ')}.`)
         const source = promptSource(doc, item)
         const from = promptFrom(doc, item, handles)
         const { text, follows } = promptOf(doc, item, p.recipe)
@@ -614,7 +689,13 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const drawing = currentResult(p)?.drawing
       if (drawing) lines.push(drawingText(own, drawing))
       const inputs = inputsOf(doc, item, handles)
-      lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')
+      lines.push(
+        inputs.length
+          ? `Inputs: ${inputs.join(', ')}.`
+          : p.recipe?.creation?.studio
+            ? 'No incoming image lines; its inputs are frozen.'
+            : 'No inputs.',
+      )
       const control = inputEdges(doc, item).find(({ role }) => role === 'control')?.edge.from.node
       if (control) {
         const source = readImage(doc.nodes[control])
@@ -646,6 +727,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               ...(kindOf(r) === 'image' ? [] : [`${kindOf(r)}${r.duration === undefined ? '' : ` ${r.duration} s`}`]),
               `${r.width}×${r.height}`,
               ...(made ? (made.seed === undefined ? [] : [`seed ${made.seed}`]) : ['imported']),
+              ...(r.fps ? [`${r.fps} fps`] : []),
+              ...(r.layers ? [plural(r.layers.length, 'layer')] : []),
+              ...(r.tracking ? ['mask and trajectory'] : []),
+              ...(made?.recipe.creation?.studio ? [`restore: ${studioSummary(made.recipe.creation.studio)}`] : []),
               ...(made?.cost ? [`cost ${money(made.cost)}`] : []),
               ...(made?.at === undefined ? [] : [`made ${new Date(made.at).toISOString().slice(0, 16)}Z`]),
               ...(r.liked ? ['liked'] : []),
@@ -668,8 +753,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       }
       handles.saw(withSources(doc, [item]), { rev, document: doc })
       if (!images) return { text: lines.join('\n') }
-      const result = shownResult(p)
-      const still = result && stillOf(result)
+      const result = nth === undefined ? shownResult(p) : selected
+      const still = part?.asset ?? (result && stillOf(result))
       const path = still === undefined ? null : ctx.session.project.assetPath(still)
       if (still === undefined || path === null) {
         lines.push('No image: it shows no picture yet.')
@@ -686,8 +771,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
       'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, creative modes, palette limits, ' +
-      'drawing kinds, video durations and price. Motion is prompt guidance only. Use the id in a recipe. ' +
-      'Pass runsOn directly to create_pictures or edit_recipes unless that backend is already selected.',
+      'drawing kinds, video durations and price. Motion is prompt guidance; move uses native paths. Use edit_studio with the listed studio kind. ' +
+      'Pass the model id and runsOn directly to create_pictures, edit_recipes or edit_studio unless the backend is already selected.',
     effect: 'read',
     input: z.object({
       text: z.string().min(1).optional().describe('Part of the model id or name, in any case'),
@@ -696,7 +781,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         .min(1)
         .optional()
         .describe(
-          'Such as text-to-image, inpaint, regions, palette, style, snapback, transparent, motion, drawing, pose, scribble or lineart.',
+          'Such as text-to-image, inpaint, regions, palette, style, snapback, transparent, motion, drawing, pose, scribble, lineart, studio, annotate, direct, reference, layerd, layered, track, relight, portrait or move.',
         ),
       ready: z.boolean().optional().describe('true: only models that can run now'),
     }),
@@ -708,6 +793,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const blocked = (model: BackendModel) => {
         const b = backends.get(model.backend)
         if (!b) return 'backend unavailable'
+        if (model.capabilities.some((c) => c === 'studio-image' || c === 'studio-video') && !localStudio(model, b))
+          return 'needs a supported local studio backend'
         if (model.approval) return notApproved(model.approval)
         if (model.unfit !== undefined) return model.unfit
         if (model.lacking?.length) return `缺少${model.lacking.join('、')}`
@@ -716,9 +803,21 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       }
       const words = text?.toLowerCase()
       const { compute } = ctx
-      const matches = (m: BackendModel) =>
-        (words === undefined || `${m.id}\n${m.name}${m.fileSuffix ?? ''}`.toLowerCase().includes(words)) &&
-        (capability === undefined || m.capabilities.includes(capability) || creativeCapability(m.creative, capability))
+      const matches = (m: BackendModel) => {
+        const studio = m.creative?.studio
+        if (
+          studio &&
+          capability &&
+          (capability === 'studio' || capability === studio.kind || capability === studioTitle[studio.kind]) &&
+          !localStudio(m, backends.get(m.backend))
+        )
+          return false
+        if (words !== undefined) {
+          const title = studio ? studioTitle[studio.kind] : ''
+          if (!`${m.id}\n${m.name}${m.fileSuffix ?? ''}\n${title}`.toLowerCase().includes(words)) return false
+        }
+        return capability === undefined || m.capabilities.includes(capability) || creativeCapability(m.creative, capability)
+      }
       const candidates = compute ? computeModels(info, compute) : info.models
       const found = candidates.filter((m) => matches(m) && (ready === undefined || (blocked(m) === undefined) === ready))
       // Local backends list every checkpoint they find, so the list is bounded, and what is said of the backends whose
@@ -776,9 +875,12 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               ? [runsOnText(place, m.backend)]
               : []),
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
-          `tiers ${excerpt(m.tiers.join(', '))}`,
+          ...(m.tiers.length ? [`tiers ${excerpt(m.tiers.join(', '))}`] : []),
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
           ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
+          ...(m.creative?.studio
+            ? [localStudio(m, b) ? `edit_studio: ${studioTitle[m.creative.studio.kind]}` : 'studio unavailable on this backend']
+            : []),
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
             ? [`video durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`]
             : []),

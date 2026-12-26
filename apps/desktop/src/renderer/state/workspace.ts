@@ -144,6 +144,8 @@ interface PersonalWorkspace {
   question: string | null
   /** A destination accepted on this page, consumed when the canvas is mounted. */
   canvasHint: (CanvasTarget & { client: string }) | null
+  /** The canvas opens one toolbox, even when the request came from review or the card's menu. */
+  studio: { id: string; result?: number; reuse?: true } | null
   /** The question the person asked to see, by its id, which the card shows before older ones; new each time they ask. */
   askFirst: { id: string } | null
   /** Proposals the person opened for review on this page. Never part of their own prompt or its sent history. */
@@ -231,6 +233,7 @@ export function personalWorkspace(): PersonalWorkspace {
     agentEdit: null,
     question: null,
     canvasHint: null,
+    studio: null,
     askFirst: null,
     agentDrafts: [],
     agentPrompts: [],

@@ -147,6 +147,27 @@ describe('designs in format 6', () => {
   })
 })
 
+it('drops only film source frame rates for format 7, leaving the cut, export, picture and plugin rates intact', () => {
+  const old = { asset: asset(9, 'mp4'), kind: 'video', name: '画面', duration: 4 }
+  const video = { ...old, fps: 29.97 }
+  const still = { asset: asset(8), kind: 'image', name: '封面' }
+  const records = (source: typeof old, cover: typeof still & { fps?: number }) => ({
+    material: { type: 'material', params: { source } },
+    entity: { type: 'entity', params: { revisions: [{ references: [source, still] }, { references: [source] }] } },
+    cut: {
+      type: 'cut',
+      params: { fps: 24, clips: [{ source }, { shotId: 's' }], sounds: [{ source }, { start: ['s', 0, 'picture', 'own'] }] },
+    },
+    export: { type: 'export', params: { fps: 30, video: source, stills: [cover, still, still] } },
+    picture: { type: IMAGE, params: { recipe, results: [video] } },
+    plugin: { type: 'acme.example/picture', params: { source: video } },
+  })
+  const nodes = records(video, { ...still, fps: 24 })
+  const { file, lost } = downgrade({ ...plain, document: { nodes, edges: {} } }, 7)
+  expect(file['document']).toEqual({ nodes: records(old, still), edges: {} })
+  expect(lost).toEqual(['7 处影片素材的原始帧率（保留剪辑和导出帧率）'])
+})
+
 it('takes away every record of a film on the way to format 5, saying how many of each are lost', () => {
   const ids = [
     ...['story/episode-1', 'story/episode-2', 'episode/episode-1', 'episode/episode-2', 'story-version/episode-1/v1'],

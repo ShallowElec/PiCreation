@@ -190,6 +190,17 @@ describe('importing a picture that carries its recipe', () => {
     })
   })
 
+  it.each(['embedded', 'omitted'])(
+    'imports a studio PNG with its recipe %s as pixels, never borrowing a local asset or falling through to a plain request',
+    async (mode) => {
+      const asset = await kernel.importImage(new Uint8Array(await pixels().png().toBuffer()))
+      const studio = { spec: { kind: 'layerd', layers: 2 }, media: [{ kind: 'image', asset, width: 96, height: 64 }] }
+      const picreation = JSON.stringify({ app: 'PiCreation', recipe: mode === 'embedded' ? { ...base, creation: { studio } } : null })
+      const png = await pngWith({ picreation, parameters: 'a boat\nSteps: 9, Seed: 5' })
+      expect(await kernel.pictureInfo(await kernel.importImage(png))).toEqual({ width: 96, height: 64, recipe: null })
+    },
+  )
+
   it('gets back the recipe, name and seed PiCreation exported the picture with', async () => {
     const recipe = { ...base, prompt: '黄昏的灯塔', seed: null, creation: { style: { lighting: '逆光' }, transparent: true } }
     const png = await pixels().png().toBuffer()
@@ -254,7 +265,9 @@ describe('importing a picture that carries its recipe', () => {
       mark: false,
     }
     await kernel.exportPictures(options, join(dir, 'flow-out'), 'job')
-    const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(await readFile(join(dir, 'flow-out', 'flow.png')))))
+    const exported = await readFile(join(dir, 'flow-out', 'flow.png'))
+    expect(exported.includes(sourceId(text))).toBe(false)
+    const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(exported)))
     expect(info.recipe).not.toHaveProperty('source')
   })
 

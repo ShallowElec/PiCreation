@@ -107,11 +107,32 @@ export function commandArgs(entry: CatalogueEntry, args: unknown, ctx: ToolConte
   })
 }
 
+/** Generic document edits cannot supply the media snapshots that only the handle-based studio tools resolve. */
+function suppliesStudioFiles(args: unknown): boolean {
+  if (!isPlainObject(args)) return false
+  const studio = (recipe: unknown) => isPlainObject(recipe) && isPlainObject(recipe.creation) && recipe.creation.studio !== undefined
+  if (studio(args.recipe)) return true
+  const params = args.params
+  if (
+    isPlainObject(params) &&
+    (studio(params.recipe) ||
+      (Array.isArray(params.results) &&
+        params.results.some(
+          (r: unknown) =>
+            isPlainObject(r) && (r.layers !== undefined || r.tracking !== undefined || (isPlainObject(r.made) && studio(r.made.recipe))),
+        )))
+  )
+    return true
+  return [args.nodes, args.items, args.cards].some((list) => Array.isArray(list) && list.some(suppliesStudioFiles))
+}
+
 function invocation(entry: CatalogueEntry, args: unknown, ctx: ToolContext, preview: boolean): Invocation {
   const { actor, session, turn, turnLabel } = ctx
   if (entry.source !== 'command' || !entry.effect) throw new KernelError('invalid', 'Expected a document command from find_action.')
   requireScope(ctx.principal, EFFECT_SCOPE[entry.effect])
   if (session.closed) throw new KernelError('conflict', 'The project changed. Read the open project with read_app first.')
+  if (suppliesStudioFiles(args))
+    throw new KernelError('invalid', 'Use edit_studio or edit_layers with project handles, not embedded source files.')
   const request = { command: entry.id, args }
   const why = sourceRefusal(request, session.bus.document, (asset) => {
     if (preview) return session.project.peekAsset(asset) !== null

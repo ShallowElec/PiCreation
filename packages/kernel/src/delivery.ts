@@ -19,6 +19,7 @@ import {
   day,
   extensionOf,
   fileName,
+  needsProjectMedia,
   resolvePick,
   type ExportOptions,
   type ExportResult,
@@ -51,7 +52,9 @@ export interface Picture {
   duration?: number
   width: number
   height: number
-  /** How it was made, with no path in it (`exportedMade`); null for an imported picture. */
+  /** A studio result cannot be reconstructed from the visible pixels and settings alone. */
+  projectOnly?: true
+  /** How it was made, with no path in it (`exportedMade`); null for an imported picture or a project-only design. */
   recipe: Recipe | null
   seed?: number
   /** The model's name as people read it (`modelTitle`), with no path; none for an imported picture. */
@@ -111,10 +114,11 @@ export async function resolvePictures(
     if (!there) throw new Error(`「${p.name}」的图片文件不在项目文件夹里`)
     const { made } = from
     const recipe = made?.recipe ?? p.recipe
+    const projectOnly = needsProjectMedia(from, recipe)
     const poster = file.poster ? assetPath(file.poster) : null
-    const edits = editsOf(resolved, p, fields)
+    const edits = projectOnly ? [] : editsOf(resolved, p, fields)
     const kind = kindOf(file)
-    const described = describe && made && kind === 'image' ? await describe(made, pick.node) : null
+    const described = describe && made && !projectOnly && kind === 'image' ? await describe(made, pick.node) : null
     const label = await labelOf(file.asset)
     found.push({
       name: p.name,
@@ -125,10 +129,10 @@ export async function resolvePictures(
       ...(file.duration ? { duration: file.duration } : {}),
       width: file.width,
       height: file.height,
-      ...exportedMade(recipe, made?.provenance, p),
+      ...(projectOnly ? { recipe: null, projectOnly: true as const } : exportedMade(recipe, made?.provenance, p)),
       ...(made ? { seed: made.seed } : {}),
       // A model nothing names but its id goes by that, which may hold a path.
-      ...(recipe ? { modelName: pathFree('model', modelName(recipe), p) } : {}),
+      ...(recipe && !projectOnly ? { modelName: pathFree('model', modelName(recipe), p) } : {}),
       edits,
       // ComfyUI's graph is what another tool reopens from a picture; a platform's request body is of use to no reader of it.
       ...(described?.format === 'comfy-api' ? { request: described } : {}),
@@ -212,7 +216,9 @@ export function settingsMetas(
   modelName: (recipe: Recipe) => string,
   fields: StepFields,
 ): ExportMeta[] {
-  return shownSettings(doc, ids).map(({ id, p, recipe, seed, provenance }) =>
+  const shown = shownSettings(doc, ids)
+  if (shown.some(({ p, recipe }) => needsProjectMedia(p.results[p.current], recipe))) return []
+  return shown.map(({ id, p, recipe, seed, provenance }) =>
     metaOf({
       name: p.name,
       ...exportedMade(recipe, provenance, p),
@@ -252,7 +258,7 @@ async function encode(p: Picture, o: Omit<ExportOptions, 'pictures' | 'naming'>,
         : image.webp({ quality: o.quality })
   const bytes = await encoded.toBuffer()
   const labelled = p.label === undefined ? bytes : await labelledPicture(bytes, p.label)
-  return o.metadata ? by.embed(labelled, `image/${o.format}`, metaOf(p)) : labelled
+  return o.metadata && !p.projectOnly ? by.embed(labelled, `image/${o.format}`, metaOf(p)) : labelled
 }
 
 /**

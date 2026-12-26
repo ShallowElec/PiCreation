@@ -92,9 +92,9 @@ function usePasteBlocker(): string | undefined {
 }
 
 /** Asks for files on this computer and hands over those picked, as a drop of them would; nothing when none is. */
-function pickFiles(take: (files: File[]) => void) {
+function pickFiles(imagesOnly: boolean, take: (files: File[]) => void) {
   const input = document.createElement('input')
-  Object.assign(input, { type: 'file', multiple: true, accept: 'image/*,video/*' })
+  Object.assign(input, { type: 'file', multiple: true, accept: imagesOnly ? 'image/*' : 'image/*,video/*' })
   input.addEventListener('change', () => take([...(input.files ?? [])]))
   input.click()
 }
@@ -188,7 +188,7 @@ export function useAdding(a: Adding) {
     } else if (action.do === 'import') {
       // From an empty port, what is imported feeds it, as a file dropped on the port does.
       const into = from.from === 'input' ? { node: from.node, zone: from.role } : undefined
-      pickFiles((files) => {
+      pickFiles(!!into, (files) => {
         const what = incoming(files, () => '')
         if (what) bring.bringIn(what, world, into)
       })

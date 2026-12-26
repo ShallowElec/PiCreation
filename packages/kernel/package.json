@@ -37,6 +37,7 @@
     "@picreation/plugin-api": "workspace:*",
     "@picreation/provider-kit": "workspace:*",
     "@types/node": "^26.6.6",
+    "ag-psd": "34.2.8",
     "typescript": "catalog:",
     "vite": "^8.3.8",
     "zod": "^4.6.7"

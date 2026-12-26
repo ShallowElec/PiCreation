@@ -186,8 +186,11 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
 }
 
 /** Whether what runs made of its cards since a yes to a call of `def` does not matter to that: to a deletion it does. */
-export const resultsAside = ({ effect }: Pick<ToolDef, 'effect'>, acts: readonly Act[]): boolean =>
-  effect !== 'destructive' && !acts.some(({ does }) => does === 'shot.delete' || does === 'shot.replace' || does === 'exportFilm')
+export const resultsAside = ({ effect, name }: Pick<ToolDef, 'effect' | 'name'>, acts: readonly Act[]): boolean =>
+  effect !== 'destructive' &&
+  name !== 'edit_studio' &&
+  name !== 'edit_layers' &&
+  !acts.some(({ does }) => does === 'shot.delete' || does === 'shot.replace' || does === 'exportFilm')
 
 /** What a call does; all its tool can where that is not to be told before the card is there it is to do it to. */
 async function actsIn(def: ToolDef, args: unknown, ctx: ToolContext, later: boolean): Promise<readonly Act[]> {

@@ -144,6 +144,18 @@ it('never replaces another person’s control map when an upload finishes late',
   expect(execute).not.toHaveBeenCalled()
 })
 const at = { at: { x: 0, y: 0 } }
+it('imports a local clip with its measured frame rate, without sending it through picture decoding', async () => {
+  const { store, execute, stored } = importing()
+  const video = { kind: 'video' as const, asset: 'c'.repeat(64) + '.mp4', width: 640, height: 352, fps: 29.97, duration: 3.23 }
+  vi.spyOn(api, 'importMedia').mockResolvedValue(video.asset)
+  vi.spyOn(api, 'studioMediaInfo').mockResolvedValue(video)
+  await importPictures(store, [{ file: new File(['clip'], '灯塔.mp4', { type: 'video/mp4' }) }], at)
+  expect(stored).not.toHaveBeenCalled()
+  expect(execute.mock.calls[0]?.[0]).toMatchObject({
+    command: 'canvas.paste',
+    args: { nodes: [{ params: { name: '灯塔', recipe: null, results: [video] } }] },
+  })
+})
 /** Has the canvas of `store` show the pictures `ids`, as made of files. */
 function stands(store: Store, ids: string[]) {
   const { doc } = store.state

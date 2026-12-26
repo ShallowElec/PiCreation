@@ -113,7 +113,11 @@ async function setup() {
   let lib: Binaries
   const open = async () => {
     lib?.dispose()
-    lib = new Binaries({ dataDir, engines: engineService({ dataDir, downloads, archive: { extract }, process: { run } }) }, busy)
+    lib = new Binaries(
+      { dataDir, process: { run }, engines: engineService({ dataDir, downloads, archive: { extract }, process: { run } }) },
+      busy,
+      () => false,
+    )
     await lib.start()
     return lib
   }

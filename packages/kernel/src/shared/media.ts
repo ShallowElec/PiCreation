@@ -34,7 +34,7 @@ export const stillOf = (media: Pick<MediaAsset, 'asset' | 'kind' | 'poster'>): s
 
 /** Project only playback fields. A source may cross into another project or a peer's view. */
 export function mediaOf(name: string, media: MediaAsset, nodeId?: string) {
-  const { asset, width, height, duration, poster } = media
+  const { asset, width, height, duration, fps, poster } = media
   return {
     asset,
     kind: kindOf(media),
@@ -42,6 +42,7 @@ export function mediaOf(name: string, media: MediaAsset, nodeId?: string) {
     width,
     height,
     ...(duration !== undefined && { duration }),
+    ...(fps !== undefined && { fps }),
     ...(poster !== undefined && { poster }),
     ...(nodeId !== undefined && { nodeId }),
   }

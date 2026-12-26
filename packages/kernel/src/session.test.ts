@@ -1197,6 +1197,88 @@ describe('Session', () => {
     expect(readImage(session.bus.document.nodes[id])?.results[0]?.duration).toBeCloseTo(seconds, 2)
   })
 
+  it('retains separate stacks for identical previews without turning component layers into alternate results', async () => {
+    const composite = picture()
+    const embed = vi.fn(async () => {})
+    const using: SessionBackends = {
+      ...backends,
+      embed,
+      runner: () => ({
+        generate: async (_, hooks) => {
+          const outputs = []
+          for (const [i, data] of [composite, picture(), picture()].entries()) {
+            const file = join(dir, 'part-' + i + '.png')
+            await writeFile(file, data)
+            outputs.push({ kind: 'image' as const, file, mime: 'image/png', width: 96, height: 64 })
+          }
+          await hooks.made(0, { outputs })
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, using)
+    const asset = await photo(session)
+    const id = create(
+      params({
+        count: 1,
+        prompt: '',
+        creation: { studio: { spec: { kind: 'layerd', layers: 2 }, media: [{ kind: 'image', asset, width: 40, height: 30 }] } },
+      }),
+    )
+    for (let run = 0; run < 2; run++) {
+      session.generate([id])
+      await idle()
+    }
+    const { results, current } = readImage(session.bus.document.nodes[id])!
+    expect(results).toHaveLength(2)
+    expect(current).toBe(1)
+    expect(results[0]?.asset).toBe(results[1]?.asset)
+    expect(results[0]?.layers).toHaveLength(2)
+    expect(results[0]?.layers?.[1]?.asset).not.toBe(results[1]?.layers?.[1]?.asset)
+    expect(embed).not.toHaveBeenCalled()
+  })
+
+  it('keeps the mask and timed track attached to a single effect video', async () => {
+    const points = [
+      { x: 0.4, y: 0.2, t: 0 },
+      { x: 0.9, y: 0.3, t: 1 },
+    ]
+    const using: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: async (_, hooks) => {
+          const video = { kind: 'video' as const, mime: 'video/mp4', width: 16, height: 16, duration: 1, fps: 24 }
+          await hooks.made(0, {
+            outputs: [
+              { ...video, file: await mp4('effect.mp4', 24) },
+              { ...video, file: await mp4('mask.mp4', 24) },
+            ],
+            trajectory: points,
+          })
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, using)
+    const asset = await session.project.putFile(await mp4('tracking.mp4', 24))
+    const id = create(
+      params({
+        count: 1,
+        prompt: '',
+        output: 'video',
+        creation: {
+          studio: {
+            spec: { kind: 'track', points: [{ x: 0.4, y: 0.2, frame: 0, positive: true }], effect: 'blur', amount: 0.4 },
+            media: [{ kind: 'video', asset, width: 16, height: 16, duration: 1, fps: 24 }],
+          },
+        },
+      }),
+    )
+    session.generate([id], { actor: 'agent:a', turn: 'track' })
+    await idle()
+    expect(session.generated('track')).toBe(1)
+    expect(readImage(session.bus.document.nodes[id])?.results).toMatchObject([
+      { kind: 'video', tracking: { mask: { kind: 'video', fps: 24 }, points } },
+    ])
+  })
   /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */
   async function posterInto(session: Session, create: (p: ImageParams) => string, b: string) {
     const video = { kind: 'video' as const, asset: `${'1'.repeat(64)}.mp4`, width: 40, height: 30, duration: 5, fps: 24 }

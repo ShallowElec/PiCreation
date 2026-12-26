@@ -2,9 +2,9 @@
  * Getting pictures out of the app: exporting files, a contact sheet of many pictures, and read-only share links. The
  * options are checked with these schemas in the kernel, since a page may run anywhere.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
-import { currentResult, readImage, shownResult, stepChain, type ImageParams, type Result } from './image'
+import { currentResult, readImage, shownResult, stepChain, type ImageParams, type Recipe, type Result } from './image'
 import type { MediaAsset } from './media'
 import { resultsOf, type Step, type StepResult } from './steps'
 
@@ -20,6 +20,18 @@ const pickSchema = z.strictObject({
 })
 export type PicturePick = z.infer<typeof pickSchema>
 type PictureState = NonNullable<PicturePick['state']>
+
+/** Identical pixels can have different editable sources. A repeat of the same design still reuses its result. */
+export function sameGeneration(a: Result, b: Result): boolean {
+  if (a.asset !== b.asset || !equal(a.layers, b.layers) || !equal(a.tracking, b.tracking)) return false
+  const first = a.made?.recipe
+  const second = b.made?.recipe
+  return !(first?.creation?.studio || second?.creation?.studio) || equal(first, second)
+}
+
+export function needsProjectMedia(result: Result | undefined, recipe: Recipe | null): boolean {
+  return !!(result?.layers || result?.tracking || recipe?.creation?.studio)
+}
 
 /** The file to deliver, the result it began as and the edits that led from one to the other. */
 export interface ResolvedPick {
@@ -47,7 +59,7 @@ function stateIn(p: ImageParams, { step, asset, at }: PictureState): ResolvedPic
     return current?.asset === asset ? current : p.results.find((r) => r.asset === asset)
   }
   if (step === null) {
-    const from = original(asset)
+    const from = at === undefined ? original(asset) : p.results.find((r) => r.asset === asset && r.made?.at === at)
     return from && { file: from, from, through: [] }
   }
   const links = stepChain(p)

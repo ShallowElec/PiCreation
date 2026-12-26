@@ -30,7 +30,7 @@ vi.mock(import('./catalog.ts'), async (original) => {
   return { catalog }
 })
 
-async function desktop() {
+async function desktop(gpu = 'bf16-p/s=1/1') {
   const dataDir = await mkdtemp(join(tmpdir(), 'ncnn-desktop-'))
   const dir = join(dataDir, 'models')
   const os = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'
@@ -102,7 +102,29 @@ async function desktop() {
     },
     gpu: { acquire, holding: vi.fn(), devices: async () => [] },
     components: { need: async () => '/bin/ffmpeg' },
-    process: { run },
+    process: {
+      async run(spec: RunSpec) {
+        const emit = (line: string) => spec.onLine?.('stderr', line)
+        if (spec.args[0] === '-h') {
+          emit('Usage: h3-ncnn-vulkan [options]')
+          emit('-f N frames at 24 fps, rounded up (repeat per FL2VA segment)')
+          emit('-i input-image       reference image for editing (repeat 1 to 10 times)')
+          emit('--reference-audio PATH WAV or WebM/MKV audio reference for fl2va or ref2va')
+          emit('--reference-video PATH')
+          emit('--reference-short-edge N')
+          emit('--reference-video-short-edge N')
+          emit('--estimate-memory')
+          return { code: 0, tail: [] }
+        }
+        if (spec.args[0] === '--estimate-memory' && spec.args.includes(spec.command)) {
+          emit(`[0 Vulkan] ${gpu}`)
+          emit('gpu-id = 0')
+          emit('canvas 32x32, 22 frames at 24 fps')
+          return { code: 1, tail: [] }
+        }
+        return run(spec)
+      },
+    },
     editSteps: { register: (id: string, runner: EditStepRunner) => steps.set(id, runner) },
     backends: {
       register(b: Backend) {
@@ -290,15 +312,97 @@ it('limits ControlNet to its installed family, frees the GPU on failure and neve
   expect(run.mock.calls[1]![0].args.slice(-2)).toEqual(['-g', '-1'])
 })
 
-it('prevents removing H3 under Ref2VA and never offers the Vulkan video engine on the CPU', async () => {
+it('downloads only the selected H3 transformer, shares encoders and adds only complete optional modalities', async () => {
   const { backend, lib, queue, complete, cpu } = await desktop()
-  await complete(await queue('h3-ref'))
-  expect(backend.catalog().models.map((m) => m.id)).toEqual(['h3', 'h3-ref'])
-  await expect(lib.remove('h3')).rejects.toThrow('Ref2VA')
+  const tool = (id: string) => backend.catalog().models.find((m) => m.id === id)?.creative?.studio
+  expect(() => lib.download('h3-ref-video')).toThrow('先安装')
+  const ref = await queue('h3-ref')
+  expect(ref.some((f) => f.file.includes('/fl2va/'))).toBe(false)
+  expect(ref.some((f) => f.file.includes('/ref2va/fixed-build/modulations.ncnn.bin'))).toBe(true)
+  expect(ref.some((f) => /encoder_temporal|audio_vae\/encoder|steps50-(?:audio|both)/.test(f.file))).toBe(false)
+  await complete(ref)
+  expect(backend.catalog().models.map((m) => m.id)).toEqual(['h3-ref'])
+  expect(tool('h3-ref')).toEqual({ kind: 'reference', maxInputs: 9 })
+  const video = await queue('h3-ref-video')
+  expect(video.map((f) => f.file).sort()).toEqual(['ncnn/h3/vae/encoder_temporal.ncnn.bin', 'ncnn/h3/vae/encoder_temporal.ncnn.param'])
+  await complete(video.slice(1))
+  expect(tool('h3-ref')?.video).toBeUndefined()
+  await complete([video[0]!])
+  expect(tool('h3-ref')?.video).toBe(true)
+  const refAudio = await queue('h3-ref-audio')
+  expect(refAudio.map((f) => f.file)).toEqual(
+    expect.arrayContaining([
+      'ncnn/h3/audio_vae/encoder.ncnn.bin',
+      'ncnn/h3/transformer/ref2va/fixed-modulations-bf16-steps50-audio.bin',
+      'ncnn/h3/transformer/ref2va/fixed-modulations-bf16-steps50-both.bin',
+    ]),
+  )
+  await complete(refAudio)
+  expect(tool('h3-ref')).toEqual({ kind: 'reference', maxInputs: 15, audio: true, video: true })
+  const base = await queue('h3')
+  expect(base.every((f) => f.file.includes('/fl2va/'))).toBe(true)
+  await complete(base)
+  expect(tool('h3')).toEqual({ kind: 'direct', maxInputs: 12 })
+  const directAudio = await queue('h3-direct-audio')
+  expect(directAudio.map((f) => f.file)).toEqual(['ncnn/h3/transformer/fl2va/fixed-modulations-bf16-steps50-both.bin'])
+  await complete(directAudio)
+  await lib.remove('h3-ref-audio')
+  expect(tool('h3-ref')?.audio).toBeUndefined()
+  expect(tool('h3')?.audio).toBe(true)
+  await lib.remove('h3')
+  expect(tool('h3-ref')?.video).toBe(true)
+  expect(tool('h3')).toBeUndefined()
   cpu()
   expect(backend.catalog().models).toEqual([])
   expect(await backend.check!(await requestFor({ model: 'h3', kind: 'video' }), {})).toMatchObject({
     ok: false,
     reason: expect.stringContaining('Vulkan'),
   })
+})
+
+it('does not queue huge H3 weights when its selected Vulkan device lacks BF16 buffers', async () => {
+  const { lib } = await desktop('bf16-p/s=0/0')
+  expect(lib.state().items.some((i) => i.id === 'h3' || i.id === 'h3-ref')).toBe(false)
+  expect(() => lib.download('h3-ref')).toThrow('BF16')
+  expect(lib.state().items.some((i) => i.id === 'qwenimage21')).toBe(true)
+})
+
+it('does not open planned files, checks real keyframes and handles an infeasible, exit-zero H3 plan without exposing the prompt', async () => {
+  const { backend, queue, complete, run, dataDir } = await desktop()
+  await complete(await queue('h3'))
+  const first = join(dataDir, 'one.png')
+  const last = join(dataDir, 'two.png')
+  const request = await requestFor({
+    model: 'h3',
+    kind: 'video',
+    prompt: '',
+    duration: 22 / 24,
+    fps: 24,
+    media: [first, last],
+    creation: { studio: { kind: 'direct', segments: [{ frames: 22, prompt: 'private shot' }] } },
+  })
+  onTestFinished(() => rm(request.dir, { recursive: true, force: true }))
+  expect(await backend.check!({ ...request, planning: true }, {})).toEqual({ ok: true })
+  expect(await backend.check!(request, {})).toMatchObject({ ok: false, reason: expect.stringContaining('素材') })
+  expect(run).not.toHaveBeenCalled()
+  await writeFile(first, png(64, 64))
+  await writeFile(last, png(64, 64))
+  run.mockImplementationOnce(async ({ args, onLine, log }) => {
+    expect(args[0]).toBe('--estimate-memory')
+    expect(args).toContain('private shot')
+    expect(log?.skip).toBe(true)
+    onLine?.('stderr', 'prompt = private shot')
+    onLine?.('stderr', 'Memory budget RAM 16000 MiB, VRAM 2048 MiB')
+    onLine?.('stderr', 'Estimated minimum with disk paging RAM 1600 MiB, VRAM 3000 MiB')
+    onLine?.(
+      'stderr',
+      'Selected plan exceeds currently available memory. DiT needs at least 1600 MiB RAM and 3000 MiB VRAM with paged weights under this plan',
+    )
+    return { code: 0, tail: [] }
+  })
+  const checked = await backend.check!(request, {})
+  expect(checked.ok).toBe(false)
+  expect(checked.reason).toContain('3000 MiB')
+  expect(checked.reason).not.toContain('private')
+  expect(run).toHaveBeenCalledOnce()
 })

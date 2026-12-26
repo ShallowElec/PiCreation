@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path'
 import type { DownloadInfo, Library, LibraryItem, LibraryState, PluginContext, RunError } from '@picreation/plugin-api'
-import { MODELS, type Model } from './models.ts'
+import { capabilities, MODELS, type Model } from './models.ts'
 
 const active = (d: DownloadInfo) => d.state === 'queued' || d.state === 'running' || d.state === 'paused'
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
@@ -57,7 +57,7 @@ export class Offers implements Library {
       note: model.note,
       size,
       licence: { name: model.licence, commercial: true },
-      capabilities: [model.task],
+      capabilities: capabilities(model),
       ...status,
     }
   }
@@ -85,7 +85,7 @@ export class Offers implements Library {
     void Promise.all(
       model.files.map((f) =>
         this.#app.downloads.enqueue({
-          urls: [`https://huggingface.co/${repo}/resolve/${revision}/${f.path}`],
+          urls: [f.path.startsWith('https://') ? f.path : `https://huggingface.co/${repo}/resolve/${revision}/${f.path}`],
           file: `${folderOf(model)}/${f.name}`,
           into: 'models',
           name: f.name,

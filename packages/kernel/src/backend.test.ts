@@ -25,7 +25,7 @@ import { LOCAL_LANE, RunQueue } from './runs'
 import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
-import { levelOf, placeOf, placesOf, type Input, type Recipe } from './shared/image'
+import { levelOf, placeOf, placesOf, studioRecipe, type Input, type Recipe } from './shared/image'
 import { creativePlan } from './shared/creativePlan'
 import { motionSchema, type Region } from './shared/regions'
 import { placesShown, offerWords, type NamedPlaces, type Offer } from './shared/places'
@@ -1455,6 +1455,99 @@ describe('Backends', () => {
       expect(generate).not.toHaveBeenCalled()
     })
 
+    it('sends a marked guide but restores the original size and unmarked RGBA bytes of a strict edit', async () => {
+      const { backends, generate } = places({ a: [], b: [] })
+      const local: BackendCatalog = {
+        ...catalogOf([]),
+        local: true,
+        models: [
+          { id: 'm', name: 'M', tiers: [], capabilities: ['text-to-image', 'references'], creative: { studio: { kind: 'annotate' } } },
+        ],
+      }
+      backends.catalog('a', local)
+      const source = join(requests.root, 'source.png')
+      await sharp({ create: { width: 87, height: 67, channels: 4, background: { r: 33, g: 55, b: 77, alpha: 0.5 } } })
+        .png()
+        .toFile(source)
+      const original = await readFile(source)
+      const input = { asset: 'a'.repeat(64) + '.png', kind: 'image' as const, width: 87, height: 67 }
+      const traced = studioRecipe(
+        recipe,
+        'm',
+        {
+          media: [input, { ...input, asset: 'b'.repeat(64) + '.png' }],
+          spec: {
+            kind: 'annotate',
+            mode: 'strict',
+            marks: [
+              {
+                shape: 'circle',
+                diameter: 0.08,
+                color: '#ff0000',
+                text: '蓝色车轮',
+                reference: 1,
+                points: [
+                  { x: 0.25, y: 0.25 },
+                  { x: 0.75, y: 0.75 },
+                ],
+              },
+            ],
+          },
+        },
+        '',
+        backends.info(OWNER),
+      )
+      const path = (asset: string) => (asset === input.asset ? source : files(asset))
+      generate.mockImplementation(async (_: string, r: GenerateRequest) => {
+        expect(r.prompt).toContain('参考图 2')
+        expect(r.media?.[1]).toBe(files('b'.repeat(64) + '.png'))
+        const guide = await sharp(r.media![0]!).raw().toBuffer()
+        expect(guide[(r.width / 2 + (r.height / 4) * r.width) * 4]).toBeGreaterThan(200)
+        const file = join(r.dir, 'edit.png')
+        await sharp({ create: { width: 64, height: 64, channels: 3, background: '#0000ff' } })
+          .png()
+          .toFile(file)
+        return { outputs: [{ kind: 'image', mime: 'image/png', file, width: 64, height: 64 }] }
+      })
+      const asked = job([], traced)
+      let restored: Bitmap | undefined
+      await backends.runner(path).generate(asked, {
+        ...hooks(),
+        made: async (_, made) => {
+          restored = await codec.read(made.outputs[0]!.file)
+        },
+      })
+      expect(restored).toMatchObject({ width: 87, height: 67 })
+      const pixel = (x: number, y: number) => [...restored!.data.slice((y * 87 + x) * 4, (y * 87 + x + 1) * 4)]
+      expect(pixel(2, 3)).toEqual([33, 55, 77, 128])
+      expect(pixel(43, 33)).toEqual([0, 0, 255, 255])
+      expect(await readFile(source)).toEqual(original)
+    })
+
+    it('blocks an existing local operation before disclosing any source to a replacement remote runtime', async () => {
+      const { backends, check, generate } = places({ a: [], b: [] })
+      const local: BackendCatalog = {
+        ...catalogOf([]),
+        local: true,
+        models: [{ id: 'm', name: 'M', tiers: [], capabilities: ['studio-image'], creative: { studio: { kind: 'layerd' } } }],
+      }
+      backends.catalog('a', local)
+      const snapshot = studioRecipe(
+        recipe,
+        'm',
+        { media: [{ kind: 'image', asset: 'e'.repeat(64) + '.png', width: 160, height: 160 }], spec: { kind: 'layerd', layers: 4 } },
+        '',
+        backends.info(OWNER),
+      )
+      backends.catalog('a', { ...local, cloud: true })
+      const resolve = vi.fn(files)
+      const asked = job([], snapshot)
+      expect(await backends.check(asked, resolve)).toMatchObject({ ok: false })
+      await expect(backends.runner(resolve).generate(asked, hooks())).rejects.toThrow('本机模型')
+      expect(resolve).not.toHaveBeenCalled()
+      expect(check).not.toHaveBeenCalled()
+      expect(generate).not.toHaveBeenCalled()
+    })
     it('picks up a handed job even when its current inputs would block a new dispatch', async () => {
       const { backends, generate } = places({ a: ['m'], b: [] })
       backends.catalog('a', {

@@ -9,7 +9,7 @@ export interface Model {
   /** Its id among what the plugin offers, and its architecture in the model library. */
   id: string
   name: string
-  task: Capability
+  task: 'segment' | 'remove-background' | 'erase' | 'depth' | 'track' | 'portrait'
   /** What it is for, as the app calls the tool. */
   note: string
   /** The Hugging Face repo and the commit its files are pinned to. */
@@ -17,13 +17,24 @@ export interface Model {
   revision: string
   /** One that allows commercial use, as the app offers these models at a tool, where nothing says otherwise. */
   licence: string
-  /** About how long the task takes on a 12 megapixel photo with four cores, from the start of the server. */
+  /** Estimated seconds per image or video frame on the processor. */
   seconds: number
   /**
-   * All its files. `path` is where one is in the repo and `name` what it is called here: weights in a file of their own
-   * keep their name, by which their graph finds them. `part` is what python/tasks.py calls a file it opens.
+   * `path` is relative to the pinned revision, or a pinned HTTPS URL for weights omitted from an export. `name` is
+   * the local name; external data keeps the name its graph expects. `part` is what Python calls a file it opens.
    */
   files: { part?: string; path: string; name: string; size: number; sha256: string }[]
+}
+
+export function capabilities({ task }: Model): Capability[] {
+  if (task === 'track') return ['studio-video']
+  if (task === 'portrait') return ['studio-image', 'studio-video']
+  return [task]
+}
+
+function graph(part: string, size: number, sha256: string, folder = '') {
+  const name = `${part}.onnx`
+  return { part, path: folder + name, name, size, sha256 }
 }
 
 export const MODELS: Model[] = [
@@ -127,6 +138,55 @@ export const MODELS: Model[] = [
         size: 98798080,
         sha256: 'c4fba31e921953367d8c5348b92296b2bf41f9cef9745ffaca01e2b1653e6d08',
       },
+    ],
+  },
+  {
+    id: 'edgetam-video-onnx',
+    name: 'EdgeTAM',
+    task: 'track',
+    note: '视频追踪 · 导出蒙版和轨迹',
+    repo: 'jax-image-tools/edgetam-video-onnx',
+    revision: '8ca3d3e4169938e65b552cdf14542fde25e8badb',
+    licence: 'Apache-2.0',
+    seconds: 1,
+    files: [
+      graph('vision_encoder', 19826101, '57fe1a2b3d500813fe4987c4209b856920f187ab0b7723d81586b607ea2cffc1'),
+      graph('mask_decoder', 17800677, 'ee24ee1cae6ecc71889912c1893e08b09f645bb63875108ccd180f7218a3647d'),
+      graph('memory_encoder', 6692568, '035b30f8fb1f7c99211ada6eb9d72f0819de819ef94310b14e8147dc97f120ec'),
+      graph('memory_attention', 20914958, '6477d775639905945949508c08a2c652d01e5933c0eb00a02225ae5f6aa1602c'),
+      // The graph export's constants.json describes shapes only. The two learned embeddings live outside the graphs.
+      {
+        part: 'embeddings',
+        path: 'https://raw.githubusercontent.com/jutsuhq/edgetam-onnx/92a71b633c419296137a32e35758c87aa9f480e3/data/edgetam_constants.json',
+        name: 'edgetam_constants.json',
+        size: 15534,
+        sha256: '5decb56c77d9f3f77424bc5599e7c5a8a2cf0bc9abd629fa16a3108c5ad1218b',
+      },
+    ],
+  },
+  {
+    id: 'liveportrait-onnx',
+    name: 'LivePortrait',
+    task: 'portrait',
+    note: '人像表演 · 表情、姿态和视频驱动',
+    repo: 'warmshao/FasterLivePortrait',
+    revision: 'eb937f4bec7186598df2d1f68e1ddbb488ae1de5',
+    licence: 'MIT',
+    seconds: 7,
+    // The selected face boxes replace InsightFace detection. Only LivePortrait's own graphs, including its landmarks.
+    files: [
+      graph(
+        'appearance_feature_extractor',
+        3355896,
+        'd070afccca7f528ffb0ef5052b21588b42225a996661833f7bdede562d1ab921',
+        'liveportrait_onnx/',
+      ),
+      graph('landmark', 114666491, '31d22a5041326c31f19b78886939a634a5aedcaa5ab8b9b951a1167595d147db', 'liveportrait_onnx/'),
+      graph('motion_extractor', 112648514, '219a46174297b2b411bb3c5dce48d3a8c8e07a9d82120a0da21f49f58b67fca6', 'liveportrait_onnx/'),
+      graph('stitching', 182363, '8e33658425e3f1014dc35b28f60ca7459189e8f78f20540262a2fe5ac1dc6ec7', 'liveportrait_onnx/'),
+      graph('stitching_eye', 580926, 'b9a2086c4d757c9be71b9b290d020678406da6a33c6247252c4bb0aeeff48afc', 'liveportrait_onnx/'),
+      graph('stitching_lip', 150609, '101d7025cafdc199b6108c4841c7cdee88451787b01d319a1374b3c78344bf72', 'liveportrait_onnx/'),
+      graph('warping_spade', 421233096, 'b0e7a566db8fba690c23523bcd2faa4f0d13f05418db84a779397a851062ad69', 'liveportrait_onnx/'),
     ],
   },
 ]

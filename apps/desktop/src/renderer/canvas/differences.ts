@@ -29,6 +29,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { regionsOf, styleOf, type Creation, type Motion, type Region } from '@picreation/kernel/shared/regions'
 import { settingsNamed } from '@picreation/kernel/shared/shotPlaces'
+import { studioSummary } from '@picreation/kernel/shared/studio'
 import { tierName } from '../labels'
 
 /** A kind of difference, which has one chip; in the order the chips stand. */
@@ -187,6 +188,12 @@ function creationDifferences(out: Difference[], r: Recipe, s: Recipe) {
     out.push({ kind: 'settings', field: `creation ${field}`, label, values: { then: show(r), now: show(s) } })
   const before = r.creation
   const after = s.creation
+  if (!equal(before?.studio, after?.studio)) {
+    const was = before?.studio
+    const now = after?.studio
+    const changed = was && now && !equal(was.media, now.media)
+    add('studio', changed ? '创作素材与配方' : '创作配方', ({ creation }) => (creation?.studio ? studioSummary(creation.studio) : '无'))
+  }
   if (!equal(before?.regions, after?.regions)) {
     const a = regionsOf(r)
     const b = regionsOf(s)

@@ -41,6 +41,8 @@ export function builtinTools() {
   const edits = editTools({
     ...{ views, catalog: unused, newRecipe: unused, runOn: unused, pluginOf: unused, keptSource: unused, billed: unused },
     ...{ newId: unused, steps: () => [step] },
+    prepared: { add: unused },
+    mediaInfo: unused,
   })
   registry.register(readDocs)
   registry.register(draftProvider)
@@ -60,7 +62,14 @@ export function builtinTools() {
     catalog: unused,
     newRecipe: unused,
     keptSource: unused,
-    routes: { checkFilm: unused, cancelFilm: unused, exportFilm: unused, transcribeFilmSound: unused, filmHasSound: unused },
+    routes: {
+      checkFilm: unused,
+      cancelFilm: unused,
+      exportFilm: unused,
+      transcribeFilmSound: unused,
+      filmHasSound: unused,
+      studioMediaInfo: unused,
+    },
     render: { missing: unused, preview: unused, export: unused },
   })
   registerRunTools(registry, { spend: { estimate: unused } })

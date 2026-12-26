@@ -5,6 +5,7 @@
 import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { creativePlan } from '@picreation/kernel/shared/creativePlan'
 import {
+  blockerButWords,
   canMake,
   castAmong,
   connectBlocker,
@@ -128,6 +129,7 @@ export interface RecipeEdit {
 
 /** A card and any comparison copies keep their own fitted settings. Check each before creating or charging for it. */
 export function pictureInputIssue(doc: ProjectDocument, id: string, recipe: Recipe, backend: State['backend']): string | null {
+  if (recipe.creation?.studio) return blockerButWords(doc, id, backend, recipe)
   if (!backend.models.some((m) => m.id === recipe.model)) return null
   const roles = runSockets(doc, id, recipe, backend)
   const issue = inputIssue(backend, recipe.model, recipe.output, roles)

@@ -20,7 +20,7 @@ import { api } from '../../bridge'
 import { machineCard } from '../../chrome/settings/MachineBilling'
 import { lacksTier } from '../../labels'
 import { jump } from '../../places/places'
-import { lostJob, type State, type Store } from '../../store'
+import { holds, lostJob, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { BLOCKED, blockedTip } from '../../ui/labels'
 import type { NodeActions } from '../ImageNode'
@@ -198,7 +198,8 @@ interface Fix {
  * or engine; a recipe its model cannot make to the model chooser (`model`); what it lacks to its 缺 N 项 menu, which
  * `lacking` opens; an input conflict to a toast naming it; no words to where they are written (`prompt`).
  */
-function openFix(store: Store, stop: Stop, fix: Fix): void {
+function openFix(store: Store, id: string, stop: Stop, fix: Fix): void {
+  if (holds(store.state, 'edit') && readImage(store.state.doc.nodes[id])?.recipe?.creation?.studio) return store.set({ studio: { id } })
   if (stop === 'lacking') fix.lacking()
   else if (stop === 'prompt') fix.prompt()
   else if ('input' in stop) toast(stop.input)
@@ -241,7 +242,7 @@ export function runOrFix(
   if (store.state.quietSample) store.set({ quietSample: false })
   const stop = stopOf(store, id)
   const lost = lostJob(store.state, id)
-  if (stop) openFix(store, stop, { ...fix, model: () => chooseModel(store, id), prompt: () => actions.askPrompt(id) })
+  if (stop) openFix(store, id, stop, { ...fix, model: () => chooseModel(store, id), prompt: () => actions.askPrompt(id) })
   // Its own job and nothing beside it: the models picked to compare are ordered from once the button says so again.
   else if (lost) void api.reconnect(lost.id).catch(act.failed)
   else actions.run(id)
@@ -286,7 +287,7 @@ export function runAll(
   const first = blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
   if (first === undefined || !stop) return
-  openFix(store, stop, {
+  openFix(store, first, stop, {
     choose: () => {
       fix.select(first)
       choosePlace(store, first)

@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-onnx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "name": "ONNX Runtime",
   "description": "在本机选择对象、抠图、擦除和生成深度图，不需要显卡。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-onnx",
   "engines": {
-    "@picreation/plugin-api": "^0.7.2"
+    "@picreation/plugin-api": "^0.7.8"
   },
   "host": "host/index.ts",
   "contributes": {
@@ -16,7 +16,7 @@
       {
         "id": "onnx",
         "name": "ONNX Runtime",
-        "components": ["uv", "python"]
+        "components": ["uv", "python", "ffmpeg"]
       }
     ],
     "pythonEnvs": [

@@ -7,12 +7,24 @@
  * again, until another runtime needs the GPU (`context.gpu`); runs take turns with theirs.
  */
 import { join } from 'node:path'
-import type { Backend, BackendCatalog, Capability, GenerateRequest, JobContext, Made, PluginContext } from '@picreation/plugin-api'
+import type {
+  Backend,
+  BackendCatalog,
+  Capability,
+  CheckResult,
+  GenerateRequest,
+  JobContext,
+  Library,
+  Made,
+  PluginContext,
+} from '@picreation/plugin-api'
 import { runError } from './failure.ts'
 import { choicesFrom, RULES, videoFolders, type Found } from './models.ts'
 import { estimate, progressOf, serverCall, videoCall, vramMode, type ServerCall } from './request.ts'
 import { Server, ServerError } from './server.ts'
+import { checkStudio, studioCall, studioModel } from './studio.ts'
 import { readFolder, videoRow, type VideoRow } from './video.ts'
+import { StudioWeights } from './weights.ts'
 
 /** The id of the Python environment the manifest declares. */
 const ENV = 'diffusers'
@@ -28,7 +40,7 @@ const SCHEDULERS = ['normal', 'karras']
  * the environment installs and every run fails for want of a GPU, so the plugin says so before anything starts.
  */
 const PLATFORM = 'Diffusers 本地引擎需要 Linux 或 Windows 上的 NVIDIA 显卡'
-const NO_MODELS = '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL 模型文件或 diffusers 文件夹'
+const NO_MODELS = '未找到可用的模型：在「模型库」中下载 Qwen-Image-Layered 或 IC-Light，或导入 SD 1.5、SDXL 模型文件或 diffusers 文件夹'
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const unsupported = () => (process.platform === 'linux' || process.platform === 'win32' ? undefined : PLATFORM)
 
@@ -50,7 +62,6 @@ export function activate(context: PluginContext): void {
   const backend = new DiffusersBackend(context)
   context.backends.register(backend)
   for (const rule of RULES) context.models.classify(rule)
-  context.models.onChange(() => backend.find())
   context.settings.onChange(() => backend.changed())
   context.python.onChange(ENV, () => void backend.envChanged())
   context.gpu.onReclaim(() => backend.free())
@@ -61,6 +72,8 @@ export function activate(context: PluginContext): void {
 class DiffusersBackend implements Backend {
   readonly id = 'diffusers'
   readonly #context: PluginContext
+  readonly #studio: StudioWeights
+  readonly library: Library
   readonly #listeners = new Set<() => void>()
   #found: Found = choicesFrom([])
   /** The pipelines of the library's video folders as last read, by path, with the folder's time of change then. */
@@ -72,9 +85,14 @@ class DiffusersBackend implements Backend {
   /** Counts the looks at the environment, so an answer that a later look overtook is dropped. */
   #looks = 0
   #server: Promise<Server> | null = null
+  #offline = false
 
   constructor(context: PluginContext) {
     this.#context = context
+    // Update file availability before the download library notifies its listeners.
+    context.models.onChange(() => this.find())
+    this.#studio = new StudioWeights(context)
+    this.library = this.#studio.library
   }
 
   /**
@@ -120,6 +138,7 @@ class DiffusersBackend implements Backend {
 
   #show(entries: ReturnType<PluginContext['models']['list']>): void {
     this.#found = choicesFrom(entries, new Map([...this.#videos].map(([path, { row }]) => [path, row])))
+    this.#studio.add(entries, this.#found)
     this.changed()
   }
 
@@ -139,7 +158,7 @@ class DiffusersBackend implements Backend {
       profile: vramMode(this.#context.settings.get('vram')),
       ...(problem ? { problem } : {}),
       ...(problem === NO_MODELS ? { noModels: true } : {}),
-      note: '使用本机显卡通过 Hugging Face diffusers 生成图片和视频，也能抠图、选择物体和指令编辑。',
+      note: '用本机显卡生成图片和视频，也能抠图、选择物体、指令编辑、拆层和重新打光。',
       models: this.#found.models,
       capabilities: CAPABILITIES,
       vaes: [],
@@ -188,7 +207,7 @@ class DiffusersBackend implements Backend {
   }
 
   async #launch(python: string): Promise<Server> {
-    const server = await Server.start(this.#context.process, python, this.#context.dataDir)
+    const server = await Server.start(this.#context.process, python, this.#context.dataDir, this.#offline)
     try {
       const hello = await server.request<Hello>('hello')
       this.#context.log(`diffusers ${hello.diffusers}, PyTorch ${hello.torch}, ${hello.device ?? 'no CUDA GPU'}`)
@@ -214,13 +233,36 @@ class DiffusersBackend implements Backend {
     this.#context.gpu.holding(0)
   }
 
+  async #studioCall(r: GenerateRequest): Promise<ServerCall | undefined> {
+    const model = this.#found.sources.get(r.model)
+    if (!r.creation?.studio && !studioModel(model)) return
+    const problem = this.#problem()
+    if (problem) throw new Error(problem)
+    const call = studioCall(r, model, join(r.dir, PICTURE))
+    await checkStudio(r, await this.#context.gpu.devices())
+    return call
+  }
+
+  async check(r: GenerateRequest): Promise<CheckResult> {
+    try {
+      await this.#studioCall(r)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, reason: messageOf(error) }
+    }
+  }
+
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
+    if (r.planning) throw new Error('不能用规划中的占位图片直接生成')
+    const studio = await this.#studioCall(r)
     if (r.kind === 'video') return this.#video(r, job)
     if (r.kind !== 'image') throw new Error('Diffusers 本地引擎只能生成图片和视频')
     const file = join(r.dir, PICTURE)
-    const made = await this.#run<Answer>(r, serverCall(r, this.#found.sources, file), 'image', job)
+    const call = studio ?? serverCall(r, this.#found.sources, file)
+    const made = await this.#run<Answer>(r, call, 'image', job)
+    const files = call.method === 'layered' ? [file, ...(call.params['files'] as string[])] : [file]
     return {
-      outputs: [{ kind: 'image', file, mime: 'image/png', width: made.width, height: made.height }],
+      outputs: files.map((file) => ({ kind: 'image', file, mime: 'image/png', width: made.width, height: made.height })),
       ...(made.seed === undefined ? {} : { seed: made.seed }),
     }
   }
@@ -242,7 +284,9 @@ class DiffusersBackend implements Backend {
   async #run<T extends Answer>(r: GenerateRequest, call: ServerCall, kind: 'image' | 'video', job: JobContext): Promise<T> {
     const label = this.#found.models.find((m) => m.id === r.model)?.name ?? r.model
     // The turn starts before the server does, as its first look at the GPU already takes memory there.
-    const bytes = estimate(this.#found.sources.get(r.model)!.size, kind)
+    const model = this.#found.sources.get(r.model)
+    if (!model) throw new Error('模型已移除，请重新选择模型')
+    const bytes = estimate(model.size, kind)
     const lease = await this.#context.gpu.acquire({ bytes, label, signal: job.signal })
     // Read per run, so a fix that lowered it is what the run it starts gets.
     const vram = vramMode(this.#context.settings.get('vram'))
@@ -257,6 +301,12 @@ class DiffusersBackend implements Backend {
     let cancel: (() => void) | undefined
     let ran = false
     try {
+      // Studio runs use a strictly offline process; an ordinary single checkpoint may need its first config fetch.
+      const offline = method === 'layered' || method === 'relight'
+      if (this.#offline !== offline) {
+        await this.#stop()
+        this.#offline = offline
+      }
       const server = await this.#ready()
       ran = true
       if (signal.aborted) throw signal.reason

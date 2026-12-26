@@ -39,6 +39,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { isPictureAsset } from '@picreation/kernel/shared/mediaId'
 import { stepsOf } from '@picreation/kernel/shared/steps'
+import { studioSummary } from '@picreation/kernel/shared/studio'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
@@ -107,6 +108,7 @@ import {
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
+import { StudioButton } from './studio/Studio'
 
 /** What the inspector shows: the one picture selected, several pictures, or the one frame selected with its pictures. */
 export type Inspected =
@@ -363,11 +365,12 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           />
         </Section>
       )}
-      {recipe?.output === 'image' && <ColabRun key={id} store={store} id={id} run={run} />}
+      {recipe?.output === 'image' && !recipe.creation?.studio && <ColabRun key={id} store={store} id={id} run={run} />}
       {p.results.length > 0 && (
         <Section store={store} name="结果">
           <ResultsStrip store={store} id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
           <MadeStats store={store} made={p.results[p.current]?.made} />
+          {mayEdit && !recipe?.creation?.studio && <StudioButton store={store} id={id} />}
         </Section>
       )}
       {recipe && p.current < p.results.length - 1 && (
@@ -642,6 +645,26 @@ export function RecipeSections({
   const { text } = promptOf(doc, id, recipe)
   const cast = useCast(store, id)
   const sent = runRecipe(doc, id, recipe)
+  const studio = recipe.creation?.studio
+  if (studio)
+    return (
+      <Section store={store} name="创作配方" locked={locked}>
+        <strong>{studioSummary(studio)}</strong>
+        {field('模型', modelTitle(backend, library, recipe))}
+        {field('尺寸', recipe.width + ' × ' + recipe.height)}
+        {recipe.prompt && <FullWords label="全局提示词" text={recipe.prompt} />}
+        {model && model.tiers.length > 1 && field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
+        {taken.seed &&
+          field(
+            '种子',
+            <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
+              {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
+            </Chip>,
+          )}
+        {studio.spec.kind !== 'move' && taken.steps && bodies[1]}
+        {!locked && <StudioButton store={store} id={id} />}
+      </Section>
+    )
   const own = (
     <>
       <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
@@ -1097,16 +1120,17 @@ function PicturesInspector({ store, ids, label, deselect, actions }: Props & { i
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const recipes = ids.flatMap((id) => {
     const recipe = readImage(doc.nodes[id])?.recipe
-    return recipe ? [{ id, recipe }] : []
+    return recipe && !recipe.creation?.studio ? [{ id, recipe }] : []
   })
   const [first] = recipes
+  const runnable = first || ids.some((id) => readImage(doc.nodes[id])?.recipe?.creation?.studio)
   return (
     <Panel
       store={store}
       icon={<Picture />}
       name={label}
       deselect={deselect}
-      foot={mayRun && first && <RunAll store={store} ids={ids} actions={actions} />}
+      foot={mayRun && runnable && <RunAll store={store} ids={ids} actions={actions} />}
     >
       {first && <SharedFields store={store} first={first.recipe} recipes={recipes} locked={!mayEdit} />}
     </Panel>

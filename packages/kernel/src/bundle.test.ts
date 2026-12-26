@@ -185,6 +185,24 @@ describe('a project bundle', () => {
     expect(report.pictures).toBe(2)
   })
 
+  it('retains studio media used only by a recipe, an earlier generation or a hidden layer through cleanup and a bundle', async () => {
+    const [current, previous, composite, hidden] = await Promise.all([1, 2, 3, 4].map((n) => kernel.importImage(png(n))))
+    const source = (asset: string): Recipe => ({
+      ...recipe('渡船'),
+      creation: { studio: { spec: { kind: 'layerd', layers: 2 }, media: [{ asset, kind: 'image', width: 1, height: 1 }] } },
+    })
+    const layers = [{ asset: hidden!, name: '船', visible: false, x: 0, y: 0, opacity: 1, scale: 1 }]
+    const made = { recipe: source(previous!), inputs: [], at: 3 }
+    const id = await picture({ recipe: source(current!), results: [{ asset: composite!, width: 1, height: 1, made, layers }] })
+    expect((await kernel.unusedFiles()).count).toBe(0)
+    const report = await kernel.importProject({ path: await exported() })
+    const restored = readImage((await kernel.session()).document.nodes[id])
+    expect(restored?.recipe).toEqual(source(current!))
+    expect(restored?.results[0]).toMatchObject({ asset: composite, made, layers })
+    for (const [index, asset] of [current, previous, composite, hidden].entries())
+      expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(Buffer.from(png(index + 1)))
+  })
+
   it('keeps a hidden story node, shot order and picture links through export and import', async () => {
     const pictureId = await picture({ results: [] })
     const draft = { ...story, shots: story.shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.map(() => pictureId) })) }

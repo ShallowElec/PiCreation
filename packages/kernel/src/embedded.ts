@@ -17,6 +17,13 @@ import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe, ty
 
 // An importer runs in a plugin's process, so what it answers is checked before the kernel builds on it.
 const ownRecipe = z.preprocess(migrateCreation, recipeSchema)
+// An explicit null or a project-only recipe ends the search. Falling through to stale A1111 text would offer a different job.
+function pixelsOnly(recipe: unknown): boolean {
+  if (recipe === null) return true
+  if (typeof recipe !== 'object' || !('creation' in recipe)) return false
+  const { creation } = recipe
+  return typeof creation === 'object' && creation !== null && 'studio' in creation
+}
 const name = z.string().optional()
 const settingsSchema = z.object({
   prompt: z.string(),
@@ -102,7 +109,7 @@ export interface Listed {
  * can be read from again. What the file sets that the recipe does not take is `unread`.
  */
 function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
-  return (answer: unknown, plugin: string): Omit<FoundRecipe, 'importer'> | null => {
+  return (answer: unknown, plugin: string): Omit<FoundRecipe, 'importer'> | 'project-only' | null => {
     const found = importedSchema.parse(answer)
     const named = found.name === undefined ? {} : { name: found.name }
     if ('settings' in found) {
@@ -131,6 +138,7 @@ function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
         ...(unread.length ? { unread } : {}),
       }
     }
+    if (pixelsOnly(found.recipe)) return 'project-only'
     const own = ownRecipe.safeParse(found.recipe)
     if (!own.success) return null
     // The file the recipe's model came from is in the project it was exported from, not in the file read here.
@@ -154,7 +162,7 @@ export async function embeddedRecipe(
   options: Pick<ReadOptions, 'account' | 'keepsNothing'> = {},
 ): Promise<FoundRecipe | null> {
   const read = await formats.read(file, mime, fromAnswer(base, here, asset), options)
-  return read && { importer: read.by, ...read.value }
+  return read && read.value !== 'project-only' ? { importer: read.by, ...read.value } : null
 }
 
 /**
@@ -170,6 +178,7 @@ export async function embeddedPrompt(
   const promptOf = (answer: unknown) => {
     const found = importedSchema.parse(answer)
     if ('settings' in found) return { prompt: found.settings.prompt }
+    if (pixelsOnly(found.recipe)) return { prompt: '' }
     const own = ownRecipe.safeParse(found.recipe)
     return own.success ? { prompt: own.data.prompt } : null
   }
@@ -194,5 +203,5 @@ export async function textRecipe(
 ): Promise<FoundRecipe | null> {
   const stem = name.replace(/^[\s\S]*[\\/]/, '').replace(/\.[^.]+$/, '')
   const read = await formats.readText(text, name, mime, fromAnswer(base, here, asset, stem), account ? { account } : {})
-  return read && { importer: read.by, ...read.value }
+  return read && read.value !== 'project-only' ? { importer: read.by, ...read.value } : null
 }

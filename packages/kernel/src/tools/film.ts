@@ -211,6 +211,7 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
     }
   }
   if (parts.includes('materials')) {
+    for (const { id } of film.materials) seen.add(filmId('material', id))
     answer['materials'] = film.materials.map(({ id, source: file, tags, collection, created }) => ({
       id: handles.of('m', id),
       source: source(file),
@@ -245,7 +246,7 @@ export function registerFilmTools(registry: ToolRegistry, options: FilmToolsOpti
     name: 'read_film',
     title: '查看影片',
     description:
-      'Read the open episode and cut, or name their handles. JSON includes acceptance (ready pictures, delivery gaps, next step and job for wait_for_run), script, shots and generation cards, settings, timeline in frames, versions and media. Use full for complete records. For a chunk, repeat the same request with rev and offset=nextOffset and join chunks as JSON. Call again after a conflicting edit.',
+      'Read the open episode and cut, or name their handles. JSON includes acceptance (ready pictures, delivery gaps, next step and job for wait_for_run), script, shots and generation cards, settings, timeline in frames, versions and media. Use full for complete records. edit_studio takes a/m media handles, h shot fields and b setting text or references. For a chunk, repeat the same request with rev and offset=nextOffset and join chunks as JSON. Call again after a conflicting edit.',
     effect: 'read',
     source: 'builtin',
     does: [],

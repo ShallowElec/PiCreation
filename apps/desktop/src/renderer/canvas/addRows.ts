@@ -299,7 +299,7 @@ function nodeRows(s: AddSources): AddRow[] {
             action: { do: 'frame' },
             about: { text: '把几张图片框在一起，一起移动和整理' },
           } satisfies AddRow,
-          importRow,
+          { ...importRow, name: '导入图片或视频…' },
           ...plugins.map((e): AddRow => ({
             key: `node:${typeOf(e)}`,
             section: 'nodes',

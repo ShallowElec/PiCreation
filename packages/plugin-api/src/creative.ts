@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { studioSpecSchema, studioToolSchema } from './studio'
 
 const drawing = z.enum(['pose', 'scribble', 'lineart', 'canny', 'depth'])
 const mode = z.enum(['generate', 'reference', 'redraw'])
@@ -7,6 +8,7 @@ const colors = z.int().positive().max(64)
 
 /** A model opts into the editors it understands on the device that produced this catalog. */
 export const creativeToolsSchema = z.strictObject({
+  studio: studioToolSchema.optional(),
   layout: z
     .strictObject({
       modes: z.array(mode).min(1).max(3).refine(distinct),
@@ -42,6 +44,7 @@ const style = z.strictObject({
 
 /** Execution data only. Boxes are fractions [left, top, right, bottom] from the top left, not model coordinates. */
 export const creativeInputSchema = z.strictObject({
+  studio: studioSpecSchema.optional(),
   regions: z.array(region).optional(),
   style: style.optional(),
   transparent: z.literal(true).optional(),

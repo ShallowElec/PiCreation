@@ -2,6 +2,8 @@
 import type { ControlChoice, CreativeInput, CreativeTools, ModelChoice } from '@picreation/plugin-api'
 import type { Offering, Recipe } from './image'
 import { regionProblem, type Motion } from './regions'
+import { costsNothing } from './models'
+import { studioInstructions, studioProblem, studioSize, studioTitle } from './studio'
 
 export interface CreativeSource {
   role: string
@@ -104,6 +106,37 @@ export function creativePlan(
     return plan
   }
   const { tools, inactive } = plan
+  const studio = design?.studio
+  if (stated?.studio) tools.studio = stated.studio
+  if (studio) {
+    const place = info && 'backends' in info ? info.backends.find((b) => b.id === model?.backend) : info
+    if (!tools.studio || !place?.local || !model || !costsNothing(place, model) || ('machine' in place && place.machine)) {
+      plan.problem = `「${studioTitle[studio.spec.kind]}」需要支持此功能的本机模型，请在创作工具箱中重新选择`
+      return plan
+    }
+    if (inputs.length) plan.problem = '创作工具使用配方里的素材，请先断开额外的图片连线'
+    const problem = studioProblem(studio, tools.studio, recipe.output)
+    if (problem) plan.problem ??= problem
+    const size = studioSize(studio)
+    if (
+      size.width !== recipe.width ||
+      size.height !== recipe.height ||
+      (size.fps !== undefined && (size.fps !== recipe.fps || size.duration !== recipe.duration))
+    )
+      plan.problem ??= '素材或镜头与卡片尺寸、时长不一致，请在创作工具箱中重新保存'
+    if (studio.spec.kind === 'move' && studio.spec.steps !== recipe.steps) plan.problem ??= '请在轨迹编辑器中设置采样步数'
+    if (plan.problem) return plan
+    const { spec, prompt } = studioInstructions(studio, recipe.prompt)
+    plan.prompt = prompt
+    plan.creation = { studio: spec }
+    if (design.transparent && spec.kind === 'annotate' && stated?.transparent) plan.creation.transparent = true
+    if (design.regions?.length || design.style || design.motion || design.snapback) inactive.push('其他创作设置')
+    return plan
+  }
+  if (model?.capabilities?.some((c) => c === 'studio-image' || c === 'studio-video')) {
+    plan.problem = '请用「创作工具箱」添加素材并设置参数'
+    return plan
+  }
   if (recipe.output === 'image' && model && info) {
     const ref = inputs.find((i) => i.role === 'reference')
     if (ref) {

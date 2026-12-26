@@ -7,6 +7,9 @@ import { creativeInputs, placeOf, type Offering, type Recipe } from '../shared/i
 import { creationPatch, motionSchema, regionSchema, styleSchema } from '../shared/regions'
 import { KernelError } from '../shared/rpc'
 import { asked } from './asked'
+import { handle } from './handles'
+import type { ToolContext } from './registry'
+import { trackedPoints } from './studioMedia'
 
 const design = z.strictObject({
   regions: asked(
@@ -56,12 +59,12 @@ const design = z.strictObject({
     z
       .strictObject({
         subject: asked('运动主体', motionSchema.shape.subject),
-        points: asked('运动路径', motionSchema.shape.points, { count: '个时间点' }),
+        points: asked('运动路径', z.union([motionSchema.shape.points, handle('p')]), { count: '个时间点' }),
       })
       .nullable()
       .optional()
       .describe(
-        'Video prompt guidance, not exact tracking. Give a subject and 2–16 normalized x,y,t points, origin top left, with t strictly increasing from 0 to 1 over the video. null clears.',
+        'Video prompt guidance, not exact tracking. Give a subject and 2–16 normalized x,y,t points with t increasing from 0 to 1, or set points to a tracking card handle (samples at most 16). For native trajectories use edit_studio with move. null clears.',
       ),
   ),
 })
@@ -73,7 +76,10 @@ export function splitCreation<T extends Changes>({ regions, style, transparent, 
   return { changes: { regions, style, transparent, snapback, motion }, fields }
 }
 
-export function withCreation(recipe: Recipe, changes: Changes): Recipe {
+export function withCreation(recipe: Recipe, changes: Changes, ctx: ToolContext): Recipe {
+  const { motion } = changes
+  if (motion && typeof motion.points === 'string')
+    changes = { ...changes, motion: { subject: motion.subject, points: trackedPoints(ctx, motion.points, 16) } }
   const entries = Object.entries(changes).filter(([, value]) => value !== undefined)
   if (!entries.length) return recipe
   const patch = Object.fromEntries(entries.map(([key, value]) => [key, value ?? undefined]))
@@ -84,7 +90,7 @@ export function withCreation(recipe: Recipe, changes: Changes): Recipe {
 }
 
 /** A page's catalog includes the person's running places; a single backend's catalog needs no choice. */
-const hasPlaces = (info: Offering): info is BackendInfo => 'runsOn' in info
+export const hasPlaces = (info: Offering): info is BackendInfo => 'runsOn' in info
 
 export function planOf(doc: ProjectDocument, id: string, recipe: Recipe, info: Offering, backend?: string, drawing = false): CreativePlan {
   const place = backend ?? (hasPlaces(info) ? placeOf(info, recipe.model) : undefined)

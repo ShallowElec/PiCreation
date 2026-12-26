@@ -9,6 +9,7 @@ import type { AgentMode } from '../shared/agentMode'
 import { OWNER } from '../auth'
 import { money, readImage, sumCosts } from '../shared/image'
 import { stepsOf } from '../shared/steps'
+import { studioSummary } from '../shared/studio'
 import { KernelError } from '../shared/rpc'
 import { nameIn } from '../plain'
 import type { QuestionLine } from '../shared/question'
@@ -132,6 +133,14 @@ export async function previewRun(
 
 /** A person choosing between two runs of the same card needs to see where each stops. */
 function stepOptions(document: ProjectDocument, run: Extract<Request, { nodes: string[] }>): QuestionLine['gives'] {
+  if (run.kind === 'generate')
+    return run.nodes.flatMap((id) => {
+      const card = readImage(document.nodes[id])
+      const studio = card?.recipe?.creation?.studio
+      return card && studio
+        ? [{ title: nameIn(card.name), value: `${studioSummary(studio)} · 使用 ${studio.media.length} 份已保存的项目素材` }]
+        : []
+    })
   if (run.kind !== 'steps') return []
   const gives: QuestionLine['gives'] = []
   if (run.until !== undefined) {

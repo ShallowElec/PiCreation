@@ -61,6 +61,34 @@ it('downloads a model as one: all its files into a folder of its own, pinned to 
   }
 })
 
+it('downloads only the pinned studio graphs and the tracker’s learned host embeddings, not a face detection pack', () => {
+  const { offers, asked } = library()
+  offers.download('edgetam-video-onnx')
+  const tracking = asked.splice(0)
+  expect(tracking.map((f) => f.name).sort()).toEqual([
+    'edgetam_constants.json',
+    'mask_decoder.onnx',
+    'memory_attention.onnx',
+    'memory_encoder.onnx',
+    'vision_encoder.onnx',
+  ])
+  offers.download('liveportrait-onnx')
+  expect(asked.map((f) => f.name).sort()).toEqual([
+    'appearance_feature_extractor.onnx',
+    'landmark.onnx',
+    'motion_extractor.onnx',
+    'stitching.onnx',
+    'stitching_eye.onnx',
+    'stitching_lip.onnx',
+    'warping_spade.onnx',
+  ])
+  for (const file of [...tracking, ...asked]) {
+    expect(file.urls[0]).toMatch(/^https:\/\/(huggingface\.co|raw\.githubusercontent\.com)\/.*\/[a-f0-9]{40}\//)
+    expect(file.sha256).toMatch(/^[a-f0-9]{64}$/)
+    expect(file.into).toBe('models')
+  }
+})
+
 it('says how far the download of all its files is, and calls it off as one', () => {
   const { offers, item, queue, cancel } = library()
   offers.download(sam!.id)

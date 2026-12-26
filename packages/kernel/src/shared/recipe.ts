@@ -41,12 +41,15 @@ import {
   type Recipe,
 } from './image'
 import { migrateCreation } from './creationMigration'
-import { exportedStep, type StepFields } from './exported'
-import { pathFreeRecipe, refHash } from './models'
+import { exportedStep, standaloneRecipe, withoutProjectFiles, type StepFields } from './exported'
+import { refHash } from './models'
+import { KernelError } from './rpc'
 import { migrateStep } from './stepMigration'
 import { stepSchema, stepsOf } from './steps'
 
 export const RECIPE_EXTENSION = '.picreation-recipe.json'
+
+const NEEDS_PROJECT = '参数文件无法携带创作工具所需的素材，请复制整张卡片或导出项目'
 
 const point = z.object({ x: z.number(), y: z.number() })
 
@@ -138,7 +141,8 @@ export function shownSettings(doc: ProjectDocument, ids: readonly string[]) {
  * The recipe file of the pictures among `ids` that have a recipe; imported pictures have none and are left out. Each
  * picture showing an older result made from other settings is written with that result's settings (`shownSettings`).
  * `models` names the model ids the backend knows, and `fields` the settings of each step kind, of which a recipe leaves
- * out those that name a project's file: it is a picture, not a setting.
+ * out those that name a project's file: it is a picture, not a setting. Refuses the whole selection when a studio
+ * recipe needs frozen inputs that the standalone file cannot carry.
  */
 export function recipeFile(
   doc: ProjectDocument,
@@ -163,7 +167,8 @@ export function recipeFile(
     exported: now.toISOString(),
     pictures: chosen.map(({ node, p, recipe, inputs }) => {
       const name = models.find((m) => m.id === recipe.model)?.name
-      const written = pathFreeRecipe(recipe, p)
+      const written = standaloneRecipe(recipe, p, p.results[p.current])
+      if (!written) throw new KernelError('refused', NEEDS_PROJECT)
       return {
         name: p.name,
         size: p.size,
@@ -210,6 +215,7 @@ export function importRecipes(
   // The first fault is enough to tell what is wrong with a file; another kind of file has one under every field.
   if (!parsed.success) return `这不是可用的参数文件：${explainIssues({ issues: parsed.error.issues.slice(0, 1) }, FILE_TITLES)}`
   const { pictures } = parsed.data
+  if (pictures.some((p) => p.recipe.creation?.studio)) return NEEDS_PROJECT
   return {
     nodes: pictures.map((p, i) => {
       // A recipe file holds no project's files, so the file a recipe's model came from is not in the project it comes into.
@@ -218,7 +224,15 @@ export function importRecipes(
         key: String(i),
         type: IMAGE,
         position: { x: at.x + p.position.x, y: at.y + p.position.y },
-        params: { name: p.name, recipe: named(recipe, p.model.name), results: [], current: 0, size: p.size, steps: p.edits, outputs: {} },
+        params: {
+          name: p.name,
+          recipe: named(recipe, p.model.name),
+          results: [],
+          current: 0,
+          size: p.size,
+          steps: p.edits.map(withoutProjectFiles),
+          outputs: {},
+        },
       }
     }),
     edges: pictures.flatMap((p, i) =>
