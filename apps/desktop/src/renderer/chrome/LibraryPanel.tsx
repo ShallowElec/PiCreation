@@ -21,6 +21,7 @@ async function addCard(store: Store, source: FilmSource): Promise<void> {
   const height = source.height ?? (source.kind === 'audio' ? 120 : 512)
   const [position] = placeAround([{ w: NODE_SIZE, h: (NODE_SIZE * height) / width }], { x: 0, y: 0 }, allRects(store))
   const { asset, kind, name, poster, duration } = source
+  const operation = store.operation()
   const result = await send(
     'node.create',
     {
@@ -36,14 +37,13 @@ async function addCard(store: Store, source: FilmSource): Promise<void> {
         outputs: {},
       },
     },
-    undefined,
-    store.state.rev,
-    store.state.documentId,
+    operation,
   )
-  if (!result.ok) return
+  if (!result.ok || !operation.here()) return
   // The canvas looks for the card it is to show among what it draws.
-  await store.caughtUp()
-  goTo(store, { card: (result.result as { id: string }).id })
+  if (await store.received(operation.documentId, result.rev)) {
+    if (operation.here()) goTo(store, { card: (result.result as { id: string }).id })
+  }
 }
 
 export function LibraryPanel({ store, editor }: { store: Store; editor: FilmEditor }) {

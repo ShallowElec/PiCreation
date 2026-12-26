@@ -1,10 +1,11 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { NOTE } from '@picreation/kernel/shared/text'
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import type { Store } from '../../store'
+import { Store } from '../../store'
 import { toast } from '../../toast'
 import { View } from '../view'
 import { useGesture, usePointerGestures } from './usePointerGestures'
@@ -39,10 +40,14 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
   const view = new View()
   const said = { renders: 0, selections: [] as ReadonlySet<string>[], edges: [] as (string | null)[] }
   let handlers: Handlers | undefined
+  const doc = more.doc ?? { nodes: {}, edges: {} }
+  const session = { document: doc, rev: 0, runs: [], principal: { scopes: ['view', 'edit'] }, preferences: {} }
+  const store = more.store ?? new Store(session as unknown as Session, { state: 'idle' })
+  if (!more.store) store.set({ tool })
   const input: Omit<Input, 'state'> = {
-    store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: {}, tool } } as unknown as Store,
+    store,
     view,
-    doc: { nodes: {}, edges: {} },
+    doc,
     rootRef: { current: null },
     local: (e) => ({ x: e.clientX, y: e.clientY }),
     placed: { rectOf: () => null, restOf: () => null, lift: () => undefined, leave: () => undefined, away: () => [] },

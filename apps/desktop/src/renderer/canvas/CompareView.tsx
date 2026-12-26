@@ -200,7 +200,7 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
         setHovered(null)
       } else if (e.key.toLowerCase() === 'l' && hovered && mayEdit) {
         const s = shown.find((x) => x.key === hovered)
-        if (s) void act.likeResult(s.node, s.index, !s.liked)
+        if (s) void act.likeResult(store, s.node, s.index, !s.liked)
       } else if (e.key === 'Enter' && hovered) close(shown.find((x) => x.key === hovered)?.node)
       else if (e.key === '0') setLook(WHOLE)
       else return
@@ -208,7 +208,7 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  }, [close, hovered, mayEdit, page, pages, shown])
+  }, [close, hovered, mayEdit, page, pages, shown, store])
 
   // The share of a slot the pointer is at is the same share of every slot, so one look serves them all.
   const gestures = lookGestures(setLook)
@@ -269,7 +269,7 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
                   <IconButton
                     small
                     label={s.liked ? '取消喜欢 L' : '喜欢 L'}
-                    onClick={() => void act.likeResult(s.node, s.index, !s.liked)}
+                    onClick={() => void act.likeResult(store, s.node, s.index, !s.liked)}
                   >
                     <Heart filled={s.liked} />
                   </IconButton>

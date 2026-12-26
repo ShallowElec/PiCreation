@@ -7,7 +7,7 @@ import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import { act } from 'react'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { logFrom } from './actions/commands'
+import { bindPage } from './actions/commands'
 import { App } from './App'
 import { api, client } from './bridge'
 import { Part, SidePart } from './chrome/Part'
@@ -86,7 +86,7 @@ function app(workspace: 'canvas' | 'script' | 'board' | 'edit') {
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ home: false, workspace })
-  logFrom(store)
+  bindPage(store)
   const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
   return { store, logged, page: mount(<App store={store} />) }
 }

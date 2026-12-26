@@ -64,12 +64,12 @@ export function useReview(
       show: (item) => change((r, stacks) => show(r, stacks, item)),
       like: () => {
         const liking = reviewRef.current && like(reviewRef.current, pictures)
-        if (liking) void act.likeResult(liking.item.node, liking.item.result, liking.liked)
+        if (liking) void act.likeResult(store, liking.item.node, liking.item.result, liking.liked)
       },
       pick: () => {
         const picked = reviewRef.current && pick(reviewRef.current, pictures)
         if (!picked) return
-        void act.setCurrent(picked.item.node, picked.item.result)
+        void act.setCurrent(store, picked.item.node, picked.item.result)
         setReview(picked.review)
       },
       export: () => {
@@ -97,7 +97,7 @@ export function useReview(
         const item = reviewRef.current && currentOf(reviewRef.current, pictures)
         if (!item) return
         // A line carries what its picture shows, so the result becomes the one shown.
-        if (pictures(item.node)?.current !== item.result) void act.setCurrent(item.node, item.result)
+        if (pictures(item.node)?.current !== item.result) void act.setCurrent(store, item.node, item.result)
         change(leave)
         verbs.current?.(item.node).reference(null)
       },

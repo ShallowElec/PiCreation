@@ -1,13 +1,14 @@
 import { activeEpisode, filmId, readFilm, replaceEpisode } from '@picreation/kernel/shared/film'
 import { cardOfShot } from '@picreation/kernel/shared/shots'
+import { storyShot, type Shot } from '@picreation/kernel/shared/shotTable'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
+import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
 import { useCallback } from 'react'
 import { randomId } from '../bridge'
 import type { Point } from '../canvas/camera'
 import { useFilm } from '../film/project'
 import type { Store } from '../store'
 import { applyShots } from './apply'
-import { storyShot, type Shot } from '@picreation/kernel/shared/shotTable'
 
 export type { StoryDraft, StoryShot }
 
@@ -32,14 +33,14 @@ export function useStory(store: Store) {
     [edit, film, episode, id],
   )
   const apply = async (at: Point) => {
-    const { documentId } = store.state
+    const { here } = store.operation()
     if (!(await flush())) throw new Error('保存失败，未添加到画布')
-    if (documentId !== store.state.documentId) throw new Error('项目已切换')
+    if (!here()) throw new Error('项目或页面已切换')
     const { doc } = store.state
-    const { story } = readFilm(doc.nodes).film.episodes.find((e) => e.id === id) ?? { story: plan }
-    const shots = story.shots.flatMap((shot, i) =>
-      cardOfShot(doc, shot.id) ? [] : [{ ...shot, number: shot.number.trim() || String(i + 1) }],
-    )
+    const saved = readFilm(doc.nodes).film.episodes.find((e) => e.id === id)
+    if (!saved) throw new Error('剧集已删除')
+    const { story } = saved
+    const shots = story.shots.flatMap((shot, i) => (cardOfShot(doc, shot.id) ? [] : [{ ...shot, number: shotDisplayNumber(shot, i) }]))
     if (!shots.length && story.shots.length) throw new Error('镜头已在画布上')
     return applyShots(store, { ...story, script: shots.length === story.shots.length ? story.script : '', shots }, at)
   }

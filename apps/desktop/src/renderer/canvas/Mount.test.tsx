@@ -1,6 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
-import { logFrom } from '../actions/commands'
+import { bindPage } from '../actions/commands'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -23,7 +23,7 @@ it('a part of the canvas that failed to draw says so in Chinese, its English for
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
   const store = new Store({ runs: [], principal: { scopes: ['view', 'admin'] } } as unknown as Session, { state: 'idle' })
-  logFrom(store)
+  bindPage(store)
   const page = mount(
     <Mount id="canvas.world.nodes" store={store}>
       <Broken />

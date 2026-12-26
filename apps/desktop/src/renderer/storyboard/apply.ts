@@ -7,7 +7,9 @@ import { shotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotAt } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
+import type { Shot } from '@picreation/kernel/shared/shotTable'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
+import { referenceChoices, shotDisplayNumber, shotPicture } from '@picreation/kernel/shared/storyboard'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
 import type { Point } from '../canvas/camera'
 import { clearSpot } from '../canvas/geometry'
@@ -15,8 +17,6 @@ import { allRects } from '../actions/added'
 import * as image from '../actions/image'
 import { send } from '../actions/commands'
 import type { Store } from '../store'
-import type { Shot } from '@picreation/kernel/shared/shotTable'
-import { referenceChoices, shotPicture } from '@picreation/kernel/shared/storyboard'
 
 export type StoryPlan = StoryDraft
 
@@ -62,7 +62,10 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   if (!plan.shots.length) throw new Error('请先添加镜头')
   const available = new Set(referenceChoices(store.state.doc).map((choice) => choice.id))
   const invalid = plan.shots.findIndex((shot) => shot.imageIds.some((id) => !available.has(id)))
-  if (invalid !== -1) throw new Error(`镜头 ${plan.shots[invalid]?.number || invalid + 1} 的参考图已失效，请重新选择`)
+  if (invalid !== -1) {
+    const number = shotDisplayNumber(plan.shots[invalid]!, invalid)
+    throw new Error(`镜头 ${number} 的参考图已失效，请重新选择`)
+  }
 
   const gap = 80
   const shots = plan.shots.map((shot) => {
@@ -99,7 +102,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
         key: `note-${index}`,
         type: NOTE,
         position: { x, y: top + noteTop },
-        params: { name: `镜头 ${shot.number || index + 1}`, text: words } satisfies TextParams,
+        params: { name: picture.params.name, text: words } satisfies TextParams,
       })
     nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture.params })
     edges.push(...picture.edges)
@@ -121,7 +124,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   const frame = frameAround(boxes, plan.title.trim() || '分镜')
   if (!frame) throw new Error('请先添加镜头')
   nodes.unshift({ key: 'frame', type: FRAME, position: frame.position, params: frame.params })
-  const outcome = await send('canvas.paste', { nodes, edges }, undefined, store.state.rev, store.state.documentId)
+  const outcome = await send('canvas.paste', { nodes, edges }, store.operation())
   if (!outcome.ok) throw new Error('添加到画布失败，请重试')
   const { ids } = outcome.result as { ids: [string, ...string[]] }
   // The store can be one broadcast behind immediately after a command. The returned order is the contract here.

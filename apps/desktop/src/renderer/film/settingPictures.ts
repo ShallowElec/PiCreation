@@ -24,7 +24,7 @@ export function canvasMedia(store: Store): FilmSource[] {
 /** Has card `id` go by the version setting `entityId` is at: its shot, where it follows that, else the card alone. */
 export function updateOnCard(store: Store, id: string, entityId: string): void {
   const p = readImage(store.state.doc.nodes[id])
-  if (p?.cast) void send('image.updateSetting', { id, entityId })
+  if (p?.cast) void send('image.updateSetting', { id, entityId }, { store })
   else if (p?.shotId !== undefined) {
     const shot = p.shotId
     void changeFilm(store, (now) => withLatest(now, entityId, { shot }))

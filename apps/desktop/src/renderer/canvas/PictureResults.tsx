@@ -7,6 +7,7 @@ import { thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/media'
 import { choicesOf, isSame, type Size } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
+import type { Store } from '../store'
 import { CountBadge } from '../ui/labels'
 import { atOnce, maskIn } from './editPage'
 import { pixelsOf } from './MaskTool'
@@ -87,7 +88,7 @@ function Tile({ still, size, mask, large }: { still: string; size: Size; mask: s
   return <img className="part" style={style} src={thumbUrl(still, large || w < 0.5 ? 1024 : 256)} alt="" draggable={false} />
 }
 
-export function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boolean }) {
+export function PictureResults({ store, page, mayEdit }: { store: Store; page: EditPage; mayEdit: boolean }) {
   const { node, link, doc, c } = page
   // A picture lists its own as they came.
   const results = link
@@ -95,9 +96,9 @@ export function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boo
         r,
         on: isSame(r, link.used),
         mask: maskIn(c, r.made.step.settings),
-        use: () => act.chooseVariant(node, link.step.id, r),
+        use: () => act.chooseVariant(store, node, link.step.id, r),
       }))
-    : doc.results.map((r, at) => ({ r, on: at === doc.current, mask: null, use: () => act.setCurrent(node, at) })).reverse()
+    : doc.results.map((r, at) => ({ r, on: at === doc.current, mask: null, use: () => act.setCurrent(store, node, at) })).reverse()
   // What works at once has one result, the last: a strip would come and go over the sliders that are being moved.
   if (results.length < 2 || (c && atOnce(c))) return null
   const choose = (i: number) => {

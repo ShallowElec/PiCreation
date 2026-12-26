@@ -458,7 +458,7 @@ export function usePointerGestures(input: Gestures) {
         const r = byId.get(m.id)?.rect ?? frameById.get(m.id)?.box ?? cardById.get(m.id)?.rect
         if (r) placed.leave(m.id, { x: r.x + g.delta.x, y: r.y + g.delta.y })
       }
-      void act.move(moves)
+      void act.move(store, moves)
     }
     if (g.kind === 'resize' && (g.size.w !== g.from.w || g.size.h !== g.from.h)) act.setFrame(store, g.id, g.size)
     if (g.kind === 'link' && g.rewire) {

@@ -64,7 +64,7 @@ export function OriginalPanel({ store, page, recipe }: { store: Store; page: Edi
           )),
       })}
     >
-      <PictureResults page={page} mayEdit={mayEdit} />
+      <PictureResults store={store} page={page} mayEdit={mayEdit} />
       {p.current < p.results.length - 1 && (
         <OlderSettings key={p.results[p.current]?.asset} store={store} id={node} p={p} recipe={recipe} mayEdit={mayEdit} />
       )}
@@ -128,7 +128,7 @@ export function ImportedPanel({ store, page }: { store: Store; page: EditPage })
         ) : undefined,
       })}
     >
-      <PictureResults page={page} mayEdit={mayEdit} />
+      <PictureResults store={store} page={page} mayEdit={mayEdit} />
       <div className="inspector-stats">
         <Stat label="文件">{doc.name || '未命名'}</Stat>
         {file && (

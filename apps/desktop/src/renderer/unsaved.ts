@@ -198,7 +198,10 @@ export const useLeaveQuestion = (): Question | undefined => useSyncExternalStore
 /** Saves every edit before another project opens on this page, or it is loaded anew; whether the page may go (`giveUp`). */
 export async function saveToOpen(then: Then = '打开'): Promise<boolean> {
   leaveField()
-  return giveUp(await saveAll(), then)
+  await saveAll()
+  // A field or a new card may have received more words while an earlier save was in flight.
+  leaveField()
+  return giveUp(left(), then)
 }
 
 /** What comes instead of the edits given up. */

@@ -5,6 +5,7 @@ import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
+import { goTo } from '../../pages'
 import { useKeyOf, useMenu } from '../../registry'
 import { serverShell } from '../../shell'
 import { holds, type Store } from '../../store'
@@ -154,8 +155,13 @@ export function useAdding(a: Adding) {
     // A card added goes in the window as it is when there is room there; else the camera brings it in once it is made.
     let shown: Rect | undefined
     const inView = () => (shown ??= bring.inView())
-    const placed = (id: string | null, at: Point, size: { w: number; h: number }) =>
-      id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, [id]) : undefined
+    const place = async (created: Promise<string | null>, at: Point, size: { w: number; h: number }) => {
+      const { here } = store.operation()
+      const id = await created
+      if (!id || !here()) return
+      if (!seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView())) await act.bringIntoSight(store, [id])
+      if (here()) setSelection(new Set([id]))
+    }
     if (action.do === 'picture') {
       // The panel 图生视频 opens sets its picture in motion whichever input is picked; a wire let go says no such thing.
       const moves = from.from === 'output' && from.category === 'video' ? from.node : undefined
@@ -174,10 +180,7 @@ export function useAdding(a: Adding) {
       const size = { w: act.NODE_SIZE, h: act.NODE_SIZE }
       const middle = clearSpot(world, size, act.allRects(store), inView())
       const square = { x: middle.x - size.w / 2, y: middle.y - size.h / 2, ...size }
-      void act.frameOver(store, square).then(async (frame) => {
-        await placed(frame, middle, size)
-        if (frame) setSelection(new Set([frame]))
-      })
+      void place(act.frameOver(store, square), middle, size)
     } else if (action.do === 'text' || action.do === 'note') {
       const words = (action.do === 'text' ? act.createText : act.createNote)(store, world, inView())
       setSelection(new Set([words]))
@@ -193,10 +196,7 @@ export function useAdding(a: Adding) {
       // A node's card is as big as its type makes it; it goes in the middle of `world`, clear of the cards there.
       const { w, h } = cardRect({ id: '', type: action.type, position: world, params: {} })
       const middle = clearSpot(world, { w, h }, act.allRects(store), inView())
-      void act.createNode(action.type, { x: middle.x - w / 2, y: middle.y - h / 2 }).then(async (id) => {
-        await placed(id, middle, { w, h })
-        if (id) setSelection(new Set([id]))
-      })
+      void place(act.createNode(store, action.type, { x: middle.x - w / 2, y: middle.y - h / 2 }), middle, { w, h })
     } else if (action.do === 'step') {
       a.openPicture({ node: action.node, tool: kindName(action.step) })
     } else if (action.do === 'command') {
@@ -210,7 +210,7 @@ export function useAdding(a: Adding) {
       if (node && p) navigation.goTo(nodeRect(node, p), { pulse: action.node })
     } else if (action.do === 'connect') {
       if (from.from === 'input') void act.connect(store, action.node, from.node, from.role)
-    } else if (action.do === 'story') store.set({ workspace: 'script', storyAt: world })
+    } else if (action.do === 'story') goTo(store, { workspace: 'script', storyAt: world })
     else if (action.do === 'paste') pasteAt(world)
     else keys.handlers.selectAll(new KeyboardEvent('keydown'))
   }

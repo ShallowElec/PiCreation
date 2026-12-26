@@ -236,7 +236,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     const p = solo ? byId.get(solo)?.p : undefined
     if (!solo || !p || store.state.focus.edit) return
     const next = p.current + by
-    if (next >= 0 && next < p.results.length) void act.setCurrent(solo, next)
+    if (next >= 0 && next < p.results.length) void act.setCurrent(store, solo, next)
   }
   /** Kept from the words of the tool it takes in hand, which take the keys and would otherwise get the letter. */
   const mark = (e: KeyboardEvent, mode: MaskMode) => {
@@ -330,10 +330,10 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       group: () => t.group(),
       ungroup: () => {
         const ungroup = [...selected].filter((i) => frameById.has(i))
-        if (ungroup.length) void act.remove(ungroup)
+        if (ungroup.length) void act.remove(store, ungroup)
       },
-      toFront: () => selected.size && void act.reorder([...selected], 'front'),
-      toBack: () => selected.size && void act.reorder([...selected], 'back'),
+      toFront: () => selected.size && void act.reorder(store, [...selected], 'front'),
+      toBack: () => selected.size && void act.reorder(store, [...selected], 'back'),
       selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
       fitAll: () => (t.page ? t.fitEdit() : navigation.fitAll()),
       fitSelection: () => navigation.fitSelection(),
@@ -410,7 +410,11 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       // One picture also goes as an image, for chat apps and image editors; pasting here still takes the pictures.
       const [only] = copied.nodes
       if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, words).catch(act.failed)
-      if (cut) void act.remove(copied.nodes.map((n) => n.key))
+      if (cut)
+        void act.remove(
+          store,
+          copied.nodes.map((n) => n.key),
+        )
     },
     paste: (e, pointer) => {
       const menu = t.menuPaste.current

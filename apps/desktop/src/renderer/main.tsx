@@ -11,7 +11,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { wordsOf } from '../shared/failure'
 import { App } from './App'
-import { logFrom } from './actions/commands'
+import { bindPage } from './actions/commands'
 import { hearDrafts } from './actions/image'
 import { hearAdded } from './actions/text'
 import { hearExports, importedReport } from './actions/projects'
@@ -37,9 +37,8 @@ try {
   const store = await connect({ imported: imported !== null })
   // The sample board opens to be looked at: what its pictures lack waits until one of them is run.
   store.set({ quietSample: imported?.sample === true })
-  // The page's own lines go to the log only from a page that may write it, which its store tells, and what a failure
-  // leads to opens on it.
-  logFrom(store)
+  // Page commands and log messages need an owner before any edits resume.
+  bindPage(store)
   hearFaults()
   saveBeforeLeaving(store)
   resumeEdits(store)

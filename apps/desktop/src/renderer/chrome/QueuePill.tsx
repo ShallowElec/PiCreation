@@ -387,10 +387,7 @@ function QueueRow({
   const again = useAgainCosts(store, retry ? r : undefined, failure)
   const orders = useStore(store, (s) => ordersAgain(s, r))
   /** The picture's page is on the canvas. */
-  const edit = (step: string) => {
-    goTo(store, {})
-    store.set({ editNode: { node: r.node, state: step } })
-  }
+  const edit = (step: string) => goTo(store, { edit: { node: r.node, state: step } })
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
   return (

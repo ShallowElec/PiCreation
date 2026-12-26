@@ -249,10 +249,10 @@ export const newCast = (
 }
 
 /** Takes setting `entityId` off picture `id` alone; its shot keeps it. */
-export const takeSettingOff = (id: string, entityId: string) => send('image.takeSettingOff', { id, entityId })
+export const takeSettingOff = (store: Store, id: string, entityId: string) => send('image.takeSettingOff', { id, entityId }, { store })
 
 /** Has picture `id` go by all the settings of its shot again. */
-export const followSettings = (id: string) => send('image.setCast', { id })
+export const followSettings = (store: Store, id: string) => send('image.setCast', { id }, { store })
 
 /** What draft `d` says before a text's words join it: its own prompt, or without one the words of the shot it is for. */
 export const draftPrompt = (doc: ProjectDocument, d: Draft): string =>
@@ -310,6 +310,7 @@ const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[]
  * is what tells when it came to it. `ask` names it, and `refused` is told why not, as in `send`.
  */
 async function addPicture(
+  store: Store,
   position: { x: number; y: number },
   params: ImageParams,
   lines: PastedLine[],
@@ -318,7 +319,7 @@ async function addPicture(
   refused?: (why: Worded) => void,
   visit?: string,
 ): Promise<string | null | undefined> {
-  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, refused, visit)
+  const add = (command: string, args: unknown) => send(command, args, { store, id: ask, refused, visit })
   const alone = !lines.length && params.shotId === undefined
   const outcome = alone
     ? await add('node.create', { type: IMAGE, position, params })
@@ -356,7 +357,7 @@ export async function createPicture(
   if (!ask) return null
   if (ask !== draft.ask) asks(ask)
   const { x, y } = draftRect(draft)
-  const id = await addPicture({ x, y }, ask.params, ask.lines, ask.use, ask.id, refused, visit)
+  const id = await addPicture(store, { x, y }, ask.params, ask.lines, ask.use, ask.id, refused, visit)
   if (id === null) asks(undefined)
   return id ?? null
 }
@@ -509,7 +510,7 @@ async function vary(store: Store, id: string, price: ShownPrice | undefined): Pr
   const lines = sameInputs(store.state.doc, id, NEW)
   const planned = [{ on: id, recipe: runRecipe(store.state.doc, id, recipe), ...(price && { price }) }]
   const agreed = await started([], { planned })
-  const created = agreed && (await addPicture(at, params, lines))
+  const created = agreed && (await addPicture(store, at, params, lines))
   if (!created) return null
   if (!isCut()) await startedPlanned([created], planned, agreed)
   return created
@@ -1021,8 +1022,8 @@ function setAsk(store: Store, id: string, of: string, { nodes, edges }: Pasted) 
 }
 
 /** Adds the cards of `ask`, and keeps their ids with it; null where the kernel refused, undefined where its answer was lost. */
-async function addSet(ask: SetAsk, forget: () => void): Promise<string[] | null | undefined> {
-  const outcome = await send('canvas.paste', { nodes: ask.nodes, edges: ask.edges }, undefined, undefined, undefined, ask.id)
+async function addSet(store: Store, ask: SetAsk, forget: () => void): Promise<string[] | null | undefined> {
+  const outcome = await send('canvas.paste', { nodes: ask.nodes, edges: ask.edges }, { store, id: ask.id })
   if (!outcome.ok) {
     if (outcome.rev < 0 || outcome.code === 'unsaved') return undefined
     forget()
@@ -1099,7 +1100,7 @@ async function orderComparison(store: Store, id: string, others: ModelPick[], sa
     if (!heard.lost && !again) forget()
     return []
   }
-  const ids = await addSet(ask, forget)
+  const ids = await addSet(store, ask, forget)
   // Refused, the picture itself runs all the same; unheard of, the picks stay for the press that asks again.
   if (ids === null) return [id]
   if (!ids || isCut()) return []
@@ -1228,7 +1229,7 @@ async function orderSweep(
     if (!again) forget()
     return null
   }
-  const [frame, ...ids] = (await addSet(ask, forget)) ?? []
+  const [frame, ...ids] = (await addSet(store, ask, forget)) ?? []
   if (!frame) return null
   const box = { ...ask.nodes[0]!.position, w, h }
   const starts = ids.filter((_, i) => starting[i])

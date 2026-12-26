@@ -980,7 +980,6 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
     const [selection, setSelection] = useState(NOTHING)
     seen.drafting = useDraft({
       store,
-      runs: new Map(),
       byId: items,
       selection,
       setSelection,

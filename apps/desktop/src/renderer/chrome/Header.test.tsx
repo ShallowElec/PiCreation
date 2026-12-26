@@ -367,11 +367,11 @@ it('says why, and what the system said of it, where a mask stored again from the
 })
 
 it('writes a project’s file again on 重试', async () => {
-  const sent = vi.spyOn(commands, 'send').mockResolvedValue({ ok: true, rev: 0, result: null } as never)
+  const sent = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 3, result: null })
   const shown = mount(<Header store={page({ at: 'script', saved: { state: 'failed', reason: '磁盘已满' } })} />)
   await shown.click('重试')
   await shown.settle()
-  expect(sent).toHaveBeenCalledWith('film.save', { put: [], remove: [] }, undefined, 3, 'tide')
+  expect(sent).toHaveBeenCalledWith({ command: 'film.save', args: { put: [], remove: [] }, baseRev: 3, documentId: 'tide' })
 })
 
 it.each([

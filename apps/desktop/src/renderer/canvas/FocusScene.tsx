@@ -133,15 +133,15 @@ export function useFocusView({
 }
 
 /** Puts older result `card` of picture `id` in use. */
-const putInUse = (id: string, card: ResultCard) =>
-  void (card.step === null ? act.setCurrent(id, card.nth - 1) : act.chooseVariant(id, card.step, card.result))
+const putInUse = (store: Store, id: string, card: ResultCard) =>
+  void (card.step === null ? act.setCurrent(store, id, card.nth - 1) : act.chooseVariant(store, id, card.step, card.result))
 
 /**
  * What the keys and the wheel do in 3D view `focus`: choose the `i`th card around the picture, or put it down when it is
  * the one chosen; go `by` places through the cards of its kind (`stepCard`); put an older result chosen in use where the
  * page may edit, or open an input chosen (`openInput`); and put a card chosen down, false with none.
  */
-export function focusKeysOf(focus: FocusView, mayEdit: boolean, openInput: (node: string) => void) {
+export function focusKeysOf(store: Store, focus: FocusView, mayEdit: boolean, openInput: (node: string) => void) {
   return {
     pick: (i: number) => {
       const card = cardsAround(focus.cards)[i]
@@ -150,7 +150,7 @@ export function focusKeysOf(focus: FocusView, mayEdit: boolean, openInput: (node
     step: (by: -1 | 1) => focus.choose(stepCard(focus.cards, focus.chosen, by)),
     use: () => {
       const card = focus.chosen
-      if (card?.kind === 'result' && mayEdit) putInUse(focus.id, card)
+      if (card?.kind === 'result' && mayEdit) putInUse(store, focus.id, card)
       else if (card && 'from' in card) openInput(card.from)
     },
     putDown: () => {
@@ -408,7 +408,7 @@ export const FocusScene = memo(function FocusScene({
                     className="focus-use"
                     onClick={(e) => {
                       e.stopPropagation()
-                      putInUse(id, card)
+                      putInUse(store, id, card)
                     }}
                   >
                     <icon.Pick />

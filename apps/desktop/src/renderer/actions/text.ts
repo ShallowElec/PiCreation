@@ -205,7 +205,7 @@ async function askNow(store: Store, key: string, isAgain = false): Promise<void>
     if (card()?.node) change(store, key, { notMade: { ...why, retry: () => void ask(store, key) } })
   }
   let why: Worded | undefined
-  const outcome = await send(asks.command, asks.args, undefined, undefined, undefined, asks.id, (said) => (why = said))
+  const outcome = await send(asks.command, asks.args, { store, id: asks.id, refused: (said) => (why = said) })
   if (!outcome.ok) {
     const isRefused = outcome.rev >= 0 && outcome.code !== 'unsaved'
     if (isRefused) {
@@ -231,7 +231,7 @@ async function askNow(store: Store, key: string, isAgain = false): Promise<void>
     const { edges = [] } = asks.args as { edges?: { replace?: string }[] }
     const isNewest = store.state.history.undoRev === outcome.rev
     const isEmpty = readWords(store.state.doc.nodes[made])?.text === ''
-    if (isEmpty) await (isNewest || edges.some((e) => e.replace) ? undoStep(store, outcome.rev) : remove([made]))
+    if (isEmpty) await (isNewest || edges.some((e) => e.replace) ? undoStep(store, outcome.rev) : remove(store, [made]))
     await store.caughtUp()
     // Someone may have written on it, or a later step be in the way.
     return store.state.doc.nodes[made] ? change(store, key, { id: made, closing: undefined }) : drop(store, key)

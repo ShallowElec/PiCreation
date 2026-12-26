@@ -506,7 +506,7 @@ export function cardActions(
       group: 'stack',
       icon: <icon.ToFront />,
       hint: key('toFront'),
-      run: () => void act.reorder(ids, 'front'),
+      run: () => void act.reorder(store, ids, 'front'),
     },
     mayEdit && {
       id: 'back',
@@ -514,7 +514,7 @@ export function cardActions(
       group: 'stack',
       icon: <icon.ToBack />,
       hint: key('toBack'),
-      run: () => void act.reorder(ids, 'back'),
+      run: () => void act.reorder(store, ids, 'back'),
     },
     one &&
       mayEdit &&

@@ -6,16 +6,15 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
+import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { PanelButton } from '../chrome/PanelButton'
 import * as icon from '../icons'
 import type { Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
-import { ImportSummary } from './ImportSummary'
+import { ShotImport, ShotImportButton } from './ShotImport'
+import { findSourceRange, isSourceChanged, resolveShotMedia, ShotThumbImage, type ShotRefStatus } from './shotPresentation'
 import { ShotState } from './ShotState'
-import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
 import { ShotSteps } from './ShotSteps'
-import { findSourceRange, isSourceChanged, resolveShotMedia, ShotThumbImage, type ShotRefStatus } from './StoryEditor'
 
 export interface SelectionSpan {
   start: number
@@ -124,7 +123,6 @@ export function ScriptWorkspace({
   onOpenBoard(): void
 }) {
   const scriptId = useId()
-  const importId = useId()
   const shellRef = useRef<HTMLElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const litRef = useRef<HTMLButtonElement>(null)
@@ -300,12 +298,7 @@ export function ScriptWorkspace({
               <icon.Copy />
               <span>复制指令</span>
             </button>
-            {mayEdit && (
-              <PanelButton className="story-btn sm" open={importOpen} set={onToggleImport}>
-                <icon.Import />
-                <span>导入分镜</span>
-              </PanelButton>
-            )}
+            {mayEdit && <ShotImportButton open={importOpen} set={onToggleImport} />}
             {tools}
           </div>
         </header>
@@ -320,28 +313,7 @@ export function ScriptWorkspace({
         )}
 
         {importOpen && mayEdit && (
-          <section className="story-import-panel" aria-label="粘贴分镜表">
-            <div className="story-import-head">
-              <label htmlFor={importId}>粘贴分镜表</label>
-              <span className="story-import-help">点击「复制指令」才会复制剧本。粘贴到外部 Agent 获取分镜表。</span>
-            </div>
-            <textarea
-              id={importId}
-              aria-label="粘贴分镜表"
-              value={importedText}
-              placeholder="支持 Markdown 表格或从表格软件复制的内容"
-              onChange={(event) => onChangeImported(event.target.value)}
-            />
-            <div className="story-import-actions">
-              <ImportSummary text={importedText} />
-              <button type="button" className="story-btn sm" onClick={onToggleImport}>
-                取消
-              </button>
-              <button type="button" className="story-btn sm primary" disabled={!importedText.trim()} onClick={onImportTable}>
-                确认导入
-              </button>
-            </div>
-          </section>
+          <ShotImport text={importedText} onChange={onChangeImported} onEntry={onToggleImport} onSubmit={onImportTable} />
         )}
 
         <div className="script-spread">
@@ -493,6 +465,7 @@ export function ScriptWorkspace({
                 </button>
               </div>
               {plan.shots.map((shot, index) => {
+                const num = shotDisplayNumber(shot, index)
                 const linkedId = linked(shot.id)
                 const media = resolveShotMedia(doc, shot, linkedId)
                 const refStatus = refOf(shot)
@@ -510,12 +483,7 @@ export function ScriptWorkspace({
                       className={`script-shot-thumb${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
                     >
                       {media.url ? (
-                        <ShotThumbImage
-                          key={media.url}
-                          src={media.url}
-                          alt={`镜头 ${shotDisplayNumber(shot, index)}`}
-                          fallback="暂无封面"
-                        />
+                        <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无封面" />
                       ) : refStatus.needsAttention ? (
                         <icon.Alert />
                       ) : (
@@ -525,7 +493,7 @@ export function ScriptWorkspace({
                     </div>
                     <div className="script-shot-copy">
                       <div className="script-shot-top">
-                        <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
+                        <span className="mono story-num">{num}</span>
                         <ShotState
                           store={store}
                           shot={shot.id}

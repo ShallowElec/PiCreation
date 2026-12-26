@@ -5,4 +5,4 @@ import type { Store } from '../store'
 import { send } from './commands'
 
 /** Saves `area` of the world as a view after the others. */
-export const saveView = (store: Store, area: Rect) => send('node.create', { type: VIEW, ...newView(store.state.doc, area) })
+export const saveView = (store: Store, area: Rect) => send('node.create', { type: VIEW, ...newView(store.state.doc, area) }, { store })

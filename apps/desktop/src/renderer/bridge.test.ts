@@ -224,6 +224,56 @@ it('refuses a new order but lets a lost job wait for the session refresh at no c
   expect(asked.slice(before)).toEqual(['rpc/session []', `rpc/reconnect ["${job}"]`])
 })
 
+it('keeps undo before redo when the offline timeout expires midway through the session refresh', async () => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const refresh = Promise.withResolvers<void>()
+  bridge.onConnection((state) => state === 'online' && refresh.promise)
+  const undo = bridge.api.undo()
+  await vi.advanceTimersByTimeAsync(500)
+  up()
+  const before = asked.length
+  opened.at(-1)?.['open']?.()
+  const redo = bridge.api.redo()
+  await vi.advanceTimersByTimeAsync(16_000)
+  expect(asked.slice(before)).toEqual([])
+  refresh.resolve()
+  await Promise.all([undo, redo])
+  expect(asked.slice(before)).toEqual(['rpc/undo []', 'rpc/redo []'])
+})
+
+it('holds edits and refuses spending throughout a session refresh even when HTTP stayed up', async () => {
+  const { bridge, opened, asked } = await dropped(200, {})
+  const refresh = Promise.withResolvers<void>()
+  bridge.onConnection((state) => state === 'online' && refresh.promise)
+  await vi.advanceTimersByTimeAsync(500)
+  const before = asked.length
+  opened.at(-1)?.['open']?.()
+  const undo = bridge.api.undo()
+  await vi.advanceTimersByTimeAsync(16_000)
+  await expect(bridge.api.run(['p'])).rejects.toMatchObject({ message: '未连接，未生成' })
+  expect(asked.slice(before)).toEqual([])
+  refresh.resolve()
+  await undo
+  expect(asked.slice(before)).toEqual(['rpc/undo []'])
+})
+
+it('ignores a pause answered to the old stream’s session after the new one has caught up', async () => {
+  const { bridge, opened, states, up } = await dropped(503, STARTING)
+  const late = Promise.withResolvers<Response>()
+  bridge.onConnection((state) => state === 'online' && bridge.api.session())
+  await vi.advanceTimersByTimeAsync(500)
+  up()
+  vi.stubGlobal('fetch', vi.fn(globalThis.fetch).mockReturnValueOnce(late.promise))
+  opened.at(-1)?.['open']?.()
+  opened.at(-1)?.['error']?.()
+  await vi.advanceTimersByTimeAsync(500)
+  opened.at(-1)?.['open']?.()
+  await vi.advanceTimersByTimeAsync(0)
+  late.resolve(Response.json({ code: 'paused' }, { status: 503 }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(states.at(-1)).toBe('online')
+})
+
 it('still refuses spending when the kernel answers but the event stream is offline', async () => {
   const { bridge, opened, asked } = await dropped(200, {})
   await vi.advanceTimersByTimeAsync(500)

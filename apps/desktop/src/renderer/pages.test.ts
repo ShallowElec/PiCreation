@@ -30,6 +30,38 @@ it.each<[string, Workspace, Target, object]>([
   expect(store.state).toMatchObject(there)
 })
 
+it('publishes the board and its shot together without first deselecting the cards on the script page', () => {
+  const store = windowOn('script')
+  store.set({ selected: new Set(['p']), focusShot: 'old', focusClip: 'clip' })
+  const seen: unknown[] = []
+  store.subscribe(() => {
+    const { workspace, focusShot, focusClip, selected } = store.state
+    seen.push([workspace, focusShot, focusClip, [...selected]])
+  })
+  goTo(store, { workspace: 'board', shot: 'new' })
+  expect(seen).toEqual([['board', 'new', undefined, []]])
+})
+
+it('forgets a request for an empty shot if the next page opens before the board mounts', () => {
+  const store = windowOn('canvas')
+  goTo(store, { workspace: 'board', firstShot: true })
+  goTo(store, { workspace: 'script', storyAt: { x: 3, y: 5 } })
+  goTo(store, { workspace: 'board' })
+  expect(store.state).toMatchObject({ workspace: 'board', firstShot: false, storyAt: { x: 3, y: 5 } })
+})
+
+it('a late board reveal cannot take the camera back after another visit to the canvas', async () => {
+  const store = windowOn('board')
+  store.set({ rev: 0 })
+  await store.noteSending(Promise.resolve({ rev: 1 }))
+  goTo(store, { cards: ['p'], sight: ['frame'] })
+  goTo(store, { workspace: 'script' })
+  goTo(store, { card: 'other' })
+  store.set({ rev: 1 })
+  await store.caughtUp()
+  expect(store.state).toMatchObject({ showNode: 'other', bringIntoSight: null })
+})
+
 it('a viewer can inspect the cut from home but cannot open a composer or start editing shots', () => {
   const store = new Store({ runs: [], principal: { scopes: ['view'] } } as unknown as Session, { state: 'idle' })
   goTo(store, { home: true })

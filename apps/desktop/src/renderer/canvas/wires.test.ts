@@ -2,23 +2,8 @@ import type { Recipe, Socket } from '@picreation/kernel/shared/image'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toScreen, type Camera, type Rect } from './camera'
 import { intersects } from './geometry'
-import type { Line } from './wires'
-import {
-  inputPort,
-  inputsByNode,
-  labelSpot,
-  landOn,
-  lines,
-  outputPort,
-  readInputs,
-  wireBetween,
-  wireCurve,
-  wireMiddle,
-  Wires,
-  type Path,
-  type PortTarget,
-  type WireState,
-} from './wires'
+import { labelSpot, outputPort, wireBetween, wireCurve, wireMiddle, type Path } from './wireRoutes'
+import { inputPort, inputsByNode, landOn, lines, readInputs, Wires, type Line, type PortTarget, type WireState } from './wires'
 
 /** Card `b` at 400,0, 320 by 240, taking a reference, a picture to redraw, a layout and a description; its ports sit at x 386. */
 const b: PortTarget = { id: 'b', rect: { x: 400, y: 0, w: 320, h: 240 }, ports: ['reference', 'init', 'control', 'prompt'] }
@@ -322,7 +307,7 @@ const line = (id: string, from: string, role: Socket, real = true): Line => ({
 /** The wires of `lines`, painted at `camera` on a 1000 by 800 window, with each stroke they made. */
 function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera = { x: 0, y: 0, z: 1 }) {
   const wires = new Wires()
-  wires.set({
+  const scene: WireState = {
     lines,
     rectOf: (id) => rects[id] ?? null,
     boxOf: (id) => rects[id] ?? null,
@@ -337,7 +322,8 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
     flowing: new Set(),
     springs: false,
     ...state,
-  })
+  }
+  wires.set(scene)
   const strokes: { colour: string; width: number; dashed: boolean }[] = []
   /** Where each stroke ended, and the wire it drew. */
   const ends: { x: number; y: number }[] = []
@@ -372,7 +358,7 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
   } as unknown as CanvasRenderingContext2D
   const repaint = (at: Camera) => wires.paint(ctx, at, 1, { lit: 'L', rest: 'R', free: 'F', warning: 'W' })
   repaint(camera)
-  return { wires, strokes, ends, paths, repaint }
+  return { wires, strokes, ends, paths, repaint, scene }
 }
 
 it('paints each wire in its role’s rest colour, a wire of a selected card lit and wider, a draft’s dashed', () => {
@@ -436,11 +422,15 @@ it.each<[string, { x: number; y: number }, string | null]>([
 
 it('labels the wire hovered only while the card it feeds is drawn in full, and the one selected at any tier', () => {
   const hoverE1 = (w: Wires) => w.hover(wireMiddle([wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))]))
-  const { wires } = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2' })
+  let compact = false
+  const { wires } = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], {
+    wire: 'e2',
+    tierOf: () => (compact ? 'compact' : 'full'),
+  })
   hoverE1(wires)
-  const far = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2', tierOf: () => 'compact' })
-  hoverE1(far.wires)
-  expect([wires.labelled(), far.wires.labelled()]).toEqual(['e2 e1', 'e2'])
+  expect(wires.labelled()).toBe('e2 e1')
+  compact = true
+  expect(wires.labelled()).toBe('e2')
 })
 
 afterEach(() => {
@@ -448,6 +438,55 @@ afterEach(() => {
 })
 
 const e1Middle = wireMiddle([wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))])
+
+it('picks and lights the painted wire without measuring the scene again as the pointer moves along it', () => {
+  const cardsIn = vi.fn(() => Object.values(rects))
+  const { wires, repaint, strokes } = painted([line('e1', 'a', 'reference')], { cardsIn })
+  cardsIn.mockClear()
+  wires.hover(e1Middle)
+  repaint({ x: 0, y: 0, z: 1 })
+  wires.hover(portOf('reference'))
+  expect([wires.labelled(), strokes.at(-1)?.width, wires.at({ x: 10, y: 10 })]).toEqual(['e1', 2.5, null])
+  expect(cardsIn).not.toHaveBeenCalled()
+})
+
+it('moves the hit target to the new port when the role of the same wire changes', () => {
+  const { wires, scene } = painted([line('e1', 'a', 'reference')])
+  wires.set({ ...scene, lines: [line('e1', 'a', 'control')] })
+  expect([wires.at(portOf('reference')), wires.at(portOf('control'))]).toEqual([null, 'e1'])
+})
+
+it('moves both the hit target and the painted end with a card gliding outside React', () => {
+  let target = b.rect
+  const { wires, repaint, ends } = painted([line('e1', 'a', 'reference')], {
+    rectOf: (id) => (id === 'b' ? target : (rects[id] ?? null)),
+    cardsIn: () => [rects.a!, target],
+  })
+  target = { ...target, y: 320 }
+  const port = inputPort(target, 'reference')
+  wires.changed()
+  const hit = wires.at(port)
+  repaint({ x: 0, y: 0, z: 1 })
+  expect([hit, wires.at(portOf('reference')), ends.at(-1)]).toEqual(['e1', null, port])
+})
+
+it('reroutes a wire around a fixed control when the camera brings its crossing there', () => {
+  const source = { x: 900, y: 600, w: 320, h: 240 }
+  const rectOf = (id: string) => (id === 'a' ? source : b.rect)
+  const pill = { x: 500, y: 380, w: 200, h: 80 }
+  const camera = { x: 0, y: 180, z: 1 }
+  const { wires, repaint, paths } = painted(
+    [line('e1', 'a', 'reference')],
+    { rectOf, boxOf: rectOf, cardsIn: () => [source, b.rect], chrome: [pill] },
+    camera,
+  )
+  const gap = { x: 600, y: 420 }
+  expect(wires.at(toScreen(camera, gap))).toBe('e1')
+  camera.y = 0
+  repaint(camera)
+  expect(wires.at(gap)).toBeNull()
+  expect(pointsOf(paths.at(-1)!).some((p) => inside(p, pill))).toBe(false)
+})
 
 it.each<[string, { x: number; y: number }, boolean, string, number]>([
   ['a wire the camera moves away from under a still pointer loses its label', e1Middle, false, '', 1],
@@ -588,6 +627,8 @@ it('keeps each of the wires into a grid drawn as the pointer leaves a cell for i
   paths.length = 0
   repaint({ x: 0, y: 0, z: 0.4 })
   expect(paths.length).toBe(6)
+  wires.hover(null)
+  expect(wires.at(toScreen({ x: 0, y: 0, z: 0.4 }, port))).toBeNull()
 })
 
 it('draws the one wire into a grid flowing while a run is under way in any cell', () => {

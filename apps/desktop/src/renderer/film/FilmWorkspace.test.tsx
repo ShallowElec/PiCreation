@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Header } from '../chrome/Header'
 import { mount } from '../fakeDom'
+import { goTo } from '../pages'
 import { openPanel } from '../panels'
 import { Store } from '../store'
 import { toast } from '../toast'
@@ -378,11 +379,11 @@ function cutPage(focusShot: string) {
   const store = page(job({ state: 'done' }))
   store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })
   const shown = mount(<FilmWorkspace store={store} />)
-  return { store, shown, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
+  return { store, shown, clips, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
 }
 
-/** 剪辑 on the cut an episode starts with, which nobody has edited, of shots of 3 s. What the page saves is in the project at once. */
-function followingPage() {
+/** 剪辑 on the cut an episode starts with, which nobody has edited, of shots of 3 s. */
+function followingPage(saving?: Promise<void>) {
   const shot = (id: string, duration = '3s', sound = '') => {
     const empty = { number: '', source: '', people: '', scene: '', references: '' }
     return { id, action: id, ...empty, sound, duration, imageIds: [] }
@@ -399,6 +400,7 @@ function followingPage() {
   says(shot('s1'), shot('s2'), shot('s3'))
   let rev = 0
   const execute = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
+    if (saving) await saving
     const { put } = args as { put: { id: string; params: Record<string, unknown> }[] }
     const saved = put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }])
     store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(saved) } }, rev: ++rev })
@@ -408,6 +410,23 @@ function followingPage() {
   const clips = () => shown.said().filter((name) => name.endsWith(' 帧'))
   return { store, shown, shot, says, execute, clips }
 }
+
+it.each([
+  ['stays on the cut', true],
+  ['leaves and returns to the same cut', false],
+] as const)('opens export after saving only on the original visit: the editor %s', async (_, opens) => {
+  const saved = Promise.withResolvers<void>()
+  const { store, shown } = followingPage(saved.promise)
+  for (const key of ['ArrowRight', ']']) await shown.settle(() => press(key))
+  await shown.click('导出')
+  expect(shown.headings()).not.toContain('导出成片')
+  if (!opens) {
+    await shown.settle(() => goTo(store, { workspace: 'board' }))
+    await shown.settle(() => goTo(store, { workspace: 'edit' }))
+  }
+  await shown.settle(() => saved.resolve())
+  expect([store.state.rev, shown.headings().includes('导出成片')]).toEqual([1, opens])
+})
 
 it('says that a cut follows the storyboard until somebody edits it, and has it follow again on 重新跟随分镜', async () => {
   const { shown, shot, says, execute, clips } = followingPage()
@@ -491,6 +510,44 @@ it('plays on, with its marks, as a shot of a cut that follows gets longer', asyn
   expect(clips()[0]).toBe('s1，120 帧')
   expect(shown.said()).toEqual(expect.arrayContaining(['暂停']))
   expect(shown.text()).toContain('00:00:00:01 – 00:00:11:00')
+})
+
+it('shuttles back from the playhead with J, forward from there with L and stops on K', async () => {
+  const { shown, playhead } = cutPage('s3')
+  const paint = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1)
+  vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const frames = [playhead()]
+  for (const key of ['j', 'l']) {
+    await shown.settle(() => press(key))
+    await shown.settle(() => paint.mock.lastCall?.[0](1250))
+    frames.push(playhead())
+  }
+  await shown.settle(() => press('k'))
+  expect(frames).toEqual([72, 66, 72])
+  expect(shown.said()).toContain('播放')
+})
+
+it('opens the board on the clip under the playhead without first changing the selection in the editor', async () => {
+  const { store, shown, clips } = cutPage('s1')
+  await shown.click('下一个切点')
+  const seen = new Set<string>()
+  const stop = store.subscribe(() => {
+    const { workspace, focusShot, focusClip } = store.state
+    seen.add(`${workspace}:${focusShot}:${focusClip}`)
+  })
+  await shown.click('查看分镜')
+  stop()
+  expect([...seen]).toEqual([`board:s3:${clips[1]!.id}`])
+})
+
+it('opening the board from an empty cut leaves the previous shot and clip selected', async () => {
+  const store = page()
+  const empty = film()
+  empty.episodes[0]!.cuts = [storedCut(emptyCut('cut'))]
+  store.set({ doc: documentOf(empty), workspace: 'edit', focusShot: 's3', focusClip: 'k3' })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('查看分镜')
+  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's3', focusClip: 'k3' })
 })
 
 it('opens at the shot asked for once, and an episode opened again where its playhead was left', async () => {

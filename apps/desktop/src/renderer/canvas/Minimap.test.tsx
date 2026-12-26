@@ -1,7 +1,9 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { RunState, Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
-import { Store } from '../store'
+import { Store, useStore } from '../store'
+import { NOTHING, useScene, useSceneActivity } from './hooks/useScene'
 import { Minimap } from './Minimap'
 import { mapSize } from './minimapModel'
 import type { Navigation } from './navigation'
@@ -32,6 +34,48 @@ function map() {
   const page = mount(<Minimap store={store} view={view} navigation={navigation} pictures={pictures} frames={[]} />)
   return { page, view }
 }
+
+it('changes the map colour and wire flow on run transitions without redrawing the scene for progress alone', async () => {
+  const node = {
+    id: 'p',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: '海面', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} },
+  }
+  const store = new Store({ document: { nodes: { p: node }, edges: {} }, runs: [] } as unknown as Session, { state: 'idle' })
+  const view = new View()
+  view.setViewport(viewport)
+  const steps = new Map()
+  let draws = 0
+  function Scene() {
+    const doc = useStore(store, (s) => s.doc)
+    const scene = useScene(doc, null, NOTHING, view, steps, store.state.added)
+    const { running, mapPictures } = useSceneActivity(store, scene)
+    draws++
+    return (
+      <span>
+        {mapPictures[0]?.state}
+        {running.has('p') ? ' flowing' : ''}
+      </span>
+    )
+  }
+  const page = mount(<Scene />)
+  const show = (run: RunState) => page.settle(() => store.set({ runs: new Map([[run.node, run]]) }))
+  const picture = { node: 'p', kind: 'generate' } as const
+  await show({ ...picture, state: 'queued', paused: true })
+  expect(page.text()).toBe('idle')
+  await show({ ...picture, state: 'queued' })
+  expect(page.text()).toBe('running')
+  await show({ ...picture, state: 'running', progress: 0.1 })
+  expect(page.text()).toBe('running flowing')
+  const before = draws
+  await show({ ...picture, state: 'running', progress: 0.8, preview: 2 })
+  expect(draws).toBe(before)
+  await show({ ...picture, state: 'failed', message: '未连接' })
+  expect(page.text()).toBe('failed')
+  await show({ ...picture, state: 'failed', message: '已中断', interrupted: true })
+  expect(page.text()).toBe('idle')
+})
 
 it('two arrow presses on the map in quick succession pan two whole steps', async () => {
   const { page, view } = map()

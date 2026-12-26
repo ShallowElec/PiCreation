@@ -130,9 +130,18 @@ it.each([
 
 it('saves what was typed here before another project opens, and again before a server’s page for it takes over', async () => {
   const did: string[] = []
-  const forget = register({ left: () => '剧本：正在保存', save: () => Promise.resolve(did.push('saved') > 0) })
+  let dirty = true
+  const forget = register({
+    left: () => (dirty ? '剧本：正在保存' : undefined),
+    save: async () => {
+      dirty = false
+      did.push('saved')
+      return true
+    },
+  })
   vi.mocked(api.openProject).mockImplementationOnce(() => {
     did.push('opened')
+    dirty = true
     return Promise.resolve({ navigate: '/p/fedcba9876543210/' })
   })
   vi.stubGlobal('location', { ...location, assign: (address: string) => did.push(address) })

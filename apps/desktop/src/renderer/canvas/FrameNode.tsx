@@ -173,7 +173,7 @@ export function FrameBar({
           </icon.IconButton>
         )}
         {mayEdit && (
-          <icon.IconButton label={`取消编组 ${key('ungroup')}`} onClick={() => void act.remove([id])}>
+          <icon.IconButton label={`取消编组 ${key('ungroup')}`} onClick={() => void act.remove(store, [id])}>
             <icon.Frame />
           </icon.IconButton>
         )}

@@ -1,19 +1,22 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import type { RunState } from '@picreation/kernel/shared/api'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
-import type { EditPage } from './useEditPage'
-import { useCallback, useMemo } from 'react'
-import { withAdded, type Added } from '../../actions'
+import { useMemo, useRef } from 'react'
+import { withAddedNodes, type Added } from '../../actions/added'
+import { useStore, type State, type Store } from '../../store'
 import type { Rect } from '../camera'
 import { editShown, type StepKinds } from '../EditLayer'
 import { maskIn } from '../editPage'
 import { cardRect, nodeRect } from '../geometry'
 import type { FramePiece } from '../layers/FramesLayer'
 import type { Picture } from '../layers/NodesLayer'
-import type { MapFrame } from '../minimapModel'
+import { blockState, type MapFrame } from '../minimapModel'
 import { onCanvas } from '../nodeTypes'
+import { runLook } from '../runLook'
 import { createIndex, type SpatialIndex } from '../spatial'
 import { useView, type View } from '../view'
+import type { EditPage } from './useEditPage'
 
 export const NOTHING: ReadonlySet<string> = new Set()
 
@@ -76,14 +79,19 @@ export function useScene(
   steps: StepKinds,
   added: readonly Added[],
 ): Scene {
-  const drawn = useMemo(() => withAdded(doc, added), [doc, added])
+  // Adding a wire changes the document the cards read, but not where they lie or which frame holds them.
+  const { nodes } = doc
+  const drawnNodes = useMemo(() => withAddedNodes(nodes, added), [nodes, added])
+  const drawn = useMemo(() => (drawnNodes === doc.nodes ? doc : { ...doc, nodes: drawnNodes }), [doc, drawnNodes])
   const edited = editing?.p
   const at = editing?.node
   const checks = editing?.checks.checks
+  // Only the step being run can change the mask. Its progress and previews belong to the live card.
+  const running = editing?.run?.state === 'running' ? editing.run.step?.id : undefined
   const { step, held, inHand, peek } = editing?.look ?? {}
   const items = useMemo(
     () =>
-      Object.values(doc.nodes).flatMap((node) => {
+      Object.values(nodes).flatMap((node) => {
         const p = readImage(node)
         if (!p) return []
         // The picture being edited takes the shape of the state looked at.
@@ -92,45 +100,48 @@ export function useScene(
           at === node.id && edited && checks && step !== undefined
             ? editShown(edited, { step, held: !!held, inHand: !!inHand, ...(peek && { peek }) }, steps, checks, rect)
             : undefined
-        const running = at === node.id && editing?.run?.state === 'running' ? editing.run.step?.id : undefined
-        const runningStep = running ? edited?.steps.find((s) => s.id === running) : undefined
+        const runningStep = at === node.id && running ? edited?.steps.find((s) => s.id === running) : undefined
         const mask = runningStep ? maskIn(steps.get(runningStep.kind), runningStep.settings) : null
         const frame = shown?.frame && mask ? { ...shown.frame, mask } : shown?.frame
         return [{ node, p, rect: shown?.rect ?? rect, frame, box: shown?.box }]
       }),
-    [doc, at, edited, step, held, inHand, peek, steps, checks, editing?.run],
+    [nodes, at, edited, step, held, inHand, peek, steps, checks, running],
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
   const cards = useMemo(
     () =>
-      Object.values(drawn.nodes).flatMap((node) =>
+      Object.values(drawnNodes).flatMap((node) =>
         byId.has(node.id) || readFrame(node) || !onCanvas(node.type) ? [] : [{ node, rect: cardRect(node) }],
       ),
-    [drawn, byId],
+    [drawnNodes, byId],
   )
   const cardById = useMemo(() => new Map(cards.map((c) => [c.node.id, c])), [cards])
   const index = useMemo(() => createIndex([...items, ...cards].map((i) => ({ id: i.node.id, rect: i.rect }))), [items, cards])
   const frames = useMemo(
     () =>
-      Object.values(doc.nodes).flatMap((node) => {
+      Object.values(nodes).flatMap((node) => {
         const f = readFrame(node)
         return f ? [{ node, f, box: frameBox(node, f) }] : []
       }),
-    [doc],
+    [nodes],
   )
   const frameById = useMemo(() => new Map(frames.map((f) => [f.node.id, f])), [frames])
-  const membersOfFrame = useCallback(
-    (id: string) => membersOf(doc, id, (n) => byId.get(n.id)?.rect ?? cardById.get(n.id)?.rect ?? null),
-    [doc, byId, cardById],
-  )
+  // `membersOf` takes a document but only reads its nodes, which `frames` already follows.
+  const latest = useRef(doc)
+  latest.current = doc
+  const membersOfFrame = useMemo(() => {
+    const rectOf = (n: NodeRecord) => byId.get(n.id)?.rect ?? cardById.get(n.id)?.rect ?? null
+    const members = new Map(frames.map(({ node }) => [node.id, membersOf(latest.current, node.id, rectOf)]))
+    return (id: string) => members.get(id) ?? []
+  }, [frames, byId, cardById])
   const hidden = useMemo(() => {
     const inside = new Map<string, string>()
     for (const { node, f } of frames) if (f.collapsed) for (const id of membersOfFrame(node.id)) inside.set(id, node.id)
     return inside
   }, [frames, membersOfFrame])
   const selected = useMemo(
-    () => new Set([...selection].filter((id) => doc.nodes[id] && (byId.has(id) || frameById.has(id) || cardById.has(id)))),
-    [doc, selection, byId, frameById, cardById],
+    () => new Set([...selection].filter((id) => nodes[id] && (byId.has(id) || frameById.has(id) || cardById.has(id)))),
+    [nodes, selection, byId, frameById, cardById],
   )
 
   // The part of the world in view, coarsely: the key changes only when the view moves by half of itself or the zoom
@@ -157,7 +168,7 @@ export function useScene(
   )
   const mapFrames = useMemo(() => frames.map((f) => ({ id: f.node.id, box: f.box, name: f.f.name })), [frames])
   const [first = ''] = selection
-  const adding = selection.size === 1 && cardById.has(first) && !doc.nodes[first] ? first : null
+  const adding = selection.size === 1 && cardById.has(first) && !nodes[first] ? first : null
   const only = selected.size === 1 ? [...selected][0] : undefined
   const comparable = useMemo(() => comparableOf(selected, byId), [selected, byId])
 
@@ -180,4 +191,43 @@ export function useScene(
     near,
     map: { pictures: mapPictures, frames: mapFrames },
   }
+}
+
+type Runs = ReadonlyMap<string, RunState>
+
+function sameLooks(a: Runs, b: Runs): boolean {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  for (const [id, run] of a) {
+    const other = b.get(id)
+    if (!other || runLook(run) !== runLook(other)) return false
+  }
+  return true
+}
+
+/** The minimap and flowing wires change with a run's state, not with each new percentage or preview. */
+export function useSceneActivity(store: Store, { map: { pictures }, selected }: Scene) {
+  // Compare once per runs event, not once per store notification. Only the live cards need progress and previews.
+  const looks = useMemo(() => {
+    let checked = store.state.runs
+    let shown = checked
+    return ({ runs }: State) => {
+      if (checked !== runs) {
+        if (!sameLooks(shown, runs)) shown = runs
+        checked = runs
+      }
+      return shown
+    }
+  }, [store])
+  const shown = useStore(store, looks)
+  const running = useMemo(() => {
+    const ids = new Set<string>()
+    for (const run of shown.values()) if (run.state === 'running') ids.add(run.node)
+    return ids
+  }, [shown])
+  const mapPictures = useMemo(
+    () => pictures.map((p) => ({ ...p, state: blockState(shown.get(p.id), selected.has(p.id)) })),
+    [pictures, shown, selected],
+  )
+  return { running, mapPictures }
 }

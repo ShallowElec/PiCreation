@@ -50,13 +50,20 @@ export interface Added {
   notMade?: (Worded & { retry(): void }) | undefined
 }
 
-/** `doc` with what was `added` to it here as its cards show it. */
-export function withAdded(doc: ProjectDocument, added: readonly Added[]): ProjectDocument {
-  const nodes = added.flatMap(({ id, node }) => {
-    const made = id === undefined ? node : doc.nodes[id]
+/** The cards being added here depend only on the nodes: wiring them need not lay them out again. */
+export function withAddedNodes(nodes: ProjectDocument['nodes'], added: readonly Added[]): ProjectDocument['nodes'] {
+  if (!added.length) return nodes
+  const changes = added.flatMap(({ id, node }) => {
+    const made = id === undefined ? node : nodes[id]
     return node && made ? [[made.id, { ...made, params: node.params }] as const] : []
   })
-  return nodes.length ? { ...doc, nodes: { ...doc.nodes, ...Object.fromEntries(nodes) } } : doc
+  return changes.length ? { ...nodes, ...Object.fromEntries(changes) } : nodes
+}
+
+/** `doc` with what was `added` to it here as its cards show it. */
+export function withAdded(doc: ProjectDocument, added: readonly Added[]): ProjectDocument {
+  const nodes = withAddedNodes(doc.nodes, added)
+  return nodes === doc.nodes ? doc : { ...doc, nodes }
 }
 
 /**
