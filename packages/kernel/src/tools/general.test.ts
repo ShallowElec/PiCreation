@@ -64,6 +64,15 @@ it.each([false, true])('stops at a failed line and rolls back only this batch wh
   expect(names()).toEqual(all ? before : [...before, '第一项'])
 })
 
+it('rejects a new collection without a name at preview, but allows changing a cover alone', async () => {
+  const { call } = await setup()
+  const save = (change: object) => call([{ id: 'saveCollection', args: [change] }], { check: true })
+  const missing = await save({})
+  expect(JSON.parse(missing.text)).toMatchObject([{ status: 'failed', reason: expect.stringContaining('合集需要名称') }])
+  const update = await save({ id: '00000000-0000-4000-8000-000000000001', cover: null })
+  expect(JSON.parse(update.text)).toMatchObject([{ status: 'check' }])
+})
+
 it('previews changes, risks and decisions without writing or opening a question', async () => {
   const { call } = await setup()
   const rev = session.bus.rev

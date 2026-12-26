@@ -34,6 +34,7 @@ import { MachineServing } from './machines/serving'
 import { ServerTunnels } from './machines/tunnels'
 import { ffmpegIndexers, type FfmpegRuns } from './materials/ffmpeg'
 import { Materials } from './materials/materials'
+import { materialResult } from './materials/results'
 import { IndexerProcess } from './materialsIndexer'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
@@ -306,18 +307,15 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     (error) =>
       logs.add('kernel', 'warn', `could not tell how the library stands: ${error instanceof Error ? error.message : String(error)}`),
   )
-  /** The file of the open project's asset `id` for a plugin or an agent, to which a picture goes upright. */
-  const handed = async (id: string) => {
-    const path = session?.project.assetPath(id)
-    return path ? upright(path) : null
-  }
+  /** Plugins and agents see upright pictures, but only an edit may restore the source from the trash. */
+  const handed = (path: string | null | undefined) => (path ? upright(path) : Promise.resolve(null))
   // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
   const steps = new EditSteps({
     contributions,
     invoke: (plugin, step, method, args, options) => plugins.invoke(plugin, `editStep:${step}`, method, args, options),
     backends,
     codec,
-    assetPath: handed,
+    assetPath: (id) => handed(session?.project.assetPath(id)),
     requests,
     spend: { run: (request, allowance) => spend.run(request, allowance) },
     failure: (error) =>
@@ -648,7 +646,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     dispatcher,
     client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
-    assetPath: handed,
+    assetPath: (id) => handed(session?.project.peekAsset(id)),
     activity: (account, limit) => current().activityFor(account, { limit }),
     skills,
     warn: (message) => logs.add('kernel', 'warn', message),
@@ -675,6 +673,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   registerReadTools(tools, {
     views,
     backends: catalog,
+    ...(hasMaterials && { materialResult }),
     budget: (account) => preferences(account).budget,
     spend,
     thumbnailAt,

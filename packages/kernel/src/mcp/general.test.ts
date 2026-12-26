@@ -198,19 +198,18 @@ it('Bring my Grain model into the library and find it by name', async ({ task })
   await app.finish('Imported Grain and found it in the model library.')
 })
 
-it('Create a References collection with a Rain folder inside it', async ({ task }) => {
+it('Create a collection from the catalogue example and put Rain inside it', async ({ task }) => {
   const app = await outside(task.name)
   const id = await app.find('materials', 'collection', 'saveCollection')
-  const [parent, child] = await app.act(
-    { id, args: [{ name: 'References' }], as: 'refs' },
-    { id, args: [{ name: 'Rain', parent: { $: 'refs' } }] },
-  )
+  const { hits } = await app.json<{ hits: { example: [{ name: string }] }[] }>('find_action', { ids: [id] })
+  const { example } = hits[0]!
+  const [parent, child] = await app.act({ id, args: example, as: 'refs' }, { id, args: [{ name: 'Rain', parent: { $: 'refs' } }] })
   expect(parent?.result).toEqual(expect.any(String))
   expect(await app.read('openMaterials', [], 'collections')).toMatchObject([
     { id: parent!.result, name: 'References', parent: null },
     { id: child!.result, name: 'Rain', parent: parent!.result },
   ])
-  await app.finish('Created Rain inside References in the materials library.')
+  await app.finish(`Created Rain inside ${example[0].name} in the materials library.`)
 })
 
 it('Turn the demo plugin off after I approve the interruption', async ({ task }) => {

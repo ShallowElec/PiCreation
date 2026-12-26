@@ -305,7 +305,11 @@ const said = {
 export const materialEntrySchema = z.union([
   z.strictObject({ upload: z.uuid(), ...said }),
   z.strictObject({ path: absolutePath('素材文件'), ...said }),
-  z.strictObject({ result: resultId.describe('Full tiles[].id from queryMaterials with in:"results", not the asset filename or hash.') }),
+  z.strictObject({
+    result: resultId.describe(
+      'Selected generation id from inspect_item or tiles[].id from queryMaterials in:"results", not the asset filename or hash.',
+    ),
+  }),
 ])
 export type MaterialEntry = z.output<typeof materialEntrySchema>
 
@@ -323,11 +327,13 @@ export const materialChangeSchema = z
 export type MaterialChange = z.output<typeof materialChangeSchema>
 
 /** A 合集 to make, or with its `id` to change: what is left out stays, and null empties. One with a `query` is a kept search. */
-export const collectionSchema = z.strictObject({
-  id: z.uuid().optional(),
-  name: line(100).optional(),
-  parent: z.uuid().nullable().optional(),
-  cover: z.uuid().nullable().optional(),
-  query: savedSearchSchema.optional(),
-})
+export const collectionSchema = z
+  .strictObject({
+    id: z.uuid().optional(),
+    name: line(100).describe('Required for a new collection. Supply id to update an existing one.').optional(),
+    parent: z.uuid().nullable().optional(),
+    cover: z.uuid().nullable().optional(),
+    query: savedSearchSchema.optional(),
+  })
+  .refine(({ id, name }) => id !== undefined || name !== undefined, '合集需要名称')
 export type CollectionChange = z.output<typeof collectionSchema>

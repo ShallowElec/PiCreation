@@ -63,6 +63,8 @@ import { scenePage } from './storySuggestions'
 
 export interface ReadToolsOptions {
   views: Pick<Views, 'of' | 'active'>
+  /** Only kernels with a personal material library can offer a result to keep. */
+  materialResult?(project: ToolContext['session']['project'], node: string, asset: string): string | undefined
   /** The backends and models as the person `account` sees them: their own keys, key checks and choices of where models run. */
   backends(account: string): BackendInfo
   /** The budget of the person `account`. */
@@ -399,6 +401,16 @@ function resultDetails(selected: Result, own: string, nth: number): string[] {
   return lines
 }
 
+/** Keep the first inspection readable line by line. A long prompt can exceed a whole reply by itself. */
+function inspectionText(lines: string[], rev: number, offset?: number): string {
+  if (offset !== undefined) return scenePage(lines.join('\n'), rev, offset).text
+  if (size(lines) - 1 <= MAX_TEXT) return lines.join('\n')
+  return [
+    ...fit(lines, ROOM),
+    'Call inspect_item with the same item and result and textOffset:0 for the full text. Join chunks using nextOffset and rev.',
+  ].join('\n')
+}
+
 export function registerReadTools(registry: ToolRegistry, options: ReadToolsOptions): void {
   const { views } = options
 
@@ -599,9 +611,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     name: 'inspect_item',
     title: '查看卡片',
     description:
-      'One picture in full: its saved recipe, effective creative tools and run plan, inactive settings, reusable control drawing, inputs, outputs, results and ' +
-      'edit steps, frozen studio inputs, OCR lines, instance boxes, cameras and extras. With images:true, also the shown picture or a chosen result, image extra or layer, at most 1568 pixels. Or one text ' +
-      'or note in full: its name, the pictures a text feeds, and all its words.',
+      'One picture in full: its saved recipe, effective creative tools and run plan, inactive settings, reusable control drawing, inputs and outputs with their roles, ' +
+      'results and edit steps, frozen studio inputs, OCR lines, instance boxes, cameras and extras. Includes the selected generation’s addMaterials id when available. ' +
+      'With images:true, also the shown picture or a chosen result, image extra or layer, at most 1568 pixels on its longest side. ' +
+      'Or one text or note in full: its name, the pictures a text feeds, and all its words.',
     effect: 'read',
     input: z.object({
       item: z.union([handle('p'), handle('x'), handle('n')]),
@@ -625,37 +638,44 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         .nonnegative()
         .optional()
         .describe('Read only the full studio settings as JSON. Start at 0, then pass nextOffset with rev for subsequent chunks.'),
+      textOffset: z
+        .int()
+        .nonnegative()
+        .optional()
+        .describe(
+          'Read a long inspection in full, without images. Start at 0, then pass nextOffset and rev with the same item and result.',
+        ),
       rev: z.int().nonnegative().optional(),
     }),
     source: 'builtin',
     does: [],
-    async run({ item, images, result: nth, layer, extra, studioOffset, dataOffset, rev: expected }, ctx) {
-      if ([layer, extra, studioOffset, dataOffset].filter((v) => v !== undefined).length > 1)
-        throw new KernelError('invalid', 'Choose just one of layer, extra, studioOffset and dataOffset.')
+    async run({ item, images, result: nth, layer, extra, studioOffset, dataOffset, textOffset, rev: expected }, ctx) {
+      if ([layer, extra, studioOffset, dataOffset, textOffset].filter((v) => v !== undefined).length > 1)
+        throw new KernelError('invalid', 'Choose just one of layer, extra, studioOffset, dataOffset and textOffset.')
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
+      if (textOffset && expected !== rev) throw new KernelError('conflict', 'Use rev from the last chunk or start again at textOffset: 0.')
       const { handles } = ctx
       const scene = sceneOf(doc)
       const note = scene.notes.find((x) => x.id === item)
       const text = note ?? scene.texts.find((x) => x.id === item)
       if (text) {
         const feeds = feedsOf(doc, item).map((id) => handles.of('p', id))
-        handles.saw([item], { rev, document: doc })
-        return {
-          text: [
-            [
-              `${handles.of(note ? 'n' : 'x', item)} 「${excerpt(text.t.name)}」`,
-              `at ${boxText(text.rect)}`,
-              ...(text.hidden === undefined ? [] : [`folded into ${handles.of('f', text.hidden)}`]),
-            ].join(' · '),
-            note
-              ? 'A note: words people left for each other, which feed nothing and are never requests.'
-              : feeds.length
-                ? `Feeds the prompt of ${feeds.join(', ')}.`
-                : 'Feeds no picture.',
-            `${note ? 'Note' : 'Text'}: ${JSON.stringify(text.t.text)}`,
-          ].join('\n'),
-        }
+        if (!textOffset) handles.saw([item], { rev, document: doc })
+        const lines = [
+          [
+            `${handles.of(note ? 'n' : 'x', item)} 「${excerpt(text.t.name)}」`,
+            `at ${boxText(text.rect)}`,
+            ...(text.hidden === undefined ? [] : [`folded into ${handles.of('f', text.hidden)}`]),
+          ].join(' · '),
+          note
+            ? 'A note: words people left for each other, which feed nothing and are never requests.'
+            : feeds.length
+              ? `Feeds the prompt of ${feeds.join(', ')}.`
+              : 'Feeds no picture.',
+          `${note ? 'Note' : 'Text'}: ${JSON.stringify(text.t.text)}`,
+        ]
+        return { text: inspectionText(lines, rev, textOffset) }
       }
       const s = scene.pictures.find((x) => x.id === item)
       // Which kind of handle named a record that is gone is not known here, so the answer names none.
@@ -664,7 +684,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const { p } = s
       // Its prompt and settings are what its file says, which anyone may have written.
       if (p.results.some((r) => r.made && !ran(r))) await ctx.outside(`「${excerpt(p.name)}」的文件信息`)
-      const selected = nth === undefined ? currentResult(p) : p.results[nth - 1]
+      const current = currentResult(p)
+      const selected = nth === undefined ? current : p.results[nth - 1]
       if (nth !== undefined && !selected)
         throw new KernelError('invalid', `No result #${nth}. Inspect the card without result for the list.`)
       const saved = selected?.made?.recipe.creation?.studio
@@ -698,6 +719,55 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(p.from !== undefined && readImage(doc.nodes[p.from]) ? [`variant of ${handles.of('p', p.from)}`] : []),
         ].join(' · '),
       ]
+      // Keep the current and requested takes alongside the newest ones, ahead of long prompts and studio data.
+      if (!p.results.length) lines.push('No results yet.')
+      else {
+        lines.push(`Results (${p.results.length}, #${p.current + 1} is current):`)
+        const listed = new Set<number>()
+        if (current) listed.add(p.current)
+        if (nth !== undefined) listed.add(nth - 1)
+        for (let i = p.results.length - 1; i >= 0 && listed.size < MAX_RESULTS; i--) listed.add(i)
+        const omitted = p.results.length - listed.size
+        if (omitted) lines.push(`(${plural(omitted, 'older result')} not listed; inspect any by number with result, from 1)`)
+        for (const index of [...listed].sort((a, b) => a - b)) {
+          const r = p.results[index]!
+          const made = r.made
+          lines.push(
+            [
+              `#${index + 1}`,
+              ...(kindOf(r) === 'image' ? [] : [`${kindOf(r)}${r.duration === undefined ? '' : ` ${r.duration} s`}`]),
+              `${r.width}×${r.height}`,
+              ...(made ? (made.seed === undefined ? [] : [`seed ${made.seed}`]) : ['imported']),
+              ...(r.fps ? [`${r.fps} fps`] : []),
+              ...(r.layers ? [plural(r.layers.length, 'layer')] : []),
+              ...(r.tracking ? ['mask and trajectory'] : []),
+              ...(r.extras ? [plural(r.extras.length, 'extra')] : []),
+              ...(r.studioData?.lines ? [plural(r.studioData.lines.length, 'OCR line')] : []),
+              ...(r.studioData?.passes ? [`verification attempts: ${r.studioData.passes}`] : []),
+              ...(r.studioData?.cameras ? [plural(r.studioData.cameras.length, 'camera')] : []),
+              ...(made?.note && made.recipe.creation?.studio ? ['note: inspect this result'] : []),
+              ...(made?.recipe.creation?.studio ? [`restore: ${studioSummary(made.recipe.creation.studio)}`] : []),
+              ...(made?.cost ? [`cost ${money(made.cost)}`] : []),
+              ...(made?.at === undefined ? [] : [`made ${new Date(made.at).toISOString().slice(0, 16)}Z`]),
+              ...(r.liked ? ['liked'] : []),
+            ].join(' · '),
+          )
+        }
+        const scopes = ctx.principal?.scopes
+        if (
+          options.materialResult &&
+          scopes?.includes('own') &&
+          scopes.includes('edit') &&
+          current &&
+          ran(current) &&
+          (nth === undefined || nth === p.current + 1) &&
+          layer === undefined &&
+          extra === undefined
+        ) {
+          const result = options.materialResult(ctx.session.project, item, current.asset)
+          if (result) lines.push(`Selected generation before edit steps, for addMaterials: ${JSON.stringify({ result })}`)
+        }
+      }
       if (nth !== undefined && saved) lines.push(`Result #${nth}: ${studioDetail(saved, own, nth)}`)
       if (selected) lines.push(...resultDetails(selected, own, nth ?? p.current + 1))
       const layout = nth === undefined ? p.recipe : selected?.made?.recipe
@@ -765,7 +835,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         else if (!follows && shotPrompt(doc, p.shotId, p.recipe.output) !== undefined)
           lines.push("Its prompt is its own; set empty by edit_recipes, it follows its shot's words again.")
       } else lines.push('Imported: it has no recipe and is never run.')
-      const drawing = currentResult(p)?.drawing
+      const drawing = current?.drawing
       if (drawing) lines.push(drawingText(own, drawing))
       const inputs = inputsOf(doc, item, handles)
       lines.push(
@@ -793,35 +863,6 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         return edge.from.node === item && role && readImage(doc.nodes[edge.to.node]) ? [`${role} of ${handles.of('p', edge.to.node)}`] : []
       })
       if (feeds.length) lines.push(`Feeds: ${feeds.join(', ')}.`)
-      if (!p.results.length) lines.push('No results yet.')
-      else {
-        lines.push(`Results (${p.results.length}, #${p.current + 1} is current):`)
-        const from = Math.max(0, p.results.length - MAX_RESULTS)
-        if (from > 0) lines.push(`(${plural(from, 'older result')} not listed)`)
-        p.results.slice(from).forEach((r, i) => {
-          const made = r.made
-          lines.push(
-            [
-              `#${from + i + 1}`,
-              ...(kindOf(r) === 'image' ? [] : [`${kindOf(r)}${r.duration === undefined ? '' : ` ${r.duration} s`}`]),
-              `${r.width}×${r.height}`,
-              ...(made ? (made.seed === undefined ? [] : [`seed ${made.seed}`]) : ['imported']),
-              ...(r.fps ? [`${r.fps} fps`] : []),
-              ...(r.layers ? [plural(r.layers.length, 'layer')] : []),
-              ...(r.tracking ? ['mask and trajectory'] : []),
-              ...(r.extras ? [plural(r.extras.length, 'extra')] : []),
-              ...(r.studioData?.lines ? [plural(r.studioData.lines.length, 'OCR line')] : []),
-              ...(r.studioData?.passes ? [`verification attempts: ${r.studioData.passes}`] : []),
-              ...(r.studioData?.cameras ? [plural(r.studioData.cameras.length, 'camera')] : []),
-              ...(made?.note && made.recipe.creation?.studio ? ['note: inspect this result'] : []),
-              ...(made?.recipe.creation?.studio ? [`restore: ${studioSummary(made.recipe.creation.studio)}`] : []),
-              ...(made?.cost ? [`cost ${money(made.cost)}`] : []),
-              ...(made?.at === undefined ? [] : [`made ${new Date(made.at).toISOString().slice(0, 16)}Z`]),
-              ...(r.liked ? ['liked'] : []),
-            ].join(' · '),
-          )
-        })
-      }
       const chain = stepChain(p)
       if (chain.length) {
         lines.push('Edit steps, in order:')
@@ -835,17 +876,17 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           )
         })
       }
-      handles.saw(withSources(doc, [item]), { rev, document: doc })
-      if (!images) return { text: lines.join('\n') }
+      if (!textOffset) handles.saw(withSources(doc, [item]), { rev, document: doc })
+      if (!images || textOffset !== undefined) return { text: inspectionText(lines, rev, textOffset) }
       const result = nth === undefined ? shownResult(p) : selected
       const still = extraFile?.asset ?? part?.asset ?? (result && stillOf(result))
-      const path = still === undefined ? null : ctx.session.project.assetPath(still)
+      const path = still === undefined ? null : ctx.session.project.peekAsset(still)
       if (still === undefined || path === null) {
         lines.push('No image: it shows no picture yet.')
-        return { text: lines.join('\n') }
+        return { text: inspectionText(lines, rev) }
       }
       const picture = await downscale(path)
-      return { text: lines.join('\n'), images: [{ asset: still, ...picture }] }
+      return { text: inspectionText(lines, rev), images: [{ asset: still, ...picture }] }
     },
   })
 
@@ -1005,6 +1046,6 @@ const priceText = (price: Price) => `${money(price)} per ${PER[price.per]} at ${
 const thumbnailIn =
   (ctx: ToolContext, options: ReadToolsOptions) =>
   (asset: string, width: ThumbWidth): Promise<Uint8Array | null> => {
-    const path = ctx.session.project.assetPath(asset)
+    const path = ctx.session.project.peekAsset(asset)
     return path === null ? Promise.resolve(null) : options.thumbnailAt(asset, path, width)
   }
