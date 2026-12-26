@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "pnpm --filter @picreation/kernel build && electron-vite dev",
     "build": "pnpm --filter @picreation/kernel build && electron-vite build",
+    "lint": "node --max-old-space-size=3584 ../../node_modules/eslint/bin/eslint.js src/renderer && node --max-old-space-size=3584 ../../node_modules/eslint/bin/eslint.js --ignore-pattern src/renderer/ .",
     "typecheck": "tsc -p . && tsc -p src/renderer && tsc -p e2e",
     "test:e2e": "node e2e/run.mjs",
     "dist": "pnpm build && node scripts/runtime.mjs && node scripts/ffmpeg-mac.mjs && electron-builder --publish never",
