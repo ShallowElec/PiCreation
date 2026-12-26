@@ -43,6 +43,7 @@ export interface TurnOptions extends TurnContext {
 
 export type AgentRunEvent =
   | { type: 'started'; turn: string }
+  | { type: 'retrying'; turn: string }
   | { type: 'tool_start'; turn: string; tool: string; label: string; args: unknown }
   | { type: 'tool_end'; turn: string; tool: string; label: string; summary: string; isError: boolean }
   | { type: 'text'; turn: string; text: string }
@@ -102,6 +103,7 @@ export interface BuiltInAgentOptions {
 }
 
 const SUMMARY_LENGTH = 120
+const TRUNCATED = 'Stream ended without finish_reason'
 
 const costOf = (message: AssistantMessage): Cost => ({ amount: message.usage.cost.total, currency: 'USD' })
 
@@ -171,7 +173,8 @@ export class BuiltInAgent {
       }))
       const agent = (this.#agent ??= new Agent({
         initialState: { systemPrompt: this.#o.systemPrompt, model, thinkingLevel: ctx.effort, tools },
-        streamFn: this.#o.models.stream,
+        // Only the turn can retry: the ledger must see each response before another request leaves.
+        streamFn: (model, context, options) => this.#o.models.stream(model, context, { ...options, maxRetries: 0 }),
         // A turn's writes are undone as one step in order, and later calls often depend on earlier ones.
         toolExecution: 'sequential',
         // pi-agent-core attributes requests to pi by default; they come from PiCreation.
@@ -188,6 +191,11 @@ export class BuiltInAgent {
         if (event.type === 'message_end' && event.message.role === 'assistant') {
           seen.last = event.message
           this.#o.onUsage({ cost: costOf(event.message), billing })
+          if (event.message.stopReason === 'error' || event.message.stopReason === 'aborted') {
+            // pi has appended this reply, including any incomplete tool calls. Keep its cost but not its content.
+            agent.state.messages.pop()
+            return
+          }
           const reply = textOf(event.message.content)
           if (!reply) return
           summary.text = reply
@@ -204,13 +212,19 @@ export class BuiltInAgent {
       })
       const onAbort = () => agent.abort()
       stop.signal.addEventListener('abort', onAbort)
-      this.#o.onEvent({ type: 'started', turn: ctx.turn })
       try {
-        await agent.prompt(this.#message(text, ctx.viewNote))
+        this.#o.onEvent({ type: 'started', turn: ctx.turn })
+        if (!stop.signal.aborted) await agent.prompt(this.#message(text, ctx.viewNote))
+        if (!stop.signal.aborted && seen.last?.stopReason === 'error' && seen.last.errorMessage === TRUNCATED) {
+          // Continue once from the last user message or tool result. pi picks up queued steers without replaying tools.
+          this.#o.onEvent({ type: 'retrying', turn: ctx.turn })
+          if (!stop.signal.aborted) await agent.continue()
+        }
       } finally {
         stop.signal.removeEventListener('abort', onAbort)
         unsubscribe()
       }
+      if (stop.signal.aborted) return this.#end(summary, { stopReason: 'aborted' })
       // pi ends every run with a response, a failed or stopped one included.
       if (!seen.last) throw new Error('pi ended a turn without a response')
       return this.#end(summary, seen.last)

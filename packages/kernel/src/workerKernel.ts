@@ -36,6 +36,7 @@ const SWEEP_MS = 60 * 60 * 1000
 const SERVER_EVERY_MS = 1000
 /** A worker owns its engines and journal. It opens no project and serves no project routes. */
 export async function createWorker(options: Extract<KernelOptions, { worker: true }>): Promise<WorkerKernel> {
+  let revision = 0
   const runtime = await createRuntime(options, {
     worker: {
       naming: workerNaming(await idsKey(options.dataDir)),
@@ -44,7 +45,7 @@ export async function createWorker(options: Extract<KernelOptions, { worker: tru
       changed: () => serverNews.changed(),
     },
     backendChanged(info) {
-      emit('backend', listedByWorker(info, library.list(), shown))
+      emit('backend', catalogue(info, ++revision))
       serverNews.changed()
       tellPersons()
       jobs.offersChanged()
@@ -74,6 +75,7 @@ export async function createWorker(options: Extract<KernelOptions, { worker: tru
     principals,
   } = services
   const { gpu, envs, gpuMonitor, gpuArbiter } = runtime.compute!
+  const catalogue = (info: BackendInfo, at: number) => listedByWorker(info, library.list(), shown, at, (entry) => library.hashing(entry))
   const pluginViews = {
     credentials: (plugin: string, account: string) => plugins.credentialsInfo(plugin, account),
     personal: (plugin: string) => personalCredentials(plugin, contributions, backends),
@@ -99,7 +101,7 @@ export async function createWorker(options: Extract<KernelOptions, { worker: tru
   const requested = new DownloadRequests(join(dataDir, 'download-requests.json'), () => serverNews.changed())
   // Its clients hear the backends again once someone brings a model, or the owner decides on one, as it is listed anew to each.
   const carriedModels = new CarriedModels(join(dataDir, 'carried-models.json'), () =>
-    emit('backend', listedByWorker(backends.info(OWNER), library.list(), shown)),
+    emit('backend', catalogue(backends.info(OWNER), ++revision)),
   )
   const jobs = new WorkerJobs({
     dir: join(dataDir, 'jobs'),
@@ -210,7 +212,7 @@ export async function createWorker(options: Extract<KernelOptions, { worker: tru
         carried: carriedModels,
         restartEngine: () => plugins.restartSilent(),
         state: () => ({
-          backend: listedByWorker(backends.info(OWNER), library.list(), shown),
+          backend: catalogue(backends.info(OWNER), revision),
           models: { ...library.state(), updates: updates.current() },
           downloads: downloads(),
           components: components.list(),

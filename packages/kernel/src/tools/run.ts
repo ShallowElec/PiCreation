@@ -350,16 +350,18 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     title: '等待结果',
     description:
       `Waits up to ${MAX_WAIT_S} s for pictures, downloads, installs, exports and checks (r…) and film jobs (j…), and reports each. ` +
-      `Use inspect_item for studio results. Other new pictures come as small images (the first ${MAX_IMAGES}) and full files have picreation://asset links.`,
+      `Use inspect_item for studio results. Other new pictures include previews (the first ${MAX_IMAGES}) unless images is false. ` +
+      'Those pictures and exported films have picreation://asset links.',
     effect: 'read',
     maxImages: MAX_IMAGES,
     input: z.object({
       runs: z.array(z.union([handle('r'), handle('j')])).min(1),
+      images: z.boolean().default(true).describe('Include previews for visual inspection.'),
       timeout_s: z.int().min(1).max(MAX_WAIT_S).default(MAX_WAIT_S).describe('How long to wait at most, in seconds'),
     }),
     source: 'builtin',
     does: [],
-    async run({ runs, timeout_s }, ctx) {
+    async run({ runs, timeout_s, images }, ctx) {
       const { session, handles } = ctx
       const known = startedIn(session)
       // The dispatcher has resolved the r and j handles. Only a film can outlive both in-memory run tables.
@@ -442,14 +444,14 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
               ...(m.cost ? [`cost ${money(m.cost)}`] : []),
             ].join(' · '),
           )
-          if (m.still === undefined) continue
+          if (!images || m.still === undefined) continue
           if (shown.length < MAX_IMAGES) shown.push(m)
           else more++
         }
       }
       if (still.length) lines.push(`Still under way after ${timeout_s} s: ${still.join(' ')}. Call wait_for_run again to keep waiting.`)
       if (more) lines.push(`Images of the first ${MAX_IMAGES} new results are attached; ${more} more are only linked.`)
-      return { text: lines.join('\n'), images: await imagesOf(session, shown), ...(links.length && { links }) }
+      return { text: lines.join('\n'), ...(images && { images: await imagesOf(session, shown) }), ...(links.length && { links }) }
     },
   })
 

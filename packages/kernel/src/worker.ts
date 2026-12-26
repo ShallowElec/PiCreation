@@ -6,7 +6,7 @@
  * can read; other clients have tokens of their own (`workerClients.ts`), and any number of them run on it at once.
  */
 import { execFile } from 'node:child_process'
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, link, mkdir, open, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
@@ -41,6 +41,7 @@ import {
   type ServerView,
   type WorkerState,
 } from './shared/calls/worker'
+import { canMake, runnableModels } from './shared/image'
 import { entryOf, MODEL_FORMATS, pathIn } from './shared/models'
 import { because, DISK_FULL, inWords, worded } from './shared/reason'
 import { KernelError, type CallContext, type Handlers, type WorkerCalls } from './shared/rpc'
@@ -294,6 +295,19 @@ export function personPlugins({
   })
 }
 
+/** The same catalogue travels over events and RPC. Pending files have no usable model id yet. */
+export interface WorkerCatalogue extends BackendInfo {
+  revision?: number
+  awaitingHash?: string[]
+  hashTargets?: string[]
+}
+
+/** Compare an exact public model name without listing a pending file's name or path. Never hash a path here. */
+export const hashTarget = (engine: string, model: string, output: 'image' | 'video') =>
+  createHash('sha256')
+    .update(JSON.stringify([engine, model, output]))
+    .digest('hex')
+
 /**
  * `info` as a worker lists it to its client: each choice of a file carries the SHA-256 its model library worked out,
  * which the client knows the model by wherever its copies are, and not the file, which is a path of the worker's; one
@@ -304,7 +318,13 @@ export function personPlugins({
  * worker's files, as a failure does, so each goes as `told` cuts them: why a backend cannot run or what it is busy
  * with, its library's problems, remarks and tips, a key check's reason, a choice's remark and what a model still lacks.
  */
-export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (text: string) => string): BackendInfo {
+export function listedByWorker(
+  info: BackendInfo,
+  models: ModelEntry[],
+  told: (text: string) => string,
+  revision?: number,
+  hashing?: (entry: ModelEntry) => boolean,
+): WorkerCatalogue {
   /** `words` with each of `keys` it holds as `told` cuts it. */
   const cut = <T extends object>(words: T, ...keys: (keyof T)[]): T => {
     const shown = { ...words }
@@ -315,24 +335,42 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
     return shown
   }
   const unindexed = new Map<string, number>()
-  const listed = <C extends Choice>(choices: C[], withheld?: (choice: C) => void): C[] =>
+  const awaitingHash = new Set<string>()
+  const hashTargets: string[] = []
+  const listed = <C extends Choice>(choices: C[], withheld?: (choice: C, entry?: ModelEntry, suffix?: string) => void): C[] =>
     choices.flatMap((c) => {
       const { file: _file, fileName: _fileName, formerIds, ...rest } = cut(c, 'note')
       const kept = formerIds?.filter((f) => pathIn(f) === undefined) ?? []
       const choice = kept.length > 0 ? { ...rest, formerIds: kept } : rest
       if (c.file === undefined && c.fileName === undefined) return [choice as C]
       const entry = entryOf(c, models)
+      const file = c.fileName ?? (c.file && basename(c.file))
+      const suffix = file?.startsWith(c.name) && file.slice(c.name.length)
+      const fileSuffix = entry && suffix && MODEL_FORMATS[suffix.toLowerCase()] === entry.format ? suffix : undefined
       if (!entry?.sha256) {
-        withheld?.(c)
+        withheld?.(c, entry, fileSuffix)
         return []
       }
-      const suffix = c.fileName?.startsWith(c.name) && c.fileName.slice(c.name.length)
-      const named = suffix && MODEL_FORMATS[suffix.toLowerCase()] === entry.format ? { fileSuffix: suffix } : {}
-      return [{ ...choice, sha256: entry.sha256, ...named } as C]
+      return [{ ...choice, sha256: entry.sha256, ...(fileSuffix && { fileSuffix }) } as C]
     })
-  const visible = listed(info.models, ({ backend }) => unindexed.set(backend, (unindexed.get(backend) ?? 0) + 1))
+  const visible = listed(info.models, (model, entry, suffix) => {
+    const { backend, name } = model
+    unindexed.set(backend, (unindexed.get(backend) ?? 0) + 1)
+    if (!entry || (hashing && !hashing(entry))) return
+    awaitingHash.add(backend)
+    const offer = { models: [model], backends: info.backends }
+    if (/[\\/]/.test(name) || !runnableModels(offer).length) return
+    for (const output of ['image', 'video'] as const) {
+      if (!canMake(offer, model.id, output)) continue
+      hashTargets.push(hashTarget(backend, name, output))
+      if (suffix) hashTargets.push(hashTarget(backend, name + suffix, output))
+    }
+  })
   return {
     ...info,
+    ...(revision !== undefined && { revision }),
+    ...(awaitingHash.size && { awaitingHash: [...awaitingHash] }),
+    ...(hashTargets.length && { hashTargets }),
     models: visible.map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
     backends: info.backends.map((b) => ({
       ...cut(b, 'problem', 'busy'),

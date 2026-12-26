@@ -85,13 +85,19 @@ export function sendAnswer(ask: PageAsk, reply: AskReply): Promise<unknown> {
 
 export type Answer = 'accept' | 'decline'
 
-/** The answer that is safe to give without reading: no to anything that cannot be taken back, yes to the rest. */
-export const safeChoice = (ask: PendingAsk): Answer => (ask.danger ? 'decline' : 'accept')
+/** The provider completes this login in the browser. The kernel gives both answers the same cancellation label. */
+const waitingForLogin = (ask: PendingAsk) =>
+  ask.origin.kind === 'login' && ask.origin.provider !== undefined && ask.fields === undefined && ask.accept === ask.decline
+
+/** No default while waiting for authorization: even cancelling would interrupt the login. */
+export const safeChoice = (ask: PendingAsk): Answer | null => (waitingForLogin(ask) ? null : ask.danger ? 'decline' : 'accept')
 
 /** Where a key was pressed while the card is open. */
 export interface KeyAt {
-  /** In a field outside the card, which keeps its keys. */
+  /** On a control outside the card that keeps this key. */
   elsewhere: boolean
+  /** On a link to the provider's sign-in page. */
+  link: boolean
   /** On one of the card's buttons, by the answer it gives. */
   choice: Answer | null
   /** On a choice in one of the question's fields. */
@@ -114,15 +120,17 @@ export function keyAnswer(
   if (key.key !== 'Escape' && key.key !== 'Enter') return 'native'
   if (key.repeat) return null
   if (key.key === 'Escape') return 'decline'
-  if (at.radio || at.choice === 'decline') return 'native'
+  if (at.radio || at.choice === 'decline' || (at.link && ask.origin.kind === 'login')) return 'native'
+  if (waitingForLogin(ask)) return null
   if (ask.danger) return 'click'
   return at.choice ? 'native' : 'accept'
 }
 
-/** The question's two buttons, the safe one first, each with the key that gives its answer; no key says yes to a danger. */
+/** The question's buttons, the safe one first, each with the key that gives its answer; no key says yes to a danger. */
 export function buttons(ask: PendingAsk): { choice: Answer; label: string; key?: string }[] {
-  const accept = { choice: 'accept' as const, label: ask.accept, ...(ask.danger ? {} : { key: '↵' }) }
   const decline = { choice: 'decline' as const, label: ask.decline ?? '取消', key: 'Esc' }
+  if (waitingForLogin(ask)) return [decline]
+  const accept = { choice: 'accept' as const, label: ask.accept, ...(ask.danger ? {} : { key: '↵' }) }
   return ask.danger ? [decline, accept] : [accept, decline]
 }
 

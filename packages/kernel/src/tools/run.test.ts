@@ -493,6 +493,46 @@ it('does not start an outside spend priced for a destination the person just rul
   expect(connect).not.toHaveBeenCalled()
 })
 
+it.each([
+  ['只检查，不要再生成。', false],
+  ['仅查看短片，别再导出或制作。', false],
+  ['只检查，然后不要再生成。', false],
+  ['检查一下，短片能否导出。', false],
+  ['先看看，再生成一张。改主意了，只检查。', false],
+  ['先只检查构图，然后再生成一张。', true],
+  ['先检查短片能否导出，再生成一张。', true],
+] as const)('honours the inspection boundary even in bypass mode: %s', async (request, allowed) => {
+  const { registry, dispatcher, queued, nodes } = await setup(['cloud'])
+  session.runs.hold(true)
+  const models = fauxAgentModels([
+    fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage('好'),
+  ])
+  const service = serviceFor(registry, dispatcher, models, 'bypass')
+  const { turn } = await service.prompt(request)
+  await expect.poll(async () => (await service.state(OWNER)).receipts[0]?.turn).toBe(turn)
+  expect(queued()).toEqual(allowed ? [nodes[0]] : [])
+})
+
+it('honours a check-only steer while a generation is still being priced', async () => {
+  const { registry, dispatcher, queued } = await setup(['cloud'])
+  session.runs.hold(true)
+  const models = fauxAgentModels([
+    fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage('好'),
+  ])
+  const service = serviceFor(registry, dispatcher, models)
+  const estimate = session.estimate.bind(session)
+  vi.spyOn(session, 'estimate').mockImplementationOnce(async (...args) => {
+    await service.prompt('改主意了，只检查，不要再生成。')
+    return estimate(...args)
+  })
+  const { turn } = await service.prompt('做一个短片。')
+  await expect.poll(async () => (await service.state(OWNER)).receipts[0]?.turn).toBe(turn)
+  expect(queued()).toEqual([])
+  expect((await service.state(OWNER)).creation).toMatchObject({ turn, checksOnly: true })
+})
+
 it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {
   const catalog = computeCatalog()
   catalog.backends.find((b) => b.id === 'worker')!.billed = true
@@ -682,6 +722,10 @@ describe('wait_for_run across tools', () => {
     expect(reply.text).not.toContain('仅供校对')
     expect(JSON.stringify(reply)).not.toContain(original.asset)
     expect(reply.images).toEqual([])
+    const facts = await call('wait_for_run', { runs: ['r1'], images: false })
+    expect(facts.text).toBe(reply.text)
+    expect(facts.images).toBeUndefined()
+    expect(JSON.stringify(facts)).not.toContain(original.asset)
   })
 
   it.each(['reconnect', 'generate'])('recovers a paid platform result via %s without reordering it', async (via) => {
@@ -2170,6 +2214,18 @@ describe('wait_for_run', () => {
     expect(result.images?.map((i) => i.mime)).toEqual(Array(8).fill('image/webp'))
   })
 
+  it('can wait for file facts alone and inspect the same result later without another generation', async () => {
+    const { call } = await setup(['local'])
+    await call('generate', { items: ['p1'] })
+    const facts = await call('wait_for_run', { runs: ['r1'], images: false })
+    expect(facts.text).toContain('done, 1 new result')
+    expect(facts.images).toBeUndefined()
+    const preview = await call('wait_for_run', { runs: ['r1'], images: true })
+    expect(preview.images).toMatchObject([{ mime: 'image/webp' }])
+    expect(facts.text).toContain(`picreation://asset/${preview.images![0]!.asset}`)
+    expect(session.generated('t1')).toBe(1)
+  })
+
   async function pictureWithSteps(live?: Live) {
     const { nodes, call, registry, dispatcher } = await setup(['local'], live ? { live } : {})
     await call('generate', { items: ['p1'] })
@@ -2205,7 +2261,7 @@ describe('wait_for_run', () => {
     models.resolve = async (...args) => ({ ...(await resolve(...args)), input: vision ? ['text', 'image'] : ['text'] })
     const service = serviceFor(registry, dispatcher, models)
     await service.prompt('执行编辑步骤并检查成图')
-    const report = vision ? '画面检查（模型判断）：改完后背景变暗了' : '当前模型不支持看图，画面内容尚未核验'
+    const report = vision ? '模型回复（已收到预览）：改完后背景变暗了' : '当前模型不支持看图，画面内容尚未核验'
     await expect
       .poll(async () => (await service.state(OWNER)).receipts[0])
       .toMatchObject({

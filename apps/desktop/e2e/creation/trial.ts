@@ -1,15 +1,27 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ActivityPage } from '@picreation/kernel/shared/activity'
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { Session } from '@picreation/kernel/shared/api'
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
-import { newHome, openCurrentProject, PROBING, start, test } from '../app'
+import { newHome, openCurrentProject, PROBING, start, test, trackUntraced } from '../app'
+import { writeEvidence } from './evidence'
+import { liveModel, loginTarget, signIn, type LiveModel } from './login'
 import { measure } from './metrics'
 
 // Keep login outside traces and the environment inherited by Electron and its plugin processes.
 const key = process.env['PICREATION_EVAL_KEY']
 if (process.env['TEST_WORKER_INDEX'] !== undefined) delete process.env['PICREATION_EVAL_KEY']
+
+// A serial worker can reuse the app's own vault without copying credentials or borrowing a personal profile.
+let signedIn: { home: string; target: LiveModel } | undefined
+
+export function prepareScenario(home: string, live: boolean) {
+  mkdirSync(join(home, 'user-data'), { recursive: true })
+  // Without a fresh root the kernel can reopen the default project even when lastProject is absent.
+  const projects = live ? mkdtempSync(join(home, 'scenario-')) : undefined
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING, projects }))
+}
 
 /** Record what the window actually showed, independently of tool events and of the assistant's reply. */
 async function watch(page: Page, since: number) {
@@ -48,114 +60,182 @@ async function watch(page: Page, since: number) {
 }
 
 export class Trial {
-  readonly live = test.info().project.name === 'live'
-  readonly home = newHome()
+  private readonly info = test.info()
+  readonly live = this.info.project.name === 'live'
+  readonly home = this.live && signedIn ? signedIn.home : newHome()
   readonly checks: { label: string; ok: boolean }[] = []
   readonly turns: object[] = []
   readonly evidence: Record<string, unknown> = {}
   page!: Page
   private app?: ElectronApplication
-  private client?: string
+  private readonly path = this.info.outputPath('trial.json')
+  private readonly lifecycle: object[] = []
+  private readonly failures: { step: string; error: unknown }[] = []
+  private ready = false
+  private finished = false
+
+  // The worker may disappear before finally runs. Never ask the renderer for a checkpoint.
+  private checkpoint() {
+    try {
+      writeEvidence(
+        this.path,
+        {
+          mode: this.live ? 'live' : 'replay',
+          scenario: this.info.title,
+          attempt: this.info.repeatEachIndex + 1,
+          workerPid: process.pid,
+          updatedAt: Date.now(),
+          ready: this.ready,
+          finished: this.finished,
+          checks: this.checks,
+          turns: this.turns,
+          lifecycle: this.lifecycle,
+          failures: this.failures.map(({ step, error }) => ({
+            step,
+            name: error instanceof Error ? error.name : undefined,
+            message: this.ready && error instanceof Error ? error.message : undefined,
+          })),
+          ...this.evidence,
+        },
+        key,
+      )
+    } catch (error) {
+      this.failures.push({ step: 'checkpoint', error })
+    }
+  }
+
+  /** A failed observation fails the trial too, but must never replace an earlier error. */
+  async collect<T>(step: string, read: () => Promise<T>) {
+    try {
+      return await read()
+    } catch (error) {
+      this.failures.push({ step, error })
+      return undefined
+    }
+  }
+
+  private requireSuccess() {
+    const first = this.failures[0]
+    if (!first) return
+    const { error } = first
+    if (key && error instanceof Error && (error.message.includes(key) || error.stack?.includes(key))) {
+      const safe = new Error(error.message.replaceAll(key, '[redacted]'))
+      if (error.stack) safe.stack = error.stack.replaceAll(key, '[redacted]')
+      throw safe
+    }
+    if (key && typeof error === 'string') throw new Error(error.replaceAll(key, '[redacted]'))
+    throw error
+  }
 
   output(name: string) {
-    return test.info().outputPath(name)
+    return this.info.outputPath(name)
   }
 
   async rpc<T>(name: string, ...args: unknown[]): Promise<T> {
     return this.page.evaluate(
-      async ({ name, args, client }) => {
+      async ({ name, args }) => {
         const response = await fetch(`rpc/${name}`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', ...(client && { 'x-picreation-client': client }) },
+          headers: { 'content-type': 'application/json' },
           body: JSON.stringify(args),
         })
         if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`)
         return (await response.json()) as T
       },
-      { name, args, client: this.client },
+      { name, args },
     )
   }
 
   async reopen() {
     await this.app?.close()
-    this.client = undefined
-    this.app = await start(this.home, {
-      PICREATION_FAKE_BACKEND: '',
-      PICREATION_FAKE_AGENT: this.live ? '' : '1',
-      PICREATION_AGENT_REPLAY: this.live ? '' : join(this.home, 'actions.json'),
-    })
-    this.page = await this.app.firstWindow()
+    this.app = await start(
+      this.home,
+      {
+        PICREATION_FAKE_BACKEND: '',
+        PICREATION_FAKE_AGENT: this.live ? '' : '1',
+        PICREATION_AGENT_REPLAY: this.live ? '' : join(this.home, 'actions.json'),
+      },
+      this.live && !key && !signedIn,
+    )
+    const app = this.app
+    const child = app.process()
+    const context = app.context()
+    let page = app.windows()[0]
+    const record = (event: string) => {
+      this.lifecycle.push({
+        event,
+        at: Date.now(),
+        pid: child.pid,
+        exitCode: child.exitCode,
+        signalCode: child.signalCode,
+        contextClosed: context.isClosed(),
+        windows: app.windows().length,
+        windowClosed: page?.isClosed(),
+      })
+      this.checkpoint()
+    }
+    trackUntraced(app, () => record('close-requested'))
+    child.once('exit', () => record('process-exit'))
+    context.once('close', () => record('context-closed'))
+    app.once('close', () => record('app-closed'))
+    record('launched')
+    page = await app.firstWindow()
+    this.page = page
+    page.once('close', () => record('window-closed'))
+    page.once('crash', () => record('window-crashed'))
+    record('window-opened')
     await this.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900))
     await openCurrentProject(this.page)
     return this.page
   }
 
   private async login() {
-    const provider = process.env['PICREATION_EVAL_PROVIDER'] ?? 'deepseek'
-    const page = this.page
-    await page.keyboard.press('/')
-    await page.getByRole('button', { name: '去设置', exact: true }).click()
-    const settings = page.getByRole('region', { name: '设置', exact: true })
-    await settings.getByLabel('搜索提供商').fill(provider)
-    const [request] = await Promise.all([
-      page.waitForRequest('**/rpc/agentLogin'),
-      settings.getByRole('button', { name: 'API 密钥登录', exact: true }).click(),
-    ])
-    this.client = request.headers()['x-picreation-client']
-    await settings.getByRole('alertdialog').getByLabel('API 密钥').waitFor()
-    const { asks } = await this.rpc<Session>('session')
-    const ask = asks.find((a) => a.origin.kind === 'login' && a.origin.provider === provider && a.client === this.client)
-    if (!ask || ask.fields?.['value']?.type !== 'secret') throw new Error(`Missing API key prompt for ${provider}`)
-    await this.rpc('answerAsk', ask.id, { action: 'accept', values: { value: key } })
-    await expect(settings.getByText('已登录', { exact: true })).toBeVisible()
-    const signedIn = (await this.rpc<AgentState>('agentState')).providers.find((p) => p.id === provider && p.loggedIn === 'api_key')
-    const model = process.env['PICREATION_EVAL_MODEL'] ?? signedIn?.latest
-    if (!model || !signedIn?.models.includes(model) || provider === 'faux') throw new Error(`No matching live model for ${provider}`)
+    const target = signedIn
+      ? liveModel((await this.rpc<AgentState>('agentState')).providers, signedIn.target)
+      : await signIn(this.page, this.rpc.bind(this), loginTarget(process.env, !!key), key)
+    const { provider, model } = target
     await this.rpc('savePreferences', { agent: { provider, model } })
-    await settings.getByRole('button', { name: '返回', exact: true }).click()
-    await expect(settings).toBeHidden()
+    signedIn = { home: this.home, target }
+    this.evidence['login'] = target
   }
 
   async run(scenario: (t: Trial) => Promise<void>) {
-    const info = test.info()
-    const mode = this.live ? 'live' : 'replay'
-    let ready = false
-    let finished = false
+    this.checkpoint()
+    this.requireSuccess()
+    this.info.attachments.push({ name: 'trial', path: this.path, contentType: 'application/json' })
     try {
-      if (this.live && !key)
-        throw new Error(
-          'Live creation requires PICREATION_EVAL_KEY; no scripted fallback. Use pnpm eval:creation:replay for offline checks.',
-        )
-      mkdirSync(join(this.home, 'user-data'))
-      writeFileSync(join(this.home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+      if (this.live && this.info.retry) throw new Error('Refusing an automatic retry of a live creation trial')
+      if (this.live && !key && !signedIn) {
+        if (process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY'])
+          throw new Error('Interactive Pi login needs a desktop. Use PICREATION_EVAL_KEY for unattended API key login.')
+        console.log('请在评测窗口的「设置 › Agent」中登录。成功后将自动开始真实创作评测，可能产生费用。取消登录或关闭窗口即可中止。')
+      }
+      prepareScenario(this.home, this.live)
       await this.reopen()
       if (this.live) await this.login()
       const { app, preferences } = await this.rpc<Session>('session')
+      if (this.live && (preferences.agent.provider !== signedIn?.target.provider || preferences.agent.model !== signedIn?.target.model))
+        throw new Error('The app did not select the requested live provider and model')
       this.evidence['environment'] = { version: app.version, agent: this.live ? preferences.agent : 'scripted', motion: preferences.motion }
-      ready = true
+      this.ready = true
+      this.checkpoint()
+      this.requireSuccess()
       await scenario(this)
-      finished = !info.errors.length
-    } finally {
-      try {
-        if (ready && !this.page.isClosed() && !finished) await this.capture('failure')
-      } finally {
-        const path = this.output('trial.json')
-        writeFileSync(
-          path,
-          JSON.stringify(
-            { mode, attempt: info.repeatEachIndex + 1, ready, finished, checks: this.checks, turns: this.turns, ...this.evidence },
-            null,
-            2,
-          ),
-        )
-        info.attachments.push({ name: 'trial', path, contentType: 'application/json' })
-        await this.app?.close()
-      }
+      this.finished = !this.info.errors.length && !this.failures.length
+    } catch (error) {
+      if (this.failures[0]?.error !== error) this.failures.unshift({ step: this.ready ? 'scenario' : 'setup', error })
     }
+    this.checkpoint()
+    if (this.ready && !this.page.isClosed() && !this.finished) await this.collect('screenshot', () => this.capture('failure'))
+    const app = this.app
+    if (app) await this.collect('close', () => app.close())
+    this.checkpoint()
+    this.requireSuccess()
   }
 
   check(label: string, ok: boolean) {
     this.checks.push({ label, ok })
+    this.checkpoint()
     expect.soft(ok, label).toBe(true)
   }
 
@@ -179,7 +259,8 @@ export class Trial {
 
   async turn(label: string, prompt: string, calls: [string, object][]) {
     const page = this.page
-    const line = page.getByRole('textbox', { name: '让 Agent 做', exact: true })
+    // Following an edit across pages folds the old line. It is still visible, but inert until it unmounts.
+    const line = page.locator('.agent-line:not([inert])').getByRole('textbox', { name: '让 Agent 做', exact: true })
     if (!(await line.isVisible())) {
       // An empty canvas gives the first picture's prompt focus. A slash there is text, not a shortcut.
       const button = page.getByRole('button', { name: '问小派 /', exact: true })
@@ -190,19 +271,37 @@ export class Trial {
     await line.fill(prompt)
     const since = Date.now()
     const screen = await watch(page, since)
-    const record = { label, prompt }
+    const record = { label, prompt, startedAt: since }
     this.turns.push(record)
+    this.checkpoint()
+    this.requireSuccess()
     let turn: string | undefined
     let history: ActivityPage | undefined
     try {
       const [response] = await Promise.all([page.waitForResponse('**/rpc/agentPrompt'), line.press('Enter')])
       if (!response.ok()) throw new Error(`Agent refused ${label}: HTTP ${response.status()}`)
       turn = ((await response.json()) as { turn: string }).turn
+      Object.assign(record, { turn })
+      this.checkpoint()
+      let lastProgress = 0
       let state: AgentState
       await expect
         .poll(
           async () => {
             state = await this.rpc<AgentState>('agentState')
+            const now = Date.now()
+            if (now - lastProgress >= 5000) {
+              const active = state.running.find((r) => r.turn === turn)
+              if (active) {
+                Object.assign(record, {
+                  lastStatus: active.status,
+                  elapsedMs: now - since,
+                  estimatedCost: this.live ? active.spent : undefined,
+                })
+                this.checkpoint()
+                lastProgress = now
+              }
+            }
             return state.receipts.some((r) => r.turn === turn) || (await page.locator('.at-work-ask, .ask').first().isVisible())
           },
           { timeout: this.live ? 240_000 : 30_000 },
@@ -217,21 +316,31 @@ export class Trial {
         elapsedMs: Date.now() - since,
       })
       expect(outcome, label).toBe('done')
-    } finally {
-      const shown = await screen.evaluate((finish) => finish())
-      await screen.dispose()
-      Object.assign(record, { shown })
-      if (turn) {
-        history = await this.rpc<ActivityPage>('activity', { limit: 500 })
-        Object.assign(record, measure(history.entries, turn, since))
-      }
+    } catch (error) {
+      this.failures.push({ step: 'turn', error })
     }
+    this.checkpoint()
+    if (!page.isClosed()) {
+      const shown = await this.collect('window', () => screen.evaluate((finish) => finish()))
+      Object.assign(record, { shown })
+      await this.collect('dispose', () => screen.dispose())
+    }
+    if (turn && !page.isClosed()) {
+      const id = turn
+      history = await this.collect('activity', async () => {
+        const activity = await this.rpc<ActivityPage>('activity', { limit: 500 })
+        Object.assign(record, measure(activity.entries, id, since))
+        return activity
+      })
+    }
+    this.checkpoint()
+    this.requireSuccess()
     if (!history || (history.more && history.entries.at(-1)!.at >= since)) throw new Error('Incomplete turn history')
+    const observed = history.entries.filter((e) => e.turn === turn && e.kind === 'tool')
     if (!this.live) {
-      const failures = history.entries
-        .filter((e) => e.turn === turn && e.kind === 'tool' && e.outcome !== 'done')
-        .map(({ tool, reason, detail }) => ({ tool, reason, detail }))
+      const failures = observed.filter((e) => e.outcome !== 'done').map(({ tool, reason, detail }) => ({ tool, reason, detail }))
       expect(failures, `Replay failed in ${label}`).toEqual([])
     }
+    return observed
   }
 }

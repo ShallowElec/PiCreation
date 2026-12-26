@@ -55,10 +55,22 @@ it.each([
   expect(buttons(question).map((b) => (b.key ? `${b.label} ${b.key}` : b.label))).toEqual(labels)
 })
 
+const waiting = ask('login', 0, {
+  origin: { kind: 'login', label: '登录', provider: 'p' },
+  accept: '取消登录',
+  decline: '取消登录',
+})
+
+it('offers only cancellation and no default while the provider waits for browser authorization', () => {
+  expect(buttons(waiting)).toEqual([{ choice: 'decline', label: '取消登录', key: 'Esc' }])
+  expect(safeChoice(waiting)).toBeNull()
+})
+
 describe('keyAnswer', () => {
   const plain = ask('plain', 0)
   const danger = ask('danger', 0, { danger: true })
-  const nowhere: KeyAt = { elsewhere: false, choice: null, radio: false }
+  const prompt = ask('prompt', 0, { origin: waiting.origin, fields: { code: { type: 'text', title: '授权码' } } })
+  const nowhere: KeyAt = { elsewhere: false, choice: null, radio: false, link: false }
   const press = (key: string, more: { repeat?: boolean; isComposing?: boolean } = {}) => ({
     key,
     repeat: false,
@@ -76,6 +88,10 @@ describe('keyAnswer', () => {
     ['Enter with no focused presses that button', plain, press('Enter'), { ...nowhere, choice: 'decline' }, 'native'],
     ['Enter with no focused on a danger question presses that button', danger, press('Enter'), { ...nowhere, choice: 'decline' }, 'native'],
     ['Enter in a field says yes', plain, press('Enter'), nowhere, 'accept'],
+    ['Enter submits a provider prompt', prompt, press('Enter'), nowhere, 'accept'],
+    ['Enter on the sign-in link follows it', waiting, press('Enter'), { ...nowhere, link: true }, 'native'],
+    ['Enter cannot finish or cancel a login waiting on the browser', waiting, press('Enter'), nowhere, null],
+    ['Escape cancels a login waiting on the browser', waiting, press('Escape'), nowhere, 'decline'],
     ['Enter in a field of a danger question keeps what was typed and asks for a click', danger, press('Enter'), nowhere, 'click'],
     ['Enter on a choice picks it', plain, press('Enter'), { ...nowhere, radio: true }, 'native'],
     ['Enter picking a word in an input method stays there', plain, press('Enter', { isComposing: true }), nowhere, 'native'],

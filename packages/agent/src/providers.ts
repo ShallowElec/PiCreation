@@ -8,9 +8,13 @@ import {
   type Model,
   type Provider,
 } from '@earendil-works/pi-ai'
+import { registerLazyOAuthFlows } from '@earendil-works/pi-ai/lazy-oauth'
 import type { LoginProvider } from '@picreation/plugin-api'
 import { agentVault, type AgentSecrets } from './credentials'
 import { latestModel } from './latest'
+
+// The packaged kernel has no pi-ai source tree beside it. Give the bundler literal imports for the Node login flows.
+registerLazyOAuthFlows()
 
 type Billing = NonNullable<LoginProvider['billing']>
 

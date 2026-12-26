@@ -1,4 +1,4 @@
-import type { AgentProvider } from '@picreation/kernel/shared/agent'
+import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { createElement } from 'react'
@@ -80,9 +80,9 @@ describe('listedProviders', () => {
     expect(listedProviders(providers, query).map((p) => p.id)).toEqual(ids)
   })
 
-  it('keeps a provider logging in whatever the query, as its questions are asked under its row', () => {
+  it('leaves an unrelated login out of search results so Enter picks the match', () => {
     const logging = providers.map((p) => (p.id === 'deepseek' ? { ...p, login: '等待登录' } : p))
-    expect(listedProviders(logging, 'zai').map((p) => p.id)).toEqual(['deepseek', 'zai'])
+    expect(listedProviders(logging, 'zai').map((p) => p.id)).toEqual(['zai'])
   })
 })
 
@@ -144,32 +144,89 @@ it.each<[string, number | null | undefined]>([
   expect(typedAmount(text)).toBe(amount)
 })
 
-/** The Agent page while the person logs in to OpenAI, whose login asks its question. */
-async function loggingIn() {
-  const openai = provider('openai', { name: 'OpenAI', login: '等待登录' })
-  vi.spyOn(api, 'agentState').mockResolvedValue({ providers: [provider('anthropic'), openai], running: [], receipts: [] })
-  vi.spyOn(api, 'on').mockReturnValue(() => undefined)
-  const login: PendingAsk = {
-    id: 'a1',
-    title: '登录 OpenAI',
-    accept: '继续',
-    origin: { kind: 'login', label: '登录 OpenAI', provider: 'openai' },
-    at: 0,
-    expiresAt: Number.MAX_SAFE_INTEGER,
-  }
+async function settings(providers: AgentProvider[], agent = prefs(), asks: PendingAsk[] = []) {
+  vi.spyOn(api, 'agentState').mockResolvedValue({ providers, running: [], receipts: [] })
+  const subscriptions = vi.spyOn(api, 'on').mockReturnValue(() => undefined)
   const session = {
     runs: [],
-    asks: [login],
+    asks,
     questions: [],
     app: { version: '1.0.0' },
     agents: [],
     principal: { scopes: [] },
-    preferences: { agent: prefs() },
+    preferences: { agent },
   }
-  const page = mount(createElement(Agent, { store: new Store(session as unknown as Session, { state: 'idle' }) }))
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const page = mount(createElement(Agent, { store }))
   await page.settle()
-  return page
+  const receive = subscriptions.mock.calls.findLast(([channel]) => channel === 'agent')![1] as (state: AgentState) => void
+  return { page, store, receive }
 }
+
+it.each([
+  ['API 密钥登录', 'api_key'],
+  ['账号登录', 'oauth'],
+])('shows one login, then signs in to the provider picked with %s without changing the conversation', async (button, method) => {
+  const login = vi.spyOn(api, 'agentLogin').mockResolvedValue(undefined)
+  const agent = prefs({ provider: 'openai', model: 'current' })
+  const { page, store } = await settings(
+    [provider('kimi-coding', { name: 'Kimi For Coding', auth: ['api_key', 'oauth'] }), provider('openai', { loggedIn: 'oauth' })],
+    agent,
+  )
+  expect(page.text()).not.toContain('Kimi For Coding')
+  expect(page.said()).toContain('退出')
+  await page.click('选择登录提供商')
+  await page.type('搜索提供商', 'KIMI-CODING')
+  expect(page.tagged('button').filter((b) => b['data-provider-id'])).toMatchObject([{ 'data-provider-id': 'kimi-coding' }])
+  await page.click('Kimi For Coding')
+  expect(page.tagged('span').filter((s) => s['data-login-provider'])).toMatchObject([{ 'data-login-provider': 'kimi-coding' }])
+  await page.click(button)
+  expect(login).toHaveBeenCalledExactlyOnceWith('kimi-coding', method)
+  expect(store.state.preferences.agent).toEqual(agent)
+})
+
+it('falls back to a signed-in provider when the selected plugin disappears and can log that provider out', async () => {
+  const logout = vi.spyOn(api, 'agentLogout').mockResolvedValue(undefined)
+  const kept = [provider('a'), provider('b', { loggedIn: 'api_key' })]
+  const { page, receive } = await settings([...kept, provider('c', { auth: ['oauth'] })])
+  await page.click('选择登录提供商')
+  await page.click('c')
+  expect(page.said()).toContain('账号登录')
+  expect(page.said()).not.toContain('API 密钥登录')
+  await page.settle(() => receive({ providers: kept, running: [], receipts: [] }))
+  await page.click('退出')
+  expect(logout).toHaveBeenCalledExactlyOnceWith('b')
+})
+
+/** The Agent page while the person logs in to OpenAI, whose login asks its question. */
+async function loggingIn() {
+  const openai = provider('openai', { name: 'OpenAI', login: '等待登录' })
+  const login: PendingAsk = {
+    id: 'a1',
+    title: '登录 OpenAI',
+    accept: '继续',
+    fields: { value: { type: 'secret', title: 'API 密钥' } },
+    origin: { kind: 'login', label: '登录 OpenAI', provider: 'openai' },
+    at: 0,
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  }
+  return (await settings([provider('anthropic'), openai], prefs(), [login])).page
+}
+
+it('keeps the login question and its draft while filtering and picking a different provider', async () => {
+  const page = await loggingIn()
+  await page.click('选择登录提供商')
+  await page.click('OpenAI')
+  await page.type('API 密钥', '未提交')
+  await page.click('选择登录提供商')
+  await page.type('搜索提供商', '无匹配')
+  expect(page.text()).toContain('没有找到「无匹配」')
+  expect(page.valueOf('API 密钥')).toBe('未提交')
+  await page.type('搜索提供商', 'anthropic')
+  await page.click('anthropic')
+  expect(page.text()).toMatch(/anthropic.*OpenAI等待登录登录 OpenAI.*继续/)
+  expect(page.valueOf('API 密钥')).toBe('未提交')
+})
 
 it('asks a login’s question under the row of the provider it is for', async () => {
   expect((await loggingIn()).text()).toMatch(/anthropic.*OpenAI等待登录登录 OpenAI.*继续/)

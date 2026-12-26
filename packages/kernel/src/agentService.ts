@@ -142,7 +142,9 @@ interface Running {
   checks: Inspections
   pictures: PictureReview
   stalled?: string
-  sceneTitle?: string
+  checksOnly: boolean
+  /** Withdraw a pending write or hash wait without stopping the model or jobs already submitted. */
+  pendingWork?: AbortController
   scope: Scope
   /** What the turn's model calls may cost, as the preferences said when it started. */
   modelCap: Cost
@@ -263,6 +265,25 @@ async function loginProviders(index: Pick<Contributions, 'list' | 'fileOf'>, war
   })
 }
 
+const loginLabels = new Map([
+  ['Browser login (default)', '浏览器登录'],
+  ['Sign in with browser (recommended)', '浏览器登录'],
+  ['Device code login (headless)', '设备码登录'],
+  ['Sign in with device code (when signing in from another device)', '设备码登录'],
+  ['Bearer token', '访问令牌'],
+  ['AWS profile', 'AWS 配置文件'],
+  ['Existing AWS credential chain', '已有 AWS 凭据链'],
+  ['Google Cloud API key', 'Google Cloud API 密钥'],
+  ['Application Default Credentials', '应用默认凭据'],
+  ['Service account credentials file', '服务账号凭据文件'],
+  ['Enter Cloudflare account ID', 'Cloudflare 账号 ID'],
+  ['Enter Cloudflare AI Gateway ID', 'Cloudflare AI Gateway ID'],
+  ['Enter AWS profile name', 'AWS 配置名称'],
+  ['Enter Google Cloud project ID', 'Google Cloud 项目 ID'],
+  ['Enter Google Cloud location', 'Google Cloud 区域'],
+  ['Enter service account credentials file path', '服务账号凭据文件路径'],
+])
+
 /** The question a login prompt of pi becomes; pi's own words are English, so the common prompts get the app's. */
 function question(prompt: AuthPrompt, name: string): Pick<AskRequest, 'message' | 'fields'> {
   switch (prompt.type) {
@@ -270,30 +291,28 @@ function question(prompt: AuthPrompt, name: string): Pick<AskRequest, 'message' 
       return { message: `填写 ${name} 的 API 密钥。`, fields: { [FIELD]: { type: 'secret', title: 'API 密钥' } } }
     case 'manual_code':
       return {
-        message: '在浏览器里完成登录。浏览器没有自动回到应用时，把它最后打开的网址粘贴到这里。',
+        message: '复制链接，在浏览器中打开并授权。若未自动返回，请粘贴跳转后的网址或授权码。',
         fields: { [FIELD]: { type: 'text', title: '跳转后的网址或授权码' } },
       }
     case 'text':
-      return { message: prompt.message, fields: { [FIELD]: { type: 'text', title: prompt.message } } }
-    case 'select':
-      return {
-        message: prompt.message,
-        fields: {
-          [FIELD]: { type: 'choice', title: prompt.message, options: prompt.options.map((o) => ({ value: o.id, title: o.label })) },
-        },
-      }
+      return { fields: { [FIELD]: { type: 'text', title: loginLabels.get(prompt.message) ?? prompt.message } } }
+    case 'select': {
+      const options = prompt.options.map((o) => ({ value: o.id, title: loginLabels.get(o.label) ?? o.label }))
+      const title = prompt.options.every((o) => loginLabels.has(o.label)) ? '登录方式' : prompt.message
+      return { fields: { [FIELD]: { type: 'choice', title, options } } }
+    }
   }
 }
 
-/** What a login's notice adds to the questions it asks after it, such as the page to sign in on. */
+/** What a login's notice shows alongside the next prompt or while pi waits for authorization. */
 function noticed(event: Exclude<AuthEvent, { type: 'progress' }>): AskDetail[] {
   switch (event.type) {
     case 'auth_url':
-      return [{ type: 'link', url: event.url, label: '在浏览器里登录' }]
+      return [{ type: 'link', action: 'copy', url: event.url, label: '复制 OAuth 链接' }]
     case 'device_code':
       return [
-        { type: 'text', text: `打开下面的网址，输入代码 ${event.userCode}` },
-        { type: 'link', url: event.verificationUri, label: event.verificationUri },
+        { type: 'fact', label: '设备码', value: event.userCode },
+        { type: 'link', action: 'copy', url: event.verificationUri, label: '复制 OAuth 链接' },
       ]
     case 'info':
       return [
@@ -400,8 +419,6 @@ export class AgentService {
     // An approval contains provider and tool data. It cannot relax a restriction or add an instruction.
     const request = approval ? '' : text
     const previous = conversation.task ?? (continuing(request) ? this.#latest(session, account) : undefined)
-    const title = /场景(?:名称?(?:叫|是|为)?|叫)\s*[：:]?\s*[「“《"]([^」”》"\n]+)[」”》"]/.exec(request)?.[1]?.trim()
-    if (title) running.sceneTitle = title
     const { limits } = conversation
     const previousPlace = limits.compute ?? previous?.brief.compute
     const requested = computeOf(request)
@@ -419,8 +436,14 @@ export class AgentService {
       },
       session,
     )
+    // Checks can concern a single picture or machine. A steer may narrow the turn, never relax a check.
+    running.checksOnly ||= approval ? !!previous?.checksOnly : checking(request, !!brief)
     // A constraint-only steer must reach even a pending reservation without restarting a check as production.
     const current = running.task
+    if (running.checksOnly) {
+      running.pendingWork?.abort(new KernelError('refused', '本轮只做检查，已停止待执行的操作'))
+      if (current) current.checksOnly = true
+    }
     if (
       current &&
       (requested || requestedLimit !== undefined) &&
@@ -443,7 +466,7 @@ export class AgentService {
     if (place) brief.compute = place
     if (limits.downloadLimit !== undefined) brief.downloadLimit = limits.downloadLimit
     else if (brief.downloadLimit !== undefined) limits.downloadLimit = brief.downloadLimit
-    const task = new CreationTask(running.turn, brief, approval ? !!previous?.checksOnly : checking(request))
+    const task = new CreationTask(running.turn, brief, running.checksOnly)
     if (previous?.turn === running.turn) {
       task.reads = previous.reads
       task.checkpoint = previous.checkpoint
@@ -473,6 +496,7 @@ export class AgentService {
       label: `Agent：${[...title].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
       checks: new Inspections(),
+      checksOnly: false,
       pictures: new PictureReview(),
       scope: { ...scopeOf(caller.principal), ...(caller.remote && { remote: true }) },
       modelCap: this.#o.preferences(account).turnCap,
@@ -624,47 +648,78 @@ export class AgentService {
    */
   async login(id: string, type: 'api_key' | 'oauth', caller: CallContext = {}): Promise<string> {
     const { client } = caller
+    // An unaddressed question would send the authorization link to every page of this account.
+    if (!client) throw new KernelError('refused', NOT_LOGGED_IN.unavailable)
     const account = accountOf(caller.principal)
     const { models, logins, refused } = this.#person(account)
     const provider = (await models.status()).find((p) => p.id === id)
     if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
     if (logins.has(id)) throw new KernelError('conflict', `正在登录 ${provider.name}`)
     const stop = new AbortController()
-    const notes: AskDetail[] = []
     const origin: AskOrigin = { kind: 'login', label: `登录 ${provider.name}`, provider: id }
-    let ended: Exclude<AskAnswer['action'], 'accept'> | undefined
+    let ended: keyof typeof NOT_LOGGED_IN | undefined
+    const cancel = (reason: keyof typeof NOT_LOGGED_IN) => {
+      ended = reason
+      stop.abort()
+    }
+    let notes: AskDetail[] = []
+    let waiting: AbortController | undefined
+    const ask = (step: Pick<AskRequest, 'message' | 'fields' | 'accept' | 'decline' | 'timeoutMs'>, signal: AbortSignal) => {
+      const details = notes
+      notes = []
+      // The page that asked, whose token reaches credentials; the client id alone is no credential.
+      return this.#o.asks.ask(
+        { title: origin.label, origin, scope: 'own', account, client, ...step, ...(details.length ? { details } : {}) },
+        signal,
+      )
+    }
     const interaction: Interaction = {
       signal: stop.signal,
       prompt: async (prompt) => {
-        const answer = await this.#o.asks.ask(
-          {
-            title: origin.label,
-            ...question(prompt, provider.name),
-            ...(notes.length ? { details: [...notes] } : {}),
-            accept: '继续',
-            origin,
-            // The page that asked, whose token reaches credentials; the client id alone is no credential.
-            scope: 'own',
-            account,
-            ...(client === undefined ? {} : { client }),
-          },
+        waiting?.abort()
+        const answer = await ask(
+          { ...question(prompt, provider.name), accept: '继续' },
           prompt.signal ? AbortSignal.any([prompt.signal, stop.signal]) : stop.signal,
         )
         if (answer.action === 'accept') return String(answer.values[FIELD])
         // A question the flow took back itself, as when the browser's callback came first, leaves the login going.
-        if (!prompt.signal?.aborted) {
-          ended = answer.action
-          stop.abort()
-        }
+        if (!prompt.signal?.aborted) cancel(answer.action)
         throw new Error(`the login question ended: ${answer.action}`)
       },
       notify: (event) => {
-        if (event.type !== 'progress') {
-          notes.push(...noticed(event))
+        if (stop.signal.aborted) return
+        if (event.type === 'progress') {
+          // Progress can name a private callback URL. Only the scoped question carries sign-in details.
+          logins.set(id, '正在完成登录')
+          this.#changed()
           return
         }
-        logins.set(id, '正在完成登录')
-        this.#changed()
+        notes.push(...noticed(event))
+        if (event.type === 'info') return
+        // pi either asks for a manual code immediately or waits for a callback or device poll without another prompt.
+        // Give the prompt first claim on the link, otherwise keep it visible until pi finishes or the page cancels.
+        waiting?.abort()
+        waiting = new AbortController()
+        const { signal } = waiting
+        queueMicrotask(() => {
+          if (signal.aborted) return
+          const expires = event.type === 'device_code' ? event.expiresInSeconds : undefined
+          const card = ask(
+            {
+              message:
+                event.type === 'device_code'
+                  ? '复制链接，在浏览器中打开并输入设备码。授权后此处会自动关闭。'
+                  : '复制链接，在浏览器中打开并授权。授权后此处会自动关闭。',
+              accept: '取消登录',
+              decline: '取消登录',
+              ...(expires === undefined ? {} : { timeoutMs: expires * 1000 }),
+            },
+            signal,
+          )
+          void card.then(({ action }) => {
+            if (!signal.aborted) cancel(action === 'accept' ? 'decline' : action)
+          })
+        })
       },
     }
     this.#stopLayouts(account, id)
@@ -672,12 +727,16 @@ export class AgentService {
     this.#changed()
     try {
       await models.login(id, type, interaction)
+      stop.signal.throwIfAborted()
       refused.delete(id)
       return provider.name
     } catch (error) {
       if (ended !== undefined) throw new KernelError('refused', NOT_LOGGED_IN[ended])
+      // Provider errors can quote the authorization URL or code. Keep them out of RPC logs and error details.
+      if (type === 'oauth') throw new KernelError('unavailable', `未能完成 ${provider.name} 的授权，请重试`)
       throw error
     } finally {
+      waiting?.abort()
       logins.delete(id)
       this.#changed()
     }
@@ -817,7 +876,8 @@ export class AgentService {
           if (event.type === 'started') {
             running.started = true
             for (const steer of running.steers.splice(0)) conversation.agent.steer(steer)
-          } else if (event.type === 'tool_start') running.status = event.label
+          } else if (event.type === 'retrying') running.status = '回复中断，正在续接'
+          else if (event.type === 'tool_start') running.status = event.label
           else if (event.type === 'tool_end')
             running.status = running.checks.count ? `${event.isError ? '未成功' : '上一步'}：${event.label}` : THINKING
           else return
@@ -853,6 +913,7 @@ export class AgentService {
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
     try {
       const viewNote = await this.#viewNote(running)
+      if (session !== this.#o.open()) this.#stop(running)
       if (running.stop.signal.aborted) ended = stopped('')
       else {
         const summary = await conversation.agent.prompt(text, {
@@ -894,7 +955,7 @@ export class AgentService {
       account,
       turn,
       task: label.replace(/^Agent：/, ''),
-      title: creation?.checksOnly ? '检查已结束' : '本轮结束',
+      title: running.checksOnly ? '检查已结束' : '本轮结束',
       ...(creation && task && { creation, brief: task.brief }),
       // Stopped by the person, it was their no to the rest.
       outcome: ended.outcome === 'done' ? 'done' : ended.outcome === 'aborted' ? 'declined' : 'failed',
@@ -955,29 +1016,16 @@ export class AgentService {
     if (result.isError) this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
     const notes = result.isError ? [] : [result.text]
     if (task) {
-      const { shots, ready, seconds, captions, delivered, reason, next } = await task.assess(session, () => this.#o.catalog?.(account))
-      notes.push(`Film: ${JSON.stringify({ ...task.brief, current: { shots, ready, seconds, captions, delivered, reason }, next })}`)
-      if (!task.checksOnly && !delivered && (!shots || ready < shots) && this.#o.registry.get('prepare_compute')) {
-        if (session !== this.#o.open() || running.stop.signal.aborted) {
-          this.#stop(running)
-          return ''
-        }
-        running.status = '核对视频模型和运行位置'
-        this.#changed()
-        const check = await this.#o.dispatcher.call('prepare_compute', { capability: 'video' }, caller, this.#scope(running))
-        task.computeReport = check.computeReport
-        notes.push(`prepare_compute (video): ${check.text}`)
-        running.status = THINKING
-        this.#changed()
-      }
+      const { shots, ready, seconds, captions, delivered, reason } = await task.assess(session, () => this.#o.catalog?.(account))
+      notes.push(`Film: ${JSON.stringify({ ...task.brief, current: { shots, ready, seconds, captions, delivered, reason } })}`)
     }
     return notes.join('\n')
   }
 
   /** What `running` may do, by the mode its person has the agent in now, which they may change as it works. */
-  #scope({ scope, account }: Running): Scope {
+  #scope({ scope, account, checksOnly }: Running): Scope {
     const mode = modeNow(this.#o.mode(account))
-    return { ...scope, ...(mode && { mode }) }
+    return { ...scope, tier: checksOnly ? 'read' : scope.tier, ...(mode && { mode }) }
   }
 
   async #call(name: string, args: unknown, turn: string, signal: AbortSignal): ReturnType<ToolHost['call']> {
@@ -990,8 +1038,11 @@ export class AgentService {
     }
     const { task, checks, pictures } = running
     const read = this.#o.registry.get(name)?.effect === 'read'
-    if (task?.checksOnly && !read)
-      return { content: [{ type: 'text', text: 'This is a read-only check. Do not start or change anything.' }], isError: true }
+    if (running.checksOnly) {
+      // A write the person never requested is not a failure of the film being inspected.
+      if (!read) return { content: [{ type: 'text', text: 'This is a read-only check. Do not start or change anything.' }], isError: true }
+      if (name === 'prepare_compute' && args && typeof args === 'object' && 'waitForHash' in args) args = { ...args, waitForHash: false }
+    }
     const stalled = checks.before(name, args, running.session.bus.rev)
     if (stalled) {
       // End the search without withdrawing a pending approval or cancelling a submitted job.
@@ -999,27 +1050,29 @@ export class AgentService {
       running.conversation.agent.abort()
       return { content: [{ type: 'text', text: stalled }], isError: true }
     }
+    if (!running.checksOnly && (!read || name === 'prepare_compute')) {
+      running.pendingWork = new AbortController()
+      signal = AbortSignal.any([signal, running.pendingWork.signal])
+    }
     const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), this.#scope(running))
+    delete running.pendingWork
     if (task && task === running.task && name === 'write_script' && !result.isError && result.createdEpisode)
       task.bindEpisode(running.session, result.createdEpisode)
     if (task && name === 'prepare_compute' && args && typeof args === 'object' && 'capability' in args && args.capability === 'video')
       task.computeReport = result.computeReport
     if (!result.isError && !read) checks.reset()
-    const hint = read && name !== 'wait_for_run' ? checks.after(name, args, result) : undefined
+    if (read && name !== 'wait_for_run') checks.after(name, args, result)
     const images = result.images ?? []
     if (pictures.vision && images.length) pictures.shown(images)
-    const review = !images.length
-      ? undefined
-      : pictures.vision
-        ? 'Compare the attached previews with the request. Report missing or uncertain details.'
-        : 'No visual input is available. Report file facts only, not the contents of the image.'
     return {
       content: [
         { type: 'text', text: result.text },
         ...(result.news ? [{ type: 'text' as const, text: result.news }] : []),
-        ...(hint ? [{ type: 'text' as const, text: hint }] : []),
-        ...(review ? [{ type: 'text' as const, text: review }] : []),
-        ...(pictures.vision ? images.map(({ data, mime }) => ({ type: 'image' as const, data, mimeType: mime })) : []),
+        ...(pictures.vision
+          ? images.map(({ data, mime }) => ({ type: 'image' as const, data, mimeType: mime }))
+          : images.length
+            ? [{ type: 'text' as const, text: 'This model cannot see the previews.' }]
+            : []),
       ],
       ...(result.isError ? { isError: true } : {}),
     }
@@ -1031,7 +1084,6 @@ export class AgentService {
       actor: running.actor,
       limits,
       ...(running.task && { filmGoal: running.task.brief.goal }),
-      ...(running.sceneTitle && { sceneTitle: running.sceneTitle }),
       reserveDownload: (bytes) => {
         const left = limits.downloadLimit
         if (left === undefined) return

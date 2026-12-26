@@ -5,6 +5,7 @@ import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { AskDetail } from '@picreation/kernel/shared/ask'
 import { money } from '@picreation/kernel/shared/image'
 import * as icon from '../icons'
+import { toast } from '../toast'
 import { Stat } from '../ui/labels'
 import { safeLink } from './asks'
 
@@ -17,6 +18,17 @@ const EFFECT: Record<'read' | 'edit' | 'run' | 'destructive', { label: string; i
 
 const costs = (cost: readonly Cost[], unpriced = false): string =>
   [...cost.map(money), ...(unpriced ? ['价格未知'] : [])].join(' + ') || '免费'
+
+/** Unlike a share link, an authorization URL must never be shown in a toast, even as part of a clipboard error. */
+async function copyPrivateLink(url: string) {
+  try {
+    await navigator.clipboard.writeText(url)
+  } catch {
+    toast('无法复制链接，请检查剪贴板权限')
+    return
+  }
+  toast('已复制链接')
+}
 
 /** What a question shows besides its message, all as plain text: whoever asks writes it, and it is never markup. */
 export function Details({ details }: { details: readonly AskDetail[] }) {
@@ -35,6 +47,15 @@ function Detail({ detail }: { detail: AskDetail }) {
       )
     case 'link': {
       const href = safeLink(detail.url)
+      if (detail.action === 'copy')
+        return href ? (
+          <button type="button" className="pill ask-copy" onClick={() => void copyPrivateLink(href)}>
+            <icon.Copy />
+            {detail.label}
+          </button>
+        ) : (
+          <p className="bad">链接无效，无法复制</p>
+        )
       return href ? (
         <a className="link" href={href} target="_blank" rel="noreferrer">
           {detail.label}

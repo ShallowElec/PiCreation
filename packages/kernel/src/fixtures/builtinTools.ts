@@ -11,6 +11,7 @@ import { checkQuestion } from '../tools/questions'
 import { Drafts, providerTools } from '../tools/provider'
 import { providerTrialTools } from '../tools/providerTrial'
 import { registerReadTools } from '../tools/read'
+import { readSkill } from '../tools/readSkill'
 import { ToolRegistry } from '../tools/registry'
 import { registerRunTools } from '../tools/run'
 import { registerStoryTools } from '../tools/storySuggestions'
@@ -45,6 +46,7 @@ export function builtinTools() {
     mediaInfo: unused,
   })
   registry.register(readDocs)
+  registry.register(readSkill({ pages: unused, file: unused }))
   registry.register(draftProvider)
   registry.register(trialProvider)
   registry.register(proposeProviderInstall)

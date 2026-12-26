@@ -30,8 +30,6 @@ export interface CallerContext extends TurnLimits {
   actor: Actor
   /** Bound by the kernel, never by tool arguments. Shared across copies even before the first restriction. */
   limits?: Readonly<TurnLimits>
-  /** Scene name explicitly given by the person in this turn, not a guess from dialogue in the script. */
-  sceneTitle?: string
   filmGoal?: FilmGoal
   checkpoint?: CreationBrief
   reserveDownload?(bytes: number): void

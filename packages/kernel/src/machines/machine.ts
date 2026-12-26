@@ -71,12 +71,17 @@ import {
 import { DISK_FULL, inWords, messageOf, NO_ROOM, saying } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { Spend, Spender } from '../spend'
-import { WORKER_PROTOCOL } from '../worker'
+import { hashTarget, WORKER_PROTOCOL, type WorkerCatalogue } from '../worker'
 import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Owed, type Session as BillingSession } from './billing'
 import { SILENT_MS, Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
 import { serverAddress } from './sshTransport'
 import type { Transport, WorkerUpdates } from './transport'
+
+interface Catalogue {
+  backend: WorkerCatalogue
+  versions: Record<string, string>
+}
 
 /** A backend of the worker's, as last heard: what is offered here while the machine is not connected. */
 interface KnownBackend {
@@ -368,6 +373,8 @@ const listedModel = z.object({
 })
 /** A backend of the worker's, by ids of the forms a manifest allows: the plugin's names a folder of its calls here. */
 const remoteBackend = z.object({ id: z.string().regex(/^[a-z0-9-]+$/), plugin: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/) })
+const pendingEngines = z.array(remoteBackend.shape.id)
+const hashTargets = z.array(hex256)
 
 /** `value`, something the worker sent, as `schema` reads it; refused, saying the worker sent what it should not, when it is not that. */
 function checked<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -569,6 +576,7 @@ export class Machine {
   #state: MachineState = { state: 'disconnected' }
   /** The worker while connected. */
   #client: WorkerClient | null = null
+  #catalogue: Catalogue | undefined
   #transport: Transport | null = null
   #stopTransport: (() => void) | null = null
   /** Stops the connection's loop, which keeps it up until then. */
@@ -835,6 +843,7 @@ export class Machine {
     this.#loop?.abort(new Unreachable(problemOf(state)))
     this.#loop = null
     this.#client = null
+    this.#catalogue = undefined
     // The next connection finds out again whether the worker needs it.
     this.#update = null
     clearTimeout(this.#updatePoll)
@@ -1086,7 +1095,7 @@ export class Machine {
     await this.#flush(client)
     // Opened before the state is read, so no change after it is missed; one heard before the state answered is older.
     const events = await client.stream('/events')
-    let state: { backend: BackendInfo; versions: Record<string, string> } | undefined
+    let state: Catalogue | undefined
     let connected = false
     const follow = (async () => {
       for await (const { type, data } of events) {
@@ -1121,11 +1130,11 @@ export class Machine {
           void this.#plugins(client)
           continue
         }
-        if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
-        else if (type === 'plugins') state = { ...state, versions: versionsOf(JSON.parse(data) as Plugins) }
-        else continue
-        this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
-        this.#declare()
+        if (type === 'backend') this.#publish(state, JSON.parse(data) as WorkerCatalogue)
+        else if (type === 'plugins') {
+          state.versions = versionsOf(JSON.parse(data) as Plugins)
+          this.#publish(state)
+        }
       }
     })()
     // Awaited below; until then, a connection that ends early is not left unheard.
@@ -1158,6 +1167,7 @@ export class Machine {
         while (!(await this.#idleSettings(client)) || (await this.#mirror(client))) continue
       }
       this.#client = client
+      this.#catalogue = state
       for (const read of this.#transfers) read()
       // A shutdown asked over an earlier connection was undone by the idle settings just sent.
       if (!this.#managed) this.#haltAsked = false
@@ -1582,6 +1592,7 @@ export class Machine {
     if (held === this.#unanswered) return
     this.#unanswered = held
     this.#d.shown()
+    this.#wake()
     for (const tell of this.#lineHeard) tell()
   }
 
@@ -1736,6 +1747,46 @@ export class Machine {
       // The choice here is saved all the same, and the next connection sends it.
       if (!(error instanceof Unreachable)) throw error
     }
+  }
+
+  /** The scan's reply and the event stream can arrive in either order, including a hash finishing between them. */
+  #publish(state: Catalogue, backend?: WorkerCatalogue): void {
+    if (backend) {
+      if (backend.revision !== undefined && checked(count, backend.revision) <= (state.backend.revision ?? -1)) return
+      state.backend = backend
+    }
+    this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
+    this.#declare()
+    this.#wake()
+  }
+
+  /** Scanning the roots starts hashing and notifies plugins, but does not wait for a running engine to re-read its offers. */
+  async refreshModels(engines: string[], signal: AbortSignal): Promise<void> {
+    const client = this.#connected()
+    await client.call('rescanModels', [], signal)
+    await Promise.all(engines.map((id) => client.call('libraryCall', ['refresh', [], this.#remote(id)], signal)))
+    const { backend } = await client.call<WorkerState>('workerState', [], signal)
+    if (this.#client !== client || !this.#catalogue) throw new Unreachable('远程机器的连接已更改')
+    this.#publish(this.#catalogue, backend)
+  }
+
+  /** Read the live catalogue, not the first scan's reply. An older worker cannot confirm a specific model. */
+  hashingModels(model?: string, capability?: 'image' | 'video'): string[] {
+    const catalogue = this.#catalogue?.backend
+    if (!catalogue?.awaitingHash) return []
+    const engines = checked(pendingEngines, catalogue.awaitingHash)
+    const outputs = capability ? [capability] : (['image', 'video'] as const)
+    const keys = model && catalogue.hashTargets ? checked(hashTargets, catalogue.hashTargets) : []
+    return engines
+      .filter((id) => !model || outputs.some((kind) => keys.includes(hashTarget(id, model, kind))))
+      .map((id) => `${id}@${this.id}`)
+  }
+
+  /** A check belongs to this connection only, even if the machine reconnects before its caller resumes. */
+  async catalogueChanged(signal: AbortSignal): Promise<void> {
+    const client = this.#connected()
+    if (!signal.aborted) await this.#changed(signal)
+    if (client !== this.#client) throw new KernelError('unavailable', '等待模型校验时 Worker 连接已断开，请检查远程机器后重试')
   }
 
   /** Makes call `name` of the worker's while connected; refused, saying why, otherwise. */
@@ -1918,6 +1969,8 @@ export class Machine {
     if (this.#client !== client) return
     this.#heardAt = Math.max(this.#heardAt, this.#upTo())
     this.#client = null
+    this.#catalogue = undefined
+    this.#wake()
   }
 
   /** The worker while connected; refused, saying why, otherwise. */

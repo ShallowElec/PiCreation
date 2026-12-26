@@ -3,8 +3,9 @@ import { totalmem } from 'node:os'
 import type { GpuDevice, LibraryItem } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
-import { computeModels, matchesCompute, type ComputeScope } from '../computeTarget'
+import { computeModels, computeRefusal, matchesCompute, type ComputeScope } from '../computeTarget'
 import { cudaDevice, diskOf, fits } from '../firstRun'
+import type { Machine } from '../machines/machine'
 import type { KernelParts, LocalCompute } from '../parts'
 import { plain } from '../plain'
 import { shownWith } from '../said'
@@ -18,6 +19,7 @@ import { engineBuilds, engineState, envsOf, keyReason, localStart, notApproved, 
 import { matchPage } from '../sites/kit'
 import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
+const HASH_WAIT_S = 60
 const outputs = ['image', 'video'] as const
 type Output = (typeof outputs)[number]
 const noun = { image: '图片', video: '视频' }
@@ -25,11 +27,15 @@ const input = z.strictObject({
   capability: z.enum(outputs).optional().describe('Omit to check both image and video generation.'),
   machine: z.string().min(1).optional().describe('local or an exact machine id from this tool. Never a host or login.'),
   model: z.string().min(1).optional().describe('An exact model id or name to check.'),
+  waitForHash: z
+    .boolean()
+    .optional()
+    .describe(
+      `For generation only: wait up to ${HASH_WAIT_S}s for SHA-256 verification. Requires exact remote machine, model and capability.`,
+    ),
 })
 
-interface WorkerIndex {
-  call(name: 'rescanModels', args: [], signal: AbortSignal): Promise<unknown>
-}
+type WorkerIndex = Pick<Machine, 'refreshModels' | 'hashingModels' | 'catalogueChanged'>
 
 interface Parts {
   backends: Pick<KernelParts['backends'], 'info'>
@@ -94,6 +100,7 @@ export function remoteModelIssue(
   models: BackendModel[],
   matches: (m: BackendModel) => boolean,
   expected: boolean,
+  awaitingHash?: ReadonlySet<string>,
 ) {
   const remote = backends.filter((b) => b.machine && !b.cloud && !b.machineOffline)
   if (!remote.length)
@@ -115,12 +122,19 @@ export function remoteModelIssue(
   const choices = matched.length ? matched : offered
   const incomplete = choices.length > 0 && choices.every((m) => !m.approval && (m.lacking?.length || m.unfit))
   const templates = incomplete && choices.every((m) => m.opensInEngine)
-  const gap = running.find((b) => b.unindexed)
-  if (gap && (!matched.length || incomplete))
+  const gap = running.find((b) => b.unindexed && awaitingHash?.has(b.id)) ?? running.find((b) => b.unindexed)
+  if (gap && (!matched.length || incomplete)) {
+    const prefix = templates ? '仅列出未就绪的工作流模板；' : ''
+    if (awaitingHash?.has(gap.id))
+      return {
+        reason: `${prefix}Worker 模型库已找到远程引擎列出的文件，尚未完成 SHA-256 校验`,
+        next: '等待 Worker 完成 SHA-256 校验后重新检查算力，无需重复添加文件。若一直未完成，请检查文件是否完整、可读。',
+      }
     return {
-      reason: `${templates ? '仅列出未就绪的工作流模板；' : ''}远程引擎发现 ${gap.unindexed} 个文件，Worker 模型库未索引或尚未完成 SHA-256 校验`,
-      next: '把对应的完整文件放入该 Worker 的模型库，确保文件名唯一，再重新检查算力。校验完成前不能使用。',
+      reason: `${prefix}远程引擎发现 ${gap.unindexed} 个文件，Worker 模型库未索引或尚未完成 SHA-256 校验`,
+      next: '把对应的完整文件放入该 Worker 的模型库，确保文件名唯一，再重新检查算力。已放入的文件请等待 SHA-256 校验完成。',
     }
+  }
   if (incomplete)
     return {
       reason: templates
@@ -136,7 +150,7 @@ export function remoteModelIssue(
 }
 
 /** Only an already connected admin client can refresh the worker's configured roots. Hashing finishes via normal catalogue events. */
-const scans = new WeakMap<WorkerIndex, { turn: string; done: Promise<unknown> }>()
+const scans = new WeakMap<WorkerIndex, { turn: string; done: Promise<void> }>()
 
 /** An item without declared capabilities is not a generator, except for the plugin's recommended first picture. */
 function offers(item: LibraryItem, capability: Output, starter: LibraryItem | undefined, listed: BackendModel[]): boolean {
@@ -173,69 +187,129 @@ function librarySetup(b: BackendSummary, envs: EnvInfo[], capability: Output, mo
   }
 }
 
-async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolContext): Promise<ToolResult> {
+async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolContext, signal: AbortSignal): Promise<ToolResult> {
+  const exact =
+    query.machine?.trim() &&
+    query.machine !== 'local' &&
+    query.machine !== SERVER_MACHINE &&
+    query.capability &&
+    query.model?.trim() &&
+    usable(query.model)
+  if (query.waitForHash && !exact)
+    throw new KernelError('invalid', 'waitForHash 需要指定远程机器 machine、模型 model 和生成类型 capability')
   const target = ctx.compute ?? 'owned'
+  const check = () => {
+    ctx.signal.throwIfAborted()
+    if (signal.aborted) throw new KernelError('unavailable', '项目已关闭，已停止检查远程模型')
+    const now = ctx.compute ?? 'owned'
+    if (target !== now) throw computeRefusal(now)
+  }
   const admin = !!ctx.principal?.scopes.includes('admin')
   const local = admin && !parts.gateway && (target === 'owned' || target === 'local') && (!query.machine || query.machine === 'local')
   const remote = admin && (target === 'owned' || target === 'remote') && query.machine !== 'local'
   const enabled = remote && (!!parts.gateway || parts.machinePreferences().remoteMachines)
-  const machines = enabled ? parts.machines.list().filter((m) => !query.machine || m.id === query.machine) : []
-  let info = parts.backends.info(ctx.account ?? OWNER)
-  if (!parts.gateway && ctx.turn && machines.length) {
-    let refreshed = false
-    for (const m of machines) {
-      if (m.id === SERVER_MACHINE || m.state.state !== 'connected' || m.unanswered) continue
-      if (!info.backends.some((b) => b.machine === m.id && !b.cloud && !b.machineOffline && (b.unindexed || b.noModels))) continue
-      const worker = parts.machines.reachable(m.id)
-      if (!worker) continue
-      let scan = scans.get(worker)
-      if (scan?.turn !== ctx.turn) {
-        scan = { turn: ctx.turn, done: worker.call('rescanModels', [], ctx.signal) }
-        scans.set(worker, scan)
-      }
-      try {
-        await scan.done
-        refreshed = true
-      } catch (cause) {
-        ctx.signal.throwIfAborted()
-        throw new KernelError('unavailable', '刷新远程模型库失败，请检查 Worker 的连接和模型库读取权限后重试', { cause })
-      }
-    }
-    if (refreshed) info = parts.backends.info(ctx.account ?? OWNER)
-  }
   const devices = local ? (parts.gpuMonitor?.devices() ?? []) : []
   const ramBytes = local ? totalmem() : 0
   const envs = local ? (parts.envs?.list() ?? []) : []
   const requested = query.capability ? [query.capability] : outputs
   const selected = (m: { id: string; name: string; fileSuffix?: string }) =>
     !query.model || m.id === query.model || m.name === query.model || (m.fileSuffix !== undefined && m.name + m.fileSuffix === query.model)
-  const here = info.backends.filter((b) => matchesCompute(b, target) && (!query.machine || (b.machine ?? 'local') === query.machine))
-  const problems = new Map(here.map((b) => [b, admin ? available(parts, b, machines) : undefined]))
-  const runnable = computeModels(info, target)
-  const priority = (m: BackendModel) => {
-    const backend = here.find((b) => b.id === m.backend)
-    return backend && costsNothing(backend, m) ? 0 : 1
-  }
-  if (runnable.length > 1 && target === 'owned') runnable.sort((a, b) => priority(a) - priority(b))
-  const ready = requested.flatMap((capability) => {
-    const list = []
-    for (const m of runnable) {
-      const b = here.find((b) => b.id === m.backend)
-      if (!b || problems.get(b) || !selected(m) || !canMake({ models: [m], backends: [b] }, m.id, capability) || !usable(m.id)) continue
-      list.push({
-        capability,
-        model: m.id,
-        runsOn: b.id,
-        name: say(m.name),
-        fromText: m.capabilities.includes(`text-to-${capability}`),
-        mayCost: !costsNothing(b, m),
-        ...(placeOf(info, m.id) !== b.id && { select: { lines: [{ id: 'runOn', args: [m.id, b.id], once: `place:${b.id}:${m.id}` }] } }),
-      })
-      if (list.length === 3) break
+  const inspect = () => {
+    const machines = enabled ? parts.machines.list().filter((m) => !query.machine || m.id === query.machine) : []
+    const info = parts.backends.info(ctx.account ?? OWNER)
+    const here = info.backends.filter((b) => matchesCompute(b, target) && (!query.machine || (b.machine ?? 'local') === query.machine))
+    const problems = new Map(here.map((b) => [b, admin ? available(parts, b, machines) : undefined]))
+    const runnable = computeModels(info, target)
+    const priority = (m: BackendModel) => {
+      const backend = here.find((b) => b.id === m.backend)
+      return backend && costsNothing(backend, m) ? 0 : 1
     }
-    return list
-  })
-  const missing = requested.filter((kind) => !ready.some((m) => m.capability === kind))
+    if (runnable.length > 1 && target === 'owned') runnable.sort((a, b) => priority(a) - priority(b))
+    const ready = requested.flatMap((capability) => {
+      const list = []
+      for (const m of runnable) {
+        const b = here.find((b) => b.id === m.backend)
+        if (!b || problems.get(b) || !selected(m) || !canMake({ models: [m], backends: [b] }, m.id, capability) || !usable(m.id)) continue
+        list.push({
+          capability,
+          model: m.id,
+          runsOn: b.id,
+          name: say(m.name),
+          fromText: m.capabilities.includes(`text-to-${capability}`),
+          mayCost: !costsNothing(b, m),
+          ...(placeOf(info, m.id) !== b.id && { select: { lines: [{ id: 'runOn', args: [m.id, b.id], once: `place:${b.id}:${m.id}` }] } }),
+        })
+        if (list.length === 3) break
+      }
+      return list
+    })
+    return { info, machines, here, problems, ready, missing: requested.filter((kind) => !ready.some((m) => m.capability === kind)) }
+  }
+  let current = inspect()
+  const awaitingHash = new Set<string>()
+  let timedOut = false
+  if (!parts.gateway && ctx.turn) {
+    for (const m of current.machines) {
+      if (!current.missing.length) break
+      if (m.id === SERVER_MACHINE || m.state.state !== 'connected' || m.unanswered) continue
+      // A running engine may list only incomplete templates until its next discovery, without either warning flag.
+      const engines = current.here.filter(
+        (b) =>
+          b.machine === m.id &&
+          !b.cloud &&
+          !current.problems.get(b) &&
+          (b.unindexed || b.noModels || (b.ready && !current.ready.some((r) => r.runsOn === b.id))),
+      )
+      if (!engines.length) continue
+      const worker = parts.machines.reachable(m.id)
+      if (!worker) continue
+      let scan = scans.get(worker)
+      if (scan?.turn !== ctx.turn) {
+        scan = {
+          turn: ctx.turn,
+          done: worker.refreshModels(
+            engines.filter((b) => b.library).map((b) => b.id),
+            AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          ),
+        }
+        scans.set(worker, scan)
+      }
+      try {
+        await scan.done
+      } catch (cause) {
+        check()
+        throw new KernelError('unavailable', '刷新远程模型目录失败，请检查引擎和 Worker 的连接及模型库读取权限后重试', { cause })
+      }
+      check()
+      current = inspect()
+      const verifying = () =>
+        worker
+          .hashingModels(query.model, query.capability)
+          .filter((id) => current.here.some((b) => b.id === id && b.unindexed && !current.problems.get(b)))
+      let pending = verifying()
+      if (query.waitForHash && current.missing.length && pending.length) {
+        const timeout = new AbortController()
+        const timer = setTimeout(() => timeout.abort(), HASH_WAIT_S * 1000)
+        const end = AbortSignal.any([signal, timeout.signal])
+        try {
+          ctx.progress('等待 Worker 完成模型 SHA-256 校验')
+          // Re-read after each publication: a different file may have finished, or this one may have disappeared.
+          while (!end.aborted && current.missing.length && pending.length) {
+            await worker.catalogueChanged(end)
+            check()
+            current = inspect()
+            pending = verifying()
+          }
+          timedOut = timeout.signal.aborted && !!current.missing.length && !!pending.length
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+      for (const id of pending) awaitingHash.add(id)
+    }
+  }
+  const { info, machines, here, problems, ready, missing } = current
+  const canWait = exact && missing.length > 0 && awaitingHash.size > 0
   const relevant = (m: BackendModel) =>
     selected(m) && ((!!query.model && !!m.unfit) || missing.some((kind) => canMake({ models: [m], backends: here }, m.id, kind)))
   const blockers = new Set<string>()
@@ -252,7 +326,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       })
     } else reject(query.machine ? '没有这台远程机器，请核对机器编号' : '没有已配置的远程机器，需由本人核对主机指纹并添加机器')
   }
-  if (missing.length && admin) {
+  if (missing.length && admin && !canWait) {
     if (info.starting && !here.length) reject('引擎插件正在启动，尚未收到模型目录')
     for (const b of here) {
       const problem = problems.get(b)
@@ -357,6 +431,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
   let step: Setup | undefined
   let limit: string | undefined
   for (const setup of setups) {
+    if (setup.runsOn && awaitingHash.has(setup.runsOn)) continue
     const bytes = setup.bytes
     if (ctx.downloadLimit !== undefined && (bytes === null || bytes > ctx.downloadLimit)) {
       limit ??= bytes === null ? unknownSize : over(bytes, ctx.downloadLimit)
@@ -375,7 +450,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
     step = setup
     break
   }
-  ctx.signal.throwIfAborted()
+  check()
   const needs = missing.map((kind) => noun[kind]).join('和')
   const gap = here.some((b) => b.unindexed && !problems.get(b))
   const recovery =
@@ -385,11 +460,14 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
           info.models,
           relevant,
           !here.length && !info.starting && machines.some((m) => m.state.state === 'connected'),
+          awaitingHash,
         )
       : undefined
-  const reason = !missing.length
-    ? undefined
-    : (recovery?.reason ?? (step ? `${needs}生成尚未就绪` : (limit ?? [...blockers][0] ?? `没有可用的${needs}模型或兼容的引擎插件`)))
+  const reason = timedOut
+    ? '等待 Worker 完成模型 SHA-256 校验超时'
+    : missing.length
+      ? (recovery?.reason ?? (step ? `${needs}生成尚未就绪` : (limit ?? [...blockers][0] ?? `没有可用的${needs}模型或兼容的引擎插件`)))
+      : undefined
   const suggestion =
     recovery?.next ??
     (step &&
@@ -403,6 +481,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
     missing,
     blockers: [...new Set([...(reason ? [reason] : []), ...blockers])].slice(0, 5),
     ...(recovery && { guidance: recovery.next }),
+    ...(canWait && !query.waitForHash && { wait: { tool: 'prepare_compute', args: { ...query, waitForHash: true } } }),
     downloadLimit: ctx.downloadLimit,
     ...(local && { local: { ramBytes, gpus: devices.slice(0, 4).map(gpu), freeBytes } }),
     ...(remote && {
@@ -433,12 +512,13 @@ export function registerComputeTools(registry: ToolRegistry, parts: Parts): void
     title: '检查生成算力',
     description:
       'Find ready image/video models. Pass runsOn directly to create_pictures or edit_recipes unless already selected. ' +
-      'Use select only for actions without runsOn, such as storyboard cards. For setup, pass next to do_actions, wait, then recheck.',
+      'Use select only for actions without runsOn, such as storyboard cards. For generation, follow wait to await a pending hash without polling. ' +
+      'For setup, pass next to do_actions, wait, then recheck.',
     source: 'builtin',
     effect: 'read',
     input,
     does: [],
-    run: (args, ctx) => prepare(parts, args, ctx),
+    run: (args, ctx) => ctx.session.alongside((ending) => prepare(parts, args, ctx, AbortSignal.any([ctx.signal, ending]))),
   })
 }
 

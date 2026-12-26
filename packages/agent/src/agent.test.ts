@@ -10,6 +10,7 @@ const text = (value: string): TextContent => ({ type: 'text', text: value })
 const tools = [
   { name: 'find', label: '查找图片', description: 'Find pictures', parameters: { type: 'object', properties: {} } },
   { name: 'arrange', label: '排列', description: 'Arrange pictures', parameters: { type: 'object', properties: {} } },
+  { name: 'run', label: '生成图片', description: 'Pay to generate a picture', parameters: { type: 'object', properties: {} } },
 ]
 
 const turn = (n: number, over: Partial<TurnOptions> = {}): TurnOptions => ({
@@ -22,7 +23,10 @@ const turn = (n: number, over: Partial<TurnOptions> = {}): TurnOptions => ({
 })
 
 /** A conversation on pi's faux provider, with the responses scripted in order. */
-function setup(responses: FauxResponseStep[], o: { call?: ToolHost['call']; billing?: LoginProvider['billing']; cost?: number } = {}) {
+function setup(
+  responses: FauxResponseStep[],
+  o: { call?: ToolHost['call']; billing?: LoginProvider['billing']; cost?: number; onUsage?: () => void } = {},
+) {
   const faux = fauxProvider({ models: [{ id: 'faux-opus', reasoning: true }] })
   const pi = createModels()
   pi.setProvider(faux.provider)
@@ -57,7 +61,10 @@ function setup(responses: FauxResponseStep[], o: { call?: ToolHost['call']; bill
     },
     systemPrompt: 'You arrange pictures on a canvas.',
     onEvent: (event) => events.push(event),
-    onUsage: (u) => usage.push(u),
+    onUsage: (u) => {
+      usage.push(u)
+      o.onUsage?.()
+    },
   })
   return { agent, faux, calls, events, usage }
 }
@@ -69,6 +76,10 @@ function recording(requests: Message[][], reply = 'ok'): FauxResponseStep {
     return fauxAssistantMessage(reply)
   }
 }
+
+const interrupted = 'Stream ended without finish_reason'
+const partial = () =>
+  fauxAssistantMessage([fauxText('还在生成'), fauxToolCall('run', { once: 'second' })], { stopReason: 'error', errorMessage: interrupted })
 
 describe('BuiltInAgent', () => {
   it('runs the tools the model calls through the host one after another and lists them in the summary', async () => {
@@ -122,29 +133,44 @@ describe('BuiltInAgent', () => {
     ])
   })
 
-  it('stops a turn aborted during a tool, passing the abort to the tool and not asking the model again', async () => {
-    let seen: AbortSignal | undefined
-    const { agent, faux, events } = setup(
-      [fauxAssistantMessage(fauxToolCall('find', {}), { stopReason: 'toolUse' }), fauxAssistantMessage('never read')],
-      {
-        call: (_name, _args, _turn, signal) => {
-          seen = signal
-          const stopped = new Promise<{ content: TextContent[]; isError: boolean }>((resolve) => {
-            signal.addEventListener('abort', () => resolve({ content: [text('stopped')], isError: true }))
-          })
-          agent.abort()
-          return stopped
-        },
+  it('keeps the completed spend and its call ID after stopping mid-batch, without starting the next spend', async () => {
+    const requests: Message[][] = []
+    const waiting = Promise.withResolvers<AbortSignal>()
+    const batch = [
+      fauxToolCall('run', { once: 'first' }, { id: 'paid' }),
+      fauxToolCall('find', { id: 'p1' }, { id: 'waiting' }),
+      fauxToolCall('run', { once: 'second' }, { id: 'unapproved' }),
+    ]
+    const { agent, faux, events, calls } = setup([fauxAssistantMessage(batch, { stopReason: 'toolUse' }), recording(requests)], {
+      call: (name, _args, _turn, signal) => {
+        if (name === 'run') return Promise.resolve({ content: [text('submitted p1')] })
+        waiting.resolve(signal)
+        return new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ content: [text('stopped')], isError: true }))
+        })
       },
-    )
+    })
 
-    const summary = await agent.prompt('找出夜景', turn(1))
+    const running = agent.prompt('生成两张图片', turn(1))
+    const signal = await waiting.promise
+    agent.abort()
+    const summary = await running
 
-    expect(seen?.aborted).toBe(true)
+    expect(signal.aborted).toBe(true)
     expect(summary.aborted).toBe(true)
     expect(summary.error).toBeUndefined()
     expect(faux.getPendingResponseCount()).toBe(1)
     expect(events.at(-1)).toEqual({ type: 'aborted', turn: 'turn-1' })
+
+    await agent.prompt('刚才做到哪一步了？', turn(2))
+    expect(calls.map((call) => call.args)).toEqual([{ once: 'first' }, { id: 'p1' }])
+    expect(requests[0]?.slice(-5)).toMatchObject([
+      { role: 'assistant', content: batch },
+      { role: 'toolResult', toolCallId: 'paid', isError: false, content: [text('submitted p1')] },
+      { role: 'toolResult', toolCallId: 'waiting', isError: true, content: [text('stopped')] },
+      { role: 'toolResult', toolCallId: 'unapproved', isError: true },
+      { role: 'user', content: '刚才做到哪一步了？' },
+    ])
   })
 
   it('sends nothing when aborted before the turn reaches the model', async () => {
@@ -188,6 +214,59 @@ describe('BuiltInAgent', () => {
     expect(summary.error).toBeUndefined()
   })
 
+  it('resumes the interrupted request from the paid result with the new steer and charges both attempts', async () => {
+    const requests: Message[][] = []
+    const { agent, calls, events, usage } = setup(
+      [
+        fauxAssistantMessage(fauxToolCall('run', { once: 'first' }, { id: 'paid' }), { stopReason: 'toolUse' }),
+        (context) => {
+          requests.push(structuredClone(context.messages))
+          agent.steer('不要再生成了')
+          return partial()
+        },
+        recording(requests, '已停止生成。'),
+      ],
+      { cost: 0.01 },
+    )
+
+    const summary = await agent.prompt('生成一张图', turn(1))
+
+    expect(requests[0]?.at(-1)).toMatchObject({ role: 'toolResult', toolCallId: 'paid', content: [text('run ok')] })
+    expect(requests[1]?.slice(0, -1)).toEqual(requests[0])
+    expect(requests[1]?.at(-1)).toMatchObject({ role: 'user', content: '不要再生成了' })
+    expect(calls.map((call) => call.args)).toEqual([{ once: 'first' }])
+    expect(summary.text).toBe('已停止生成。')
+    expect(events.map((event) => event.type)).toEqual(['started', 'tool_start', 'tool_end', 'retrying', 'text', 'done'])
+    expect(usage).toEqual(Array(3).fill({ cost: { amount: 0.01, currency: 'USD' }, billing: 'metered' }))
+  })
+
+  it('allows one recovery per turn even across tool calls and keeps incomplete replies out of the next turn', async () => {
+    const requests: Message[][] = []
+    const { agent, events } = setup([
+      partial(),
+      fauxAssistantMessage(fauxToolCall('find', {}), { stopReason: 'toolUse' }),
+      partial(),
+      recording(requests),
+    ])
+
+    expect(await agent.prompt('找出夜景', turn(1))).toMatchObject({ error: interrupted, text: '', aborted: false })
+    expect(events.map((event) => event.type)).toEqual(['started', 'retrying', 'tool_start', 'tool_end', 'error'])
+    await agent.prompt('还有吗', turn(2))
+    expect(requests[0]?.filter((m) => m.role === 'assistant').map((m) => m.stopReason)).toEqual(['toolUse'])
+  })
+
+  it('stops instead of retrying when the interrupted response reaches the spending cap', async () => {
+    const { agent, faux, events, usage } = setup([partial(), fauxAssistantMessage('never read')], {
+      cost: 1,
+      onUsage: () => agent.abort(),
+    })
+
+    expect(await agent.prompt('生成一张图', turn(1))).toMatchObject({ aborted: true, text: '' })
+    expect(usage).toEqual([{ cost: { amount: 1, currency: 'USD' }, billing: 'metered' }])
+    expect(faux.state.callCount).toBe(1)
+    expect(events.map((event) => event.type)).toEqual(['started', 'aborted'])
+  })
+
   it('reports a failed model request as the error of the turn', async () => {
     const { agent, events } = setup([fauxAssistantMessage([fauxText('')], { stopReason: 'error', errorMessage: 'overloaded' })])
 
@@ -207,6 +286,7 @@ describe('BuiltInAgent', () => {
     ['an empty balance', '402: {"error":"payment required"}', 'quota'],
     ['OpenAI’s empty balance, which it sends as too many requests', 'OpenAI API error (429): {"code":"insufficient_quota"}', 'quota'],
     ['too many requests', '429: {"error":"rate limited"}', 'busy'],
+    ['a refusal quoting a stream error', `400: ${interrupted}`, undefined],
     ['no connection', 'Connection error.: connect ECONNREFUSED 127.0.0.1:9 (ECONNREFUSED)', 'unreachable'],
     ['an unknown name', 'fetch failed: getaddrinfo ENOTFOUND api.openai.com', 'unreachable'],
     ['a failure it cannot tell', 'OpenAI API error (500): {"message":"The server had an error"}', undefined],

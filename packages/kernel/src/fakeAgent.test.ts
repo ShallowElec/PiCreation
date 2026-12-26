@@ -38,7 +38,7 @@ it('tracks missing footage through a real storyboard write and a later inspectio
     const inspected = await send('只检查成片能否导出，不要触发生成。')
     expect(inspected).toMatchObject({ checksOnly: true, state: 'blocked', ready: 0, shots: 1, spent: [{ amount: 0.01 }] })
     const { entries } = await kernel.activity({ limit: 20 })
-    expect(entries.filter((e) => e.tool === 'prepare_compute')).toMatchObject([{ turn: made?.turn, outcome: 'done' }])
+    expect(entries.some((e) => e.tool === 'prepare_compute')).toBe(false)
     expect(entries.some((e) => e.kind === 'run')).toBe(false)
   } finally {
     await kernel.close()
