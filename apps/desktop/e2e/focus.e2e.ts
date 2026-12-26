@@ -102,7 +102,7 @@ test('the rail in focus offers nothing that would act on the canvas hidden behin
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
-    await expect(window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: '更多' })).toHaveCount(0)
+    await expect(window.getByRole('navigation', { name: '工具', exact: true }).getByRole('button', { name: '更多' })).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -518,6 +518,8 @@ test('a failed 补帧 keeps its reason in the page panel while the clip controls
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     await draftAt(window, [0.4, 0.3])
     const draft = window.locator('.draft-card')
     await draft.locator('[data-tip="更多设置"]').click()
@@ -536,7 +538,8 @@ test('a failed 补帧 keeps its reason in the page panel while the clip controls
     // The only card.
     await window.locator('.node').click()
     await window.keyboard.press('e')
-    await railOf(window).getByRole('button', { name: '补帧', exact: true }).click()
+    await railOf(window).getByRole('button', { name: '更多', exact: true }).click()
+    await window.getByRole('menuitem', { name: '补帧', exact: true }).click()
     await panelOf(window).locator('[data-edit-action]').click()
     const why = '演示引擎只能读取它自己生成的视频'
     await expect(panelOf(window)).toContainText(why)

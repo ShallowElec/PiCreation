@@ -119,6 +119,9 @@ test('interpolating a video doubles its frame rate', async () => {
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
+    // Tall enough to show the interpolation tool and its pressed state outside the overflow menu.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(900)
     await draftAt(window, [0.5, 0.4])
     const draft = window.locator('.draft-card')
     await draft.locator(`[data-tip="${MORE}"]`).click()

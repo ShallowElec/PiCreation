@@ -6,7 +6,7 @@ export const VERSION = 'v0.1.5'
 export const TELA_VERSION = 'v0.5.26'
 export const AUDIO_VERSION = 'v0.9.9'
 export type LocalEngine = 'multimodal' | 'tela' | 'audio-cpp'
-export type Variant = 'cpu' | 'cuda' | 'metal' | 'rocm' | 'cu134' | 'cu128' | 'vulkan'
+type Variant = 'cpu' | 'cuda' | 'metal' | 'rocm' | 'cu134' | 'cu128' | 'vulkan'
 export interface Asset {
   name: string
   size: number
