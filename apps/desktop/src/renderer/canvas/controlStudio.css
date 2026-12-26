@@ -1,6 +1,24 @@
 .control-studio {
-  & .layout-tools button:last-child {
+  & .layout-tools button:last-child:not(.control-reuse) {
     margin-left: 0;
+  }
+
+  & .control-count {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+
+  & .layout-assets button {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  & .layout-assets button:disabled {
+    opacity: 0.6;
+  }
+
+  & .layout-assets button:focus-visible {
+    outline: 2px solid var(--pia-sun);
   }
 
   & .layout-heading strong {

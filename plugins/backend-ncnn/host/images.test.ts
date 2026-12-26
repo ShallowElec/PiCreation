@@ -55,14 +55,24 @@ it('offers each complete model without requiring an unused sibling transformer o
 })
 
 it('offers native transparency only on Qwen and the drawing studio only with a matching non-Tile adapter', () => {
-  const { models } = imageChoices(installed)
-  const supporting = (capability: string) => models.filter((m) => m.capabilities?.includes(capability)).map((m) => m.id)
-  expect(supporting('transparent-image')).toEqual(['qwenimage21', 'qwenimage21-turbo'])
-  expect(supporting('control-studio')).toEqual(['z-image-turbo', 'qwenimage21', 'qwenimage21-turbo'])
+  const { models, controls } = imageChoices(installed)
+  expect(models.filter((m) => m.creative?.transparent).map((m) => m.id)).toEqual(['qwenimage21', 'qwenimage21-turbo'])
+  expect(models.filter((m) => m.creative?.drawing).map((m) => m.id)).toEqual(['z-image-turbo', 'qwenimage21', 'qwenimage21-turbo'])
+  expect(models.every((m) => !m.creative?.motion)).toBe(true)
+  expect(models.find((m) => m.id === 'z-image-turbo')?.creative?.drawing).toEqual({
+    kinds: ['pose', 'scribble', 'canny', 'depth'],
+    fullRange: true,
+  })
+  expect(models.find((m) => m.id === 'qwenimage21')?.creative?.drawing).toEqual({
+    kinds: ['pose', 'scribble', 'lineart', 'canny', 'depth'],
+    fullRange: true,
+  })
+  expect(controls.filter((a) => a.matchSize).map((a) => a.id)).toEqual(['z-image-control'])
+  expect(controls.every((a) => a.fullRange)).toBe(true)
   const limited = imageChoices(new Set(['z-image-turbo', 'z-image-control-tile', 'qwenimage21']))
   expect(limited.models[0]?.capabilities).toContain('control')
-  expect(limited.models.every((m) => !m.capabilities?.includes('control-studio'))).toBe(true)
-  expect(limited.models[1]?.capabilities).toContain('transparent-image')
+  expect(limited.models[0]?.creative).toBeUndefined()
+  expect(limited.models[1]?.creative).toEqual({ transparent: true })
 })
 
 it.each([
@@ -70,8 +80,7 @@ it.each([
   { model: 'qwenimage21-turbo', references: ['layer.png'] },
 ])('asks $model for RGBA without changing the recipe or flattening the image', async ({ model, references }) => {
   const prompt = '一只玻璃瓶'
-  const plugins = { 'picreation.backend-ncnn': { transparent: true } }
-  const { request, made, value } = await generate({ model, references, prompt, plugins })
+  const { request, made, value } = await generate({ model, references, prompt, creation: { transparent: true } })
   expect(value('-p')).toBe(
     'This is an RGBA image with transparency. 一只玻璃瓶. The image has alpha channel and the background is transparent.',
   )
@@ -80,13 +89,14 @@ it.each([
   expect(decodePng(await readFile(made.outputs[0]!.file)).rgba[3]).toBe(200)
 })
 
-it.each([
-  { model: 'h3image', transparent: true },
-  { model: 'z-image-turbo', transparent: true },
-  { model: 'qwenimage21', transparent: 'true' },
-  { model: 'qwenimage21-turbo', transparent: false },
-])('leaves the prompt alone without explicit Qwen transparency: %j', async ({ model, transparent }) => {
-  const { value } = await generate({ model, prompt: '风筝', plugins: { 'picreation.backend-ncnn': { transparent } } })
+it.each(['h3image', 'z-image-turbo'])('does not ask %s for Qwen transparency', async (model) => {
+  const { value } = await generate({ model, prompt: '风筝', creation: { transparent: true } })
+  expect(value('-p')).toBe('风筝')
+})
+
+it('does not read a legacy plugin setting as a transparency request', async () => {
+  const plugins = { 'picreation.backend-ncnn': { transparent: true } }
+  const { value } = await generate({ model: 'qwenimage21', prompt: '风筝', plugins })
   expect(value('-p')).toBe('风筝')
 })
 
@@ -119,7 +129,7 @@ it('checks the actual Z-Image control size at generation, not the planned placeh
   const { dir } = await image({})
   const path = join(dir, control.path)
   const input = { control: { ...control, path }, width: 128, height: 64 }
-  expect(imageProblem(await image(input), installed)).toBeUndefined()
+  expect(imageProblem(await image({ ...input, planning: true }), installed)).toBeUndefined()
   await writeFile(path, png(128, 96))
   await expect(generate(input)).rejects.toThrow(/控制图.*128×96.*128×64/)
 })

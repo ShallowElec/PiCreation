@@ -7,6 +7,7 @@ import type {
   Capability,
   ControlChoice,
   Cost,
+  CreativeTools,
   GenerateRequest,
   LibraryState,
   ModelChoice,
@@ -25,6 +26,8 @@ import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } fro
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placeOf, placesOf, type Input, type Recipe } from './shared/image'
+import { creativePlan } from './shared/creativePlan'
+import { motionSchema, type Region } from './shared/regions'
 import { placesShown, offerWords, type NamedPlaces, type Offer } from './shared/places'
 import type { Bitmap, Codec } from './edits'
 import { lies, photo, UPRIGHT } from './fakePhoto'
@@ -134,69 +137,107 @@ describe('requestFor', () => {
     expect(requestFor(job([], overrides), 0, catalog, files, '/tmp/run').plugins).toEqual(sent)
   })
 
+  const box: Region = { label: 'text', caption: '斜体', text: '海风', bbox: [0.1, 0.2, 0.8, 0.4] }
+  const title = { ...box, palette: ['#0088FF'] }
+  const style = { lighting: '晨光', palette: ['#FEDD21'] }
+  const design = { regions: [title, { ...title, text: '隐藏的草稿', hidden: true }], style, transparent: true, snapback: 'on' as const }
+  const tools: Record<string, CreativeTools> = {
+    line: { layout: { modes: ['generate', 'redraw'] } },
+    colour: { layout: { modes: ['generate'], style: true, palette: { global: 16, region: 5 } }, background: { matchFirst: true } },
+    alpha: { transparent: true },
+    plain: {},
+  }
+  const offering = {
+    backends: [],
+    models: Object.entries(tools).map(([backend, creative]) => ({
+      id: recipe.model,
+      name: backend,
+      backend,
+      tiers: [],
+      capabilities: ['text-to-image'],
+      creative,
+    })),
+  }
   it('only sends visible layout boxes to the selected engine when it supports them, keeping the others in the recipe', () => {
-    const box = { label: 'text', caption: '蓝色标题', text: '海风', bbox: [0.1, 0.2, 0.8, 0.4] }
-    const regions = [box, { ...box, hidden: true, text: '草稿' }]
-    const plugins = { 'picreation.backend-moss': { regions }, 'other.style': { colour: 'blue' } }
-    const asked = job([], { plugins })
-    const engine = {
-      ...catalog,
-      models: [{ id: 'm', name: 'M', tiers: ['high'] }],
-      ready: true,
-      capabilities: ['text-to-image', 'moss-layout'],
-      vaes: [],
-      loras: [],
-      samplers: [],
-      schedulers: [],
-    }
-    const plain = { ...engine, models: [{ ...engine.models[0]!, capabilities: ['text-to-image'] }] }
-    expect(requestFor(asked, 0, plain, files, '/tmp/run').plugins).toEqual({ 'other.style': { colour: 'blue' } })
-    expect(requestFor(asked, 0, engine, files, '/tmp/run').plugins).toEqual({ ...plugins, 'picreation.backend-moss': { regions: [box] } })
-    expect(asked.recipe.plugins?.['picreation.backend-moss']?.['regions']).toEqual([box, { ...box, hidden: true, text: '草稿' }])
+    const plugins = { 'picreation.backend-moss': { regions: [{ text: '未经审核' }] }, 'other.style': { colour: 'blue' } }
+    const asked = job([], { plugins, creation: design })
+    const plain = requestFor(asked, 0, { ...catalog, offering, on: 'plain' }, files, '/tmp/run')
+    expect(plain.creation).toBeUndefined()
+    expect(plain.plugins).toEqual({ 'other.style': { colour: 'blue' } })
+    expect(requestFor(asked, 0, { ...catalog, offering, on: 'line' }, files, '/tmp/run').creation).toEqual({ regions: [box] })
+    expect(asked.recipe.creation?.regions?.[1]).toEqual({ ...title, text: '隐藏的草稿', hidden: true })
   })
 
   it('sends only settings active for this model, selected place and type of generation', () => {
-    const box = { label: 'text', caption: '斜体', text: '海风', bbox: [0.1, 0.2, 0.8, 0.4] }
-    const title = { ...box, palette: ['#0088FF'] }
-    const style = { lighting: '晨光', palette: ['#FEDD21'] }
-    const plugins = {
-      'picreation.backend-moss': { regions: [title, { ...title, text: '隐藏的草稿', hidden: true }] },
-      'picreation.diffusion-servers': { style, snapback: 'on', regions: [{ ...box, text: '未审核' }] },
-      'picreation.backend-ncnn': { transparent: true },
-    }
-    const offering = {
-      backends: [],
-      models: ['moss-layout', 'ideogram-layout', 'transparent-image', 'text-to-image'].map((name) => ({
-        name,
-        id: recipe.model,
-        backend: name,
-        tiers: [],
-        capabilities: [name],
-      })),
-    }
     const sent = (on: string, inputs: Input[] = []) =>
-      requestFor(job(inputs, { plugins }), 0, { ...catalog, on, offering }, files, '/tmp/run').plugins
-    expect(sent('ideogram-layout')).toEqual({ 'picreation.diffusion-servers': { style, regions: [title] } })
-    expect(sent('ideogram-layout', [input('reference', 'b.png')])).toEqual({ 'picreation.diffusion-servers': { snapback: 'on' } })
-    expect(sent('ideogram-layout', [input('init', 'a.png'), input('reference', 'b.png')])).toBeUndefined()
-    expect(sent('moss-layout')).toEqual({ 'picreation.backend-moss': { regions: [box] } })
-    expect(sent('transparent-image')).toEqual({ 'picreation.backend-ncnn': { transparent: true } })
-    expect(sent('text-to-image')).toBeUndefined()
-    expect(sent('ideogram-layout')).toEqual({ 'picreation.diffusion-servers': { style, regions: [title] } })
+      requestFor(job(inputs, { creation: design }), 0, { ...catalog, on, offering }, files, '/tmp/run').creation
+    expect(sent('colour')).toEqual({ style, regions: [title] })
+    expect(sent('colour', [input('reference', 'b.png')])).toEqual({ snapback: 'on' })
+    expect(sent('colour', [input('init', 'a.png'), input('reference', 'b.png')])).toBeUndefined()
+    expect(sent('line', [input('init', 'a.png')])).toEqual({ regions: [box] })
+    expect(sent('alpha')).toEqual({ transparent: true })
+    expect(sent('plain')).toBeUndefined()
+    expect(sent('colour')).toEqual({ style, regions: [title] })
+  })
+
+  it('checks only the first reference against a background lock and leaves unknown sizes for the engine', () => {
+    const r = { ...recipe, creation: design }
+    const ref = { role: 'reference', width: recipe.width, height: recipe.height }
+    const other = { ...ref, height: 32 }
+    expect(creativePlan(offering, r, [other, ref], 'colour').problem).toContain('第一张参考图')
+    expect(creativePlan(offering, r, [ref, other], 'colour').problem).toBeUndefined()
+    expect(creativePlan(offering, r, [{ role: 'reference' }], 'colour').matchesFirst).toBeUndefined()
+    expect(creativePlan(offering, r, [other], 'plain').inactive).toContain('背景处理')
+  })
+
+  it('turns a timed path into the same video directions shown in the preview without forwarding the path or changing the prompt', () => {
+    const motion = motionSchema.parse({
+      subject: '纸船',
+      points: [
+        { x: 0, y: 0.8, t: 0 },
+        { x: 0.5, y: 0.8, t: 0.25 },
+        { x: 0.8, y: 0.2, t: 1 },
+      ],
+    })
+    const asked = job([], { output: 'video', duration: 8, creation: { motion } })
+    const info = {
+      backends: [],
+      models: [
+        {
+          id: recipe.model,
+          name: 'Clip',
+          backend: 'clip',
+          capabilities: ['text-to-video'],
+          tiers: [],
+          creative: { motion: { mode: 'prompt' as const } },
+        },
+      ],
+    }
+    const req = requestFor(asked, 0, { ...catalog, offering: info }, files, '/tmp/run')
+    expect(req.prompt).toEqual(creativePlan(info, asked.recipe, []).prompt)
+    expect(req.prompt).toMatch(/^灯塔\n运动提示：纸船.*0–2 秒向右移动.*2–8 秒向右上移动.*80%.*20%/)
+    expect(req.creation).toBeUndefined()
+    expect(asked.recipe.prompt).toBe('灯塔')
+    expect(requestFor(asked, 0, { ...catalog, offering }, files, '/tmp/run').prompt).toBe('灯塔')
   })
 
   it('uses the same family for an unassigned control map even if tile and other adapters came first', () => {
     const controls = [
       { id: 'z', family: 'z', name: 'Z', kinds: ['scribble'] },
       { id: 'tile', family: 'q', name: 'Tile', kinds: ['tile-upscale'] },
+      { id: 'ink', family: 'q', name: 'Ink', kinds: ['scribble'] },
       { id: 'q', family: 'q', name: 'Q', kinds: ['scribble', 'pose'] },
     ]
-    const offering = {
-      backends: [],
-      models: [{ id: recipe.model, backend: 'local', name: 'Q', family: 'q', tiers: [], capabilities: ['control-studio'] }],
+    const creative: CreativeTools = { drawing: { kinds: ['pose', 'scribble'], fullRange: true } }
+    const local = {
+      backends: [{ id: 'local', offers: { controls, vaes: [], loras: [], samplers: [], schedulers: [] } }],
+      models: [{ id: recipe.model, backend: 'local', name: 'Q', family: 'q', tiers: [], capabilities: ['control'], creative }],
     }
-    const asked = job([input('control', 'pose.png')], { control: { ...recipe.control, kind: 'pose' } })
-    expect(requestFor(asked, 0, { controls, offering }, files, '/tmp/run').control?.adapter).toBe('q')
+    const asked = job([input('control', 'pose.png')], { control: { ...recipe.control, kind: 'pose', end: 1 } })
+    expect(requestFor(asked, 0, { controls, offering: local }, files, '/tmp/run').control?.adapter).toBe('q')
+    const partial = { ...asked.recipe, control: { ...asked.recipe.control, start: 0.2 } }
+    expect(creativePlan(local, partial, asked.inputs).problem).toContain('全程生效')
+    expect(creativePlan(local, { ...partial, control: { ...partial.control, kind: 'lineart' } }, asked.inputs).problem).toContain('类型')
   })
   it('refuses a layout input when the backend has no control adapter', () => {
     expect(() => requestFor(job([input('control', 'c.png')]), 0, { controls: [] }, files, '/tmp/run')).toThrow('ControlNet')
@@ -722,6 +763,25 @@ describe('Backends', () => {
       expect(backends.info(OWNER).backends[0]?.library?.items[0]?.state).toBe(shown)
     })
 
+    it('pinning hides update errors without relabelling them as a failed activation of the installed build', () => {
+      let policy: UpdatePolicy = 'pinned'
+      const backends = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+        undefined,
+        () => policy,
+      )
+      backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+      const state = library('update')
+      state.items[0] = { ...state.items[0]!, problem: '升级失败', detail: 'checksum mismatch', size: 512 }
+      backends.library('local', state)
+      const item = () => backends.info(OWNER).backends[0]?.library?.items[0]
+      expect(item()).toEqual(library('installed').items[0])
+      policy = 'notify'
+      backends.updatePolicyChanged('local')
+      expect(item()).toMatchObject({ state: 'update', problem: '升级失败', detail: 'checksum mismatch' })
+    })
     it('under auto starts what is listed as soon as the policy is chosen', () => {
       const libraryCall = vi.fn(async () => {})
       let policy: UpdatePolicy = 'notify'
@@ -959,6 +1019,31 @@ describe('Backends', () => {
     })
   })
 
+  it.each<[string, CreativeTools]>([
+    ['an unknown control mode', { motion: { mode: 'exact' } as unknown as { mode: 'prompt' } }],
+    ['a reference editor without reference inputs', { layout: { modes: ['reference'] } }],
+    ['an unusable palette', { layout: { modes: ['generate'], palette: { region: 0, global: 5 } } }],
+  ])('rejects a plugin that advertises %s before its model is offered', (_, creative) => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    backends.catalog('local', {
+      ready: true,
+      models: [{ id: 'cover', name: '封面', tiers: [], creative }],
+      capabilities: ['text-to-image'],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+    })
+    const info = backends.info(OWNER)
+    expect(info.backends[0]?.problem).toContain('封面')
+    expect(info.models).toEqual([])
+  })
   it('a catalog model field of a type other than the four is refused, naming it', () => {
     const logged: string[] = []
     const backends = new Backends(

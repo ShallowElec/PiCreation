@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-sdcpp",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "license": "Apache-2.0",
   "name": "stable-diffusion.cpp",
   "description": "在本机运行 GGUF 和 safetensors 模型，没有 NVIDIA 显卡、显存较小或用 AMD、Intel 显卡和 Apple 芯片时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-sdcpp",
   "engines": {
-    "@picreation/plugin-api": "^0.7.4"
+    "@picreation/plugin-api": "^0.7.7"
   },
   "host": "host/index.ts",
   "contributes": {

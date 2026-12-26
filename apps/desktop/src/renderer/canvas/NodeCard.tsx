@@ -5,8 +5,10 @@
 import { assetUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
+import type { CreativeSource } from '@picreation/kernel/shared/creativePlan'
 import {
   modelInputs,
+  nameFromPrompt,
   PROMPT,
   promptOf,
   readImage,
@@ -31,6 +33,7 @@ import { updateOnCard } from '../film/settingPictures'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
 import { Film, Generate, Picture } from '../icons'
+import { creationTitle } from '../labels'
 import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
 import {
@@ -63,7 +66,7 @@ import { Badges } from './cards/PictureBadges'
 import { RunOverlay } from './cards/RunOverlay'
 import { useCast } from './hooks/useCast'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
-import { ModelTools } from './ModelTools'
+import { ModelTools, planForCard } from './ModelTools'
 import { runBlocker } from './ModelPicker'
 import { InputPorts } from './Ports'
 import { staleWhy } from './RecipeBar'
@@ -266,21 +269,33 @@ function PictureCardView(props: CardProps) {
         const source = sourceId ? readImage(s.doc.nodes[sourceId]) : null
         const media = source && shownResult(source)
         const thumbAsset = media ? (stillOf(media) ?? '') : ''
-        return `${edge}\0${role}\0${sourceId ?? ''}\0${source?.name ?? '?'}\0${thumbAsset}\0${media ? '1' : '0'}`
+        const editable = role === 'control' && media && 'drawing' in media && media.drawing?.kind === p?.recipe?.control.kind
+        return `${edge}\0${role}\0${sourceId ?? ''}\0${source?.name ?? '?'}\0${thumbAsset}\0${media?.width ?? ''}\0${media?.height ?? ''}\0${editable ? '1' : '0'}`
       })
       .join('\n')
   })
-  const linkedInputs: LinkedInput[] = useMemo(() => {
+  const linkedInputs: (LinkedInput & CreativeSource)[] = useMemo(() => {
     if (!linkedKey) return []
     return linkedKey.split('\n').map((line) => {
-      const [edge, role, sourceId, name, thumbAsset, hasShown] = line.split('\0') as [string, Role, string, string, string, string]
+      const [edge, role, sourceId, name, thumbAsset, width, height, editable] = line.split('\0') as [
+        string,
+        Role,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ]
       return {
         key: edge,
         role,
         from: sourceId,
         name,
         still: thumbAsset || undefined,
-        empty: hasShown !== '1',
+        empty: !width,
+        ...(width && height && { width: Number(width), height: Number(height) }),
+        ...(editable === '1' && { editable: true }),
         ...(mayEdit ? { remove: () => void act.disconnect(store, edge) } : {}),
       }
     })
@@ -326,6 +341,8 @@ function PictureCardView(props: CardProps) {
       </div>
     )
 
+  // Keep the automatic name in the document so a later prompt can still name the picture.
+  const title = p.recipe && !renaming && p.name === nameFromPrompt('') ? (creationTitle(p.recipe) ?? p.name) : p.name
   const older = p.results.length - 1
   const recipe = tier === 'full' ? p.recipe : null
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
@@ -377,7 +394,7 @@ function PictureCardView(props: CardProps) {
   const count = older > 0 && !strip && !overview && <span className="card2d-count">{p.results.length}</span>
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
-      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }} renaming={renaming} titled={titled}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={title} rename={{ store, id }} renaming={renaming} titled={titled}>
         <SeenTag by={seenBy} />
         <Badges
           store={store}
@@ -510,8 +527,7 @@ function PictureCardView(props: CardProps) {
                     key={id}
                     target={id}
                     asset={!clip ? result?.asset : undefined}
-                    inputs={linkedInputs}
-                    cast={cast}
+                    planned={planForCard(backend, recipe, linkedInputs, cast)}
                     store={store}
                     recipe={recipe}
                     edit={act.pictureEdit(store, id)}

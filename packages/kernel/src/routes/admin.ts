@@ -13,10 +13,11 @@ export function adminRoutes(
   {
     principals,
     projects,
+    dataDir,
     remote,
     lanShare,
     preferences,
-  }: Pick<KernelParts, 'principals' | 'projects' | 'remote' | 'lanShare' | 'preferences'>,
+  }: Pick<KernelParts, 'principals' | 'projects' | 'dataDir' | 'remote' | 'lanShare' | 'preferences'>,
   saved: () => Promise<void>,
   work: () => Promise<Work>,
   setAgentMode: SetMode,
@@ -46,7 +47,7 @@ export function adminRoutes(
     async 'projects.downgrade'({ to, force = false }) {
       // What the open project would lose is read from its file, so a save still on its way must land first.
       await saved()
-      return projects.downgrade(to, force)
+      return projects.downgrade(to, force, dataDir)
     },
   }
 }

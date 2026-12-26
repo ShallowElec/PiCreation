@@ -161,6 +161,13 @@ const exists = (path: string) =>
     () => false,
   )
 
+/** A second round trip must not overwrite the only copy that still has the original recipes and recognized text. */
+async function backup(dir: string, version: number, text: string): Promise<void> {
+  const base = join(dir, `project.v${version}`)
+  const file = `${base}.json`
+  await writeAtomic((await exists(file)) ? `${base}.${randomUUID()}.json` : file, text, 0o600)
+}
+
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
 /** Whether there is a folder at `dir`. */
@@ -260,7 +267,7 @@ export class Project {
     }
     const project = new Project(dir, file.name, file.document, app, warn)
     if (raw.version !== FORMAT) {
-      await copyFile(join(dir, PROJECT_FILE), join(dir, `project.v${raw.version}.json`))
+      await backup(dir, raw.version, text)
       await project.save(project.document)
     }
     await project.#openTrash()
@@ -301,7 +308,7 @@ export class Project {
   static async downgrade(dir: string, to: number): Promise<string[]> {
     const { text, from, file, lost } = await readDown(dir, to)
     if (from <= to) return lost
-    await writeAtomic(join(dir, `project.v${from}.json`), text)
+    await backup(dir, from, text)
     await writeAtomic(join(dir, PROJECT_FILE), JSON.stringify(file, null, 2))
     return lost
   }

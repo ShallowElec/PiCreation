@@ -13,6 +13,7 @@ const h3: ModelChoice = {
   note: '文生视频或指定首尾帧，含立体声。时长按模型支持的帧数向上取整。',
   tiers: ['standard'],
   capabilities: ['text-to-video', 'image-to-video', 'last-frame'],
+  creative: { motion: { mode: 'prompt' } },
   takes: ['prompt', 'seed', 'size', 'duration'],
   limits: { grid: 32, side: 4096, fps: [FPS], durations: Array.from({ length: Math.floor(MAX_FRAMES / FPS) }, (_, i) => i + 1) },
 }

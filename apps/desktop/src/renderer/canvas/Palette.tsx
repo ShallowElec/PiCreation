@@ -5,6 +5,7 @@ export type PaletteScope = '全图' | '区域'
 
 export function Palette({
   scope,
+  limit,
   colors = [],
   global,
   sampling,
@@ -12,15 +13,15 @@ export function Palette({
   change,
 }: {
   scope: PaletteScope
-  colors?: string[]
-  global?: string[]
+  limit: number
+  colors?: string[] | undefined
+  global?: string[] | undefined
   sampling: boolean
-  sample?: () => void
+  sample?: (() => void) | undefined
   change(colors: string[]): void
 }) {
   const [draft, setDraft] = useState('')
   const [checked, setChecked] = useState(false)
-  const limit = scope === '全图' ? 16 : 5
   const full = colors.length >= limit
   const hex = `#${draft.trim().replace(/^#/, '').toUpperCase()}`
   const valid = /^#[\dA-F]{6}$/.test(hex)
@@ -51,6 +52,7 @@ export function Palette({
           <Crosshair /> 底板取色
         </button>
       </div>
+      {colors.length > limit && <small role="status">当前模型最多支持 {limit} 色。已保留原配色，可移除多余颜色。</small>}
       {!!colors.length && (
         <div className="layout-swatches">
           {colors.map((color, i) => (

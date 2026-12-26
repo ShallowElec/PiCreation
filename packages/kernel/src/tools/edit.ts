@@ -49,7 +49,6 @@ import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Ali
 import { mediaKinds } from '../shared/media'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { worded } from '../shared/reason'
-import { regionPatch, regionSchema, supportsRegions, type Region } from '../shared/regions'
 import { KernelError } from '../shared/rpc'
 import { cardSettings, withoutSetting } from '../shared/shotPlaces'
 import { shotRecipe } from '../shared/shotRecipe'
@@ -74,6 +73,8 @@ import { othersPictures } from '../othersPictures'
 import type { Views } from '../views'
 import { billing, locationTitle, takesFrom, type Act } from './acts'
 import { asked, type Words } from './asked'
+import { creationFields, creationNote, splitCreation, withCreation } from './creation'
+import { alreadyDrawn, controlDraft, drawingStillCurrent, drawInput, renderControl } from './drawControl'
 import { handle } from './handles'
 import { sendView } from './pageActions'
 import { JOINED, nodeHandle, shotNames } from './read'
@@ -259,17 +260,6 @@ function checkSelection(catalog: Offering, recipe: Recipe, backend: string | und
     throw new KernelError('invalid', `Model ${model} does not take a duration. Omit duration or choose another model with find_models.`)
 }
 
-const regionsField = asked(
-  '画面布局',
-  z
-    .array(regionSchema)
-    .optional()
-    .describe(
-      'For moss-layout or ideogram-layout. Replace the layout with object, character or text boxes. bbox is [left, top, right, bottom] from 0 to 1, origin top left. Describe each box in caption; for text use caption for style and text for the exact words. Only ideogram-layout accepts palette (up to 5 #RRGGBB colors per box), and it uses layouts only without image inputs. [] clears the layout.',
-    ),
-  { count: '个区域' },
-)
-
 /** The fields of a recipe a tool may set as they are; the description has its own patch. */
 const recipeFields = {
   negative: asked('反向提示词', z.string().optional().describe('What must not appear.')),
@@ -289,7 +279,7 @@ const recipeFields = {
 }
 
 const ROLES =
-  'reference: a picture to take style or content from; init: the picture to redraw; control: a picture whose layout to follow, by the depth read from it; first, last: the frames a video starts and ends on.'
+  'reference: a picture to take style or content from; init: the picture to redraw; control: a layout picture or depth map (use draw_control to make or reuse a pose, scribble or line drawing); first, last: the frames a video starts and ends on.'
 const lineRoles = asked('用作', z.enum(roles).describe(ROLES), { words: roleName })
 const layoutField = asked(
   '输入图片',
@@ -304,10 +294,10 @@ const layoutField = asked(
 /** Why a line of another role is refused with a `layout`. */
 const NO_LAYOUT = 'only control lines have a layout.'
 
-const createInput = z.object({
+const createInput = z.strictObject({
   pictures: z
     .array(
-      z.object({
+      z.strictObject({
         prompt: asked(
           '提示词',
           z
@@ -336,10 +326,10 @@ const createInput = z.object({
             ),
         ),
         ...recipeFields,
-        regions: regionsField,
+        ...creationFields,
         runsOn: runsOnField,
         inputs: z
-          .array(z.object({ from: asked('输入', picture), role: lineRoles, layout: layoutField }))
+          .array(z.strictObject({ from: asked('输入', picture), role: lineRoles, layout: layoutField }))
           .optional()
           .describe(
             'Pictures that feed it, by line role. Of two in a role that takes one line (init, control, first, last), the later is kept. [] for none in a variant.',
@@ -359,7 +349,7 @@ const promptPatch = z.union([
   z.object({ replace: z.object({ find: asked('提示词里的', z.string().min(1)), with: asked('换成', z.string()) }) }),
 ])
 
-const editInput = z.object({
+const editInput = z.strictObject({
   items: asked('', pictures),
   prompt: promptPatch
     .optional()
@@ -367,7 +357,7 @@ const editInput = z.object({
       "set the whole description, append text to its end as given (with any separator), or replace every occurrence of a phrase. A picture for a storyboard shot follows the shot's words until this changes them, and again once set to an empty string.",
     ),
   ...recipeFields,
-  regions: regionsField,
+  ...creationFields,
   runsOn: runsOnField,
   strength: asked('重绘幅度', z.number().optional().describe('How far a redraw may move from its init picture, 0–1.')),
   fields: z
@@ -683,22 +673,18 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   const carrying = (recipe: Recipe, kept: Recipe['source']): Recipe =>
     kept && recipe.model === kept.model && recipe.source?.model !== kept.model ? { ...recipe, source: kept } : recipe
 
-  function withRegions(recipe: Recipe, regions: Region[] | undefined, offering: Offering, backend?: string): Recipe {
-    if (!regions) return recipe
-    if (regions.length && !supportsRegions(offering, recipe, backend))
-      throw new KernelError('invalid', 'This model does not take layout boxes. Choose moss-layout or ideogram-layout, or omit regions.')
-    if (
-      regions.some((r) => r.palette?.length) &&
-      !offering.models.find((m) => m.id === recipe.model)?.capabilities?.includes('ideogram-layout')
-    )
-      throw new KernelError('invalid', 'Only ideogram-layout supports a palette per region.')
-    return { ...recipe, ...regionPatch(recipe, regions) }
+  function stillApproved(ctx: ToolContext) {
+    if (ctx.signal.aborted || ctx.session.closed || !ctx.stands())
+      throw new KernelError('refused', 'Stopped or approval changed. No pictures changed.')
   }
 
   type NewPicture = z.infer<typeof createInput>['pictures'][number]
 
   function recipeFor(picture: NewPicture, offering: Offering, ctx: ToolContext): Recipe {
-    const { prompt, inputs, name: _name, runsOn, variantOf, regions, ...fields } = picture
+    const {
+      changes,
+      fields: { prompt, inputs, name: _name, runsOn, variantOf, ...fields },
+    } = splitCreation(picture)
     // As 变体 has it, a new seed every run; a picture brought in has no recipe to start from.
     const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
     const base = original ? { ...original, ...(prompt !== undefined && { prompt }), seed: null } : newRecipe(prompt ?? '', personOf(ctx))
@@ -716,7 +702,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     }
     const recipe = original ? changedRecipe(base, patch, offering) : fitted(base, patch, offering)
     checkSelection(offering, recipe, runsOn, fields.duration)
-    return withRegions(recipe, regions, offering, runsOn)
+    return withCreation(recipe, changes)
   }
 
   function atPlace(picture: NewPicture, backend: string, available: Offering, ctx: ToolContext) {
@@ -765,14 +751,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         recipes.map((r) => r.model),
         ctx,
       )
-      if (ctx.compute || placed.size) {
-        const current = catalog(personOf(ctx))
-        if (ctx.compute) {
-          const selected = selectedOffering(current, ctx.compute, placed)
-          for (const r of recipes) chooseModel(selected, ctx.compute, r)
-        }
-        for (const [model, backend] of placed) if (!needsMove(ctx, current, model, backend)) placed.delete(model)
-      }
+      stillApproved(ctx)
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
       const made = wanted.map(({ prompt, name, variantOf, inputs: chosen, width, height, duration }, i) => {
@@ -819,7 +798,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           )
         const words = variantOf === undefined ? null : promptSource(doc, variantOf)
         const inUse = variantOf === undefined && takesOver(doc, output, inputs)
-        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words, inUse }
+        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words, inUse, note: '' }
       })
       const positions = place(
         ctx,
@@ -849,6 +828,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           ahead = { ...ahead, edges: { ...without(ahead.edges, taken?.id), [edge.id]: edge } }
           lines.set(edge.id, { from, to: key, port: role, fromPort: OUT })
         }
+        const recipe = params.recipe!
+        made[i]!.note = creationNote(ahead, key, recipe, offering, wanted[i]!, placed.get(recipe.model))
         if (!words) return
         const { text, name } = words.text
         const from = words.edge.from.node
@@ -862,6 +843,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         texts.push({ picture: i, from, name, why })
         if (why === null) lines.set(`${key}-text`, { from, to: key, port: PROMPT, fromPort: TEXT_OUT, mode: words.mode })
       })
+      // The creative plan needs every explicit choice. Only changes to the saved locations are writes.
+      if (ctx.compute || placed.size) {
+        const current = catalog(personOf(ctx))
+        if (ctx.compute) {
+          const selected = selectedOffering(current, ctx.compute, placed)
+          for (const r of recipes) chooseModel(selected, ctx.compute, r)
+        }
+        for (const [model, backend] of placed) if (!needsMove(ctx, current, model, backend)) placed.delete(model)
+      }
       const nodes = made.map(({ params }, i) => ({ key: `new-${i}`, type: IMAGE, position: positions[i]!, params }))
       const edges = [...lines.values()]
       const use = made.flatMap(({ inUse }, i) => (inUse ? [`new-${i}`] : []))
@@ -873,12 +863,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       ctx.handles.saw(ids, ctx.session.bus)
       const shots = shotNames(doc)
       const added = ids.map((id, i) => {
-        const { inUse, params } = made[i]!
+        const { inUse, params, note } = made[i]!
         const { name, shotId, recipe } = params
         const shot = shots.get(shotId ?? '')
         const follows = promptOf(ctx.session.bus.document, id).follows ? ', whose words it follows' : ''
         const shown = inUse ? ', which shows it from now on' : ''
-        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}${follows}${shown}` : ''} (${describe(recipe!, offering)})`
+        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}${follows}${shown}` : ''} (${describe(recipe!, offering)})${note}`
       })
       const instead = replaced.map(
         ({ picture, from, line }) =>
@@ -952,28 +942,30 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           const before = nodes[id]!
           return { table: 'nodes', id, before, after: { ...before, params: { ...before.params, recipe: next(id).recipe } } }
         }),
-        rest: given({ runsOn, fields, settings, regions: args.regions }),
+        rest: given({ runsOn, fields, settings, ...splitCreation(args).changes }),
       }
     },
     async run(args, ctx) {
-      const { items, prompt, runsOn, settings } = args
+      const { items, prompt, runsOn } = args
       const placed = new Map<string, string>()
       const nextOf = await nextRecipes(args, ctx)
+      stillApproved(ctx)
       const current = runsOn && catalog(personOf(ctx))
       const result = each(
         items,
         (id) => {
-          const { recipe: next, offering } = nextOf(id)
+          const { recipe: next, offering, cast, note } = nextOf(id)
           const p = pictureOf(ctx, id)
-          if (runsOn && current && needsMove(ctx, current, next.model, runsOn)) placed.set(next.model, runsOn)
+          const move = runsOn && current && needsMove(ctx, current, next.model, runsOn) ? runsOn : undefined
           const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
-          const cast = settings && castFor(ctx, id, p, settings)
-          if (!Object.keys(changed).length && !cast)
-            return `${handleOf(ctx, id)}: already ${args.duration === undefined ? 'so' : `at ${next.duration} s`}.`
-          write(ctx, 'image.setRecipe', { id, recipe: changed, ...(cast && { cast }) }, [id])
+          if (p.recipe!.creation && !next.creation) changed['creation'] = {}
+          const update = Object.keys(changed).length || cast
+          if (update) write(ctx, 'image.setRecipe', { id, recipe: changed, ...(cast && { cast }) }, [id])
+          if (move) placed.set(next.model, move)
+          if (!update) return `${handleOf(ctx, id)}: already ${args.duration === undefined ? 'so' : `at ${next.duration} s`}.${note}`
           const keys = [...Object.keys(changed), ...(cast ? ['settings'] : [])]
           const said = `${handleOf(ctx, id)}: set ${keys.join(', ')} (${describe(next, offering)}).`
-          return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt)
+          return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt) + note
         },
         { apart: true },
       )
@@ -988,8 +980,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   async function nextRecipes(
     { prompt, fields: own, ...args }: z.infer<typeof editInput>,
     ctx: ToolContext,
-  ): Promise<(id: string) => { recipe: Recipe; offering: Offering }> {
-    const { items, runsOn, regions, settings: _settings, ...fields } = args
+  ): Promise<(id: string) => { recipe: Recipe; offering: Offering; cast: CastArgs | undefined; note: string }> {
+    const {
+      changes,
+      fields: { items, runsOn, settings, ...fields },
+    } = splitCreation(args)
     const { compute } = ctx
     const available = catalog(personOf(ctx))
     const offering = compute ? selectedOffering(available, compute, runsOn) : onBackend(available, runsOn)
@@ -1008,7 +1003,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     const kept = models && (await sourcesFor(models, ctx))
     const current = compute && selectedOffering(catalog(personOf(ctx)), compute, runsOn)
     return (id) => {
-      const { recipe } = pictureOf(ctx, id)
+      const p = pictureOf(ctx, id)
+      const { recipe } = p
       if (!recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
       const patch = given(fields)
       const model = selected?.get(id)
@@ -1017,7 +1013,16 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (compute && current) chooseModel(current, compute, fit)
       checkSelection(offering, fit, runsOn, fields.duration)
       const fielded = own ? withFields(fit, own, offering) : fit
-      return { recipe: carrying(withRegions(fielded, regions, offering, runsOn), kept?.get(fit.model)), offering }
+      const next = carrying(withCreation(fielded, changes), kept?.get(fit.model))
+      const cast = settings && castFor(ctx, id, p, settings)
+      let doc = ctx.session.bus.document
+      if (cast && next.creation) {
+        // Taking a setting off in this very edit may also remove the last reference image.
+        const node = doc.nodes[id]!
+        const { cast: _cast, castOut: _out, ...rest } = node.params
+        doc = { ...doc, nodes: { ...doc.nodes, [id]: { ...node, params: { ...rest, ...cast, recipe: next } } } }
+      }
+      return { recipe: next, offering, cast, note: creationNote(doc, id, next, offering, changes, runsOn) }
     }
   }
 
@@ -1133,6 +1138,50 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     if (!prompt.includes(find)) throw new KernelError('invalid', `The own prompt of ${handleOf(ctx, id)} does not contain "${find}".`)
     // Put in by a function, which reads `$&` or `$$` in the agent's words as written, not as a replacement pattern.
     return prompt.replaceAll(find, () => patch.replace.with)
+  }
+
+  const drawControl: ToolDef<z.infer<typeof drawInput>> = {
+    name: 'draw_control',
+    title: '绘制控制图',
+    description:
+      'Make a pose, scribble or lineart control map for item, or reuse a saved control drawing from another card. Replaces its control line and settings in one edit, keeping the old map. Does not generate or send anything. See inspect_item for editable sources and find_models for supported kinds.',
+    effect: 'edit',
+    input: drawInput,
+    source: 'builtin',
+    does: ['canvas.paste'],
+    targets: ({ item, reuse }) => (reuse ? [item, reuse] : [item]),
+    acts({ item, reuse }, ctx) {
+      const old = replacedLine(ctx.session.bus.document, item, 'control')
+      const facts = [old ? '新建控制图并替换现有连线，保留原图卡片' : '新建控制图并连接到目标卡片']
+      if (reuse) facts.push('复用所选控制图的绘制数据，包括已有的线稿底图')
+      return [{ does: 'canvas.paste', known: [{ facts }] }]
+    },
+    would(args, ctx) {
+      const { item, recipe, control, old } = controlDraft(ctx, args, catalog(personOf(ctx)))
+      const changes = [paramsSet(ctx, item, { recipe: { ...recipe, control } })]
+      if (old) changes.push({ table: 'edges', id: old.id, before: old })
+      return { changes, rest: { ...args, strength: control.strength, start: control.start, end: control.end } }
+    },
+    async run(args, ctx) {
+      const draft = controlDraft(ctx, args, catalog(personOf(ctx)))
+      drawingStillCurrent(ctx, draft)
+      const { item, name, read, control, old } = draft
+      if (old && alreadyDrawn(ctx, draft))
+        return { text: `${handleOf(ctx, item)} already uses this ${control.kind} drawing from ${handleOf(ctx, old.from.node)}.` }
+      const file = await renderControl(ctx, draft)
+      const params: ImageParams = { name, recipe: null, results: [file], current: 0, size: NODE_SIZE, steps: [], outputs: {} }
+      const position = place(ctx, [{ w: NODE_SIZE, h: (NODE_SIZE * file.height) / file.width }], [item])[0]!
+      const key = `${item}-control`
+      const nodes = [{ key, type: IMAGE, position, params }]
+      const edges = [{ from: key, fromPort: OUT, to: item, port: 'control', control, ...(old && { replace: old.id }) }]
+      const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, read, { lines: [item] }) as { ids: string[] }
+      ctx.handles.saw(ids, ctx.session.bus)
+      const source = handleOf(ctx, ids[0]!)
+      const replaced = old ? `, ${replacing(ctx, old)}` : ''
+      return {
+        text: `${source} (${control.kind} ${file.width}×${file.height}, strength ${control.strength}) guides ${handleOf(ctx, item)}${replaced}. Reuse ${source} with draw_control. Nothing generated yet.`,
+      }
+    },
   }
 
   const connect: ToolDef<z.infer<typeof connectInput>> = {
@@ -1468,5 +1517,5 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     },
   }
 
-  return [createPictures, editRecipes, connect, editTexts, arrange, setLiked, editSteps, deleteItems, show]
+  return [createPictures, editRecipes, drawControl, connect, editTexts, arrange, setLiked, editSteps, deleteItems, show]
 }

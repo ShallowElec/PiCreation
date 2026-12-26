@@ -1,11 +1,12 @@
 /** How the backend's words are shown. */
 import type { NodeRecord } from '@picreation/core'
-import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
+import type { Capability, Choice, CreativeTools, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
 import type { BackendInfo, Offers } from '@picreation/kernel/shared/api'
 import {
   isVideo,
   levelOf,
   money,
+  nameFromPrompt,
   offersFor,
   QUALITY_LEVELS,
   readImage,
@@ -14,7 +15,7 @@ import {
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
-import { autoV2, modelTitle as titleOf, refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { autoV2, creativeTags, modelTitle as titleOf, refHash, type CreativeTag, type LibraryEntry } from '@picreation/kernel/shared/models'
 import type { Names } from '@picreation/kernel/shared/sweep'
 
 /** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
@@ -87,6 +88,19 @@ export const gridNames = (backend: BackendInfo): Names => ({
   lora: (recipe, id) => loraName(offersFor(backend, recipe.model), id),
 })
 
+/** An untitled draft can already have a subject. Hidden or unfinished lettering never supplies a title. */
+export function creationTitle({ creation, output, prompt }: Recipe): string | undefined {
+  if (!creation || prompt.trim()) return
+  if (output === 'video') return creation.motion && nameFromPrompt(creation.motion.subject)
+  if (output !== 'image') return
+  const box = creation.regions?.find((r) => !r.hidden && r.caption.trim())
+  if (box) return nameFromPrompt((box.label === 'text' && box.text?.trim()) || box.caption)
+  if (creation.regions?.length) return '布局草稿'
+  if (creation.style) return '配色与风格'
+  if (creation.transparent) return '透明素材'
+  if (creation.snapback) return '参考图编辑'
+}
+
 /** The words for what a model can do, every known task's, as the 模型库's chips and facets name it. */
 const CAPABILITY_NAMES = {
   'text-to-image': '图片',
@@ -96,10 +110,6 @@ const CAPABILITY_NAMES = {
   upscale: '放大',
   references: '参考图',
   control: '构图',
-  'moss-layout': '画框布局',
-  'ideogram-layout': '布局与配色',
-  'transparent-image': '透明素材',
-  'control-studio': '绘制构图',
   'instruct-edit': '指令编辑',
   'camera-angle': '换机位',
   'text-to-video': '文生视频',
@@ -118,8 +128,17 @@ const CAPABILITY_NAMES = {
   'isolate-speech': '提取人声',
   'restore-audio': '修复音频',
   'video-caption': '自动字幕',
-} satisfies Record<KnownCapability | 'moss-layout' | 'ideogram-layout' | 'transparent-image' | 'control-studio', string>
-const named: Partial<Record<Capability, string>> = CAPABILITY_NAMES
+} satisfies Record<KnownCapability, string>
+const TOOL_NAMES = {
+  'creative:layout': '画框布局',
+  'creative:palette': '配色',
+  'creative:style': '背景与风格',
+  'creative:background': '保留背景',
+  'creative:transparent': '透明素材',
+  'creative:drawing': '绘制构图',
+  'creative:motion': '运动提示',
+} satisfies Record<CreativeTag, string>
+const named: Partial<Record<Capability, string>> = { ...CAPABILITY_NAMES, ...TOOL_NAMES }
 
 /** What capability `c` is called, or undefined for one a step plugin and a backend agree on that the app does not know. */
 export const capabilityName = (c: Capability): string | undefined => named[c]
@@ -162,8 +181,11 @@ const CAPABILITY_TAGS: [string, Capability[]][] = [
 ]
 
 /** What a model can do, as tags in a fixed order. */
-export const capabilityTags = (capabilities: readonly Capability[]): string[] =>
-  CAPABILITY_TAGS.filter(([, needs]) => needs.some((c) => capabilities.includes(c))).map(([tag]) => tag)
+export function capabilityTags(capabilities: readonly Capability[], creative?: CreativeTools): string[] {
+  const tags = CAPABILITY_TAGS.filter(([, needs]) => needs.some((c) => capabilities.includes(c))).map(([tag]) => tag)
+  if (creative) for (const tag of creativeTags(creative)) tags.push(TOOL_NAMES[tag])
+  return tags
+}
 
 /** Model families by the library's names for them. */
 export const FAMILIES: Readonly<Record<string, string>> = {

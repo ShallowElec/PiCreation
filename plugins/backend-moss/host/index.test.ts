@@ -1,7 +1,7 @@
 import { access, chmod, constants, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import { engineService, localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext, ProcessService, Supervised } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activate } from './index.ts'
@@ -29,7 +29,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (has('record-prompts') && (method === 'check' || method === 'generate'))
     note(JSON.stringify([method, method === 'check' ? params.generate.prompt : params.prompt]))
   if (method === 'hello') {
-    const capabilities = { release: fs.existsSync(path.join(__dirname, 'release')), check: !fs.existsSync(path.join(__dirname, 'no-check')) }
+    const capabilities = { ...held('capabilities'), release: fs.existsSync(path.join(__dirname, 'release')), check: !fs.existsSync(path.join(__dirname, 'no-check')) }
     send({ id, result: { protocol_version: 2, version: 'test', capabilities, values: {}, probe: { devices: held('probe') } } })
   }
   if (method === 'inspect') {
@@ -41,6 +41,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     const refused = { 'bad.safetensors': 'model', 'busy.safetensors': 'busy' }[path.basename(params.path)]
     if (refused) send({ id, error: { code: refused, message: refused } })
     else if (path.basename(params.path) === 'lone.safetensors') send({ id, result: { path: params.path, kind: 'dit', loadable: true, tiers: ['high'] } })
+    else if (path.basename(params.path) === 'edit.safetensors') send({ id, result: { path: params.path, kind: 'lora', loadable: true } })
     else send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
   }
   if (['load', 'generate', 'release', 'unload'].includes(method)) {
@@ -128,6 +129,7 @@ function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')) {
       }
     },
   }
+  const downloads = { list: () => [], onProgress: () => () => {}, enqueue: vi.fn(), finished: vi.fn(), cancel: vi.fn() }
   activate({
     id: 'picreation.backend-moss',
     dataDir: dir,
@@ -144,7 +146,8 @@ function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')) {
       classify: () => {},
       register: () => Promise.resolve(),
     },
-    downloads: { list: () => [], onProgress: () => () => {} },
+    downloads,
+    engines: engineService({ dataDir: dir, downloads }),
     gpu,
     // The library looks for a newer catalog and engine release online; these tests are offline.
     net: { fetch: () => Promise.reject(new Error('offline')) },
@@ -255,6 +258,7 @@ describe('the moss backend', () => {
       engine: { version: 'test' },
       models: [{ lacking: ['模型包（分词器和配置）'] }],
     })
+    expect(b.catalog().models[0]?.creative).toBeUndefined()
   })
 
   it('logs why its engine cannot start once, not again at each rescan that runs into it', async () => {
@@ -318,13 +322,24 @@ describe('the moss backend', () => {
     expect(gpu.leased()).toBe(false)
   })
 
+  it('offers layout on redraws with image input and on references only after finding the edit LoRA', async () => {
+    await holds('capabilities', { image_input: true, references: true })
+    const models = [await bundle()]
+    const { backend: b, changed } = backend(models)
+    await ready(b)
+    const modes = () => b.catalog().models[0]?.creative?.layout?.modes
+    expect(modes()).toEqual(['generate', 'redraw'])
+    models.push(file('edit.safetensors'))
+    changed('models')
+    await vi.waitFor(() => expect(modes()).toEqual(['generate', 'reference', 'redraw']))
+  })
+
   it('offers layout and sends the same compiled prompt to both checks and the run', async () => {
     await holds('record-prompts', true)
     const { backend: b } = backend([await bundle()])
     await ready(b)
-    expect(b.catalog().capabilities).toContain('moss-layout')
-    const regions = [{ label: 'object', caption: '灯塔', bbox: [0.25, 0, 0.75, 1] }]
-    const r = { ...request(), plugins: { 'picreation.backend-moss': { regions } } }
+    expect(b.catalog().models[0]?.creative).toEqual({ layout: { modes: ['generate'] } })
+    const r: GenerateRequest = { ...request(), creation: { regions: [{ label: 'object', caption: '灯塔', bbox: [0.25, 0, 0.75, 1] }] } }
     expect(await b.check!(r, {})).toEqual({ ok: true })
     await b.generate(r, job())
     const prompts = (await noted()).filter((line) => line.startsWith('[')).map((line) => JSON.parse(line) as [string, string])
@@ -341,8 +356,7 @@ describe('the moss backend', () => {
     await holds('no-check', true)
     const { backend: b, logged } = backend([await bundle()])
     await ready(b)
-    const regions = [{ label: 'text', caption: '私密样式', bbox: [0, 0, 1, 1] }]
-    const r = { ...request(), plugins: { 'picreation.backend-moss': { regions } } }
+    const r: GenerateRequest = { ...request(), creation: { regions: [{ label: 'text', caption: '私密样式', bbox: [0, 0, 1, 1] }] } }
     const message = '请填写文字区域 1 要显示的文字'
     expect(await b.check!(r, {})).toEqual({ ok: false, reason: message })
     await expect(b.generate(r, job())).rejects.toMatchObject({ message })
@@ -523,8 +537,7 @@ it.skipIf(!server || !weights)(
     skip(!available || !(await fromLibrary([model])).bundles[0]?.complete, 'The server or full model bundle is not available')
     const { backend: b } = backend([model], engine)
     await vi.waitFor(() => expect(b.catalog().ready, b.catalog().problem).toBe(true), { timeout: 30_000 })
-    const regions = [{ label: 'object', caption: 'a white lighthouse', bbox: [0.25, 0, 0.75, 1] }]
-    const r = {
+    const r: GenerateRequest = {
       ...request(),
       model: path,
       tier: 'reference',
@@ -533,7 +546,7 @@ it.skipIf(!server || !weights)(
       height: 256,
       steps: 2,
       seed: 7,
-      plugins: { 'picreation.backend-moss': { regions } },
+      creation: { regions: [{ label: 'object', caption: 'a white lighthouse', bbox: [0.25, 0, 0.75, 1] }] },
     }
     expect(await b.check!(r, {})).toMatchObject({ ok: true })
     const made = await b.generate(r, { ...job(), signal })

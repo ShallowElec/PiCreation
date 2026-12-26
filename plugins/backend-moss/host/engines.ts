@@ -7,9 +7,9 @@
  * - CUDA 12 needs driver ≥ 525.60.13 on Linux, ≥ 527.41 on Windows; CUDA 13 ≥ 580.65.06 and ≥ 580.88;
  * - `-system-cuda` builds load cuBLASLt from the computer instead of shipping it (the rest of CUDA is linked in).
  */
-import { access, chmod, mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { chmod, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { GpuDevice, PluginServices } from '@picreation/plugin-api'
+import type { EngineInstall, GpuDevice, PluginServices } from '@picreation/plugin-api'
 
 const RELEASES = 'https://api.github.com/repos/mossimage-cpp/mossimage.cpp/releases/latest'
 
@@ -107,12 +107,14 @@ export async function latestRelease(net: PluginServices['net']): Promise<Release
     return { name: a.name, url: a.browser_download_url, size: a.size, ...(sha256 ? { sha256 } : {}) }
   })
   const sums = assets.find((a) => a.name === 'SHA256SUMS')
-  if (sums && assets.some((a) => !a.sha256)) {
-    const text = (await net.fetch(sums.url)).text()
+  if (sums && assets.some((a) => a !== sums && !a.sha256)) {
+    const checksums = await net.fetch(sums.url)
+    if (checksums.status < 200 || checksums.status > 299) throw new Error(`无法从 GitHub 获取校验值（状态码 ${checksums.status}）`)
+    const text = checksums.text()
     for (const line of text.split(/\r?\n/)) {
       const [hash, name] = line.trim().split(/\s+\*?/)
       const asset = assets.find((a) => a.name === name)
-      if (asset && hash && /^[a-f0-9]{64}$/.test(hash)) asset.sha256 = hash
+      if (asset && !asset.sha256 && hash && /^[a-f0-9]{64}$/.test(hash)) asset.sha256 = hash
     }
   }
   return { tag: body.tag_name, assets }
@@ -120,39 +122,19 @@ export async function latestRelease(net: PluginServices['net']): Promise<Release
 
 export const serverIn = (dir: string) => join(dir, 'bin', process.platform === 'win32' ? 'moss-server.exe' : 'moss-server')
 
-/**
- * Unpacks a downloaded build into `<engines>/<name>`: extracted by the app into a staging folder, moved into place,
- * and its moss-server tried with `test`; a build that fails the test is removed again. The test runs after the move
- * because Windows cannot move a folder whose program is still exiting.
- */
-export async function install(
-  archive: string,
-  engines: string,
-  name: string,
-  test: (server: string) => Promise<void>,
-  unpack: PluginServices['archive'],
-): Promise<void> {
-  const staging = join(engines, '.staging', name)
-  const target = join(engines, name)
-  await rm(staging, { recursive: true, force: true })
-  await mkdir(staging, { recursive: true })
-  try {
-    await unpack.extract(archive, staging)
-    const entries = await readdir(staging, { withFileTypes: true })
-    const top = entries.length === 1 && entries[0]!.isDirectory() ? join(staging, entries[0]!.name) : staging
-    await access(serverIn(top)).catch(() => {
-      throw new Error('引擎包中缺少 bin/moss-server')
-    })
-    await rm(target, { recursive: true, force: true })
-    await rename(top, target)
-  } finally {
-    await rm(staging, { recursive: true, force: true })
-  }
-  try {
-    if (process.platform !== 'win32') await chmod(serverIn(target), 0o755)
-    await test(serverIn(target))
-  } catch (error) {
-    await rm(target, { recursive: true, force: true })
+export async function hasServer(dir: string): Promise<boolean> {
+  const file = await stat(serverIn(dir)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
     throw error
-  }
+  })
+  return file?.isFile() ?? false
+}
+
+/** Some releases wrap bin/ and its libraries in one top-level folder; others unpack directly into the stage. */
+export async function prepare({ stage }: EngineInstall): Promise<string | void> {
+  const [first, second] = await readdir(stage, { withFileTypes: true })
+  const top = !second && first?.isDirectory() && first.name !== 'bin' ? join(stage, first.name) : stage
+  if (!(await hasServer(top))) throw new Error('引擎包中缺少 bin/moss-server')
+  if (process.platform !== 'win32') await chmod(serverIn(top), 0o755)
+  if (top !== stage) return top
 }

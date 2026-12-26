@@ -1,4 +1,4 @@
-import type { GenerateRequest, JobState } from '@picreation/plugin-api'
+import type { CreativeInput, GenerateRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { engineParams } from './request.ts'
 
@@ -22,20 +22,20 @@ const request: GenerateRequest = {
 }
 
 describe('MOSS-Image layout prompts', () => {
-  const generate = (regions: JobState | undefined, overrides: Partial<GenerateRequest> = {}) =>
+  const generate = (regions: CreativeInput['regions'], overrides: Partial<GenerateRequest> = {}) =>
     engineParams(
-      { ...request, ...overrides, plugins: regions === undefined ? undefined : { 'picreation.backend-moss': { regions } } },
+      { ...request, ...overrides, creation: regions === undefined ? undefined : { regions } },
       { bundle: '/m/sft' },
       undefined,
       '/tmp/run/picture.png',
     ).generate
-  const object = { label: 'object', caption: '蓝色山体', bbox: [0, 0, 1, 1] }
+  const object = { label: 'object', caption: '蓝色山体', bbox: [0, 0, 1, 1] } satisfies NonNullable<CreativeInput['regions']>[number]
 
   it('matches the travel poster boxes in the MOSS-Image user guide', () => {
     const params = generate(
       [
         { label: 'text', caption: '深蓝色标题', text: 'EXPLORE', bbox: [128 / 1024, 96 / 1024, 896 / 1024, 224 / 1024] },
-        { ...object, id: 'a', hidden: false, text: '旧文字', bbox: [224 / 1024, 320 / 1024, 800 / 1024, 896 / 1024] },
+        { ...object, text: '旧文字', bbox: [224 / 1024, 320 / 1024, 800 / 1024, 896 / 1024] },
       ],
       { height: 1024, prompt: ' 旅行海报 ' },
     )
@@ -50,11 +50,10 @@ describe('MOSS-Image layout prompts', () => {
     })
   })
 
-  it('uses each final dimension, keeping exact lettering but no hidden boxes or editor fields', () => {
+  it('uses each final dimension and keeps exact lettering', () => {
     const text = ' “你好”\n"Hello" '
     const params = generate([
       { label: 'character', caption: ' 船长 ', bbox: [0.1, 0.25, 0.6, 0.8] },
-      { hidden: true, caption: '' },
       { ...object, label: 'text', text },
     ])
     expect(JSON.parse(String(params['prompt']))).toMatchObject({
@@ -81,16 +80,16 @@ describe('MOSS-Image layout prompts', () => {
     })
   })
 
-  it('leaves a plain prompt untouched when no regions are visible', () => {
+  it('ignores legacy plugin regions and leaves a plain prompt untouched without a compiled layout', () => {
     const prompt = ' 灯塔\n'
-    for (const regions of [undefined, [], [{ hidden: true }]]) expect(generate(regions, { prompt })['prompt']).toBe(prompt)
+    const plugins = { 'picreation.backend-moss': { regions: [object] } }
+    for (const regions of [undefined, []]) expect(generate(regions, { prompt, plugins })['prompt']).toBe(prompt)
   })
 
-  const invalid: [JobState, string][] = [
+  const invalid: [unknown, string][] = [
     ['bad', '区域列表'],
     [[null], '区域 1'],
     [[{ ...object, label: 'shape' }], '类型'],
-    [[{ ...object, hidden: 'false' }], '显示状态'],
     [[{ ...object, caption: ' ' }], '描述'],
     [[{ ...object, label: 'text', text: '\n' }], '显示的文字'],
     [[{ ...object, bbox: [0, 0, 1] }], '框'],
@@ -101,7 +100,7 @@ describe('MOSS-Image layout prompts', () => {
     [[{ ...object, bbox: [0, 0, 0, 1] }], '框'],
   ]
   it.each(invalid)('rejects invalid layout data %j', (regions, reason) => {
-    expect(() => generate(regions)).toThrow(reason)
+    expect(() => generate(regions as CreativeInput['regions'])).toThrow(reason)
   })
 
   it('requires an overall description and a valid canvas for a layout', () => {

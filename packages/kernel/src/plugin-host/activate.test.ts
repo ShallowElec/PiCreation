@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { PluginContext } from '@picreation/plugin-api'
 import { activatePlugin } from './activate.ts'
+import { engineService } from './engines.ts'
 
 let dir: string
 beforeEach(async () => {
@@ -45,6 +46,9 @@ const context = (log: (line: string) => void): PluginContext => ({
     },
   },
   downloads: { enqueue: async () => '', finished: async () => {}, list: () => [], onProgress: () => () => {}, cancel: () => {} },
+  engines(plan) {
+    return engineService(this)(plan)
+  },
   net: {
     download: async () => {},
     fetch: async () => ({ status: 200, headers: {}, body: new Uint8Array(), text: () => '', json: () => null as never }),

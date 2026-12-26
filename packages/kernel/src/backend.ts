@@ -15,6 +15,7 @@ import {
   type CheckResult,
   type Choice,
   type Cost,
+  creativeToolsSchema,
   type Credentials,
   type GenerateRequest,
   type JobState,
@@ -72,7 +73,9 @@ import {
   type LibraryEntry,
 } from './shared/models'
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
-import { visibleValues } from './shared/regions'
+import { creativePlan } from './shared/creativePlan'
+import { withoutLegacyDesign } from './shared/creationMigration'
+import type { Drawing } from './shared/drawing'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -145,6 +148,8 @@ import {
 export interface Job {
   node: string
   recipe: Recipe
+  /** The editable control asset when a new output size requires rendering it again, never a worker input. */
+  drawing?: Drawing
   /**
    * The node's own prompt, which `recipe`'s holds joined with the words of a text that feeds it, and its results keep
    * (`made.ownPrompt`). None while the text's words take its place, as it has no part in the run, and none in a run kept
@@ -485,6 +490,13 @@ function doesItself(m: ModelChoice, all: Capability[]): ModelChoice {
  */
 function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { kept: BackendCatalog; fix?: string } {
   const refused = (problem: string, fix: string) => ({ kept: { ...catalog, ...nothing(problem) }, fix })
+  for (const control of catalog.controls) {
+    if ((control.matchSize !== undefined && control.matchSize !== true) || (control.fullRange !== undefined && control.fullRange !== true))
+      return refused(
+        `控制模型「${control.name}」的约束无法识别，请更新插件`,
+        `control ${control.name}: invalid size or schedule constraint`,
+      )
+  }
   for (const m of catalog.models) {
     const tier = unmappedTier(m)
     if (tier !== undefined) {
@@ -502,6 +514,21 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
       const title = typeof f.title === 'string' ? f.title : f.id
       if (problem !== undefined)
         return refused(`模型「${m.name}」的参数「${title}」无法识别：需要更新插件`, `the field "${f.id}" of model "${m.name}": ${problem}`)
+    }
+    if (m.creative !== undefined) {
+      const declared = creativeToolsSchema.safeParse(m.creative)
+      const allowed = m.capabilities ?? catalog.capabilities
+      const supports =
+        declared.success &&
+        (!m.creative.layout ||
+          m.creative.layout.modes.every((mode) =>
+            allowed.includes(mode === 'generate' ? 'text-to-image' : mode === 'reference' ? 'references' : 'image-to-image'),
+          )) &&
+        (!m.creative.transparent || allowed.includes('text-to-image') || allowed.includes('image-to-image')) &&
+        (!m.creative.background || allowed.includes('references')) &&
+        (!m.creative.motion || allowed.includes('text-to-video') || allowed.includes('image-to-video')) &&
+        (!m.creative.drawing || allowed.includes('control'))
+      if (!supports) return refused(`模型「${m.name}」的创作工具与能力不匹配，请更新插件`, `model ${m.name}: invalid creative tools`)
     }
     const problem = selectionProblem(m)
     if (problem !== undefined) return refused(`模型「${m.name}」的选区设置无法识别：需要更新插件`, `model "${m.name}": ${problem}`)
@@ -557,12 +584,15 @@ export function requestFor(
   const references = job.inputs.filter((i) => i.role === 'reference')
   const info = 'models' in catalog ? catalog : catalog.offering
   const on = 'models' in catalog ? undefined : catalog.on
-  const adapter = control && (r.control.adapter || controlFor(info, r.model, catalog.controls, on)?.id)
+  const plan = creativePlan(info, r, job.inputs, on)
+  const adapter = control && (r.control.adapter || plan.control?.id || controlFor(info, r.model, catalog.controls, on, r.control.kind)?.id)
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
-  const plugins = visibleValues(currentValues(r), info, r, init ? 'redraw' : references.length ? 'reference' : 'generate', on)
+  const plugins = withoutLegacyDesign(currentValues(r))
   return {
     kind: r.output,
     ...sampling(r),
+    prompt: plan.prompt,
+    ...(plan.creation && { creation: plan.creation }),
     seed: r.seed === null ? null : (r.seed + index) % 2 ** 32,
     width: r.width,
     height: r.height,
@@ -1297,7 +1327,12 @@ export class Backends {
     if (!library || this.#updates(backend) !== 'pinned') return library
     return {
       ...library,
-      items: library.items.map((i) => (i.kind === 'engine' && i.state === 'update' ? { ...i, state: 'installed' as const } : i)),
+      items: library.items.map((item) => {
+        if (item.kind !== 'engine' || item.state !== 'update') return item
+        // A pinned version must not offer to activate a newer build whose download failed.
+        const { problem: _problem, detail: _detail, size: _download, ...current } = item
+        return { ...current, state: 'installed' as const }
+      }),
     }
   }
 
@@ -1332,6 +1367,10 @@ export class Backends {
     }
   }
 
+  /** Engine builds cannot be reimported by opening a card with a workflow file. */
+  isEngineBuild(backend: string, item: string): boolean {
+    return this.#libraries.get(backend)?.items.some((i) => i.id === item && i.kind === 'engine') ?? false
+  }
   /** Acts on `backend`'s library. */
   libraryCall(method: LibraryMethod, args: unknown[], backend: string): Promise<void> {
     if (!this.#libraries.has(backend)) throw new Error('这个运行位置没有可管理的引擎和模型')
@@ -1627,7 +1666,7 @@ export class Backends {
     }
     // The adapter a request gets, as requestFor picks it: only a run with a layout input uses one.
     const adapter = job.inputs.some((i) => i.role === 'control')
-      ? r.control.adapter || controlFor(catalog, r.model, catalog.controls)?.id
+      ? r.control.adapter || controlFor(catalog, r.model, catalog.controls, undefined, r.control.kind)?.id
       : undefined
     return {
       backend: { id: declared.id, plugin: declared.plugin, version: declared.version },
@@ -1855,7 +1894,10 @@ export class Backends {
   ): Promise<JobCheck> {
     const issue = this.#inputIssue(catalog, asked)
     if (issue) return { ok: false, reason: issue }
-    const answer = await calls.check(backend, requestFor(asked, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
+    const request = requestFor(asked, 0, catalog, assetPath, join(this.#requests.root, 'check'))
+    // Only the source PNG exists at this point. It is replaced by the resized drawing before execution.
+    if (asked.drawing) request.planning = true
+    const answer = await calls.check(backend, request, credentials)
     const model = catalog.models.find((m) => m.id === asked.recipe.model)
     if (!answer.ok || !model) return answer
     const rate = rateOf(model)
@@ -1882,7 +1924,7 @@ export class Backends {
       )
       const out = join(dir, 'out')
       await mkdir(out)
-      return await calls.check(backend, { ...mapInputs(request, () => image), dir: out }, credentials)
+      return await calls.check(backend, { ...mapInputs(request, () => image), dir: out, planning: true }, credentials)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -2846,11 +2888,15 @@ export class Backends {
   /** Why the actual picture inputs in a queued job do not fit the model at its selected running place. */
   #inputIssue(catalog: BackendCatalog, job: Job): string | null {
     // Text snippets have already been composed into the recipe prompt; only image roles travel in a queued job.
-    return inputIssue(
-      catalog,
-      job.recipe.model,
-      job.recipe.output,
-      job.inputs.map(({ role }) => role),
+    return (
+      inputIssue(
+        catalog,
+        job.recipe.model,
+        job.recipe.output,
+        job.inputs.map(({ role }) => role),
+      ) ??
+      creativePlan(catalog, job.recipe, job.inputs).problem ??
+      null
     )
   }
 

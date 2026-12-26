@@ -15,20 +15,19 @@ const recipe = defaultRecipe(
   '白色背景上的猫',
 )
 const asset = `${'a'.repeat(64)}.png`
-const ncnn = 'picreation.backend-ncnn'
 
 it('toggles only the transparency request, guarded by the settings visible at each click', async () => {
   const edit = { set: vi.fn(), roles: () => [] }
-  const before = { [ncnn]: { strength: 1 }, other: { words: '花' } }
-  const page = mount(<Transparent recipe={{ ...recipe, plugins: before }} edit={edit} />)
+  const before = { style: { background: '花' } }
+  const page = mount(<Transparent recipe={{ ...recipe, creation: before, plugins: { other: { strength: 1 } } }} edit={edit} />)
   expect(page.said()).toEqual(['透明'])
   await page.click('透明')
-  const on = { ...before, [ncnn]: { strength: 1, transparent: true } }
-  expect(edit.set.mock.calls).toEqual([[{ plugins: on }, { plugins: before }]])
-  const updated = { ...on, other: { words: '树' } }
-  page.show(<Transparent recipe={{ ...recipe, plugins: updated }} edit={edit} />)
+  const on = { ...before, transparent: true }
+  expect(edit.set.mock.calls).toEqual([[{ creation: on }, { creation: before }]])
+  const updated = { ...on, style: { background: '树' } }
+  page.show(<Transparent recipe={{ ...recipe, creation: updated }} edit={edit} />)
   await page.click('透明')
-  expect(edit.set.mock.calls[1]).toEqual([{ plugins: { ...before, other: updated.other } }, { plugins: updated }])
+  expect(edit.set.mock.calls[1]).toEqual([{ creation: { style: updated.style } }, { creation: updated }])
 })
 
 it.each<[number[], string]>([
@@ -39,7 +38,7 @@ it.each<[number[], string]>([
   [[0, 0], '全透明，没有可见像素'],
 ])('inspects the original only on demand and reports alpha %j independently of the request', async (alpha, expected) => {
   const edit = { set: vi.fn(), roles: () => [] }
-  const page = mount(<Transparent recipe={{ ...recipe, plugins: { [ncnn]: { transparent: true } } }} edit={edit} asset={asset} />)
+  const page = mount(<Transparent recipe={{ ...recipe, creation: { transparent: true } }} edit={edit} asset={asset} />)
   expect(page.tagged('img')).toEqual([])
   await page.click('检查透明度')
   expect(page.tagged('img')[0]?.src).toBe(assetUrl(asset))

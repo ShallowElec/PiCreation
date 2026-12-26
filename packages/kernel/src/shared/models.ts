@@ -1,5 +1,5 @@
 /** The model library and the download queue as pages see them. */
-import type { Capability, Choice, DownloadState, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
+import type { Capability, Choice, CreativeTools, DownloadState, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, BackendModel } from './api'
 import type { Provenance, Recipe, RecipeRef } from './image'
@@ -469,6 +469,23 @@ export const LIBRARY_FAMILIES: Record<string, string> = {
   t5: 'T5',
 }
 
+/** Search facets, not backend tasks. A library entry can have them on only some of its running places. */
+export type CreativeTag = `creative:${keyof CreativeTools | 'palette' | 'style'}`
+
+export function creativeTags(tools: CreativeTools): CreativeTag[] {
+  const tags: CreativeTag[] = []
+  if (tools.layout) {
+    tags.push('creative:layout')
+    if (tools.layout.palette) tags.push('creative:palette')
+    if (tools.layout.style) tags.push('creative:style')
+  }
+  if (tools.background) tags.push('creative:background')
+  if (tools.drawing) tags.push('creative:drawing')
+  if (tools.transparent) tags.push('creative:transparent')
+  if (tools.motion) tags.push('creative:motion')
+  return tags
+}
+
 /** One set of weights in the 模型库, wherever its copies are, or a model of a platform the person has a key for. */
 export interface LibraryModel {
   /**
@@ -491,6 +508,8 @@ export interface LibraryModel {
   runsOn: string[]
   /** What those backends can run it for. */
   capabilities: Capability[]
+  /** The editors any of those backends offers, counted once per model. */
+  creativeTags?: CreativeTag[]
   /** Why none of them can run it here (`ModelChoice.unfit`), as the first says it. */
   unfit?: string
   /** With none that can run it as it is, how many things one of them still lacks for it (`ModelChoice.lacking`), and which. */

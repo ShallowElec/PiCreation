@@ -255,6 +255,25 @@ it('tells which results could not be read, and reads one again when asked', asyn
   await vi.waitFor(() => expect(search().tiles).toMatchObject([{ state: 'ready' }]))
 })
 
+it('reads an older design from the saved index when a result is inspected or brought into the library', async () => {
+  await save('灯塔', { a: ['海边', result('雾.png', 1)] })
+  await settle()
+  const id = idOf('雾.png')
+  await materials.close()
+  const index = new DatabaseSync(join(dir, 'library', 'index.sqlite'))
+  try {
+    const old = { ...recipe, plugins: { 'picreation.backend-ncnn': { transparent: true, tile: 2 } } }
+    index.prepare('UPDATE result SET recipe = ? WHERE id = ?').run(JSON.stringify(old), id)
+  } finally {
+    index.close()
+  }
+  await materials.open()
+  await settle()
+  const expected = { ...recipe, creation: { transparent: true }, plugins: { 'picreation.backend-ncnn': { tile: 2 } } }
+  expect(materials.details([id])[0]?.recipe).toEqual(expected)
+  expect((await materials.results.find(id))?.recipe).toEqual(expected)
+})
+
 it('keeps a result with its recipe and where it was made, whatever becomes of its project', async () => {
   const project = await save('灯塔', { a: ['海/边.v2', result('雾.png', 1, '黄昏的灯塔', ['FLUX.2 Klein'], { seed: 7 })] })
   await settle()

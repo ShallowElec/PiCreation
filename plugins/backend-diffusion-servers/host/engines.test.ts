@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import type { DownloadInfo, DownloadQueue, DownloadRequest, LibraryItem, RunSpec } from '@picreation/plugin-api'
+import { engineService } from '@picreation/kernel/testing'
+import type { DownloadInfo, DownloadQueue, DownloadRequest, EnginePlan, LibraryItem, RunSpec } from '@picreation/plugin-api'
 import { Engines, type Installation } from './engines.ts'
 import { AUDIO_VERSION, TELA_VERSION, VERSION, audioBuildsFor, telaBuildsFor, type Build } from './release.ts'
 import { executable } from './unpack.ts'
@@ -110,7 +111,16 @@ async function setup(builds = [cpu, rocm]) {
     onLine?.('stdout', 'usage: multimodal-server [options]')
     return { code: args[0] === '--check-cuda-runtime' ? 1 : 0, tail: [] }
   })
-  const ctx = { dataDir, downloads: queue.downloads, archive: { extract }, process: { run, supervise: vi.fn() }, log: vi.fn() }
+  const ctx = {
+    dataDir,
+    downloads: queue.downloads,
+    archive: { extract },
+    process: { run, supervise: vi.fn() },
+    log: vi.fn(),
+    engines(plan: EnginePlan) {
+      return engineService(this)(plan)
+    },
+  }
   const change = vi.fn(async (next: Installation | undefined) => {
     if (next) await readFile(executable(next.dir))
   })
@@ -184,6 +194,37 @@ it('downloads one checksum-pinned build, persists its selection and removes it w
   expect(f.extract).toHaveBeenCalledTimes(1)
 })
 
+it('keeps a previous release of the same build active until its replacement starts, including across a restart', async () => {
+  const f = await setup([cpu])
+  const root = join(f.dataDir, 'multimodal', 'engines')
+  const old = join(root, 'v0.0.1-cpu')
+  await mkdir(dirname(executable(old)), { recursive: true })
+  await writeFile(executable(old), 'still working')
+  const id = 'engine:cpu'
+  await writeFile(join(root, 'active'), id)
+  await f.engines.refresh()
+  expect(item(f.engines, id)).toMatchObject({ state: 'update', active: true })
+  f.change.mockRejectedValueOnce(new Error('新服务无法启动'))
+  f.engines.download(id)
+  await f.deliver(await f.next())
+  expect((await until(f.engines, id, 'installed')).problem).toContain('无法启动')
+  const restored = await f.open()
+  expect(restored.current()?.dir).toBe(old)
+  expect(await readFile(executable(old), 'utf8')).toBe('still working')
+  await restored.use(id)
+  expect(restored.current()?.version).toBe(VERSION)
+  expect(f.enqueue).toHaveBeenCalledTimes(1)
+  expect(existsSync(old)).toBe(false)
+})
+
+it('does not put private download links or request credentials in installation failures or logs', async () => {
+  const f = await setup([cpu])
+  f.enqueue.mockRejectedValueOnce(new Error('下载失败：https://example.org/file?token=private-value Authorization: Bearer secret-value'))
+  f.engines.download('engine:cpu')
+  const failed = await until(f.engines, 'engine:cpu', 'failed')
+  expect(failed.problem).toContain('下载失败')
+  expect(JSON.stringify([failed, f.ctx.log.mock.calls])).not.toMatch(/private-value|secret-value/)
+})
 it('keeps audio.cpp separate from Multimodal.cpp and retains CPU when the Vulkan backend cannot load', async () => {
   const f = await setup([cpu])
   const id = 'engine:cpu'

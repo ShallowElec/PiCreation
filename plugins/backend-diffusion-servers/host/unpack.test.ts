@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { localProcesses } from '@picreation/kernel/testing'
+import { engineProbe, extractEngine, localProcesses } from '@picreation/kernel/testing'
 import type { RunSpec } from '@picreation/plugin-api'
 import { TELA_VERSION, audioChoices, type Build } from './release.ts'
 import { executable, unpack } from './unpack.ts'
@@ -56,18 +56,17 @@ async function fixture(platform: 'linux' | 'win32', variant: Build['variant'] = 
       }
     },
   }
-  const runtime = vi.fn(async () => join(dir, 'extra'))
-  const prepare = (run = working) => {
-    const ctx = { archive, process: { run, supervise: vi.fn() } }
-    return unpack(
-      ctx,
-      build,
+  const runtime = vi.fn(async () => archive.extract(join(dir, 'extra'), stage))
+  const prepare = async (run = working) => {
+    const { signal } = controller
+    await extractEngine(
       parts.map((part) => join(dir, part)),
       stage,
-      runtime,
-      controller.signal,
-      id,
+      parts.length > 1,
+      signal,
+      archive,
     )
+    return unpack(build, { stage, signal, companion: runtime, probe: engineProbe({ run }, signal) }, id)
   }
   return { archive, base, controller, extra, prepare, runtime, stage }
 }
@@ -94,7 +93,8 @@ it.skipIf(!fixtures || process.platform !== 'linux' || process.arch !== 'x64')(
         expect(code).toBe(0)
       },
     }
-    await unpack({ archive, process: processes }, build, [path], stage, vi.fn(), signal, 'audio-cpp')
+    await extractEngine([path], stage, false, signal, archive)
+    await unpack(build, { stage, signal, companion: vi.fn(), probe: engineProbe(processes, signal) }, 'audio-cpp')
     expect(existsSync(join(stage, 'libggml.so.0'))).toBe(true)
   },
 )

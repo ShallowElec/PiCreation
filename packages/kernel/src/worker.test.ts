@@ -288,6 +288,16 @@ it.each([
   })
 })
 
+it.each([
+  ['a simulated check', { planning: true }],
+  ['a private draft', { creation: { regions: [{ label: 'object', caption: '海鸥', bbox: [0, 0, 1, 1], hidden: true }] } }],
+  ['a drawing source', { creation: { drawing: { kind: 'pose', people: [] } } }],
+  ['a retired plugin setting', { plugins: { 'picreation.backend-ncnn': { transparent: true } } }],
+])('refuses to queue %s as a generation request', async (_, fields) => {
+  await expect(worker.dispatch('jobsSubmit', ['fake', { ...request, ...fields }, 'not-an-order'], {})).rejects.toMatchObject({
+    code: 'invalid',
+  })
+})
 it('runs the jobs two kernel clients submit at once, each for its account', async () => {
   const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
   const [ja, jb] = await Promise.all([

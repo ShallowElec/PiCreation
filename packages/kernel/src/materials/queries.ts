@@ -2,6 +2,7 @@
 import { posix } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import type { MediaKind } from '@picreation/plugin-api'
+import { migrateCreation } from '../shared/creationMigration'
 import type { Recipe } from '../shared/image'
 import {
   ASPECTS,
@@ -301,13 +302,12 @@ function tiles(index: MaterialsIndex, of: keyof typeof SHOWN, keys: number[]): M
   }))
 }
 
+/** An indexed result or material can outlive the project that originally held its design. */
+export const indexedRecipe = (text: string): Recipe => migrateCreation(JSON.parse(text)) as Recipe
+
 /** What a material was made with: what it was kept with wins over what its file says. */
-const madeOf = (recipe: string | null, embedded: string | null): MaterialDetail['made'] =>
-  recipe !== null
-    ? { prompt: (JSON.parse(recipe) as Recipe).prompt }
-    : embedded !== null
-      ? (JSON.parse(embedded) as Required<MaterialDetail>['made'])
-      : undefined
+const madeOf = (recipe: Recipe | null, embedded: string | null): MaterialDetail['made'] =>
+  recipe !== null ? { prompt: recipe.prompt } : embedded !== null ? (JSON.parse(embedded) as Required<MaterialDetail>['made']) : undefined
 
 /** What a page shows of a material and of a result alike, beside its tile. */
 interface Said {
@@ -325,7 +325,8 @@ interface Said {
 const FILE_SAID = 'file.key AS file, file.format, file.bytes, file.rights, file.recipe AS embedded'
 
 function saidOf(index: MaterialsIndex, { file, format, bytes, author, licence, rights, recipe, embedded, added }: Said) {
-  const made = madeOf(recipe, embedded)
+  const saved = recipe === null ? null : indexedRecipe(recipe)
+  const made = madeOf(saved, embedded)
   return {
     format,
     bytes,
@@ -333,7 +334,7 @@ function saidOf(index: MaterialsIndex, { file, format, bytes, author, licence, r
     ...known({ author, licence }),
     ...(rights === null ? {} : { rights: JSON.parse(rights) as MaterialRights }),
     ...(made ? { made } : {}),
-    ...(recipe === null ? {} : { recipe: JSON.parse(recipe) as Recipe }),
+    ...(saved === null ? {} : { recipe: saved }),
     colours: index
       .all<Oklab & { share: number }>('SELECT l, a, b, share FROM colour WHERE file = ? ORDER BY rank', file)
       .map(({ share, ...colour }) => ({ hex: hexOf(colour), share })),
@@ -453,7 +454,7 @@ export function textOf(index: MaterialsIndex, key: number): string {
     key,
   )
   if (!item) return ''
-  const made = madeOf(item.recipe, item.embedded)
+  const made = madeOf(item.recipe === null ? null : (JSON.parse(item.recipe) as Recipe), item.embedded)
   const sources = index.all<Record<'name' | 'page' | 'title' | 'author' | 'project_name', string | null>>(
     'SELECT DISTINCT name, page, title, author, project_name FROM source WHERE item = ?',
     key,

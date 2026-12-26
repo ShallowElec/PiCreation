@@ -763,6 +763,44 @@ function photoLayout(
   return { page: mount(inspector(store, { kind: 'picture', id: 'a' })), recipe }
 }
 
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+])(
+  'creative tools require an explicit change to full-range control only when declared by model %s or adapter %s',
+  async (model, adapter) => {
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+    execute.mockClear()
+    const controls = [{ id: 'pose', name: '姿势', kinds: ['pose'], ...(adapter && { fullRange: true as const }) }]
+    const info: BackendInfo = {
+      models: [
+        {
+          id: 'm',
+          name: '插画',
+          tiers: [''],
+          capabilities: ['text-to-image', 'control'],
+          backend: 'a',
+          creative: { drawing: { kinds: ['pose'], fullRange: model } },
+        },
+      ],
+      backends: [{ id: 'a', name: '本机', plugin: 'local', ready: true, offers: { ...offers, controls } }],
+      runsOn: {},
+    }
+    const before = { adapter: 'pose', kind: 'pose', strength: 0.8, start: 0.15, end: 0.9 }
+    const edges = { e: { id: 'e', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'control' } } }
+    const store = storeWith([picture('src'), picture('a', made({ control: before }))], [], info, edges)
+    const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+    await page.settle()
+    const timing = page.tagged('input').filter((i) => i['aria-label'] === '介入时机' || i['aria-label'] === '终止时机')
+    expect(timing.map((i) => i['aria-label'])).toEqual(model || adapter ? [] : ['介入时机', '终止时机'])
+    expect(commandsOf(execute)).toEqual([])
+    if (model || adapter) await page.click('改为全程生效')
+    const patch = { command: 'image.setRecipe', args: { id: 'a', recipe: { control: { ...before, start: 0, end: 1 } } } }
+    expect(commandsOf(execute)).toEqual(model || adapter ? [patch] : [])
+  },
+)
+
 it('a layout input that is a photo shows the depth map runs follow, until it is said to be one itself', async () => {
   const [asset, map] = ['a', 'd'].map((c) => `${c.repeat(64)}.png`)
   const read = vi.spyOn(api, 'depthMap').mockResolvedValue(map!)

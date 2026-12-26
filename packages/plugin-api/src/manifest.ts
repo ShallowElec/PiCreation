@@ -26,8 +26,9 @@ import { explainIssues } from './issues'
  * model takes none, and the most reference pictures a model takes. 0.7.4 adds local execution and measurements
  * of a backend's model variants. 0.7.5 lets a plugin keep all stderr out of logs and failure messages. 0.7.6 lets
  * individual models override the backend's handling of transparent inputs and each engine show its own connection fields.
+ * 0.7.7 adds declarative creative tools, planned input checks and managed native engine installations.
  */
-export const API_VERSION = '0.7.6'
+export const API_VERSION = '0.7.7'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

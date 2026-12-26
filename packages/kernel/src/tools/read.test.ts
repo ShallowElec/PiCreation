@@ -480,6 +480,33 @@ describe('find_models', () => {
     expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
   })
 
+  it('matches declared creative features by backend and does not mark missing weights as ready', async () => {
+    const models: BackendModel[] = [
+      {
+        ...model('two', 'moss', ['text-to-image']),
+        creative: { layout: { modes: ['generate'], style: true, palette: { global: 6, region: 2 } } },
+      },
+      { ...model('two', 'cloudy', ['text-to-image']), creative: { background: { matchFirst: true } } },
+      {
+        ...model('drawing', 'moss', ['text-to-image', 'control']),
+        lacking: ['权重'],
+        creative: { drawing: { kinds: ['pose'], fullRange: true } },
+      },
+      { ...model('video', 'moss', ['text-to-video']), creative: { motion: { mode: 'prompt' } } },
+    ]
+    const call = tools(undefined, { ...info, models })
+    const selected = async (capability: string, ready?: boolean) => (await call('find_models', { capability, ready })).text
+    const style = await selected('style')
+    expect(style).toContain('backend moss')
+    expect(style).not.toContain('backend cloudy')
+    expect(style).toContain('"global":6,"region":2')
+    expect(await selected('snapback')).toContain('backend cloudy')
+    expect(await selected('motion')).toContain('"mode":"prompt"')
+    expect(await selected('pose')).toContain('not ready: 缺少权重')
+    expect(await selected('pose', true)).toContain('No model matches')
+    expect(await selected('scribble')).toContain('No model matches')
+  })
+
   it('distinguishes the video lengths a model makes from its price per second and time per run', async () => {
     const video: BackendModel = {
       ...model('fake-video', 'moss', ['text-to-video']),
@@ -534,6 +561,7 @@ describe('find_models', () => {
     const models = [model('remote', machine.id, ['text-to-image'])]
     const { text } = await tools(undefined, { ...info, models, backends: [...info.backends, machine] })('find_models')
     expect(text).toContain(`backend ${machine.id} 「${machine.name}」 (remote machine)`)
+    expect(text).toContain('price unknown')
     expect(
       text
         .split('\n')

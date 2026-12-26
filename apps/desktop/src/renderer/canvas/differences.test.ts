@@ -2,6 +2,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { ModelField } from '@picreation/plugin-api'
 import { filmId } from '@picreation/kernel/shared/film'
 import { defaultRecipe, IMAGE, inputName, PROMPT, type Input, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import type { Motion, Region } from '@picreation/kernel/shared/regions'
 import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { linOf, storyOf } from '../storyboard/fakeStory'
@@ -102,8 +103,8 @@ it('a result made with 林夏 tells that she was taken off since, not that a sni
 })
 
 it('names a moved box in the history and shows what changed even when the region count stayed the same', () => {
-  const placed = (left: number) => ({
-    plugins: { 'picreation.backend-moss': { regions: [{ label: 'object', caption: '灯塔', bbox: [left, 0.2, left + 0.3, 0.8] }] } },
+  const placed = (left: number): Pick<Recipe, 'creation'> => ({
+    creation: { regions: [{ label: 'object', caption: '灯塔', bbox: [left, 0.2, left + 0.3, 0.8] }] },
   })
   const then = result(placed(0.1), 7, [])
   const now = placed(0.6)
@@ -117,13 +118,14 @@ it('names a moved box in the history and shows what changed even when the region
 })
 
 it('shows the changed colors and transparency request rather than plugin JSON', () => {
-  const box = { label: 'object', caption: '灯塔', bbox: [0, 0, 1, 1] }
-  const before = result({ plugins: { 'picreation.backend-moss': { regions: [box] } } })
+  const box: Region = { label: 'object', caption: '灯塔', bbox: [0, 0, 1, 1] }
+  const before = result({ creation: { regions: [box] } })
   const now = result({
-    plugins: {
-      'picreation.backend-moss': { regions: [{ ...box, palette: ['#B00B20'] }] },
-      'picreation.diffusion-servers': { style: { palette: ['#000000'], lighting: '夕阳' }, snapback: 'off' },
-      'picreation.backend-ncnn': { transparent: true },
+    creation: {
+      regions: [{ ...box, palette: ['#B00B20'] }],
+      style: { palette: ['#000000'], lighting: '夕阳' },
+      snapback: 'off',
+      transparent: true,
     },
   })
   expect(differences(before, now, names).map(diffLine)).toEqual([
@@ -133,6 +135,22 @@ it('shows the changed colors and transparency request rather than plugin JSON', 
     '透明背景：关 → 开',
   ])
 })
+
+it('distinguishes a retimed motion path even when every position is unchanged', () => {
+  const flight = (t: number): Motion => ({
+    subject: '海鸥',
+    points: [
+      { x: 0, y: 0, t: 0 },
+      { x: 0.5, y: 0.2, t },
+      { x: 1, y: 1, t: 1 },
+    ],
+  })
+  const clip = (t: number) => result({ output: 'video', creation: { motion: flight(t) } })
+  expect(differences(clip(0.25), clip(0.75), names).map(diffLine)).toEqual([
+    '运动提示：海鸥 · 3 个点，第 2 点在 25% 时左 50%，上 20% → 海鸥 · 3 个点，第 2 点在 75% 时左 50%，上 20%',
+  ])
+})
+
 it('a picture imported rather than made here has nothing to compare', () => {
   const imported = { asset: asset(1), width: 4, height: 3 }
   expect([differences(imported, result(), names), differences(result({}, 8), imported, names)]).toEqual([[], []])
@@ -159,6 +177,14 @@ function picture(own: Recipe, fed: boolean): ProjectDocument {
 it.each<[string, Partial<Recipe>, Partial<Recipe>, boolean, Partial<Recipe>]>([
   ['the fields that differ, as the result was made with them', {}, { prompt: '雪山', steps: 20 }, false, { prompt: '雪山', steps: 20 }],
   ['a random seed, as the result was made with', { seed: 5 }, { seed: null }, false, { seed: null }],
+  ['no creative settings when the old result had none', { creation: { transparent: true } }, {}, false, { creation: {} }],
+  [
+    'the old design without keeping newer settings',
+    { creation: { snapback: 'off' } },
+    { creation: { style: { lighting: '夕阳' } } },
+    false,
+    { creation: { style: { lighting: '夕阳' } } },
+  ],
   ['no prompt while a text feeds it, from a result that kept none of its own', {}, { prompt: '雪山', steps: 20 }, true, { steps: 20 }],
   [
     'plugins’ values the result was made without, taken away by empty sets',

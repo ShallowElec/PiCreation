@@ -9,15 +9,18 @@ import type { DepthMaps } from './depthMaps'
 import { untilStopped } from './film/jobs'
 import type { PaidRequests } from './paid'
 import type { Project } from './project'
+import { renderDrawing } from './renderDrawing'
 import { RunFailure, type Run, type RunOrigin, type RunQueue } from './runs'
 import type { SessionBackends } from './session'
 import type { PipelineInfo } from './shared/api'
 import type { Dearer, ObjectPoint } from './shared/calls/document'
 import type { Account } from './shared/calls/worker'
+import { creativePlan } from './shared/creativePlan'
 import {
   blockerButWords,
   castAmong,
   castOf,
+  creativeSource,
   currentInputs,
   madeNow,
   offersFor,
@@ -29,6 +32,7 @@ import {
   runRecipe,
   settingNode,
   shownAsset,
+  shownResult,
   type CastMember,
   type ImageParams,
   type Input,
@@ -67,12 +71,26 @@ function jobOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Off
 const castInputs = (cast: readonly CastMember[]): Input[] =>
   cast.flatMap(({ entityId, adds }) => adds.map((asset): Input => ({ role: 'reference', node: settingNode(entityId), asset })))
 
+/** An input may change in the queue. A deleted card keeps its queued pixels and source; a new result gets neither. */
+export function drawingOf(doc: ProjectDocument, recipe: Recipe, inputs: readonly Input[], kept?: Job['drawing']): Pick<Job, 'drawing'> {
+  const map = inputs.find((i) => i.role === 'control')
+  if (!map) return {}
+  const node = doc.nodes[map.node]
+  if (!node) return kept ? { drawing: kept } : {}
+  const card = readImage(node)
+  const result = card && shownResult(card)
+  if (!result || map.asset !== result.asset || (result.width === recipe.width && result.height === recipe.height)) return {}
+  return 'drawing' in result && result.drawing?.kind === recipe.control.kind ? { drawing: result.drawing } : {}
+}
+
 /** The pictures `node` is made from with `recipe`, which its model decides with: those of its lines, then its settings'. */
-function inputsOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Offering): Pick<Job, 'inputs' | 'cast'> {
+function inputsOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Offering): Pick<Job, 'inputs' | 'cast' | 'drawing'> {
   const { shotId, cast: own } = readImage(doc.nodes[node]) ?? {}
   const cast = castOf(doc, node, recipe, offering)
+  const inputs = [...usedInputs(doc, node), ...castInputs(cast)]
   return {
-    inputs: [...usedInputs(doc, node), ...castInputs(cast)],
+    inputs,
+    ...drawingOf(doc, recipe, inputs),
     ...((shotId !== undefined || own) &&
       recipe.output !== 'audio' && {
         cast: cast.map(({ entityId, revisionId, pictures }) => ({ entityId, revisionId, pictures: [...pictures] })),
@@ -131,11 +149,16 @@ export class PictureJobs {
    * and its run asks for them.
    */
   async check(node: string, account: string | undefined, recipe?: Recipe): Promise<JobCheck> {
+    if (recipe) {
+      // Price this alternative even if it is the change that fixes a blocked design on the card.
+      const doc = this.#use.bus.document
+      const info = this.#use.backends.offering(account)
+      const reason = blockerButWords(doc, node, info, recipe)
+      if (reason) return { ok: false, reason }
+      return this.#checkJob(forAccount({ node, recipe, ...inputsOf(doc, node, recipe, info) }, account))
+    }
     const own = this.job(node, account, blockerButWords)
-    if (typeof own === 'string') return { ok: false, reason: own }
-    // Another model takes other pictures of its settings.
-    const other = recipe && { ...own, recipe, ...inputsOf(this.#use.bus.document, node, recipe, this.#use.backends.offering(account)) }
-    return this.#checkJob(forAccount(other ?? own, account))
+    return typeof own === 'string' ? { ok: false, reason: own } : this.#checkJob(forAccount(own, account))
   }
 
   async #checkJob(job: Job): Promise<JobCheck> {
@@ -161,8 +184,18 @@ export class PictureJobs {
     const doc = this.#use.bus.document
     const shown = inputs.map((input) => ({ ...input, asset: shownAsset(doc, input.node) }))
     const settings = recipe.output === 'audio' ? [] : cardSettings(doc.nodes, of)
-    const cast = castInputs(castAmong(settings, shown, recipe, this.#use.backends.offering(account)))
-    const job = { node: '', recipe, inputs: [...shown.filter((i): i is Input => i.asset !== null), ...cast] }
+    const info = this.#use.backends.offering(account)
+    const cast = castInputs(castAmong(settings, shown, recipe, info))
+    const used = [...shown.filter((i): i is Input => i.asset !== null), ...cast]
+    if (recipe.creation || used.some((i) => i.role === 'control')) {
+      const reason = creativePlan(
+        info,
+        recipe,
+        used.map((i) => creativeSource(doc, recipe, i)),
+      ).problem
+      if (reason) return Promise.resolve({ ok: false, reason })
+    }
+    const job = { node: '', recipe, inputs: used, ...drawingOf(doc, recipe, used) }
     return this.#checkJob(forAccount(job, account))
   }
 
@@ -349,8 +382,22 @@ export class PictureJobs {
     return asset ? { ...job, inputs: job.inputs.map((i) => (i === photo ? { ...i, asset } : i)) } : job
   }
 
-  /** Resolve a control photo before submission. A job without one must not yield before the price check. */
+  /** Retain the original map in history and recovery. Only the job sent to the backend uses these pixels. */
+  async #redraw(job: Job, signal: AbortSignal): Promise<Job> {
+    signal.throwIfAborted()
+    const { drawing: source, ...rest } = job
+    const drawing = source!
+    const base = drawing.kind !== 'pose' && drawing.base ? this.#use.project.assetPath(drawing.base) : undefined
+    const png = await renderDrawing(drawing, job.recipe.width, job.recipe.height, base ?? undefined)
+    signal.throwIfAborted()
+    const asset = await this.#use.project.putAsset(png)
+    signal.throwIfAborted()
+    return { ...rest, inputs: job.inputs.map((i) => (i.role === 'control' ? { ...i, asset } : i)) }
+  }
+
+  /** Resolve a control photo or drawing before submission. Other jobs must not yield before the price check. */
   prepare(job: Job, account: Account | undefined, signal: AbortSignal, progress: Parameters<Run>[1]): Promise<Job> | undefined {
+    if (job.drawing) return this.#redraw(job, signal)
     if (!depthInput(job)) return undefined
     return this.#withDepth(job, async (photo) => {
       const known = await this.#use.depth.known(photo)

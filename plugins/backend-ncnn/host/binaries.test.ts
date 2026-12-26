@@ -1,9 +1,10 @@
 import { constants, existsSync } from 'node:fs'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type { DownloadInfo, DownloadQueue, DownloadRequest, LibraryItem, RunSpec } from '@picreation/plugin-api'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { engineService } from '@picreation/kernel/testing'
 import { Binaries } from './binaries.ts'
 
 const core = 'engine:ncnn'
@@ -112,7 +113,7 @@ async function setup() {
   let lib: Binaries
   const open = async () => {
     lib?.dispose()
-    lib = new Binaries({ dataDir, downloads, process: { run, supervise: vi.fn() }, archive: { extract }, log: vi.fn() }, busy)
+    lib = new Binaries({ dataDir, engines: engineService({ dataDir, downloads, archive: { extract }, process: { run } }) }, busy)
     await lib.start()
     return lib
   }
@@ -174,6 +175,26 @@ it('installs four pinned CLIs together, keeps RIFE optional and never reinstalls
   expect(f.enqueue).toHaveBeenCalledTimes(5)
 })
 
+it('keeps the old generation bundle callable through a busy upgrade and replaces it only after all four probes pass', async () => {
+  const f = await setup()
+  for (const d of await f.startCore()) await f.deliver(d)
+  await until(f.lib, core, 'installed')
+  const cli = f.lib.command('h3')!
+  const older = dirname(cli).replace(/-\d{8}-/, '-20250101-')
+  await rename(dirname(cli), older)
+  await f.lib.refresh()
+  expect(item(f.lib, core)).toMatchObject({ state: 'update', active: true })
+  expect(f.lib.command('h3')).toBe(join(older, basename(cli)))
+  f.busy.mockReturnValue(true)
+  for (const d of await f.startCore()) await f.deliver(d)
+  expect((await until(f.lib, core, 'update')).problem).toContain('正在生成')
+  await access(f.lib.command('h3')!, constants.X_OK)
+  f.busy.mockReturnValue(false)
+  for (const d of await f.startCore()) await f.deliver(d)
+  await until(f.lib, core, 'installed')
+  expect(f.lib.command('h3')).toBe(cli)
+  expect(existsSync(older)).toBe(false)
+})
 it('installs each upscaler from its official archive layout independently of the core and the other upscaler', async () => {
   const f = await setup()
   const target = process.platform === 'linux' ? 'ubuntu' : process.platform === 'darwin' ? 'macos' : 'windows'

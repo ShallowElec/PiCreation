@@ -12,6 +12,7 @@ import type {
   Capability,
   CheckResult,
   ComponentId,
+  CreativeTools,
   GenerateRequest,
   JobContext,
   Made,
@@ -151,7 +152,7 @@ class MossBackend implements Backend {
     this.library = new MossLibrary(context.dataDir, {
       downloads: context.downloads,
       models: context.models,
-      archive: context.archive,
+      engines: context.engines,
       gpu: context.gpu,
       net: context.net,
       test: async (server) => {
@@ -162,7 +163,20 @@ class MossBackend implements Backend {
           await engine.stop()
         }
       },
-      engineChanged: () => this.restart(),
+      engineChanged: async (signal) => {
+        const path = this.library.engine()
+        if (path && this.#engine?.path === path && this.#engine.alive && !this.#problem) return
+        // Do not stop a server mid-picture, even if another run started while the previous one was finishing.
+        let running: Promise<void>
+        do {
+          running = this.#run
+          await running
+        } while (running !== this.#run)
+        signal?.throwIfAborted()
+        await this.restart()
+        // A missing model is a catalog condition, not a failed engine activation. Removing the last engine is valid too.
+        if (path && this.#problem) throw new Error(this.#problem)
+      },
       log: (message, level) => context.log(message, level),
     })
     context.gpu.onReclaim(() => this.#free())
@@ -193,6 +207,17 @@ class MossBackend implements Backend {
     const offers = f.models.some((m) => m.unfit === undefined)
     const noModels = this.#hello && !this.#busy && !offers
     const busy = this.#phase ?? this.#busy
+    const capabilities: Capability[] = ['text-to-image']
+    const layout: NonNullable<CreativeTools['layout']> = { modes: ['generate'] }
+    if (caps['references'] && f.edits.length) {
+      capabilities.push('references')
+      layout.modes.push('reference')
+    }
+    if (caps['image_input']) {
+      capabilities.push('image-to-image', 'inpaint')
+      layout.modes.push('redraw')
+    }
+    if (caps['control'] && f.controls.length) capabilities.push('control')
     return {
       ready: !this.#problem && !this.#phase && !noModels && offers,
       local: true,
@@ -204,14 +229,8 @@ class MossBackend implements Backend {
           : {}),
       ...(busy ? { busy } : {}),
       note: this.#hello ? `moss-server ${this.#hello.version}，使用本机显卡生成图片。` : '使用本机显卡通过 moss-server 生成图片。',
-      models: f.models,
-      capabilities: [
-        'text-to-image',
-        'moss-layout',
-        ...(caps['image_input'] ? (['image-to-image', 'inpaint'] satisfies Capability[]) : []),
-        ...(caps['references'] && f.edits.length > 0 ? (['references'] satisfies Capability[]) : []),
-        ...(caps['control'] && f.controls.length > 0 ? (['control'] satisfies Capability[]) : []),
-      ],
+      models: f.models.map((model) => (f.sources.has(model.id) ? { ...model, creative: { layout } } : model)),
+      capabilities,
       vaes: f.vaes,
       loras: caps['lora'] ? f.loras : [],
       // The dataspace sampler needs a distill bundle's own file, which the app does not offer yet.

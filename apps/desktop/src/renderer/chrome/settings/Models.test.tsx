@@ -112,6 +112,11 @@ const VAE = { kind: 'vae' as const, offers: [{ backend: 'comfyui', item: 'ae', n
 
 it.each([
   ['a ready model', {}, ['可用', '23.8 GB', 'ComfyUI', '图片']],
+  [
+    'a model with several editors',
+    { creativeTags: ['creative:layout', 'creative:palette', 'creative:drawing'] },
+    ['画框布局', '配色', '绘制构图'],
+  ],
   ['a model lacking a part a backend offers', { state: 'partial', missing: [VAE] }, ['缺配件', '补全 VAE', '335 MB']],
   ['a model lacking a part nothing offers', { state: 'partial', missing: [{ kind: 'text-encoder', offers: [] }] }, ['缺 文本编码器']],
   [

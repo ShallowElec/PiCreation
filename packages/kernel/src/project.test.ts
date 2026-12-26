@@ -10,6 +10,7 @@ import { FORMAT } from './formats'
 import { fileSays } from './label/file'
 import { Project, writeAtomic } from './project'
 import { aiLabel, labelledPicture } from './shared/aiLabel'
+import { defaultRecipe, NOTHING_OFFERED, readImage } from './shared/image'
 
 /** The file that is on another disk than the project, and what stops its copy from there once a part of it is written. */
 const far = vi.hoisted(() => ({ file: '', stop: undefined as AbortController | undefined }))
@@ -259,6 +260,63 @@ describe('Project', () => {
     expect(params.results[0]?.made.recipe).toEqual(params.recipe)
     expect(JSON.parse(await readFile(join(dir, 'project.v1.json'), 'utf8'))).toEqual(v1)
     expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: FORMAT, app: '0.2.0' })
+  })
+
+  it('backs up both sides of a format 6 upgrade and previews losses without changing the saved project', async () => {
+    const file = join(dir, 'project.json')
+    const base = defaultRecipe({ model: 'm', tier: 'high', width: 512, height: 512, count: 1 }, NOTHING_OFFERED, '渡轮')
+    const recipe = { ...base, plugins: { 'picreation.diffusion-servers': { snapback: 'on', mode: 'studio' } } }
+    const result = { asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }
+    const params = { name: '渡轮', recipe, results: [result], current: 0, size: 200 }
+    const old = JSON.stringify({ version: 6, name: '海边', document: { nodes: { n: { ...node, params } }, edges: {} } })
+    await writeFile(file, old)
+    const project = await Project.open(dir, 'p', '1.0.0')
+    expect(await readFile(join(dir, 'project.v6.json'), 'utf8')).toBe(old)
+    const opened = readImage(project.document.nodes['n'])!.recipe!
+    expect(opened).toEqual({ ...base, creation: { snapback: 'on' }, plugins: { 'picreation.diffusion-servers': { mode: 'studio' } } })
+    const motion = {
+      subject: '渡轮',
+      points: [
+        { x: 0, y: 0.5, t: 0 },
+        { x: 1, y: 0.4, t: 1 },
+      ],
+    }
+    const next = { ...opened, creation: { ...opened.creation, motion } }
+    const drawing = { kind: 'lineart', strokes: [], base: `${'b'.repeat(64)}.png` }
+    const results = [
+      { ...result, drawing },
+      { ...result, made: { recipe: next, inputs: [], seed: 7 } },
+    ]
+    await project.save({ nodes: { n: { ...node, params: { ...params, recipe: next, results } } }, edges: {} })
+    const saved = await readFile(file, 'utf8')
+    const loss = ['2 组参数的运动路径', '1 份可编辑的控制图源稿']
+    expect(await Project.downgradeLoss(dir, 6)).toEqual(loss)
+    expect(await readFile(file, 'utf8')).toBe(saved)
+    expect(await Project.downgrade(dir, 6)).toEqual(loss)
+    expect(await readFile(join(dir, 'project.v7.json'), 'utf8')).toBe(saved)
+    const older = JSON.parse(await readFile(file, 'utf8')) as { version: number; document: ProjectDocument }
+    expect(older.version).toBe(6)
+    expect(older.document.nodes['n']?.params).toEqual({
+      ...params,
+      results: [result, { ...result, made: { recipe, inputs: [], seed: 7 } }],
+    })
+  })
+
+  it('preserves both originals when a project moves between the same formats twice', async () => {
+    const file = join(dir, 'project.json')
+    const before = JSON.stringify({ version: 6, name: '初稿', document: { nodes: {}, edges: {} } })
+    await writeFile(file, before)
+    const first = await Project.open(dir, 'p', '1.0.0')
+    await first.save({ nodes: { n: node }, edges: {} })
+    const edited = await readFile(file, 'utf8')
+    await Project.downgrade(dir, 6)
+    const returned = await readFile(file, 'utf8')
+    await Project.open(dir, 'p', '1.1.0')
+    const reopened = await readFile(file, 'utf8')
+    await Project.downgrade(dir, 6)
+    const backups = (await readdir(dir)).filter((name) => name.startsWith('project.v'))
+    const originals = await Promise.all(backups.map((name) => readFile(join(dir, name), 'utf8')))
+    expect(originals.sort()).toEqual([before, edited, returned, reopened].sort())
   })
 
   it('keeps a backup of the newer file when downgrading', async () => {

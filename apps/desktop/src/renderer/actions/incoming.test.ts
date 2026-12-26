@@ -87,6 +87,48 @@ function importing() {
     execute.mock.calls.map(([{ args }]) => (args as { nodes: { params: { name: string } }[] }).nodes.map((n) => n.params.name))
   return { store, stored, execute, pasted }
 }
+it('keeps the editable source on the new PNG and replaces only the target’s control line in one undoable edit', async () => {
+  const { store, stored, execute } = importing()
+  const recipe = defaultRecipe({ model: '', tier: '', width: 768, height: 512, count: 1 }, backend)
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const to = { id: 'to', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const still = 'a'.repeat(64) + '.png'
+  const from = { ...to, id: 'from', params: { ...params, recipe: null, results: [{ asset: still, width: 512, height: 512 }] } }
+  const line = { id: 'line', from: { node: 'from', port: 'image' }, to: { node: 'to', port: 'control' } }
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] }, doc: { nodes: { to, from }, edges: { line } } })
+  const asset = 'b'.repeat(64) + '.png'
+  stored.mockResolvedValueOnce(asset)
+  const control = { ...recipe.control, kind: 'lineart' }
+  const drawing = {
+    kind: 'lineart' as const,
+    base: 'c'.repeat(64) + '.png',
+    strokes: [{ points: [{ x: 0.4, y: 0.1 }], diameter: 0.1, erase: true }],
+  }
+  await applyMap(store, 'to', recipe, { key: 'line', still }, picture('线稿').file, control, drawing)
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(execute.mock.calls[0]?.[0]).toMatchObject({
+    command: 'canvas.paste',
+    args: {
+      nodes: [{ params: { recipe: null, results: [{ asset, width: 768, height: 512, drawing }] } }],
+      edges: [{ to: 'to', port: 'control', replace: 'line', control }],
+    },
+  })
+})
+
+it('does not attach a map to another document if the project switches during import', async () => {
+  const { store, stored, execute } = importing()
+  const recipe = defaultRecipe({ model: '', tier: '', width: 768, height: 512, count: 1 }, backend)
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const to = { id: 'to', type: IMAGE, position: { x: 0, y: 0 }, params }
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] }, doc: { nodes: { to }, edges: {} } })
+  stored.mockImplementationOnce(async () => {
+    store.set({ documentId: 'another' })
+    return 'b'.repeat(64) + '.png'
+  })
+  await expect(applyMap(store, 'to', recipe, undefined, picture('轮廓').file, recipe.control)).rejects.toThrow('未应用构图')
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it('never replaces another person’s control map when an upload finishes late', async () => {
   const { store, stored, execute } = importing()
   const recipe = defaultRecipe({ model: '', tier: '', width: 768, height: 512, count: 1 }, backend)

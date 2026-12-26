@@ -130,7 +130,7 @@ class SdcppBackend implements Backend {
     })
     this.#engines = new Engines(context.dataDir, {
       downloads: context.downloads,
-      archive: context.archive,
+      engines: context.engines,
       devices: () => context.gpu.devices(),
       engineChanged: (waits) => {
         // Another build may run on other cards, which other models fit.

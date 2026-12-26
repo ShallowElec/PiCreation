@@ -68,6 +68,14 @@ describe('pasteText', () => {
 })
 
 describe('capabilityTags', () => {
+  it('names the actual editors alongside generic tasks without assuming linked style or palette support', () => {
+    expect(capabilityTags(['references'], { layout: { modes: ['generate'] }, transparent: true })).toEqual([
+      '参考图',
+      '画框布局',
+      '透明素材',
+    ])
+    expect(capabilityTags(['text-to-video'], { motion: { mode: 'prompt' } })).toEqual(['文生视频', '运动提示'])
+  })
   it('tags what a model can do in a fixed order', () => {
     const can: Capability[] = ['last-frame', 'image-to-video', 'control', 'references', 'inpaint', 'image-to-image']
     expect(capabilityTags(can)).toEqual(['图生图', '局部重绘', '参考图', '构图', '图生视频', '首尾帧'])

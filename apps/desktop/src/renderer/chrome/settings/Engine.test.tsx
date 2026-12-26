@@ -351,6 +351,52 @@ it('a failed install says why even if another build runs, and 重试 downloads t
   expect(call).toHaveBeenCalledExactlyOnceWith('download', ['engine:cuda'], 'e')
 })
 
+it('shows all build failures even with a working older version and downloads a failed update rather than activating it', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const items: LibraryItem[] = [
+    { id: 'cuda', name: 'CUDA', kind: 'engine', state: 'update', active: true, problem: '新包校验失败', detail: 'SHA-256 mismatch' },
+    { id: 'cpu', name: 'CPU', kind: 'engine', state: 'failed', problem: '存储空间不足' },
+    { id: 'vulkan', name: 'Vulkan', kind: 'engine', state: 'installed', problem: '请检查显卡驱动' },
+  ]
+  const shown = place({ ready: true, library: { items } }, [])
+  expect(shown.text()).toContain('正在使用旧版')
+  expect(shown.text()).not.toContain('SHA-256 mismatch')
+  await shown.click('详情')
+  expect(shown.text()).toContain('SHA-256 mismatch')
+  await shown.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['cuda'], 'e')
+  for (const toggle of ['版本与设置', '收起版本与设置']) {
+    await shown.click(toggle)
+    expect(shown.text().match(/新包校验失败|存储空间不足|请检查显卡驱动/g)).toEqual(['新包校验失败', '存储空间不足', '请检查显卡驱动'])
+    expect(shown.said().filter((name) => name === '重试')).toHaveLength(3)
+  }
+})
+
+it('resumes a paused engine download without stale speed or time estimates and keeps cancellation available', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const library: LibraryState = {
+    items: [
+      {
+        id: 'cpu',
+        name: 'CPU',
+        kind: 'engine',
+        state: 'downloading',
+        paused: true,
+        progress: { fraction: 0.3, bytesPerSecond: 4e6, etaSeconds: 250 },
+      },
+    ],
+  }
+  const shown = place({ library }, [])
+  expect(shown.text()).toContain('已暂停')
+  expect(shown.text()).not.toMatch(/速度|剩余/)
+  await shown.click('继续')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['cpu'], 'e')
+  await shown.click('版本与设置')
+  expect(shown.said().filter((name) => name === '继续')).toEqual(['继续'])
+  await shown.click('取消')
+  expect(call).toHaveBeenLastCalledWith('cancel', ['cpu'], 'e')
+})
+
 it('an engine being installed says how much of its build has come, and offers no update choice until it is there', () => {
   const library: LibraryState = {
     items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'downloading', size: 44e6, progress: { fraction: 0.5 } }],

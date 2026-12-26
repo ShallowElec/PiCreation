@@ -16,6 +16,7 @@ import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { defaultRecipe, IMAGE } from './shared/image'
 import { emptyCut } from './shared/timeline'
 import { Workspace } from './workspace'
+import { KeptRuns } from './keptRuns'
 
 // Lets a test put a folder on another disk, which rename cannot move a folder onto or off, have copying there end
 // with something more once the copy is written, have removing a folder fail as Windows fails it while another
@@ -746,9 +747,65 @@ it('reports what a lossy down step drops and touches no project until forced', a
     { dir: dirs[1], name: 'Plain', lost: [] },
   ]
   const byName = (r: { name: string }[]) => [...r].sort((a, b) => a.name.localeCompare(b.name))
-  expect(byName(await library.downgrade(2, false))).toEqual(report)
+  expect(byName(await library.downgrade(2, false, root))).toEqual(report)
   expect(await files()).toEqual(before)
-  expect(byName(await library.downgrade(2, true))).toEqual(report)
+  expect(byName(await library.downgrade(2, true, root))).toEqual(report)
   expect((await files()).map((text) => (JSON.parse(text) as { version: number }).version)).toEqual([2, 2])
   expect(await Promise.all(dirs.map((dir) => readFile(join(dir, `project.v${FORMAT}.json`), 'utf8')))).toEqual(before)
+})
+
+const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 512, height: 512, count: 1 }, NO_BACKEND)
+const plain = { node: 'p1', recipe, inputs: [] }
+const job = { ...plain, recipe: { ...recipe, creation: { transparent: true } } }
+const run = { job, results: [], index: 0 }
+const order = { id: 'order', node: job.node, title: '生成', at: 1, of: { kind: 'generate', job, index: 0 }, state: { id: 'remote' } }
+const finished = { node: job.node, results: [{ asset: asset(2), width: 100, height: 50 }], shown: 1 }
+
+async function journal(dir: string, entries: object[]): Promise<string> {
+  const file = KeptRuns.fileOf(root, dir)
+  await mkdir(dirname(file))
+  await writeFile(file, JSON.stringify(entries))
+  return file
+}
+
+it.each<[string, object, RegExp]>([
+  ['a queued design', run, /「B」.*完成或取消/],
+  [
+    'a control map awaiting a redraw',
+    { ...run, job: { ...plain, drawing: { kind: 'lineart', strokes: [], base: asset(1) } } },
+    /「B」.*完成或取消/,
+  ],
+  ['a submitted design', { ...run, sent: true, state: order.state }, /「B」.*完成或取消/],
+  ['a paid design still to fetch', { paid: { ...order, status: 'lost' } }, /「B」.*完成或取消/],
+  [
+    'an outstanding request with a design only in the submitted settings',
+    { paid: { ...order, status: 'sent', of: { ...order.of, job: plain }, request: { creation: job.recipe.creation } } },
+    /「B」.*完成或取消/,
+  ],
+  ['a result missing from its card', { finished }, /「B」.*恢复并保存/],
+])('leaves the whole library and queue intact even when forced to downgrade with %s', async (_, entry, reason) => {
+  const a = await project(join(folder, 'A'), 'A')
+  await library.opened(a, OWNER)
+  const b = await project(join(folder, 'B'), 'B', [picture(1, 256)])
+  open = a
+  const file = await journal(b, [entry])
+  const files = () => Promise.all([join(a, 'project.json'), join(b, 'project.json'), file].map((path) => readFile(path, 'utf8')))
+  const before = await files()
+  await expect(library.downgrade(6, false, root)).rejects.toThrow(reason)
+  await expect(library.downgrade(6, true, root)).rejects.toThrow(reason)
+  expect([open, await files()]).toEqual([a, before])
+})
+
+it('downgrades with a plain queued job, a settled order and a result already on its card without changing the journal', async () => {
+  const card = picture(1, 256)
+  const dir = await project(join(folder, 'A'), 'A', [card])
+  const file = await journal(dir, [
+    { ...run, job: plain },
+    { paid: { ...order, status: 'failed' } },
+    { finished: { ...finished, results: card.params['results'] } },
+  ])
+  const before = await readFile(file, 'utf8')
+  await library.downgrade(6, false, root)
+  expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 6 })
+  expect(await readFile(file, 'utf8')).toBe(before)
 })

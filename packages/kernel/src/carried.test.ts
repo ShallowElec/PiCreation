@@ -16,6 +16,7 @@ const KEEPER = `import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 export function activate(context) {
   const kept = new Map()
+  let installed = true
   const listeners = new Set()
   const changed = () => listeners.forEach((listener) => listener())
   const listen = (listener) => { listeners.add(listener); return () => listeners.delete(listener) }
@@ -26,11 +27,19 @@ export function activate(context) {
     onCatalog: listen,
     generate: async () => { throw new Error('不出图') },
     library: {
-      state: () => ({ items: [...kept].map(([id, name]) => ({ id, kind: 'model', name, state: 'installed' })) }),
+      state: () => ({ items: [
+        ...(installed ? [{ id: 'runtime', kind: 'engine', name: 'Runtime', state: 'installed' }] : []),
+        ...[...kept].map(([id, name]) => ({ id, kind: 'model', name, state: 'installed' })),
+      ] }),
       onChange: listen,
       download: () => {},
       cancel: () => {},
-      remove: async (id) => { if (id === 'flow:held') throw new Error('删不掉'); kept.delete(id); changed() },
+      remove: async (id) => {
+        if (id === 'flow:held') throw new Error('删不掉')
+        if (id === 'runtime') installed = false
+        else kept.delete(id)
+        changed()
+      },
       refresh: async () => {},
     },
   })
@@ -135,6 +144,15 @@ it('a project opened on a computer whose plugin never saw the workflow lists it 
   await vi.waitFor(async () => expect(await listed()).toContain('flow:a'), { timeout: 15_000 })
 }, 30_000)
 
+it('can uninstall an engine even when the project cannot write its record of removed workflows', async () => {
+  await restart()
+  const runtime = async () =>
+    (await kernel!.session()).backend.backends.find((b) => b.id === 'keeper')?.library?.items.find((i) => i.id === 'runtime')
+  await vi.waitFor(async () => expect(await runtime()).toMatchObject({ state: 'installed' }))
+  await mkdir(join(dir, 'data', 'carried.json'))
+  await kernel!.libraryCall('remove', ['runtime'], 'keeper')
+  await vi.waitFor(async () => expect(await runtime()).toBeUndefined())
+})
 it('a removed workflow does not come back on open', async () => {
   await restart()
   await drop('a')

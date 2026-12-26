@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { localProcesses } from '@picreation/kernel/testing'
+import { engineService, localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadQueue, GpuDevice } from '@picreation/plugin-api'
 import { Engines, recommend, RELEASE, supervise, type Variant } from './engine.ts'
 
@@ -63,6 +63,7 @@ function fakeQueue(dataDir: string, files: Record<string, string>): DownloadQueu
         id: `d${downloads.length}`,
         name: request.name,
         owner: 'test',
+        ...(request.group ? { group: request.group.id } : {}),
         file,
         state: 'running',
         priority: 0,
@@ -129,7 +130,7 @@ async function setUp(
     dataDir,
     {
       downloads: queue,
-      archive: { extract: async (file, into) => void (await sh('tar', ['-xzf', file, '-C', into])) },
+      engines: engineService({ dataDir, downloads: queue }),
       devices: async () => [],
       engineChanged: async () => void changed++,
       log: () => {},
@@ -137,13 +138,13 @@ async function setUp(
     release,
     'test-x64',
   )
-  await engines.start()
   const settled = new Promise<void>((resolve) =>
     engines.onChange(() => {
       const state = engines.state().items[0]!.state
       if (state === 'installed' || state === 'failed') resolve()
     }),
   )
+  await engines.start()
   if (got !== true) got(engines, queue)
   await settled
   return { root, engines, changed: () => changed }
@@ -171,28 +172,35 @@ describe('a machine with an engine from before the app noted what the person cho
    * The engine library of a machine with `device` and `build` in use, over a release of all builds; `again` reads the same
    * folder anew, as the app does at a start.
    */
-  async function machine(build: Variant = 'cpu', device = radeon) {
+  async function machine(build: Variant = 'cpu', device = radeon, tag = 'v1') {
     const root = await mkdtemp(join(tmpdir(), 'sdcpp-'))
     dirs.push(root)
-    await mkdir(join(root, 'engine', `v1-${build}`), { recursive: true })
-    await copyFile(FAKE_SERVER, join(root, 'engine', `v1-${build}`, 'sd-server'))
-    await writeFile(join(root, 'engine', 'engine.json'), JSON.stringify({ active: `v1-${build}` }))
-    const sha256 = createHash('sha256')
-      .update(await readFile(FAKE_SERVER))
-      .digest('hex')
-    const asset = (name: string) => ({ name, size: 1, sha256 })
+    const active = `${tag}-${build}`
+    await mkdir(join(root, 'engine', active), { recursive: true })
+    await copyFile(FAKE_SERVER, join(root, 'engine', active, 'sd-server'))
+    await writeFile(join(root, 'engine', 'engine.json'), JSON.stringify({ active }))
+    const bytes = await readFile(FAKE_SERVER)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const asset = (name: string) => ({ name, size: bytes.length, sha256 })
     const builds = { cuda12: asset('sd-cuda12'), vulkan: asset('sd-vulkan'), cpu: asset('sd-cpu') }
     const release = { tag: 'v1', builds: { 'test-x64': builds } }
     const queue = fakeQueue(root, { 'sd-cuda12': FAKE_SERVER, 'sd-vulkan': FAKE_SERVER, 'sd-cpu': FAKE_SERVER })
     const waited: boolean[] = []
-    const again = async (devices: GpuDevice[] = [device]) => {
-      const engines = new Engines(
+    const again = async (devices: GpuDevice[] = [device], changed?: (engines: Engines) => Promise<void>) => {
+      const engines: Engines = new Engines(
         root,
         {
           downloads: queue,
-          archive: { extract: (file, into) => copyFile(file, join(into, 'sd-server')) },
+          engines: engineService({
+            dataDir: root,
+            downloads: queue,
+            archive: { extract: (file, into) => copyFile(file, join(into, 'sd-server')) },
+          }),
           devices: async () => devices,
-          engineChanged: async (waits) => void waited.push(waits),
+          engineChanged: async (waits) => {
+            waited.push(waits)
+            await changed?.(engines)
+          },
           log: () => {},
         },
         release,
@@ -245,6 +253,28 @@ describe('a machine with an engine from before the app noted what the person cho
     await vi.waitFor(() => expect(waited).toEqual([true]))
     await engines.back(join(root, 'v1-cpu'), died)
     expect(engines.engine()).toMatchObject({ variant: 'vulkan', tag: 'v1' })
+  })
+
+  it('keeps a working version after an upgrade of the same variant exits, and retries the new one across a restart', async () => {
+    const { root, again } = await machine('cpu', radeon, 'v0')
+    const first = await again([radeon], async (engines) => {
+      await engines.back(engines.engine()!.dir, died)
+    })
+    const cpu = (engines: Engines) => engines.state().items.find((item) => item.id === 'engine:cpu')
+    expect(cpu(first)).toMatchObject({ active: true, state: 'update' })
+    first.download('engine:cpu')
+    await vi.waitFor(() =>
+      expect(cpu(first)).toMatchObject({ active: true, state: 'installed', problem: expect.stringContaining('已改回') }),
+    )
+    expect(first.engine()?.tag).toBe('v0')
+    const retry = await again([radeon], async (engines) => engines.started(engines.engine()!.dir))
+    expect(retry.engine()?.tag).toBe('v0')
+    expect(cpu(retry)?.problem).toContain('已改回')
+    await retry.use('engine:cpu')
+    expect(retry.engine()?.tag).toBe('v1')
+    expect(cpu(retry)?.problem).toBeUndefined()
+    await vi.waitFor(() => expect(stat(join(root, 'v0-cpu'))).rejects.toMatchObject({ code: 'ENOENT' }))
+    expect((await again()).engine()?.tag).toBe('v1')
   })
 
   it('uses a build that did not start again once it is updated', async () => {
@@ -336,9 +366,10 @@ it('takes an engine.json cut short for no engine in use, and says so in the log'
   await copyFile(FAKE_SERVER, join(engine, 'master-2-abc1234-cpu', 'sd-server'))
   await writeFile(join(engine, 'engine.json'), '{"active":"master-2-ab')
   const logged: string[] = []
+  const downloads = fakeQueue(root, {})
   const engines = new Engines(root, {
-    downloads: fakeQueue(root, {}),
-    archive: { extract: () => Promise.reject(new Error('not used')) },
+    downloads,
+    engines: engineService({ dataDir: root, downloads }),
     devices: async () => [],
     engineChanged: async () => {},
     log: (message, level) => logged.push(`${level} ${message}`),

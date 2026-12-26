@@ -1,5 +1,6 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { Recipe } from '@picreation/kernel/shared/image'
+import { creationPatch } from '@picreation/kernel/shared/regions'
 import { useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { RecipeEdit } from '../actions'
@@ -7,19 +8,9 @@ import { Close, Eye } from '../icons'
 import { holdModal } from '../modal'
 import './transparent.css'
 
-const NCNN = 'picreation.backend-ncnn'
-
 export function Transparent({ recipe, edit, asset }: { recipe: Recipe; edit: RecipeEdit; asset?: string | undefined }) {
-  const enabled = recipe.plugins?.[NCNN]?.['transparent'] === true
-  const toggle = () => {
-    const plugins = { ...recipe.plugins }
-    const settings = { ...plugins[NCNN] }
-    if (enabled) delete settings['transparent']
-    else settings['transparent'] = true
-    if (Object.keys(settings).length) plugins[NCNN] = settings
-    else delete plugins[NCNN]
-    edit.set({ plugins }, { plugins: recipe.plugins })
-  }
+  const enabled = recipe.creation?.transparent === true
+  const toggle = () => edit.set(creationPatch(recipe, { transparent: enabled ? undefined : true }), { creation: recipe.creation })
   return (
     <span className="alpha-tools">
       <button type="button" aria-label="透明" aria-pressed={enabled} data-tip="下次生成时请求透明背景，不改变当前图片" onClick={toggle}>

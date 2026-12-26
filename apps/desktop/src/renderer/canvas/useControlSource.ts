@@ -8,23 +8,35 @@ import { holds, type Store } from '../store'
 import type { Conversion } from './controlMap'
 
 export type Picture = File | { asset: string; name: string }
-type Mode = Conversion['kind'] | 'trace' | 'extract' | 'restore'
+type Mode = Conversion['kind'] | 'trace' | 'extract' | 'base' | 'inverted'
 interface Prepared {
   trace?: string
-  pixels?: ImageData | HTMLImageElement
+  image?: HTMLImageElement
+  pixels?: ImageData
   problem?: Worded
   waiting?: string
 }
 
 /** Crop the processing area to the fitted picture. Padding it first would add two false edges to Canny. */
-function fitted(image: HTMLImageElement, width: number, height: number) {
-  const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight)
+function fitted(image: HTMLImageElement, width: number, height: number, base?: 'base' | 'inverted') {
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  if (base) {
+    // The base already includes the paper margins. Stretch both axes exactly like its normalized strokes.
+    canvas.width = width
+    canvas.height = height
+  } else {
+    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight)
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  }
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('无法读取图片，请减小输出尺寸')
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+  if (base === 'inverted') {
+    ctx.globalCompositeOperation = 'difference'
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
   return ctx.getImageData(0, 0, canvas.width, canvas.height)
 }
 
@@ -82,11 +94,9 @@ export function useControlSource(
       await image.decode()
       if (!live()) return
       if (mode === 'trace') return finish({ trace: image.src })
-      // A saved sketch already has the right ink and paper. Thresholding it again would lose antialiased edges.
-      if (mode === 'restore') {
-        const same = image.naturalWidth === width && image.naturalHeight === height
-        return finish({ pixels: same ? image : fitted(image, width, height) })
-      }
+      // A saved base already has its paper and antialiased edges. Only resize or invert it when necessary.
+      if (mode === 'base' && image.naturalWidth === width && image.naturalHeight === height) return finish({ image })
+      if (mode === 'base' || mode === 'inverted') return finish({ pixels: fitted(image, width, height, mode) })
       const pixels = fitted(image, width, height)
       const options: Conversion = { kind: mode === 'extract' ? 'depth' : mode, threshold, whiteInk }
       worker = new Worker(new URL('./controlMap.worker.ts', import.meta.url), { type: 'module' })
@@ -100,7 +110,15 @@ export function useControlSource(
       worker.onmessageerror = () => finish({ problem: { message: '无法读取处理结果，请重试' } })
       worker.postMessage({ pixels, options }, [pixels.data.buffer])
     }
-    void read(picture).catch((err: unknown) => finish({ problem: failureOf(mode === 'extract' ? '提取深度失败' : '无法读取图片', err) }))
+    void read(picture).catch((err: unknown) => {
+      const message =
+        mode === 'base' || mode === 'inverted'
+          ? '无法读取已保存的线稿，请重试、替换或移除线稿'
+          : mode === 'extract'
+            ? '提取深度失败'
+            : '无法读取图片'
+      finish({ problem: failureOf(message, err) })
+    })
     return () => {
       cancelled = true
       worker?.terminate()

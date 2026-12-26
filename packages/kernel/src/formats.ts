@@ -8,6 +8,7 @@
  */
 import { equal, type ProjectDocument } from '@picreation/core'
 import { APP } from './shared/aiLabel'
+import { migrateCreation, oldCreation } from './shared/creationMigration'
 import { filmTypeNames } from './shared/film'
 import { IMAGE, promptOf, readImage, settingsFor, stepChain } from './shared/image'
 import { withAvoided, withSettings } from './shared/shotWords'
@@ -16,7 +17,7 @@ import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 6
+export const FORMAT = 7
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -47,15 +48,21 @@ function mapParams(file: Json, change: (params: Json, id: string) => Json): Json
  * Applies `change` to a picture's recipe and to the recipe each of its results was made from, so a picture up to date
  * stays up to date.
  */
-function mapRecipes(params: Json, change: (recipe: Json) => Json): Json {
-  const results = Array.isArray(params['results'])
-    ? params['results'].map((r: unknown) =>
-        isObject(r) && isObject(r['made']) && isObject(r['made']['recipe'])
-          ? { ...r, made: { ...r['made'], recipe: change(r['made']['recipe']) } }
-          : r,
-      )
-    : params['results']
-  return { ...params, recipe: isObject(params['recipe']) ? change(params['recipe']) : params['recipe'], results }
+function mapRecipes(params: Json, change: (recipe: Json) => unknown, result?: (r: Json) => Json): Json {
+  const { recipe, results } = params
+  const next = { ...params }
+  if (isObject(recipe)) next['recipe'] = change(recipe)
+  if (Array.isArray(results)) {
+    next['results'] = results.map((value: unknown) => {
+      if (!isObject(value)) return value
+      const r = result ? result(value) : value
+      const made = r['made']
+      if (!isObject(made) || !isObject(made['recipe'])) return r
+      const changed = change(made['recipe'])
+      return changed === made['recipe'] ? r : { ...r, made: { ...made, recipe: changed } }
+    })
+  }
+  return next
 }
 
 /** What a recipe of format 1, which has neither, reads as in format 2. */
@@ -90,6 +97,8 @@ const steps: Record<number, (file: Json) => Json> = {
   // keeps an older app, which knows none of them, from opening the project and showing each as a card it cannot read.
   // An output says since format 6 who made something new in it (`made.producer`), and those before are given it here.
   5: (file) => ({ ...mapParams(file, (params) => mapOutputs(params, producedTo6)), version: 6 }),
+  // Format 7 keeps designs on recipes, and the editable source of a drawn control map beside its PNG.
+  6: (file) => ({ ...mapParams(file, (params) => mapRecipes(params, migrateCreation)), version: 7 }),
 }
 
 /** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
@@ -337,8 +346,21 @@ function stepsTo5(params: Json, lose: (what: string) => void): Json {
   }
 }
 
+/** Format 7 → 6: the rasterized control map and its lines still work, but the source cannot be edited there. */
+function to6(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const raster = (result: Json) => {
+    if (result['drawing'] === undefined) return result
+    lose('份可编辑的控制图源稿')
+    const { drawing: _source, ...rest } = result
+    return rest
+  }
+  const pictures = mapParams(file, (params) => mapRecipes(params, (recipe) => oldCreation(recipe, lose), raster))
+  return { file: { ...pictures, version: 6 }, lost: lost() }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
-const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 5: to5, 4: to4, 3: to3, 2: to2, 1: to1 }
+const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 6: to6, 5: to5, 4: to4, 3: to3, 2: to2, 1: to1 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {

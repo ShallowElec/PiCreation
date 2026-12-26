@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.diffusion-servers",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "Apache-2.0",
   "name": "Tela、SGLang Diffusion、Multimodal.cpp 与 audio.cpp",
   "description": "安装 Tela、Multimodal.cpp 或 audio.cpp，也可以连接已有绘图和视频服务。配音、拟音、字幕和声音修复模型按需下载。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-diffusion-servers",
-  "engines": { "@picreation/plugin-api": "^0.7.6" },
+  "engines": { "@picreation/plugin-api": "^0.7.7" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [

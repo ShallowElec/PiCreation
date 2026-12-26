@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { crc32 } from 'node:zlib'
 import type { ControlChoice, GenerateRequest, Made, ModelChoice, Output } from '@picreation/plugin-api'
-import { run } from './run.ts'
+import { run, type MediaContext } from './run.ts'
 import type { Available, Execution, Pack } from './types.ts'
 import { mediaSource } from './frames.ts'
 
@@ -21,7 +21,13 @@ const edit = {
   imageInputs: { mode: 'references' as const, maxReferences: MAX_REFERENCES },
 }
 // The app plans instruction edits on this grid. Qwen text-to-image also accepts multiples of 16.
-const qwen = { ...edit, family: 'qwen-image', plainInputs: false, limits: { side: 4096, grid: 32 } }
+const qwen = {
+  ...edit,
+  family: 'qwen-image',
+  plainInputs: false,
+  limits: { side: 4096, grid: 32 },
+  creative: { transparent: true as const },
+}
 const pictures: (ModelChoice & { id: Pack })[] = [
   { ...z, id: 'z-image-turbo', name: 'Z-Image Turbo', takes: [...basic, 'steps'], note: '建议 9 步，局部重绘幅度固定为 100%' },
   { ...z, id: 'z-image', name: 'Z-Image', takes: [...basic, 'steps', 'negative'], note: '建议 50 步，局部重绘幅度固定为 100%' },
@@ -45,11 +51,20 @@ const pictures: (ModelChoice & { id: Pack })[] = [
 ]
 
 const kinds = ['depth', 'canny', 'pose', 'hed', 'mlsd', 'scribble', 'gray']
+const drawingKinds = ['pose', 'scribble', 'lineart', 'canny', 'depth'] as const
 const adapters: (ControlChoice & { id: Pack })[] = [
-  { id: 'z-image-control', family: 'z-image', name: 'Z-Image Turbo ControlNet', kinds, note: '控制图与输出尺寸须相同' },
+  {
+    id: 'z-image-control',
+    family: 'z-image',
+    name: 'Z-Image Turbo ControlNet',
+    kinds,
+    fullRange: true,
+    matchSize: true,
+    note: '控制图与输出尺寸须相同',
+  },
   // The app sends kind "tile" automatically during tiled redraws. Native Tile upscale cannot run with a mask.
-  { id: 'z-image-control-tile', family: 'z-image', name: 'Z-Image Turbo · Tile 放大', kinds: ['tile-upscale'] },
-  { id: 'qwen-control', family: 'qwen-image', name: 'Qwen-Image 2.1 ControlNet', kinds: [...kinds, 'lineart'] },
+  { id: 'z-image-control-tile', family: 'z-image', name: 'Z-Image Turbo · Tile 放大', kinds: ['tile-upscale'], fullRange: true },
+  { id: 'qwen-control', family: 'qwen-image', name: 'Qwen-Image 2.1 ControlNet', kinds: [...kinds, 'lineart'], fullRange: true },
 ]
 
 const isQwen = (model: string) => model === 'qwenimage21' || model === 'qwenimage21-turbo'
@@ -59,12 +74,14 @@ export function imageChoices(available: Available): { models: ModelChoice[]; con
   const installed = pictures.filter((m) => available.has(m.id))
   const controls = adapters.filter((a) => available.has(a.id) && installed.some((m) => accepts(m.id, a.id)))
   const models = installed.map((m) => {
-    const capabilities = [...(m.capabilities ?? [])]
-    if (isQwen(m.id)) capabilities.push('transparent-image')
-    const studio = controls.some((a) => a.id !== 'z-image-control-tile' && accepts(m.id, a.id))
-    if (studio || controls.some((a) => accepts(m.id, a.id))) capabilities.push('control')
-    if (studio) capabilities.push('control-studio')
-    return { ...m, capabilities }
+    const compatible = controls.filter((a) => accepts(m.id, a.id))
+    if (!compatible.length) return m
+    const drawable = drawingKinds.filter((kind) => compatible.some((a) => a.kinds.includes(kind)))
+    return {
+      ...m,
+      capabilities: [...(m.capabilities ?? []), 'control'],
+      ...(drawable.length ? { creative: { ...m.creative, drawing: { kinds: drawable, fullRange: true } } } : {}),
+    }
   })
   return { models, controls }
 }
@@ -92,7 +109,8 @@ export function imageProblem(r: GenerateRequest, available: Available): string |
     if (!accepts(r.model, adapter.id)) return '当前模型与 ControlNet 不匹配，请更换控制模型'
     if (!adapter.kinds.includes(control.kind)) return '请为当前 ControlNet 选择支持的控制类型'
     if (mask && adapter.id === 'z-image-control-tile') return 'Tile 放大不能与蒙版重绘同时使用'
-    if (control.start !== 0 || control.end !== 1) return 'NCNN 的构图控制仅支持全程生效，请将介入和终止时机设为 0 和 1'
+    if (adapter.fullRange && (control.start !== 0 || control.end !== 1))
+      return 'NCNN 的构图控制仅支持全程生效，请将介入和终止时机设为 0 和 1'
     if (!(control.strength >= 0 && control.strength <= 10)) return '构图权重需在 0 到 10 之间'
   }
   const { grid = 1, side = 4096, steps } = model.limits ?? {}
@@ -138,24 +156,28 @@ export async function picture(file: string, inputError?: string): Promise<Extrac
   }
 }
 
+/** Only the regular Z-Image adapter needs an exact match. Qwen and Tile resize their inputs. */
+export async function checkControl(e: MediaContext): Promise<void> {
+  const { control, width, height } = e.request
+  if (!control || !adapters.find((a) => a.id === control.adapter)?.matchSize) return
+  const { path } = control
+  const source = /\.png$/i.test(path) ? await picture(path, '无法读取控制图，请重新提供完整的 PNG 图片') : await mediaSource(e, path)
+  if (source.width !== width || source.height !== height)
+    throw new Error(`控制图为 ${source.width}×${source.height}，请使用与生成尺寸 ${width}×${height} 相同的控制图`)
+}
+
 export async function generateImage(e: Execution): Promise<Made> {
   const { request: r, seed } = e
   // The kernel checks drafts and edit plans before their prompt has been filled in.
   if (!r.prompt.trim()) throw new Error('请填写图片提示词')
-  // Only the regular Z-Image adapter needs an exact match. Qwen and Tile resize their inputs.
-  if (r.control?.adapter === 'z-image-control') {
-    const { path } = r.control
-    const source = /\.png$/i.test(path) ? await picture(path, '无法读取控制图，请重新提供完整的 PNG 图片') : await mediaSource(e, path)
-    if (source.width !== r.width || source.height !== r.height)
-      throw new Error(`控制图为 ${source.width}×${source.height}，请使用与生成尺寸 ${r.width}×${r.height} 相同的控制图`)
-  }
+  if (r.control) await checkControl(e)
   const file = join(r.dir, 'image.png')
   const zImage = r.model === 'z-image-turbo' || r.model === 'z-image'
   const steps = r.model === 'qwenimage21-turbo' ? 8 : r.model === 'h3image' ? 6 : r.steps
   // Model folders are siblings in the working directory. Z parses a signed int but seeds a 32-bit MT engine.
   const args = ['-m', r.model, '-s', `${r.width},${r.height}`, '-l', String(steps), '-r', String(zImage ? seed | 0 : seed)]
   // Qwen requests transparency through the prompt, not a CLI flag.
-  const transparent = isQwen(r.model) && r.plugins?.['picreation.backend-ncnn']?.['transparent'] === true
+  const transparent = isQwen(r.model) && r.creation?.transparent === true
   const prompt = transparent
     ? `This is an RGBA image with transparency. ${r.prompt}${/[.!?。！？]\s*$/.test(r.prompt) ? '' : '.'} The image has alpha channel and the background is transparent.`
     : r.prompt

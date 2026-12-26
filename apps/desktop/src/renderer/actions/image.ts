@@ -3,11 +3,13 @@
  * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
  */
 import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
+import { creativePlan } from '@picreation/kernel/shared/creativePlan'
 import {
   canMake,
   castAmong,
   connectBlocker,
   connectedSockets,
+  creativeInputs,
   currentInputs,
   fitChange,
   fitRecipe,
@@ -122,6 +124,15 @@ export interface RecipeEdit {
   roles(doc: ProjectDocument): Role[]
   /** Every input socket, including a shared prompt, when the editor has it. */
   inputs?(doc: ProjectDocument): Socket[]
+}
+
+/** A card and any comparison copies keep their own fitted settings. Check each before creating or charging for it. */
+export function pictureInputIssue(doc: ProjectDocument, id: string, recipe: Recipe, backend: State['backend']): string | null {
+  if (!backend.models.some((m) => m.id === recipe.model)) return null
+  const roles = runSockets(doc, id, recipe, backend)
+  const issue = inputIssue(backend, recipe.model, recipe.output, roles)
+  if (issue || (!recipe.creation && !roles.includes('control'))) return issue
+  return creativePlan(backend, recipe, creativeInputs(doc, id, recipe, backend)).problem ?? null
 }
 
 /** The control row's edit of picture `id`'s recipe in the project. */
@@ -277,6 +288,8 @@ export function startedAgain(recipe: Recipe, next: Recipe, startOf: (recipe: Rec
 export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: Partial<Recipe>): Draft {
   const startOf = (recipe: Recipe) => shotRecipe(doc, draftShows(doc, { ...d, recipe }).shotId, recipe, backend)
   const { source, ...rest } = { ...d.recipe, ...patch }
+  // A draft has no image.setRecipe command to remove an explicitly cleared group.
+  if (rest.creation && !Object.keys(rest.creation).length) delete rest.creation
   const next = source?.model === rest.model ? { ...rest, source } : rest
   return { ...d, recipe: startedAgain(d.recipe, next, startOf) }
 }
@@ -1057,10 +1070,11 @@ async function orderComparison(store: Store, id: string, others: ModelPick[], sa
   const recipe = p.recipe
   // A new input may have arrived after the models were picked. Check every copy before the first paid run.
   const { backend, doc } = store.state
-  for (const { model } of [recipe, ...others]) {
-    const issue = inputIssue(backend, model, recipe.output, runSockets(doc, id, { ...recipe, model }, backend))
+  const fittedCopies = others.map((pick) => fitChange(recipe, pick, backend))
+  for (const next of [recipe, ...fittedCopies]) {
+    const issue = pictureInputIssue(doc, id, next, backend)
     if (issue) {
-      toast(`${backend.models.find((m) => m.id === model)?.name ?? model}：${issue}`)
+      toast(`${backend.models.find((m) => m.id === next.model)?.name ?? next.model}：${issue}`)
       return []
     }
   }
@@ -1068,8 +1082,8 @@ async function orderComparison(store: Store, id: string, others: ModelPick[], sa
   // All are placed before any is added, so each keeps the next out of its place.
   const taken = allRects(store)
   const planned: { on: string; recipe: Recipe; price?: ShownPrice }[] = []
-  const nodes = others.map((pick, i) => {
-    const fitted = fitChange(recipe, pick, store.state.backend)
+  const nodes = fittedCopies.map((fitted, i) => {
+    const pick = others[i]!
     const price = said[id]?.copies?.find((c) => c.model === pick.model && c.tier === pick.tier)?.price
     planned.push({ on: id, recipe: runRecipe(doc, id, fitted), ...(price && { price }) })
     const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }

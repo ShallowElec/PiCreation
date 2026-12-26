@@ -724,6 +724,45 @@ export function activate(context) {
     expect(calls).toEqual(['asked', 'asked'])
   })
 
+  it('ends tracked upgrades and activations with the refusal even when a build remains installed', async () => {
+    const source = `export function activate(context) {
+  const items = [
+    { id: 'old', kind: 'engine', name: 'active', state: 'update', active: true },
+    { id: 'tool', kind: 'model', name: 'optional', state: 'update' },
+    { id: 'new', kind: 'engine', name: 'candidate', state: 'available' },
+  ]
+  const listeners = new Set()
+  const notify = () => { for (const fn of listeners) fn() }
+  context.backends.register({
+    id: 'shelf',
+    catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: () => () => {},
+    library: {
+      state: () => ({ items }),
+      onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+      download: (id) => {
+        const item = items.find((i) => i.id === id)
+        item.state = 'downloading'
+        notify()
+        queueMicrotask(() => {
+          item.state = id === 'new' ? 'installed' : 'update'
+          item.problem = id === 'new' ? '新引擎无法启动' : '安装包校验失败'
+          notify()
+        })
+      },
+    },
+  })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'shelf', name: 'shelf' }] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const jobs: Promise<unknown>[] = []
+    const transfer = { agent: 'owner', signal: new AbortController().signal, file: () => {}, follow: (p: Promise<unknown>) => jobs.push(p) }
+    for (const id of ['old', 'tool', 'new']) {
+      await workUnderWay.run(transfer, () => host.invoke('library:shelf', 'download', [id]))
+      await expect(jobs.at(-1)).rejects.toThrow(id === 'new' ? '新引擎无法启动' : '安装包校验失败')
+    }
+  })
+
   it.each(['finish', 'stop', 'shared'])('follows a quiet install past the archive download, then %s', async (how) => {
     const source = `export function activate(context) {
   let state = 'available'

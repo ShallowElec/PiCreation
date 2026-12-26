@@ -12,7 +12,7 @@
  *            another machine, and the name a backend gave it, for a reader whose backends do not have it,
  *     recipe: the whole recipe (what it makes, description, what must not appear, model id, tier, sampler, scheduler,
  *             steps, CFG, shift, seed, size, count, a video's length and frame rate, LoRAs, VAE, redraw strength,
- *             layout control); one written before videos reads as a picture's,
+ *             layout control and editable design); one written before videos reads as a picture's,
  *     edits: the edit steps, in order, each { id, on, kind: <plugin>:<step>, version, settings }; their outputs are
  *            pictures and stay out, and a setting that names a file of the project (a painted mask) is null,
  *     no id holds a path: a file the picture knows no hash of goes by its name, with a ref (exported.ts),
@@ -40,6 +40,7 @@ import {
   type ImageParams,
   type Recipe,
 } from './image'
+import { migrateCreation } from './creationMigration'
 import { exportedStep, type StepFields } from './exported'
 import { pathFreeRecipe, refHash } from './models'
 import { migrateStep } from './stepMigration'
@@ -73,7 +74,7 @@ const fileSchema = z
           size: z.number().positive(),
           position: point,
           model: z.object({ id: z.string(), name: z.string().optional() }),
-          recipe: recipeSchema,
+          recipe: z.preprocess(migrateCreation, recipeSchema),
           edits: z.array(stepSchema),
           inputs: z.array(z.object({ role: z.enum(roles), name: z.string(), from: z.int().min(0).optional() })),
         }),

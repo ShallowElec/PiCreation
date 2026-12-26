@@ -9,6 +9,7 @@
  * and the secrets; a backend only reads the input files it is given and writes into the folder it is told to.
  */
 import type { RecipeField } from './contributions/recipeFields'
+import type { CreativeInput, CreativeTools } from './creative'
 import type { Library } from './library'
 import type { QualityLevel } from './quality'
 
@@ -155,6 +156,8 @@ export interface SelectionWay {
 
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
+  /** Editors for this model on this particular engine and device. No declaration means no design data is sent. */
+  creative?: CreativeTools
   /**
    * Its tier ids, sent in requests as they are. Each must be a quality level (`QUALITY_LEVEL_IDS`), a known alias of one
    * (`low`, `medium`), or mapped to one in `levels`; a catalog with any other is refused, naming it.
@@ -235,6 +238,10 @@ export interface Price extends Cost {
 /** A control adapter, with the kinds of control image it understands (e.g. depth, color). */
 export interface ControlChoice extends Choice {
   kinds: string[]
+  /** The control image must already be at the target resolution. */
+  matchSize?: true
+  /** A schedule other than the whole run is not supported. */
+  fullRange?: true
 }
 
 /** What a backend can offer right now. It changes as the backend starts, finds files, or loses its engine. */
@@ -284,6 +291,10 @@ export interface BackendCatalog {
 
 /** One run to make. Paths are absolute; input files are only read, and pictures among them stand upright. */
 export interface GenerateRequest {
+  /** Only set on a plan check whose input paths stand in for files the engine does not have yet. */
+  planning?: true
+  /** Visible, supported design values, already filtered by the same plan that was shown for approval. */
+  creation?: CreativeInput
   /** What to make. */
   kind: MediaKind
   /**

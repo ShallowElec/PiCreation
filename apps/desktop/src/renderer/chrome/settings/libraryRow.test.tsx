@@ -1,11 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
 import { LibraryRow } from './libraryRow'
 
 // The row's actions read the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 it('says the time a download has left in hours and minutes, not seconds', () => {
@@ -41,6 +44,37 @@ it('a paused model can resume without quoting the transfer’s old speed or time
   const text = renderToStaticMarkup(<LibraryRow item={item} backend="local" />).replace(/<[^>]+>/g, '')
   expect(text).toContain('继续')
   expect(text).not.toMatch(/速度|剩余/)
+})
+
+it('shows the failed update and recovery for an engine-held model even while the previous program stays installed', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const item = {
+    id: 'rife',
+    name: 'RIFE',
+    kind: 'model' as const,
+    state: 'update' as const,
+    problem: '程序无法启动，请检查显卡驱动后重试',
+    detail: 'probe: missing Vulkan runtime',
+  }
+  const shown = mount(<LibraryRow item={item} backend="local" removes />)
+  expect(shown.text()).toContain('更新失败')
+  expect(shown.text()).toContain('已保留旧版')
+  expect(shown.text()).toContain(item.problem)
+  expect(shown.text()).not.toContain(item.detail)
+  await shown.click('详情')
+  expect(shown.text()).toContain(item.detail)
+  await shown.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['rife'], 'local')
+})
+
+it('retries a refused build by activation, without a second use action or another download', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const item = { id: 'gpu', name: 'GPU', kind: 'engine' as const, state: 'installed' as const, problem: '驱动不兼容' }
+  const shown = mount(<LibraryRow item={item} backend="local" />)
+  expect(shown.text()).toContain('驱动不兼容')
+  expect(shown.said()).not.toContain('使用')
+  await shown.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('use', ['gpu'], 'local')
 })
 
 it('a failed transfer with no space cannot be retried until the missing disk space is available', () => {

@@ -4,7 +4,16 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { gguf, localGpu, localProcesses, modelOffers, readHeader, safetensors, type LocalGpu } from '@picreation/kernel/testing'
+import {
+  engineService,
+  gguf,
+  localGpu,
+  localProcesses,
+  modelOffers,
+  readHeader,
+  safetensors,
+  type LocalGpu,
+} from '@picreation/kernel/testing'
 import type {
   Backend,
   BackendCatalog,
@@ -159,6 +168,7 @@ async function open(library: ModelEntry[] = [], devices: GpuDevice[] = []): Prom
   close = () => processes.close()
   const gpu = localGpu(devices)
   const programs = new Map<Supervised, string>()
+  const downloads = { list: () => [], onProgress: () => () => {} } as unknown as PluginContext['downloads']
   let registered: Backend | null = null
   const context: PluginContext = {
     dataDir: root,
@@ -173,7 +183,8 @@ async function open(library: ModelEntry[] = [], devices: GpuDevice[] = []): Prom
       offers: (list: Parameters<PluginContext['models']['offers']>[0]) => modelOffers(context, list),
     },
     components: { need: async (id: string) => (missing === undefined ? join(root, id) : Promise.reject(new Error(missing))) },
-    downloads: { list: () => [], onProgress: () => () => {} },
+    downloads,
+    engines: engineService({ dataDir: root, downloads }),
     process: {
       run: processes.run,
       supervise: (spec: ProcessSpec) => {

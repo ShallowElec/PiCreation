@@ -1,8 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { DownloadInfo, DownloadRequest, GpuDevice } from '@picreation/plugin-api'
+import { engineService } from '@picreation/kernel/testing'
+import type { DownloadInfo, DownloadQueue, DownloadRequest, EngineHost, GpuDevice } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { serverIn } from './engines.ts'
 import { MossLibrary, type LibraryHooks } from './library.ts'
 
 const sha256 = 'a'.repeat(64)
@@ -64,6 +67,13 @@ beforeEach(async () => {
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
 
+type Hooks = Omit<LibraryHooks, 'engines'>
+
+function libraryWith(hooks: Hooks, archive?: EngineHost['archive']): MossLibrary {
+  const engines = engineService({ dataDir: dir, downloads: hooks.downloads, log: hooks.log, ...(archive ? { archive } : {}) })
+  return new MossLibrary(dir, { ...hooks, engines })
+}
+
 /**
  * A started library over `dir`, offline, with the files `present` in its model folder, the queue's downloads `list` and
  * the machine's GPUs `devices`; `queued` collects the requests it queues, `cancelled` the downloads it calls off.
@@ -87,8 +97,8 @@ async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [
     gpu: { devices: () => Promise.resolve(devices) },
     net: { fetch: () => Promise.reject(new Error('offline')) },
     log: () => {},
-  } as unknown as LibraryHooks
-  const library = new MossLibrary(dir, hooks)
+  } as unknown as Hooks
+  const library = libraryWith(hooks)
   await library.start()
   return { library, cancelled, queued }
 }
@@ -109,8 +119,8 @@ async function queue(id: string): Promise<DownloadRequest[]> {
     gpu: { devices: () => Promise.resolve([]) },
     net: { fetch: () => Promise.reject(new Error('offline')) },
     log: (message: string, level: string) => level === 'error' && failed(message),
-  } as unknown as LibraryHooks
-  const library = new MossLibrary(dir, hooks)
+  } as unknown as Hooks
+  const library = libraryWith(hooks)
   await library.start()
   library.download(id)
   await asked
@@ -185,8 +195,8 @@ describe('the moss library', () => {
       gpu: { devices: () => Promise.resolve([]) },
       net: { fetch: () => Promise.reject(new Error('HTTP 403')) },
       log: (_: string, level: string) => levels.push(level),
-    } as unknown as LibraryHooks
-    const library = new MossLibrary(dir, hooks)
+    } as unknown as Hooks
+    const library = libraryWith(hooks)
     await library.start()
     await library.refresh()
     expect(library.state().problem).toBe(problem)
@@ -229,5 +239,220 @@ describe('the moss library', () => {
     )
     library.cancel('model')
     expect(cancelled).toEqual(['own'])
+  })
+})
+
+const id = 'engine:cu13'
+const old = 'v2.2.0-cu13'
+const target = 'v2.3.0-cu13'
+const other = 'v2.1.0-cu12'
+const archiveName = process.platform === 'win32' ? 'mossinfer-2.3.0-windows-cu13-x86_64.zip' : 'mossinfer-2.3.0-linux-cu13-x86_64.tar.gz'
+const payload = 'moss release'
+const digest = createHash('sha256').update(payload).digest('hex')
+const server = (folder: string) => serverIn(join(dir, 'engines', folder))
+const savedEngine = async () => (JSON.parse(await readFile(join(dir, 'library.json'), 'utf8')) as { engine?: string }).engine
+
+async function put(path: string, contents: string) {
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, contents)
+}
+
+/** The queue and extractor supply a tiny release. The host publishes, probes, rolls back and prunes real directories. */
+async function engines(installed: string[] = [], options: { live?: boolean; flat?: boolean; missingHash?: boolean; legacy?: string } = {}) {
+  for (const folder of installed) await put(server(folder), folder)
+  const asset = {
+    name: archiveName,
+    url: `https://example.org/${archiveName}`,
+    size: payload.length,
+    sha256: options.missingHash ? undefined : digest,
+  }
+  const release = { tag: 'v2.3.0', assets: [asset] }
+  await writeFile(join(dir, 'library.json'), JSON.stringify({ engine: installed[0], release: options.live ? undefined : release }))
+  const rows: DownloadInfo[] = []
+  const arrive = async (file: string, contents: string, group?: string) => {
+    await put(file, contents)
+    const id = `d${rows.length}`
+    rows.push({
+      id,
+      name: archiveName,
+      file,
+      owner: 'moss',
+      state: 'done',
+      bytes: contents.length,
+      priority: 0,
+      ...(group ? { group } : {}),
+    })
+    return id
+  }
+  if (options.legacy) await arrive(join(dir, 'engines', '.downloads', archiveName), options.legacy)
+  const enqueue = vi.fn((request: DownloadRequest) => arrive(join(dir, request.file), payload, request.group?.id))
+  const downloads: DownloadQueue = {
+    list: () => rows,
+    enqueue,
+    onProgress: () => () => {},
+    finished: () => Promise.resolve(),
+    cancel: vi.fn(),
+  }
+  const test = vi.fn(async (path: string) => void (await readFile(path)))
+  const changed = vi.fn(async (path: string | null) => {
+    if (path) await readFile(path)
+  })
+  const hooks = {
+    downloads,
+    models: { dir: join(dir, 'models'), onChange: () => () => {} },
+    gpu: { devices: () => Promise.resolve([]) },
+    net: {
+      fetch: async (url: string) => {
+        if (!options.live || !url.endsWith('/releases/latest')) throw new Error('offline')
+        return {
+          status: 200,
+          json: () => ({
+            tag_name: release.tag,
+            assets: [{ name: asset.name, browser_download_url: asset.url, size: asset.size, digest: `sha256:${asset.sha256}` }],
+          }),
+        }
+      },
+    },
+    log: vi.fn(),
+    test,
+    engineChanged: () => changed(library.engine()),
+  } as unknown as Hooks
+  const library = libraryWith(hooks, {
+    extract: async (file, into) => put(serverIn(options.flat ? into : join(into, 'mossinfer')), await readFile(file, 'utf8')),
+  })
+  await library.start()
+  if (options.live) await library.refresh()
+  const item = () => library.state().items.find((i) => i.id === id)!
+  return { library, item, enqueue, test, changed, asset }
+}
+
+describe('MOSS engine releases', () => {
+  it('installs a wrapped release by digest, probes the final location, and selects the first engine', async () => {
+    const { library, item, enqueue, test, changed, asset } = await engines([], { live: true })
+    expect(item()).toMatchObject({ state: 'available', size: payload.length })
+    library.download(id)
+    await vi.waitFor(() => expect(item()).toMatchObject({ state: 'installed', active: true }))
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        urls: [asset.url],
+        file: `engines/.downloads/${archiveName}`,
+        into: 'data',
+        size: payload.length,
+        sha256: digest,
+      }),
+    )
+    expect(test).toHaveBeenCalledWith(server(target))
+    expect(changed).toHaveBeenCalledWith(server(target))
+    expect(await savedEngine()).toBe(target)
+    await library.remove(id)
+    expect(library.engine()).toBeNull()
+    expect(await savedEngine()).toBeUndefined()
+    expect(changed).toHaveBeenLastCalledWith(null)
+  })
+
+  it('upgrades the active build from a flat archive, preserving other variants for use and removal', async () => {
+    const { library, item, changed } = await engines([old, other], { flat: true })
+    expect(item()).toMatchObject({ state: 'update', active: true })
+    library.download(id)
+    await vi.waitFor(() => expect(item()).toMatchObject({ state: 'installed', active: true }))
+    expect(library.engine()).toBe(server(target))
+    await expect(readFile(server(old))).rejects.toMatchObject({ code: 'ENOENT' })
+    await library.use('engine:cu12')
+    expect(library.engine()).toBe(server(other))
+    await library.remove('engine:cu12')
+    expect(changed.mock.calls.map(([path]) => path)).toEqual([server(target), server(other), server(target)])
+    expect(await savedEngine()).toBe(target)
+  })
+
+  it('does not switch away from another selected variant just because a new one was downloaded', async () => {
+    const { library, item, changed } = await engines([other])
+    library.download(id)
+    await vi.waitFor(() => expect(item().state).toBe('installed'))
+    expect(library.engine()).toBe(server(other))
+    expect(changed).not.toHaveBeenCalled()
+    await library.use(id)
+    expect(library.engine()).toBe(server(target))
+  })
+
+  it('refuses an update lacking a checksum before enqueue and leaves the installed version in use', async () => {
+    const { library, item, enqueue } = await engines([old], { missingHash: true })
+    library.download(id)
+    expect(item().problem).toContain('校验值')
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(library.engine()).toBe(server(old))
+  })
+
+  it('rechecks the hash of a legacy completed queue entry before allowing it to replace the old build', async () => {
+    const { library, item, enqueue, test } = await engines([old], { legacy: 'bad contents' })
+    await vi.waitFor(() => expect(item().problem).toContain('校验失败'))
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(test).not.toHaveBeenCalled()
+    expect(library.engine()).toBe(server(old))
+  })
+
+  it('shows a failed hello and removes the broken update, leaving the old build usable offline', async () => {
+    const { library, item, test, changed } = await engines([old, other])
+    test.mockRejectedValueOnce(new Error('引擎协议版本不兼容'))
+    library.download(id)
+    await vi.waitFor(() => expect(item().problem).toContain('引擎协议版本不兼容'))
+    expect(test).toHaveBeenCalledWith(server(target))
+    expect(changed).not.toHaveBeenCalled()
+    expect(await savedEngine()).toBe(old)
+    await expect(readFile(server(target))).rejects.toMatchObject({ code: 'ENOENT' })
+    await library.use('engine:cu12')
+    await library.use(id)
+    expect(library.engine()).toBe(server(old))
+    expect(await readFile(server(old), 'utf8')).toBe(old)
+  })
+
+  it('restores the running and saved selection on activation failure and retries without downloading again', async () => {
+    const { library, item, changed, enqueue } = await engines([old])
+    changed.mockRejectedValueOnce(new Error('引擎无法启动'))
+    library.download(id)
+    await vi.waitFor(() => expect(item().problem).toContain('引擎无法启动'))
+    expect(changed.mock.calls.map(([path]) => path)).toEqual([server(target), server(old)])
+    expect(library.engine()).toBe(server(old))
+    expect(await savedEngine()).toBe(old)
+    expect(await readFile(server(target), 'utf8')).toBe(payload)
+    await library.use(id)
+    expect(enqueue).toHaveBeenCalledTimes(1)
+    expect(library.engine()).toBe(server(target))
+    expect(await savedEngine()).toBe(target)
+    await expect(readFile(server(old))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('keeps the old selection durable during activation and removes the candidate if cancelled', async () => {
+    const { library, item, changed } = await engines([old])
+    let saved: string | undefined
+    changed.mockImplementationOnce(async () => {
+      saved = await savedEngine()
+      library.cancel(id)
+    })
+    library.download(id)
+    await vi.waitFor(() => expect(item()).toMatchObject({ state: 'update', active: true }))
+    expect(saved).toBe(old)
+    expect(library.engine()).toBe(server(old))
+    expect(await savedEngine()).toBe(old)
+    await expect(readFile(server(target))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('offers the retained candidate again after restart without silently replacing the active old engine', async () => {
+    const { library, item, enqueue } = await engines([old, target])
+    expect(library.engine()).toBe(server(old))
+    expect(item().active).not.toBe(true)
+    expect(item().problem).toContain(old.split('-')[0])
+    await library.use(id)
+    expect(library.engine()).toBe(server(target))
+    expect(enqueue).not.toHaveBeenCalled()
+    await expect(readFile(server(old))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('does not delete the selected engine when its replacement cannot start', async () => {
+    const { library, changed } = await engines([old, other])
+    changed.mockRejectedValueOnce(new Error('替代引擎启动失败'))
+    await expect(library.remove(id)).rejects.toThrow('替代引擎启动失败')
+    expect(library.engine()).toBe(server(old))
+    expect(await savedEngine()).toBe(old)
+    expect(await readFile(server(old), 'utf8')).toBe(old)
   })
 })

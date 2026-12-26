@@ -5,7 +5,7 @@ import { dearer, stoppedWords } from './estimate'
 import type { GenerationResults } from './generationResults'
 import type { KeptRun, KeptRuns, PaidRequest } from './keptRuns'
 import type { About, Followed } from './paid'
-import { forAccount, type PictureJobs } from './pictureJobs'
+import { drawingOf, forAccount, type PictureJobs } from './pictureJobs'
 import type { ProjectEdits } from './projectEdits'
 import type { RunCosts } from './runCosts'
 import { spentOn, type RunEstimates } from './runEstimates'
@@ -77,7 +77,8 @@ function atStart(doc: ProjectDocument, kept: KeptRun, record: (from: ReturnType<
   record(madeFrom(job.recipe, inputs, job.cast))
   const sent = sendable(doc, inputs)
   if (typeof sent === 'string') throw new Error(sent)
-  return { ...kept, job: { ...job, inputs: [...sent] } }
+  const { drawing, ...rest } = job
+  return { ...kept, job: { ...rest, inputs: [...sent], ...drawingOf(doc, job.recipe, sent, drawing) } }
 }
 
 /** Both automatic recovery and explicit reconnection may fetch only the one request already submitted. */
@@ -196,7 +197,7 @@ export class GenerationRuns {
       // Before the run counts as sent, so the app closing meanwhile leaves the whole of it for the next start. What it
       // keeps names the photo, as its results do, which the picture's lines are compared with.
       const asked = forRun(kept)
-      const preparing = this.#use.jobs.prepare(asked, account, signal, progress)
+      const preparing = mode.kind === 'collect' && asked.drawing ? undefined : this.#use.jobs.prepare(asked, account, signal, progress)
       const job = !preparing
         ? asked
         : await preparing.catch((error: unknown) => {

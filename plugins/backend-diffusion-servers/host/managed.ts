@@ -8,7 +8,7 @@ import { names, object, Server, type Engine } from './server.ts'
 import { TELA_CHECKPOINT, telaModels } from './telaLibrary.ts'
 import { executable } from './unpack.ts'
 
-type Host = Pick<PluginContext, 'dataDir' | 'process' | 'gpu' | 'credentials' | 'log' | 'downloads' | 'archive' | 'components' | 'models'>
+type Host = Pick<PluginContext, 'dataDir' | 'process' | 'gpu' | 'credentials' | 'engines' | 'components' | 'models'>
 type ManagedEngine = LocalEngine & Engine
 interface Live {
   install: Installation
@@ -118,6 +118,8 @@ export class Managed {
       choices,
       async (next) => {
         await this.#sync(async () => {
+          if (this.#live && (this.#runs || this.#pulling()))
+            throw new Error(`${names[id]} 正在生成或下载模型，请等任务结束再切换或删除引擎`)
           await this.#select(this.external ? undefined : next)
           this.#selected = next
         })
@@ -143,7 +145,7 @@ export class Managed {
   }
 
   get version(): string {
-    return this.#id === 'tela' ? TELA_VERSION : VERSION
+    return this.#live?.install.version ?? this.#selected?.version ?? (this.#id === 'tela' ? TELA_VERSION : VERSION)
   }
 
   get profile(): string {

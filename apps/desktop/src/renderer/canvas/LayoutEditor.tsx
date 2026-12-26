@@ -1,4 +1,5 @@
 import { equal } from '@picreation/core'
+import type { CreativeTools } from '@picreation/plugin-api'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { readFilm } from '@picreation/kernel/shared/film'
 import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
@@ -9,7 +10,7 @@ import {
   regionProblem,
   regionsOf,
   styleOf,
-  type IdeogramStyle,
+  type LayoutStyle,
   type Region,
 } from '@picreation/kernel/shared/regions'
 import { readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
@@ -88,17 +89,17 @@ function traceColor(image: HTMLImageElement, rect: DOMRect, a: number, b: number
   }
 }
 
-function withPalette<T extends Region | IdeogramStyle>(item: T, colors: string[]): T {
+function withPalette<T extends Region | LayoutStyle>(item: T, colors: string[]): T {
   const next = { ...item }
   if (colors.length) next.palette = colors
   else delete next.palette
   return next
 }
 
-function StyleDetails({ style, change }: { style: IdeogramStyle; change(style: IdeogramStyle): void }) {
+function StyleDetails({ style, change }: { style: LayoutStyle; change(style: LayoutStyle): void }) {
   const [custom, setCustom] = useState(!!style.medium && style.medium !== 'photograph')
   const photo = !style.medium?.trim() || style.medium.trim() === 'photograph'
-  const set = (key: Exclude<keyof IdeogramStyle, 'palette'>, value: string) => {
+  const set = (key: Exclude<keyof LayoutStyle, 'palette'>, value: string) => {
     const next = { ...style }
     if (value) next[key] = value
     else delete next[key]
@@ -169,13 +170,15 @@ interface CardLayout {
   words: string
   from: string | undefined
   mode: TextMode | undefined
-  ideogram?: boolean
+  tool: NonNullable<CreativeTools['layout']>
 }
 
 export function LayoutButton(props: CardLayout) {
   const [open, setOpen] = useState(false)
   const saved = useMemo(() => regionsOf(props.recipe), [props.recipe])
   const count = visible(saved)
+  const { palette, style } = props.tool
+  const colors = palette && (palette.global > 0 || palette.region > 0)
   return (
     <>
       <button
@@ -183,7 +186,7 @@ export function LayoutButton(props: CardLayout) {
         className="layout-trigger"
         aria-haspopup="dialog"
         aria-label={`布局 ${count}`}
-        data-tip={props.ideogram ? '安排区域、配色和风格' : '画框安排物体、人物和文字'}
+        data-tip={`画框安排物体、人物和文字${colors ? '，设置配色' : ''}${style ? '，调整风格' : ''}`}
         onClick={() => setOpen(true)}
       >
         <Frame /> 布局 <span>{count}</span>
@@ -193,26 +196,17 @@ export function LayoutButton(props: CardLayout) {
   )
 }
 
-function LayoutEditor({
-  store,
-  edit,
-  recipe,
-  words,
-  from,
-  mode,
-  ideogram = false,
-  saved,
-  close,
-}: CardLayout & { saved: Region[]; close(): void }) {
+function LayoutEditor({ store, edit, recipe, words, from, mode, tool, saved, close }: CardLayout & { saved: Region[]; close(): void }) {
   const incoming = useStore(store, (s) => (from ? readText(s.doc.nodes[from])?.text : undefined))
   const linked = from !== undefined && replacesOwn(incoming ?? '', mode)
-  const savedStyle = useMemo<IdeogramStyle>(() => (ideogram ? styleOf(recipe) : {}), [ideogram, recipe])
+  // A model may expose just one part of the style. Keep the rest when applying a change.
+  const savedStyle = useMemo(() => styleOf(recipe), [recipe])
   const [start] = useState(() => ({
     recipe,
     prompt: linked ? (incoming ?? '') : words,
     linked,
     regions: saved,
-    ideogram,
+    tool,
     style: savedStyle,
   }))
   const [plan, setPlan] = useState<Plan>(start)
@@ -266,31 +260,35 @@ function LayoutEditor({
     choose({ index: selected, tool: choice.tool, sampling: scope && { scope, x: 0.5, y: 0.5, phase: 'loading' } })
   }
   const colorsOf = (scope: PaletteScope) => (scope === '全图' ? style : current)?.palette
+  const limitOf = (scope: PaletteScope) => tool.palette?.[scope === '全图' ? 'global' : 'region'] ?? 0
   const changePalette = (scope: PaletteScope, colors: string[]) => {
     if (choice.sampling) sample()
     if (scope === '全图') setStyle(withPalette(style, colors))
     else if (current) update(selected, withPalette(current, colors))
   }
   const palette = (scope: PaletteScope) => {
+    const limit = limitOf(scope)
+    if (!limit) return null
     const sampling = choice.sampling?.scope === scope
     return (
       <Palette
         key={scope === '区域' ? revision : scope}
         scope={scope}
+        limit={limit}
         colors={colorsOf(scope)}
-        global={scope === '区域' ? style.palette : undefined}
+        global={scope === '区域' && limitOf('全图') ? style.palette : undefined}
         sampling={sampling}
         sample={traceRatio ? () => sample(sampling ? undefined : scope) : undefined}
         change={(colors) => changePalette(scope, colors)}
       />
     )
   }
-  const styled = ideogram && !equal(style, start.style)
+  const styled = !equal(style, start.style)
   const reword = !start.linked && prompt !== start.prompt
-  // A different plugin's settings may have changed in the meantime. Patch the live recipe, not the opening snapshot.
+  // Other tools can edit the same recipe. Patch the live settings, not the opening snapshot.
   const conflict =
     recipe.model !== start.recipe.model ||
-    ideogram !== start.ideogram ||
+    !equal(tool, start.tool) ||
     (styled && !equal(savedStyle, start.style)) ||
     width !== recipe.width ||
     height !== recipe.height ||
@@ -312,7 +310,7 @@ function LayoutEditor({
       const patch = styled ? layoutPatch(recipe, drawn ? next : saved, style) : drawn ? regionPatch(recipe, next) : {}
       edit.set(
         { ...patch, ...(reword && { prompt }) },
-        { ...((styled || drawn) && { plugins: recipe.plugins }), ...(reword && { prompt: start.recipe.prompt }) },
+        { ...((styled || drawn) && { creation: recipe.creation }), ...(reword && { prompt: start.recipe.prompt }) },
       )
     }
     close()
@@ -378,6 +376,7 @@ function LayoutEditor({
         }}
         onColor={(scope, color) => {
           const colors = colorsOf(scope) ?? []
+          if (colors.length >= limitOf(scope)) return `${scope}调色板已满`
           if (colors.includes(color)) return `${color} 已在${scope}调色板中`
           changePalette(scope, [...colors, color])
         }}
@@ -406,15 +405,7 @@ function LayoutEditor({
               onChange={(e) => setPlan({ regions, prompt: e.target.value })}
             />
           </label>
-          {from && (
-            <small>
-              {start.linked
-                ? ideogram
-                  ? '整体描述来自外接文本，仍可调整区域和风格。'
-                  : '整体描述来自外接文本，只应用区域。'
-                : '生成时还会拼接已连接的提示词片段。'}
-            </small>
-          )}
+          {from && <small>{start.linked ? '整体描述来自外接文本，仍可调整布局。' : '生成时还会拼接已连接的提示词片段。'}</small>}
           <LayoutAssistant
             key={asset ?? ''}
             store={store}
@@ -439,8 +430,8 @@ function LayoutEditor({
               <Undo /> 撤销替换
             </button>
           )}
-          {ideogram && palette('全图')}
-          {ideogram && <StyleDetails style={style} change={setStyle} />}
+          {palette('全图')}
+          {tool.style && <StyleDetails style={style} change={setStyle} />}
         </section>
         {current && (
           <section key={selected} data-kind={current.label}>
@@ -491,7 +482,7 @@ function LayoutEditor({
                 onChange={(e) => update(selected, { ...current, caption: e.target.value })}
               />
             </label>
-            {ideogram && palette('区域')}
+            {palette('区域')}
           </section>
         )}
         {regions.length > 0 && (

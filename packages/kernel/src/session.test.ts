@@ -5510,6 +5510,30 @@ describe('a layout input that is a photo', () => {
     return { asset, source, id }
   }
 
+  it('redraws a control source at output size after restart, keeping the original picture in history', async () => {
+    const { using, sent } = reading()
+    const first = await open(APP_NODE_TYPES, using)
+    const asset = await photo(first.session)
+    const drawing = { kind: 'scribble' as const, strokes: [{ points: [{ x: 0.5, y: 0.5 }], diameter: 0.1, erase: false }] }
+    const source = first.create({ ...params(), results: [{ asset, width: 40, height: 30, drawing }] })
+    const id = first.create(
+      params({ count: 1, width: 256, height: 128, control: { ...params().recipe!.control, kind: 'scribble', from: 'map' } }),
+    )
+    first.session.execute(
+      { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: id, port: 'control' } } },
+      undefined,
+    )
+    await first.session.flush()
+    const { session, idle } = await open(APP_NODE_TYPES, using)
+    session.generate([id])
+    await idle()
+    const map = sharp(session.project.assetPath(sent[0]!)!)
+    expect(await map.metadata()).toMatchObject({ width: 256, height: 128 })
+    const pixels = await map.removeAlpha().raw().toBuffer()
+    expect([pixels[0], pixels[(64 * 256 + 128) * 3]]).toEqual([0, 255])
+    expect(readImage(session.bus.document.nodes[id])?.results[0]?.made?.inputs).toMatchObject([{ asset, node: source }])
+    expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
   it('is followed by its depth, read once for every run there is, after a restart too, while the result names the photo', async () => {
     const { using, read, sent } = reading()
     const first = await open(APP_NODE_TYPES, using)

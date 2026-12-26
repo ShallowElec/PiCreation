@@ -7,13 +7,15 @@
  * after, even while a picture for the answer was being drawn.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { Cost, ModelField, Price } from '@picreation/plugin-api'
+import type { Cost, CreativeTools, ModelField, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, BackendModel, RunState } from '../shared/api'
+import type { Drawing } from '../shared/drawing'
 import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
   castOf,
+  currentResult,
   feedsOf,
   freshness,
   inputEdges,
@@ -40,7 +42,7 @@ import { ASSET_ID } from '../shared/mediaId'
 import { OWNER } from '../auth'
 import { computeModels, matchesCompute } from '../computeTarget'
 import { KernelError } from '../shared/rpc'
-import { notApproved } from '../shared/standing'
+import { keyReason, notApproved } from '../shared/standing'
 import { runsOf } from '../shared/steps'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
@@ -48,6 +50,7 @@ import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
 import { remoteModelIssue } from './compute'
+import { planOf } from './creation'
 import { MAX_TEXT } from './dispatcher'
 import { handle, type Handles } from './handles'
 import { composeView, downscale, sceneOf, type ScenePicture, type SceneText } from './picture'
@@ -289,6 +292,41 @@ function clusters(items: ScenePicture[], origin: { x: number; y: number }, cell:
   return lines
 }
 
+/** A reusable source is named by its card. The processed base is never a tool argument or a file the agent needs to see. */
+function drawingText(handle: string, drawing: Drawing): string {
+  const base = drawing.kind !== 'pose' && drawing.base ? ' Reuse includes its processed base.' : ''
+  const source = drawing.kind === 'pose' ? drawing : { kind: drawing.kind, strokes: drawing.strokes }
+  const data =
+    source.kind !== 'pose' && source.strokes.reduce((n, s) => n + s.points.length, 0) > 200
+      ? `${source.strokes.length} strokes; use reuse to keep them and append or erase strokes.`
+      : JSON.stringify(source)
+  return `Editable ${drawing.kind} drawing (draw_control reuse: "${handle}").${base} ${data}`
+}
+
+function creativeCapability(tools: CreativeTools | undefined, name: string): boolean {
+  if (!tools) return false
+  switch (name) {
+    case 'regions':
+    case 'layout':
+      return !!tools.layout
+    case 'style':
+      return !!tools.layout?.style
+    case 'palette':
+      return !!tools.layout?.palette
+    case 'snapback':
+    case 'background':
+      return !!tools.background
+    case 'transparent':
+      return !!tools.transparent
+    case 'motion':
+      return !!tools.motion
+    case 'drawing':
+      return !!tools.drawing
+    default:
+      return !!tools.drawing?.kinds.some((kind) => kind === name)
+  }
+}
+
 export function registerReadTools(registry: ToolRegistry, options: ReadToolsOptions): void {
   const { views } = options
 
@@ -489,7 +527,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     name: 'inspect_item',
     title: '查看卡片',
     description:
-      'One picture in full: its recipe, the pictures feeding it and those it feeds with their roles, its results, and its ' +
+      'One picture in full: its saved recipe, effective creative tools and run plan, inactive settings, reusable control drawing, inputs, outputs, results and ' +
       'edit steps. With images: true, also the picture it shows now, at most 1568 pixels on its longest side. Or one text ' +
       'or note in full: its name, the pictures a text feeds, and all its words.',
     effect: 'read',
@@ -543,11 +581,21 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(p.from !== undefined && readImage(doc.nodes[p.from]) ? [`variant of ${handles.of('p', p.from)}`] : []),
         ].join(' · '),
       ]
+      const info = options.backends(ctx.account ?? OWNER)
       if (p.recipe) {
         const run = runRecipe(doc, item, p.recipe)
         const { refs, ...recipe } = run
+        const place = placeOf(info, run.model)
+        if (place) lines.push(`Runs on: ${excerpt(place, 100)}.`)
+        const plan = planOf(doc, item, run, info, place)
+        lines.push(`Creative tools for these inputs: ${JSON.stringify(plan.tools)}.`)
+        if (plan.problem) lines.push(`Cannot run: ${excerpt(plan.problem, 500)}.`)
+        if (plan.inactive.length) lines.push(`Saved but inactive: ${plan.inactive.join(', ')}.`)
+        if (plan.creation) lines.push(`Active creative settings only: ${JSON.stringify(plan.creation)}`)
+        if (plan.prompt !== run.prompt) lines.push(`Prompt with motion guidance (not exact tracking): ${JSON.stringify(plan.prompt)}`)
+        if (plan.control) lines.push(`Connected control adapter: ${excerpt(plan.control.name)} (${excerpt(plan.control.id)}).`)
         lines.push(`Recipe: ${JSON.stringify(refs.length ? run : recipe)}`)
-        const own = options.backends(ctx.account ?? OWNER).models.find((m) => m.id === run.model)?.fields
+        const own = info.models.find((m) => m.id === run.model && m.backend === place)?.fields
         if (own?.length) lines.push(`Its model's own fields, which edit_recipes sets by id in fields: ${own.map(fieldText).join('; ')}.`)
         const source = promptSource(doc, item)
         const from = promptFrom(doc, item, handles)
@@ -563,9 +611,20 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         else if (!follows && shotPrompt(doc, p.shotId, p.recipe.output) !== undefined)
           lines.push("Its prompt is its own; set empty by edit_recipes, it follows its shot's words again.")
       } else lines.push('Imported: it has no recipe and is never run.')
+      const drawing = currentResult(p)?.drawing
+      if (drawing) lines.push(drawingText(own, drawing))
       const inputs = inputsOf(doc, item, handles)
       lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')
-      const cast = p.recipe ? castOf(doc, item, p.recipe, options.backends(ctx.account ?? OWNER)) : []
+      const control = inputEdges(doc, item).find(({ role }) => role === 'control')?.edge.from.node
+      if (control) {
+        const source = readImage(doc.nodes[control])
+        const saved = source && currentResult(source)?.drawing
+        if (saved)
+          lines.push(
+            `For the editable ${saved.kind} drawing, inspect_item ${handles.of('p', control)} before using draw_control with reuse.`,
+          )
+      }
+      const cast = p.recipe ? castOf(doc, item, p.recipe, info) : []
       if (cast.length) lines.push(`Goes along by the storyboard: ${cast.map(castText).join('; ')}.`)
       if (p.recipe && (p.cast || p.castOut?.length))
         lines.push('What goes along is its own, not all of its shot\'s; edit_recipes with settings "shot" follows the shot again.')
@@ -626,12 +685,19 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '找模型',
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
-      'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, video durations and price. Use ' +
-      'the id in a recipe. Pass runsOn directly to create_pictures or edit_recipes unless that backend is already selected.',
+      'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, creative modes, palette limits, ' +
+      'drawing kinds, video durations and price. Motion is prompt guidance only. Use the id in a recipe. ' +
+      'Pass runsOn directly to create_pictures or edit_recipes unless that backend is already selected.',
     effect: 'read',
     input: z.object({
       text: z.string().min(1).optional().describe('Part of the model id or name, in any case'),
-      capability: z.string().min(1).optional().describe('What it must be able to do, such as text-to-image or inpaint'),
+      capability: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'Such as text-to-image, inpaint, regions, palette, style, snapback, transparent, motion, drawing, pose, scribble or lineart.',
+        ),
       ready: z.boolean().optional().describe('true: only models that can run now'),
     }),
     source: 'builtin',
@@ -639,22 +705,20 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     async run({ text, capability, ready }, ctx) {
       const info = options.backends(ctx.account ?? OWNER)
       const backends = new Map(info.backends.map((b) => [b.id, b]))
+      const blocked = (model: BackendModel) => {
+        const b = backends.get(model.backend)
+        if (!b) return 'backend unavailable'
+        if (model.approval) return notApproved(model.approval)
+        if (model.unfit !== undefined) return model.unfit
+        if (model.lacking?.length) return `缺少${model.lacking.join('、')}`
+        if (b.machineOffline) return 'machine offline'
+        return b.missing ?? keyReason(b) ?? (b.ready ? undefined : (b.problem ?? 'backend not ready'))
+      }
       const words = text?.toLowerCase()
       const { compute } = ctx
       const matches = (m: BackendModel) =>
         (words === undefined || `${m.id}\n${m.name}${m.fileSuffix ?? ''}`.toLowerCase().includes(words)) &&
-        (capability === undefined || m.capabilities.includes(capability))
-      const blocked = (m: BackendModel) => {
-        const b = backends.get(m.backend)
-        return (
-          m.unfit ??
-          (m.approval && notApproved(m.approval)) ??
-          (m.lacking?.length ? `缺少${m.lacking.join('、')}` : undefined) ??
-          b?.missing ??
-          (b?.machineOffline ? 'machine offline' : !b?.ready ? (b?.problem ?? 'backend not ready') : undefined) ??
-          (b?.key?.state === 'invalid' ? b.key.reason : undefined)
-        )
-      }
+        (capability === undefined || m.capabilities.includes(capability) || creativeCapability(m.creative, capability))
       const candidates = compute ? computeModels(info, compute) : info.models
       const found = candidates.filter((m) => matches(m) && (ready === undefined || (blocked(m) === undefined) === ready))
       // Local backends list every checkpoint they find, so the list is bounded, and what is said of the backends whose
@@ -704,7 +768,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         return [
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
           `backend ${m.backend}${b && b.name !== m.backend ? ` 「${excerpt(b.name, 40)}」` : ''} (${b?.cloud ? 'cloud' : b?.machine ? 'remote machine' : 'this machine'})`,
-          why !== undefined ? `not ready: ${excerpt(why, 100)}` : 'ready',
+          why === undefined ? 'ready' : `not ready: ${excerpt(why, 100)}`,
           // Also of one place that is not taken unasked, as a billed machine is: the agent must pass runsOn for it.
           ...(compute && place !== m.backend
             ? [`choose runsOn ${m.backend}`]
@@ -714,14 +778,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           `tiers ${excerpt(m.tiers.join(', '))}`,
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
+          ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
             ? [`video durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`]
             : []),
-          m.prices?.length
-            ? excerpt(m.prices.map(priceText).join(', '), 120)
-            : b?.cloud || (compute && b?.billed)
-              ? 'price unknown'
-              : 'free',
+          m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud || b?.billed ? 'price unknown' : 'free',
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
         ].join(' · ')
       })

@@ -45,14 +45,27 @@ export function pictureSize(bytes: Buffer, type: string) {
   }
 }
 
-export async function dataUrl(path: string, match?: Pick<GenerateRequest, 'width' | 'height'>): Promise<string> {
-  const { type } = picture(path)
-  if (!match) return `data:${type};base64,${await readFile(path, 'base64')}`
-  // Check the very bytes being sent, not a stand-in the kernel can use during a dry run.
-  const bytes = await readFile(path)
+type Dimensions = Pick<GenerateRequest, 'width' | 'height'>
+
+function matchReference(bytes: Buffer, type: string, match: Dimensions) {
   const size = pictureSize(bytes, type)
   if (!size || size.width !== match.width || size.height !== match.height)
     throw new Error('保留背景要求输出尺寸与第一张参考图相同，请调整尺寸或关闭保留背景')
+}
+
+export async function checkReferenceSize(path: string, match: Dimensions): Promise<void> {
+  const file = await imageFile(path)
+  // PNG and WebP have fixed offsets. A JPEG may have arbitrary metadata before the SOF segment.
+  const header = file.type === 'image/jpeg' ? file : file.slice(0, 30)
+  matchReference(Buffer.from(await header.arrayBuffer()), file.type, match)
+}
+
+export async function dataUrl(path: string, match?: Dimensions): Promise<string> {
+  const { type } = picture(path)
+  if (!match) return `data:${type};base64,${await readFile(path, 'base64')}`
+  // Check the very bytes being sent, even if the source changed since preflight.
+  const bytes = await readFile(path)
+  matchReference(bytes, type, match)
   return `data:${type};base64,${bytes.toString('base64')}`
 }
 

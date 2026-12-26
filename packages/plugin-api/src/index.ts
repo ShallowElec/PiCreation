@@ -27,6 +27,8 @@ export type {
   RunError,
   SelectionWay,
 } from './backend'
+export { creativeInputSchema, creativeToolsSchema, type CreativeInput, type CreativeTools } from './creative'
+export type { EngineBuild, EngineInstall, EngineLibrary, EnginePlan, EngineHost } from './engines'
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'
 export { loginProviderSchema, modelPattern, type LoginProvider } from './contributions/agentProviders'
 export type { AgentToolContext, AgentToolHandler, AgentToolResult } from './contributions/agentTools'

@@ -9,8 +9,10 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
+import { creativeInputSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { risksBy } from '../actions'
+import { withoutLegacyDesign } from '../creationMigration'
 import type { BackendModel, RunFailureCode, Session } from '../api'
 import { mediaKinds } from '../media'
 import type { DownloadStage } from '../models'
@@ -247,7 +249,11 @@ const requestSchema = (input: z.ZodString) =>
     task: z.string().optional(),
     media: z.array(input).optional(),
     params: z.record(z.string(), json).optional(),
-    plugins: z.record(z.string(), z.record(z.string(), json)).optional(),
+    plugins: z
+      .record(z.string(), z.record(z.string(), json))
+      .refine((values) => withoutLegacyDesign(values) === values, '创作参数需要更新客户端后再提交')
+      .optional(),
+    creation: creativeInputSchema.optional(),
     prompt: z.string(),
     negative: z.string(),
     model: z.string().min(1),
@@ -282,7 +288,7 @@ export type JobRequest = z.infer<typeof jobRequestSchema>
  * A request a backend is asked about without running it (`backendCheck`, `backendDescribe`): its inputs are only file
  * names, as nothing reads them, and the worker puts them in a folder of its own.
  */
-const askedRequestSchema = requestSchema(z.string().min(1))
+const askedRequestSchema = requestSchema(z.string().min(1)).extend({ planning: z.literal(true).optional() })
 export type AskedRequest = z.infer<typeof askedRequestSchema>
 
 /** A worker's job, `j-` and 16 hex digits. */

@@ -12,9 +12,11 @@ import { z } from 'zod'
 import type { ImageFormats, ReadOptions } from './imageFormats'
 import type { FoundRecipe } from './shared/api'
 import type { Account } from './shared/calls/worker'
+import { migrateCreation } from './shared/creationMigration'
 import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe, type RecipeRef } from './shared/image'
 
 // An importer runs in a plugin's process, so what it answers is checked before the kernel builds on it.
+const ownRecipe = z.preprocess(migrateCreation, recipeSchema)
 const name = z.string().optional()
 const settingsSchema = z.object({
   prompt: z.string(),
@@ -129,7 +131,7 @@ function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
         ...(unread.length ? { unread } : {}),
       }
     }
-    const own = recipeSchema.safeParse(found.recipe)
+    const own = ownRecipe.safeParse(found.recipe)
     if (!own.success) return null
     // The file the recipe's model came from is in the project it was exported from, not in the file read here.
     const { source: _source, ...recipe } = own.data
@@ -168,7 +170,7 @@ export async function embeddedPrompt(
   const promptOf = (answer: unknown) => {
     const found = importedSchema.parse(answer)
     if ('settings' in found) return { prompt: found.settings.prompt }
-    const own = recipeSchema.safeParse(found.recipe)
+    const own = ownRecipe.safeParse(found.recipe)
     return own.success ? { prompt: own.data.prompt } : null
   }
   const read = await formats.read(file, mime, promptOf, { keepsNothing: true })

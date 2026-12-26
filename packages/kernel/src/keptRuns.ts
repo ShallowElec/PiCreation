@@ -17,6 +17,8 @@ import type { Job } from './backend'
 import { ledgerEntrySchema } from './ledger'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
+import { migrateCreation, migrateSubmitted } from './shared/creationMigration'
+import { drawingSchema } from './shared/drawing'
 import { inputSchema, readImage, recipeSchema, resultSchema, type Result } from './shared/image'
 import { offerSchema, runPlacesSchema, shownPriceSchema, type RunPlaces, type ShownPrice } from './shared/places'
 import { costSchema, failedStepSchema } from './shared/steps'
@@ -52,9 +54,19 @@ export interface Finished {
   shown: number
 }
 
+// A failed run's comparison key also holds a recipe, with count zero, so it is not itself a run or a result.
+function migrateRecord(record: unknown): unknown {
+  if (typeof record !== 'object' || !record || !('recipe' in record)) return record
+  const recipe = migrateCreation(record.recipe)
+  return recipe === record.recipe ? record : { ...record, recipe }
+}
+
+const savedResults = z.array(resultSchema.extend({ made: z.preprocess(migrateRecord, resultSchema.shape.made).optional() }))
+
 const jobSchema = z.object({
   node: z.string(),
-  recipe: recipeSchema,
+  recipe: z.preprocess(migrateCreation, recipeSchema),
+  drawing: drawingSchema.optional(),
   ownPrompt: z.string().optional(),
   followed: z.string().optional(),
   ownNegative: z.string().optional(),
@@ -65,7 +77,7 @@ const jobSchema = z.object({
 
 const keptSchema = z.object({
   job: jobSchema,
-  results: z.array(resultSchema),
+  results: savedResults,
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
@@ -75,7 +87,7 @@ const keptSchema = z.object({
   sent: z.literal(true).optional(),
 })
 
-const finishedSchema = z.object({ node: z.string(), results: z.array(resultSchema), shown: z.int().min(0) })
+const finishedSchema = z.object({ node: z.string(), results: savedResults, shown: z.int().min(0) })
 
 const isObject = (value: unknown) => typeof value === 'object' && value !== null
 
@@ -134,7 +146,7 @@ const paidSchema = z.object({
     ])
     .optional(),
   /** As it was sent, less the folder it wrote into. */
-  request: z.custom<Asked>(isObject).optional(),
+  request: z.preprocess(migrateSubmitted, z.custom<Asked>(isObject)).optional(),
   /** About what it costs. */
   cost: costSchema.optional(),
   /** Its platform made it, so what it cost is in the ledger; see `Followed.owed`. */
@@ -176,7 +188,7 @@ const failedSchema = z.object({
     .optional(),
   instead: offerSchema.optional(),
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
-  from: z.json().optional(),
+  from: z.preprocess(migrateRecord, z.json()).optional(),
   interrupted: z.literal(true).optional(),
   request: z.string().optional(),
   partial: z.object({ made: z.int(), of: z.int() }).optional(),

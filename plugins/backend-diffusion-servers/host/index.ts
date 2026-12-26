@@ -243,7 +243,8 @@ export class DiffusionBackend implements Backend {
 
   async check(r: GenerateRequest, credentials: Credentials): Promise<CheckResult> {
     try {
-      this.#prepare(r, credentials)
+      const { card, request } = this.#prepare(r, credentials)
+      if (this.id === 'tela') await tela.checkReference(card, request)
       return { ok: true }
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : '生成参数无效' }

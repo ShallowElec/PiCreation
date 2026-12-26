@@ -15,6 +15,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { relabelled } from '@picreation/kernel/shared/aiLabel'
+import type { Drawing } from '@picreation/kernel/shared/drawing'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from '@picreation/kernel/shared/calls/assets'
@@ -256,6 +257,7 @@ export async function applyMap(
   previous: { key: string; still: string | undefined } | undefined,
   file: File,
   control: Recipe['control'],
+  drawing?: Drawing,
 ): Promise<void> {
   const operation = store.operation()
   const { width, height, model } = recipe
@@ -263,7 +265,7 @@ export async function applyMap(
     other?.model === model && other.width === width && other.height === height && equal(other.control, recipe.control)
   const changed = '卡片或构图已更改，请重新打开构图工具'
   const check = () => {
-    if (!operation.here() || !holds(store.state, 'edit')) throw new Error('页面或编辑权限已更改，未应用构图')
+    if (!operation.here() || !store.state.online || !holds(store.state, 'edit')) throw new Error('页面、连接或编辑权限已更改，未应用构图')
     if (typeof target !== 'string') return
     const { doc } = store.state
     const line = replacedLine(doc, target, 'control')
@@ -287,7 +289,7 @@ export async function applyMap(
   const params: ImageParams = {
     name: file.name.replace(/\.png$/i, ''),
     recipe: null,
-    results: [{ asset, width, height }],
+    results: [{ asset, width, height, ...(drawing && { drawing }) }],
     current: 0,
     size: NODE_SIZE,
     steps: [],

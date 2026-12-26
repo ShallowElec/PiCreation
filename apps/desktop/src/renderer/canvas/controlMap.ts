@@ -80,3 +80,20 @@ export function controlMap(pixels: Pixels, { kind, threshold, whiteInk }: Conver
   }
   return marked || kind === 'depth'
 }
+
+/** Use the same paper margins for the editable base and for the flattened result. */
+export function drawPaper(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, white: boolean, pixels?: ImageData) {
+  const { width, height } = ctx.canvas
+  ctx.fillStyle = white ? '#fff' : '#000'
+  ctx.fillRect(0, 0, width, height)
+  if (pixels) ctx.putImageData(pixels, Math.floor((width - pixels.width) / 2), Math.floor((height - pixels.height) / 2))
+}
+
+/** Only processed lines go here, never the local photo, tracing sheet or hand-drawn strokes. */
+export function basePng(width: number, height: number, white: boolean, pixels: ImageData): Promise<Blob> {
+  const paper = new OffscreenCanvas(width, height)
+  const ctx = paper.getContext('2d')
+  if (!ctx) throw new Error('无法保存线稿，请减小输出尺寸')
+  drawPaper(ctx, white, pixels)
+  return paper.convertToBlob({ type: 'image/png' })
+}

@@ -43,8 +43,11 @@ export async function run(e: Execution, args: string[], cwd = e.root): Promise<v
   throw new Error(`${name} ${code === null ? '被系统终止' : `退出（代码 ${code}）`}，请检查模型文件和显卡驱动`)
 }
 
+/** Preflight can inspect real inputs before a job exists. */
+export type MediaContext = Pick<Execution, 'ctx' | 'request'> & { job?: Pick<Execution['job'], 'signal'> }
+
 /** FFprobe ships beside the app's FFmpeg, including on Windows. */
-export async function ffmpeg(e: Execution, args: string[], probe = false): Promise<string> {
+export async function ffmpeg(e: MediaContext, args: string[], probe = false): Promise<string> {
   const ff = await e.ctx.components.need('ffmpeg')
   const command = probe ? join(dirname(ff), `ffprobe${extname(ff)}`) : ff
   const name = probe ? 'ffprobe' : 'FFmpeg'
@@ -53,13 +56,13 @@ export async function ffmpeg(e: Execution, args: string[], probe = false): Promi
     name,
     command,
     args,
-    signal: e.job.signal,
+    signal: e.job?.signal,
     log: { skip: true },
     onLine(stream, line) {
       if (stream === 'stdout') lines.push(line)
     },
   })
-  if (e.job.signal.aborted) throw e.job.signal.reason
+  if (e.job?.signal.aborted) throw e.job.signal.reason
   if (code !== 0) {
     const media = e.request.kind === 'image' ? '图片' : '视频'
     throw new Error(`${name} 无法${probe ? '读取' : '处理'}${media}，请检查文件格式和磁盘空间`)

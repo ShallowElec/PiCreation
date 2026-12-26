@@ -26,7 +26,7 @@ import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Again, Clock, Close, Engine as EngineIcon, Eye, IconButton, Key, Layers, Log, Settings, Trash } from '../../icons'
+import { Again, Clock, Close, Engine as EngineIcon, Eye, IconButton, Key, Layers, Log, Play, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { dateTime, OWN_MACHINE, pasteText } from '../../labels'
 import { jump, placeAt, type Where } from '../../places/places'
@@ -42,7 +42,7 @@ import { EngineRuntimes, OtherRuntimes, useOwnEngines, useOwnStart, uses } from 
 import { ENV_TONE } from './EnvRows'
 import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
-import { LibraryRow } from './libraryRow'
+import { LibraryRow, retryFor } from './libraryRow'
 import { ADD_MACHINE, REMOTE_MACHINES, RemoteMachines } from './Machines'
 import { PerformanceDetails, performanceSummary } from './Performance'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
@@ -521,14 +521,16 @@ function EngineCard({
     state === 'empty'
       ? b.library?.items.find((i) => i.kind === 'model' && i.state !== 'installed' && i.state !== 'update' && !b.unoffered?.includes(i.id))
       : undefined
-  const look: Look = model ? { tone: 'neutral', label: '缺少模型' } : ENGINE_LOOK[state]
   const builds = engineBuilds(b)
   const installing = builds.find((i) => i.state === 'downloading')
-  const failed = builds.find((i) => i.state === 'failed')
-  // One that did not start, so the app uses another.
-  const refused = builds.find((i) => i.state !== 'failed' && i.problem !== undefined)
-  // A build that is there and does not run, which using it starts again.
-  const down = refused ?? (state === 'failed' ? builds.find((i) => i.active) : undefined)
+  const look: Look = installing?.paused
+    ? { tone: 'warn', label: '已暂停' }
+    : model
+      ? { tone: 'neutral', label: '缺少模型' }
+      : ENGINE_LOOK[state]
+  const failures = builds.filter(retryFor)
+  // Some backends report a startup failure on the engine itself rather than on the installed build.
+  const down = state === 'failed' && b.problem && !failures.length ? builds.find((i) => i.active && i.state === 'installed') : undefined
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
   // The plugin found that no build of its engine runs on this machine, such as one without an NVIDIA GPU.
   const unsupported = b.library?.unsupported
@@ -546,8 +548,7 @@ function EngineCard({
   const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
   const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
   const told = state === 'failed' || state === 'starting' || (connects && connecting) || (unlisted && !sendsHere)
-  // The build can fail even while another one still runs.
-  const why = failed?.problem ?? (told ? (b.problem ?? b.busy) : undefined)
+  const why = told ? (b.problem ?? b.busy) : undefined
   const install = lead && !reaches ? 'pill primary engine-install' : 'pill engine-install'
   return (
     <Card className={`engine-card ${state}`}>
@@ -588,12 +589,18 @@ function EngineCard({
           )}
         </span>
       )}
-      {why && (
-        <p className={failed || state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
+      {why && !failures.some((i) => i.problem === why || i.detail === why) && (
+        <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
           <SettingsText store={store} text={why} />
         </p>
       )}
-      {refused?.problem && <p className="engine-problem bad">{refused.problem}</p>}
+      {open !== 'more' && failures.length > 0 && (
+        <ul className="library engine-issues" aria-label="引擎版本异常">
+          {failures.map((item) => (
+            <LibraryRow key={item.id} item={item} backend={b.id} store={store} summary />
+          ))}
+        </ul>
+      )}
       {(envs.length > 0 || components.length > 0) && (
         <span className="engine-chips">
           {envs.map((e) => (
@@ -679,12 +686,17 @@ function EngineCard({
             <Layers />
           </CardAction>
         )}
-        {(failed ?? down) && (
-          <CardAction label="重试" onClick={() => void (failed ? act.library.download(failed.id, b.id) : act.library.use(down!.id, b.id))}>
+        {down && (
+          <CardAction label="重试" onClick={() => void act.library.use(down.id, b.id)}>
             <Again />
           </CardAction>
         )}
-        {installing && (
+        {installing?.paused && open !== 'more' && (
+          <CardAction label="继续" onClick={() => void act.library.download(installing.id, b.id)}>
+            <Play playing={false} />
+          </CardAction>
+        )}
+        {installing && open !== 'more' && (
           <CardAction label="取消安装" onClick={() => void act.library.cancel(installing.id, b.id)}>
             <Close size={16} />
           </CardAction>
@@ -729,7 +741,7 @@ function EngineCard({
 function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvInfo[] }) {
   const progress = item?.progress
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
-  const speed = progress?.bytesPerSecond || undefined
+  const speed = (!item?.paused && progress?.bytesPerSecond) || undefined
   const percent = (fraction: number) => `${Math.round(fraction * 100)}%`
   const fraction = progress?.fraction ?? 0
   const building = envs.filter((e) => e.state === 'installing')
@@ -757,7 +769,7 @@ function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvIn
               {bytes(speed)}/s
             </Stat>
           )}
-          {progress?.etaSeconds !== undefined && (
+          {!item.paused && progress?.etaSeconds !== undefined && (
             <Stat label="剩余" mono>
               约 {Math.ceil(progress.etaSeconds)} 秒
             </Stat>
@@ -793,7 +805,7 @@ function EngineDetails({
         <Group title="引擎版本">
           <ul className="library">
             {(all ? builds : mine).map((item) => (
-              <LibraryRow key={item.id} item={item} backend={b.id} />
+              <LibraryRow key={item.id} item={item} backend={b.id} store={store} />
             ))}
           </ul>
           {builds.length > mine.length && (

@@ -8,7 +8,7 @@
   & button {
     display: grid;
     place-items: center;
-    min-height: 20px;
+    min-height: var(--tool-height, 20px);
     padding: 0 6px;
     border-radius: inherit;
     color: inherit;
@@ -34,29 +34,6 @@
 .alpha-inspection button[aria-pressed='true'] {
   color: var(--pia-sun);
   box-shadow: inset 0 0 0 1px currentColor;
-}
-
-.card2d-line:has(textarea) > .alpha-tools {
-  margin-top: 4px;
-
-  & button {
-    min-height: 24px;
-  }
-}
-
-/* Share a column beside the three-line field when layout also has a place in this row. */
-.card2d-line:has(textarea):has(> .layout-trigger) > .alpha-tools {
-  flex-direction: column;
-}
-
-.card2d-body[data-prompt='beside'] .card2d-line:has(> .card2d-snippet-add) {
-  & > .layout-trigger:has(~ .alpha-tools) {
-    margin-right: 0;
-  }
-
-  & > .alpha-tools:last-child {
-    margin-right: 30px;
-  }
 }
 
 .alpha-inspection::backdrop {
