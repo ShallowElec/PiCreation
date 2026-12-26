@@ -3,6 +3,7 @@ import { dataUrl } from './media.ts'
 import { object, type Json } from './server.ts'
 
 type Card = Json & { id: string }
+const plugin = 'picreation.diffusion-servers'
 
 export function model(card: Card): ModelChoice | undefined {
   const { id, family, capabilities: flags, default_fps: fps } = card
@@ -18,7 +19,7 @@ export function model(card: Card): ModelChoice | undefined {
   const capabilities: Capability[] = ['references']
   const limits: Limits = family === 'ideogram4' ? { grid: 16, side: 8192, pixels: { native: 1024 ** 2, max: 4096 ** 2 } } : { grid: 32 }
   if (image) capabilities.push('text-to-image', 'image-to-image', 'inpaint')
-  if (family === 'ideogram4') capabilities.push('instruct-edit')
+  if (family === 'ideogram4') capabilities.push('instruct-edit', 'ideogram-layout')
   if (video) {
     capabilities.push('text-to-video', 'image-to-video', 'last-frame')
     takes.push('duration')
@@ -37,24 +38,104 @@ export function model(card: Card): ModelChoice | undefined {
   }
 }
 
-export function problem(card: Card, r: GenerateRequest): string | undefined {
-  if (r.init && !(r.init.strength > 0 && r.init.strength <= 1)) return 'Tela 的重绘幅度须大于 0 且不超过 1'
+function palette(value: unknown, limit: number, name: string) {
+  if (value === undefined) return
+  if (!Array.isArray(value) || value.length > limit) throw new Error(`${name}的色板最多可用 ${limit} 种颜色`)
+  if (!value.length) return
+  return value.map((color: unknown) => {
+    if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) throw new Error(`${name}的颜色请用 #RRGGBB 格式`)
+    return color.toUpperCase()
+  })
+}
+
+const unit = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1
+
+function boundingBox(value: unknown, n: number) {
+  const [x1, y1, x2, y2] = Array.isArray(value) && value.length === 4 ? value : []
+  if (!unit(x1) || !unit(y1) || !unit(x2) || !unit(y2) || x1 >= x2 || y1 >= y2)
+    throw new Error(`区域 ${n} 的框必须在画面内，且宽高都要大于零`)
+  // Ideogram reads the vertical axis first. Keep even a tiny box at the far edge one unit wide.
+  const top = Math.min(999, Math.round(y1 * 1000))
+  const left = Math.min(999, Math.round(x1 * 1000))
+  return [top, left, Math.max(top + 1, Math.round(y2 * 1000)), Math.max(left + 1, Math.round(x2 * 1000))]
+}
+
+// Ideogram 4.6's CaptionVerifier checks key order, including the different orders for photo and art.
+function layoutPrompt(prompt: string, { regions = [], style = {} }: Json) {
+  if (!Array.isArray(regions) || !object(style)) throw new Error('Ideogram 的画面布局或样式格式不正确')
+  const elements = []
+  for (const [i, region] of regions.entries()) {
+    const n = i + 1
+    if (!object(region)) throw new Error(`区域 ${n} 的格式不正确`)
+    const { label, text, caption, hidden } = region
+    if (hidden === true) continue
+    if (label !== 'object' && label !== 'character' && label !== 'text') throw new Error(`区域 ${n} 的类型应为物体、人物或文字`)
+    if (typeof caption !== 'string' || !caption.trim()) throw new Error(`请填写区域 ${n} 的描述`)
+    if (label === 'text' && (typeof text !== 'string' || !text.trim())) throw new Error(`请填写文字区域 ${n} 要显示的文字`)
+    const bbox = boundingBox(region.bbox, n)
+    const desc = caption.trim()
+    const color_palette = palette(region.palette, 5, `区域 ${n}`)
+    elements.push(label === 'text' ? { type: 'text', bbox, text, desc, color_palette } : { type: 'obj', bbox, desc, color_palette })
+  }
+  const field = (key: string) => {
+    const value = style[key]
+    if (value === undefined) return ''
+    if (typeof value !== 'string') throw new Error('Ideogram 的样式描述应为文字')
+    return value.trim()
+  }
+  const background = field('background')
+  const aesthetics = field('aesthetics')
+  const lighting = field('lighting')
+  const photo = field('photo')
+  const medium = field('medium') || (photo ? 'photograph' : '')
+  const color_palette = palette(style.palette, 16, '全局')
+  let style_description
+  if (aesthetics || lighting || medium || color_palette) {
+    style_description =
+      medium === 'photograph'
+        ? { aesthetics, lighting, photo, medium, color_palette }
+        : { aesthetics, lighting, medium, art_style: photo, color_palette }
+  }
+  if (!elements.length && !background && !style_description) return prompt
+  return JSON.stringify({
+    high_level_description: prompt,
+    style_description,
+    compositional_deconstruction: { background, elements },
+  })
+}
+
+// Tela only applies snapback in the reference-only branch, not when it composites a canvas or mask.
+function snapback(r: GenerateRequest) {
+  const count = r.references?.length ?? 0
+  const choice = count && !r.init && !r.mask ? r.plugins?.[plugin]?.snapback : undefined
+  if (choice !== undefined && choice !== 'on' && choice !== 'off') throw new Error('请选择是否保留第一张参考图的背景')
+  // Multi-reference compositions should not lock the first picture's background by default.
+  return choice ?? (count > 1 ? 'off' : undefined)
+}
+
+export function prepare(card: Card, r: GenerateRequest): GenerateRequest {
+  if (r.init && !(r.init.strength > 0 && r.init.strength <= 1)) throw new Error('Tela 的重绘幅度须大于 0 且不超过 1')
   if (r.kind === 'video' && r.duration !== undefined && !(r.duration > 0 && r.duration <= 120))
-    return 'Tela 的视频时长须大于 0 且不超过 120 秒'
+    throw new Error('Tela 的视频时长须大于 0 且不超过 120 秒')
+  if (/^\s*@(?:[\\/.~]|\s*$)/.test(r.prompt)) throw new Error('Tela 不读取提示词文件，请直接填写提示词内容')
+  let prompt = r.prompt
   if (card.family === 'ideogram4') {
     const short = Math.min(r.width, r.height)
-    if (short < 256 || Math.max(r.width, r.height) > short * 6) return 'Ideogram 的短边至少为 256 像素，长边不能超过短边的 6 倍'
+    if (short < 256 || Math.max(r.width, r.height) > short * 6) throw new Error('Ideogram 的短边至少为 256 像素，长边不能超过短边的 6 倍')
+    const options = r.plugins?.[plugin]
+    if (r.references?.length) snapback(r)
+    else if (!r.init && !r.mask && options) prompt = layoutPrompt(prompt, options)
   }
-  if (/^\s*@(?:[\\/.~]|\s*$)/.test(r.prompt)) return 'Tela 不读取提示词文件，请直接填写提示词内容'
-  if (Buffer.byteLength(r.prompt) > 1024 ** 2) return 'Tela 的提示词不能超过 1 MiB，请缩短提示词'
+  if (Buffer.byteLength(prompt) > 1024 ** 2) throw new Error('Tela 的提示词不能超过 1 MiB，请缩短提示词')
+  return prompt === r.prompt ? r : { ...r, prompt }
 }
 
 export async function body(card: Card, r: GenerateRequest, seed: number): Promise<Json> {
   const fields: Json = { model: card.id, prompt: r.prompt, size: `${r.width}x${r.height}`, seed }
   if (r.references?.length) {
-    fields.refs = await Promise.all(r.references.map(dataUrl))
-    // Multi-reference compositions should not lock the first picture's background.
-    if (card.family === 'ideogram4' && r.references.length > 1) fields.snapback = 'off'
+    const lock = card.family === 'ideogram4' ? snapback(r) : undefined
+    fields.refs = await Promise.all(r.references.map((path, i) => dataUrl(path, i === 0 && lock === 'on' ? r : undefined)))
+    if (lock) fields.snapback = lock
   }
   if (r.kind === 'video') {
     fields.seconds = r.duration ?? 4

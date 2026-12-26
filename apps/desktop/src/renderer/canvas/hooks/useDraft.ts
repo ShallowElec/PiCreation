@@ -70,8 +70,11 @@ export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
   return { nodes: { ...doc.nodes, [DRAFT]: node }, edges: { ...doc.edges, ...Object.fromEntries(edges.map((e) => [e.id, e])) } }
 }
 
-/** A layout can be drawn before the picture has words. It stays even with no lines attached. */
-const drawn = (d: act.Draft): boolean => regionsOf(d.recipe).length > 0
+/** A design can precede its words. Keep a hand-drawn map, but a wire alone still does not create a card. */
+const drawn = ({ recipe, inputs }: act.Draft): boolean =>
+  regionsOf(recipe).length > 0 ||
+  !!recipe.plugins?.['picreation.diffusion-servers']?.['style'] ||
+  (!!recipe.control.adapter && !recipe.control.from && inputs.some((i) => i.role === 'control'))
 const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.length > 0 || d.feeds !== undefined || drawn(d)
 
 /**

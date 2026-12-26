@@ -41,7 +41,7 @@ async function generate(input: Partial<GenerateRequest>, bytes = png(7, 5)) {
   const job = { signal: new AbortController().signal, credentials: {}, progress: () => {}, submitted: () => {} }
   const root = join(request.dir, 'models', 'ncnn')
   const made = await generateImage({ ctx, request, job, command: 'ncnn', root, seed: request.seed ?? 41, cpu: true })
-  return { args, value, made }
+  return { args, value, made, request }
 }
 
 it('offers each complete model without requiring an unused sibling transformer or an unrelated adapter', () => {
@@ -52,6 +52,42 @@ it('offers each complete model without requiring an unused sibling transformer o
   expect(models[1]?.takes).not.toContain('steps')
   expect(controls.map((c) => c.id)).toEqual(['qwen-control'])
   expect(imageChoices(new Set(['z-image-turbo'])).models[0]?.capabilities).not.toContain('control')
+})
+
+it('offers native transparency only on Qwen and the drawing studio only with a matching non-Tile adapter', () => {
+  const { models } = imageChoices(installed)
+  const supporting = (capability: string) => models.filter((m) => m.capabilities?.includes(capability)).map((m) => m.id)
+  expect(supporting('transparent-image')).toEqual(['qwenimage21', 'qwenimage21-turbo'])
+  expect(supporting('control-studio')).toEqual(['z-image-turbo', 'qwenimage21', 'qwenimage21-turbo'])
+  const limited = imageChoices(new Set(['z-image-turbo', 'z-image-control-tile', 'qwenimage21']))
+  expect(limited.models[0]?.capabilities).toContain('control')
+  expect(limited.models.every((m) => !m.capabilities?.includes('control-studio'))).toBe(true)
+  expect(limited.models[1]?.capabilities).toContain('transparent-image')
+})
+
+it.each([
+  { model: 'qwenimage21', references: [] },
+  { model: 'qwenimage21-turbo', references: ['layer.png'] },
+])('asks $model for RGBA without changing the recipe or flattening the image', async ({ model, references }) => {
+  const prompt = '一只玻璃瓶'
+  const plugins = { 'picreation.backend-ncnn': { transparent: true } }
+  const { request, made, value } = await generate({ model, references, prompt, plugins })
+  expect(value('-p')).toBe(
+    'This is an RGBA image with transparency. 一只玻璃瓶. The image has alpha channel and the background is transparent.',
+  )
+  expect(request.prompt).toBe(prompt)
+  expect(imageChoices(installed).models.find((m) => m.id === model)?.plainInputs).toBe(false)
+  expect(decodePng(await readFile(made.outputs[0]!.file)).rgba[3]).toBe(200)
+})
+
+it.each([
+  { model: 'h3image', transparent: true },
+  { model: 'z-image-turbo', transparent: true },
+  { model: 'qwenimage21', transparent: 'true' },
+  { model: 'qwenimage21-turbo', transparent: false },
+])('leaves the prompt alone without explicit Qwen transparency: %j', async ({ model, transparent }) => {
+  const { value } = await generate({ model, prompt: '风筝', plugins: { 'picreation.backend-ncnn': { transparent } } })
+  expect(value('-p')).toBe('风筝')
 })
 
 it('runs a masked redraw of the already extended canvas, preserving the full unsigned seed through Z-Image', async () => {
@@ -67,13 +103,25 @@ it('runs a masked redraw of the already extended canvas, preserving the full uns
 })
 
 it('uses the Z-Image control weight flag and only selects Tile for low-resolution input', async () => {
-  const normal = await generate({ control, ...mask })
-  expect(normal.value('-c')).toBe(control.path)
+  const { dir } = await image({})
+  const path = join(dir, control.path)
+  await writeFile(path, png(128, 64))
+  const normal = await generate({ control: { ...control, path }, width: 128, height: 64, ...mask })
+  expect(normal.value('-c')).toBe(path)
   expect(normal.value('-w')).toBe('0.8')
   expect(normal.args).not.toContain('-t')
-  const upscale = await generate({ control: tile, width: 2048 })
+  const upscale = await generate({ control: { ...tile, path }, width: 2048 })
   expect(upscale.args).toContain('-t')
   expect(upscale.value('-s')).toBe('2048,1024')
+})
+
+it('checks the actual Z-Image control size at generation, not the planned placeholder', async () => {
+  const { dir } = await image({})
+  const path = join(dir, control.path)
+  const input = { control: { ...control, path }, width: 128, height: 64 }
+  expect(imageProblem(await image(input), installed)).toBeUndefined()
+  await writeFile(path, png(128, 96))
+  await expect(generate(input)).rejects.toThrow(/控制图.*128×96.*128×64/)
 })
 
 it('keeps Qwen reference order, separates true CFG from ControlNet strength and returns the actual transparent PNG', async () => {
@@ -120,6 +168,7 @@ it.each([
   { control: tile, ...mask },
   { control: { ...control, end: 0.5 } },
   { model: 'z-image', control },
+  { model: 'z-image-turbo', control: { ...control, kind: 'lineart' } },
   { model: 'qwenimage21', control },
   { model: 'qwenimage21', width: 1040, references: ['ref.png'] },
   { model: 'qwenimage21', negative: 'fog', cfg: 1 },

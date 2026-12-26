@@ -13,7 +13,6 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
-import { supportsRegions } from '@picreation/kernel/shared/regions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { withoutSetting } from '@picreation/kernel/shared/shotPlaces'
 import { composePrompt, readText } from '@picreation/kernel/shared/text'
@@ -33,7 +32,7 @@ import { Chip, Text } from '../controls'
 import { DRAFT, ownWordsShown, type NotMade } from '../hooks/useDraft'
 import { useNewPicture } from '../hooks/useNewPicture'
 import type { DropZones } from '../ImageNode'
-import { LayoutButton } from '../LayoutEditor'
+import { ModelTools } from '../ModelTools'
 import { placeName } from '../ModelPicker'
 import { InputPorts } from '../Ports'
 import type { SaidCost } from '../prices'
@@ -384,8 +383,18 @@ export function DraftCard({
                   </>
                 )
               )}
-              {!making && mayEdit && supportsRegions(backend, recipe) && (
-                <LayoutButton store={store} recipe={recipe} edit={edit} words={words} from={fromText} mode={act.draftTextMode(draft)} />
+              {!making && mayEdit && (
+                <ModelTools
+                  store={store}
+                  recipe={recipe}
+                  edit={edit}
+                  words={words}
+                  from={fromText}
+                  mode={act.draftTextMode(draft)}
+                  target={{ draft, rect, change }}
+                  inputs={linkedInputs}
+                  cast={cast}
+                />
               )}
             </div>
             {takesPrompt && ownWordsShown(store, draft) && (

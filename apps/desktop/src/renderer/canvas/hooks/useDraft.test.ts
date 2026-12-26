@@ -181,11 +181,13 @@ it.each<[string, act.Draft['inputs'], string[]]>([
   expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
 })
 
-it('keeps a picture when the person laid out a subject before writing the overall description', async () => {
+it.each<[string, Recipe['plugins']]>([
+  ['laid out a subject', { 'picreation.backend-moss': { regions: [{ label: 'object', caption: '灯塔', bbox: [0.1, 0.1, 0.4, 0.7] }] } }],
+  ['picked a palette', { 'picreation.diffusion-servers': { style: { palette: ['#FA8072'] } } }],
+])('keeps a picture when the person %s before writing the overall description', async (_, plugins) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   execute.mockClear()
   const store = storeOf({})
-  const plugins = { 'picreation.backend-moss': { regions: [{ label: 'object', caption: '灯塔', bbox: [0.1, 0.1, 0.4, 0.7] }] } }
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), plugins }))
@@ -1528,6 +1530,24 @@ it.each<
 })
 
 const mapped: act.Draft['inputs'] = [{ from: 'p', role: 'control' }]
+it('keeps the hand-drawn control map connected when leaving a draft without a prompt', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
+  execute.mockClear()
+  const params: ImageParams = { name: '涂鸦', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const store = storeOf({ p: { id: 'p', type: IMAGE, position: { x: 900, y: 0 }, params } })
+  const backend = inputBackend([{ id: 'm' }])
+  store.set({ backend })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 1 }, backend)
+  const control = { ...recipe.control, adapter: 'd', kind: 'scribble' }
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, mapped, { ...recipe, control }))
+  await react(() => seen.drafting.leaveDraft())
+  expect(execute.mock.calls[0]?.[0].args).toMatchObject({
+    nodes: [{ params: { recipe: { control } } }],
+    edges: [{ from: 'p', port: 'control' }],
+  })
+})
 it.each<[string, act.Draft['inputs'], string | undefined, 'picture' | undefined]>([
   ['a wire drawn to a draft as its layout brings a photo', [], 'p', 'picture'],
   ['a copy of a picture that follows a map follows it as one', mapped, undefined, undefined],

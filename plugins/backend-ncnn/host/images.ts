@@ -4,6 +4,7 @@ import { crc32 } from 'node:zlib'
 import type { ControlChoice, GenerateRequest, Made, ModelChoice, Output } from '@picreation/plugin-api'
 import { run } from './run.ts'
 import type { Available, Execution, Pack } from './types.ts'
+import { mediaSource } from './frames.ts'
 
 const MAX_REFERENCES = 10
 const basic = ['prompt', 'seed', 'size'] as const
@@ -20,7 +21,7 @@ const edit = {
   imageInputs: { mode: 'references' as const, maxReferences: MAX_REFERENCES },
 }
 // The app plans instruction edits on this grid. Qwen text-to-image also accepts multiples of 16.
-const qwen = { ...edit, family: 'qwen-image', limits: { side: 4096, grid: 32 } }
+const qwen = { ...edit, family: 'qwen-image', plainInputs: false, limits: { side: 4096, grid: 32 } }
 const pictures: (ModelChoice & { id: Pack })[] = [
   { ...z, id: 'z-image-turbo', name: 'Z-Image Turbo', takes: [...basic, 'steps'], note: '建议 9 步，局部重绘幅度固定为 100%' },
   { ...z, id: 'z-image', name: 'Z-Image', takes: [...basic, 'steps', 'negative'], note: '建议 50 步，局部重绘幅度固定为 100%' },
@@ -51,15 +52,20 @@ const adapters: (ControlChoice & { id: Pack })[] = [
   { id: 'qwen-control', family: 'qwen-image', name: 'Qwen-Image 2.1 ControlNet', kinds: [...kinds, 'lineart'] },
 ]
 
-const accepts = (model: string, adapter: string) =>
-  adapter === 'qwen-control' ? model === 'qwenimage21' || model === 'qwenimage21-turbo' : model === 'z-image-turbo'
+const isQwen = (model: string) => model === 'qwenimage21' || model === 'qwenimage21-turbo'
+const accepts = (model: string, adapter: string) => (adapter === 'qwen-control' ? isQwen(model) : model === 'z-image-turbo')
 
 export function imageChoices(available: Available): { models: ModelChoice[]; controls: ControlChoice[] } {
   const installed = pictures.filter((m) => available.has(m.id))
   const controls = adapters.filter((a) => available.has(a.id) && installed.some((m) => accepts(m.id, a.id)))
-  const models = installed.map((m) =>
-    controls.some((a) => accepts(m.id, a.id)) ? { ...m, capabilities: [...(m.capabilities ?? []), 'control'] } : m,
-  )
+  const models = installed.map((m) => {
+    const capabilities = [...(m.capabilities ?? [])]
+    if (isQwen(m.id)) capabilities.push('transparent-image')
+    const studio = controls.some((a) => a.id !== 'z-image-control-tile' && accepts(m.id, a.id))
+    if (studio || controls.some((a) => accepts(m.id, a.id))) capabilities.push('control')
+    if (studio) capabilities.push('control-studio')
+    return { ...m, capabilities }
+  })
   return { models, controls }
 }
 
@@ -107,9 +113,9 @@ export function imageProblem(r: GenerateRequest, available: Available): string |
 }
 
 /** Read the actual dimensions and reject truncated writes without decoding or flattening Qwen's alpha channel. */
-export async function picture(file: string): Promise<Extract<Output, { kind: 'image' }>> {
+export async function picture(file: string, inputError?: string): Promise<Extract<Output, { kind: 'image' }>> {
   const handle = await open(file, 'r').catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') throw new Error('NCNN 没有生成图片，请检查磁盘空间和模型文件')
+    if (error.code === 'ENOENT') throw new Error(inputError ?? 'NCNN 没有生成图片，请检查磁盘空间和模型文件')
     throw error
   })
   try {
@@ -122,10 +128,10 @@ export async function picture(file: string): Promise<Extract<Output, { kind: 'im
       head.readUInt32BE(29) !== crc32(head.subarray(12, 29)) ||
       end.toString('hex') !== '0000000049454e44ae426082'
     )
-      throw new Error('NCNN 没有生成完整的 PNG 图片，请检查磁盘空间')
+      throw new Error(inputError ?? 'NCNN 没有生成完整的 PNG 图片，请检查磁盘空间')
     const width = head.readUInt32BE(16)
     const height = head.readUInt32BE(20)
-    if (!width || !height) throw new Error('NCNN 返回的图片尺寸无效')
+    if (!width || !height) throw new Error(inputError ?? 'NCNN 返回的图片尺寸无效')
     return { kind: 'image', file, mime: 'image/png', width, height }
   } finally {
     await handle.close()
@@ -136,12 +142,24 @@ export async function generateImage(e: Execution): Promise<Made> {
   const { request: r, seed } = e
   // The kernel checks drafts and edit plans before their prompt has been filled in.
   if (!r.prompt.trim()) throw new Error('请填写图片提示词')
+  // Only the regular Z-Image adapter needs an exact match. Qwen and Tile resize their inputs.
+  if (r.control?.adapter === 'z-image-control') {
+    const { path } = r.control
+    const source = /\.png$/i.test(path) ? await picture(path, '无法读取控制图，请重新提供完整的 PNG 图片') : await mediaSource(e, path)
+    if (source.width !== r.width || source.height !== r.height)
+      throw new Error(`控制图为 ${source.width}×${source.height}，请使用与生成尺寸 ${r.width}×${r.height} 相同的控制图`)
+  }
   const file = join(r.dir, 'image.png')
   const zImage = r.model === 'z-image-turbo' || r.model === 'z-image'
   const steps = r.model === 'qwenimage21-turbo' ? 8 : r.model === 'h3image' ? 6 : r.steps
   // Model folders are siblings in the working directory. Z parses a signed int but seeds a 32-bit MT engine.
   const args = ['-m', r.model, '-s', `${r.width},${r.height}`, '-l', String(steps), '-r', String(zImage ? seed | 0 : seed)]
-  args.push('-p', r.prompt, '-o', file)
+  // Qwen requests transparency through the prompt, not a CLI flag.
+  const transparent = isQwen(r.model) && r.plugins?.['picreation.backend-ncnn']?.['transparent'] === true
+  const prompt = transparent
+    ? `This is an RGBA image with transparency. ${r.prompt}${/[.!?。！？]\s*$/.test(r.prompt) ? '' : '.'} The image has alpha channel and the background is transparent.`
+    : r.prompt
+  args.push('-p', prompt, '-o', file)
   if (r.model === 'qwenimage21') {
     args.push('-w', String(r.cfg))
     // With no -n (even an empty one), the CLI disables CFG entirely.

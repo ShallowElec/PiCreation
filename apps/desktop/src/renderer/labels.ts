@@ -97,6 +97,9 @@ const CAPABILITY_NAMES = {
   references: '参考图',
   control: '构图',
   'moss-layout': '画框布局',
+  'ideogram-layout': '布局与配色',
+  'transparent-image': '透明素材',
+  'control-studio': '绘制构图',
   'instruct-edit': '指令编辑',
   'camera-angle': '换机位',
   'text-to-video': '文生视频',
@@ -115,7 +118,7 @@ const CAPABILITY_NAMES = {
   'isolate-speech': '提取人声',
   'restore-audio': '修复音频',
   'video-caption': '自动字幕',
-} satisfies Record<KnownCapability | 'moss-layout', string>
+} satisfies Record<KnownCapability | 'moss-layout' | 'ideogram-layout' | 'transparent-image' | 'control-studio', string>
 const named: Partial<Record<Capability, string>> = CAPABILITY_NAMES
 
 /** What capability `c` is called, or undefined for one a step plugin and a backend agree on that the app does not know. */

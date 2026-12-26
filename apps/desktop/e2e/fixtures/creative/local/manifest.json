@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "test.creative",
+  "version": "1.0.0",
+  "name": "创作测试",
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "host": "host.ts",
+  "contributes": { "backends": [{ "id": "drawing", "name": "创作测试" }] }
+}

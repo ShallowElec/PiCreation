@@ -451,6 +451,7 @@ const paste = defineCommand({
         fromPort: z.string().min(1),
         replace: z.string().optional(),
         mode: z.enum(TEXT_MODES).optional(),
+        control: recipeSchema.shape.control.omit({ from: true }).strict().optional(),
       }),
     ),
     use: z.array(z.string()).optional(),
@@ -480,7 +481,18 @@ const paste = defineCommand({
         throw new CommandError('this input has a line already')
       if (edge.mode !== undefined && edge.port !== PROMPT) throw new CommandError('only a line into a prompt port joins a prompt')
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
-      if (edge.port === LAYOUT && edge.replace === undefined && !ids.has(edge.to)) layoutIs(tx, to, 'picture')
+      if (edge.control) {
+        // Pasting a drawn map and replacing its settings are one undo step. A pasted target already has its own recipe.
+        if (
+          edge.port !== LAYOUT ||
+          edge.fromPort !== OUT ||
+          !ids.has(edge.from) ||
+          ids.has(edge.to) ||
+          !readImage(tx.node(from))?.results.length
+        )
+          throw new CommandError('a drawn control map must feed an existing picture')
+        mergeRecipe(tx, to, { control: edge.control })
+      } else if (edge.port === LAYOUT && edge.replace === undefined && !ids.has(edge.to)) layoutIs(tx, to, 'picture')
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
     for (const key of use) takeOver(tx, ids.get(key) ?? key)

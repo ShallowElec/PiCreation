@@ -1,7 +1,7 @@
 import { extname } from 'node:path'
 import type { Capability, GenerateRequest, JobContext, Limits, Made, ModelChoice, ModelSetting } from '@picreation/plugin-api'
 import { events } from './events.ts'
-import { imageFile, saveClip, saveImage } from './media.ts'
+import { imageFile, pictureSize, saveClip, saveImage } from './media.ts'
 import { object, type Json, type Server } from './server.ts'
 
 const available = (field: unknown): field is Json => object(field) && field.status !== 'planned' && field.status !== 'future'
@@ -140,21 +140,6 @@ export function problem(manifest: Json, r: GenerateRequest): string | undefined 
   }
 }
 
-// Check the server's decoded pixel limit before sending a compressed picture. A JPEG's size is in its SOF segment.
-function pixels(bytes: Buffer, type: string) {
-  if (type === 'image/png' && bytes.length >= 24 && bytes.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n')
-    return bytes.readUInt32BE(16) * bytes.readUInt32BE(20)
-  if (type === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8) {
-    for (let i = 2; i + 9 < bytes.length && bytes[i] === 0xff;) {
-      const marker = bytes[i + 1]!
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc)
-        return bytes.readUInt16BE(i + 5) * bytes.readUInt16BE(i + 7)
-      i += marker === 0xff ? 1 : 2 + bytes.readUInt16BE(i + 2)
-    }
-  }
-  return 0
-}
-
 // Send only the picture bytes, never file names, data URLs or paths on the host.
 async function encode(r: GenerateRequest, signal: AbortSignal) {
   const encoded: string[] = []
@@ -165,9 +150,9 @@ async function encode(r: GenerateRequest, signal: AbortSignal) {
     remaining -= 4 * Math.ceil(image.size / 3)
     if (remaining < 0) throw new Error('图片编码后超过 25 MiB，请压缩图片或减少张数')
     const bytes = Buffer.from(await image.arrayBuffer())
-    const area = pixels(bytes, image.type)
-    if (!area) throw new Error('请使用有效的 PNG 或 JPEG 图片')
-    if (area > 64_000_000) throw new Error('单张图片不能超过 6400 万像素')
+    const size = pictureSize(bytes, image.type)
+    if (!size?.width || !size.height) throw new Error('请使用有效的 PNG 或 JPEG 图片')
+    if (size.width * size.height > 64_000_000) throw new Error('单张图片不能超过 6400 万像素')
     encoded.push(bytes.toString('base64'))
   }
   return encoded

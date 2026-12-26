@@ -2,13 +2,25 @@
  * Bringing pictures in from files, the clipboard or the web, each with the recipe its file carries, and workflow files,
  * each a card with the recipe it carries and nothing made yet.
  */
-import { IMAGE, nameFromPrompt, readImage, replacedLine, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { equal } from '@picreation/core'
+import {
+  IMAGE,
+  nameFromPrompt,
+  OUT,
+  readImage,
+  replacedLine,
+  shownResult,
+  type ImageParams,
+  type Recipe,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import { relabelled } from '@picreation/kernel/shared/aiLabel'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from '@picreation/kernel/shared/calls/assets'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
 import { api, randomId } from '../bridge'
+import { cardsSaved } from '../film/project'
 import type { Rect } from '../canvas/camera'
 import { bounds, nodeRect, placeAround } from '../canvas/geometry'
 import type { Source } from '../canvas/incoming'
@@ -17,7 +29,7 @@ import { toast } from '../toast'
 import { allRects, begin, came, type Begun } from './added'
 import { chooseFile } from './files'
 import { connect, failed, remove, send, worded } from './commands'
-import { NODE_SIZE } from './image'
+import { NODE_SIZE, type Draft } from './image'
 
 /** The picture formats a project stores. */
 const IMPORTABLE = new Set(['image/png', 'image/jpeg', 'image/webp'])
@@ -234,6 +246,75 @@ export function placeIncoming(store: Store, sizes: { w: number; h: number }[], l
   const taken = allRects(store)
   if ('into' in landing && landing.draft) taken.push(landing.draft)
   return at ? placeAround(sizes, at, taken, view) : []
+}
+
+/** A drawn control map is project media, not the photo used to trace it. Replacing it never edits the original. */
+export async function applyMap(
+  store: Store,
+  target: string | { draft: Draft; rect: Rect; change(update: (draft: Draft) => Draft): void },
+  recipe: Recipe,
+  previous: { key: string; still: string | undefined } | undefined,
+  file: File,
+  control: Recipe['control'],
+): Promise<void> {
+  const operation = store.operation()
+  const { width, height, model } = recipe
+  const current = (other: Recipe | null | undefined) =>
+    other?.model === model && other.width === width && other.height === height && equal(other.control, recipe.control)
+  const changed = '卡片或构图已更改，请重新打开构图工具'
+  const check = () => {
+    if (!operation.here() || !holds(store.state, 'edit')) throw new Error('页面或编辑权限已更改，未应用构图')
+    if (typeof target !== 'string') return
+    const { doc } = store.state
+    const line = replacedLine(doc, target, 'control')
+    const source = line && readImage(doc.nodes[line.from.node])
+    if (
+      !current(readImage(doc.nodes[target])?.recipe) ||
+      line?.id !== previous?.key ||
+      (source ? shownResult(source)?.asset : undefined) !== previous?.still
+    )
+      throw new Error(changed)
+  }
+  if (typeof target === 'string') await cardsSaved(store, [target])
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  check()
+  const asset = await api.importImage(bytes)
+  check()
+  const landing: Landing =
+    typeof target === 'string' ? { into: target, role: 'control' } : { into: 'draft', role: 'control', draft: target.rect }
+  const [position] = placeIncoming(store, [{ w: NODE_SIZE, h: (NODE_SIZE * height) / width }], landing)
+  if (!position) throw new Error(changed)
+  const params: ImageParams = {
+    name: file.name.replace(/\.png$/i, ''),
+    recipe: null,
+    results: [{ asset, width, height }],
+    current: 0,
+    size: NODE_SIZE,
+    steps: [],
+    outputs: {},
+  }
+  const key = randomId()
+  const nodes = [{ key, type: IMAGE, position, params }]
+  const edges =
+    typeof target === 'string'
+      ? [{ from: key, fromPort: OUT, to: target, port: 'control', control, ...(previous && { replace: previous.key }) }]
+      : []
+  let problem: string | undefined
+  const outcome = await send('canvas.paste', { nodes, edges }, { ...store.operation(), id: key, refused: (why) => (problem = why.message) })
+  if (!outcome.ok) throw new Error(problem ?? changed)
+  if (typeof target === 'string') return
+  await store.caughtUp()
+  if (!operation.here()) return
+  const {
+    ids: [from],
+  } = outcome.result as { ids: [string] }
+  target.change((d) => {
+    if (d.at !== target.draft.at || d.inputs !== target.draft.inputs || !current(d.recipe) || !store.state.doc.nodes[from]) {
+      toast('草稿已更改，未连接新构图')
+      return d
+    }
+    return { ...d, recipe: { ...d.recipe, control }, inputs: [...d.inputs.filter((i) => i.role !== 'control'), { from, role: 'control' }] }
+  })
 }
 
 /**

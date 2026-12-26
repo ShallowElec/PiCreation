@@ -1162,6 +1162,24 @@ describe('a run the person said no to', () => {
     expect(queued()).toEqual([])
   })
 
+  it.each(['ideogram-layout', 'transparent-image', 'text-to-image'])(
+    'reuses refusal only when the design settings are inactive on %s',
+    async (capability) => {
+      vi.spyOn(backends, 'offering').mockReturnValue({
+        models: [{ id: 'cloud', name: 'Cloud', tiers: ['high'], backend: 'fal', capabilities: ['text-to-image', capability] }],
+        backends: [],
+      })
+      const { call, nodes, queued } = await refused(['cloud'])
+      const plugins = {
+        'picreation.diffusion-servers': { style: { palette: ['#112233'] } },
+        'picreation.backend-ncnn': { transparent: true },
+      }
+      done('image.setRecipe', { id: nodes[0], recipe: { plugins } })
+      const result = await call('generate', { items: ['p1'] }, 't1', 'review')
+      expect(result.text).toContain(capability === 'text-to-image' ? 'The person said no to q1' : 'Not done yet')
+      expect(queued()).toEqual([])
+    },
+  )
   it('shows both local engines after a refusal without treating either as a platform to send to', async () => {
     const { listed } = backends
     const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }

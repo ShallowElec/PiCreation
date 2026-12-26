@@ -116,6 +116,23 @@ it('names a moved box in the history and shows what changed even when the region
   ])
 })
 
+it('shows the changed colors and transparency request rather than plugin JSON', () => {
+  const box = { label: 'object', caption: '灯塔', bbox: [0, 0, 1, 1] }
+  const before = result({ plugins: { 'picreation.backend-moss': { regions: [box] } } })
+  const now = result({
+    plugins: {
+      'picreation.backend-moss': { regions: [{ ...box, palette: ['#B00B20'] }] },
+      'picreation.diffusion-servers': { style: { palette: ['#000000'], lighting: '夕阳' }, snapback: 'off' },
+      'picreation.backend-ncnn': { transparent: true },
+    },
+  })
+  expect(differences(before, now, names).map(diffLine)).toEqual([
+    expect.stringContaining('· #B00B20'),
+    '配色与风格：默认 → #000000 · 夕阳',
+    '背景处理：自动 → 整图重绘',
+    '透明背景：关 → 开',
+  ])
+})
 it('a picture imported rather than made here has nothing to compare', () => {
   const imported = { asset: asset(1), width: 4, height: 3 }
   expect([differences(imported, result(), names), differences(result({}, 8), imported, names)]).toEqual([[], []])

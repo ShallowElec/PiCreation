@@ -1125,6 +1125,7 @@ export function defaultRecipe(
   const tier = tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? settings.tier)
   const pick = (options: string[], wanted: string) => (options.includes(wanted) ? wanted : (options[0] ?? wanted))
   const offers = 'backends' in backend ? offersFor(backend, model?.id ?? '') : backend
+  const adapter = controlFor(backend, model?.id ?? '', offers.controls)
   return {
     output: 'image',
     prompt,
@@ -1145,7 +1146,7 @@ export function defaultRecipe(
     duration: 5,
     fps: 24,
     strength: 0.6,
-    control: { adapter: '', kind: offers.controls[0]?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
+    control: { adapter: '', kind: adapter?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
     refs: [],
   }
 }
@@ -1310,10 +1311,14 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
       : ([...sizes].sort((a, b) => shape(a) - shape(b))[0] ?? recipe)
   const offers = offersFor(catalog, model.id)
   const offered = (choices: Choice[], id: string) => choices.some((c) => c.id === id && sameFamily(c.family, model.family))
-  // An adapter is not matched by family: '' stands for the backend's first adapter, whatever its family, so dropping
-  // one of another family would put the same kind of adapter back on the run.
-  const adapter = offers.controls.some((c) => c.id === recipe.control.adapter) ? recipe.control.adapter : ''
-  const kinds = (offers.controls.find((c) => c.id === adapter) ?? offers.controls[0])?.kinds ?? []
+  const studio = model.capabilities?.includes('control-studio')
+  const selected = offers.controls.find((c) => c.id === recipe.control.adapter && (!studio || c.family === model.family))
+  const adapter = selected?.id ?? ''
+  // A later resize must not reinterpret a line drawing as depth after a model switch cleared its adapter.
+  const kind =
+    studio && recipe.control.kind
+      ? recipe.control.kind
+      : listed((selected ?? controlFor(catalog, model.id, offers.controls))?.kinds ?? [], recipe.control.kind)
   return {
     ...recipe,
     model: model.id,
@@ -1327,7 +1332,12 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
     vae: offered(offers.vaes, recipe.vae) ? recipe.vae : '',
     sampler: listed(offers.samplers, recipe.sampler),
     scheduler: listed(offers.schedulers, recipe.scheduler),
-    control: { ...recipe.control, adapter, kind: listed(kinds, recipe.control.kind) },
+    control: {
+      ...recipe.control,
+      adapter,
+      kind,
+      ...(studio && from !== model.id && { start: 0, end: 1 }),
+    },
   }
 }
 
@@ -1360,6 +1370,14 @@ export function offersFor(info: Offering, model: string): Offers {
   // The entry of the backend a model runs on comes first, so a model two backends offer is that one's, as a run is.
   const owner = info.models.find((m) => m.id === model)?.backend
   return info.backends.find((b) => b.id === owner)?.offers ?? { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+}
+
+/** The default for a drawn map must belong to this model, even when another family (or Tile) was installed first. */
+export function controlFor(info: Catalog | undefined, id: string, controls: Offers['controls'], backend?: string) {
+  const model = info?.models.find((m) => m.id === id && (backend === undefined || ('backend' in m && m.backend === backend)))
+  return model?.capabilities?.includes('control-studio')
+    ? controls.find((c) => c.family === model.family && c.kinds.includes('scribble'))
+    : controls[0]
 }
 
 /** Which of a recipe's settings its model takes (`takes`); `sampler` is the sampler, the scheduler and the shift. */

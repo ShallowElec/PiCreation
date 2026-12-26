@@ -42,6 +42,7 @@ import { SERVER_MACHINE } from './shared/calls/machines'
 import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
   capabilitiesOf,
+  controlFor,
   fitBlocker,
   hintsAt,
   inputIssue,
@@ -552,11 +553,11 @@ export function requestFor(
   const role = (name: Input['role']) => job.inputs.find((i) => i.role === name)
   const [init, control, first, last] = [role('init'), role('control'), role('first'), role('last')]
   const references = job.inputs.filter((i) => i.role === 'reference')
-  const adapter = r.control.adapter || catalog.controls[0]?.id
+  const info = 'models' in catalog ? catalog : catalog.offering
+  const on = 'models' in catalog ? undefined : catalog.on
+  const adapter = control && (r.control.adapter || controlFor(info, r.model, catalog.controls, on)?.id)
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
-  // A decision must refer to exactly the layout the selected engine will receive.
-  const values = currentValues(r)
-  const plugins = 'models' in catalog ? visibleValues(values, catalog, r) : visibleValues(values, catalog.offering, r, catalog.on)
+  const plugins = visibleValues(currentValues(r), info, r, init ? 'redraw' : references.length ? 'reference' : 'generate', on)
   return {
     kind: r.output,
     ...sampling(r),
@@ -1622,7 +1623,9 @@ export class Backends {
       return [{ kind, id, name: choice.name, ...(sha256 ? { sha256 } : {}) }]
     }
     // The adapter a request gets, as requestFor picks it: only a run with a layout input uses one.
-    const adapter = job.inputs.some((i) => i.role === 'control') ? r.control.adapter || catalog.controls[0]?.id : undefined
+    const adapter = job.inputs.some((i) => i.role === 'control')
+      ? r.control.adapter || controlFor(catalog, r.model, catalog.controls)?.id
+      : undefined
     return {
       backend: { id: declared.id, plugin: declared.plugin, version: declared.version },
       ...(catalog.engine ? { engine: { name: catalog.engine.name, version: catalog.engine.version } } : {}),

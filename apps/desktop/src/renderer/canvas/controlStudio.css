@@ -1,0 +1,101 @@
+.control-studio {
+  & .layout-tools button:last-child {
+    margin-left: 0;
+  }
+
+  & .layout-heading strong {
+    color: var(--ui-ink);
+  }
+
+  & .layout-hint {
+    flex-wrap: wrap;
+    max-height: 20dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+
+  & .control-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 6px;
+    color: var(--ui-dim);
+  }
+
+  & .btn[aria-pressed='true'] {
+    color: var(--pia-sun);
+    background: color-mix(in srgb, var(--pia-sun) 12%, transparent);
+  }
+
+  & .control-filename {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & .slider {
+    width: 100%;
+  }
+
+  & input[type='range'] {
+    min-width: 0;
+    flex: 1;
+    accent-color: var(--pia-sun);
+  }
+
+  & input[type='checkbox'] {
+    vertical-align: middle;
+    accent-color: var(--pia-sun);
+    margin: 0 6px 0 0;
+  }
+}
+
+.control-paper {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  box-shadow:
+    0 0 0 1px #ffffff2e,
+    0 4px 18px #0004;
+
+  & > canvas,
+  & > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    touch-action: none;
+  }
+
+  & > img {
+    pointer-events: none;
+    mix-blend-mode: screen;
+  }
+
+  &[data-kind='lineart'] > img {
+    mix-blend-mode: multiply;
+  }
+
+  &:is([data-kind='pose'], [data-kind='lineart'], [data-kind='scribble']) > canvas {
+    cursor: crosshair;
+  }
+
+  & > button {
+    position: absolute;
+  }
+}
+
+.control-joint {
+  position: absolute;
+  width: 16px;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  border: 1px solid white;
+  box-shadow: 0 0 0 1px #0008;
+  pointer-events: none;
+}

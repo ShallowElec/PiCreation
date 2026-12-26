@@ -8,6 +8,7 @@ import type { ControlChoice, ModelRef } from '@picreation/plugin-api'
 import { thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
+  controlFor,
   inputEdges,
   inputSlot,
   modelInputs,
@@ -122,7 +123,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const text = promptSource(doc, id)
   // The pickers list what the backend that runs the recipe's model offers, which need not be the active one.
   const offers = offersFor(backend, recipe.model)
-  const family = backend.models.find((m) => m.id === recipe.model)?.family
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const family = model?.family
+  const studio = !!model?.capabilities.includes('control-studio')
   const unused = byFamily(
     offers.loras.filter((l) => !recipe.loras.some((x) => x.id === l.id)),
     family,
@@ -335,7 +338,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                 store={store}
                 recipe={recipe}
                 input={r}
-                controls={offers.controls}
+                controls={studio ? offers.controls.filter((c) => c.family === family) : offers.controls}
+                studio={studio}
+                fallback={controlFor(backend, recipe.model, offers.controls)}
                 family={family}
                 all={all}
                 onAll={setAll}
@@ -484,6 +489,8 @@ function ControlFields({
   recipe,
   input,
   controls,
+  studio,
+  fallback,
   family,
   all,
   onAll,
@@ -493,13 +500,14 @@ function ControlFields({
   recipe: Recipe
   input: MediaAsset | null | undefined
   controls: ControlChoice[]
+  studio: boolean
+  fallback: ControlChoice | undefined
   family: string | undefined
   all: boolean
   onAll(all: boolean): void
   set(patch: Partial<Recipe>): void
 }) {
-  // No adapter picked runs with the backend's first, whatever its family, so that is the one shown picked.
-  const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? controls[0]
+  const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? fallback
   const listed = byFamily(controls, family, all, adapter?.id)
   const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
   const takeFor = (from: 'picture' | 'map') => set({ control: withLayout(recipe, from).control })
@@ -551,30 +559,53 @@ function ControlFields({
           onCommit={(strength) => change({ strength })}
         />
       </Field>
-      <Field label="介入时机">
-        <Slider
-          name="介入时机"
-          value={recipe.control.start}
-          min={0}
-          max={1}
-          step={0.05}
-          format={fixed(2)}
-          onCommit={(start) => change({ start: Math.min(start, recipe.control.end) })}
-        />
-      </Field>
-      <Field label="终止时机">
-        <Slider
-          name="终止时机"
-          value={recipe.control.end}
-          min={0}
-          max={1}
-          step={0.05}
-          format={fixed(2)}
-          onCommit={(end) => change({ end: Math.max(end, recipe.control.start) })}
-        />
-      </Field>
+      {studio ? (
+        recipe.control.start !== 0 || recipe.control.end !== 1 ? (
+          <button type="button" className="link" onClick={() => change({ start: 0, end: 1 })}>
+            改为全程生效
+          </button>
+        ) : (
+          <p className="quiet">构图全程生效</p>
+        )
+      ) : (
+        <>
+          <Field label="介入时机">
+            <Slider
+              name="介入时机"
+              value={recipe.control.start}
+              min={0}
+              max={1}
+              step={0.05}
+              format={fixed(2)}
+              onCommit={(start) => change({ start: Math.min(start, recipe.control.end) })}
+            />
+          </Field>
+          <Field label="终止时机">
+            <Slider
+              name="终止时机"
+              value={recipe.control.end}
+              min={0}
+              max={1}
+              step={0.05}
+              format={fixed(2)}
+              onCommit={(end) => change({ end: Math.max(end, recipe.control.start) })}
+            />
+          </Field>
+        </>
+      )}
     </>
   )
 }
 
-const controlKindName: Record<string, string> = { depth: '深度', color: '颜色' }
+const controlKindName: Record<string, string> = {
+  depth: '深度',
+  color: '颜色',
+  pose: '姿态',
+  scribble: '涂鸦',
+  canny: '轮廓',
+  lineart: '线稿',
+  gray: '灰度',
+  hed: '柔和边缘',
+  mlsd: '直线',
+  'tile-upscale': '分块放大',
+}

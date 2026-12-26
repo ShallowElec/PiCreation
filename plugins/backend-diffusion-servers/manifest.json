@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.diffusion-servers",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "license": "Apache-2.0",
   "name": "Tela、SGLang Diffusion、Multimodal.cpp 与 audio.cpp",
   "description": "安装 Tela、Multimodal.cpp 或 audio.cpp，也可以连接已有绘图和视频服务。配音、拟音、字幕和声音修复模型按需下载。",
@@ -21,7 +21,7 @@
       {
         "id": "tela",
         "name": "Tela",
-        "description": "在 NVIDIA 显卡上用 MiniMax-H3 生成有声视频，也可连接已有的 Tela 服务。",
+        "description": "用 Ideogram 4.6 布局、配色和编辑图片，或用 MiniMax-H3 生成有声视频。支持本机 NVIDIA 显卡和已有的 Tela 服务。",
         "credentialKeys": ["telaUrl", "telaKey"],
         "components": ["ffmpeg"],
         "variants": [

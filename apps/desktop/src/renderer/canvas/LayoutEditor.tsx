@@ -1,23 +1,33 @@
 import { equal } from '@picreation/core'
-import { thumbUrl } from '@picreation/kernel/shared/api'
+import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { readFilm } from '@picreation/kernel/shared/film'
 import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
-import { regionPatch, regionProblem, regionsOf, type Region } from '@picreation/kernel/shared/regions'
+import {
+  layoutPatch,
+  regionPatch,
+  regionProblem,
+  regionsOf,
+  styleOf,
+  type IdeogramStyle,
+  type Region,
+} from '@picreation/kernel/shared/regions'
 import { readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { RecipeEdit } from '../actions'
-import { Area, Close, Eye, Frame, Off, People, Picture, Pointer, Text, Trash, Undo } from '../icons'
+import { Area, ChevronDown, Close, Crosshair, Eye, Frame, Off, People, Picture, Pointer, Text, Trash, Undo } from '../icons'
 import { holdModal } from '../modal'
 import { useStore, type Store } from '../store'
 import { LayoutAssistant } from './LayoutAssistant'
+import { Palette, type PaletteScope } from './Palette'
 import './layoutEditor.css'
 
 type Label = Region['label']
 type Box = Region['bbox']
 type Plan = { regions: Region[]; prompt: string }
-type Selection = { index: number; focus?: boolean; tool?: Label }
+type Sampling = { scope: PaletteScope; x: number; y: number; phase: 'loading' | 'queued' | 'ready' | 'failed'; problem?: string }
+type Selection = { index: number; focus?: boolean; tool?: Label; sampling?: Sampling }
 const names = { object: '物体', character: '人物', text: '文字' }
 const icons = { object: Area, character: People, text: Text }
 const labels: Label[] = ['object', 'character', 'text']
@@ -36,11 +46,14 @@ function forRecipe(regions: Region[]): Region[] {
 }
 
 /** Match the centred, uncropped trace on the board, including the empty margins around a different aspect ratio. */
-function onTrace(plan: Plan, ratio: number): Plan {
+function traceBounds(ratio: number) {
   const w = Math.min(1, ratio)
   const h = Math.min(1, 1 / ratio)
-  const x = (1 - w) / 2
-  const y = (1 - h) / 2
+  return { x: (1 - w) / 2, y: (1 - h) / 2, w, h }
+}
+
+function onTrace(plan: Plan, ratio: number): Plan {
+  const { x, y, w, h } = traceBounds(ratio)
   return {
     ...plan,
     regions: plan.regions.map(({ bbox: [l, t, r, b], ...rest }) => ({
@@ -50,6 +63,105 @@ function onTrace(plan: Plan, ratio: number): Plan {
   }
 }
 
+/** Sample the original, not the lossy thumbnail, its grid or its margins. */
+function traceColor(image: HTMLImageElement, rect: DOMRect, a: number, b: number): { color: string } | { problem: string } {
+  const { naturalWidth: width, naturalHeight: height } = image
+  const unreadable = { problem: '无法读取底板颜色，请更换底板或手动输入色值' }
+  if (!width || !height) return unreadable
+  const { x, y, w, h } = traceBounds(width / height / (rect.width / rect.height))
+  const left = Math.floor(((a - x) / w) * width)
+  const top = Math.floor(((b - y) / h) * height)
+  if (left < 0 || top < 0 || left >= width || top >= height) return { problem: '这里是留白，请点按底板图片' }
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 1
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return unreadable
+  try {
+    ctx.drawImage(image, left, top, 1, 1, 0, 0, 1, 1)
+    const data = ctx.getImageData(0, 0, 1, 1).data
+    if (!data[3]) return { problem: '这里是透明区域，请换个位置' }
+    const hex = (n: number) => n.toString(16).padStart(2, '0')
+    return { color: `#${hex(data[0]!)}${hex(data[1]!)}${hex(data[2]!)}`.toUpperCase() }
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error
+    return unreadable
+  }
+}
+
+function withPalette<T extends Region | IdeogramStyle>(item: T, colors: string[]): T {
+  const next = { ...item }
+  if (colors.length) next.palette = colors
+  else delete next.palette
+  return next
+}
+
+function StyleDetails({ style, change }: { style: IdeogramStyle; change(style: IdeogramStyle): void }) {
+  const [custom, setCustom] = useState(!!style.medium && style.medium !== 'photograph')
+  const photo = !style.medium?.trim() || style.medium.trim() === 'photograph'
+  const set = (key: Exclude<keyof IdeogramStyle, 'palette'>, value: string) => {
+    const next = { ...style }
+    if (value) next[key] = value
+    else delete next[key]
+    change(next)
+  }
+  return (
+    <details className="layout-style step-more">
+      <summary>
+        背景与风格 <ChevronDown />
+        {(style.background || style.aesthetics || style.lighting || style.medium || style.photo) && <small>已设置</small>}
+      </summary>
+      <div>
+        <label>
+          背景
+          <textarea
+            rows={2}
+            placeholder="远处的雪山与松林"
+            value={style.background ?? ''}
+            onChange={(e) => set('background', e.target.value)}
+          />
+        </label>
+        <label>
+          美学
+          <input placeholder="极简、复古" value={style.aesthetics ?? ''} onChange={(e) => set('aesthetics', e.target.value)} />
+        </label>
+        <label>
+          光线
+          <input placeholder="清晨的侧逆光" value={style.lighting ?? ''} onChange={(e) => set('lighting', e.target.value)} />
+        </label>
+        <label>
+          媒介
+          <select
+            value={custom ? 'custom' : (style.medium ?? '')}
+            onChange={(e) => {
+              setCustom(e.target.value === 'custom')
+              set('medium', e.target.value === 'photograph' ? 'photograph' : '')
+            }}
+          >
+            <option value="">自动</option>
+            <option value="photograph">摄影</option>
+            <option value="custom">自填媒介</option>
+          </select>
+        </label>
+        {custom && (
+          <label>
+            自填媒介
+            <input placeholder="水彩、插画或油画" value={style.medium ?? ''} onChange={(e) => set('medium', e.target.value)} />
+          </label>
+        )}
+        <label>
+          {photo ? '摄影描述' : '艺术风格'}
+          <input
+            placeholder={photo ? '镜头、景深和颗粒感' : '柔和的水彩晕染'}
+            value={style.photo ?? ''}
+            onChange={(e) => set('photo', e.target.value)}
+          />
+        </label>
+        {photo && !style.medium?.trim() && <small>只填摄影描述时，媒介默认为摄影。</small>}
+      </div>
+    </details>
+  )
+}
+
 interface CardLayout {
   store: Store
   edit: RecipeEdit
@@ -57,6 +169,7 @@ interface CardLayout {
   words: string
   from: string | undefined
   mode: TextMode | undefined
+  ideogram?: boolean
 }
 
 export function LayoutButton(props: CardLayout) {
@@ -70,7 +183,7 @@ export function LayoutButton(props: CardLayout) {
         className="layout-trigger"
         aria-haspopup="dialog"
         aria-label={`布局 ${count}`}
-        data-tip="画框安排物体、人物和文字"
+        data-tip={props.ideogram ? '安排区域、配色和风格' : '画框安排物体、人物和文字'}
         onClick={() => setOpen(true)}
       >
         <Frame /> 布局 <span>{count}</span>
@@ -80,11 +193,32 @@ export function LayoutButton(props: CardLayout) {
   )
 }
 
-function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: CardLayout & { saved: Region[]; close(): void }) {
+function LayoutEditor({
+  store,
+  edit,
+  recipe,
+  words,
+  from,
+  mode,
+  ideogram = false,
+  saved,
+  close,
+}: CardLayout & { saved: Region[]; close(): void }) {
   const incoming = useStore(store, (s) => (from ? readText(s.doc.nodes[from])?.text : undefined))
   const linked = from !== undefined && replacesOwn(incoming ?? '', mode)
-  const [start] = useState(() => ({ recipe, prompt: linked ? (incoming ?? '') : words, linked, regions: saved }))
+  const savedStyle = useMemo<IdeogramStyle>(() => (ideogram ? styleOf(recipe) : {}), [ideogram, recipe])
+  const [start] = useState(() => ({
+    recipe,
+    prompt: linked ? (incoming ?? '') : words,
+    linked,
+    regions: saved,
+    ideogram,
+    style: savedStyle,
+  }))
   const [plan, setPlan] = useState<Plan>(start)
+  const [style, setStyle] = useState(start.style)
+  // A replacement can reuse the selected index but must not inherit its unfinished colour input.
+  const [revision, setRevision] = useState(0)
   const [before, setBefore] = useState<Plan>()
   const [asset, setAsset] = useState<string>()
   const [traceRatio, setTraceRatio] = useState<number>()
@@ -116,19 +250,48 @@ function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: 
 
   const update = (index: number, region: Region) => setPlan({ prompt, regions: regions.with(index, region) })
   const remove = (index: number) => {
+    if (index === selected) setRevision((n) => n + 1)
     setPlan({ prompt, regions: regions.toSpliced(index, 1) })
     choose({ index: index < selected ? selected - 1 : Math.min(selected, regions.length - 2) })
   }
   const replace = (next: Plan) => {
+    setRevision((n) => n + 1)
     setPicking(false)
     setPlan(start.linked ? { ...next, prompt: start.prompt } : next)
     choose({ index: 0 })
     setChecked(false)
   }
+  const sample = (scope?: PaletteScope) => {
+    setPicking(false)
+    choose({ index: selected, tool: choice.tool, sampling: scope && { scope, x: 0.5, y: 0.5, phase: 'loading' } })
+  }
+  const colorsOf = (scope: PaletteScope) => (scope === '全图' ? style : current)?.palette
+  const changePalette = (scope: PaletteScope, colors: string[]) => {
+    if (choice.sampling) sample()
+    if (scope === '全图') setStyle(withPalette(style, colors))
+    else if (current) update(selected, withPalette(current, colors))
+  }
+  const palette = (scope: PaletteScope) => {
+    const sampling = choice.sampling?.scope === scope
+    return (
+      <Palette
+        key={scope === '区域' ? revision : scope}
+        scope={scope}
+        colors={colorsOf(scope)}
+        global={scope === '区域' ? style.palette : undefined}
+        sampling={sampling}
+        sample={traceRatio ? () => sample(sampling ? undefined : scope) : undefined}
+        change={(colors) => changePalette(scope, colors)}
+      />
+    )
+  }
+  const styled = ideogram && !equal(style, start.style)
   const reword = !start.linked && prompt !== start.prompt
   // A different plugin's settings may have changed in the meantime. Patch the live recipe, not the opening snapshot.
   const conflict =
     recipe.model !== start.recipe.model ||
+    ideogram !== start.ideogram ||
+    (styled && !equal(savedStyle, start.style)) ||
     width !== recipe.width ||
     height !== recipe.height ||
     linked !== start.linked ||
@@ -145,10 +308,11 @@ function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: 
     }
     const next = forRecipe(regions)
     const drawn = !equal(next, start.regions)
-    if (drawn || reword) {
+    if (styled || drawn || reword) {
+      const patch = styled ? layoutPatch(recipe, drawn ? next : saved, style) : drawn ? regionPatch(recipe, next) : {}
       edit.set(
-        { ...(drawn && regionPatch(recipe, next)), ...(reword && { prompt }) },
-        { ...(drawn && { plugins: recipe.plugins }), ...(reword && { prompt: start.recipe.prompt }) },
+        { ...patch, ...(reword && { prompt }) },
+        { ...((styled || drawn) && { plugins: recipe.plugins }), ...(reword && { prompt: start.recipe.prompt }) },
       )
     }
     close()
@@ -163,7 +327,8 @@ function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: 
       aria-modal="true"
       onCancel={(e) => {
         e.preventDefault()
-        if (picking) setPicking(false)
+        if (choice.sampling) sample()
+        else if (picking) setPicking(false)
         else close()
       }}
       onKeyDown={stop}
@@ -207,7 +372,15 @@ function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: 
         }}
         loaded={setTraceRatio}
         picking={picking}
-        showPicker={setPicking}
+        showPicker={(show) => {
+          if (choice.sampling) choose({ index: selected, tool: choice.tool })
+          setPicking(show)
+        }}
+        onColor={(scope, color) => {
+          const colors = colorsOf(scope) ?? []
+          if (colors.includes(color)) return `${color} 已在${scope}调色板中`
+          changePalette(scope, [...colors, color])
+        }}
         width={width}
         height={height}
         regions={regions}
@@ -233,7 +406,15 @@ function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: 
               onChange={(e) => setPlan({ regions, prompt: e.target.value })}
             />
           </label>
-          {from && <small>{start.linked ? '整体描述来自外接文本，只应用区域。' : '生成时还会拼接已连接的提示词片段。'}</small>}
+          {from && (
+            <small>
+              {start.linked
+                ? ideogram
+                  ? '整体描述来自外接文本，仍可调整区域和风格。'
+                  : '整体描述来自外接文本，只应用区域。'
+                : '生成时还会拼接已连接的提示词片段。'}
+            </small>
+          )}
           <LayoutAssistant
             key={asset ?? ''}
             store={store}
@@ -258,6 +439,8 @@ function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: 
               <Undo /> 撤销替换
             </button>
           )}
+          {ideogram && palette('全图')}
+          {ideogram && <StyleDetails style={style} change={setStyle} />}
         </section>
         {current && (
           <section key={selected} data-kind={current.label}>
@@ -308,6 +491,7 @@ function LayoutEditor({ store, edit, recipe, words, from, mode, saved, close }: 
                 onChange={(e) => update(selected, { ...current, caption: e.target.value })}
               />
             </label>
+            {ideogram && palette('区域')}
           </section>
         )}
         {regions.length > 0 && (
@@ -415,6 +599,7 @@ interface Board {
   loaded(ratio: number): void
   picking: boolean
   showPicker(show: boolean): void
+  onColor(scope: PaletteScope, color: string): string | undefined
   width: number
   height: number
   regions: Region[]
@@ -433,6 +618,7 @@ function LayoutBoard({
   loaded,
   picking,
   showPicker,
+  onColor,
   width,
   height,
   regions,
@@ -442,12 +628,26 @@ function LayoutBoard({
   remove,
   add,
 }: Board) {
-  const { index: selected, tool } = choice
+  const { index: selected, tool, sampling } = choice
   const [opacity, setOpacity] = useState(65)
   const [trace, setTrace] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [preview, setPreview] = useState<{ index: number; box: Box }>()
   const drag = useRef<Drag | null>(null)
   const board = useRef<HTMLDivElement>(null)
+  const originalImage = useRef<HTMLImageElement>(null)
+  const samplingScope = sampling?.scope
+  useLayoutEffect(() => {
+    if (samplingScope) board.current?.focus({ preventScroll: true })
+  }, [samplingScope])
+  const sampleAt = (rect: DOMRect, x: number, y: number) => {
+    const source = originalImage.current
+    if (!sampling || !source || sampling.phase === 'failed') return
+    // The click belongs to this selection only. Changing tools, trace or region discards it with the sampler.
+    if (!source.complete) return choose({ ...choice, sampling: { ...sampling, x, y, phase: 'queued' } })
+    const result = traceColor(source, rect, x, y)
+    const problem = 'problem' in result ? result.problem : onColor(sampling.scope, result.color)
+    if (problem) choose({ ...choice, sampling: { ...sampling, x, y, phase: 'ready', problem } })
+  }
   const create = (bbox: Box, focus: boolean) => add({ label: tool ?? 'object', caption: '', bbox }, focus)
   const arm = (label?: Label) => {
     showPicker(false)
@@ -459,6 +659,7 @@ function LayoutBoard({
     const rect = e.currentTarget.getBoundingClientRect()
     const x = clamp((e.clientX - rect.left) / rect.width, 0, 1)
     const y = clamp((e.clientY - rect.top) / rect.height, 0, 1)
+    if (sampling) return sampleAt(rect, x, y)
     const corner = (e.target as HTMLElement).dataset.corner
     // A drag takes the selected box; successive clicks step down the stack, even through identical boxes.
     const hits: number[] = []
@@ -480,7 +681,7 @@ function LayoutBoard({
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const g = drag.current
     if (!g || e.pointerId !== g.pointer) return
-    if (g.regions !== regions) return cancel()
+    if (sampling || g.regions !== regions) return cancel()
     const { rect, x, y, index, corner } = g
     const a = clamp((e.clientX - rect.left) / rect.width, 0, 1)
     const b = clamp((e.clientY - rect.top) / rect.height, 0, 1)
@@ -524,13 +725,13 @@ function LayoutBoard({
   return (
     <div className="layout-workspace">
       <div className="layout-tools" role="group" aria-label="画框工具">
-        <button type="button" aria-label="选择" aria-pressed={!tool} onClick={() => arm()}>
+        <button type="button" aria-label="选择" aria-pressed={!tool && !sampling} onClick={() => arm()}>
           <Pointer />
         </button>
         {labels.map((label) => {
           const Icon = icons[label]
           return (
-            <button type="button" key={label} data-kind={label} aria-pressed={tool === label} onClick={() => arm(label)}>
+            <button type="button" key={label} data-kind={label} aria-pressed={tool === label && !sampling} onClick={() => arm(label)}>
               <Icon /> {names[label]}
             </button>
           )
@@ -542,10 +743,13 @@ function LayoutBoard({
       <div className="layout-surface">
         <div
           ref={board}
-          className={`layout-board${tool ? ' drawing' : ''}`}
+          className={`layout-board${sampling ? ' sampling' : tool ? ' drawing' : ''}`}
           role="group"
           aria-label="布局画板"
-          aria-description="回车添加或编辑区域，方向键移动，按住 Shift 缩放，Delete 删除"
+          aria-busy={sampling && (sampling.phase === 'loading' || sampling.phase === 'queued')}
+          aria-description={
+            sampling ? '方向键移动取色点，回车取色，Esc 取消' : '回车添加或编辑区域，方向键移动，按住 Shift 缩放，Delete 删除'
+          }
           tabIndex={picking ? -1 : 0}
           style={{ width: `min(100cqw, ${(100 * width) / height}cqh)`, aspectRatio: `${width} / ${height}` }}
           onPointerDown={press}
@@ -563,6 +767,22 @@ function LayoutBoard({
               }
               return
             }
+            const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')
+            const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')
+            if (sampling) {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                sampleAt(e.currentTarget.getBoundingClientRect(), sampling.x, sampling.y)
+              } else if (dx || dy) {
+                e.preventDefault()
+                const step = e.shiftKey ? 10 : 1
+                const x = clamp(sampling.x + (dx * step) / width, 0, 1 - Number.EPSILON)
+                const y = clamp(sampling.y + (dy * step) / height, 0, 1 - Number.EPSILON)
+                const phase = sampling.phase === 'queued' ? 'loading' : sampling.phase
+                if (phase !== 'failed') choose({ ...choice, sampling: { scope: sampling.scope, x, y, phase } })
+              }
+              return
+            }
             const r = regions[selected]
             if (e.key === 'Enter') {
               e.preventDefault()
@@ -571,8 +791,6 @@ function LayoutBoard({
             } else if (r && (e.key === 'Delete' || e.key === 'Backspace')) remove(selected)
             else if (r && !r.hidden && e.key.startsWith('Arrow')) {
               e.preventDefault()
-              const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')
-              const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')
               update(selected, { ...r, bbox: reshape(r.bbox, dx / width, dy / height, e.shiftKey ? 'se' : undefined, width, height) })
             }
           }}
@@ -583,7 +801,7 @@ function LayoutBoard({
               src={thumbUrl(asset, 1024)}
               alt="描图底板"
               draggable={false}
-              style={{ opacity: opacity / 100 }}
+              style={{ opacity: sampling ? 1 : opacity / 100, visibility: sampling?.phase === 'ready' ? 'hidden' : undefined }}
               onLoad={({ currentTarget }) => {
                 loaded(currentTarget.naturalWidth / currentTarget.naturalHeight)
                 setTrace('ready')
@@ -591,8 +809,36 @@ function LayoutBoard({
               onError={() => setTrace('failed')}
             />
           )}
-          {regions.map((r, i) => !r.hidden && outline(i, r))}
-          {preview?.index === regions.length && outline(regions.length, { label: tool ?? 'object', caption: '', bbox: preview.box })}
+          {sampling && asset && (
+            <img
+              key={`${asset}:${sampling.scope}`}
+              ref={originalImage}
+              src={assetUrl(asset)}
+              alt="取色原图"
+              draggable={false}
+              style={{ visibility: sampling.phase === 'ready' ? 'visible' : 'hidden' }}
+              onLoad={({ currentTarget }) => {
+                if (currentTarget !== originalImage.current) return
+                if (sampling.phase === 'queued') sampleAt(currentTarget.getBoundingClientRect(), sampling.x, sampling.y)
+                else choose({ ...choice, sampling: { ...sampling, phase: 'ready' } })
+              }}
+              onError={({ currentTarget }) => {
+                if (currentTarget === originalImage.current) {
+                  choose({ ...choice, sampling: { ...sampling, phase: 'failed', problem: '原图未加载，请更换底板或手动输入色值' } })
+                }
+              }}
+            />
+          )}
+          {sampling ? (
+            <span className="layout-sample-point" style={{ left: percent(sampling.x), top: percent(sampling.y) }}>
+              <Crosshair />
+            </span>
+          ) : (
+            <>
+              {regions.map((r, i) => !r.hidden && outline(i, r))}
+              {preview?.index === regions.length && outline(regions.length, { label: tool ?? 'object', caption: '', bbox: preview.box })}
+            </>
+          )}
         </div>
         {picking && (
           <TracePicker
@@ -606,7 +852,24 @@ function LayoutBoard({
         )}
       </div>
       <div className="layout-hint">
-        {asset ? (
+        {sampling ? (
+          <>
+            {sampling.problem ? (
+              <span role="alert">{sampling.problem}</span>
+            ) : (
+              <span role="status">
+                {sampling.phase === 'loading'
+                  ? '正在载入取色原图…'
+                  : sampling.phase === 'queued'
+                    ? '原图载入后将在所选位置取色…'
+                    : `点按底板为${sampling.scope}取色，或用方向键和回车`}
+              </span>
+            )}
+            <button type="button" aria-label="取消取色" onClick={() => choose({ index: selected, tool })}>
+              取消取色 <Close size={16} />
+            </button>
+          </>
+        ) : asset ? (
           <>
             {trace === 'failed' ? (
               <span role="alert">底板未加载，请更换图片</span>
