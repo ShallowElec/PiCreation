@@ -70,7 +70,13 @@ export class Room {
     } else if (direct) state.easyTier = 'fallback'
   }
 
-  stopDirect() {
+  componentChanged(path: string | undefined) {
+    const { direct } = this.#members
+    if (!direct || path === direct.executable) return
+    // A replacement core does not inherit this room's pending offer or its active stream.
+    delete this.#members.direct
+    delete this.#members.keys
+    this.#offer = undefined
     if (this.state.easyTier === 'connected') this.pause('EasyTier 直连已停用')
     else this.#fallback()
   }
@@ -81,12 +87,12 @@ export class Room {
     this.#attempt?.abort()
   }
 
-  async #connect(dial: DirectConnect, secret: Buffer, peer: string) {
+  async #connect(direct: DirectConnect, secret: Buffer, peer: string) {
     const attempt = (this.#attempt = new AbortController())
     const timer = setTimeout(() => this.#fallback(), 15_000).unref()
     let socket: TLSSocket
     try {
-      socket = await dial(this.state.owner, secret, attempt.signal)
+      socket = await direct.dial(this.state.owner, secret, attempt.signal)
     } catch {
       this.#fallback()
       return

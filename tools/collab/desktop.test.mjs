@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { duplexPair, PassThrough, Readable } from 'node:stream'
@@ -163,6 +163,49 @@ it('requires an installed plugin and local consent on both devices before discov
   expect((await owner.peerPoll(room)).state.easyTier).toBe('fallback')
   expect(easyTierSocket).not.toHaveBeenCalled()
   await expect(owner.peerEasyTier(false)).rejects.toThrow('先结束')
+})
+
+it.each(['during invitation', 'before approval', 'on core replacement'])('withdraws EasyTier consent %s', async (change) => {
+  // Exercise the real component events. Removing the download leaves a usable system core.
+  await Promise.all([owner.close(), member.close()])
+  for (const name of ['owner', 'member']) {
+    const dir = join(directory, name, 'installed-plugins', 'picreation.easytier')
+    await mkdir(join(dir, 'host'), { recursive: true })
+    await copyFile(new URL('../../plugins/easytier/manifest.json', import.meta.url), join(dir, 'manifest.json'))
+    await writeFile(
+      join(dir, 'host/index.ts'),
+      `export function activate(context) {
+        let ours = { path: process.execPath + '.download' }
+        context.components.provide('easytier-core', {
+          system: async () => ({ path: process.execPath }),
+          ours: async () => ours,
+          remove: async () => { ours = null },
+        })
+      }`,
+    )
+  }
+  owner = await desktop('owner')
+  member = await desktop('member')
+  for (const app of [owner, member]) {
+    await vi.waitFor(async () => expect((await app.peerSettings()).easyTier).toBe('available'))
+    await app.peerEasyTier(true)
+  }
+  if (change === 'during invitation') {
+    const open = service.open.bind(service)
+    vi.spyOn(service, 'open').mockImplementation(async (request, response) => {
+      if (request.url.endsWith('/invite')) await owner.enablePlugin('picreation.easytier', false)
+      return open(request, response)
+    })
+  }
+  const { room, invite } = await owner.peerHost('edit')
+  await accept(member, 'invite', invite)
+  const { state } = await waiting(owner, room, (r) => r.state.phase === 'checking')
+  expect(JSON.parse(sent.find((r) => r.url.endsWith('/join')).body).easyTier).toMatch(/^offer\./)
+  if (change === 'before approval') await owner.enablePlugin('picreation.easytier', false)
+  if (change === 'on core replacement') await owner.componentRemove('easytier-core')
+  await owner.peerApprove(room, state.request)
+  expect(JSON.parse(sent.find((r) => r.url.endsWith('/approve')).body)).not.toHaveProperty('easyTier')
+  await waiting(member, room, (r) => r.state.phase === 'approved' && r.state.easyTier === 'fallback')
 })
 
 it('keeps a signed edit on the approved direct stream and closes it with the room', async () => {

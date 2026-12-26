@@ -23,6 +23,46 @@ it('rejects an oversized direct frame before receiving its delimiter', async () 
   peer.destroy()
 })
 
+it('keeps sending heartbeats during a slow sync and only counts idle time after reading resumes', async () => {
+  vi.useFakeTimers()
+  const [socket, peer] = duplexPair()
+  const started = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  try {
+    const frames: string[] = []
+    const reading = receiveDirect(socket, async (frame) => {
+      frames.push(frame)
+      if (frame === 'first') {
+        started.resolve()
+        await resume.promise
+      }
+    })
+    const received = Promise.allSettled([reading])
+    let pulses = ''
+    peer.setEncoding('utf8').on('data', (text: string) => (pulses += text))
+    peer.write('first\n')
+    await started.promise
+    peer.write('\nsecond\n')
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(pulses).toBe('\n\n\n\n\n')
+    expect(frames).toEqual(['first'])
+    expect(socket.destroyed).toBe(false)
+
+    resume.resolve()
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(frames).toEqual(['first', 'second'])
+    expect(socket.destroyed).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(socket.destroyed).toBe(true)
+    await received
+  } finally {
+    resume.resolve()
+    peer.destroy()
+    socket.destroy()
+    vi.useRealTimers()
+  }
+})
+
 it('closes a silent forward even if the local end is still accepting heartbeats', async () => {
   vi.useFakeTimers()
   const [socket, peer] = duplexPair()

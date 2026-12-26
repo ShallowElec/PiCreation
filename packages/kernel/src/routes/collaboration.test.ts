@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { stun } from '../collaboration/trust'
+import { EASY_TIER_PLUGIN } from '../plugins'
+import type { ComponentInfo } from '../shared/api'
 import type { PeerRoom, PeerUpdate } from '../shared/calls/collaboration'
 import { collaborationRoutes } from './collaboration'
 
@@ -11,6 +13,7 @@ const fake = vi.hoisted(() => {
     readonly state: PeerRoom
     readonly caller?: string
     leave = vi.fn(async () => {})
+    componentChanged = vi.fn()
     pause = vi.fn((reason?: string) => {
       this.state.phase = 'paused'
       if (reason) this.state.error = reason
@@ -30,7 +33,9 @@ const fake = vi.hoisted(() => {
     sync = vi.fn()
   }
   const vault = {
-    read: () => ({ preferences: { enabled: 'yes', origin: 'https://collab.example.test', tls: 'pin', serviceId: randomUUID() } }),
+    read: () => ({
+      preferences: { enabled: 'yes', easyTier: 'yes', origin: 'https://collab.example.test', tls: 'pin', serviceId: randomUUID() },
+    }),
     change: vi.fn(async () => {}),
   }
   const api = {
@@ -74,11 +79,19 @@ vi.mock('../collaboration/client', () => ({
 }))
 
 const caller = { client: 'desktop' }
+const core: ComponentInfo = {
+  id: 'easytier-core',
+  owner: EASY_TIER_PLUGIN,
+  name: 'EasyTier',
+  purpose: '直连',
+  state: 'installed',
+  path: '/bin/easytier-core',
+}
 
-function serve(current?: () => unknown) {
+function serve(current?: () => unknown, components: ComponentInfo[] = []) {
   const project = { project: { dir: '/projects/one' } }
   return collaborationRoutes(
-    { current: current ?? (() => project), dataDir: '/data', proxy: () => '' } as never,
+    { current: current ?? (() => project), dataDir: '/data', proxy: () => '', components: { list: () => components } } as never,
     { present: () => true } as never,
     {} as never,
   )
@@ -118,6 +131,45 @@ it('ends every room that belongs to a disconnected desktop', async () => {
   await routes.disconnected('desktop')
 
   expect(fake.rooms.every((room) => room.leave.mock.calls.length === 1)).toBe(true)
+})
+
+it.each(['disconnect', 'shutdown'])('revokes all rooms before a slow, failed close on %s', async (event) => {
+  const routes = serve()
+  await routes.handlers.peerHost('edit', caller)
+  const second = await routes.handlers.peerHost('view', caller)
+  const pending = Promise.withResolvers<void>()
+  fake.rooms[0]?.leave.mockReturnValueOnce(pending.promise)
+
+  const closing = event === 'disconnect' ? routes.disconnected(caller.client) : routes.close()
+  expect(fake.rooms.map((room) => room.state.phase)).toEqual(['paused', 'paused'])
+  expect(() => routes.handlers.peerPoll(second.room, caller)).toThrow('协作已结束')
+  expect(fake.rooms[0]?.leave).toHaveBeenCalledOnce()
+  expect(fake.rooms[1]?.leave).not.toHaveBeenCalled()
+
+  pending.reject(new Error('关闭失败'))
+  await expect(closing).rejects.toThrow('关闭失败')
+  expect(fake.rooms[1]?.leave).toHaveBeenCalledOnce()
+})
+
+it('blocks handshakes and settings changes while an EasyTier opt-out is being saved', async () => {
+  const routes = serve(undefined, [core])
+  const writing = Promise.withResolvers<void>()
+  const saved = Promise.withResolvers<void>()
+  fake.vault.change.mockImplementationOnce(() => {
+    writing.resolve()
+    return saved.promise
+  })
+  const disabling = routes.handlers.peerEasyTier(false, caller)
+  await writing.promise
+  await expect(routes.handlers.peerHost('edit', caller)).rejects.toThrow('正在连接')
+  await expect(routes.handlers.peerAccept(randomUUID(), caller)).rejects.toThrow('正在连接')
+  await expect(routes.handlers.peerEnable(false, caller)).rejects.toThrow('正在连接')
+  expect(fake.api.createRoom).not.toHaveBeenCalled()
+
+  saved.reject(new Error('保存失败'))
+  await expect(disabling).rejects.toThrow('保存失败')
+  await routes.handlers.peerHost('view', caller)
+  expect(fake.api.createRoom).toHaveBeenCalledOnce()
 })
 
 it('waits no more than 5 s, as the kernel closes, for a service that does not answer', async () => {

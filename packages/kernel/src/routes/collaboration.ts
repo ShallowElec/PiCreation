@@ -120,9 +120,31 @@ export function collaborationRoutes(
     active.delete(roomId)
     await found.room.leave()
   }
-  async function leaveByClient(client: string) {
+  async function leaveByClient(client?: string) {
+    // Revoke every local lease before a slow service can hold up any other room.
+    const rooms: Room[] = []
+    for (const [id, { room }] of active) {
+      if (client !== undefined && room.caller !== client) continue
+      active.delete(id)
+      room.pause()
+      rooms.push(room)
+    }
     // Room cleanup writes shared vault state; keep independent rooms ordered.
-    for (const [room, found] of [...active]) if (found.room.caller === client) await leave(room)
+    const errors: unknown[] = []
+    for (const room of rooms) {
+      try {
+        await room.leave()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length) throw new AggregateError(errors, '结束协作失败')
+  }
+  function componentsChanged(list: ComponentInfo[]) {
+    if (!active.size) return
+    const path = list.find((c) => c.owner === EASY_TIER_PLUGIN && c.id === 'easytier-core')?.path
+    for (const { room } of active.values()) room.componentChanged(path)
   }
   async function leavePaused(ctx: CallContext) {
     for (const { room } of active.values())
@@ -133,18 +155,20 @@ export function collaborationRoutes(
     peerSettings: settings,
     async peerEnable(on, ctx) {
       const vault = await storage(ctx)
-      if (changing || active.size) throw new KernelError('conflict', '请先结束协作')
-      review = undefined
-      await vault.change((all) => ({ ...all, preferences: { ...all.preferences, enabled: on ? 'yes' : 'no' } }))
-      return settings(ctx)
+      return joining(ctx, async () => {
+        review = undefined
+        await vault.change((all) => ({ ...all, preferences: { ...all.preferences, enabled: on ? 'yes' : 'no' } }))
+        return settings(ctx)
+      })
     },
     async peerEasyTier(on, ctx) {
       const vault = await enabled(ctx)
-      if (changing || active.size) throw new KernelError('conflict', '请先结束协作')
-      const status = easyTierStatus(parts, vault)
-      if (on && (!status || status === 'missing')) throw new KernelError('unavailable', '请先安装并启用 EasyTier 直连插件及组件')
-      await vault.change((all) => ({ ...all, preferences: { ...all.preferences, easyTier: on ? 'yes' : 'no' } }))
-      return settings(ctx)
+      return joining(ctx, async () => {
+        const status = easyTierStatus(parts, vault)
+        if (on && (!status || status === 'missing')) throw new KernelError('unavailable', '请先安装并启用 EasyTier 直连插件及组件')
+        await vault.change((all) => ({ ...all, preferences: { ...all.preferences, easyTier: on ? 'yes' : 'no' } }))
+        return settings(ctx)
+      })
     },
     async peerInspect(kind, text, ctx) {
       await enabled(ctx)
@@ -216,6 +240,7 @@ export function collaborationRoutes(
             },
           }),
         })
+        if (direct) componentsChanged(parts.components.list())
         return { ...state }
       })
     },
@@ -266,6 +291,7 @@ export function collaborationRoutes(
             }),
             owner: target,
           })
+          if (direct) componentsChanged(parts.components.list())
           return { ...state }
         } catch (error) {
           await api.close(serviceId, room)
@@ -330,20 +356,14 @@ export function collaborationRoutes(
   }
   return {
     handlers,
-    componentsChanged(list: ComponentInfo[]) {
-      if (!active.size || list.some((c) => c.owner === EASY_TIER_PLUGIN && c.id === 'easytier-core' && c.path)) return
-      for (const { room } of active.values()) room.stopDirect()
-    },
+    componentsChanged,
     async disconnected(client: string) {
       if (review?.client === client) review = undefined
       await leaveByClient(client)
     },
     close: () => {
       closed = true
-      const left = async () => {
-        for (const room of [...active.keys()]) await leave(room)
-      }
-      return within(left(), CLOSE_MS)
+      return within(leaveByClient(), CLOSE_MS)
     },
   }
 }
