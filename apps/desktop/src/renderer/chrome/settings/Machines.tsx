@@ -227,6 +227,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const own = useStore(store, (s) => holds(s, 'own'))
   const enabled = useStore(store, (s) => s.preferences.remoteMachines)
+  const fromServers = useStore(store, (s) => s.place.from?.place === 'servers')
   const { machines: saved, error, again } = useMachines(store, enabled && server === undefined)
   const machines = enabled ? saved : null
   // A countdown to the next try, or a session whose time and cost go on.
@@ -267,7 +268,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
           <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
         ))}
         {mayAdmin && own && <ColabCard store={store} />}
-        {machines && (
+        {(machines || (!enabled && fromServers)) && (
           <button className="machine-add" onClick={onAdd}>
             <Plus />
             <span>添加机器</span>
