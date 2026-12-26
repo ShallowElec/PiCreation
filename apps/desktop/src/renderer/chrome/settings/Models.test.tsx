@@ -382,6 +382,41 @@ it('getting models onto a machine has it download one it can fetch itself, and s
   expect(upload).toHaveBeenCalledExactlyOnceWith(ROOM.id, 'mine')
 })
 
+it('offers a declared tool before its local files exist, with the actual usage conditions and no workflow removal', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const id = 'workshop-keyer'
+  const licence = { name: 'Studio', commercial: false, terms: '成片可商用，集成软件需另行授权。', url: 'https://example.org/licence' }
+  const item: LibraryItem = { id: 'keyer', name: '绿幕模型', state: 'available', kind: 'model', setup: { python: id }, licence }
+  const b = { ...backend(id, '绿幕模型'), local: true, ready: false, library: { items: [item] } }
+  const store = offering(
+    [b],
+    [],
+    [{ id: item.id, offer: item.id, backend: id, lacking: ['权重'], creative: { studio: { kind: 'keyer' } } }],
+  )
+  store.set({ envs: [{ plugin: id, id, backend: id, name: '运行环境', state: 'absent', previous: false }] })
+  expect(mount(<Held store={store} />).text()).not.toContain(item.name)
+  const page = mount(<OfferedModels store={store} />)
+  await page.settle()
+  expect(page.text()).toContain('商用受限')
+  expect(page.text()).toContain(licence.terms)
+  expect(page.links()).toContainEqual({ name: '来源与许可', href: licence.url })
+  expect(call).not.toHaveBeenCalled()
+  await page.click('安装')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', [item.id], id)
+})
+
+it('a local non-owner cannot request a transfer through the server member controls', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear()
+  const store = offering([backend('here', '本机模型')])
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] } })
+  const page = mount(<OfferedModels store={store} />)
+  expect(page.text()).toContain('请联系所有者安装模型')
+  expect(page.said()).not.toContain('请求下载')
+  expect(page.said()).not.toContain('下载')
+  expect(call).not.toHaveBeenCalled()
+})
+
 it.each([
   ['holds them already', ROOM, [{ machine: ROOM.id, present: true }], '已存在'],
   ['has no room for them', machine('m-bbbbbbbbbb', '小机器', 5e9), undefined, '空间不足 17.1 GB'],

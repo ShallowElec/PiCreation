@@ -425,7 +425,7 @@ export class PluginManager {
         if (!result.success) throw invalidBackendReply('任务状态')
         return result.data
       },
-      generate: async (backend, request, { credentials, signal, progress, submitted, state, paid }) => {
+      generate: async (backend, request, { credentials, signal, progress, submitted, state, paid, account }) => {
         const resuming = state !== undefined
         const [method, args] = resuming ? ['resume', [request, credentials, state]] : ['generate', [request, credentials]]
         let progressError: Error | undefined
@@ -434,6 +434,7 @@ export class PluginManager {
             // A run may take as long as it takes; the user sees its progress and can cancel it.
             timeoutMs: null,
             signal,
+            ...(account ? { account: account.id } : this.#o.served ? {} : { account: OWNER }),
             cloud: !!paid,
             progress: (kind, value) => {
               if (kind === 'ended') return paid?.ended()

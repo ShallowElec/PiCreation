@@ -134,6 +134,16 @@ describe('Catalogue document commands', () => {
     }
   })
 
+  it('requires a manga result handle even when an agent only previews a storyboard import', async () => {
+    const command = entry('shot.importManga')
+    const args = { frames: [{ asset: `${'a'.repeat(64)}.png` }] }
+    expect(() => previewCommand(command, args, ctx)).toThrow(/import_manga/)
+    await expect(documentAction(command, args, ctx)).rejects.toMatchObject({
+      code: 'invalid',
+      message: expect.stringContaining('import_manga'),
+    })
+  })
+
   it('does not commit after a stop while the agent’s model source is being fetched', async () => {
     const stop = new AbortController()
     const before = ctx.session.bus.document

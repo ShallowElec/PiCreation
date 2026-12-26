@@ -6,9 +6,9 @@ import {
   studioAccepts,
   studioDefault,
   studioMedia,
+  studioNativeSize,
   studioNeedsPrompt,
   studioOutput,
-  studioSize,
   studioSummary,
   studioTitle,
   type Studio,
@@ -26,18 +26,26 @@ import { jump, placeAt } from '../../places/places'
 import { holds, useStore, type Store } from '../../store'
 import { engineAt } from '../ModelPicker'
 import { aboutSeconds } from '../RecipeBar'
-import { planStudio, saveStudio, startStudio, studioChoices, updateProblem, type Choice, type Draft, type Start } from './actions'
+import { planStudio, saveStudio, startStudio, studioChoices, updateProblem, type Choice, type Draft, type StudioStart } from './actions'
+import { AlignEditor } from './AlignEditor'
+import { CleanEditor } from './CleanEditor'
 import { ColorizeEditor } from './ColorizeEditor'
 import { ConceptEditor } from './ConceptEditor'
 import { DirectorEditor } from './DirectorEditor'
-import { MediaPicker, resolvedMedia, StudioDialog, type EditorProps } from './fields'
+import { MediaPicker, resolvedMedia, StudioDialog, StudioExport, type EditorProps } from './fields'
 import { FusionEditor } from './FusionEditor'
+import { GradeEditor } from './GradeEditor'
+import { InkEditor } from './InkEditor'
+import { KeyerEditor } from './KeyerEditor'
 import { LayerEditor } from './LayerEditor'
 import { sourceExpected, type Edit } from './lettering'
 import { LipEditor } from './LipEditor'
+import { MangaEditor } from './MangaEditor'
 import { MarksEditor } from './MarksEditor'
+import { MatteEditor } from './MatteEditor'
 import { MoveEditor } from './MoveEditor'
 import { OcrEditor } from './OcrEditor'
+import { PinsEditor } from './PinsEditor'
 import { PortraitEditor } from './PortraitEditor'
 import { Preview } from './Preview'
 import { ReferenceEditor } from './ReferenceEditor'
@@ -48,9 +56,13 @@ import { RetypeEditor } from './RetypeEditor'
 import { SeparateEditor } from './SeparateEditor'
 import { SpatialEditor } from './SpatialEditor'
 import { resultsTitle, StudioResults } from './StudioResults'
-import { StudioSetup } from './StudioSetup'
+import { StudioAsks, StudioInstall, StudioSetup } from './StudioSetup'
 import { TrackEditor } from './TrackEditor'
+import { TryonEditor } from './TryonEditor'
+import { TweenEditor } from './TweenEditor'
+import { VectorEditor } from './VectorEditor'
 import { VideoEditEditor } from './VideoEditEditor'
+import { VoiceEditor } from './VoiceEditor'
 import './studio.css'
 
 const title = '创作工具箱'
@@ -74,13 +86,13 @@ export function StudioButton({ store, id, result }: { store: Store; id: string; 
 /** Keep the dialog above the canvas, not on a card that may unmount as the camera or selection changes. */
 export function StudioShell({ store }: { store: Store }) {
   const request = useStore(store, (s) => s.studio)
-  const [session, open] = useState<{ start: Start; reuse: boolean }>()
+  const [session, open] = useState<{ start: StudioStart; reuse: boolean }>()
   const live = useStore(store, (s) => session?.start.visit.here() && holds(s, 'edit'))
   useLayoutEffect(() => {
     if (request) {
       const start = startStudio(store, request)
       store.set({ studio: null })
-      if (start) open({ start, reuse: !!request.reuse })
+      if (start) open({ start, reuse: request.id !== null && !!request.reuse })
     } else if (session && !live) open(undefined)
   }, [store, request, session, live])
   return session && live ? <Toolbox {...session} close={() => open(undefined)} /> : null
@@ -107,6 +119,18 @@ const descriptions: Record<StudioKind, string> = {
   retarget: '让照片中的人物跟随视频动作',
   spatial: '用不同视角的照片重建空间',
   lip: '按配音调整选中人物的口型',
+  voice: '只需台词和声音描述，无需素材',
+  align: '逐词校对时间，生成字幕或剪辑',
+  ink: '批量提取白底黑线的线稿',
+  tween: '在两张线稿之间补入过渡帧',
+  vector: '转为可编辑的路径，导出 SVG',
+  manga: '识别分格、人物和对白，转为分镜',
+  grade: '匹配参考图色调，复用调色表',
+  tryon: '为照片中的人物换装',
+  pins: '追踪多个位置，跟随贴图或换屏',
+  matte: '用首帧蒙版逐帧分离人物',
+  clean: '按蒙版移除视频中的物体',
+  keyer: '去除绿幕和溢色，保留透明通道',
 }
 
 const promptHints: Partial<Record<StudioKind, string>> = {
@@ -120,9 +144,8 @@ const promptHints: Partial<Record<StudioKind, string>> = {
 type Editing = { kind: 'edit'; initial: Draft; base: Recipe; update: boolean }
 type Page = { kind: 'choose' | 'mask' | 'layers' | 'results' } | { kind: 'split'; source: StudioMedia } | Editing
 
-function savedEditor(base: Recipe, choices: Choice[], update: boolean): Editing {
-  const studio = base.creation!.studio!
-  const choice = choices.find((c) => c.model.id === base.model && c.tool.kind === studio.spec.kind)
+function savedEditor(base: Recipe, choices: Choice[], update: boolean, studio = base.creation!.studio!): Editing {
+  const choice = choices.find((c) => (c.model.id === base.model || c.model.offer === base.model) && c.tool.kind === studio.spec.kind)
   return {
     kind: 'edit',
     base,
@@ -131,7 +154,65 @@ function savedEditor(base: Recipe, choices: Choice[], update: boolean): Editing 
   }
 }
 
-function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close: () => void }) {
+function newEditor(base: Recipe, choice: Choice, studio: Studio, prompt = ''): Editing {
+  return { kind: 'edit', initial: { studio, prompt, transparent: false, key: choice.key }, base, update: false }
+}
+
+function ToolList({ list, inspecting, begin }: { list: Choice[]; inspecting: boolean; begin(choice: Choice): void }) {
+  const [filter, search] = useState('')
+  const searchable = list.length > 6
+  const query = searchable ? filter.trim().toLowerCase() : ''
+  const matching = new Map<StudioKind, Choice>()
+  for (const choice of list) {
+    const { kind } = choice.tool
+    if (matching.has(kind)) continue
+    if (
+      query &&
+      !`${studioTitle[kind]} ${kind} ${descriptions[kind]} ${choice.engine.name} ${choice.model.name}`.toLowerCase().includes(query)
+    )
+      continue
+    matching.set(kind, choice)
+  }
+  return (
+    <>
+      {searchable && (
+        <div className="studio-find">
+          <h3>创作工具 · {matching.size}</h3>
+          <input
+            type="search"
+            aria-label="搜索创作工具"
+            placeholder="搜索工具或模型"
+            value={filter}
+            onChange={(e) => search(e.target.value)}
+          />
+        </div>
+      )}
+      {query && !matching.size && <p role="status">没有匹配的工具，请更换关键词或素材。</p>}
+      <div className="studio-tools">
+        {[...matching].map(([kind, choice]) => (
+          <button
+            type="button"
+            key={kind}
+            data-studio-tool={kind}
+            aria-label={studioTitle[kind]}
+            disabled={inspecting}
+            onClick={() => begin(choice)}
+          >
+            <strong>{studioTitle[kind]}</strong>
+            <span>{descriptions[kind]}</span>
+            <small className={choice.blocked ? 'studio-warn' : ''}>
+              {choice.blocked ? '需配置 · ' : choice.choose ? '需选择位置 · ' : ''}
+              {choice.model.name}
+            </small>
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}
+
+function Toolbox({ start: opened, reuse, close }: { start: StudioStart; reuse: boolean; close: () => void }) {
+  const [start, selectStart] = useState(opened)
   const { id, picture, index, result, visit } = start
   const { store } = visit
   const info = useStore(store, (s) => s.backend)
@@ -140,9 +221,13 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const options = useMemo(() => studioChoices(info, envs), [info, envs])
   const old = result?.made?.recipe
-  const [page, show] = useState<Page>(() =>
-    reuse && (old ?? start.base).creation?.studio ? savedEditor(old ?? start.base, options, false) : { kind: 'choose' },
-  )
+  const voice = options.find((c) => c.tool.kind === 'voice')
+  const align = options.find((c) => c.tool.kind === 'align' && c.tool.audio)
+  const [page, show] = useState<Page>(() => {
+    if (id === null && voice) return newEditor(start.base, voice, studioDefault('voice'))
+    if (reuse && (old ?? start.base).creation?.studio) return savedEditor(old ?? start.base, options, false)
+    return { kind: 'choose' }
+  })
   const [original, replace] = useState(start.source)
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -162,7 +247,7 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
   const source = page.kind === 'split' ? page.source : original
   const choose = page.kind === 'choose'
   const list = options.filter(
-    (c) => source && studioAccepts(c.tool, source) && (page.kind !== 'split' || c.tool.kind === 'layerd' || c.tool.kind === 'layered'),
+    (c) => studioAccepts(c.tool, source) && (page.kind !== 'split' || c.tool.kind === 'layerd' || c.tool.kind === 'layered'),
   )
   const change = (next: Page) => {
     request.current++
@@ -182,12 +267,17 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
       jump(store, library ? placeAt('models') : engineAt(plugins, choice?.engine.plugin).at)
     })
   const ask = () => {
-    const which = result ? (index === picture.current ? '当前显示的素材' : `第 ${index + 1} 个结果`) : '已保存的创作配方'
-    const text = `请用本机创作工具处理画布上「${picture.name}」的${which}，保留原卡片，另存为新卡。我的要求是：`
+    const which = result ? (index === picture?.current ? '当前显示的素材' : `第 ${index + 1} 个结果`) : '已保存的创作配方'
+    const text =
+      picture && (result || picture.recipe?.creation?.studio)
+        ? `请用本机创作工具处理画布上「${picture.name}」的${which}，保留原卡片，另存为新卡。我的要求是：`
+        : '请用本机声音设计工具新建配音卡。我的台词和声音要求是：'
     close()
-    store.set({ showNode: id, openAgent: true, agentDrafts: [{ name: title, text }, ...store.state.agentDrafts] })
+    store.set({ ...(id !== null && { showNode: id }), openAgent: true, agentDrafts: [{ name: title, text }, ...store.state.agentDrafts] })
   }
+  const create = (choice: Choice, studio: Studio, prompt?: string) => change(newEditor(start.base, choice, studio, prompt))
   const begin = async (choice: Choice, input = source, transfer?: { mask?: StudioMedia; edits?: Edit[] }) => {
+    if (choice.tool.kind === 'voice') return create(choice, studioDefault('voice'))
     if (!input || !studioAccepts(choice.tool, input)) return
     const token = ++request.current
     inspect(true)
@@ -205,8 +295,9 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
       if (mask) {
         studio.media.push(mask)
         if (studio.spec.kind === 'separate') studio.spec.visual = 'video'
+        if (studio.spec.kind === 'keyer') studio.spec.hint = 'video'
       }
-      change({ kind: 'edit', initial: { studio, prompt: '', transparent: false, key: choice.key }, base: start.base, update: false })
+      create(choice, studio)
     } catch (e) {
       if (token === request.current) tell(wordsOf(e, '无法读取原素材').message)
     } finally {
@@ -254,6 +345,25 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
   const tracking = result?.tracking
   const previous = old?.creation?.studio
   const tracked = previous?.spec.kind === 'track' ? previous.media[0] : undefined
+  const maskTools = (clip: StudioMedia, mask: StudioMedia) =>
+    (['matte', 'clean', 'keyer', 'videoEdit', 'separate'] as const).map((kind) => {
+      const choice = options.find((c) => c.tool.kind === kind && studioAccepts(c.tool, clip))
+      return (
+        choice &&
+        kind !== previous?.spec.kind && (
+          <button
+            type="button"
+            className="btn"
+            key={kind}
+            disabled={inspecting || busy}
+            data-studio-handoff={kind}
+            onClick={() => void begin(choice, clip, { mask })}
+          >
+            用原片和蒙版 · {studioTitle[kind]}
+          </button>
+        )
+      )
+    })
   return (
     <StudioDialog label={title} close={() => guard(close)}>
       <header className="studio-header">
@@ -270,8 +380,8 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
         )}
         <strong>{heading}</strong>
         <span className="studio-name">
-          {picture.name}
-          {result && picture.results.length > 1 ? ` · 结果 ${index + 1}` : ''}
+          {picture?.name}
+          {result && picture && picture.results.length > 1 ? ` · 结果 ${index + 1}` : ''}
         </span>
         {choose && source?.asset === start.source?.asset && (
           <button type="button" className="btn studio-agent" onClick={ask}>
@@ -298,10 +408,19 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
           ocr={ocr ? (media) => guard(() => void begin(ocr, media)) : undefined}
           retype={retype ? (media, edits) => guard(() => void begin(retype, media, { edits })) : undefined}
           createCard={(media, name) => save({ media, name }, true)}
+          close={close}
+          {...(voice && {
+            voice: (prompt, language, description = '') =>
+              guard(() => create(voice, { media: [], spec: { kind: 'voice', language, description } }, prompt)),
+          })}
+          {...(align && {
+            align: (media, transcript, language) =>
+              guard(() => create(align, { media: [media], spec: { kind: 'align', language, transcript } })),
+          })}
         />
       ) : (
         <div className="studio-body" key={page.kind}>
-          {page.kind === 'layers' && result?.layers && (
+          {page.kind === 'layers' && id !== null && result?.layers && (
             <LayerEditor
               store={store}
               id={id}
@@ -314,13 +433,25 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
               onSplit={(media) => guard(() => change({ kind: 'split', source: media }))}
             />
           )}
-          {page.kind === 'results' && result && (
+          {page.kind === 'results' && id !== null && result && (
             <StudioResults
+              start={start}
               result={result}
-              busy={busy}
+              busy={busy || inspecting}
               online={online}
+              options={options}
+              create={create}
+              edit={(studio) => change(savedEditor(result.made!.recipe, options, false, studio))}
+              maskTools={maskTools}
+              selectVoice={(index) => {
+                const result = picture.results[index]!
+                const source = studioMedia(result)
+                selectStart({ ...start, index, result, source })
+                replace(source)
+                tell('')
+              }}
               chooseMedia={chooseMedia}
-              save={(media, name) => void save({ media, name })}
+              save={(media, name, lineart = false) => void save({ media, name, lineart })}
               retype={retype ? (edits) => void begin(retype, studioMedia(result), { edits }) : undefined}
             />
           )}
@@ -337,24 +468,7 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
                 >
                   {busy ? '正在保存…' : '蒙版另存为新卡'}
                 </button>
-                {tracked &&
-                  (['videoEdit', 'separate'] as const).map((kind) => {
-                    const choice = options.find((c) => c.tool.kind === kind && studioAccepts(c.tool, tracked))
-                    return (
-                      choice && (
-                        <button
-                          type="button"
-                          className="btn"
-                          key={kind}
-                          disabled={inspecting || busy}
-                          data-studio-handoff={kind}
-                          onClick={() => void begin(choice, tracked, { mask: tracking.mask })}
-                        >
-                          用原片和蒙版 · {studioTitle[kind]}
-                        </button>
-                      )
-                    )
-                  })}
+                {tracked && maskTools(tracked, tracking.mask)}
               </div>
             </div>
           )}
@@ -380,7 +494,7 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
                         {resultTitle}
                       </button>
                     )}
-                    {picture.recipe?.creation?.studio && (
+                    {picture?.recipe?.creation?.studio && (
                       <button
                         type="button"
                         className="btn"
@@ -409,48 +523,32 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
                     )}
                   </div>
                 )}
-                {source && (
-                  <>
-                    <h3>用这份素材新建</h3>
-                    <div className="studio-tools">
-                      {[...new Set(list.map((c) => c.tool.kind))].map((kind) => {
-                        const choice = list.find((c) => c.tool.kind === kind)!
-                        return (
-                          <button
-                            type="button"
-                            key={kind}
-                            data-studio-tool={kind}
-                            aria-label={studioTitle[kind]}
-                            disabled={inspecting}
-                            onClick={() => void begin(choice)}
-                          >
-                            <strong>{studioTitle[kind]}</strong>
-                            <span>{descriptions[kind]}</span>
-                            <small className={choice.blocked ? 'studio-warn' : ''}>
-                              {choice.blocked ? '需配置 · ' : choice.choose ? '需选择位置 · ' : ''}
-                              {choice.model.name}
-                            </small>
-                          </button>
-                        )
-                      })}
-                    </div>
-                    {!list.length && <p role="status">{info.starting ? '正在检查本地引擎…' : '没有可用于此素材的本地模型。'}</p>}
-                    <StudioSetup
-                      info={info}
-                      media={source}
-                      choices={list}
-                      split={!choose}
-                      open={
-                        admin
-                          ? (where) => {
-                              close()
-                              jump(store, where)
-                            }
-                          : undefined
-                      }
-                    />
-                  </>
+                <ToolList key={source?.asset} list={list} inspecting={inspecting} begin={(choice) => void begin(choice)} />
+                {!list.length && (
+                  <p role="status">
+                    {info.starting
+                      ? '正在检查本地引擎…'
+                      : source
+                        ? '没有可用于此素材的本地模型。'
+                        : '安装声音设计模型，或选择素材使用其他工具。'}
+                  </p>
                 )}
+                <StudioSetup
+                  store={store}
+                  online={online}
+                  info={info}
+                  media={source}
+                  choices={list}
+                  split={!choose}
+                  open={
+                    admin
+                      ? (where) => {
+                          close()
+                          jump(store, where)
+                        }
+                      : undefined
+                  }
+                />
               </div>
             </div>
           )}
@@ -478,6 +576,7 @@ function Toolbox({ start, reuse, close }: { start: Start; reuse: boolean; close:
           </div>
         </StudioDialog>
       )}
+      <StudioAsks store={store} />
     </StudioDialog>
   )
 }
@@ -493,6 +592,7 @@ function useHistory(initial: Draft) {
     put(({ entries, index }) => {
       const old = entries[index]!
       const next = { ...old, ...patch }
+      if (!next.review) delete next.review
       if (equal(next, old)) return { entries, index }
       const prefix = entries.slice(Math.max(0, index - 62), merge && index > 0 ? index : index + 1)
       return { entries: [...prefix, next], index: prefix.length }
@@ -571,8 +671,12 @@ function ToolEditor({
   ocr,
   retype,
   createCard,
-}: {
-  start: Start
+  voice,
+  align,
+  close,
+}: Pick<EditorProps<StudioKind>, 'voice' | 'align'> & {
+  start: StudioStart
+  close(): void
   page: Editing
   options: Choice[]
   dirty: (dirty: boolean) => void
@@ -591,7 +695,7 @@ function ToolEditor({
   const { spec, media } = studio
   const info = useStore(store, (s) => s.backend)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const conflict = useStore(store, (s) => (page.update ? updateProblem(s, start) : undefined))
+  const conflict = useStore(store, (s) => (page.update && start.id !== null ? updateProblem(s, start) : undefined))
   const changed = !equal(draft, page.initial)
   const focus = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -613,7 +717,7 @@ function ToolEditor({
       : choice.blocked || (choice.choose ? '请先将这个模型的运行位置设为本机' : undefined)
   const { result, reason, again } = usePreflight(blocker || !mayRun ? undefined : recipe)
   const [placing, setPlacing] = useState(false)
-  const withSteps = page.update && stepsOf(start.picture).some((step) => step.on)
+  const withSteps = page.update && start.picture && stepsOf(start.picture).some((step) => step.on)
   const adjusted = page.update && !changed && recipe && !equal(page.base, recipe)
   const canSave = !!recipe && !!choice && !busy && !placing && !blocker
   const canUpdate = canSave && page.update && !conflict && changed && !equal(page.base, recipe)
@@ -637,7 +741,7 @@ function ToolEditor({
   }
   const required = studioNeedsPrompt(spec.kind)
   const prompted =
-    required ||
+    (required && spec.kind !== 'voice') ||
     spec.kind === 'retarget' ||
     spec.kind === 'direct' ||
     spec.kind === 'annotate' ||
@@ -651,13 +755,15 @@ function ToolEditor({
     reason ||
     conflict ||
     (adjusted ? '当前配方需要重新适配，请另存为新卡' : withSteps ? '此卡包含编辑步骤，请先更新配方，再从卡片运行' : undefined)
-  const first = media[0]!
+  const first = media[0]
   const prior = start.result?.made?.recipe.creation?.studio
-  const related = start.result?.asset === first.asset || prior?.media[0]?.asset === first.asset ? start.result : undefined
+  const matches = first ? start.result?.asset === first.asset || prior?.media[0]?.asset === first.asset : prior?.spec.kind === 'voice'
+  const related = matches ? start.result : undefined
   const output = studioOutput(studio)
-  const size = studioSize(studio)
+  const size = studioNativeSize(studio)
   const pending = canSave && mayRun && !result
-  const set = (spec: StudioSpec, items = media, text = prompt) => change({ studio: { spec, media: items }, prompt: text })
+  const set = (spec: StudioSpec, items = media, text = prompt) =>
+    change({ studio: { spec, media: items }, prompt: text, ...(draft.review && !equal(items, media) && { review: undefined }) })
   return (
     <div
       className="studio-edit"
@@ -703,6 +809,7 @@ function ToolEditor({
         </button>
       </div>
       <div className="studio-body" inert={busy || placing}>
+        {choice && <StudioInstall choice={choice} store={store} online={online} />}
         {choice ? (
           <Editor
             store={store}
@@ -712,16 +819,26 @@ function ToolEditor({
             setPrompt={(text) => change({ prompt: text })}
             set={set}
             {...(related && { result: related })}
+            {...(start.id !== null && { start })}
+            {...((spec.kind === 'align' || spec.kind === 'manga') && {
+              close,
+              review: draft.review,
+              setReview: (review) => change({ review }),
+            })}
+            {...(spec.kind === 'align' && voice && { voice })}
+            {...(spec.kind === 'voice' && align && { align })}
             {...(spec.kind === 'ocr' &&
+              first &&
               retype && {
                 retype: (edits) => retype(related && prior?.spec.kind === 'ocr' ? studioMedia(related) : first, edits),
               })}
-            {...(spec.kind === 'retype' && ocr && { ocr: () => ocr(first) })}
+            {...(spec.kind === 'retype' && first && ocr && { ocr: () => ocr(first) })}
             {...(spec.kind === 'remake' && { createCard })}
           />
         ) : (
-          <Preview media={media[0]!} label="原素材" />
+          first && <Preview media={first} label="原素材" />
         )}
+        {draft.review?.pages && <StudioExport data={draft.review} format="json" />}
         {prompted && (
           <label className="studio-prompt">
             全局提示词{required ? '' : '（选填）'}
@@ -761,9 +878,7 @@ function ToolEditor({
         <div className="studio-feedback">
           <strong>
             {output === 'audio' ? '声音' : `${output === 'image' ? '图片' : '视频'} · ${size.width} × ${size.height}`}
-            {size.duration && spec.kind !== 'direct' && spec.kind !== 'reference'
-              ? ` · ${+(output === 'audio' ? (first.duration ?? size.duration) : size.duration).toFixed(2)} 秒`
-              : ''}
+            {size.duration && spec.kind !== 'direct' && spec.kind !== 'reference' ? ` · ${+size.duration.toFixed(2)} 秒` : ''}
           </strong>
           <div role="status" aria-live="polite" className={message ? 'studio-warn' : ''}>
             {busy
@@ -839,6 +954,31 @@ function sourceRole({ spec, media }: Studio, i: number) {
       return `视角 ${i + 1}`
     case 'lip':
       return i ? '配音' : '原视频'
+    case 'ink':
+      return `原画 ${i + 1}`
+    case 'tween':
+      return i ? '结束线稿' : '起始线稿'
+    case 'grade':
+      return i ? '色调参考' : '原素材'
+    case 'tryon':
+      return i ? '服装图' : '人物照'
+    case 'pins':
+      return i ? '贴图' : '原视频'
+    case 'matte':
+      return i === 2 ? '背景图' : i ? '首帧蒙版' : '原视频'
+    case 'clean':
+      return i ? '消除蒙版' : '原视频'
+    case 'keyer':
+      return i ? '提示蒙版' : '绿幕原片'
+    case 'manga': {
+      const pageCount = media.length - spec.names.length
+      return i < pageCount ? `漫画第 ${i + 1} 页` : `角色参考 · ${spec.names[i - pageCount]}`
+    }
+    case 'align':
+      return media[0]?.kind === 'audio' ? '录音' : '原视频'
+    case 'voice':
+      return undefined
+    case 'vector':
     case 'ocr':
     case 'retype':
     case 'concept':
@@ -858,6 +998,30 @@ function Editor({
   const { store, set } = shared
   const props = { ...shared, tool: choice.tool, media }
   switch (spec.kind) {
+    case 'voice':
+      return <VoiceEditor {...props} spec={spec} />
+    case 'align':
+      return <AlignEditor {...props} spec={spec} />
+    case 'ink':
+      return <InkEditor {...props} spec={spec} />
+    case 'pins':
+      return <PinsEditor {...props} spec={spec} />
+    case 'tween':
+      return <TweenEditor {...props} spec={spec} />
+    case 'manga':
+      return <MangaEditor {...props} spec={spec} />
+    case 'grade':
+      return <GradeEditor {...props} spec={spec} />
+    case 'vector':
+      return <VectorEditor {...props} spec={spec} />
+    case 'matte':
+      return <MatteEditor {...props} spec={spec} />
+    case 'keyer':
+      return <KeyerEditor {...props} spec={spec} />
+    case 'clean':
+      return <CleanEditor {...props} spec={spec} />
+    case 'tryon':
+      return <TryonEditor {...props} spec={spec} />
     case 'ocr':
       return <OcrEditor {...props} spec={spec} />
     case 'retype':

@@ -190,7 +190,7 @@ export const resultsAside = ({ effect, name }: Pick<ToolDef, 'effect' | 'name'>,
   effect !== 'destructive' &&
   name !== 'edit_studio' &&
   name !== 'edit_layers' &&
-  !acts.some(({ does }) => does === 'shot.delete' || does === 'shot.replace' || does === 'exportFilm')
+  !acts.some(({ does, readsResults }) => readsResults || does === 'shot.delete' || does === 'shot.replace' || does === 'exportFilm')
 
 /** What a call does; all its tool can where that is not to be told before the card is there it is to do it to. */
 async function actsIn(def: ToolDef, args: unknown, ctx: ToolContext, later: boolean): Promise<readonly Act[]> {

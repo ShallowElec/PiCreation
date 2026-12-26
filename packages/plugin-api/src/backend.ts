@@ -10,7 +10,7 @@
  */
 import type { RecipeField } from './contributions/recipeFields'
 import type { CreativeInput, CreativeTools } from './creative'
-import type { Library } from './library'
+import type { Library, LibraryItem } from './library'
 import type { QualityLevel } from './quality'
 import type { StudioData } from './studio'
 
@@ -157,6 +157,8 @@ export interface SelectionWay {
 
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
+  /** Declare the same terms as on the offer, also for a model the user imported without downloading it here. */
+  licence?: NonNullable<LibraryItem['licence']>
   /** Editors for this model on this particular engine and device. No declaration means no design data is sent. */
   creative?: CreativeTools
   /**

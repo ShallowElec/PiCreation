@@ -195,9 +195,10 @@ export function BoardDetail({
         </label>
         <label className="detail-field full">
           <span>声音</span>
-          <input
+          <textarea
             aria-label="声音"
-            placeholder="对白、旁白或环境音"
+            rows={2}
+            placeholder="对白、旁白或环境音，每句一行"
             readOnly={!mayEdit}
             value={detailShot.sound}
             onChange={(event) => onUpdateShot(detailShot.id, { sound: event.target.value })}

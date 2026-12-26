@@ -9,13 +9,14 @@ import { toast } from '../toast'
 import { failed } from './commands'
 
 /** What the user can do in a backend's library; its state comes with the backend (`state.backend.backends[].library`). */
-const libraryCall = (method: LibraryMethod, args: string[], backend: string) => api.libraryCall(method, args, backend).catch(failed)
+const libraryCall = (method: LibraryMethod, args: string[], backend: string, refused = failed) =>
+  api.libraryCall(method, args, backend).catch(refused)
 export const library = {
-  download: (id: string, backend: string) => libraryCall('download', [id], backend),
+  download: (id: string, backend: string, refused?: typeof failed) => libraryCall('download', [id], backend, refused),
   /** A member's download of an item of their server's engine: asked of its owner when `asks`, which is said. */
   request: (id: string, backend: string, asks: boolean) =>
     api.libraryCall('download', [id], backend).then(() => void (asks && toast(REQUESTED)), failed),
-  cancel: (id: string, backend: string) => libraryCall('cancel', [id], backend),
+  cancel: (id: string, backend: string, refused?: typeof failed) => libraryCall('cancel', [id], backend, refused),
   remove: (id: string, backend: string) => libraryCall('remove', [id], backend),
   use: (id: string, backend: string) => libraryCall('use', [id], backend),
   refresh: (backend: string) => libraryCall('refresh', [], backend),

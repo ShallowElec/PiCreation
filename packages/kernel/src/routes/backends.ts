@@ -1,4 +1,5 @@
 import { accountOf, refusal, requireScope } from '../auth'
+import { libraryAdmin } from '../modelLicences'
 import type { KernelParts } from '../parts'
 import type { backendsCalls } from '../shared/calls/backends'
 import type { Handlers } from '../shared/rpc'
@@ -28,6 +29,7 @@ export function machineBackendsRoutes({ backends, prefs }: MachineParts, project
       if (serverLibrary && method === 'download' && typeof item === 'string' && refusal(ctx.principal, 'admin'))
         return serverLibrary(item, backend, ctx.principal)
       requireScope(ctx.principal, 'admin')
+      if (method === 'download') return libraryAdmin.run(accountOf(ctx.principal), () => backends.libraryCall(method, args, backend))
       if (!carried || method !== 'remove' || typeof item !== 'string' || backends.isEngineBuild(backend, item))
         return backends.libraryCall(method, args, backend)
       // Recorded first: once the backend stops listing it, the open project would have it read back in. A removal that

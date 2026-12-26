@@ -10,7 +10,7 @@ import { equal, type ProjectDocument } from '@picreation/core'
 import { APP } from './shared/aiLabel'
 import { migrateCreation, oldCreation } from './shared/creationMigration'
 import { filmTypeNames } from './shared/film'
-import { IMAGE, promptOf, readImage, settingsFor, stepChain } from './shared/image'
+import { IMAGE, promptOf, readImage, settingsFor, stepChain, type Result } from './shared/image'
 import { withAvoided, withSettings } from './shared/shotWords'
 import { FILM_TYPES, isFilmType, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
@@ -18,7 +18,7 @@ import { studioTitle } from './shared/studio'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 9
+export const FORMAT = 10
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -106,6 +106,8 @@ const steps: Record<number, (file: Json) => Json> = {
   7: (file) => ({ ...file, version: 8 }),
   // Format 9 adds more studio operations, their analysis and additional files to individual results.
   8: (file) => ({ ...file, version: 9 }),
+  // Format 10 adds local studio operations and their editable drawings, colours, tracks, timings and pages.
+  9: (file) => ({ ...file, version: 10 }),
 }
 
 /** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
@@ -426,66 +428,103 @@ const addedIn9 = [
   'lip',
 ] as const
 
-export const needsFormat9 = (kind: unknown): kind is (typeof addedIn9)[number] => addedIn9.some((k) => k === kind)
+const addedIn10 = ['ink', 'pins', 'vector', 'align', 'voice', 'grade', 'tryon', 'matte', 'clean', 'manga', 'tween', 'keyer'] as const
+const analysisIn10 = [
+  ['pinFrames', '组多点追踪轨迹'],
+  ['art', '份可编辑矢量图'],
+  ['words', '份台词时码'],
+  ['lut', '份调色查找表'],
+  ['pages', '份漫画分格与对白'],
+] as const
 
-function toolOf9(recipe: unknown): string | undefined {
-  const creation = isObject(recipe) && recipe['creation']
-  const studio = isObject(creation) && creation['studio']
-  const spec = isObject(studio) && studio['spec']
-  if (!isObject(spec)) return
-  const kind = spec['kind']
-  return needsFormat9(kind) ? studioTitle[kind] : undefined
+/** The runs journal keeps both project recipes and submitted specs, and cannot be flattened like a saved card. */
+export function newerStudio(to: number, kind: unknown, data?: Result['studioData']): boolean {
+  if (kind === undefined && data === undefined) return false
+  if (to < 8) return true
+  if (to < 9 && (data !== undefined || addedIn9.some((k) => k === kind))) return true
+  return to < 10 && (addedIn10.some((k) => k === kind) || (data !== undefined && analysisIn10.some(([k]) => data[k] !== undefined)))
+}
+
+/** Format 9 still holds all the ordered attachments and its own analysis, even without a generation record. */
+function resultTo9(result: Json, lose: (what: string) => void): Json {
+  const data = result['studioData']
+  if (!isObject(data)) return result
+  let kept = data
+  for (const [key, what] of analysisIn10) {
+    if (data[key] === undefined) continue
+    lose(what)
+    if (kept === data) kept = { ...data }
+    delete kept[key]
+  }
+  if (kept === data) return result
+  const { studioData: _data, ...rest } = result
+  if (Object.keys(kept).length) rest['studioData'] = kept
+  return rest
+}
+
+function resultTo8(result: Json, lose: (what: string) => void): Json {
+  if (result['studioData'] === undefined && result['extras'] === undefined) return result
+  const { studioData, extras, ...rest } = result
+  if (studioData !== undefined) {
+    if (isObject(studioData) && studioData['lines'] !== undefined) lose('份文字识别与校对结果')
+    else if (isObject(studioData) && studioData['instances'] !== undefined) lose('组语义选区数据')
+    else if (isObject(studioData) && studioData['cameras'] !== undefined) lose('组相机参数')
+    else lose('份创作工具分析数据')
+  }
+  if (Array.isArray(extras)) {
+    for (let i = 0; i < extras.length; i++) lose('份附加素材引用（恢复备份前请勿清理未使用的文件）')
+  } else if (extras !== undefined) lose('组损坏的附加素材引用')
+  return rest
 }
 
 /**
- * Format 9 → 8: a model may also accept ordinary prompts. Neither running the card nor taking back a result's
- * settings may silently start that different job. Keep the media as imported, including layers format 8 understands.
+ * A model may also accept ordinary prompts. Neither running the card nor taking back a result's settings may
+ * silently start that different job. Keep the media as imported and remove only settings unknown to the older app.
  */
-function to8(file: Json): { file: Json; lost: string[] } {
+function studioTo(file: Json, version: 8 | 9): { file: Json; lost: string[] } {
   const { lose, lost } = tally()
+  const added = version === 9 ? addedIn10 : addedIn9
+  const keep = version === 9 ? resultTo9 : resultTo8
+  const toolOf = (recipe: unknown) => {
+    const creation = isObject(recipe) && recipe['creation']
+    const studio = isObject(creation) && creation['studio']
+    const spec = isObject(studio) && studio['spec']
+    if (!isObject(spec)) return
+    return added.find((k) => k === spec['kind'])
+  }
   const output = (result: Json) => {
     const made = result['made']
-    const tool = isObject(made) && toolOf9(made['recipe'])
-    if (!tool && result['studioData'] === undefined && result['extras'] === undefined) return result
-    const { studioData, extras, ...rest } = result
-    if (tool) {
-      lose(`条「${tool}」生成记录（保留成品，无法复用参数）`)
-      delete rest['made']
-    }
-    if (studioData !== undefined) {
-      if (isObject(studioData) && studioData['lines'] !== undefined) lose('份文字识别与校对结果')
-      else if (isObject(studioData) && studioData['instances'] !== undefined) lose('组语义选区数据')
-      else if (isObject(studioData) && studioData['cameras'] !== undefined) lose('组相机参数')
-      else lose('份创作工具分析数据')
-    }
-    if (Array.isArray(extras)) {
-      for (let i = 0; i < extras.length; i++) lose('份附加素材引用（恢复备份前请勿清理未使用的文件）')
-    } else if (extras !== undefined) lose('组损坏的附加素材引用')
-    return rest
+    const tool = isObject(made) && toolOf(made['recipe'])
+    if (!tool) return keep(result, lose)
+    lose(`条「${studioTitle[tool]}」生成记录（保留成品，无法复用参数）`)
+    const { made: _record, ...rest } = result
+    return keep(rest, lose)
   }
   const pictures = mapParams(file, (params) =>
     mapRecipes(
       params,
       (recipe) => {
-        const tool = toolOf9(recipe)
+        const tool = toolOf(recipe)
         if (!tool) return recipe
+        const title = studioTitle[tool]
         const results = params['results']
         lose(
           Array.isArray(results) && !results.length
-            ? `份「${tool}」草稿（旧版只能保留空卡片）`
-            : `张「${tool}」卡片的参数和输入素材（旧版无法重跑）`,
+            ? `份「${title}」草稿（旧版只能保留空卡片）`
+            : `张「${title}」卡片的参数${tool === 'voice' ? '' : '和输入素材'}（旧版无法重跑）`,
         )
         return null
       },
       output,
     ),
   )
-  return { file: { ...pictures, version: 8 }, lost: lost() }
+  return { file: { ...pictures, version }, lost: lost() }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
 const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = {
-  8: to8,
+  9: (file) => studioTo(file, 9),
+  8: (file) => studioTo(file, 8),
   7: to7,
   6: to6,
   5: to5,

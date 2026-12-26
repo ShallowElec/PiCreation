@@ -36,8 +36,13 @@ export interface LibraryItem {
   active?: boolean
   /** What the backend suggests for this machine, e.g. the engine build that fits its GPU. */
   recommended?: boolean
-  /** For a model: its licence as its page names it, and whether that allows commercial use. */
-  licence?: { name: string; commercial: boolean }
+  /**
+   * Non-commercial use or explicit terms require the person's confirmation before download and use. Give the
+   * restrictions in Chinese (one line, up to 800 characters) and the HTTPS address of the upstream licence.
+   */
+  licence?: { name: string; commercial: boolean; terms?: string; url?: string }
+  /** A model offer that also installs one of this plugin's declared Python environments, after confirmation. */
+  setup?: { python: string }
   /** For a model: what it can do once it is there, so the app can offer it where the person needs one that does. */
   capabilities?: Capability[]
 }

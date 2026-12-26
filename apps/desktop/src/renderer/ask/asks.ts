@@ -96,12 +96,12 @@ export const safeChoice = (ask: PendingAsk): Answer | null => (waitingForLogin(a
 export interface KeyAt {
   /** On a control outside the card that keeps this key. */
   elsewhere: boolean
-  /** On a link to the provider's sign-in page. */
-  link: boolean
   /** On one of the card's buttons, by the answer it gives. */
   choice: Answer | null
   /** On a choice in one of the question's fields. */
   radio: boolean
+  /** A source, licence or login link, including the button that copies it. */
+  link: boolean
 }
 
 /**
@@ -120,7 +120,7 @@ export function keyAnswer(
   if (key.key !== 'Escape' && key.key !== 'Enter') return 'native'
   if (key.repeat) return null
   if (key.key === 'Escape') return 'decline'
-  if (at.radio || at.choice === 'decline' || (at.link && ask.origin.kind === 'login')) return 'native'
+  if (at.radio || at.link || at.choice === 'decline') return 'native'
   if (waitingForLogin(ask)) return null
   if (ask.danger) return 'click'
   return at.choice ? 'native' : 'accept'

@@ -1,0 +1,61 @@
+[project]
+name = "picreation-tryon"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "einops>=0.8",
+  "fashn-human-parser==0.1.1",
+  "matplotlib>=3.10",
+  "numpy>=2.3",
+  "onnxruntime>=1.23,<2",
+  "opencv-python-headless>=4.12,<5",
+  "pillow>=12",
+  "safetensors==0.8.0",
+  "tqdm>=4.67",
+  "transformers==4.57.6",
+  "torch==2.14.1; sys_platform == 'darwin'",
+  "torchvision==0.29.1; sys_platform == 'darwin'",
+]
+
+[project.optional-dependencies]
+cpu = ["torch==2.14.1", "torchvision==0.29.1"]
+cu126 = ["torch==2.14.1", "torchvision==0.29.1"]
+cu130 = ["torch==2.14.1", "torchvision==0.29.1"]
+
+[tool.uv]
+package = false
+conflicts = [[{ extra = "cpu" }, { extra = "cu126" }, { extra = "cu130" }]]
+
+# Same requirements as the parser wheel, with one headless cv2 instead of the GUI build.
+[[tool.uv.dependency-metadata]]
+name = "fashn-human-parser"
+version = "0.1.1"
+requires-python = ">=3.8"
+requires-dist = ["torch>=2.2", "transformers>=4.30", "opencv-python-headless>=4.8", "numpy>=1.20", "pillow>=9.0"]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cpu", extra = "cpu" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cu130", extra = "cu130" },
+]
+torchvision = [
+  { index = "pytorch-cpu", extra = "cpu" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cu130", extra = "cu130" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true

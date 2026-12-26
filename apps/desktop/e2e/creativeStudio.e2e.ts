@@ -3,6 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
 import { launch, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
+import { recording } from './fixtures/studio/local/recording'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/studio', import.meta.url)) }
 const button = (root: Locator, name: string) => root.getByRole('button', { name, exact: true })
@@ -21,23 +22,6 @@ const movie = () =>
       12,
     ),
   )
-
-function recording() {
-  const bytes = Buffer.alloc(44 + 32000)
-  bytes.write('RIFF')
-  bytes.writeUInt32LE(bytes.length - 8, 4)
-  bytes.write('WAVEfmt ', 8)
-  bytes.writeUInt32LE(16, 16)
-  bytes.writeUInt16LE(1, 20)
-  bytes.writeUInt16LE(1, 22)
-  bytes.writeUInt32LE(16000, 24)
-  bytes.writeUInt32LE(32000, 28)
-  bytes.writeUInt16LE(2, 32)
-  bytes.writeUInt16LE(16, 34)
-  bytes.write('data', 36)
-  bytes.writeUInt32LE(32000, 40)
-  return bytes
-}
 
 async function drop(page: Page, video: boolean | 'audio' = false) {
   const file = video === 'audio' ? recording() : video ? movie() : await png('#6644aa80')
@@ -68,7 +52,7 @@ async function open(page: Page, card: Locator, tool?: string) {
   return dialog(page)
 }
 
-async function add(page: Page, label: string, color: string) {
+async function add(page: Page, label: string, color: string | Buffer) {
   await button(dialog(page), label).click()
   const picker = page.locator('.studio-picker')
   const file =
@@ -76,7 +60,7 @@ async function add(page: Page, label: string, color: string) {
       ? { name: '动作.mp4', mimeType: 'video/mp4', buffer: movie() }
       : color === 'wav'
         ? { name: '录音.wav', mimeType: 'audio/wav', buffer: recording() }
-        : { name: '素材.png', mimeType: 'image/png', buffer: await png(color) }
+        : { name: '素材.png', mimeType: 'image/png', buffer: typeof color === 'string' ? await png(color) : color }
   await picker.locator('input[type=file]').setInputFiles(file)
   await expect(picker).toHaveCount(0)
 }
@@ -95,6 +79,219 @@ async function stroke(page: Page, name: string) {
 async function save(page: Page, run = false) {
   await button(dialog(page), run ? '保存并运行' : '另存为新卡').click()
   await expect(dialog(page)).toHaveCount(0)
+}
+
+test('the plugin host waits for a human before installing from the toolbox, and the accepted model can run', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page))
+    const install = studio.locator('[data-studio-backend="studio"][data-studio-install="test-studio-ink"]')
+    const terms = page.getByRole('alertdialog').filter({ hasText: '仅供创作工具箱交互测试' })
+    await install.click()
+    await expect(terms).toContainText('Studio-Review')
+    await button(terms, '不安装').click()
+    await expect(terms).toHaveCount(0)
+    await install.click()
+    await button(terms, '确认授权并安装').click()
+    await expect(install).toHaveCount(0)
+    await studio.locator('[data-studio-tool="ink"]').click()
+    await studio.getByRole('radio', { name: '细节', exact: true }).click()
+    await add(page, '添加原图', '#889955')
+    await save(page, true)
+    await open(page, node(page, '智能提线'))
+    await studio.locator('[data-studio-results]').click()
+    await studio.locator('[data-studio-handoff="tween"]').click()
+    await expect(field(page, '中间帧数数值')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('aligns a line to the audio, then hands selected words back to voice design', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page, 'audio'), 'align')
+    await field(page, '对齐台词').fill('海面')
+    await save(page, true)
+    await open(page, page.locator('.node:has(audio[aria-label="台词对齐"])'))
+    await studio.locator('[data-studio-results]').click()
+    await button(studio, '校对台词').click()
+    await studio.getByRole('button', { name: /第 1 词：海/ }).click()
+    await expect(field(page, '开始时间（秒）')).toHaveValue('0.1')
+    await button(studio, '全选台词').click()
+    await button(studio, '重配选句').click()
+    await expect(field(page, '配音台词')).toHaveValue('海面')
+  } finally {
+    await app.close()
+  }
+})
+
+test('auditions an original voice from text alone without conditioning on a selected image', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    await open(page, await drop(page), 'voice')
+    await field(page, '配音台词').fill('山间来信')
+    await field(page, '声音描述').fill('节奏舒缓的成年旁白')
+    await save(page, true)
+    const audio = page.locator('.node audio[aria-label="山间来信"]')
+    await expect(audio).toBeVisible(TWO_RUNS)
+    await audio.evaluate((el: HTMLAudioElement) => el.play())
+    await expect(audio).toHaveJSProperty('duration', 1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('edits a generated vector point and preserves the edited geometry on a second card', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'vector')
+    await save(page, true)
+    await open(page, node(page, '矢量化'))
+    await studio.locator('[data-studio-results]').click()
+    await button(studio, '编辑矢量路径').click()
+    const path = studio.locator('[data-vector-path="0"]').first()
+    await expect(path).toHaveAttribute('d', /M 24 24/)
+    await field(page, '矢量画板').press('ArrowRight')
+    await expect(path).toHaveAttribute('d', /M 25 24/)
+    const changed = await path.getAttribute('d')
+    await save(page, true)
+    await expect(node(page, '矢量化')).toHaveCount(2, TWO_RUNS)
+    await open(page, node(page, '矢量化').last())
+    await studio.locator('[data-studio-results]').click()
+    await button(studio, '编辑矢量路径').click()
+    await expect(path).toHaveAttribute('d', changed!)
+  } finally {
+    await app.close()
+  }
+})
+
+test('loads a colour table from a saved reference match instead of requesting another reference', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'grade')
+    await expect(button(studio, '另存为新卡')).toBeDisabled()
+    await add(page, '选择参考图', '#1188ff')
+    await save(page, true)
+    await open(page, node(page, '参考调色'))
+    await studio.locator('[data-studio-results]').click()
+    await button(studio, '复用调色表').click()
+    const strength = field(page, '调色强度数值')
+    await strength.fill('37.5')
+    await strength.press('Enter')
+    await expect(button(studio, '另存为新卡')).toBeEnabled()
+    await save(page)
+  } finally {
+    await app.close()
+  }
+})
+
+test('tries a flat-lay garment on the selected person using the specified garment category', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'tryon')
+    await add(
+      page,
+      '选择服装照',
+      await sharp({ create: { width: 576, height: 864, channels: 3, background: '#234567' } })
+        .png()
+        .toBuffer(),
+    )
+    await studio.getByRole('radio', { name: '下装', exact: true }).click()
+    await save(page, true)
+    await open(page, node(page, '虚拟试衣'))
+    await button(studio, '编辑当前配方').click()
+    await expect(studio.getByRole('radio', { name: '下装', exact: true })).toBeChecked()
+  } finally {
+    await app.close()
+  }
+})
+
+test('turns an annotated manga panel into a shot with reviewed dialogue', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'manga')
+    await add(page, '添加角色样照', '#27a199')
+    await field(page, '角色名 1').fill('小舟')
+    await save(page, true)
+    await open(page, node(page, '漫画拆解'))
+    await studio.locator('[data-studio-results]').click()
+    await button(studio, '编辑漫画拆解').click()
+    await expect(field(page, '说话人')).toHaveValue('小舟')
+    await field(page, '对白文字').fill('今天出发')
+    await button(studio, '追加到分镜').click()
+    await expect(page.locator('.shot-sound-line').filter({ hasText: '今天出发' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('chooses two drawings, changes the number of intermediate frames and can reverse the shot', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page), 'tween')
+    await add(page, '选择尾帧', '#336699')
+    await button(studio, '交换首尾帧').click()
+    await field(page, '中间帧数数值').fill('2')
+    await field(page, '中间帧数数值').press('Enter')
+    await expect(field(page, '中间帧数数值')).toHaveValue('2')
+    await save(page)
+  } finally {
+    await app.close()
+  }
+})
+
+test('binds a sticker to a point and can inspect a later occlusion', async () => {
+  const app = await launch(newHome(), env)
+  try {
+    const page = await app.firstWindow()
+    const studio = await open(page, await drop(page, true), 'pins')
+    await studio.getByRole('radio', { name: '跟随贴纸', exact: true }).click()
+    const board = field(page, '多点追踪画板')
+    await expect(board).toHaveAttribute('aria-busy', 'false')
+    await board.click()
+    await add(page, '选择贴图', '#55bb22')
+    await save(page, true)
+    await open(page, page.locator('.node:has(video[aria-label="多点追踪"])'))
+    await studio.locator('[data-studio-results]').click()
+    await expect(studio).toContainText('共隐藏 1 帧')
+  } finally {
+    await app.close()
+  }
+})
+
+for (const [kind, title] of [
+  ['matte', '人像精抠'],
+  ['keyer', '绿幕抠像'],
+  ['clean', '视频消除'],
+] as const) {
+  test(`retains the correct outputs for ${kind} and obtains any required consent for imported models`, async () => {
+    const app = await launch(newHome(), env)
+    try {
+      const page = await app.firstWindow()
+      const studio = await open(page, await drop(page, true), kind)
+      if (kind !== 'keyer') await add(page, '选择蒙版', '#ffffff')
+      if (kind === 'matte') await studio.getByRole('radio', { name: '纯色', exact: true }).click()
+      if (kind === 'keyer') await field(page, '低显存模式').uncheck()
+      await save(page, true)
+      if (kind === 'clean') await page.getByRole('button', { name: '确认授权并运行', exact: true }).click()
+      await open(page, page.locator(`.node:has(video[aria-label="${title}"])`))
+      await studio.locator('[data-studio-results]').click()
+      await expect(studio.locator('[data-studio-output]')).toHaveText(
+        kind === 'clean' ? ['消除结果'] : ['抠像结果', '透明度蒙版', '前景原色'],
+      )
+    } finally {
+      await app.close()
+    }
+  })
 }
 
 test('offers CPU recognition separately from the CUDA rewrite environment in engine settings', async () => {

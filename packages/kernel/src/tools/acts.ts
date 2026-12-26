@@ -39,6 +39,8 @@ export interface Act {
   /** What it is given, of settings only those that change; left out, it may risk all the action can. */
   args?: unknown
   known?: readonly Known[]
+  /** A new result on the same source card changes what this operation copies, even if its recipe has not changed. */
+  readsResults?: boolean
   /** Its price is weighed as it is about to be spent (`ToolContext.spend`), so what it costs and sends out is asked then: `true` for what only the call itself can price. */
   spends?: true | Quoted
 }

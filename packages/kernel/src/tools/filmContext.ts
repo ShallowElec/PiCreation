@@ -1,5 +1,6 @@
 /** The film an agent sees and the one place its edits go through, including writes to the cards of a shot. */
 import { equal, type Change, type ProjectDocument } from '@picreation/core'
+import { z } from 'zod'
 import { OWNER } from '../auth'
 import type { filmRoutes } from '../routes/film'
 import type { filmCalls } from '../shared/calls/film'
@@ -40,6 +41,8 @@ export interface FilmToolsOptions {
   routes: Handlers<typeof filmCalls>
   render: Pick<ReturnType<typeof filmRoutes>['render'], 'missing' | 'preview' | 'export'>
 }
+
+export const sourceField = asked('素材', z.union([handle('a'), handle('p'), handle('m')]))
 
 export const filmFields = {
   episode: asked('剧集', handle('e').optional()),

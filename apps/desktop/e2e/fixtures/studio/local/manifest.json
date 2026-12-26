@@ -3,7 +3,7 @@
   "id": "test.studio",
   "version": "1.0.0",
   "name": "本机创作测试",
-  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "engines": { "@picreation/plugin-api": "^0.7.10" },
   "host": "host.ts",
   "contributes": { "backends": [{ "id": "studio", "name": "本机创作测试" }] }
 }

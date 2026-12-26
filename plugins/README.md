@@ -25,6 +25,12 @@ For each `benchmarks` entry, cite the test over HTTPS and report only the condit
 
 A plugin runs with the app's rights: it declares no permissions, and the app asks nothing when it is installed or updated. Users are kept safe by review and the block list instead: every change to a plugin here is a pull request its owner and the maintainer review, the catalog the app installs from is signed, and [blocked.json](blocked.json) stops a version that turns out harmful. The app ignores the `capabilities` field that older manifests have.
 
+### Model licences
+
+`manifest.license` covers the plugin, not its models. Declare the same `licence` on the `LibraryItem` (or `ModelOffer`) and the `ModelChoice`, including for user imports. Set `name`, `commercial`, `url` (HTTPS) and a single line of Chinese `terms` naming the source, permitted uses and any additional conditions. Include the limits of required auxiliary models and distinguish a restriction on the software from one on the output.
+
+The host asks a human before downloading a model with terms or a commercial restriction, or setting up its environment (`ModelOffer.setup.python` names a declared environment). It checks again before generation when the current account has not accepted those terms in this plugin session. Do not add a second confirmation to the plugin, assume that import grants a licence, or start downloads at activation. Confirmation does not replace upstream authorisation.
+
 ## Tests
 
 Code gets unit tests beside it (`*.test.ts`), which run without network, GPU or sleeps; a plugin that talks to a service tests against a fake one. Every plugin with host code also runs in the contract test (`packages/kernel/src/pluginContract.test.ts`): activated, it may register only the backends, edit steps, exporters and commands its manifest declares, and the kernel must not refuse any call it makes.

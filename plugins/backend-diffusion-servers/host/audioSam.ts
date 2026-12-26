@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, relative, sep } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 import type { CancelSignal, GenerateRequest, ModelChoice, ModelEntry, ModelLibrary } from '@picreation/plugin-api'
-import { failure } from './audioRun.ts'
+import { failure, studioDevice, upgrade } from './audioRun.ts'
 import type { AudioRun } from './audioTypes.ts'
 import { AUDIO_VERSION } from './release.ts'
 
 export const samSetup =
   '声音选区：请自行取得 Meta SAM License 授权（T5 为 Apache-2.0），从 https://huggingface.co/audio-cpp/SAM-Audio-GGUF 选择 sam-audio-small-q8_0.gguf 等原版文件，独立保存到应用下载目录外，在「模型库」→「导入模型文件」添加并等待 SHA-256 校验'
-export const samUpgrade = `声音选区需要 audio.cpp ${AUDIO_VERSION}，请在「引擎与平台」更新并选用该版本`
+export const samUpgrade = upgrade('sam-audio')
 
 // User imports only, never download offers. LFS objects at audio-cpp/SAM-Audio-GGUF@d429aa7d3a8a5a41ad05d83a57177a98e596ee7f.
 const weights = [
@@ -74,6 +74,12 @@ export function samChoices(entries: ModelEntry[], dir: string, device: string, v
   const base: ModelChoice = {
     id: models[0]!.id,
     name: models[0]!.name,
+    licence: {
+      name: 'Meta SAM License + Apache-2.0',
+      commercial: false,
+      terms: '请确认已取得 Meta SAM License 授权，商用前请核对授权范围。T5 采用 Apache-2.0 许可。请遵守适用的贸易管制和隐私要求。',
+      url: 'https://github.com/facebookresearch/sam-audio/blob/main/LICENSE',
+    },
     creative: { studio: { kind: 'separate', audio: true, video: true, maxInputs: 2 } },
     capabilities: ['studio-audio'],
     tiers: [],
@@ -136,59 +142,6 @@ export function samProblem(r: GenerateRequest, planning: boolean) {
 }
 
 export type SamRun = AudioRun<'sam-audio'>
-export type SamCheck = Omit<SamRun, 'job'>
-
-/** Only small, local status documents are read. Neither subprocess output nor parser diagnostics can escape. */
-export async function probe<T>(e: SamCheck, command: string, args: string[], reason: string, signal?: CancelSignal): Promise<T> {
-  if (signal?.aborted) throw signal.reason
-  const audio = command === e.command
-  const lines: string[] = []
-  const { code } = await e.ctx.process
-    .run({
-      name: audio ? 'audio.cpp' : 'ffprobe',
-      command,
-      args,
-      ...(audio && { cwd: dirname(e.command) }),
-      ...(signal && { signal }),
-      timeoutMs: 20_000,
-      log: { skip: true },
-      onLine(stream, line) {
-        if (stream === 'stdout') lines.push(line)
-      },
-    })
-    .catch(() => ({ code: null }))
-  if (signal?.aborted) throw signal.reason
-  if (code === 0) {
-    try {
-      return JSON.parse(lines.join('\n')) as T
-    } catch {
-      // An old executable may have ignored --json.
-    }
-  }
-  throw failure(audio ? 'missing_runtime' : 'invalid_input', reason)
-}
-
-export async function samDevice(e: SamCheck, signal?: CancelSignal) {
-  const loaders = await probe<{ loaders?: { sam_audio?: { tasks?: { s2s?: string[] } } } }>(
-    e,
-    e.command,
-    ['--list-loaders', '--json'],
-    samUpgrade,
-    signal,
-  )
-  if (!loaders.loaders?.sam_audio?.tasks?.s2s?.includes('offline')) throw failure('missing_runtime', samUpgrade)
-  const missing = `audio.cpp 无法使用 ${e.device} 设备，请检查驱动或在「引擎与平台」重新选择可用的版本`
-  const result = await probe<{ devices?: { backend: string; index: number; memory?: { total_bytes: number; free_bytes: number } }[] }>(
-    e,
-    e.command,
-    ['--list-devices', '--json'],
-    missing,
-    signal,
-  )
-  const device = result.devices?.find((d) => d.backend === e.device && d.index === 0)
-  if (!device) throw failure('missing_runtime', missing)
-  return device
-}
 
 // Only the primary has a library-verified mtime. Keep one verified copy per supported digest across preflight and execution.
 const verifiedCopies = new Map<string, string>()
@@ -219,10 +172,10 @@ export async function verifiedSamFile(library: Pick<ModelLibrary, 'list' | 'dir'
   return path
 }
 
-export async function checkSamRuntime(e: SamCheck, signal?: CancelSignal) {
+export async function checkSamRuntime(e: Omit<SamRun, 'job'>, signal?: CancelSignal) {
   const spec = samModel(e.request.model)!
   const path = await verifiedSamFile(e.ctx.models, e.model, spec, signal)
-  const device = await samDevice(e, signal)
+  const device = await studioDevice(e, signal)
   // The published 15 s benchmarks are not hard minima for shorter clips. At least leave room for the weights.
   const bytes = device.memory?.free_bytes ?? device.memory?.total_bytes
   if (bytes !== undefined && bytes < spec.size)

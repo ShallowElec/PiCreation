@@ -129,6 +129,8 @@ interface Env {
   pending: number
   /** The install asked for and not ended yet, which a second caller waits for instead of asking again. */
   installing?: Promise<Outcome>
+  /** Once shared, stopping the model download that requested the install no longer owns the build. */
+  share?: () => void
 }
 
 const MARKER = 'picreation.json'
@@ -644,12 +646,18 @@ export class PythonEnvs {
    * Builds the environment for the plugin's lock; resolves when done, and rejects when the build failed, which the state
    * says too. A cancelled install resolves: whoever cancelled it knows.
    */
-  async install(plugin: string, id: string): Promise<void> {
+  async install(plugin: string, id: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     const env = this.#env(plugin, id)
     const status = () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`
     if (!env.installing) {
       let stopped = false
       let started = false
+      const stop = () => {
+        stopped = true
+        if (started) this.cancel(plugin, id)
+      }
+      const release = () => signal?.removeEventListener('abort', stop)
       const installing = this.#queue(env, async (): Promise<Outcome> => {
         if (stopped) return 'cancelled'
         started = true
@@ -657,14 +665,20 @@ export class PythonEnvs {
         if (outcome === 'failed') throw unbuilt(env)
         return outcome
       }).finally(() => {
+        release()
+        if (env.share === release) delete env.share
         if (env.installing === installing) delete env.installing
       })
       env.installing = installing
-      followInstall(installing, status, () => {
-        stopped = true
-        if (started) this.cancel(plugin, id)
-      })
-    } else followInstall(env.installing, status)
+      if (signal) {
+        env.share = release
+        signal.addEventListener('abort', stop, { once: true })
+      }
+      followInstall(installing, status, stop)
+    } else {
+      env.share?.()
+      followInstall(env.installing, status)
+    }
     await env.installing
   }
 

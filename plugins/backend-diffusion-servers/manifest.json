@@ -1,20 +1,20 @@
 {
   "schemaVersion": 2,
   "id": "picreation.diffusion-servers",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "Apache-2.0",
   "name": "Tela、SGLang Diffusion、Multimodal.cpp 与 audio.cpp",
   "description": "安装 Tela、Multimodal.cpp 或 audio.cpp，也可以连接已有绘图和视频服务。配音、拟音、字幕和声音修复模型按需下载。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-diffusion-servers",
-  "engines": { "@picreation/plugin-api": "^0.7.9" },
+  "engines": { "@picreation/plugin-api": "^0.7.10" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [
       {
         "id": "audio-cpp",
         "name": "audio.cpp",
-        "description": "在本机为视频配音、拟音、添加字幕、提取人声或修复音频。使用「声音选区」需自行遵循 SAM License 并导入 audio-cpp/SAM-Audio-GGUF。",
+        "description": "在本机设计音色、将台词对齐录音、配音、拟音、添加字幕、提取人声或修复音频。使用「声音选区」需自行遵循 SAM License 并导入 audio-cpp/SAM-Audio-GGUF。",
         "credentialKeys": [],
         "components": ["ffmpeg"]
       },

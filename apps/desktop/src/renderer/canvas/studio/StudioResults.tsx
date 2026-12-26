@@ -1,28 +1,48 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Result } from '@picreation/kernel/shared/image'
-import { studioMedia, type StudioMedia } from '@picreation/kernel/shared/studio'
-import { useState } from 'react'
+import { studioDefault, studioMedia, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
+import { useState, type ReactNode } from 'react'
+import type { Choice, Start } from './actions'
 import { confidence, DetectedLines, editOf, ReadingList, readings } from './DetectedLines'
-import { outputLabel, type EditorProps } from './fields'
+import { MediaPicker, outputLabel, StudioExport, type EditorProps } from './fields'
 import { checkEdits, lettering } from './lettering'
 import { PictureSurface } from './PictureSurface'
+import { PinInspection } from './PinsEditor'
 import { Preview } from './Preview'
 
 type Props = {
+  start: Start
   result: Result
   busy: boolean
   online: boolean
+  options: Choice[]
+  create(choice: Choice, studio: Studio): void
+  edit(studio: Studio): void
+  maskTools(clip: StudioMedia, mask: StudioMedia): ReactNode
+  selectVoice(index: number): void
   chooseMedia(media: StudioMedia): void
-  save(media: StudioMedia, name: string): void
+  save(media: StudioMedia, name: string, lineart?: boolean): void
   retype: EditorProps<'ocr'>['retype']
 }
 
 export function resultsTitle(result: Result) {
-  const { lines, instances, cameras } = result.studioData ?? {}
+  const { lines, instances, cameras, art, lut, words, pinFrames, pages } = result.studioData ?? {}
+  if (art) return `矢量路径 · ${art.paths.length} 条`
+  if (lut) return '查看调色表'
+  if (words) return `台词时码 · ${words.length} 个字词`
+  if (pinFrames) return `追踪轨迹 · ${pinFrames.length} 帧`
+  if (pages) return `漫画标注 · ${pages.length} 页`
   if (lines) return `识别文字 · ${lines.length} 行`
   if (instances) return `主体蒙版 · ${instances.length} 个`
   if (cameras) return `深度图与相机 · ${cameras.length} 个视角`
-  if (result.made?.recipe.creation?.studio?.spec.kind === 'colorize') return `上色结果 · ${(result.extras?.length ?? 0) + 1} 帧`
+  const kind = result.made?.recipe.creation?.studio?.spec.kind
+  const extras = result.extras?.length ?? 0
+  if (kind === 'colorize') return `上色结果 · ${extras + 1} 帧`
+  if (kind === 'ink') return `提线结果 · ${extras + 1} 张`
+  if (kind === 'tween') return `线稿补间 · ${extras} 帧`
+  if (kind === 'matte' || kind === 'keyer') return '抠像、蒙版与前景'
+  if (kind === 'voice') return '试听声音方案'
+  if (kind === 'clean' || kind === 'tryon') return `查看${outputLabel(result, 0)}`
   if (result.extras?.length) return result.kind === 'audio' ? '试听分离结果' : `查看附件 · ${result.extras.length} 份`
 }
 
@@ -90,7 +110,43 @@ function matrix(values: number[], columns: number) {
 }
 
 function Details({ result, index }: { result: Result; index: number }) {
-  const { instances, cameras } = result.studioData ?? {}
+  const { instances, cameras, art, lut, words, pages, pinFrames } = result.studioData ?? {}
+  if (art)
+    return (
+      <small>
+        {art.width} × {art.height} · {art.paths.length} 条矢量路径。公开分享时请明确标注由 AI 生成。
+      </small>
+    )
+  if (lut) return <small>17 × 17 × 17 三维调色表。导出的是完整色调，不含混合强度。</small>
+  if (words) {
+    const uncertain = words.filter((word) => word.uncertain).length
+    return (
+      <small>
+        {words.length} 个字词{uncertain ? ` · ${uncertain} 个时码待确认，请校对后再导出字幕。` : ' · 可导出字幕或剪入时间线。'}
+      </small>
+    )
+  }
+  if (pinFrames)
+    return (
+      <small>
+        {pinFrames[0]?.length} 个追踪点 · {pinFrames.length} 帧，可在「轨迹生成」中复用。
+      </small>
+    )
+  const page = pages?.[index]
+  if (page)
+    return (
+      <div className="studio-plan">
+        <strong>
+          {page.panels.length} 格 · {page.characters.length} 个人物 · {page.dialogue.length} 段对白
+        </strong>
+        {page.dialogue.map((line, i) => (
+          <p key={i}>
+            {line.panel !== undefined && `第 ${line.panel + 1} 格 · `}
+            {line.speaker ?? '未知说话人'}：{line.text || '未识别文字'}
+          </p>
+        ))}
+      </div>
+    )
   const instance = instances?.[index - 1]
   const camera = cameras?.[index - 1]
   if (instance) {
@@ -116,10 +172,126 @@ function Details({ result, index }: { result: Result; index: number }) {
   if (instances) return <small>蒙版顺序与图层从下到上一致。白色为主体，黑色为背景。</small>
 }
 
-export function StudioResults({ result, online, busy, save, chooseMedia: chooseMedia, retype }: Props) {
+/** Only the displayed drawing becomes an editable control map. Batch handoffs always use the original file order. */
+function LineTransfers({
+  start,
+  result,
+  options,
+  create,
+  outputs,
+  busy,
+}: Pick<Props, 'start' | 'result' | 'options' | 'create' | 'busy'> & { outputs: StudioMedia[] }) {
+  const [sample, pick] = useState<StudioMedia>()
+  const original = result.made!.recipe.creation!.studio!
+  const ink = original.spec.kind === 'ink'
+  const lines = ink ? outputs : result.extras
+  if (!lines?.length) return null
+  const tween = ink && options.find((c) => c.tool.kind === 'tween')
+  const colorize = options.find((c) => c.tool.kind === 'colorize')
+  const send = (choice: Choice, media: StudioMedia[]) => create(choice, { ...studioDefault(choice.tool.kind, media[0]), media })
+  const first = original.media[0]!
+  const picker = { store: start.visit.store, kinds: ['image'] as StudioMedia['kind'][], handoff: 'colorize' as const }
+  return (
+    <div className="studio-picture-row" inert={busy}>
+      {tween && (
+        <button
+          type="button"
+          className="btn"
+          data-studio-handoff="tween"
+          onClick={() => send(tween, lines.length > 1 ? [lines[0]!, lines.at(-1)!] : lines)}
+        >
+          {lines.length > 1 ? '首尾线稿补间' : '用作补间首帧'}
+        </button>
+      )}
+      {colorize &&
+        (!ink ? (
+          <MediaPicker {...picker} label="选择首帧彩稿并上色" onPick={(color) => send(colorize, [color, first, ...lines])} />
+        ) : lines.length > 1 ? (
+          <button type="button" className="btn" data-studio-handoff="colorize" onClick={() => send(colorize, [first, ...lines])}>
+            按首张原画为其余线稿上色
+          </button>
+        ) : (
+          <>
+            <MediaPicker {...picker} label={sample ? '更换上色参考' : '选择上色参考'} onPick={pick} />
+            {sample && (
+              <MediaPicker
+                store={picker.store}
+                kinds={picker.kinds}
+                label="选择参考图对应线稿"
+                onPick={(line) => send(colorize, [sample, line, ...lines])}
+              />
+            )}
+          </>
+        ))}
+    </div>
+  )
+}
+
+function ResultActions({ result, busy, edit, create, options, maskTools }: Props) {
+  const recipe = result.made?.recipe
+  const studio = recipe?.creation?.studio
+  const data = result.studioData
+  const { words, art, lut } = data ?? {}
+  const spec = studio?.spec
+  const align = spec?.kind === 'voice' && options.find((c) => c.tool.kind === 'align' && c.tool.audio)
+  const mask = result.extras?.[0]
+  const label =
+    spec?.kind === 'voice'
+      ? '复用声音方案'
+      : spec?.kind === 'align'
+        ? '校对台词'
+        : spec?.kind === 'manga'
+          ? '编辑漫画拆解'
+          : spec?.kind === 'pins'
+            ? '查看追踪点'
+            : spec?.kind === 'grade' && lut
+              ? '复用调色表'
+              : spec?.kind === 'vector' && art
+                ? '编辑矢量路径'
+                : undefined
+  const open = (studio: Studio) => {
+    const { spec, media } = studio
+    if (spec.kind === 'vector' && art) edit({ media, spec: { ...spec, art } })
+    else if (spec.kind === 'grade' && lut) edit({ media: [media[0]!], spec: { ...spec, lut } })
+    else edit(studio)
+  }
+  return (
+    <div className="studio-picture-row studio-result-actions">
+      {studio && label && (
+        <button type="button" className="btn" disabled={busy} onClick={() => open(studio)}>
+          {label}
+        </button>
+      )}
+      {align && recipe && spec?.kind === 'voice' && (
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          data-studio-handoff="align"
+          onClick={() =>
+            create(align, { media: [studioMedia(result)], spec: { kind: 'align', transcript: recipe.prompt, language: spec.language } })
+          }
+        >
+          用配音对齐台词
+        </button>
+      )}
+      {mask && studio && (spec?.kind === 'matte' || spec?.kind === 'keyer') && maskTools(studio.media[0]!, mask)}
+      {data && art && <StudioExport data={data} format="svg" disabled={busy} />}
+      {data && lut && <StudioExport data={data} format="cube" disabled={busy} />}
+      {data && words && <StudioExport data={data} format="srt" disabled={busy || words.some((word) => word.uncertain)} />}
+      {data && <StudioExport data={data} format="json" disabled={busy} />}
+    </div>
+  )
+}
+
+export function StudioResults(props: Props) {
+  const { start, result, online, busy, save, chooseMedia, retype, selectVoice } = props
   const [index, select] = useState(0)
   if (result.studioData?.lines) return <TextResults result={result} retype={retype} />
   const outputs = [studioMedia(result), ...(result.extras ?? [])]
+  const recipe = result.made?.recipe
+  const spec = recipe?.creation?.studio?.spec
+  const drawings = spec?.kind === 'ink' || spec?.kind === 'tween'
   const preview = (i: number) => {
     const media = outputs[i]!
     const label = outputLabel(result, i)
@@ -130,6 +302,17 @@ export function StudioResults({ result, online, busy, save, chooseMedia: chooseM
           <button type="button" className="btn" disabled={busy} onClick={() => chooseMedia(media)}>
             用作创作素材
           </button>
+          {drawings && media.kind === 'image' && media.asset.endsWith('.png') && (
+            <button
+              type="button"
+              className="btn"
+              data-studio-handoff="lineart"
+              disabled={busy || !online}
+              onClick={() => save(media, `${label} · 构图`, true)}
+            >
+              存为可编辑线稿
+            </button>
+          )}
           <button type="button" className="btn primary" data-studio-save={i} disabled={busy || !online} onClick={() => save(media, label)}>
             {label}另存为新卡
           </button>
@@ -137,6 +320,40 @@ export function StudioResults({ result, online, busy, save, chooseMedia: chooseM
       </div>
     )
   }
+  if (spec?.kind === 'voice')
+    return (
+      <div className="studio-picture studio-outputs">
+        <div>
+          {preview(0)}
+          <strong>声音描述</strong>
+          <p>{spec.description}</p>
+          <strong>配音台词</strong>
+          <p>{recipe?.prompt}</p>
+          <ResultActions {...props} />
+        </div>
+        <aside aria-label="声音方案">
+          {start.picture.results.map((item, i) => {
+            const design = item.made?.recipe.creation?.studio?.spec
+            if (design?.kind !== 'voice') return null
+            return (
+              <button
+                type="button"
+                key={i}
+                aria-label={`选择声音方案 ${i + 1}`}
+                aria-pressed={start.index === i}
+                disabled={busy}
+                onClick={() => selectVoice(i)}
+              >
+                <span>
+                  方案 {i + 1} · {design.description}
+                </span>
+                {item.duration && <small>{+item.duration.toFixed(2)} 秒</small>}
+              </button>
+            )
+          })}
+        </aside>
+      </div>
+    )
   if (result.kind === 'audio') {
     const original = result.made?.recipe.creation?.studio?.media[0]
     return (
@@ -152,6 +369,8 @@ export function StudioResults({ result, online, busy, save, chooseMedia: chooseM
         {outputs.map((_, i) => (
           <section key={i} data-studio-output={i}>
             {preview(i)}
+            {spec?.kind === 'align' && <Details result={result} index={i} />}
+            {spec?.kind === 'align' && <ResultActions {...props} />}
           </section>
         ))}
       </div>
@@ -161,7 +380,11 @@ export function StudioResults({ result, online, busy, save, chooseMedia: chooseM
     <div className="studio-picture studio-outputs">
       <div>
         {preview(index)}
+        <ResultActions {...props} />
+        {drawings && <LineTransfers {...props} outputs={outputs} />}
+        {drawings && outputs[index]?.kind === 'image' && <small>保存可编辑线稿后，在「构图」的「复用控制图」中继续绘制。</small>}
         <Details result={result} index={index} />
+        {result.studioData?.pinFrames && <PinInspection result={result} />}
       </div>
       <aside aria-label="选择预览文件">
         {outputs.map((media, i) => {

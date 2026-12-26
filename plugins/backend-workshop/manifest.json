@@ -1,0 +1,269 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-workshop",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "本机图像与视频工坊",
+  "description": "提线、追踪、矢量化、调色、试衣、抠像、消除、漫画拆解与补间，均在本机运行。每项工具可单独安装，部分模型限制商用，请先确认许可。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-workshop",
+  "engines": { "@picreation/plugin-api": "^0.7.10" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "workshop-ink",
+        "name": "JKLinenet 智能提线",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "ElyMeteor/JKLinenet@v1.0.0",
+            "name": "JKLinenet v1",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "5f55924adb1d28a448bf97916666d0c6b049edebd0f3e52f2e6898d27353241e",
+            "offer": "jklinenet-v1"
+          }
+        ]
+      },
+      {
+        "id": "workshop-pins",
+        "name": "BootsTAPIR 多点追踪",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "google/tapnet@5d3fb48e76c5422841e38501514121e251beabb7",
+            "name": "BootsTAPIR v2",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "8493c7a69e02c85b9382fbb3c7b8b539b36bc08ede744b9e99feb739a0129f4b",
+            "offer": "bootstapir-v2"
+          }
+        ]
+      },
+      {
+        "id": "workshop-vector",
+        "name": "StarVector 矢量化",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "moonbox-dev/starvector-1b-im2svg-ONNX@eaf2523a86c12edec02a9cbaa54c79aff9292c89",
+            "name": "StarVector 1B · moonbox-dev 量化版",
+            "precision": "INT8",
+            "format": "ONNX",
+            "sha256": "6e2fa6e348d21065c5ad1332a1e6afe999c35638ceb82c4b21e4baa5ad2efdcc",
+            "offer": "starvector-1b-im2svg-int8"
+          }
+        ]
+      },
+      {
+        "id": "workshop-grade",
+        "name": "NLUT 参考调色",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "semchan/NLUT@66e271dd5740282d1b0f16d42ed5ca3f763ce818:336999",
+            "name": "NLUT 336999",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "b8c9bbb765e00ea047399cd0c21b557cc7c839042ff92024777b284e5515c828",
+            "offer": "nlut-336999"
+          }
+        ]
+      },
+      {
+        "id": "workshop-tryon",
+        "name": "FASHN VTON 虚拟试衣",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "fashn-ai/fashn-vton-1.5@b56146615d758bcdfa0af3083b567c459ac8cde5",
+            "name": "FASHN VTON 1.5",
+            "precision": "BF16",
+            "format": "safetensors",
+            "sha256": "d6cd38286885bc29fa487ea9383f80ffeb95862e7747c630d42c5d3c05bdd35a",
+            "offer": "fashn-vton-1-5"
+          }
+        ]
+      },
+      {
+        "id": "workshop-matte",
+        "name": "MatAnyone 2 人像精抠",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "PeiqingYang/MatAnyone2@40c894a6f68d1f55c86ab0de838d89dc61587930",
+            "name": "MatAnyone 2",
+            "precision": "FP32",
+            "format": "safetensors",
+            "sha256": "70d3bf1d85d0aaf2020f9ef3577239f4f83b77c2ba47fca1eebaaf872f9ad40f",
+            "offer": "matanyone2"
+          }
+        ]
+      },
+      {
+        "id": "workshop-clean",
+        "name": "ProPainter 视频消除",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "sczhou/ProPainter@v0.1.0",
+            "name": "ProPainter v0.1.0",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "12c070c4b48f374c91d8a2a17851140b85c159621080989f9e191bbc18bd6591",
+            "offer": "propainter-v0-1-0",
+            "note": "使用 NVIDIA 显卡时，除 RAFT 外以半精度运行。"
+          }
+        ]
+      },
+      {
+        "id": "workshop-manga",
+        "name": "Magi v2 漫画拆解",
+        "components": ["uv", "python"],
+        "variants": [
+          {
+            "revision": "ragavsachdeva/magiv2@fbc890fec52977142e8ee00bfe26e9458b65517c",
+            "name": "Magi v2",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "56392403204d3a4cca38694a3a260a6929d741869d802d6b14de35b4eab4c4b8",
+            "offer": "magi-v2"
+          }
+        ]
+      },
+      {
+        "id": "workshop-tween",
+        "name": "TPS-Inbetween 线稿补间",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "Tian-one/tps-inbetween@c2405072d17383aaea51a204f411cee56641abd1",
+            "name": "TPS-Inbetween",
+            "precision": "FP32",
+            "format": "PyTorch",
+            "sha256": "d64b41a34febe312448b4e7d134ab7bff472c5ef872b350daa8ce146a4b15e74",
+            "offer": "tps-inbetween"
+          }
+        ]
+      },
+      {
+        "id": "workshop-keyer",
+        "name": "CorridorKey 2.0 绿幕抠像",
+        "components": ["uv", "python", "ffmpeg"],
+        "variants": [
+          {
+            "revision": "nikopueringer/CorridorKey2.0@cf44a8db3f024bb49fd59daa408848ccf05f7477",
+            "name": "CorridorKey 2.0",
+            "precision": "BF16",
+            "format": "safetensors",
+            "sha256": "c43596de98cc8866d577c8a9f9ea239acdf3f7a130ff24e25db4375a50590436",
+            "offer": "corridorkey-2-0"
+          }
+        ]
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "workshop-ink",
+        "backend": "workshop-ink",
+        "name": "JKLinenet 智能提线环境",
+        "note": "处理器版 PyTorch，无需独立显卡。",
+        "bytes": 260000000,
+        "project": "python/ink/",
+        "python": "3.12",
+        "torch": false
+      },
+      {
+        "id": "workshop-pins",
+        "backend": "workshop-pins",
+        "name": "BootsTAPIR 多点追踪环境",
+        "note": "PyTorch，可用处理器或 NVIDIA 显卡。处理器版约 275 MB。",
+        "bytes": 3500000000,
+        "project": "python/pins/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-vector",
+        "backend": "workshop-vector",
+        "name": "StarVector 矢量化环境",
+        "note": "处理器版 ONNX Runtime 和本机矢量绘制工具。",
+        "bytes": 73400320,
+        "project": "python/vector/",
+        "python": "3.12",
+        "torch": false
+      },
+      {
+        "id": "workshop-grade",
+        "backend": "workshop-grade",
+        "name": "NLUT 参考调色环境",
+        "note": "PyTorch，可用处理器或 NVIDIA 显卡。处理器版约 270 MB。",
+        "bytes": 4000000000,
+        "project": "python/grade/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-tryon",
+        "backend": "workshop-tryon",
+        "name": "FASHN VTON 试衣环境",
+        "note": "PyTorch、人体解析和姿态检测，需要支持原生 BF16 的 NVIDIA 显卡。",
+        "bytes": 4500000000,
+        "project": "python/tryon/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-matte",
+        "backend": "workshop-matte",
+        "name": "MatAnyone 2 人像精抠环境",
+        "note": "PyTorch，可用处理器或 NVIDIA 显卡。处理器版约 1 GB。",
+        "bytes": 6442450944,
+        "project": "python/matte/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-clean",
+        "backend": "workshop-clean",
+        "name": "ProPainter 视频消除环境",
+        "note": "PyTorch，可用处理器或 NVIDIA 显卡。处理器版约 280 MB。",
+        "bytes": 3000000000,
+        "project": "python/clean/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-manga",
+        "backend": "workshop-manga",
+        "name": "Magi v2 漫画拆解环境",
+        "note": "PyTorch，可用处理器或 NVIDIA 显卡。处理器版约 340 MB。",
+        "bytes": 3600000000,
+        "project": "python/manga/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-tween",
+        "backend": "workshop-tween",
+        "name": "TPS-Inbetween 线稿补间环境",
+        "note": "PyTorch，可用处理器或 NVIDIA 显卡。处理器版约 320 MB。",
+        "bytes": 3500000000,
+        "project": "python/tween/",
+        "python": "3.12",
+        "torch": true
+      },
+      {
+        "id": "workshop-keyer",
+        "backend": "workshop-keyer",
+        "name": "CorridorKey 2.0 绿幕抠像环境",
+        "note": "PyTorch 与绿幕合成工具，需要支持原生 BF16 的 NVIDIA 显卡。",
+        "bytes": 3700000000,
+        "project": "python/keyer/",
+        "python": "3.12",
+        "torch": true
+      }
+    ]
+  }
+}

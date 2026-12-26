@@ -14,6 +14,7 @@ import { filmAt, filmFields, sawFilm, type FilmAt, type FilmToolsOptions } from 
 import { registerFilmCut } from './filmCut'
 import { isFilmTarget, registerFilmRender } from './filmRender'
 import { registerFilmStory } from './filmStory'
+import { registerManga } from './manga'
 import type { Handles } from './handles'
 import { excerpt } from './read'
 import type { ToolContext, ToolRegistry } from './registry'
@@ -256,6 +257,7 @@ export function registerFilmTools(registry: ToolRegistry, options: FilmToolsOpti
     },
   })
   registerFilmStory(registry, options)
+  registerManga(registry, options)
   registerFilmCut(registry, options)
   registerFilmRender(registry, options)
 }

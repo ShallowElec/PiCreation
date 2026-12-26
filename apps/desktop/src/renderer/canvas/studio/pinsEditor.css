@@ -1,0 +1,67 @@
+.pin-editor {
+  & .layout-hint {
+    padding: 6px 14px 12px;
+  }
+
+  & .motion-row:has([aria-pressed='true']) {
+    background: var(--ui-lift);
+  }
+}
+
+.pin-sticker {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+
+  & .pin-art {
+    position: absolute;
+    inset: 0 auto auto 0;
+    max-width: none;
+    transform-origin: 0 0;
+  }
+}
+
+.pin-review {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--ui-dim);
+  font-variant-numeric: tabular-nums;
+
+  & .pin-readonly {
+    cursor: default;
+
+    & .motion-point {
+      cursor: pointer;
+    }
+  }
+
+  & .pin-visibility {
+    width: calc(100% - 32px);
+    margin: 0 16px;
+    height: 6px;
+    background: var(--ui-hair);
+    border-radius: 3px;
+
+    & path {
+      stroke: var(--pia-sun);
+      fill: none;
+    }
+
+    & line {
+      stroke: var(--ui-ground);
+      stroke-width: 2px;
+    }
+  }
+
+  & .btn[aria-pressed='true'] {
+    background: var(--ui-lift);
+    color: var(--pia-sun);
+  }
+}
+
+:is(.pin-editor, .pin-review) .studio-surface-board:focus-visible {
+  outline: 2px solid var(--pia-edge);
+  outline-offset: 4px;
+}

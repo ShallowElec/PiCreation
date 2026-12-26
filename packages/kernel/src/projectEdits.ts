@@ -57,7 +57,7 @@ function hasMadeSince(node: NodeRecord, made: NodeRecord | undefined): boolean {
 }
 
 interface ProjectEditsOptions {
-  project: Pick<Project, 'document' | 'dir' | 'save' | 'saved'>
+  project: Pick<Project, 'document' | 'dir' | 'save' | 'saved' | 'peekAsset'>
   backends: Pick<SessionBackends, 'current' | 'starting' | 'steps'>
   newId: () => string
   grants: Grants
@@ -92,7 +92,11 @@ export class ProjectEdits {
     this.#onResult = options.onResult
     this.accountNeeded = accountNeeded
     const { nodes, edges } = project.document
-    this.bus = new CommandBus([...builtinCommands, ...appCommands((kind) => backends.steps.contribution(kind))], {
+    const commands = appCommands(
+      (kind) => backends.steps.contribution(kind),
+      (asset) => project.peekAsset(asset) !== null,
+    )
+    this.bus = new CommandBus([...builtinCommands, ...commands], {
       newId,
       idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
       document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },

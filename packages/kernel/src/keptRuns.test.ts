@@ -172,6 +172,43 @@ describe('KeptRuns.open', () => {
     expect(lacks(doc, { ...finished, results: [{ ...result, studioData: { instances: [{ box, score: 0.8 }] } }] })).toBe(true)
   })
 
+  it('keeps an unsent voice design and a finished video group distinct across starts, including playback timing and attachment order', async () => {
+    const file = join(dir, 'runs.json')
+    const open = () =>
+      KeptRuns.open(file, (error) => {
+        throw error
+      })
+    const voice = { spec: { kind: 'voice' as const, description: '柔和', language: 'zh' as const }, media: [] }
+    const design = { ...recipe, output: 'audio' as const, prompt: '回家吧。', creation: { studio: voice } }
+    const unsent = { job: { ...job, recipe: design }, results: [], index: 0 }
+    const video = (digit: string) => ({
+      asset: `${digit.repeat(64)}.webm`,
+      kind: 'video' as const,
+      width: 64,
+      height: 64,
+      duration: 1.5,
+      fps: 23.976,
+    })
+    const studio = { spec: { kind: 'keyer' as const, hint: 'none' as const, lowMemory: true }, media: [video('1')] }
+    const source = { ...recipe, output: 'video' as const, creation: { studio } }
+    const result = { ...video('2'), made: { recipe: source, inputs: [], at: 1 }, extras: [video('3'), video('4')] }
+    const finished = { node: 'b', results: [result], shown: 1 }
+    const kept = await open()
+    await kept.set(unsent)
+    await kept.finish(finished, {})
+    for (let i = 0; i < 2; i++) {
+      const again = await open()
+      expect(again.list()).toEqual([unsent])
+      expect(again.finished()).toEqual([finished])
+      await again.save()
+    }
+    const params = { name: '抠像', current: 0, size: 200, recipe: null, results: [result] }
+    const doc = { nodes: { b: { id: 'b', type: 'image', position: { x: 0, y: 0 }, params } }, edges: {} }
+    expect(lacks(doc, finished)).toBe(false)
+    expect(lacks(doc, { ...finished, results: [{ ...result, fps: 24 }] })).toBe(true)
+    expect(lacks(doc, { ...finished, results: [{ ...result, extras: [video('4'), video('3')] }] })).toBe(true)
+  })
+
   it('quarantines oversized recognition and extra lists rather than restoring just the preview', async () => {
     const file = join(dir, 'runs.json')
     const image = { kind: 'image', asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }

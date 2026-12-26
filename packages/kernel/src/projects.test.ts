@@ -6,6 +6,7 @@ import { basename, dirname, join, sep } from 'node:path'
 import type { NodeRecord } from '@picreation/core'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
+import { KeptRuns } from './keptRuns'
 import { OWNER } from './auth'
 import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
@@ -13,10 +14,9 @@ import { lockProject } from './lock'
 import { Project } from './project'
 import { MOVING_NOW, Projects } from './projects'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
-import { defaultRecipe, IMAGE } from './shared/image'
+import { defaultRecipe, IMAGE, NOTHING_OFFERED } from './shared/image'
 import { emptyCut } from './shared/timeline'
 import { Workspace } from './workspace'
-import { KeptRuns } from './keptRuns'
 
 // Lets a test put a folder on another disk, which rename cannot move a folder onto or off, have copying there end
 // with something more once the copy is written, have removing a folder fail as Windows fails it while another
@@ -734,6 +734,35 @@ it('empties trash older than 30 days', async () => {
   expect(await readdir(join(folder, '.trash'))).toEqual([batch])
 })
 
+it('blocks rollback of the whole library until new jobs and unwritten results are safe, without blocking earlier jobs', async () => {
+  const one = await project(join(folder, 'One'), '甲', [picture(1, 100)])
+  const two = await project(join(folder, 'Two'), '乙', [picture(2, 100)])
+  const file = KeptRuns.fileOf(root, two)
+  await mkdir(dirname(file), { recursive: true })
+  const kept = await KeptRuns.open(file, (error) => {
+    throw error
+  })
+  const base = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, NOTHING_OFFERED)
+  const media = [{ kind: 'image' as const, width: 64, height: 64, asset: asset(2) }]
+  const recipe = { ...base, creation: { studio: { spec: { kind: 'ink' as const, style: 1 as const }, media } } }
+  await kept.set({ job: { node: 'p2', recipe, inputs: [] }, results: [], index: 0 })
+  const queued = await readFile(file, 'utf8')
+  await expect(library.downgrade(9, true, root)).rejects.toThrow('完成或取消待处理的任务')
+  expect(await readFile(file, 'utf8')).toBe(queued)
+  const made = { recipe, inputs: [], at: 1 }
+  const finished = { node: 'p2', results: [{ ...media[0]!, made }], shown: 1 }
+  await kept.finish(finished, { run: true })
+  await expect(library.downgrade(9, false, root)).rejects.toThrow('恢复生成结果')
+  for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 10 })
+  await kept.written(finished)
+  const previous = { ...base, creation: { studio: { spec: { kind: 'ocr' as const }, media } } }
+  await kept.set({ job: { node: 'p2', recipe: previous, inputs: [] }, results: [], index: 0 })
+  const compatible = await readFile(file, 'utf8')
+  await library.downgrade(9, false, root)
+  expect(await readFile(file, 'utf8')).toBe(compatible)
+  for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 9 })
+})
+
 it('reports what a lossy down step drops and touches no project until forced', async () => {
   const video: NodeRecord = {
     ...picture(2, 1),
@@ -799,6 +828,7 @@ it.each<[string, object, RegExp]>([
 it.each([
   [7, { kind: 'layerd', layers: 2 }],
   [8, { kind: 'fusion', roles: ['主角'] }],
+  [9, { kind: 'ink', style: 1 }],
 ] as const)('keeps a queued studio job from resuming as a plain generation on format %i', async (to, spec) => {
   const dir = await project(join(folder, 'A'), 'A', [picture(1, 256)])
   const media = [{ kind: 'image', asset: asset(1), width: 512, height: 512 }]
@@ -806,6 +836,35 @@ it.each([
   const file = await journal(dir, [{ ...run, job: pending }])
   const before = await readFile(file, 'utf8')
   await expect(library.downgrade(to, true, root)).rejects.toThrow(/完成或取消/)
+  expect(await readFile(file, 'utf8')).toBe(before)
+})
+
+it.each([
+  [7, { kind: 'layerd', layers: 2 }],
+  [8, { kind: 'ocr' }],
+  [9, { kind: 'ink', style: 1 }],
+] as const)('checks both the job and the submitted studio spec of a paid request before returning to format %i', async (to, spec) => {
+  const dir = await project(join(folder, 'A'), 'A', [picture(1, 256)])
+  const media = [{ kind: 'image', asset: asset(1), width: 512, height: 512 }]
+  const pending = { ...plain, recipe: { ...recipe, creation: { studio: { spec, media } } } }
+  const paid = { ...order, status: 'lost' }
+  const file = await journal(dir, [{ paid: { ...paid, of: { ...order.of, job: pending } } }])
+  await expect(library.downgrade(to, true, root)).rejects.toThrow(/完成或取消/)
+  const request = { creation: { studio: spec } }
+  const sent = JSON.stringify([{ paid: { ...paid, of: { ...order.of, job: plain }, request } }])
+  await writeFile(file, sent)
+  await expect(library.downgrade(to, true, root)).rejects.toThrow(/完成或取消/)
+  expect(await readFile(file, 'utf8')).toBe(sent)
+  expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: FORMAT })
+})
+
+it('keeps partially completed runs intact when the next app cannot read their detached analysis', async () => {
+  const dir = await project(join(folder, 'A'), 'A', [picture(1, 256)])
+  const studioData = { words: [{ start: 0, end: 1, text: '海浪' }] }
+  const results = [{ ...finished.results[0], studioData }]
+  const file = await journal(dir, [{ ...run, job: plain, results }])
+  const before = await readFile(file, 'utf8')
+  await expect(library.downgrade(9, true, root)).rejects.toThrow(/完成或取消/)
   expect(await readFile(file, 'utf8')).toBe(before)
 })
 

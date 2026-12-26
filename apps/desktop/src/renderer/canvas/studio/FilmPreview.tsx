@@ -1,15 +1,18 @@
 import { readImage, type Result } from '@picreation/kernel/shared/image'
-import { editFrames, type StudioMedia } from '@picreation/kernel/shared/studio'
+import { editFrames, maskIssue, type StudioMedia } from '@picreation/kernel/shared/studio'
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { Play, Sound } from '../../icons'
 import { useStore, type Store } from '../../store'
+import { Field, Slider } from '../controls'
 import { MediaPicker, mediaUrl, type EditorProps } from './fields'
 import { FrameBar } from './TrackEditor'
 import './filmEditors.css'
 
 type Edit = EditorProps<'videoEdit'>['spec']
+type Selection = Edit | EditorProps<'matte' | 'keyer' | 'clean'>['spec']
 type Remake = EditorProps<'remake'>['spec']
 type MediaEvent = SyntheticEvent<HTMLMediaElement>
+type MaskFrame = HTMLImageElement | HTMLVideoElement
 
 /** Match fps=24:round=near, including ties and the final partial frame. Never expose synthetic tail frames as pins. */
 export function sampleTime(frame: number, fps: number, duration: number) {
@@ -100,12 +103,14 @@ export function FilmFrame({
   label,
   playing = false,
   filter,
+  inspect,
 }: {
   source: StudioMedia
   time: number
   label: string
   playing?: boolean
   filter?: string | undefined
+  inspect?: (image: MaskFrame) => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const [status, report] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -120,8 +125,11 @@ export function FilmFrame({
     if (playing && el.paused && !el.ended) void el.play().catch(() => report('error'))
   }, [time, playing])
   useLayoutEffect(follow, [follow])
-  const decoded = ({ currentTarget: el }: MediaEvent) => {
-    if (!el.seeking) report('ready')
+  const decoded = ({ currentTarget: el }: SyntheticEvent<HTMLVideoElement>) => {
+    if (!el.seeking) {
+      inspect?.(el)
+      report('ready')
+    }
   }
   const common = {
     src: mediaUrl(source.asset),
@@ -143,7 +151,15 @@ export function FilmFrame({
           onSeeked={decoded}
         />
       ) : (
-        <img {...common} alt={label} draggable={false} onLoad={() => report('ready')} />
+        <img
+          {...common}
+          alt={label}
+          draggable={false}
+          onLoad={(e) => {
+            inspect?.(e.currentTarget)
+            report('ready')
+          }}
+        />
       )}
       {status !== 'ready' && (
         <span className="studio-frame-note" role={status === 'error' ? 'alert' : 'status'}>
@@ -154,37 +170,103 @@ export function FilmFrame({
   )
 }
 
-/** The mask is a greyscale movie, not its poster. Specify radii relative to the displayed source, not CSS pixels. */
-function MaskFilter({
-  id,
+/** Read a strip at a time: an opaque RGBA mask still describes its subject by luminance. */
+function hasTransparency(image: MaskFrame) {
+  const canvas = document.createElement('canvas')
+  const width = 'naturalWidth' in image ? image.naturalWidth : image.videoWidth
+  const height = 'naturalHeight' in image ? image.naturalHeight : image.videoHeight
+  canvas.width = width
+  canvas.height = Math.min(128, height)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+  ctx.globalCompositeOperation = 'copy'
+  for (let y = 0; y < height; y += canvas.height) {
+    const rows = Math.min(canvas.height, height - y)
+    ctx.drawImage(image, 0, y, width, rows, 0, 0, width, rows)
+    const { data } = ctx.getImageData(0, 0, width, rows)
+    for (let i = 3; i < data.length; i += 4) if (data[i]! < 255) return true
+  }
+  return false
+}
+
+/** Specify radii relative to the displayed source, not CSS pixels. */
+function MaskLayer({
   mask,
   settings,
+  background,
   monochrome,
+  feather,
+  time,
+  playing,
 }: {
-  id: string
   mask: StudioMedia
-  settings: Edit | undefined
+  settings: Selection | undefined
+  background: StudioMedia | undefined
   monochrome: boolean
+  feather: number
+  time: number
+  playing: boolean
 }) {
-  const { invert, grow, feather } = settings ?? { invert: false, grow: 0, feather: 0 }
+  const id = useId()
+  const [alpha, detect] = useState<boolean | null>(false)
+  const matte = settings?.kind === 'matte' ? settings : undefined
+  const inspectAlpha = matte ? mask.kind === 'image' || mask.asset.endsWith('.webm') : settings?.kind === 'keyer' && mask.kind === 'image'
+  const invert = settings?.kind === 'videoEdit' && settings.invert
+  const grow = settings && 'grow' in settings ? settings.grow : 0
   const radius = (n: number) => `${n / mask.width} ${n / mask.height}`
+  const channel = alpha ? '0 0 0 1 0' : invert ? '-0.299 -0.587 -0.114 0 1' : '0.299 0.587 0.114 0 0'
+  if (alpha === null)
+    return (
+      <span className="studio-frame-note" role="alert">
+        无法读取蒙版透明度，请更换图片。
+      </span>
+    )
   return (
-    <svg width="0" height="0" aria-hidden="true">
-      <filter id={id} x="0" y="0" width="1" height="1" primitiveUnits="objectBoundingBox" colorInterpolationFilters="sRGB">
-        <feColorMatrix values={`0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  ${invert ? '-0.299 -0.587 -0.114 0 1' : '0.299 0.587 0.114 0 0'}`} />
-        {grow > 0 && <feMorphology operator="dilate" radius={radius(grow)} />}
-        {feather > 0 && <feGaussianBlur stdDeviation={radius(feather)} edgeMode="duplicate" />}
-        <feColorMatrix
-          values={
-            monochrome
-              ? '0 0 0 1 0  0 0 0 1 0  0 0 0 1 0  0 0 0 0 1'
-              : settings
-                ? '0 0 0 0 0.24  0 0 0 0 0.94  0 0 0 0 0.8  0 0 0 0.55 0'
-                : '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1 1'
-          }
-        />
-      </filter>
-    </svg>
+    <>
+      <svg width="0" height="0" aria-hidden="true">
+        <filter id={id} x="0" y="0" width="1" height="1" primitiveUnits="objectBoundingBox" colorInterpolationFilters="sRGB">
+          <feColorMatrix values={`0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  ${channel}`} />
+          {settings?.kind === 'clean' && <feComposite in2="SourceAlpha" operator="in" />}
+          {(settings?.kind === 'clean' || matte) && (
+            <feComponentTransfer>
+              <feFuncA type="discrete" tableValues="0 1" />
+            </feComponentTransfer>
+          )}
+          {grow > 0 && <feMorphology operator="dilate" radius={radius(grow)} />}
+          {feather > 0 && <feGaussianBlur stdDeviation={radius(feather)} edgeMode="duplicate" />}
+          <feColorMatrix
+            result="layer"
+            values={
+              monochrome
+                ? '0 0 0 1 0  0 0 0 1 0  0 0 0 1 0  0 0 0 0 1'
+                : settings && !matte
+                  ? '0 0 0 0 0.24  0 0 0 0 0.94  0 0 0 0 0.8  0 0 0 0.55 0'
+                  : '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1 1'
+            }
+          />
+          {matte && !monochrome && (
+            <>
+              <feFlood floodColor={matte.background === 'transparent' ? '#28282b' : matte.color} result="base" />
+              {matte.background === 'image' && background && (
+                <>
+                  <feImage href={mediaUrl(background.asset)} preserveAspectRatio="xMidYMid slice" />
+                  <feComposite in2="base" operator="over" />
+                </>
+              )}
+              <feComposite in2="layer" operator="in" />
+            </>
+          )}
+        </filter>
+      </svg>
+      <FilmFrame
+        source={mask}
+        label="蒙版画面"
+        filter={`url(#${id})`}
+        time={time}
+        playing={playing}
+        {...(inspectAlpha && { inspect: (image: MaskFrame) => detect(hasTransparency(image)) })}
+      />
+    </>
   )
 }
 
@@ -192,21 +274,28 @@ export function FilmPreview({
   clip,
   mask,
   settings,
+  background,
   frames = true,
   edited,
 }: {
   clip: ReturnType<typeof useClip>
   mask?: StudioMedia | undefined
-  settings?: Edit
+  settings?: Selection
+  background?: StudioMedia | undefined
   frames?: boolean
   edited?: StudioMedia | undefined
 }) {
   const { source, time, duration, playing, muted, status } = clip
   const [view, choose] = useState<'original' | 'mask' | 'result'>('result')
   const [compare, show] = useState(false)
-  const id = useId()
-  const visible = mask && view !== 'original'
+  const [softness, soften] = useState(0)
+  const firstOnly = settings?.kind === 'matte' || (settings?.kind === 'keyer' && mask?.kind === 'image')
+  const visible = mask && view !== 'original' && (!firstOnly || (!playing && clip.frame === 0))
   const first = visible && !settings && mask.kind === 'image'
+  const inspect = (next: 'result' | 'mask') => {
+    if (firstOnly) clip.seek(0)
+    choose(next)
+  }
   const picture = source.kind === 'video'
   return (
     <>
@@ -219,13 +308,13 @@ export function FilmPreview({
         </button>
         {mask && (
           <>
-            <button type="button" aria-pressed={view === 'original'} onClick={() => choose('original')}>
+            <button type="button" aria-pressed={!visible} onClick={() => choose('original')}>
               原片
             </button>
-            <button type="button" aria-pressed={view === 'result'} onClick={() => choose('result')}>
-              {settings ? '叠加选区' : '提取主体'}
+            <button type="button" aria-pressed={visible && view === 'result'} onClick={() => inspect('result')}>
+              {settings?.kind === 'matte' ? '首帧合成' : settings ? '叠加选区' : '提取主体'}
             </button>
-            <button type="button" aria-pressed={view === 'mask'} onClick={() => choose('mask')}>
+            <button type="button" aria-pressed={visible && view === 'mask'} onClick={() => inspect('mask')}>
               黑白蒙版
             </button>
           </>
@@ -248,10 +337,16 @@ export function FilmPreview({
             <video {...clip.events} playsInline preload="auto" aria-label="原片画面" />
             {first && <FilmFrame source={source} label="原片首帧" time={0} />}
             {visible && (
-              <>
-                <MaskFilter id={id} mask={mask} settings={settings} monochrome={view === 'mask'} />
-                <FilmFrame key={mask.asset} source={mask} label="蒙版画面" filter={`url(#${id})`} time={time} playing={playing} />
-              </>
+              <MaskLayer
+                key={mask.asset}
+                mask={mask}
+                settings={settings}
+                background={background}
+                monochrome={view === 'mask'}
+                time={firstOnly ? 0 : time}
+                playing={playing}
+                feather={settings?.kind === 'videoEdit' ? settings.feather : softness}
+              />
             )}
             {edited && !playing && compare && <FilmFrame key={edited.asset} source={edited} time={0} label="修改图" />}
             {status === 'loading' && (
@@ -260,24 +355,36 @@ export function FilmPreview({
               </span>
             )}
           </div>
-          {first && <span className="film-first">仅取首帧</span>}
+          {(first || (firstOnly && visible)) && <span className="film-first">仅取首帧</span>}
         </div>
       ) : (
         <audio {...clip.events} aria-label="原始音频" preload="auto" />
       )}
       {status === 'error' || clip.failure ? <small role="alert">原素材无法播放，请检查格式或重新导入。</small> : null}
       {frames && <FrameBar source={clip.timeline} frame={clip.frame} seek={clip.toFrame} />}
+      {visible && settings && settings.kind !== 'videoEdit' && (
+        <div className="film-capture">
+          <Field label="预览羽化">
+            <Slider name="预览羽化" value={softness} min={0} max={64} step={1} format={(v) => `${v} px`} onCommit={soften} />
+          </Field>
+          <small>羽化仅用于检查边缘，不改变提交的蒙版或成片。</small>
+        </div>
+      )}
     </>
   )
 }
 
 export function MaskPicker({
   store,
+  source,
+  match,
   mask,
   result,
   pick,
 }: {
   store: Store
+  source?: StudioMedia
+  match?: 'first' | 'exact'
   mask: StudioMedia | undefined
   result: Result | undefined
   pick(mask?: StudioMedia): void
@@ -297,6 +404,11 @@ export function MaskPicker({
     }
     return list
   }, [nodes, result])
+  const mismatch = (file: StudioMedia) => {
+    if (!source) return null
+    if (match === 'first' && source.width === file.width && source.height === file.height) return null
+    return maskIssue(source, file, match === 'exact')
+  }
   return (
     <>
       {tracked.size > 0 && (
@@ -306,17 +418,30 @@ export function MaskPicker({
           onChange={(e) => pick(tracked.get(e.target.value)!.file)}
         >
           <option value="" disabled>
-            复用追踪蒙版
+            {source ? '复用 EdgeTAM 追踪蒙版' : '复用追踪蒙版'}
           </option>
-          {Array.from(tracked, ([asset, { name }]) => (
-            <option key={asset} value={asset}>
-              {name}
-            </option>
-          ))}
+          {Array.from(tracked, ([asset, { name, file }]) => {
+            const reason = mismatch(file)
+            return (
+              <option key={asset} value={asset} disabled={!!reason}>
+                {name}
+                {reason ? ` · ${reason}` : ''}
+              </option>
+            )
+          })}
         </select>
       )}
       <div className="studio-picture-row">
-        <MediaPicker store={store} kinds={['video', 'image']} label={mask ? '更换蒙版' : '选择蒙版'} onPick={pick} />
+        <MediaPicker
+          store={store}
+          kinds={['video', 'image']}
+          label={mask ? '更换蒙版' : '选择蒙版'}
+          onPick={(file) => {
+            const reason = mismatch(file)
+            if (reason) throw new Error(reason)
+            pick(file)
+          }}
+        />
         {mask && (
           <button type="button" className="btn" onClick={() => pick()}>
             移除蒙版

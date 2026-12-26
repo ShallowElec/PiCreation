@@ -113,18 +113,18 @@ function nodeId(handle: string, ctx: ToolContext): string {
   return handle
 }
 
-/** Reading the document by path must not turn text from an image into the person's instructions. */
-function readsOcr({ nodes }: ProjectDocument, keys: (string | number)[]): boolean {
-  const [table, id, params, results, index, data, lines] = keys
+/** Reading a result by path must not turn text in media into the person's instructions. */
+function readsText({ nodes }: ProjectDocument, keys: (string | number)[], field: 'lines' | 'pages' | 'words'): boolean {
+  const [table, id, params, results, index, data, part] = keys
   if (
     (table !== undefined && table !== 'nodes') ||
     (params !== undefined && params !== 'params') ||
     (results !== undefined && results !== 'results') ||
     (data !== undefined && data !== 'studioData') ||
-    (lines !== undefined && lines !== 'lines')
+    (part !== undefined && part !== field)
   )
     return false
-  const contains = (r: unknown) => record(r) && record(r.studioData) && Array.isArray(r.studioData.lines) && r.studioData.lines.length > 0
+  const contains = (r: unknown) => record(r) && record(r.studioData) && Array.isArray(r.studioData[field]) && r.studioData[field].length > 0
   const hasText = (node: ProjectDocument['nodes'][string] | undefined) => {
     const saved = node?.params['results']
     return Array.isArray(saved) && (index === undefined ? saved.some(contains) : contains(saved[Number(index)]))
@@ -280,7 +280,8 @@ async function readOne(
       throw new KernelError('conflict', 'The project changed or the revision is missing. Read again from the beginning and use its rev.')
     keys = documentPath(select, ctx)
     selected = at(document, keys, id)
-    if (readsOcr(document, keys)) await ctx.outside('项目图片中的识别文字')
+    if (readsText(document, keys, 'lines') || readsText(document, keys, 'pages')) await ctx.outside('项目图片中的识别文字')
+    if (readsText(document, keys, 'words')) await ctx.outside('项目声音中的对齐台词')
   } else if (select.cursor) {
     // Even reading activity creates a new activity entry. Never rerun a call to reconstruct its earlier result.
     const saved = loadSnapshot(ctx, kind, select.cursor)

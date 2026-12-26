@@ -72,7 +72,7 @@ export class Clients {
   present(client?: string, scope?: Scope, account?: string): boolean {
     const counts = (page: Page | undefined) =>
       page !== undefined &&
-      (scope === undefined || page.principal.scopes.includes(scope)) &&
+      (scope === undefined || (page.principal.kind !== 'agent' && page.principal.scopes.includes(scope))) &&
       (account === undefined || accountOf(page.principal) === account)
     return client === undefined ? [...this.#pages.values()].some(counts) : counts(this.#pages.get(client))
   }

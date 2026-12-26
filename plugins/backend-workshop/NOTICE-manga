@@ -1,0 +1,17 @@
+Magi v2
+Ragav Sachdeva, Gyungin Shin and Andrew Zisserman, University of Oxford.
+Tails Tell Tales: Chapter-Wide Manga Transcriptions with Character Names (2024).
+https://arxiv.org/abs/2408.00298
+https://huggingface.co/ragavsachdeva/magiv2/tree/fbc890fec52977142e8ee00bfe26e9458b65517c
+
+The model card permits personal, research, non-commercial and not-for-profit
+use. For other uses, contact the author to arrange a licence beforehand:
+https://ragavsachdeva.github.io/
+
+TrOCR processor and tokenizer files, Microsoft.
+Minghao Li et al., TrOCR: Transformer-based Optical Character Recognition
+with Pre-trained Models (2021). https://arxiv.org/abs/2109.10282
+https://huggingface.co/microsoft/trocr-base-printed/tree/93450be3f1ed40a930690d951ef3932687cc1892
+
+The upstream source, model weights and processor files are not distributed
+with this plugin. Installation obtains them from the respective publishers.

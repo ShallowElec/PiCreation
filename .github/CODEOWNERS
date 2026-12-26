@@ -16,6 +16,7 @@
 /plugins/backend-sdcpp/ @xycld
 /plugins/backend-semantic/ @xycld
 /plugins/backend-spatial/ @xycld
+/plugins/backend-workshop/ @xycld
 /plugins/easytier/ @xycld
 /plugins/fake-backend/ @xycld
 /plugins/formats-basic/ @xycld

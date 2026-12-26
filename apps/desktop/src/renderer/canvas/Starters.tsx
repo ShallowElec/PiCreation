@@ -131,6 +131,10 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
           <StartWays store={store} lead={lead} started={(ask) => wait(recipe.prompt, ask)} />
         )}
       </div>
+      <button type="button" className="btn studio-voice-start" aria-haspopup="dialog" onClick={() => store.set({ studio: { id: null } })}>
+        <icon.Headphones />
+        声音设计
+      </button>
       <div className="start-pictures">
         <button className="start-picture" aria-label="写剧本" onClick={script}>
           <span className="start-script" aria-hidden="true">

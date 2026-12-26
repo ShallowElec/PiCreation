@@ -108,6 +108,7 @@ export type {
 } from './services'
 export type { SiteFileDraft, SiteHook, SiteOfferDraft, SitePageMatch } from './sites'
 export {
+  pathNodes,
   studioSpecSchema,
   studioToolSchema,
   studioDataSchema,

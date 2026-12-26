@@ -2,6 +2,7 @@ import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
 import { freshness, IMAGE, NOTHING_OFFERED, PROMPT, readImage, runBlocker, runRecipe, stepChain, type Recipe } from './shared/image'
+import type { Studio, StudioMedia } from './shared/studio'
 import { NOTE, TEXT, TEXT_OUT, type TextMode } from './shared/text'
 
 const asset = (n: number, ext = 'png') => `${n.toString(16).padStart(64, '0')}.${ext}`
@@ -144,6 +145,78 @@ describe('designs in format 6', () => {
       style: { ...style, palette: palette.slice(0, 16) },
       regions: [{ ...box, palette: palette.slice(0, 5) }],
     })
+  })
+})
+
+describe('local studio operations in format 10', () => {
+  const image = { kind: 'image' as const, ...picture(1) }
+  const second = { ...image, asset: asset(2) }
+  const video = { ...image, kind: 'video' as const, asset: asset(3, 'webm'), poster: asset(4), duration: 2, fps: 23.976 }
+  const audio = { ...image, kind: 'audio' as const, asset: asset(5, 'wav'), duration: 2 }
+  const card = (id: string, params: object) => ({ id, type: IMAGE, position: { x: 0, y: 0 }, params })
+
+  it.each<[Studio['spec'], string, StudioMedia[], StudioMedia]>([
+    [{ kind: 'ink', style: 1 }, '智能提线', [image], second],
+    [{ kind: 'pins', mode: 'points', size: 0.2, opacity: 1, points: [{ x: 0, y: 0 }] }, '多点追踪', [video], video],
+    [{ kind: 'vector' }, '矢量化', [image], second],
+    [{ kind: 'align', transcript: '私密原文', language: 'zh' }, '台词对齐', [video], audio],
+    [{ kind: 'voice', description: '清亮', language: 'zh' }, '声音设计', [], audio],
+    [{ kind: 'grade', strength: 0.9 }, '参考调色', [video, image], video],
+    [{ kind: 'tryon', category: 'tops', photo: 'flat-lay', steps: 30, free: true }, '虚拟试衣', [image, second], image],
+    [{ kind: 'matte', background: 'transparent', color: '#ffffff' }, '人像精抠', [video, image], video],
+    [{ kind: 'clean', grow: 4, window: 30, scale: 0.5 }, '视频消除', [video, image], video],
+    [{ kind: 'manga', names: [], ocr: true }, '漫画拆解', [image], second],
+    [{ kind: 'tween', count: 2, fps: 12 }, '线稿补间', [image, second], video],
+    [{ kind: 'keyer', hint: 'none', lowMemory: true }, '绿幕抠像', [video], video],
+  ])('removes both ways to rerun %j in format 9, keeping the file and earlier settings', (spec, title, media, output) => {
+    const next = { ...recipe, creation: { studio: { spec, media } }, output: output.kind }
+    const earlier = picture(6, { recipe, inputs: [], at: 1 })
+    const made = { recipe: next, inputs: [], at: 2 }
+    const params = { name: '渡轮', size: 200, current: 0, recipe: next, results: [] }
+    const results = [earlier, { ...output, liked: true, made }, { ...output, made: { ...made, at: 3 } }]
+    const a = card('a', { ...params, current: 1, results })
+    const original = { ...plain, document: { nodes: { a, draft: card('draft', params) }, edges: {} } }
+    expect(pictureOf(original)?.results[1]?.made?.recipe).toEqual(next)
+    const { file, lost } = downgrade(original, 9)
+    expect(lost).toEqual([
+      `1 张「${title}」卡片的参数${media.length ? '和输入素材' : ''}（旧版无法重跑）`,
+      `2 条「${title}」生成记录（保留成品，无法复用参数）`,
+      `1 份「${title}」草稿（旧版只能保留空卡片）`,
+    ])
+    const doc = file['document'] as ProjectDocument
+    expect(readImage(doc.nodes['a'])).toMatchObject({ recipe: null, current: 1, results: [earlier, { ...output, liked: true }, output] })
+    expect(
+      readImage(doc.nodes['a'])
+        ?.results.slice(1)
+        .map((r) => r.made),
+    ).toEqual([undefined, undefined])
+    expect(runBlocker(doc, 'draft', NOTHING_OFFERED)).toBe('导入的图片不需要生成')
+  })
+
+  it('removes only format 10 analysis even on detached results, keeping older analysis and ordered attachments until format 8', () => {
+    const old = { lines: [{ text: '船', box: [0, 0, 1, 1], score: 1 }] }
+    const art = {
+      width: 10,
+      height: 10,
+      paths: [{ d: 'M 0 0 L 1 1', stroke: '#000000', fill: 'none', weight: 1, opacity: 1, rule: 'evenodd' }],
+    }
+    const words = [{ text: '台词', start: 0, end: 1 }]
+    const pages = [{ panels: [], characters: [], dialogue: [] }]
+    const extras = [second, image]
+    const results = [
+      { ...image, studioData: { ...old, art } },
+      { ...audio, studioData: { words } },
+      { ...video, studioData: { pinFrames: [[[0, 0, true]]] } },
+      { ...image, studioData: { lut: 'A'.repeat(39304) } },
+      { ...image, studioData: { pages }, extras },
+    ]
+    const params = { name: '素材', size: 200, current: 4, recipe, results }
+    const a = card('a', params)
+    const original = { ...plain, document: { nodes: { a }, edges: {} } }
+    const { file, lost } = downgrade(original, 9)
+    expect(lost).toEqual(['1 份可编辑矢量图', '1 份台词时码', '1 组多点追踪轨迹', '1 份调色查找表', '1 份漫画分格与对白'])
+    expect(pictureOf(file)?.results).toEqual([{ ...image, studioData: old }, audio, video, image, { ...image, extras }])
+    expect(downgrade(original, 8).lost).toEqual([...lost, '1 份文字识别与校对结果', '2 份附加素材引用（恢复备份前请勿清理未使用的文件）'])
   })
 })
 

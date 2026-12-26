@@ -23,7 +23,7 @@ import { parseProjectFile, sourceProblem, unusable } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { pathFreeChanges, type StepFields } from './shared/exported'
-import { offersFor, readImage } from './shared/image'
+import { offersFor, readImage, type ImageParams } from './shared/image'
 import { ASSET_ID } from './shared/mediaId'
 import { autoV2, entryFor, entryOf, pathFree, pathIn, refHash, type FileFacts } from './shared/models'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from './shared/calls/assets'
@@ -205,6 +205,19 @@ async function readLedger(dir: string): Promise<Uint8Array | null> {
   return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
 }
 
+/** A grouped result travels as a whole, including its primary file and every video's poster. */
+function groupedFiles(p: ImageParams | null, include: (id: string) => void): void {
+  for (const result of p?.results ?? []) {
+    if (!result.extras) continue
+    include(result.asset)
+    if (result.poster) include(result.poster)
+    for (const extra of result.extras) {
+      include(extra.asset)
+      if (extra.poster) include(extra.poster)
+    }
+  }
+}
+
 /**
  * What a bundle of the project in `dir` holds, read now from its saved project.json, so that must be saved first.
  * `assetPath` finds each asset, as every reader of an asset does. The bundle goes to whoever it is given to, so no
@@ -220,15 +233,11 @@ export async function bundleOf(o: {
 }): Promise<Bundle> {
   // Opening a project brings its file up to the current format and saves it, so what is saved is one.
   const file = JSON.parse(await readFile(join(o.dir, PROJECT), 'utf8')) as { name: string; document: ProjectDocument }
-  const attachments = new Set<string>()
+  const grouped = new Set<string>()
+  const collect = (id: string) => grouped.add(id)
   const nodes = Object.entries(file.document.nodes).map(([id, node]) => {
     const p = readImage(node)
-    for (const result of p?.results ?? []) {
-      for (const extra of result.extras ?? []) {
-        attachments.add(extra.asset)
-        if (extra.poster) attachments.add(extra.poster)
-      }
-    }
+    groupedFiles(p, collect)
     return [id, p ? { ...node, params: { ...node.params, ...pathFreeChanges(p, o.fields) } } : node] as const
   })
   const project = Buffer.from(JSON.stringify({ ...file, document: { ...file.document, nodes: Object.fromEntries(nodes) } }, null, 2))
@@ -236,8 +245,7 @@ export async function bundleOf(o: {
   for (const id of [...referencedAssets([file.document])].sort()) {
     const path = o.assetPath(id)
     const bytes = path === null ? null : await sizeOf(path)
-    // An existing main file must not conceal a missing part of a multi-file result.
-    if (bytes === null && attachments.has(id)) throw refused('创作工具的附加素材丢失，请恢复素材后再导出项目')
+    if (bytes === null && grouped.has(id)) throw refused('创作工具的成品或附加素材丢失，请恢复素材后再导出项目')
     if (path !== null && bytes !== null) assets.push({ id, path, bytes })
   }
   const manifest: BundleManifest = {
@@ -400,6 +408,10 @@ export async function unpackBundle(
     // Nothing but the bundle's contents can make these fail, a newer format among them.
     throw unusable(error)
   }
+  const requireListed = (id: string) => {
+    if (!listed.has(`assets/${id}`)) throw refused('项目文件的清单缺少创作工具的成品或附加素材，请重新导出项目')
+  }
+  for (const node of Object.values(file.document.nodes)) groupedFiles(readImage(node), requireListed)
   await rm(join(temp, MANIFEST))
   const asked = cleanName(manifest.name)
   const free = await freeName(asked)

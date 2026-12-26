@@ -34,8 +34,8 @@ export function wavePath(audio: Pick<AudioBuffer, 'getChannelData' | 'numberOfCh
 }
 
 /** Like the film timeline, don't buffer large videos. Only the tiny display path survives decoding. */
-async function decode(asset: string, duration: number, signal: AbortSignal) {
-  if (!duration || duration > 60 || typeof AudioContext === 'undefined') return null
+async function decode(asset: string, duration: number, kind: StudioMedia['kind'], signal: AbortSignal) {
+  if (!duration || duration > (kind === 'audio' ? 300 : 60) || typeof AudioContext === 'undefined') return null
   const response = await fetch(mediaUrl(asset), { signal })
   const size = Number(response.headers.get('content-length'))
   if (!response.ok || !size || size > byteLimit) {
@@ -63,7 +63,7 @@ interface Props {
 }
 
 export function StudioWave({ source, time = 0, anchors, seek, select, positive = true }: Props) {
-  const { asset, duration = 0 } = source
+  const { asset, kind, duration = 0 } = source
   const [wave, show] = useState<string | null>()
   const [draft, draw] = useState<Span>()
   const drag = useRef<{ id: number; x: number; start: number } | null>(null)
@@ -73,9 +73,9 @@ export function StudioWave({ source, time = 0, anchors, seek, select, positive =
       if (!controller.signal.aborted) show(path)
     }
     show(undefined)
-    void decode(asset, duration, controller.signal).then(done, () => done(null))
+    void decode(asset, duration, kind, controller.signal).then(done, () => done(null))
     return () => controller.abort()
-  }, [asset, duration])
+  }, [asset, duration, kind])
   const cancel = () => {
     drag.current = null
     draw(undefined)

@@ -10,6 +10,7 @@ import { nothing, Starting } from './backend'
 import { runCompute } from './computeTarget'
 import { workUnderWay, type DownloadWork } from './downloadWork'
 import type { Downloads } from './downloads'
+import { libraryAdmin, type ModelCall } from './modelLicences'
 import { oomKills } from './oomKills'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
@@ -98,7 +99,7 @@ export interface HostEvents {
     method: string,
     args: unknown[],
     call?: number,
-    during?: Pick<PluginCaller, 'payer' | 'aside' | 'account' | 'signal'>,
+    during?: Pick<PluginCaller, 'payer' | 'aside' | 'account' | 'signal' | 'model'>,
   ): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
@@ -196,6 +197,8 @@ interface Pending {
   account?: string
   /** Aborts once the call is answered, cancelled or out of time. */
   over: AbortSignal
+  model?: ModelCall
+  cancelDownload?(): void
   /** A facade message comes from a different process, not from the async context which started this call. */
   within?: ReturnType<typeof AsyncLocalStorage.snapshot>
   /** An actual transfer has begun; only starting a library operation is bounded by the invocation timeout. */
@@ -223,6 +226,7 @@ export class PluginHost {
   readonly #pending = new Map<number, Pending>()
   /** Library.download returns void. Keep the handler and its ownership through the last file and unpack. */
   readonly #library = new Map<string, { agent: string; done: Promise<unknown>; status(): string; share(): void }>()
+  readonly #starting = new Map<string, Promise<unknown>>()
   /** When the process crashed, within the last CRASH_WINDOW_MS. */
   #crashes: number[] = []
   #status: PluginStatus = { state: 'starting' }
@@ -384,8 +388,22 @@ export class PluginHost {
     { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, aside, account, cloud }: InvokeOptions = {},
   ): Promise<unknown> {
     const work = workUnderWay.getStore()
-    if (target.startsWith('library:') && method === 'download' && typeof args[0] === 'string') {
-      const key = JSON.stringify([target, args[0]])
+    const library = target.startsWith('library:')
+    const admin = library ? libraryAdmin.getStore() : undefined
+    account ??= admin
+    const item = library ? args[0] : (args[0] as { model?: unknown } | undefined)?.model
+    const download = library && (method === 'download' || method === 'downloadAndWait')
+    const model =
+      typeof item === 'string' && (download || (target.startsWith('backend:') && (method === 'generate' || method === 'resume')))
+        ? { backend: target.slice(target.indexOf(':') + 1), item, download, admin: admin !== undefined }
+        : undefined
+    let starting: string | undefined
+    if (library && method === 'cancel') {
+      for (const call of this.#pending.values())
+        if (!call.over.aborted && call.model?.item === item && target === `library:${call.model?.backend}`) call.cancelDownload?.()
+    }
+    if (download && method === 'download' && model) {
+      const key = JSON.stringify([target, item, account, model.admin])
       const existing = this.#library.get(key)
       if (existing && existing.agent !== work?.agent) existing.share()
       if (work?.follow) {
@@ -394,10 +412,16 @@ export class PluginHost {
         work.follow(job.done, job.status)
         return Promise.resolve()
       }
+      if (existing) return Promise.resolve()
+      if (!signal) {
+        const underway = this.#starting.get(key)
+        if (underway) return underway
+        starting = key
+      }
     }
     const call = nextCall++
     const engine = this.#plugin.backends.find((b) => target === `backend:${b.id}`)?.name
-    return new Promise((resolve, reject) => {
+    const result = new Promise<unknown>((resolve, reject) => {
       // A job at a platform is still sent to the plugin when it was called off before that, for the plugin to cancel.
       if (signal?.aborted && !cloud) {
         reject(signal.reason as Error)
@@ -462,7 +486,14 @@ export class PluginHost {
         resolve: done(resolve, () => cloud === true),
         reject: done(reject, (error) => cloud === true && !jobRunsOn(signal?.reason) && paidFor(error)),
         ...(progress ? { progress } : {}),
-        ...(method === 'downloadAndWait' && { started: () => clearTimeout(late) }),
+        ...(model ? { model } : {}),
+        ...(download && {
+          started: () => clearTimeout(late),
+          cancelDownload: () => {
+            if (starting) this.#starting.delete(starting)
+            abort()
+          },
+        }),
         ...(spend ? { spend } : {}),
         ...(aside ? { aside } : {}),
         ...(account === undefined ? {} : { account }),
@@ -474,6 +505,13 @@ export class PluginHost {
       this.#send({ type: 'invoke', call, target, method, args })
       if (signal?.aborted) abort()
     })
+    if (!starting) return result
+    const key = starting
+    const done = result.finally(() => {
+      if (this.#starting.get(key) === done) this.#starting.delete(key)
+    })
+    this.#starting.set(key, done)
+    return done
   }
 
   /**
@@ -587,6 +625,7 @@ export class PluginHost {
       case 'result': {
         const pending = this.#pending.get(message.call)
         if (message.ok) pending?.resolve(message.value)
+        else if (pending?.model && message.code === 'refused') pending.reject(new KernelError('refused', message.error))
         // One still activating has not registered all it will.
         else pending?.reject(message.missing ? (this.#comingUp() ?? new NoTarget(message.error)) : this.#failure(message, pending.engine))
         break
@@ -647,12 +686,18 @@ export class PluginHost {
     const pending = call === undefined ? undefined : this.#pending.get(call)
     const during = pending && {
       signal: pending.over,
+      ...(pending.model ? { model: pending.model } : {}),
       ...(pending.spend ? { payer: pending.spend } : {}),
       ...(pending.aside ? { aside: pending.aside } : {}),
       ...(pending.account === undefined ? {} : { account: pending.account }),
     }
     const invoke = () => this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during)
-    const installs = method === 'downloads.enqueue' || method === 'python.install' || method === 'components.need'
+    const installs =
+      method === 'downloads.enqueue' ||
+      method === 'python.install' ||
+      method === 'components.need' ||
+      method === 'models.confirm' ||
+      method === 'models.setup'
     if (installs) pending?.started?.()
     const response = (installs || method === 'document.execute') && pending?.within ? pending.within(invoke) : invoke()
     response.then(
@@ -705,6 +750,8 @@ export class PluginHost {
   #drop(why: (name: string, cloud: boolean) => PluginGone, then: 'restarts' | BackendCatalog | null = null): void {
     for (const pending of this.#pending.values()) pending.reject(why(pending.engine ?? this.#name, !!pending.cloud))
     this.#pending.clear()
+    this.#starting.clear()
+    this.#library.clear()
     for (const { id } of this.#plugin.backends) {
       if (then === 'restarts') this.#events.restarting(id)
       else this.#events.catalog(id, then)

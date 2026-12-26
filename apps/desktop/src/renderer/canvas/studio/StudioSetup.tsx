@@ -1,11 +1,17 @@
-import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { useCallback, useRef } from 'react'
+import type { BackendInfo, BackendSummary } from '@picreation/kernel/shared/api'
+import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { sizeText } from '@picreation/kernel/shared/size'
 import { studioAccepts, studioTitle, type StudioMedia } from '@picreation/kernel/shared/studio'
-import type { StudioKind } from '@picreation/plugin-api'
-import { heldBy, OFFERED } from '../../chrome/settings/Models'
+import type { LibraryItem, StudioKind } from '@picreation/plugin-api'
+import { AskCard, useClaimAsks } from '../../ask/AskCard'
+import { LibraryRow, ModelLicence } from '../../chrome/settings/libraryRow'
+import { heldBy, OFFERED, useLocalOffer } from '../../chrome/settings/Models'
 import { placeAt, type Where } from '../../places/places'
+import { holds, useStore, type Store } from '../../store'
 import type { Choice } from './actions'
+import './StudioSetup.css'
 
 /** Some engines have no downloadable offer: the model owner must obtain the files and accept the licence. */
 const guides: [StudioKind[], string][] = [
@@ -39,68 +45,168 @@ const guides: [StudioKind[], string][] = [
   ],
 ]
 
+const pluginAsk = (ask: PendingAsk) => ask.origin.kind === 'plugin'
+
+/** The corner is inert behind a native modal. Bring its normal question, including the safe answer, above the toolbox. */
+export function StudioAsks({ store }: { store: Store }) {
+  useClaimAsks(pluginAsk)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const asking = useStore(store, (s) => s.asks?.some(pluginAsk))
+  const show = useCallback((on: boolean) => {
+    if (on) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [])
+  if (!asking) return null
+  return (
+    <dialog
+      className="studio-permit"
+      ref={dialog}
+      aria-label="插件确认"
+      onCancel={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }}
+    >
+      <AskCard store={store} only={pluginAsk} onShown={show} />
+    </dialog>
+  )
+}
+
+const bundled: StudioKind[] = ['ink', 'pins', 'vector', 'align', 'voice', 'grade', 'tryon', 'matte', 'clean', 'manga', 'tween', 'keyer']
+const needed = (item: LibraryItem) => item.kind === 'model' && item.state !== 'installed' && item.state !== 'update'
+const local = (engine: BackendSummary) => engine.local && !engine.machine && !engine.cloud && !engine.billed
+
+/** The library keeps the plugin's id even after the main file gives the recipe its hash. */
+const offered = ({ engine, model }: Choice) =>
+  local(engine) && engine.library?.items.find((item) => item.id === (model.offer ?? model.id) && item.kind === 'model')
+
+function destination(info: BackendInfo, engine: BackendSummary, item: LibraryItem): Where {
+  if (engine.library?.unsupported || engine.library?.problem) return placeAt('engine', engine.plugin)
+  return { ...(heldBy(engine, info.models, item) ? placeAt('models') : OFFERED), setting: itemOffered(engine.id, item.id) }
+}
+
+/** An editor keeps its licence visible even for an imported or already installed model. */
+export function StudioInstall({ choice, store, online }: { choice: Choice; store: Store; online: boolean }) {
+  const owner = useStore(store, (s) => holds(s, 'admin'))
+  const item = offered(choice)
+  const install = item && needed(item) && owner && online
+  const row = useLocalOffer(store, !!install)
+  const licence = (item && item.licence) || choice.model.licence
+  if (!item || !install) {
+    return (
+      <>
+        {licence && <ModelLicence licence={licence} />}
+        {!owner && choice.blocked && <p>请联系所有者安装本地模型。</p>}
+      </>
+    )
+  }
+  return (
+    <ul className="library studio-packages">
+      <LibraryRow key={choice.key} {...row(choice.engine, item)} tool={{ name: studioTitle[choice.tool.kind] }} />
+    </ul>
+  )
+}
+
 export function StudioSetup({
+  store,
+  online,
   info,
   media,
   choices,
   split,
   open,
 }: {
+  store: Store
+  online: boolean
   info: BackendInfo
-  media: StudioMedia
+  media: StudioMedia | undefined
   choices: Choice[]
   split: boolean
   open: ((where: Where) => void) | undefined
 }) {
-  const offers = open
-    ? info.backends.flatMap((engine) =>
-        !engine.local || engine.machine || engine.cloud || engine.billed
-          ? []
-          : (engine.library?.items ?? []).flatMap((item) =>
-              item.kind === 'model' &&
-              item.state !== 'installed' &&
-              item.state !== 'update' &&
-              item.capabilities?.some((c) =>
-                c === 'studio-audio'
-                  ? media.kind !== 'image'
-                  : c === 'studio-image'
-                    ? media.kind === 'image'
-                    : c === 'studio-video' && media.kind !== 'audio' && !split,
-              )
-                ? [{ engine, item }]
-                : [],
-            ),
-      )
-    : []
-  const missing = split
-    ? []
-    : guides.filter(([kinds]) =>
-        kinds.some(
-          (kind) => studioAccepts({ kind, video: true, audio: true }, media) && !choices.some((c) => c.tool.kind === kind && !c.blocked),
-        ),
-      )
+  const owner = useStore(store, (s) => holds(s, 'admin'))
+  const navigate = owner && open
+  const packages = choices.flatMap((choice) => {
+    const item = offered(choice)
+    return item && needed(item) ? [{ choice, item }] : []
+  })
+  const row = useLocalOffer(store, !!navigate && online && packages.length > 0)
+  // Offers without a catalog tool can include auxiliary weights; keep their link, never install them as a whole tool.
+  const offers: { engine: BackendSummary; item: LibraryItem }[] = []
+  if (navigate && media) {
+    const listed = new Set<string>()
+    for (const m of info.models) if (m.creative?.studio) listed.add(itemOffered(m.backend, m.offer ?? m.id))
+    for (const engine of info.backends) {
+      if (!local(engine)) continue
+      for (const item of engine.library?.items ?? []) {
+        if (!needed(item) || listed.has(itemOffered(engine.id, item.id))) continue
+        const related = item.capabilities?.some((c) =>
+          c === 'studio-audio'
+            ? media.kind !== 'image'
+            : c === 'studio-image'
+              ? media.kind === 'image'
+              : c === 'studio-video' && media.kind !== 'audio' && !split,
+        )
+        if (related) offers.push({ engine, item })
+      }
+    }
+  }
+  const absent =
+    split || info.starting
+      ? []
+      : bundled.filter((kind) => studioAccepts({ kind, video: true, audio: true }, media) && !choices.some((c) => c.tool.kind === kind))
+  const missing =
+    split || info.starting
+      ? []
+      : guides.filter(([kinds]) =>
+          kinds.some(
+            (kind) => studioAccepts({ kind, video: true, audio: true }, media) && !choices.some((c) => c.tool.kind === kind && !c.blocked),
+          ),
+        )
   const empty = !choices.some((choice) => !choice.blocked)
   return (
     <div className="studio-install">
-      {open ? (
+      {navigate ? (
         <>
-          <button type="button" className="link" onClick={() => open(placeAt('engine'))}>
+          <button type="button" className="link" onClick={() => navigate(placeAt('engine'))}>
             引擎与平台
           </button>
-          <button type="button" className="link" onClick={() => open(OFFERED)}>
+          <button type="button" className="link" onClick={() => navigate(OFFERED)}>
             获取模型
           </button>
-          <button type="button" className="link" onClick={() => open(placeAt('models'))}>
+          <button type="button" className="link" onClick={() => navigate(placeAt('models'))}>
             前往模型库
           </button>
         </>
       ) : (
         <span>需要更多工具时，请联系所有者安装本地模型。</span>
       )}
+      {navigate && online && !!packages.length && (
+        <ul className="library studio-packages" aria-label="可安装的本地创作工具">
+          {packages.map(({ choice, item }) => (
+            <LibraryRow
+              key={choice.key}
+              {...row(choice.engine, item)}
+              recommended={false}
+              tool={{ name: studioTitle[choice.tool.kind], open: () => navigate(destination(info, choice.engine, item)) }}
+            />
+          ))}
+        </ul>
+      )}
+      {!!absent.length && (
+        <p>
+          未载入：{absent.map((kind) => studioTitle[kind]).join('、')}。
+          {navigate && (
+            <button type="button" className="link" onClick={() => navigate(placeAt('plugins'))}>
+              检查插件
+            </button>
+          )}
+        </p>
+      )}
       {!!missing.length && (
-        <details className="studio-plan" open={empty}>
+        <details className="studio-plan" open={empty && !packages.length}>
           <summary>本机配置与模型许可</summary>
-          <p>先在「引擎与平台」安装运行环境。自备模型在「模型库」导入文件或文件夹，不会自动下载或代你接受许可。</p>
+          <p>自备模型请先核对许可，在「模型库」导入文件或文件夹。运行环境可在「引擎与平台」管理。</p>
           <dl>
             {missing.map(([kinds, help]) => (
               <div key={kinds[0]}>
@@ -111,27 +217,14 @@ export function StudioSetup({
           </dl>
         </details>
       )}
-      {open && !!offers.length && (
-        <details className="studio-plan" open={empty}>
+      {navigate && !!offers.length && (
+        <details className="studio-plan" open={empty && !packages.length}>
           <summary>可安装的本地创作模型</summary>
           {offers.map(({ engine, item }) => {
             const unavailable = engine.library?.unsupported || engine.library?.problem
             return (
-              <p key={engine.id + ':' + item.id}>
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() =>
-                    open(
-                      unavailable
-                        ? placeAt('engine', engine.plugin)
-                        : {
-                            ...(heldBy(engine, info.models, item) ? placeAt('models') : OFFERED),
-                            setting: itemOffered(engine.id, item.id),
-                          },
-                    )
-                  }
-                >
+              <div key={engine.id + ':' + item.id}>
+                <button type="button" className="link" onClick={() => navigate(destination(info, engine, item))}>
                   {item.name}
                 </button>
                 {' · '}
@@ -139,8 +232,13 @@ export function StudioSetup({
                   item.problem ||
                   (item.state === 'downloading' ? (item.paused ? '下载已暂停' : '下载中') : item.note || engine.name)}
                 {!!item.size && ` · ${sizeText(item.size)}`}
-                {item.licence && ` · ${item.licence.name}${item.licence.commercial ? '' : '（非商用）'}`}
-              </p>
+                {item.licence &&
+                  (item.licence.terms || item.licence.url ? (
+                    <ModelLicence licence={item.licence} />
+                  ) : (
+                    ` · ${item.licence.name}${item.licence.commercial ? '' : '（非商用）'}`
+                  ))}
+              </div>
             )
           })}
         </details>

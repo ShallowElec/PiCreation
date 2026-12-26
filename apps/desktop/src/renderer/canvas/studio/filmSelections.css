@@ -1,0 +1,34 @@
+.film-selections {
+  & .choice {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+
+    & button {
+      padding-inline: 4px;
+      font-size: 13px;
+    }
+  }
+
+  & .film-selection-image {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 64px;
+    border: 1px solid var(--ui-hair);
+    border-radius: 6px;
+    overflow: hidden;
+
+    & img {
+      width: 100%;
+      height: 98px;
+      object-fit: contain;
+    }
+  }
+
+  & input[type='checkbox'] {
+    accent-color: var(--pia-sun);
+  }
+
+  & .field .label {
+    white-space: nowrap;
+  }
+}

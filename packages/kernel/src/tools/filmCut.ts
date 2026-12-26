@@ -13,9 +13,9 @@ import { shotShows } from '../shared/shots'
 import { clipSchema, cutSchema, framesLeft, pictureLength, settled, tracks, type Cut, type FilmSource } from '../shared/timeline'
 import type { Act } from './acts'
 import { asked } from './asked'
-import { filmAt, filmFields, filmSource, saveFilm, sawFilm, shotIn, type FilmAt, type FilmToolsOptions } from './filmContext'
+import { filmAt, filmFields, filmSource, saveFilm, sawFilm, shotIn, sourceField, type FilmAt, type FilmToolsOptions } from './filmContext'
 import { filmInstall, renderCaller } from './filmRender'
-import { applySound, itemField, mayTranscribe, mixOperation, soundOperation, sourceField } from './filmSound'
+import { applySound, itemField, mayTranscribe, mixOperation, soundOperation } from './filmSound'
 import { handle } from './handles'
 import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
@@ -362,6 +362,7 @@ async function saveBatch<T extends Operation>(
       if (!equal(at.cut, now.cut) || !equal(before, followCut(now.doc, now.episode, now.cut, now.offering))) throw changedCut()
       if (operations.some(({ op }) => op === 'script') && !equal(episode.story, now.episode.story)) throw changedCut()
       for (const [id, source] of sources) if (!equal(source, filmSource(ctx, id))) throw changedCut()
+      for (const edit of operations) if (edit.op === 'aligned' && at.doc.nodes[edit.card] !== now.doc.nodes[edit.card]) throw changedCut()
       checked = now.rev
     },
   }
@@ -441,12 +442,13 @@ function register<T extends Operation>(
       const ids = new Set([filmId('cut', at.episode.id, at.cut.id)])
       for (const edit of args.operations ?? []) {
         if ('source' in edit && at.doc.nodes[edit.source]) ids.add(edit.source)
+        if (edit.op === 'aligned') ids.add(edit.card)
         if (edit.op === 'status') ids.add(filmId('review', at.episode.id, edit.review))
       }
       return [...ids]
     },
     async acts({ operations = [] }, ctx) {
-      const acts: Act[] = [{ does: 'film.save' }]
+      const acts: Act[] = [{ does: 'film.save', readsResults: operations.some(({ op }) => op === 'aligned') }]
       if (operations.some(({ op }) => op === 'transcribe')) {
         mayTranscribe(ctx)
         acts.push({ does: 'transcribeFilmSound', known: [await filmInstall(options, ctx)] })
@@ -475,7 +477,7 @@ export function registerFilmCut(registry: ToolRegistry, options: FilmToolsOption
     options,
     'edit_captions_and_sound',
     '编辑字幕与声音',
-    'Add timed captions or script dialogue, import SRT/VTT (append by default), or transcribe a saved sound locally (own and run required). sound adds audio: track music for music, dialogue for voice. mix sets gain (1 = original), fades and track. move, trim and remove work on sounds or captions; split divides caption text.',
+    'Add timed captions or script dialogue, import SRT/VTT (append by default), or transcribe a saved sound locally (own and run required). aligned uses words from an align result to insert captions, cut media by text or both. sound adds audio: track music for music, dialogue for voice. mix sets gain (1 = original), fades and track. move, trim and remove work on sounds or captions; split divides caption text.',
     soundOperation,
     applySound,
   )

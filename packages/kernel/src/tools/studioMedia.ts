@@ -4,10 +4,10 @@ import { filmId } from '../shared/film'
 import { currentResult, readImage, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { MAX_LAYERS, studioMedia, type StudioMedia, type TimedPoint } from '../shared/studio'
+import { pinTrajectory } from '../shared/studioReuse'
 import type { FilmSource } from '../shared/timeline'
 import { asked } from './asked'
-import { filmSource, sawFilmCard } from './filmContext'
-import { sourceField } from './filmSound'
+import { filmSource, sawFilmCard, sourceField } from './filmContext'
 import { handle } from './handles'
 import type { ToolContext } from './registry'
 
@@ -16,6 +16,15 @@ export const resultFields = {
   card: asked('来源卡片', handle('p')),
   result: asked('第几个结果', z.int().positive().optional()),
 }
+export const trackField = z.union([
+  handle('p'),
+  z.strictObject({
+    ...resultFields,
+    pin: asked('追踪点序号', z.int().min(1).max(8).describe('Pin number from 1. Select one continuously visible interval.')),
+    firstFrame: asked('起始帧', z.int().nonnegative().optional().describe('Zero-based, inclusive. Defaults to 0.')),
+    lastFrame: asked('结束帧', z.int().nonnegative().optional().describe('Zero-based, inclusive. Defaults to the last frame.')),
+  }),
+])
 const extra = asked('附加结果序号', z.int().positive())
 export const extraField = z.strictObject({ ...resultFields, extra })
 const selection = z
@@ -33,7 +42,7 @@ const selection = z
 export const mediaField = z
   .union([sourceField, selection])
   .describe(
-    'Shown card p…, media a… or material m… from read_film; or {card,result?} for a raw result (1-based, default current). Add layer (1-based RGBA, back to front), mask:true (tracking), extra (1-based mask, depth, residual or colorized frame), or input (zero-based frozen input; omit result for the live recipe).',
+    'Shown card p…, media a… or material m… from read_film; or {card,result?} for a raw result (1-based, default current). Add layer (1-based RGBA, back to front), mask:true (tracking or matte/keyer alpha), extra (1-based mask, depth, residual, drawing, page or intermediate frame), or input (zero-based frozen input; omit result for the live recipe).',
   )
 type Source = z.infer<typeof mediaField>
 
@@ -55,11 +64,19 @@ export function inspected(ctx: ToolContext, id: string, shown = false): ImagePar
   return card
 }
 
-export function extraOf(ctx: ToolContext, { card, result, extra }: z.infer<typeof extraField>) {
+export function studioResult(ctx: ToolContext, { card, result }: { card: string; result?: number | undefined }) {
   const p = inspected(ctx, card)
-  const file = (result === undefined ? currentResult(p) : p.results[result - 1])?.extras?.[extra - 1]
+  const index = result === undefined ? p.current : result - 1
+  const file = p.results[index]
+  if (!file) throw new KernelError('invalid', 'No such result. Check the card with inspect_item.')
+  return { file, index, name: p.name }
+}
+
+export function extraOf(ctx: ToolContext, ref: z.infer<typeof extraField>) {
+  const selected = studioResult(ctx, ref)
+  const file = selected.file.extras?.[ref.extra - 1]
   if (!file) throw new KernelError('invalid', 'No such extra. Check the selected result with inspect_item.')
-  return { file, name: `${p.name} · 附加结果 ${extra}` }
+  return { file, name: `${selected.name} · 附加结果 ${ref.extra}` }
 }
 
 export function sourceOf(ctx: ToolContext, ref: Source): FilmSource {
@@ -90,6 +107,9 @@ export function sourceOf(ctx: ToolContext, ref: Source): FilmSource {
       if (part) return { kind: 'image', asset: part.asset, name: part.name, width: file.width, height: file.height }
     } else if (mask) {
       if (file.tracking) return { ...file.tracking.mask, name: `${p.name} · 蒙版` }
+      const kind = file.made?.recipe.creation?.studio?.spec.kind
+      const alpha = file.extras?.[0]
+      if ((kind === 'matte' || kind === 'keyer') && alpha?.kind === 'video') return { ...alpha, name: `${p.name} · 透明度蒙版` }
     } else return { ...studioMedia(file), name: p.name }
   }
   throw new KernelError('invalid', `No such source on ${ctx.handles.of('p', card)}. Check its results and saved inputs with inspect_item.`)
@@ -102,8 +122,18 @@ export function trackedPath(ctx: ToolContext, card: string) {
   return tracking
 }
 
-export function trackedPoints(ctx: ToolContext, card: string, limit: number): TimedPoint[] {
-  const { points } = trackedPath(ctx, card)
+export function trackedPoints(ctx: ToolContext, ref: z.infer<typeof trackField>, limit = 256): TimedPoint[] {
+  if (typeof ref !== 'string') {
+    const frames = studioResult(ctx, ref).file.studioData?.pinFrames
+    if (!frames) throw new KernelError('invalid', 'No multi-point tracking data here. Choose a pins result with inspect_item.')
+    try {
+      return pinTrajectory(frames, ref.pin - 1, ref.firstFrame ?? 0, ref.lastFrame ?? frames.length - 1, limit)
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      throw new KernelError('invalid', `${error.message}。请用 inspect_item 查看可见区间。`)
+    }
+  }
+  const { points } = trackedPath(ctx, ref)
   if (points.length <= limit) return points
   return Array.from({ length: limit }, (_, i) => points[Math.round((i * (points.length - 1)) / (limit - 1))]!)
 }

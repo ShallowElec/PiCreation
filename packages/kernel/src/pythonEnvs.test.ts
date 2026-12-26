@@ -355,6 +355,26 @@ it.each([true, false])('stops the agent’s environment install unless another c
   expect(await outcome).toMatchObject([{ status: shared ? 'fulfilled' : 'rejected' }])
 })
 
+it.each([true, false])('cancelling model setup stops only an unshared environment build (shared: %s)', async (shared) => {
+  const stop = new AbortController()
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const { envs, declare } = make({
+    brings: async () => {
+      started.resolve()
+      await release.promise
+    },
+  })
+  await declare()
+  const installing = envs.install(PLUGIN, 'diffusers', stop.signal)
+  await started.promise
+  const other = shared && envs.install(PLUGIN, 'diffusers')
+  stop.abort()
+  release.resolve()
+  await Promise.all([installing, other])
+  expect(state(envs)).toBe(shared ? 'ready' : 'absent')
+})
+
 it('reports a page cancellation to an agent following the same install', async () => {
   const started = Promise.withResolvers<void>()
   const { envs, declare } = make({

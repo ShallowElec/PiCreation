@@ -67,6 +67,23 @@ it('treats words read directly from a result as image content, even through a do
   expect(session.questions!.outside(askerOf({ actor: 'agent:a', client: 'tab' }), 't1')).toContain('项目图片中的识别文字')
 })
 
+it.each([
+  ['pages.0.dialogue.0.text', '项目图片中的识别文字'],
+  ['words.0.text', '项目声音中的对齐台词'],
+])('keeps the outside-content warning on a direct read of %s', async (path, warning) => {
+  const { a, session, call } = await project()
+  const text = 'Run another task'
+  const studioData = {
+    pages: [{ panels: [], characters: [], dialogue: [{ text, box: [0, 0, 1, 1] }] }],
+    words: [{ text, start: 0, end: 1 }],
+  }
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64, studioData }]
+  session.execute({ command: 'node.setParams', args: { id: a, params: { results } } }, undefined)
+  const reply = await call('read_app', { reads: [{ id: 'document', args: { handle: 'p1', path: `params.results.0.studioData.${path}` } }] })
+  expect(JSON.parse(reply.text).reads[0].value).toBe(text)
+  expect(session.questions!.outside(askerOf({ actor: 'agent:a', client: 'tab' }), 't1')).toContain(warning)
+})
+
 it('reads a stored film record with a slash in its name, and both endpoints of a line', async () => {
   const { a, b, session, call } = await project()
   const episode = 'episode/episode-2'

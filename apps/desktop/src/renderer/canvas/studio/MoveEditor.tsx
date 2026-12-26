@@ -1,6 +1,8 @@
 import { equal } from '@picreation/core'
 import { readImage, type Recipe } from '@picreation/kernel/shared/image'
 import { moveSize, projectTrack, type TimedPoint } from '@picreation/kernel/shared/studio'
+import { pinRuns, pinTrajectory } from '@picreation/kernel/shared/studioReuse'
+import type { StudioData } from '@picreation/plugin-api'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Play, Plus, Trash } from '../../icons'
 import { useStore } from '../../store'
@@ -14,6 +16,7 @@ import { position, unit } from './TrackEditor'
 type Props = EditorProps<'move'>
 type Track = Props['spec']['tracks'][number]
 type Source = { label: string; track: Track; aspect?: number }
+type PinSource = { label: string; name: string; frames: NonNullable<StudioData['pinFrames']>; index: number; aspect: number }
 const PALETTE = ['var(--pia-sun)', '#65dfcb', '#ff92ac', '#96bfff', '#e5aaff', '#aaff87', '#ffad77', '#f1ee96']
 const LIMIT = 256
 const MAX_TRACKS = 8
@@ -27,7 +30,7 @@ const seconds = (t: number) => Number(((t * LAST) / FPS).toFixed(4))
 function usePaths(store: Props['store']) {
   const nodes = useStore(store, (s) => s.doc.nodes)
   return useMemo(() => {
-    const paths: Source[] = []
+    const paths: (Source | PinSource)[] = []
     for (const node of Object.values(nodes)) {
       const image = readImage(node)
       if (!image) continue
@@ -50,6 +53,17 @@ function usePaths(store: Props['store']) {
       image.results.forEach((result, i) => {
         const label = `${name} · 结果 ${i + 1}`
         if (result.made) from(result.made.recipe, label, image.recipe)
+        const frames = result.studioData?.pinFrames
+        frames?.[0]?.forEach((_, index) => {
+          const pin = `追踪点 ${index + 1}`
+          paths.push({
+            label: `${label} · ${pin}`,
+            name: `${name.slice(0, 110)} · ${pin}`,
+            frames,
+            index,
+            aspect: result.width / result.height,
+          })
+        })
         if (result.tracking) {
           const { points, mask } = result.tracking
           paths.push({
@@ -152,6 +166,24 @@ export function MoveEditor({ spec, media, store, set }: Props) {
       set({ ...spec, tracks: [...tracks, next] })
       focus(tracks.length)
     }
+  }
+  const [pending, choosePin] = useState<{ source: PinSource; runs: ReturnType<typeof pinRuns> }>()
+  const selection = pending && paths.includes(pending.source) ? pending : undefined
+  const reuse = (source: Track, aspect?: number) => {
+    choosePin(undefined)
+    const { points: projected, clipped } = projectTrack(source.points, aspect, width / height)
+    note(clipped ? { points: projected, original: source.points, count: clipped } : undefined)
+    add(projected === source.points ? source : { ...source, points: projected })
+  }
+  const reusePin = ({ frames, index, name, aspect }: PinSource, first: number, last: number) => {
+    reuse({ name, radius, points: pinTrajectory(frames, index, first, last) }, aspect)
+  }
+  const pick = (from: Source | PinSource) => {
+    if ('track' in from) return reuse(from.track, from.aspect)
+    const runs = pinRuns(from.frames, from.index)
+    const run = runs[0]
+    if (run && run.first === 0 && run.last === from.frames.length - 1) reusePin(from, run.first, run.last)
+    else choosePin({ source: from, runs })
   }
   const remove = () => {
     if (!current) return
@@ -447,18 +479,43 @@ export function MoveEditor({ spec, media, store, set }: Props) {
             aria-label="复用轨迹"
             disabled={!paths.length || (full && !!points.length)}
             value=""
-            onChange={(e) => {
-              const { track: source, aspect } = paths[Number(e.target.value)]!
-              const { points: projected, clipped } = projectTrack(source.points, aspect, width / height)
-              note(clipped ? { points: projected, original: source.points, count: clipped } : undefined)
-              add(projected === source.points ? source : { ...source, points: projected })
-            }}
+            onChange={(e) => pick(paths[Number(e.target.value)]!)}
           >
             <option disabled value="">
               {!paths.length ? '暂无可复用的轨迹' : full && points.length ? '主体已满' : '复用轨迹'}
             </option>
             {pathOptions}
           </select>
+          {selection && (
+            <>
+              <small role="status">
+                {selection.source.label} ·{' '}
+                {selection.runs.length
+                  ? '只复用连续可见的片段，不跨越隐藏帧。所选片段将铺满 5 秒。'
+                  : '没有连续可见的两帧，请改选其他追踪点。'}
+              </small>
+              {selection.runs.length > 0 && (
+                <select
+                  aria-label="选择可见片段"
+                  disabled={full && !!points.length}
+                  value=""
+                  onChange={(e) => {
+                    const { first, last } = selection.runs[Number(e.target.value)]!
+                    reusePin(selection.source, first, last)
+                  }}
+                >
+                  <option disabled value="">
+                    选择可见片段
+                  </option>
+                  {selection.runs.map(({ first, last }, i) => (
+                    <option key={first} value={i}>
+                      第 {first}–{last} 帧 · 共 {last - first + 1} 帧
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          )}
           {crop?.points === points && (
             <small className="studio-caution" role="status">
               中心裁切后，{crop.count} 个点已移到画面边缘。

@@ -136,6 +136,8 @@ function invocation(entry: CatalogueEntry, args: unknown, ctx: ToolContext, prev
   if (entry.source !== 'command' || !entry.effect) throw new KernelError('invalid', 'Expected a document command from find_action.')
   requireScope(ctx.principal, EFFECT_SCOPE[entry.effect])
   if (session.closed) throw new KernelError('conflict', 'The project changed. Read the open project with read_app first.')
+  if (entry.id === 'shot.importManga')
+    throw new KernelError('invalid', 'Use import_manga with a card and result, not supplied crops or files.')
   if (suppliesStudioFiles(args))
     throw new KernelError('invalid', 'Use edit_studio or edit_layers with project handles, not embedded source files.')
   const request = { command: entry.id, args }

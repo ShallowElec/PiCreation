@@ -116,6 +116,46 @@ const there = (name: string) =>
     () => false,
   )
 
+it('counts the declared environment and real sidecars, not a stale model entry at the same path, for an installed offer', async () => {
+  close = async () => {}
+  let installed = false
+  let present = true
+  let notify!: () => void
+  const config = part('config', 7, { into: 'data', has: () => present })
+  const lib = modelOffers(
+    {
+      dataDir: '/data',
+      log: () => {},
+      models: { dir: '/models', list: () => [{ sha256: config.sha256, copies: [] } as unknown as ModelEntry], onChange: () => () => {} },
+      downloads: { enqueue: async () => 'd', list: () => [], onProgress: () => () => {}, cancel: () => {} },
+      python: {
+        ready: async () => {
+          if (!installed) throw new Error('not installed')
+          return '/python'
+        },
+        onChange: (_, changed) => {
+          notify = changed
+          return () => {}
+        },
+        install: async () => {
+          installed = true
+        },
+      },
+    },
+    () => [{ ...offer(EDITOR.id, config), licence: { name: 'MIT', commercial: true }, setup: { python: 'env' } }],
+  )
+  await lib.refresh()
+  expect(item(lib)).toMatchObject({ state: 'available', size: 0 })
+  lib.download(EDITOR.id)
+  expect(item(lib)?.state).toBe('downloading')
+  await expect.poll(() => item(lib)?.state).toBe('installed')
+  installed = false
+  notify()
+  await expect.poll(() => item(lib)?.state).toBe('available')
+  present = false
+  expect(item(lib)?.size).toBe(7)
+})
+
 it('offers a model of several files with their size together, and is installed once all of them are there', async () => {
   const { lib, asked, deliver } = await open([EDITOR])
   expect(lib.state().items).toEqual([{ id: 'model:editor', name: 'model:editor', kind: 'model', state: 'available', size: 100 }])

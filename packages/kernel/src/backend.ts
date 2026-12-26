@@ -76,7 +76,7 @@ import {
 } from './shared/models'
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { creativePlan } from './shared/creativePlan'
-import { directorFrames } from './shared/studio'
+import { studioNativeSize } from './shared/studio'
 import { annotate } from './annotation'
 import { withoutLegacyDesign } from './shared/creationMigration'
 import type { Drawing } from './shared/drawing'
@@ -539,9 +539,31 @@ const carriersOf = (m: ModelChoice): readonly string[] | undefined =>
   'carriedBy' in m && Array.isArray(m.carriedBy) ? m.carriedBy.filter((a): a is string => typeof a === 'string') : undefined
 
 function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[]) {
-  if (video && !['reference', 'portrait', 'track', 'videoEdit', 'remake', 'separate', 'retarget', 'lip'].includes(kind)) return false
-  if (audio && !['direct', 'reference', 'separate', 'lip', 'videoEdit', 'remake', 'retarget'].includes(kind)) return false
+  if (
+    video &&
+    ![
+      'reference',
+      'portrait',
+      'track',
+      'videoEdit',
+      'remake',
+      'separate',
+      'retarget',
+      'lip',
+      'align',
+      'pins',
+      'grade',
+      'matte',
+      'clean',
+      'keyer',
+    ].includes(kind)
+  )
+    return false
+  if (audio && !['direct', 'reference', 'separate', 'lip', 'videoEdit', 'remake', 'retarget', 'align', 'voice'].includes(kind)) return false
   switch (kind) {
+    case 'voice':
+      return allowed.includes('studio-audio')
+    case 'align':
     case 'separate':
       return !!audio && allowed.includes('studio-audio')
     case 'fusion':
@@ -551,6 +573,11 @@ function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[
       return allowed.includes('image-to-video')
     case 'reference':
       return allowed.includes('references') && allowed.includes('text-to-video')
+    case 'pins':
+    case 'clean':
+    case 'keyer':
+    case 'matte':
+    case 'tween':
     case 'videoEdit':
     case 'remake':
     case 'spatial':
@@ -559,8 +586,13 @@ function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[
     case 'track':
     case 'move':
       return allowed.includes('studio-video')
+    case 'grade':
     case 'portrait':
       return allowed.includes('studio-image') && allowed.includes('studio-video')
+    case 'ink':
+    case 'vector':
+    case 'tryon':
+    case 'manga':
     case 'ocr':
     case 'retype':
     case 'concept':
@@ -616,10 +648,7 @@ export function requestFor(
   const plan = creativePlan(info, r, job.inputs, on)
   const studio = plan.creation?.studio
   const active = studio && r.creation?.studio
-  // Card timing has an integer frame rate and a one-second minimum. Never stretch or truncate an existing recording to it.
-  const recording = active && ['videoEdit', 'remake', 'lip', 'separate'].includes(active.spec.kind) ? active.media[0] : undefined
-  const duration = studio?.kind === 'direct' ? directorFrames(studio) / 24 : (recording?.duration ?? r.duration)
-  const fps = studio?.kind === 'lip' ? (recording?.fps ?? r.fps) : r.fps
+  const geometry = active ? studioNativeSize(active) : r
   const adapter = control && (r.control.adapter || plan.control?.id || controlFor(info, r.model, catalog.controls, on, r.control.kind)?.id)
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
   const plugins = withoutLegacyDesign(currentValues(r))
@@ -630,10 +659,10 @@ export function requestFor(
     ...(plan.creation && { creation: plan.creation }),
     ...(active && { media: active.media.map(path) }),
     seed: r.seed === null ? null : (r.seed + index) % 2 ** 32,
-    width: r.width,
-    height: r.height,
-    ...(r.output === 'image' ? {} : { duration }),
-    ...(r.output === 'video' ? { fps } : {}),
+    width: geometry.width,
+    height: geometry.height,
+    ...(r.output !== 'image' && geometry.duration !== undefined && { duration: geometry.duration }),
+    ...(r.output === 'video' && { fps: geometry.fps ?? r.fps }),
     ...(init ? { init: { path: path(init), strength: r.strength } } : {}),
     ...(references.length ? { references: references.map(path) } : {}),
     ...(control && adapter
@@ -1616,10 +1645,12 @@ export class Backends {
         .map((m) => {
           const sha256 = entryOf(m, this.#files)?.sha256
           const family = familyOf(m, this.#files)
+          const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
           return {
             ...m,
             capabilities: capabilitiesOf(c, m.id),
             backend: id,
+            ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),
             ...(sha256 ? { sha256 } : {}),
             ...(family ? { family } : {}),
           }

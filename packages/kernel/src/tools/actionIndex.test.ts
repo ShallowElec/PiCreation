@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { appCommands } from '../commands'
+import { builtinTools } from '../fixtures/builtinTools'
 import { dispatching } from '../fixtures/dispatching'
 import { ADMIN_CALLS } from '../shared/admin'
 import { CALLS } from '../shared/api'
@@ -80,6 +81,10 @@ it.each([
   ['runsOn', '', 'runOn'],
   ['语义选区', '', 'queryModels'],
   ['videoEdit', '', 'queryModels'],
+  ['台词对齐', '', 'queryModels'],
+  ['声音设计', '', 'queryModels'],
+  ['export_studio cube', '', 'queryModels'],
+  ['import_manga', '', 'shot.importManga'],
   ['Codex 移除', '设置', 'shell.removeAgent'],
   ['Claude Code 断开', '设置', 'shell.disconnectAgent'],
   ['素材集', '素材库', 'saveCollection'],
@@ -192,6 +197,7 @@ const commands = new Map([...builtinCommands, ...appCommands(() => null)].map(({
 function validator({ source, id }: CatalogueEntry): z.ZodType | undefined {
   if (id === 'document' || id === 'settings') return storedRead
   if (id === 'batch') return batchRead
+  if (id === 'shot.importManga') return builtinTools().get('import_manga')?.input
   if (source === 'command') return commands.get(id)
   if (source === 'upload') return importArgs
   if (source === 'page' || source === 'shell') return pageInputs[id]

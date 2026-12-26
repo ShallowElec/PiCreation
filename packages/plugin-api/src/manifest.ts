@@ -29,8 +29,10 @@ import { explainIssues } from './issues'
  * 0.7.7 adds declarative creative tools, planned input checks and managed native engine installations.
  * 0.7.8 adds local studio operations with ordered media inputs and grouped outputs for layers and tracking.
  * 0.7.9 adds text, semantic selections, multi-source audio and video edits, and camera and recognition results.
+ * 0.7.10 adds model licence confirmation and environment setup, geometric drawings, point tracks, speech timing,
+ * colour tables, panel annotations and the studio operations that produce or consume them.
  */
-export const API_VERSION = '0.7.9'
+export const API_VERSION = '0.7.10'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

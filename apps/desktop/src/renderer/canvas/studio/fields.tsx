@@ -3,14 +3,17 @@ import { readFilm } from '@picreation/kernel/shared/film'
 import { readImage, shownResult, type Result } from '@picreation/kernel/shared/image'
 import { currentRevision } from '@picreation/kernel/shared/settingPictures'
 import { studioMedia, type StudioMedia } from '@picreation/kernel/shared/studio'
-import type { MediaKind, StudioKind, StudioSpec, StudioTool } from '@picreation/plugin-api'
+import { studioFile } from '@picreation/kernel/shared/studioFiles'
+import type { MediaKind, StudioData, StudioKind, StudioSpec, StudioTool } from '@picreation/plugin-api'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { wordsOf } from '../../../shared/failure'
+import { download } from '../../actions/files'
 import { api } from '../../bridge'
 import { Close, Film, Plus } from '../../icons'
 import { holdModal, ownsKeys } from '../../modal'
 import { holds, useStore, type State, type Store } from '../../store'
+import type { Start } from './actions'
 
 export type EditorProps<K extends StudioKind> = {
   store: Store
@@ -21,9 +24,40 @@ export type EditorProps<K extends StudioKind> = {
   prompt: string
   setPrompt: (text: string) => void
   result?: Result
+  start?: Start
+  close?: () => void
+  review?: StudioData | undefined
+  setReview?: (value: StudioData | undefined) => void
+  voice?: (prompt: string, language: Extract<StudioSpec, { kind: 'voice' }>['language'], description?: string) => void
+  align?: (source: StudioMedia, transcript: string, language: Extract<StudioSpec, { kind: 'align' }>['language']) => void
   retype?: (edits: Extract<StudioSpec, { kind: 'retype' }>['edits']) => void
   ocr?: () => void
   createCard?: (media: StudioMedia, name: string) => Promise<void>
+}
+
+const fileName = { svg: '矢量图', cube: '调色表', srt: '字幕', json: '创作数据' }
+
+export function StudioExport({ data, format, disabled }: { data: StudioData; format: keyof typeof fileName; disabled?: boolean }) {
+  const [error, tell] = useState('')
+  const save = () => {
+    tell('')
+    try {
+      const { text, mime, extension } = studioFile(data, format)
+      const url = URL.createObjectURL(new Blob([text], { type: mime }))
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      download(url, `${fileName[format]}.${extension}`)
+    } catch (e) {
+      tell(wordsOf(e, '未能导出文件').message)
+    }
+  }
+  return (
+    <>
+      <button type="button" className="btn" disabled={disabled} onClick={save}>
+        导出 {format.toUpperCase()}
+      </button>
+      {error && <small role="alert">{error}</small>}
+    </>
+  )
 }
 
 export const mediaUrl = assetUrl
@@ -107,6 +141,17 @@ export function outputLabel(result: Result, index: number): string {
   if (kind === 'colorize') return `上色帧 ${index + 1}`
   if (kind === 'concept') return index ? `主体蒙版 ${index}` : '主体合成图'
   if (kind === 'spatial') return index ? `视角 ${index} 深度图` : '运镜视频'
+  if (kind === 'ink') return `线稿 ${index + 1}`
+  if (kind === 'tween') return index ? `补间帧 ${index}` : '补间预览'
+  if (kind === 'manga') return `标注页 ${index + 1}`
+  if (kind === 'matte' || kind === 'keyer') return index === 1 ? '透明度蒙版' : index === 2 ? '前景原色' : '抠像结果'
+  if (kind === 'vector') return '矢量效果图'
+  if (kind === 'pins') return '追踪视频'
+  if (kind === 'grade') return '调色结果'
+  if (kind === 'tryon') return '试衣效果图'
+  if (kind === 'align') return '对齐音轨'
+  if (kind === 'voice') return '设计配音'
+  if (kind === 'clean') return '消除结果'
   return index ? `附件 ${index}` : '创作结果'
 }
 
@@ -149,6 +194,7 @@ interface PickerProps {
   store: Store
   kinds: MediaKind[]
   label: string
+  handoff?: StudioKind
   onPick(media: StudioMedia): void
 }
 
@@ -156,7 +202,14 @@ export function MediaPicker(props: PickerProps) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" className="btn studio-pick" aria-haspopup="dialog" aria-label={props.label} onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn studio-pick"
+        data-studio-handoff={props.handoff}
+        aria-haspopup="dialog"
+        aria-label={props.label}
+        onClick={() => setOpen(true)}
+      >
         <Plus />
         {props.label}
       </button>

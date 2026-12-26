@@ -1,0 +1,21 @@
+StarVector: Generating Scalable Vector Graphics Code from Images and Text
+Juan A. Rodriguez, Abhay Puri, Shubham Agarwal, Issam H. Laradji,
+Sai Rajeswar, Pau Rodriguez, David Vazquez, Christopher Pal, Marco Pedersoli.
+ServiceNow Research, Mila and ETS Montreal. https://arxiv.org/abs/2312.11556
+Original StarVector-1B image-to-SVG release (Apache-2.0):
+https://huggingface.co/starvector/starvector-1b-im2svg/tree/380ab95d25a8e9ab1dc825debe238b4953ae13b9
+
+The separately installed graphs and tokenizer are from Moonbox's third-party
+ONNX conversion (INT8 weight quantization, Apache-2.0):
+https://huggingface.co/moonbox-dev/starvector-1b-im2svg-ONNX/tree/eaf2523a86c12edec02a9cbaa54c79aff9292c89/int8
+The local CPU runner follows the release's preprocessing, token prompt and
+multi-query cache protocol. It runs no code from either model repository.
+Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
+The decoder derives from BigCode's StarCoderBase-1B. Use of the model and
+its modifications is subject to BigCode OpenRAIL-M v1, including paragraph 4
+and Attachment A. Public use of generated content requires an express,
+intelligible machine-generated disclosure. Sharing the model (including as a
+service) carries the additional conditions in paragraph 5. See:
+https://huggingface.co/spaces/bigcode/bigcode-model-license-agreement
+https://www.bigcode-project.org/docs/pages/bigcode-openrail/

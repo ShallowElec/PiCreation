@@ -33,6 +33,7 @@ export interface AskOptions {
 
 /** Whether `principal` may answer `ask`; an in-process caller, with none, may answer any. */
 const mayAnswer = (ask: Pick<AskRequest, 'scope' | 'account'>, principal: Principal | undefined) =>
+  principal?.kind !== 'agent' &&
   (ask.scope === undefined || refusal(principal, ask.scope) === null) &&
   (principal === undefined || ask.account === undefined || ask.account === accountOf(principal))
 

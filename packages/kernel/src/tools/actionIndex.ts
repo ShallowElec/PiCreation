@@ -12,10 +12,11 @@ import { studioTitle } from '../shared/studio'
 import { importArgs } from './actionImports'
 import { MAX_TEXT } from './dispatcher'
 import { LONG } from './longWork'
+import { mangaInput } from './manga'
 import { pageInputs, pageOnly } from './pageActions'
 import { isRead } from './readApp'
 import { readPlumbing } from './readPlumbing'
-import type { ToolRegistry, ToolResult } from './registry'
+import { shownSchema, type ToolRegistry, type ToolResult } from './registry'
 
 /** Neither a token nor a more permissive mode makes an agent the person at the keyboard. */
 export const personOnly: Readonly<Record<string, string>> = {
@@ -70,7 +71,23 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
     if (id === 'queryMaterials') entry.synonyms.push('查看合集', 'collection contents')
     if (id === 'addMaterials') entry.synonyms.push('收集生成结果')
     if (id === 'addMaterials' || id === 'changeMaterials') entry.synonyms.push('加入合集', 'add to collection')
-    if (id === 'queryModels') entry.synonyms.push('edit_studio', '创作工具箱', ...Object.keys(studioTitle), ...Object.values(studioTitle))
+    if (id === 'queryModels')
+      entry.synonyms.push(
+        'edit_studio',
+        'export_studio',
+        '创作工具箱',
+        'SVG',
+        'CUBE',
+        'LUT',
+        'SRT',
+        ...Object.keys(studioTitle),
+        ...Object.values(studioTitle),
+      )
+    // Only the dedicated tool resolves and crops original pages for an agent. Never advertise a raw asset-id argument.
+    if (id === 'shot.importManga') {
+      entry.args = shownSchema(mangaInput)
+      entry.synonyms.push('import_manga', '漫画拆解', '漫画分镜')
+    }
     if (source === 'page' || source === 'shell') {
       const input = pageInputs[id]
       if (input) entry.args = z.toJSONSchema(input, { io: 'input' })
@@ -202,6 +219,7 @@ type Schema = z.core.JSONSchema.BaseSchema
 /** Small concrete examples where the shape alone cannot say what a useful value is. */
 const examples: Readonly<Record<string, unknown>> = {
   'node.create': { type: 'note', position: { x: 0, y: 0 }, params: { name: 'Idea', text: '' } },
+  'shot.importManga': { card: 'p1', result: 1 },
   'node.setParams': { id: 'p1', params: { name: 'Sunset' } },
   'image.putStep': { id: 'p1', after: null, step: { id: 's1', kind: 'example.editor:crop', on: true, version: 1, settings: {} } },
   'setting.size': { width: 1024, height: 768 },
@@ -341,7 +359,7 @@ const outputs: Readonly<Record<string, string>> = {
     'Collection id. Give this line as:"album" and use {"$":"album"} as the second argument of addMaterials in the same batch. List collections with read_app openMaterials.',
   materialProblems: 'Materials the app could not read.',
   queryModels:
-    '{models, total, facets, disk} for the model library. For local editing use find_models with the studio kind or Chinese title, then edit_studio with project handles.',
+    '{models, total, facets, disk} for the model library. For local editing use find_models with the studio kind or Chinese title, then edit_studio with project handles. Only the person can confirm model terms. Use inspect_item and export_studio for SVG, CUBE, SRT or JSON.',
   pluginCatalog: 'Plugin catalogue and availability. For enabled plugins use read_app with id session and path plugins.plugins.',
   runPluginCommand: 'Result supplied by the plugin.',
   lookupModel: 'Model site offer or null.',
@@ -372,6 +390,7 @@ const outputs: Readonly<Record<string, string>> = {
 function returns(entry: CatalogueEntry): string {
   const { id, source } = entry
   if (personOnly[id]) return personOnly[id]
+  if (id === 'shot.importManga') return 'New shot and picture handles. Use import_manga directly, not do_actions.'
   if (source === 'upload') return '{id} of the imported asset.'
   if (source === 'command') return id === 'node.create' ? '{id} of the new card.' : 'Command result or {rev, ids} of affected records.'
   if (source === 'page' || source === 'shell') return 'Page navigation or a hint for the person to open.'
@@ -393,7 +412,14 @@ function describe(entry: CatalogueEntry, full: boolean) {
     shows,
     scope,
     byField,
-    tool: personOnly[id] ? 'person' : !actions().has(id) || isRead(entry) ? 'read_app' : 'do_actions',
+    tool:
+      id === 'shot.importManga'
+        ? 'import_manga'
+        : personOnly[id]
+          ? 'person'
+          : !actions().has(id) || isRead(entry)
+            ? 'read_app'
+            : 'do_actions',
     ...(keys.length && { keys }),
     ...(menus.length && { menus }),
     example: examples[id] ?? example(args!),

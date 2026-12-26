@@ -199,7 +199,7 @@ interface Entry {
  * Every object is closed, which strict tool use asks for and which tells the model at once that a field it made up is not
  * there.
  */
-function shownSchema(input: z.ZodType): JsonSchema {
+export function shownSchema(input: z.ZodType): JsonSchema {
   return z.toJSONSchema(input, {
     io: 'input',
     override: ({ jsonSchema: schema }) => {

@@ -92,6 +92,25 @@ describe('pluginApi', () => {
     await expect(api.call(fromWorker, 'ask', [{ title: '继续？', accept: '继续' }])).resolves.toBe(false)
   })
 
+  it.each([
+    { name: 'NC', commercial: 'false' },
+    { name: 'NC', commercial: true, terms: '' },
+    { name: 'NC', commercial: true, terms: 'x'.repeat(801) },
+    { name: 'NC', commercial: false, terms: `a${String.fromCharCode(0x202e)}b` },
+    { name: 'NC', commercial: false, url: 'javascript:alert(1)' },
+    { name: 'NC', commercial: false, url: 'https://user@example.org' },
+  ])('rejects invalid licence metadata in both plugin reports (%j)', async (licence) => {
+    const model = { id: 'm', name: 'M', licence }
+    const api = pluginApi(services())
+    await expect(api.call(caller, 'backends.catalog', ['a', { ...CATALOG, models: [model] }])).rejects.toMatchObject({ code: 'invalid' })
+    await expect(api.call(caller, 'backends.library', ['a', { items: [model] }])).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it('does not accept a plugin’s own claim that an install was approved', async () => {
+    const api = pluginApi(services())
+    await expect(api.call(caller, 'models.setup', ['env'])).rejects.toMatchObject({ code: 'refused' })
+  })
+
   it('still validates questions on a worker', async () => {
     const api = pluginApi({ ...services(), projectApi: undefined })
     await expect(api.call(caller, 'ask', [{ title: '继续？' }])).rejects.toMatchObject({ code: 'invalid' })

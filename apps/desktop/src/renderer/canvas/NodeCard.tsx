@@ -555,7 +555,6 @@ function PictureCardView(props: CardProps) {
                     key={id}
                     target={id}
                     asset={!clip && !audio ? result?.asset : undefined}
-                    hasResult={!!result}
                     planned={planForCard(backend, recipe, linkedInputs, cast)}
                     store={store}
                     recipe={recipe}

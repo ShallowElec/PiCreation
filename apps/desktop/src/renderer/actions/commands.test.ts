@@ -389,6 +389,21 @@ it('pastes a studio card with its composite still visible and the studio operati
   expect(vi.mocked(toast).mock.calls[0]?.[0]).toContain('创作工具')
 })
 
+it('never pastes a private card into a project opened while its files were being copied', async () => {
+  const store = cardsPage()
+  store.set({ documentId: 'one' })
+  const adopting = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'adoptAssets').mockReturnValue(adopting.promise)
+  const execute = vi.spyOn(api, 'execute')
+  const { params, position, type } = picture('台词')
+  const nodes = [{ key: 'a', type, position, params }]
+  const pending = paste(store, { kind: 'picreation/pictures', nodes, edges: [] }, position)
+  store.set({ documentId: 'two' })
+  adopting.resolve([])
+  expect(await pending).toEqual([])
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it('pasted cards land clear of a card still being made there', async () => {
   vi.spyOn(api, 'adoptAssets').mockResolvedValue([])
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })

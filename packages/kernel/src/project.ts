@@ -164,8 +164,14 @@ const exists = (path: string) =>
 /** A second round trip must not overwrite the only copy that still has the original recipes and recognized text. */
 async function backup(dir: string, version: number, text: string): Promise<void> {
   const base = join(dir, `project.v${version}`)
-  const file = `${base}.json`
-  await writeAtomic((await exists(file)) ? `${base}.${randomUUID()}.json` : file, text, 0o600)
+  // A check before rename can race another backup. The original stays in place until this copy is flushed.
+  const save = (file: string) => writeFile(file, text, { flag: 'wx', mode: 0o600, flush: true })
+  try {
+    await save(`${base}.json`)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    await save(`${base}.${randomUUID()}.json`)
+  }
 }
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')

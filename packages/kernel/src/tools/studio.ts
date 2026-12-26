@@ -1,6 +1,6 @@
 /** Resolve the agent's handles to a frozen studio recipe. Only the ordinary generate tool may run it. */
 import { equal } from '@picreation/core'
-import { studioSpecSchema, studioToolSchema, type StudioSpec } from '@picreation/plugin-api'
+import { pathNodes, studioSpecSchema, studioToolSchema, type StudioSpec } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { computeRefusal, localStudio, selectedOffering } from '../computeTarget'
@@ -27,7 +27,10 @@ import {
   resultFields,
   sourceCard,
   sourceOf,
+  studioResult,
   trackedPath,
+  trackedPoints,
+  trackField,
 } from './studioMedia'
 
 const fieldNames = {
@@ -106,6 +109,52 @@ const fusion = z.getDiscriminatedOption(studioSpecSchema, 'fusion').shape
 const retarget = z.getDiscriminatedOption(studioSpecSchema, 'retarget').shape
 const spatial = z.getDiscriminatedOption(studioSpecSchema, 'spatial').shape
 const lip = z.getDiscriminatedOption(studioSpecSchema, 'lip').shape
+const ink = z.getDiscriminatedOption(studioSpecSchema, 'ink').shape
+const pins = z.getDiscriminatedOption(studioSpecSchema, 'pins').shape
+const vector = z.getDiscriminatedOption(studioSpecSchema, 'vector').shape
+const align = z.getDiscriminatedOption(studioSpecSchema, 'align').shape
+const voice = z.getDiscriminatedOption(studioSpecSchema, 'voice').shape
+const grade = z.getDiscriminatedOption(studioSpecSchema, 'grade').shape
+const tryon = z.getDiscriminatedOption(studioSpecSchema, 'tryon').shape
+const matte = z.getDiscriminatedOption(studioSpecSchema, 'matte').shape
+const clean = z.getDiscriminatedOption(studioSpecSchema, 'clean').shape
+const manga = z.getDiscriminatedOption(studioSpecSchema, 'manga').shape
+const tween = z.getDiscriminatedOption(studioSpecSchema, 'tween').shape
+const keyer = z.getDiscriminatedOption(studioSpecSchema, 'keyer').shape
+const pathStyle = vector.art.unwrap().shape.paths.element.shape
+const pathEdit = z
+  .strictObject({
+    path: asked('路径序号', z.int().positive()),
+    fill: asked('填色', pathStyle.fill.optional()),
+    stroke: asked('描边颜色', pathStyle.stroke.optional()),
+    weight: asked('描边宽度', pathStyle.weight.optional()),
+    opacity: asked('不透明度', pathStyle.opacity.optional()),
+    rule: asked('填充规则', pathStyle.rule.optional(), { words: { evenodd: '奇偶', nonzero: '非零' } }),
+    node: asked(
+      '修改节点',
+      z
+        .strictObject({
+          at: asked('节点序号', z.int().positive()),
+          values: asked('绝对坐标', z.array(z.number().min(-65536).max(65536)).min(2).max(6)),
+        })
+        .optional(),
+    ),
+  })
+  .refine((edit) => Object.keys(edit).length > 1, 'Give a change to this path.')
+const artField = z.strictObject({
+  ...resultFields,
+  edits: asked(
+    '路径修改',
+    z
+      .array(pathEdit)
+      .min(1)
+      .max(512)
+      .optional()
+      .describe(
+        'In order. Path and node numbers start at 1. Replace absolute node coordinates (M/L: 2, Q: 4, C: 6). No SVG or path strings.',
+      ),
+  ),
+})
 const lettering = retype.edits.element.shape
 const conform = asked(
   '允许适配视频规格',
@@ -364,9 +413,9 @@ const spec = z.discriminatedUnion('kind', [
         .array(
           move.tracks.element.extend({
             points: z
-              .union([move.tracks.element.shape.points, handle('p')])
+              .union([move.tracks.element.shape.points, trackField])
               .describe(
-                'Output x,y,t in [0,1] with increasing time from 0 to 1, or a p handle to project a tracking result into the center crop. Points outside the crop are clamped to its edges.',
+                'Output x,y,t in [0,1] with increasing time from 0 to 1, or {card,pin,result?,firstFrame?,lastFrame?} for a visible pins interval. A tracking card handle projects its full path into the center crop, clamping outside points to its edges.',
               ),
           }),
         )
@@ -374,6 +423,109 @@ const spec = z.discriminatedUnion('kind', [
         .max(8),
       { count: '条' },
     ),
+  }),
+  z.strictObject({
+    kind: op(ink.kind),
+    style: asked(
+      '提线风格',
+      ink.style.describe('1–12 images. 0 for clean lines, 1 for detail. First drawing plus extras in input order.'),
+      { words: { 0: '简洁', 1: '细致' } },
+    ),
+  }),
+  z.strictObject({
+    kind: op(pins.kind),
+    points: asked(
+      '首帧追踪点',
+      pins.points.describe(
+        'One video. Distinct points on frame 0. For stamp add an image and use one point; for surface add an image and mark TL, TR, BR, BL clockwise.',
+      ),
+      { count: '个点' },
+    ),
+    mode: asked('追踪模式', pins.mode, { words: { points: '标记', stamp: '贴纸', surface: '平面贴图' } }),
+    size: asked('贴纸宽度占比', pins.size),
+    opacity: asked('不透明度', pins.opacity),
+  }),
+  z.strictObject({
+    kind: op(vector.kind),
+    art: asked(
+      '复用矢量图',
+      artField.optional().describe('One image. Omit art to trace it; render a previous result with optional edits instead of retracing.'),
+    ),
+  }),
+  z.strictObject({
+    kind: op(align.kind),
+    transcript: asked(
+      '台词原文',
+      z
+        .union([align.transcript, textSource])
+        .describe('One audio or video up to 300 seconds. Supply the exact spoken words.')
+        .meta({ writeOnly: true }),
+    ),
+    language: asked('台词语言', align.language),
+  }),
+  z.strictObject({
+    kind: op(voice.kind),
+    description: asked(
+      '声音描述',
+      z
+        .union([voice.description, textSource])
+        .describe('Describe an original voice. Set media:[] and give the dialogue as prompt (up to 1500 characters). No voice sample.')
+        .meta({ writeOnly: true }),
+    ),
+    language: asked('台词语言', voice.language),
+  }),
+  z.strictObject({
+    kind: op(grade.kind),
+    strength: asked('调色强度', grade.strength.describe('Image or video, then a reference image. With lut omit the reference.')),
+    lut: asked('复用调色表', z.strictObject(resultFields).optional().describe('Reuse the unblended look from a grade result.')),
+  }),
+  z.strictObject({
+    kind: op(tryon.kind),
+    category: asked('服装类型', tryon.category.describe('Person image first, garment image second.'), {
+      words: { tops: '上装', bottoms: '下装', 'one-pieces': '连身装' },
+    }),
+    photo: asked('服装照片', tryon.photo, { words: { 'flat-lay': '平铺', model: '模特上身' } }),
+    steps: asked('采样步数', tryon.steps),
+    free: asked('无需分割', tryon.free),
+  }),
+  z.strictObject({
+    kind: op(matte.kind),
+    background: asked(
+      '背景',
+      matte.background.describe(
+        'Video, matching first-frame mask (image or video), then a still only for image background. Extras: alpha, foreground.',
+      ),
+      { words: { transparent: '透明', image: '图片', color: '纯色' } },
+    ),
+    color: asked('背景颜色', matte.color),
+  }),
+  z.strictObject({
+    kind: op(clean.kind),
+    grow: asked('蒙版扩张像素', clean.grow.describe('Video then a matching still or video mask.')),
+    window: asked('处理窗口（帧）', clean.window),
+    scale: asked('推理缩放比例', clean.scale.describe('Processing resolution only; preserves original output size.')),
+  }),
+  z.strictObject({
+    kind: op(manga.kind),
+    names: asked('角色姓名', manga.names.describe('1–12 pages in order, then one photo per name. Use [] without character references.')),
+    ocr: asked('识别对白', manga.ocr),
+  }),
+  z.strictObject({
+    kind: op(tween.kind),
+    count: asked(
+      '补间张数',
+      tween.count.describe(
+        'Two equal-sized line drawings. Result is a preview with both endpoints; extras are intermediate drawings only.',
+      ),
+    ),
+    fps: asked('预览帧率', tween.fps),
+  }),
+  z.strictObject({
+    kind: op(keyer.kind),
+    hint: asked('蒙版提示', keyer.hint.describe('Video, then a matching mask unless none. Extras: alpha, foreground.'), {
+      words: { none: '无', image: '静态蒙版', video: '逐帧蒙版' },
+    }),
+    lowMemory: asked('低显存模式', keyer.lowMemory),
   }),
 ])
 
@@ -418,10 +570,9 @@ export const studioInput = z
       '冻结素材',
       z
         .array(mediaField)
-        .min(1)
         .max(15)
         .optional()
-        .describe('All inputs in order, usually just one image. Use project handles only, never file paths or hashes.'),
+        .describe('All inputs in order. Only voice uses no media ([]). Use project handles only, never file paths or hashes.'),
       { count: '份' },
     ),
     spec: spec.optional().describe('Replace the operation. Geometry is normalized from the top left. Omit to keep item or reuse settings.'),
@@ -429,7 +580,9 @@ export const studioInput = z
   })
   .refine(
     (a) =>
-      a.extract ? Object.keys(a).every((key) => key === 'extract' || key === 'name') : a.item || a.reuse || (a.model && a.spec && a.media),
+      a.extract
+        ? Object.keys(a).every((key) => key === 'extract' || key === 'name')
+        : a.item || a.reuse || (a.model && a.spec && (a.spec.kind === 'voice' || a.media?.length)),
     'For a new card give model, spec and media, reuse a studio card, or give extract alone with an optional name.',
   )
 type Args = z.infer<typeof studioInput>
@@ -496,6 +649,29 @@ function boxOf(ctx: ToolContext, box: z.infer<typeof detectedBox | typeof letter
   return found.box
 }
 
+function artOf(ctx: ToolContext, ref: z.infer<typeof artField>) {
+  const art = studioResult(ctx, ref).file.studioData?.art
+  if (!art) throw new KernelError('invalid', 'Choose a vector result with inspect_item.')
+  if (!ref.edits) return art
+  const paths = art.paths.slice()
+  const changed = new Map<number, ReturnType<typeof pathNodes>>()
+  for (const { path, node, ...paint } of ref.edits) {
+    const index = path - 1
+    const source = paths[index]
+    if (!source) throw new KernelError('invalid', 'No such path. Read the result with inspect_item and dataOffset:0.')
+    paths[index] = { ...source, ...paint }
+    if (!node) continue
+    const nodes = changed.get(index) ?? pathNodes(source.d)
+    const entry = nodes[node.at - 1]
+    if (!entry || entry.values.length !== node.values.length)
+      throw new KernelError('invalid', 'Check the node number and coordinate count in this vector path.')
+    entry.values = node.values
+    changed.set(index, nodes)
+  }
+  for (const [index, nodes] of changed) paths[index]!.d = nodes.map(({ op, values }) => [op, ...values].join(' ')).join(' ')
+  return { ...art, paths }
+}
+
 function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['media'], warnings?: string[]): StudioSpec {
   switch (s.kind) {
     case 'ocr': {
@@ -536,7 +712,8 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['m
     case 'move': {
       const { width, height } = moveSize(media)
       const tracks = s.tracks.map(({ points, ...track }) => {
-        if (typeof points !== 'string') return { ...track, points }
+        if (Array.isArray(points)) return { ...track, points }
+        if (typeof points !== 'string') return { ...track, points: trackedPoints(ctx, points) }
         const source = trackedPath(ctx, points)
         const path = projectTrack(source.points, source.mask.width / source.mask.height, width / height)
         if (path.clipped)
@@ -545,6 +722,27 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['m
       })
       return { ...s, tracks }
     }
+    case 'vector':
+      return s.art ? { kind: s.kind, art: artOf(ctx, s.art) } : { kind: s.kind }
+    case 'grade': {
+      const { kind, strength } = s
+      if (!s.lut) return { kind, strength }
+      const lut = studioResult(ctx, s.lut).file.studioData?.lut
+      if (!lut) throw new KernelError('invalid', 'Choose a grade result with inspect_item.')
+      return { kind, strength, lut }
+    }
+    case 'align':
+      return { ...s, transcript: words(ctx, s.transcript) }
+    case 'voice':
+      return { ...s, description: words(ctx, s.description) }
+    case 'ink':
+    case 'pins':
+    case 'tryon':
+    case 'matte':
+    case 'clean':
+    case 'manga':
+    case 'tween':
+    case 'keyer':
     case 'concept':
     case 'videoEdit':
     case 'remake':
@@ -564,10 +762,12 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['m
 
 function studioCards({ item, reuse, media, spec, extract }: Args, ctx: ToolContext): string[] {
   if (extract) return [extract.card]
-  const paths = spec?.kind === 'move' ? spec.tracks.flatMap((t) => (typeof t.points === 'string' ? [t.points] : [])) : []
-  return [
-    ...new Set([item, reuse, ...(media ?? []).map((ref) => sourceCard(ctx, ref)), ...paths].filter((id): id is string => id !== undefined)),
-  ]
+  const ids = new Set([item, reuse, ...(media ?? []).map((ref) => sourceCard(ctx, ref))])
+  if (spec?.kind === 'move')
+    for (const { points } of spec.tracks) if (!Array.isArray(points)) ids.add(typeof points === 'string' ? points : points.card)
+  if (spec?.kind === 'grade' && spec.lut) ids.add(spec.lut.card)
+  if (spec?.kind === 'vector' && spec.art) ids.add(spec.art.card)
+  return [...ids].filter((id) => id !== undefined)
 }
 
 /** A plan's approval covers the exact prose and material records used, even past the excerpt in its question. */
@@ -586,6 +786,8 @@ export function studioTargets(args: Args, ctx: ToolContext) {
   }
   add(args.prompt)
   const spec = args.spec
+  if (spec?.kind === 'align') add(spec.transcript)
+  if (spec?.kind === 'voice') add(spec.description)
   if (spec?.kind === 'direct') for (const segment of spec.segments) add(segment.prompt)
   if (spec?.kind === 'fusion') spec.roles.forEach(add)
   if (spec?.kind === 'ocr' && typeof spec.expected === 'object') {
@@ -656,7 +858,8 @@ export function studioFacts(args: Args, ctx: ToolContext): string[] {
   const saved = (result ? previous?.results[result - 1]?.made?.recipe : previous?.recipe)?.creation?.studio
   const kind = args.spec?.kind ?? saved?.spec.kind
   const facts = [`${item ? '修改现有' : '新建'}${kind ? studioTitle[kind] : '创作'}卡片，保留原素材；本次不运行`]
-  if (media) facts.push(`素材顺序：${media.map((ref) => `「${nameIn(sourceOf(ctx, ref).name)}」`).join('、')}`)
+  if (kind === 'voice') facts.push('只用音色描述和台词设计声音，不使用样音')
+  else if (media) facts.push(`素材顺序：${media.map((ref) => `「${nameIn(sourceOf(ctx, ref).name)}」`).join('、')}`)
   else if (saved) facts.push(`沿用已保存的 ${saved.media.length} 份素材`)
   if (!args.spec && saved) facts.push(studioSummary(saved))
   if (typeof args.prompt === 'object') facts.push(`取用项目原文：${nameIn(words(ctx, args.prompt))}`)
@@ -669,8 +872,9 @@ export function studioFacts(args: Args, ctx: ToolContext): string[] {
   if (spec?.kind === 'fusion') spec.roles.forEach((role, i) => facts.push(`图 ${i + 1}：${nameIn(words(ctx, role))}`))
   if ((spec?.kind === 'videoEdit' || spec?.kind === 'remake') && spec.conform)
     facts.push('允许按需转换为每秒 24 帧、宽高适配 32 像素网格，补齐尾帧后裁回原时长')
-  if (spec?.kind === 'move')
-    for (const t of spec.tracks) if (typeof t.points === 'string') facts.push(`「${nameIn(t.name)}」使用视频追踪结果`)
+  if (spec?.kind === 'move') for (const t of spec.tracks) if (!Array.isArray(t.points)) facts.push(`「${nameIn(t.name)}」使用视频追踪结果`)
+  if (spec?.kind === 'vector' && spec.art) facts.push(`从已有矢量结果取用路径，修改 ${spec.art.edits?.length ?? 0} 处，不重新描摹`)
+  if (spec?.kind === 'grade' && spec.lut) facts.push('复用已生成的调色表，不重新拟合')
   if (spec?.kind === 'annotate')
     for (const m of spec.marks)
       facts.push(`${m.color}：${nameIn(m.text)}${m.reference === undefined ? '' : `（参考第 ${m.reference + 1} 张）`}`)
@@ -695,8 +899,9 @@ export async function studioDraft(ctx: ToolContext, args: Args, options: EditToo
   const saved = base?.creation?.studio
   const model = args.model ?? base!.model
   const kind = (args.spec ?? saved!.spec).kind
-  const prompt = args.prompt === undefined ? (base?.prompt ?? '') : words(ctx, args.prompt)
-  const sources = args.media?.map((ref) => sourceOf(ctx, ref))
+  const previousPrompt = kind === 'voice' && saved?.spec.kind !== 'voice' ? '' : (base?.prompt ?? '')
+  const prompt = args.prompt === undefined ? previousPrompt : words(ctx, args.prompt)
+  const sources = (args.media ?? (kind === 'voice' ? [] : undefined))?.map((ref) => sourceOf(ctx, ref))
   const media: Studio['media'] = sources ? [] : saved!.media
   if (sources)
     for (const file of sources) {

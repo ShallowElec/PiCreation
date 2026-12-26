@@ -26,7 +26,7 @@ import { checkFilmExport } from './filmRender'
 import { handle } from './handles'
 import { jobOf, runHandle, startedIn } from './longWork'
 import { downscale } from './picture'
-import { costText, excerpt, PAUSED, plural } from './read'
+import { costText, excerpt, PAUSED, plural, studioEvidence } from './read'
 import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
 export interface RunToolsOptions {
@@ -74,9 +74,7 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
               ...(r.layers ? [`${plural(r.layers.length, 'layer')}; edit_layers or export_layers`] : []),
               ...(r.tracking ? ['mask and trajectory; reuse with edit_studio or motion'] : []),
               ...(r.extras ? [plural(r.extras.length, 'extra')] : []),
-              ...(r.studioData?.cameras ? [plural(r.studioData.cameras.length, 'camera')] : []),
-              ...(r.studioData?.lines ? [plural(r.studioData.lines.length, 'OCR line')] : []),
-              ...(r.studioData?.passes ? [`verification attempts: ${r.studioData.passes}`] : []),
+              ...studioEvidence(r.studioData),
               ...(r.made.note ? [`note: ${JSON.stringify(excerpt(withoutSecrets(r.made.note), 500))}`] : []),
             ].join(' · '),
           }),

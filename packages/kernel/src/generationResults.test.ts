@@ -54,6 +54,44 @@ async function setup() {
   return { store, dir, picture, project }
 }
 
+it('keeps manga annotations with their own pages and does not count the reference bank as another output', async () => {
+  const { store, picture } = await setup()
+  const spec = { kind: 'manga' as const, names: ['舟'], ocr: true }
+  const pages = [
+    { panels: [box], characters: [{ box, name: '舟' }], dialogue: [{ box, panel: 0, text: '再见', speaker: '舟' }] },
+    { panels: [], characters: [], dialogue: [] },
+  ]
+  const outputs = [await picture('black'), await picture('blue')]
+  const media = [first, second, { ...first, asset: '3'.repeat(64) + '.png' }]
+  const result = await store(spec, { outputs, studioData: { pages } }, media)
+  expect(result).toMatchObject([{ studioData: { pages }, extras: [{ kind: 'image', width: 96, height: 64 }] }])
+  await expect(store(spec, { outputs, studioData: { pages: pages.slice(0, 1) } }, media)).rejects.toThrow('原页')
+})
+
+it('retains the visibility of each pin on its actual frame and refuses incomplete tracks', async () => {
+  const { store, dir } = await setup()
+  const file = join(dir, 'pins.mp4')
+  await writeFile(file, encodeMp4(Array<Uint8Array>(12).fill(new Uint8Array(96 * 64 * 4)), 96, 64, 12))
+  const outputs = [{ kind: 'video' as const, file, mime: 'video/mp4', duration: 1, width: 96, height: 64, fps: 12 }]
+  const source = { ...first, asset: 'a'.repeat(64) + '.mp4', kind: 'video' as const, duration: 1, fps: 12 }
+  const spec = { kind: 'pins' as const, mode: 'points' as const, points: [{ x: 0.25, y: 0.4 }], opacity: 0.9, size: 0.25 }
+  const pinFrames = Array.from({ length: 12 }, (_, i) => [[0.25 + i / 24, 0.4, i !== 6] as [number, number, boolean]])
+  await expect(store(spec, { outputs, studioData: { pinFrames: pinFrames.slice(1) } }, [source])).rejects.toThrow('未对齐')
+  expect(await store(spec, { outputs, studioData: { pinFrames } }, [source])).toMatchObject([{ kind: 'video', studioData: { pinFrames } }])
+})
+
+it('stores only the validated vector geometry even if the provider also sent unrelated data', async () => {
+  const { store, picture } = await setup()
+  const inputs = [await picture('orange')]
+  const art = {
+    width: 96,
+    height: 64,
+    paths: [{ d: 'M 0 0 L 48 64 L 96 0 Z', stroke: 'none', fill: '#ff8800', weight: 0, opacity: 1, rule: 'nonzero' as const }],
+  }
+  const results = await store({ kind: 'vector' }, { outputs: inputs, studioData: { art, lines: [{ text: 'private', score: 1, box }] } })
+  expect(results[0]?.studioData).toEqual({ art })
+})
+
 it('binds a mask to each editable selection without treating the cutouts as alternate generations', async () => {
   const { store, picture, project } = await setup()
   const outputs = await Promise.all(['black', 'red', 'green', 'white', 'gray'].map(picture))

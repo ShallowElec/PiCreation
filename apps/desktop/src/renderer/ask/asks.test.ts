@@ -94,6 +94,7 @@ describe('keyAnswer', () => {
     ['Escape cancels a login waiting on the browser', waiting, press('Escape'), nowhere, 'decline'],
     ['Enter in a field of a danger question keeps what was typed and asks for a click', danger, press('Enter'), nowhere, 'click'],
     ['Enter on a choice picks it', plain, press('Enter'), { ...nowhere, radio: true }, 'native'],
+    ['Enter on the licence link follows it rather than answering', danger, press('Enter'), { ...nowhere, link: true }, 'native'],
     ['Enter picking a word in an input method stays there', plain, press('Enter', { isComposing: true }), nowhere, 'native'],
     ['Enter in a field elsewhere on the page stays there', plain, press('Enter'), { ...nowhere, elsewhere: true }, 'native'],
     ['a held Enter does not answer', plain, press('Enter', { repeat: true }), { ...nowhere, choice: 'accept' }, null],
