@@ -924,7 +924,7 @@ it('imports only continuously visible pin tracks for both native and prompt moti
     expect(await call('edit_studio', move(points))).toMatchObject({ isError: true })
   await edit(move({ ...ref, firstFrame: 5, lastFrame: 7 }))
   expect(last().recipe?.creation?.studio?.spec).toMatchObject({
-    tracks: [{ points: [5, 6, 7].map((i) => ({ x: i / 23, y: 0.1, t: (i - 5) / 2 })) }],
+    tracks: [{ points: [5, 6, 7].map((i) => ({ x: i / 23, y: expect.closeTo(17 / 450, 6), t: (i - 5) / 2 })) }],
   })
   const motion = { subject: '舞者', points: { ...ref, pin: 2 } }
   const created = await call('create_pictures', { pictures: [{ model: 'clip', output: 'video', prompt: '舞蹈', motion }] })
@@ -938,6 +938,33 @@ it('imports only continuously visible pin tracks for both native and prompt moti
   const items = [created.text.match(/\bp\d+\b/)![0]]
   expect((await call('edit_recipes', { items, motion: { ...motion, points: { ...ref, firstFrame: 5 } } })).isError).not.toBe(true)
   expect(last().recipe!.creation!.motion!.points[0]).toEqual({ x: 5 / 23, y: 0.1, t: 0 })
+})
+
+it('projects the selected pin result into the movement crop and reports clipped points', async () => {
+  const { call, add, still, video, last } = await setup()
+  const { handle: actor } = await add('舞者', [await still('#333')])
+  const { handle: card } = await add('轨迹', [
+    await video(96, 64),
+    { ...(await video(64, 64)), studioData: { pinFrames: [[[0.25, 0.2, true]], [[0.75, 0.5, true]]] } },
+  ])
+  await call('inspect_item', { item: card, result: 2 })
+  const result = await call('edit_studio', {
+    model: 'model-move',
+    media: [actor],
+    prompt: '跳舞',
+    spec: { kind: 'move', steps: 12, tracks: [{ name: '舞者', radius: 0.1, points: { card, result: 2, pin: 1 } }] },
+  })
+  expect(result.text).toContain('points clamped to the center crop: 1')
+  expect(last().recipe?.creation?.studio?.spec).toMatchObject({
+    tracks: [
+      {
+        points: [
+          { x: 0.25, y: 0, t: 0 },
+          { x: 0.75, y: 0.5, t: 1 },
+        ],
+      },
+    ],
+  })
 })
 
 it('uses selected words for video cuts and captions atomically, refusing unreviewed marks even in a batch', async () => {

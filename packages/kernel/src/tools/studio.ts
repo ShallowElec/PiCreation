@@ -29,7 +29,6 @@ import {
   sourceOf,
   studioResult,
   trackedPath,
-  trackedPoints,
   trackField,
 } from './studioMedia'
 
@@ -713,9 +712,8 @@ function resolveSpec(ctx: ToolContext, s: z.infer<typeof spec>, media: Studio['m
       const { width, height } = moveSize(media)
       const tracks = s.tracks.map(({ points, ...track }) => {
         if (Array.isArray(points)) return { ...track, points }
-        if (typeof points !== 'string') return { ...track, points: trackedPoints(ctx, points) }
         const source = trackedPath(ctx, points)
-        const path = projectTrack(source.points, source.mask.width / source.mask.height, width / height)
+        const path = projectTrack(source.points, source.aspect, width / height)
         if (path.clipped)
           warnings?.push(`${nameIn(track.name)}: points clamped to the center crop: ${path.clipped}. Check the path before running.`)
         return { ...track, points: path.points }

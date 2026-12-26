@@ -8,7 +8,7 @@ import { creationPatch, motionSchema, regionSchema, styleSchema } from '../share
 import { KernelError } from '../shared/rpc'
 import { asked } from './asked'
 import type { ToolContext } from './registry'
-import { trackedPoints, trackField } from './studioMedia'
+import { trackedPath, trackField } from './studioMedia'
 
 const design = z.strictObject({
   regions: asked(
@@ -83,7 +83,7 @@ export function splitCreation<T extends Changes>({ regions, style, transparent, 
 export function withCreation(recipe: Recipe, changes: Changes, ctx: ToolContext): Recipe {
   const { motion } = changes
   if (motion && !Array.isArray(motion.points))
-    changes = { ...changes, motion: { subject: motion.subject, points: trackedPoints(ctx, motion.points, 16) } }
+    changes = { ...changes, motion: { subject: motion.subject, points: trackedPath(ctx, motion.points, 16).points } }
   const entries = Object.entries(changes).filter(([, value]) => value !== undefined)
   if (!entries.length) return recipe
   const patch = Object.fromEntries(entries.map(([key, value]) => [key, value ?? undefined]))

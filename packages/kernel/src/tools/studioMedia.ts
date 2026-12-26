@@ -116,28 +116,27 @@ export function sourceOf(ctx: ToolContext, ref: Source): FilmSource {
   throw new KernelError('invalid', `No such source on ${ctx.handles.of('p', card)}. Check its results and saved inputs with inspect_item.`)
 }
 
-export function trackedPath(ctx: ToolContext, card: string) {
-  const tracking = currentResult(inspected(ctx, card))?.tracking
-  if (!tracking)
-    throw new KernelError('invalid', 'Use a video tracking card with a saved trajectory. Check its current result with inspect_item.')
-  return tracking
-}
-
-export function trackedPoints(ctx: ToolContext, ref: z.infer<typeof trackField>, limit = 256): TimedPoint[] {
+export function trackedPath(ctx: ToolContext, ref: z.infer<typeof trackField>, limit?: number): { points: TimedPoint[]; aspect: number } {
   if (typeof ref !== 'string') {
-    const frames = studioResult(ctx, ref).file.studioData?.pinFrames
+    const { file } = studioResult(ctx, ref)
+    const frames = file.studioData?.pinFrames
     if (!frames) throw new KernelError('invalid', 'No multi-point tracking data here. Choose a pins result with inspect_item.')
     try {
-      return pinTrajectory(frames, ref.pin - 1, ref.firstFrame ?? 0, ref.lastFrame ?? frames.length - 1, limit)
+      const points = pinTrajectory(frames, ref.pin - 1, ref.firstFrame ?? 0, ref.lastFrame ?? frames.length - 1, limit)
+      return { points, aspect: file.width / file.height }
     } catch (error) {
       const reason = error instanceof Error ? inWords(error) : undefined
       if (!reason) throw error
       throw new KernelError('invalid', `${reason}。请用 inspect_item 查看可见区间。`, { cause: error })
     }
   }
-  const { points } = trackedPath(ctx, ref)
-  if (points.length <= limit) return points
-  return Array.from({ length: limit }, (_, i) => points[Math.round((i * (points.length - 1)) / (limit - 1))]!)
+  const tracking = currentResult(inspected(ctx, ref))?.tracking
+  if (!tracking)
+    throw new KernelError('invalid', 'Use a video tracking card with a saved trajectory. Check its current result with inspect_item.')
+  const { mask, points } = tracking
+  const aspect = mask.width / mask.height
+  if (limit === undefined || points.length <= limit) return { points, aspect }
+  return { points: Array.from({ length: limit }, (_, i) => points[Math.round((i * (points.length - 1)) / (limit - 1))]!), aspect }
 }
 
 export function requireFile(ctx: ToolContext, asset: string): void {

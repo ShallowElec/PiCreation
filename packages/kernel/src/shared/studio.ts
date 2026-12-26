@@ -229,8 +229,8 @@ export function projectTrack(points: TimedPoint[], aspect: number | undefined, o
   const scaleY = Math.max(1, output / aspect)
   let clipped = 0
   const projected = points.map((p) => {
-    const x = 0.5 + (p.x - 0.5) * scaleX
-    const y = 0.5 + (p.y - 0.5) * scaleY
+    const x = scaleX === 1 ? p.x : 0.5 + (p.x - 0.5) * scaleX
+    const y = scaleY === 1 ? p.y : 0.5 + (p.y - 0.5) * scaleY
     if (x < 0 || x > 1 || y < 0 || y > 1) clipped++
     return { x: unit(x), y: unit(y), t: p.t }
   })
