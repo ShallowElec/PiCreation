@@ -15,7 +15,8 @@ import { layoutInput, parseLayout } from './agentLayout'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import { CreationTask, briefOf, checking, computeOf, continuing, downloadOf } from './creationTask'
-import type { ComputeTarget, CreationSnapshot } from './shared/creation'
+import type { TurnLimits } from './computeTarget'
+import type { CreationSnapshot } from './shared/creation'
 import type { Offering } from './shared/image'
 import type { Views } from './views'
 import { agentKey } from './agentModes'
@@ -118,8 +119,7 @@ interface Conversation {
   asker: string
   running?: Running
   task?: CreationTask
-  compute?: ComputeTarget
-  downloadLimit?: number
+  limits: TurnLimits
 }
 
 /** The most of an agent's last reply that 活动 keeps. */
@@ -402,14 +402,14 @@ export class AgentService {
     const previous = conversation.task ?? (continuing(request) ? this.#latest(session, account) : undefined)
     const title = /场景(?:名称?(?:叫|是|为)?|叫)\s*[：:]?\s*[「“《"]([^」”》"\n]+)[」”》"]/.exec(request)?.[1]?.trim()
     if (title) running.sceneTitle = title
-    const previousPlace = conversation.compute ?? previous?.brief.compute
+    const { limits } = conversation
+    const previousPlace = limits.compute ?? previous?.brief.compute
     const requested = computeOf(request)
     const place =
       requested === 'owned' && (previousPlace === 'local' || previousPlace === 'remote') ? previousPlace : (requested ?? previousPlace)
     const requestedLimit = downloadOf(request)
-    const limit = requestedLimit ?? conversation.downloadLimit
-    if (place) conversation.compute = place
-    if (limit !== undefined) conversation.downloadLimit = limit
+    if (place) limits.compute = place
+    if (requestedLimit !== undefined) limits.downloadLimit = requestedLimit
     const brief = briefOf(
       request,
       previous?.brief,
@@ -441,7 +441,8 @@ export class AgentService {
       return
     }
     if (place) brief.compute = place
-    if (limit !== undefined) brief.downloadLimit = limit
+    if (limits.downloadLimit !== undefined) brief.downloadLimit = limits.downloadLimit
+    else if (brief.downloadLimit !== undefined) limits.downloadLimit = brief.downloadLimit
     const task = new CreationTask(running.turn, brief, approval ? !!previous?.checksOnly : checking(request))
     if (previous?.turn === running.turn) {
       task.reads = previous.reads
@@ -480,6 +481,8 @@ export class AgentService {
       steers: [],
       capped: false,
     }
+    // Queued work keeps its turn's limits, not the instructions of a later turn on the same page.
+    conversation.limits = { ...conversation.limits }
     this.#request(running, text, continuedFrom !== undefined)
     conversation.running = running
     this.#turns.set(running.turn, running)
@@ -802,6 +805,7 @@ export class AgentService {
     }
     const conversation: Conversation = {
       caller,
+      limits: {},
       asker: askerOf({ ...agentOf(caller.principal), client: caller.client }),
       agent: new BuiltInAgent({
         models,
@@ -1022,27 +1026,24 @@ export class AgentService {
   }
 
   #caller(running: Running, signal: AbortSignal): CallerContext {
-    const { conversation, task } = running
-    const compute = task?.brief.compute ?? conversation.compute
-    const downloadLimit = task?.brief.downloadLimit ?? conversation.downloadLimit
+    const { limits } = running.conversation
     return {
       actor: running.actor,
-      ...(compute && { compute }),
-      ...(task && { filmGoal: task.brief.goal }),
+      limits,
+      ...(running.task && { filmGoal: running.task.brief.goal }),
       ...(running.sceneTitle && { sceneTitle: running.sceneTitle }),
-      ...(downloadLimit !== undefined && {
-        downloadLimit,
-        reserveDownload: (bytes: number) => {
-          const left = task?.brief.downloadLimit ?? conversation.downloadLimit ?? downloadLimit
-          if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > left)
-            throw new KernelError('refused', '下载大小未知或超过这次委托的剩余额度，请先确认下载量')
-          conversation.downloadLimit = left - bytes
-          if (task) {
-            task.brief.downloadLimit = left - bytes
-            if (task.checkpoint) running.session.activity?.amend(task.checkpoint, { brief: task.brief })
-          }
-        },
-      }),
+      reserveDownload: (bytes) => {
+        const left = limits.downloadLimit
+        if (left === undefined) return
+        if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > left)
+          throw new KernelError('refused', '下载大小未知或超过这次委托的剩余额度，请先确认下载量')
+        limits.downloadLimit = left - bytes
+        const { task } = running
+        if (task) {
+          task.brief.downloadLimit = limits.downloadLimit
+          if (task.checkpoint) running.session.activity?.amend(task.checkpoint, { brief: task.brief })
+        }
+      },
       account: running.account,
       ...(running.accountName === undefined ? {} : { accountName: running.accountName }),
       ...(running.client === undefined ? {} : { client: running.client }),

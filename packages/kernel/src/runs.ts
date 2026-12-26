@@ -10,8 +10,7 @@ import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
-import { runCompute } from './computeTarget'
-import type { ComputeTarget } from './shared/creation'
+import { runCompute, type ComputeScope } from './computeTarget'
 import { worded } from './shared/reason'
 import type { Fix } from './gpu/fixes'
 import {
@@ -271,7 +270,7 @@ export interface RunHooks {
 
 interface Job extends ExecutionPlan {
   node: string
-  compute?: ComputeTarget
+  compute?: ComputeScope
   kind: RunKind
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number

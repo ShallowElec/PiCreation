@@ -11,7 +11,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { callUnderWay } from './activity'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
-import { computeRefusal, runCompute } from './computeTarget'
+import { computeRefusal, runCompute, targetOf, type ComputeScope } from './computeTarget'
 import type { Ledger } from './ledger'
 import type { Aside, RunOrigin } from './runs'
 import type { AgentMode } from './shared/agentMode'
@@ -113,7 +113,7 @@ export interface Spender {
  */
 export interface SpendRequest extends Spender, StepsRun {
   /** A user restriction, not an allowance: even approval or bypass cannot lift it. */
-  compute?: ComputeTarget
+  compute?: ComputeScope
   /**
    * `held` lets the held runs of `nodes` go on (`RunState.paused`), each weighed as it does at what is left of it. One is
    * held to what was said of it as it was started, before what is said here (`shown`, `prices`).
@@ -751,9 +751,11 @@ export class SpendGate {
   ): Promise<{ grant?: string }> {
     const before = request.consent?.beforeSpend
     const check = ({ each, jobs, waiting }: Priced) => {
-      if (request.kind === 'spend' || !request.compute || !each.size) return
-      if (!session.checkCompute) throw computeRefusal(request.compute)
-      session.checkCompute(request.compute, request, { weighed: each, jobs, waiting })
+      if (request.kind === 'spend' || !each.size) return
+      const target = targetOf(request.compute)
+      if (!target) return
+      if (!session.checkCompute) throw computeRefusal(target)
+      session.checkCompute(target, request, { weighed: each, jobs, waiting })
     }
     const approved = (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => {
       check(priced)

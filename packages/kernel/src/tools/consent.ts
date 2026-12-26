@@ -184,7 +184,8 @@ export class SpendConsent {
   }
 
   of(request: Request): Consent {
-    const { record } = this.#p
+    const { record, caller } = this.#p
+    const compute = caller.limits?.compute
     const before = this.#refused(request)
     if (before?.same) throw this.#waiting(before, before.title, this.#p.audience, undefined)
     const { mode, acts } = this.#p
@@ -207,6 +208,9 @@ export class SpendConsent {
       sends,
       ask: (need) => this.#ask(request, need, held, mode()),
       stands: () => {
+        // Outside spends, such as a billed machine connection, have no job snapshot to recheck against the new location.
+        if (request.kind === 'spend' && compute !== caller.limits?.compute)
+          throw new KernelError('refused', '运行位置已更改，请按新限制重新确认这次操作')
         // Said while the price was looked up: made again, the call is put to them beside it.
         const no = this.#refused(request)
         if (no && no.id !== before?.id) throw this.#waiting(no, no.title, this.#p.audience, undefined)

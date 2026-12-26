@@ -431,6 +431,12 @@ export class Dispatcher {
     const principal = scope.principal ?? (scope.audience === 'builtin' ? this.#options.owner?.() : undefined)
     const ctx: ToolContext = {
       ...caller,
+      get compute() {
+        return caller.limits?.compute ?? caller.compute
+      },
+      get downloadLimit() {
+        return caller.limits?.downloadLimit ?? caller.downloadLimit
+      },
       ...(principal && { principal }),
       local: !!this.#options.desktop && !this.#options.served && !scope.remote && (scope.audience === 'mcp' || principal?.kind === 'owner'),
       ...(this.#options.keptSource && { keptSource: this.#options.keptSource }),
@@ -511,10 +517,11 @@ export class Dispatcher {
       spend: (request) => {
         if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
         const signal = workUnderWay.getStore()?.signal ?? caller.signal
+        const compute = caller.limits ?? caller.compute
         return this.#options.spend.run(
           {
             ...request,
-            ...(ctx.compute && request.kind !== 'spend' && { compute: ctx.compute }),
+            ...(compute && request.kind !== 'spend' && { compute }),
             actor: caller.actor,
             ...turnOf(caller),
             ...startedBy(caller),

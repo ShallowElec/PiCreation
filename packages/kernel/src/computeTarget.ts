@@ -1,11 +1,16 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { BackendInfo, BackendSummary } from './shared/api'
-import type { ComputeTarget } from './shared/creation'
+import type { ComputeTarget, CreationBrief } from './shared/creation'
 import { canMake, inputIssue, placeOf, runnableModels, type Offering, type Recipe, type Role } from './shared/image'
 import { KernelError } from './shared/rpc'
 
+/** The built-in agent can be steered while a tool awaits a price, an approval or a place in the queue. */
+export type TurnLimits = Pick<CreationBrief, 'compute' | 'downloadLimit'>
+export type ComputeScope = ComputeTarget | Readonly<TurnLimits>
+export const targetOf = (scope: ComputeScope | undefined) => (typeof scope === 'object' ? scope.compute : scope)
+
 /** A queued run can start in the async context of an unrelated run that freed its slot. */
-export const runCompute = new AsyncLocalStorage<ComputeTarget | undefined>()
+export const runCompute = new AsyncLocalStorage<ComputeScope | undefined>()
 
 export function matchesCompute(
   backend: Pick<BackendSummary, 'cloud' | 'machine'> | undefined,

@@ -12,7 +12,8 @@ import type { ActionCall, ActionAnswer } from './general'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AgentMode } from '../shared/agentMode'
 import type { BackendInfo } from '../shared/api'
-import type { ComputeTarget, CreationBrief, FilmGoal } from '../shared/creation'
+import type { TurnLimits } from '../computeTarget'
+import type { CreationBrief, FilmGoal } from '../shared/creation'
 import { KernelError, type CallContext } from '../shared/rpc'
 import type { Act } from './acts'
 import { ASKED_KEYWORD, type Words } from './asked'
@@ -25,15 +26,14 @@ export type JsonSchema = z.core.JSONSchema.JSONSchema
 const EFFECTS: readonly Effect[] = ['read', 'edit', 'run', 'destructive']
 
 /** Who calls a tool, as its caller knows it. */
-export interface CallerContext {
+export interface CallerContext extends TurnLimits {
   actor: Actor
-  /** Bound by the kernel from the person's request, never arguments supplied by a tool. */
-  compute?: ComputeTarget
+  /** Bound by the kernel, never by tool arguments. Shared across copies even before the first restriction. */
+  limits?: Readonly<TurnLimits>
   /** Scene name explicitly given by the person in this turn, not a guess from dialogue in the script. */
   sceneTitle?: string
   filmGoal?: FilmGoal
   checkpoint?: CreationBrief
-  downloadLimit?: number
   reserveDownload?(bytes: number): void
   /** The agent's name, as its person gave it, for 活动; none for the built-in one. */
   name?: string

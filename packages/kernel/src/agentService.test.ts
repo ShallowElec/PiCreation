@@ -628,14 +628,14 @@ describe('AgentService', () => {
     expect((await agent.state(OWNER)).creation?.compute).toBe(compute)
   })
 
-  it('applies a steer to the remaining download allowance and the next shot before the turn ends', async () => {
+  it.each(['下载不超过 3MB', ''])('applies a steer to an outstanding download and the next shot (initial limit: %s)', async (limit) => {
     const started = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     const operations: Record<string, string>[] = [
       { op: 'add', number: '01', action: '归航' },
       { op: 'card', shot: '01', output: 'image' },
     ]
-    const models = fauxAgentModels([calls(['download_model', {}]), calls(['edit_shots', { operations }]), replySeeing('剩余额度')])
+    const models = fauxAgentModels([calls(['download_model', {}]), calls(['edit_shots', { operations }]), replySeeing('超过剩余的 0 B')])
     const { agent, session, receipt, registry } = await filmAgent(models)
     registry.register({
       ...registry.get('canvas_view')!,
@@ -644,24 +644,25 @@ describe('AgentService', () => {
       effect: 'edit',
       async run(_, ctx) {
         reserveDownload(ctx, 1e6)
+        const pending = { ...ctx }
         started.resolve()
         await resume.promise
-        reserveDownload(ctx, 1e6)
+        reserveDownload(pending, 1e6)
         return { text: '已下载' }
       },
     })
-    const { turn } = await agent.prompt('做 8 镜短片《归航》，允许用云端，下载不超过 3MB。')
+    const { turn } = await agent.prompt(`做 8 镜短片《归航》，允许用云端。${limit}`)
     await started.promise
     try {
       await agent.prompt('只用本机')
       const checkpoint = () => session.activity!.newest(Infinity).find((e) => e.tool === 'canvas_view')?.brief
-      expect(checkpoint()).toMatchObject({ compute: 'local', downloadLimit: 2e6 })
+      expect(checkpoint()?.downloadLimit).toBe(limit ? 2e6 : undefined)
       await agent.prompt('禁止下载')
       expect(checkpoint()).toMatchObject({ compute: 'local', downloadLimit: 0, goal: { shots: 8 } })
     } finally {
       resume.resolve()
     }
-    expect((await receipt(turn)).reply).toContain('剩余额度')
+    expect((await receipt(turn)).reply).toContain('超过剩余的 0 B')
     const card = Object.values(session.bus.document.nodes).find((node) => node.type === IMAGE)
     expect(card?.params).toMatchObject({ recipe: { model: 'local' } })
     expect(session.activity!.newest(1)[0]?.brief).toMatchObject({ title: '《归航》', compute: 'local', downloadLimit: 0 })

@@ -166,7 +166,7 @@ function forQuestion(id: string, args: unknown, secret: boolean) {
 function invokePublic(invoke: Invoke, entry: CatalogueEntry, args: unknown, ctx: ToolContext) {
   return longWork(entry, args, ctx, async () => {
     try {
-      const result = await runCompute.run(ctx.compute, invoke, entry, args, ctx)
+      const result = await runCompute.run(ctx.limits ?? ctx.compute, invoke, entry, args, ctx)
       if (entry.id === 'queryMaterials' && Array.isArray(args) && args[0].in === 'results' && (result as MaterialsPage).total === 0)
         return publicResult(entry.id, { ...(result as MaterialsPage), hint: resultIndex })
       if (entry.id === 'selectObject' && result && typeof result === 'object' && 'why' in result)

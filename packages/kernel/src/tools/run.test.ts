@@ -397,7 +397,12 @@ async function setup(
   }
 }
 
-function serviceFor(registry: ToolRegistry, dispatcher: Dispatcher, models: ReturnType<typeof fauxAgentModels>) {
+function serviceFor(
+  registry: ToolRegistry,
+  dispatcher: Dispatcher,
+  models: ReturnType<typeof fauxAgentModels>,
+  mode: AgentMode = 'bypass',
+) {
   registry.register({ ...registry.get('look')!, name: 'canvas_view' })
   return new AgentService({
     open: () => session,
@@ -407,7 +412,7 @@ function serviceFor(registry: ToolRegistry, dispatcher: Dispatcher, models: Retu
     dispatcher,
     asks: { ask: unused, cancel: unused },
     preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
-    mode: () => ({ is: 'bypass' }),
+    mode: () => ({ is: mode }),
     systemPrompt: 'Generate the selected picture.',
     emit: () => undefined,
     newId: () => 'local-turn',
@@ -415,6 +420,78 @@ function serviceFor(registry: ToolRegistry, dispatcher: Dispatcher, models: Retu
     error: unused,
   })
 }
+
+it.each(['estimate', 'approval'])('honours a local-only steer while a cloud generation waits for %s', async (stage) => {
+  const live = new Live({
+    open: () => session,
+    emit: () => undefined,
+    keepStopped: unused,
+    downloads: { underWay: unused, filesOf: unused, cancel: unused },
+  })
+  const { registry, dispatcher, queued, answer } = await setup(['cloud'], { catalog: computeCatalog(), live })
+  session.runs.hold(true)
+  const draw = fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' })
+  const lines = [{ id: 'run', args: [['p1']], once: 'render' }]
+  const batch = fauxAssistantMessage(fauxToolCall('do_actions', { lines }), { stopReason: 'toolUse' })
+  const approve = async () => {
+    await answer(true)
+    return batch
+  }
+  const models = fauxAgentModels([
+    ...(stage === 'estimate' ? [draw] : [batch, approve]),
+    ({ messages }) => fauxAssistantMessage(JSON.stringify(messages.findLast((m) => m.role === 'toolResult'))),
+  ])
+  const service = serviceFor(registry, dispatcher, models, stage === 'estimate' ? 'bypass' : 'auto')
+  if (stage === 'estimate') {
+    const estimate = session.estimate.bind(session)
+    vi.spyOn(session, 'estimate').mockImplementationOnce(async (...args) => {
+      await service.prompt('只用本机')
+      return estimate(...args)
+    })
+  } else {
+    registerGeneral(registry, unused)
+    const reserve = session.ledger.reserve.bind(session.ledger)
+    vi.spyOn(session.ledger, 'reserve').mockImplementationOnce(async (...args) => {
+      const release = await reserve(...args)
+      await service.prompt('只用本机')
+      return release
+    })
+  }
+  const { turn } = await service.prompt(stage === 'estimate' ? '做一个短片。' : '做一个短片，允许用云端。')
+  await expect.poll(async () => (await service.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply).toContain('仅允许在本机运行')
+  expect(queued()).toEqual([])
+  expect(session.generated(turn)).toBe(0)
+})
+
+it('does not start an outside spend priced for a destination the person just ruled out', async () => {
+  const { registry, dispatcher } = await setup([])
+  const models = fauxAgentModels([
+    fauxAssistantMessage(fauxToolCall('connect', {}), { stopReason: 'toolUse' }),
+    ({ messages }) => fauxAssistantMessage(JSON.stringify(messages.findLast((m) => m.role === 'toolResult'))),
+  ])
+  const service = serviceFor(registry, dispatcher, models, 'auto')
+  const connect = vi.fn(async () => [])
+  registry.register({
+    ...registry.get('look')!,
+    name: 'connect',
+    effect: 'run',
+    async run(_, ctx) {
+      await ctx.spend({
+        kind: 'spend',
+        title: '连接远程机器',
+        estimate: async () => {
+          await service.prompt('只用本机')
+          return []
+        },
+        spend: connect,
+      })
+      return { text: '已连接' }
+    },
+  })
+  await service.prompt('用远程机器做短片。')
+  await expect.poll(async () => (await service.state(OWNER)).receipts[0]?.reply).toContain('运行位置已更改')
+  expect(connect).not.toHaveBeenCalled()
+})
 
 it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {
   const catalog = computeCatalog()

@@ -30,7 +30,7 @@ import {
 } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { ModelMissing, Starting, type Backends, type CallCheck, type RunProgress, type TaskCall } from './backend'
-import { runCompute } from './computeTarget'
+import { runCompute, type ComputeScope } from './computeTarget'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import { pastShown } from './estimate'
@@ -41,7 +41,6 @@ import { maskBox, noted, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
-import type { ComputeTarget } from './shared/creation'
 import { readImage, sumCosts, takesNoMask, type Recipe } from './shared/image'
 import { dearerWords, placesShown, type EngineWait, type NamedPlaces, type ShownStep } from './shared/places'
 import { because, UNKNOWN, worded } from './shared/reason'
@@ -296,7 +295,7 @@ const goneOn = (signal: AbortSignal) =>
 /** A run under way: what its plugin may read, where it writes, and where its engine calls' progress and cancel go. */
 interface RunScope {
   plugin: string
-  compute: ComputeTarget | undefined
+  compute: ComputeScope | undefined
   dir: string
   input: StepMedia
   assets: string[]

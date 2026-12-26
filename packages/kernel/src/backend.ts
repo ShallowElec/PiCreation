@@ -34,7 +34,7 @@ import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugi
 import { MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
-import { computeRefusal, matchesCompute, runCompute } from './computeTarget'
+import { computeRefusal, matchesCompute, runCompute, targetOf } from './computeTarget'
 import type { RunHistory } from './performance'
 import { measured, workload } from './shared/performance'
 import { APP } from './shared/aiLabel'
@@ -3234,7 +3234,7 @@ export class Backends {
     // One picked up again was sent already. A remote machine's catalog does not say so here: its own kernel does this.
     const plain = state === undefined && this.#plainInputs(backend, request.model)
     const sent = plain ? await withPlainInputs(request) : request
-    const compute = runCompute.getStore()
+    const compute = targetOf(runCompute.getStore())
     // A plugin can restart or a model move while the run waits. Resuming never orders another job.
     if (compute && state === undefined) {
       const current = this.#catalogs.get(backend)

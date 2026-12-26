@@ -194,6 +194,8 @@ export function actionRoutes({ answerPage, admin, gateway, serverAdmin, hint, ma
       const price = install?.[1].rate ? connectionPrice(entry.title, install[1].rate, install[1].idleMinutes) : connection?.price
       const start = () =>
         startWork(entry, ctx, async ({ signal }) => {
+          // The first download limit can arrive while the connection price waits for consent.
+          if (install && ctx.downloadLimit !== undefined) reserveDownload(ctx, undefined)
           if (transfer && ctx.downloadLimit !== undefined) {
             const model = parts.library.state().models.find((m) => m.id === transfer.model)
             if (!model?.machines?.[transfer.machine]?.present) reserveDownload(ctx, model?.size)

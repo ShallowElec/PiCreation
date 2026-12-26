@@ -19,7 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
 import { codec, pictureSize } from './codec'
-import { runCompute } from './computeTarget'
+import { runCompute, type TurnLimits } from './computeTarget'
 import { LOCAL_LANE, RunQueue } from './runs'
 import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
@@ -1436,17 +1436,19 @@ describe('Backends', () => {
         (error: Error) => error.message,
       )
 
-    it('keeps the requested compute location until actual submission after a queue delay', async () => {
+    it.each(['fixed', 'steered'])('checks the %s compute location at actual submission after a queue delay', async (mode) => {
       const { backends, generate } = places({ a: ['m'], b: [] })
       const queue = new RunQueue({ changed: () => {} })
+      const limits: TurnLimits = {}
       queue.hold(true)
-      runCompute.run('remote', () => {
+      runCompute.run(mode === 'fixed' ? 'remote' : limits, () => {
         queue.start(['n'], () => ({
           lane: LOCAL_LANE,
           reads: [],
           run: () => backends.runner(files).generate(job([], { count: 1 }), hooks()),
         }))
       })
+      limits.compute = 'remote'
       queue.hold(false)
       await queue.settled()
       expect(queue.states()).toMatchObject([{ state: 'failed', message: expect.stringContaining('远程机器') }])

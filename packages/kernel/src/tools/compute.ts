@@ -441,21 +441,25 @@ export function registerComputeTools(registry: ToolRegistry, parts: Parts): void
   })
 }
 
+type DownloadContext = Pick<ToolContext, 'limits' | 'downloadLimit' | 'reserveDownload'>
+const remaining = (ctx: DownloadContext) => ctx.limits?.downloadLimit ?? ctx.downloadLimit
+
 /** The per-turn reservation is shared by catalogue lines and the dedicated download_model tool. */
-export function reserveDownload(ctx: Pick<ToolContext, 'downloadLimit' | 'reserveDownload'>, bytes: number | undefined): void {
-  if (ctx.downloadLimit === undefined) return
+export function reserveDownload(ctx: DownloadContext, bytes: number | undefined): void {
+  const limit = remaining(ctx)
+  if (limit === undefined) return
   if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || !ctx.reserveDownload)
     throw new KernelError('refused', unknownSize)
-  if (bytes > ctx.downloadLimit) throw new KernelError('refused', over(bytes, ctx.downloadLimit))
+  if (bytes > limit) throw new KernelError('refused', over(bytes, limit))
   ctx.reserveDownload(bytes)
 }
 
 export function reserveSiteDownload(
   parts: { sites: Pick<KernelParts['sites'], 'offer'>; library: Pick<KernelParts['library'], 'list'>; gateway: KernelParts['gateway'] },
   request: { offer: string; group?: string | undefined; files?: string[] | undefined },
-  ctx: Pick<ToolContext, 'downloadLimit' | 'reserveDownload'>,
+  ctx: DownloadContext,
 ): void {
-  if (ctx.downloadLimit === undefined) return
+  if (remaining(ctx) === undefined) return
   const offer = parts.sites.offer(request.offer)
   const files =
     request.group !== undefined
