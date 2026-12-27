@@ -107,6 +107,46 @@ it.each([
   expect(hits.map(({ id }) => id)).toContain(expected)
 })
 
+it.each([
+  ['note', 'node.create'],
+  ['add sticky note', 'node.create'],
+  ['新建便签', 'node.create'],
+  ['create prompt snippet', 'node.create'],
+  ['rename note', 'node.setParams'],
+  ['编辑便签', 'node.setParams'],
+  ['move note', 'node.move'],
+  ['移动提示词片段', 'node.move'],
+  ['remove sticky note', 'node.delete'],
+  ['删除便签', 'node.delete'],
+  ['connect prompt snippet', 'edge.connectText'],
+  ['连接提示词片段', 'edge.connectText'],
+])('offers the matching canvas operation first for %s', async (words, id) => {
+  const { hits } = await find({ words, at: 'canvas' })
+  expect(hits[0]?.id).toBe(id)
+})
+
+it.each(['edit prompt', '修改提示词'])('keeps %s on the picture rather than changing a note or snippet', async (words) => {
+  const { hits } = await find({ words, at: 'canvas' })
+  expect(hits[0]).toMatchObject({ id: 'image.setRecipe', example: { recipe: { prompt: expect.any(String) } } })
+})
+
+it.each(['move note', 'move prompt snippet', 'delete prompt', '删除提示词'])('does not offer card deletion for %s', async (words) => {
+  expect((await find({ words, at: 'canvas' })).hits.map(({ id }) => id)).not.toContain('node.delete')
+})
+
+it.each([
+  ['delete prompt snippet', 'node.delete', { ids: ['x1'] }],
+  ['删除提示词片段', 'node.delete', { ids: ['x1'] }],
+  ['delete text node', 'node.delete', { ids: ['x1'] }],
+  ['移动文本节点', 'node.move', { moves: [{ id: 'x1' }] }],
+  ['move text node', 'node.move', { moves: [{ id: 'x1' }] }],
+  ['move sticky note', 'node.move', { moves: [{ id: 'n1' }] }],
+  ['新建提示词片段', 'node.create', { type: 'text' }],
+] as const)('uses the right kind of card in the example for %s', async (words, id, example) => {
+  const { hits } = await find({ words, at: 'canvas' })
+  expect(hits[0]).toMatchObject({ id, example })
+})
+
 it('offers the default model before a change of where that model runs', async () => {
   const { hits } = await find({ at: '设置', words: '设置默认模型' })
   expect(hits[0]?.id).toBe('setting.model')

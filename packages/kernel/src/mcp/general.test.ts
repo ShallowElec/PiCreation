@@ -251,12 +251,13 @@ it('Save my demo key after I approve, then tell me only whether it is set', asyn
 
 it('Add a location note, then put the meeting point on that note', async ({ task }) => {
   const app = await outside(task.name)
-  const id = await app.find('canvas', 'create', 'node.create')
+  const id = await app.find('canvas', 'create note', 'node.create')
+  const edit = await app.find('canvas', 'edit note', 'node.setParams')
   const { hits } = await app.json<{ hits: { example: { params: object } }[] }>('find_action', { ids: [id] })
   const { example } = hits[0]!
   const [note] = await app.act(
     { id, args: { ...example, params: { ...example.params, name: 'Location' } }, as: 'note' },
-    { id: 'node.setParams', args: { id: { $: 'note.id' }, params: { text: 'South pier' } } },
+    { id: edit, args: { id: { $: 'note.id' }, params: { text: 'South pier' } } },
   )
   const created = note!.result as { id: string }
   expect(await app.read('document', { path: 'nodes' })).toMatchObject({
